@@ -11,7 +11,7 @@
     {label:'Finish rank A’s durable write',description:'On the Parallel FS lane, Rank A finishes streaming its shard (A: durable) while Rank B is still copying (B: pending). Because a distributed checkpoint requires all 2 shards to form a consistent cut, 1 durable shard alone cannot make g1 restorable; g0 remains the restore point.'},
     {label:'Finish rank B’s durable write',description:'At time t2 (all shards on PFS), Rank B completes its parallel file system write (B: durable), so all 2 required g1 shards now reside in the green Durable shard copies block. Even with both shards persisted, g1 lacks a verified manifest and restore still points to g0.'},
     {label:'Verify every required shard',description:'Between t2 and t3 on the Coordinator lane, the violet verify block checks shard completeness and checksums for both Rank A and Rank B (A ✓ · B ✓). Verification authorizes commit, but until the manifest is published atomically at t3, any restart still restores g0.'},
-    {label:'Publish the manifest last',description:'At time t3 on the Coordinator lane, the solid violet publish block atomically commits the g1 manifest (A@i · B@i). Crossing t3 into the green Restorable bracket switches the active restore point from g0 to g1 (step i).'},
+    {label:'Publish the manifest last',description:'At time t3 on the Coordinator lane, the coordinator atomically publishes the g1 manifest for both verified shards (A@i · B@i). Crossing t3 into the green Restorable bracket switches the active restore point from g0 to g1 (step i).'},
     {label:'Release local staging',description:'After t3 on the Local NVMe lane, nodes reclaim their local staging capacity (can be cleared) for future checkpoints. The committed g1 generation remains durable and restorable on the Parallel FS lane across all 4 timeline lanes.'},
   ];
   const phaseX=[230,350,350,326,527,527,525,615,615];
@@ -100,7 +100,11 @@
       for(const [key,{group}]of Object.entries(groups))group.style.opacity=String(opacity(index,key));
       rankStatus.forEach((item,i)=>{const durable=i===0?s.copiedA:s.copiedB;item.card.dataset.snapshot='i';item.local.textContent=`Local: ${s.local?'snapshot i retained':index>=8?'released':'not yet written'}`;item.receipt.dataset.durable=String(durable);item.receipt.dataset.inflight='false';item.label.textContent=`PFS: ${durable?'durable':index>=3?'pending':'not started'}`;item.fill.style.width='0%';item.checks.textContent=s.verified?'Checks: verified':'Checks: not verified';item.checks.dataset.verified=String(s.verified);item.checks.style.opacity='1';});
       groups.verify.labels[0].textContent=s.verified?'verified':'verify';groups.verify.labels[1].textContent=s.verified?'A ✓ · B ✓':'checksums';
-      groups.publish.labels[0].textContent=s.committed?'g1 manifest':'publish';groups.publish.labels[0].setAttribute('font-size',s.committed?'11':'12.5');groups.publish.labels[1].textContent=s.committed?'A@i · B@i':'manifest last';groups.publish.labels[1].setAttribute('font-size',s.committed?'10':'11.5');groups.publish.group.dataset.manifestShards=s.committed?'A,B':'';
+      groups.publish.labels[0].textContent=s.committed?'g1 published':'g1 manifest';
+      groups.publish.labels[0].setAttribute('font-size','11');
+      groups.publish.labels[1].textContent=s.committed?'A@i · B@i':'pending';
+      groups.publish.labels[1].setAttribute('font-size',s.committed?'10':'11.5');
+      groups.publish.group.dataset.manifestShards=s.committed?'A,B':'';
       // The source still shows its full reference timeline; actual resident
       // shards have their own explicit state and never become durable in flight.
       groups.live.labels[0].textContent=s.running?'Live state · step i+1':'Training continues on live state';

@@ -1296,7 +1296,7 @@ In the baseline matrix multiplication kernel of @lst-cuda_simt, each scalar thre
 
 [^fn-sm-gpu-block]: **SM (streaming multiprocessor)**\index{Streaming multiprocessor!occupancy}: The physical hardware engine that implements the SIMT model by using warp schedulers to coordinate many parallel threads. Maintaining enough active warps can help hide instruction and memory latency, but occupancy alone does not identify the bottleneck. Low occupancy may result from register use, shared-memory use, block dimensions, or insufficient parallel work, while a memory-bound kernel can still have high occupancy.
 
-::: {#lst-cuda_simt lst-cap="**SIMT Execution**: Each thread processes a unique output element in parallel, demonstrating how SIMT enables efficient matrix multiplication on GPUs."}
+::: {#lst-cuda_simt lst-cap="**SIMT Execution**: Each thread inside the matrix computes one output element. Extra threads in a partial edge block return before accessing memory."}
 
 ```{.c}
 __global__ void matrix_multiply(float* C, float* A, float*
@@ -1304,6 +1304,7 @@ __global__ void matrix_multiply(float* C, float* A, float*
     // Each thread processes one output element
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= N || col >= N) return;
 
     float sum = 0.0f;
     for (int k = 0; k < N; k++) {
@@ -1318,7 +1319,7 @@ __global__ void matrix_multiply(float* C, float* A, float*
 
 [^fn-cuda-software-ecosystem]: **CUDA (compute unified device architecture)**\index{CUDA!ecosystem lock-in}: Released by NVIDIA in 2006, CUDA eliminated the need to disguise general-purpose computations as graphics operations, opening GPUs to scientific and ML workloads through a C-like programming model. The ecosystem it created (cuBLAS, cuDNN, TensorRT) constitutes a software ecosystem whose switching cost can lock the ML training stack to NVIDIA hardware: migrating away requires rewriting or replacing thousands of GPU-optimized kernels, a cost that often exceeds the hardware savings of competing platforms. This software lock-in, not raw silicon performance alone, helps explain why many large ML training stacks remain CUDA-centered.
 
-In @lst-cuda_simt, the CUDA[^fn-cuda-software-ecosystem] kernel assigns one output element `C[row * N + col]` to each thread. Neighboring threads in a warp compute neighboring columns, so their loads of `B` fall on consecutive addresses that the hardware combines into a few wide memory transactions, and the element of `A` they all need is fetched once and shared.
+In @lst-cuda_simt, the CUDA[^fn-cuda-software-ecosystem] kernel assigns one output element `C[row * N + col]` to each thread whose indices lie inside the matrix. Neighboring threads in a warp compute neighboring columns, so their loads of `B` fall on consecutive addresses that the hardware combines into a few wide memory transactions, and the element of `A` they all need is fetched once and shared.
 
 However, this naive kernel runs into the arithmetic intensity law (principle \ref{pri-arithmetic-intensity}). Because each inner-loop iteration performs only two floating-point operations while reloading operands from global memory without on-chip SRAM staging, the kernel remains severely memory bound.
 

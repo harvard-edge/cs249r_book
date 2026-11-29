@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair Volume IV rendered image descriptions and the logo-only home link.
+"""Repair rendered image descriptions and the logo-only home link.
 
 Some Quarto figure floats place ``fig-alt`` on a surrounding ``div`` while
 leaving its only ``img`` without alternate text. This pass changes only the
@@ -9,6 +9,7 @@ affected opening tags, preserving the rest of the rendered HTML verbatim.
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
@@ -241,9 +242,11 @@ def repair_file(path: Path) -> dict[str, int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", nargs="?", type=Path,
-                        default=Path(__file__).resolve().parents[2]
-                        / "_build" / "html-vol4")
+                        default=os.environ.get("QUARTO_PROJECT_OUTPUT_DIR")
+                        or Path(__file__).resolve().parents[2] / "_build" / "html-vol4")
     args = parser.parse_args()
+    if not args.build_dir.is_dir():
+        parser.error(f"build directory not found: {args.build_dir}")
     totals = {"transferred": 0, "wrappers_cleaned": 0,
               "fallback_labeled": 0, "navbar_links_labeled": 0}
     files_changed = 0
