@@ -147,16 +147,16 @@ When an operator issues a pause request, the conversation transcript cannot answ
 
 @Tbl-vol3-acb-schema organizes these fields by the supervisory decisions they support. The table is a logical schema. A distributed runtime may partition these field groups across different storage backends, for example keeping ephemeral context references in memory while persisting cost accounts to an external store, provided each group retains a single authoritative writer and a well-defined update protocol.
 
-| Field group                         | Contents                                                                                                       | Supervisory use                                                                       |
-|:------------------------------------|:---------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------|
-| Identity and task                   | Trajectory, requester, tenant, optional parent, task contract and version                                      | Bind requests and charges to the right task and authority                             |
-| Control                             | `state`, `record_version`, `control_epoch`, `pending_control`, exit reason                                     | Decide whether a continuation or state change is current and permitted                |
-| Continuation                        | Context reference and version, live-plan reference and revision, candidate workspace and evidence references   | Assemble the next call from the intended task state                                   |
-| Limits and accounting               | Per-call limits, `actual_consumption`, `outstanding_reservations`, `finalization_reserve`, and `deadline`      | Check new liability against the remaining allowance and preserve funds for final work |
-| Authority and resources             | Current grants, workspace leases, credential-broker references, resource owners                                | Check accessible operations and identify resources requiring release or transfer      |
-| Current invocation and observations | `current_model_call`, `observation_eligible_calls`, attempt IDs, job handles, deadlines, and expected versions | Correlate events and decide which may inform the current continuation                 |
-| Held approval                       | `held_approval`: exact proposal reference, applicable task and plan versions, approval status and expiry       | Keep a proposed action undispatched while its decision is pending                     |
-| Outstanding obligations             | `operation_table` reference, unresolved outcomes and charges, settlement owner                                 | Preserve responsibility after a timeout, plan revision, pause, or scheduling exit     |
+| Field group                         | Contents                                                                                                                | Supervisory use                                                                       |
+|:------------------------------------|:------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------|
+| Identity and task                   | Trajectory, requester, tenant, optional parent, task contract and version                                               | Bind requests and charges to the right task and authority                             |
+| Control                             | `state`, `record_version`, `control_epoch`, `pending_control`, exit reason                                              | Decide whether a continuation or state change is current and permitted                |
+| Continuation                        | Context reference and version, live-plan reference and revision, candidate workspace and evidence references            | Assemble the next call from the intended task state                                   |
+| Limits and accounting               | Per-call limits, `actual_consumption`, `outstanding_reservations`, `finalization_reserve`, and `deadline`               | Check new liability against the remaining allowance and preserve funds for final work |
+| Authority and resources             | Current grants, workspace leases, credential-broker references, resource owners                                         | Check accessible operations and identify resources requiring release or transfer      |
+| Current invocation and observations | `current_model_call`, `observation_eligible_calls`, wait ID, attempt IDs, job handles, deadlines, and expected versions | Correlate events and decide which may inform the current continuation                 |
+| Held approval                       | `held_approval`: exact proposal reference, applicable task and plan versions, approval status and expiry                | Keep a proposed action undispatched while its decision is pending                     |
+| Outstanding obligations             | `operation_table` reference, unresolved outcomes and charges, settlement owner                                          | Preserve responsibility after a timeout, plan revision, pause, or scheduling exit     |
 
 : **Trajectory Record Fields**: Each field group supports a control decision; references preserve access to larger state without implying that the referenced resources are free or absent. {#tbl-vol3-acb-schema}
 
@@ -287,18 +287,21 @@ LEGAL |= {("FINALIZING", t) for t in ("COMPLETED", "FAILED", "CANCELED")}
 
 def transition(rec, new_state, decision, admit=None):
     with rec.lock:                            # the local decision only
-        if decision.seen_version != rec.record_version:
-            raise StaleDecision(decision.id)  # a competing update won
-        edge = (rec.state, new_state)
-        guard = GUARDS.get(edge)              # no guard, no permission
-        if edge not in LEGAL or guard is None or not guard(rec, decision):
-            raise IllegalTransition(edge, decision.id)
-        if admit is not None:
-            admit(rec)                        # reserve, register, set eligibility
-        rec.state = new_state
-        rec.record_version += 1
-        rec.history.append((edge, decision.id, rec.record_version))
-    # The caller passes admitted work to the serialized release gate outside this lock.
+        commit_locked(rec, new_state, decision, admit)
+    # Pass admitted work to the release gate only after unlocking.
+
+def commit_locked(rec, new_state, decision, admit=None):
+    if decision.seen_version != rec.record_version:
+        raise StaleDecision(decision.id)  # a competing update won
+    edge = (rec.state, new_state)
+    guard = GUARDS.get(edge)              # no guard, no permission
+    if edge not in LEGAL or guard is None or not guard(rec, decision):
+        raise IllegalTransition(edge, decision.id)
+    if admit is not None:
+        admit(rec)                        # reserve, register, set eligibility
+    rec.state = new_state
+    rec.record_version += 1
+    rec.history.append((edge, decision.id, rec.record_version))
 ```
 :::
 
@@ -310,7 +313,7 @@ When an asynchronous tool result arrives for a registered call, the harness must
 
 Updating the operation table does not imply that the result belongs in the model's current prompt context. In @lst-vol3-harness-on-result, the runtime splits incoming evidence into two paths: unconditional settlement in the operation table and conditional observation staging. An observation is staged for the waiting turn only if its call ID remains in `observation_eligible_calls` and its registration epoch matches the active `control_epoch`. Because the remote service never sees that epoch, the harness looks up the registration epoch locally by call ID during correlation and attaches it to the local result envelope as `result.epoch` rather than trusting any field from the remote payload.
 
-Those two staging checks catch different failure modes. The `observation_eligible_calls` set names the specific calls expected by the current wait, and removing an entry upon staging prevents a redelivery from being staged twice. The `control_epoch` acts as a bulk fence, because a timeout or operator interruption advances it once and invalidates every call registered under the earlier epoch, including any entry whose removal from the set was missed. When an operation has timed out or an operator has intervened, its obsolete epoch blocks injection into the active turn and eliminates observation crossing, though later turns can still surface the settled evidence during guarded context assembly. Even when an observation is staged, the trajectory remains in `WAITING_TOOL` until its declared **wait policy**\index{Wait policy!definition} is satisfied, at which point the handler requests the guarded transition to `READY`.
+Those two staging checks catch different failure modes. The `observation_eligible_calls` set names the specific calls expected by the current wait, and removing an entry upon staging prevents a redelivery from being staged twice. The `control_epoch` acts as a bulk fence, because a timeout or operator interruption advances it once and invalidates every call registered under the earlier epoch, including any entry whose removal from the set was missed. When an operation has timed out or an operator has intervened, its obsolete epoch blocks injection into the active turn and eliminates observation crossing, though later turns can still surface the settled evidence during guarded context assembly. Even when an observation is staged, the trajectory remains in `WAITING_TOOL` until its declared **wait policy**\index{Wait policy!definition} is satisfied. The supervisor assigns each new wait its own ID, so a queued check can refer to the same wait even after other updates advance the record version.
 
 ::: {#lst-vol3-harness-on-result lst-cap="**Routing a Tool Result**: Authenticated evidence always reaches the operation table and settles usage, while only a currently eligible result under the current control epoch is staged for the waiting continuation."}
 ```python
@@ -324,15 +327,22 @@ def on_tool_result(rec, result):
         if not op.record_evidence(result):  # already recorded: duplicate
             return
         settle(rec, op, result.usage)       # reserved -> actual; rest stays owed
-        eligible = (result.call_id in rec.observation_eligible_calls
+        eligible = (rec.state == "WAITING_TOOL"
+                    and result.call_id in rec.observation_eligible_calls
                     and result.epoch == rec.control_epoch)
         if eligible:
             rec.observation_eligible_calls.discard(result.call_id)
             stage_observation(rec, result)  # for the current wait only
         rec.record_version += 1
-        seen = rec.record_version
-    if eligible and wait_policy_satisfied(rec):  # the guard rechecks it
-        transition(rec, "READY", Decision(result.id, seen))
+        if not eligible or not wait_policy_satisfied(rec):
+            return
+        decision = Decision(rec.wait_id, rec.record_version, cause="results")
+    try:
+        transition(rec, "READY", decision)
+    except StaleDecision:
+        supervisor.enqueue_wait_check(rec, decision.id)
+    except IllegalTransition:
+        return  # a control or deadline can preempt the result path
 ```
 :::
 
@@ -481,7 +491,23 @@ Regardless of how the runtime structures concurrency, the supervisor must satisf
 
 : **Event handling before continuation**: Receiving evidence, recording its meaning, and admitting further work are separate supervisory decisions. {#tbl-vol3-event-wakeup-pipeline tbl-colwidths="[20,43,37]"}
 
-The event handler generalizes the callback logic in @lst-vol3-harness-on-result across all event sources. Operating under a mutex or transactional boundary, the handler updates the record, advances `record_version`, and checks the call's recorded epoch against `control_epoch`; the version check itself happens in the guarded transition the handler then requests. Because network notifications can be duplicated, the handler must remain strictly idempotent: an identical redelivery will neither append a redundant observation, nor double-bill resource counters, nor re-enqueue an already scheduled continuation. Correlation ensures that incoming data routes to the correct trajectory record, while the tool's formal contract defines what that evidence actually establishes.
+In @lst-vol3-harness-on-result the callback settles usage and stages each eligible observation once. If another update wins the version check, the callback queues the wait ID for the supervisor. The result guard on `WAITING_TOOL` → `READY` requires the named wait to remain current and its staged evidence to satisfy the wait policy under the current epoch. A pending control or expired deadline takes its own event path. In @lst-vol3-harness-wait-check the supervisor reads the current version and calls the same guarded commit while it still holds the lock.
+
+::: {#lst-vol3-harness-wait-check lst-cap="**Rechecking a Wait**: A competing update invalidates the decision. The supervisor checks the same wait against the current record and commits only if its result guard passes."}
+```python
+def on_wait_check(rec, wait_id):
+    with rec.lock:
+        if rec.state != "WAITING_TOOL" or rec.wait_id != wait_id:
+            return
+        decision = Decision(wait_id, rec.record_version, cause="results")
+        try:
+            commit_locked(rec, "READY", decision)
+        except IllegalTransition:
+            return  # the current guard disallows the result path
+```
+:::
+
+Suppose the last required test result is staged, then an unrelated usage report advances the version before the supervisor commits `READY`. The queued recheck can use the already staged result without waiting for another delivery or settling the charge twice. If a pause has withdrawn that wait, the recheck has no authority to resume it. Even a successful transition to `READY` leaves the next model call subject to its admission check.
 
 This discipline applies equally to streamed outputs. Real-time log fragments and progress heartbeats can append data to a bounded observation store without terminating the wait interval. Conversely, observing an opening tool-call delimiter in a streaming model response represents an incomplete proposal; the supervisor takes no action until the stream completes. The model adapter retains sole responsibility for parsing and validating full invocation payloads, whereas the harness determines whether that validated proposal remains eligible under current control policies.
 
@@ -859,7 +885,12 @@ If the harness checks only settled invoices before admitting a new model call, a
 
 For each cumulative resource dimension, the admission test is
 
-$$\text{actual consumption} + \text{outstanding reservations} + \text{proposed bounded liability} + \text{protected finalization reserve} \leq \text{allowance}$$ {#eq-vol3-bounded-liability-admission}
+$$
+\begin{aligned}
+&\text{actual consumption} + \text{outstanding reservations} \\
+&\quad {}+ \text{proposed bounded liability} + \text{protected finalization reserve} \leq \text{allowance}
+\end{aligned}
+$$ {#eq-vol3-bounded-liability-admission}
 
 The harness evaluates this inequality componentwise across all cumulative resource dimensions, while evaluating wall-clock deadlines through a separate timing guard. The term for outstanding reservations encompasses all admitted but unsettled operations, including concurrent inference requests and active paid tools. The protected finalization reserve isolates dedicated funding for validation runs, report generation, and environment teardown, preventing exploratory steps from exhausting the funds needed to verify final results. When the trajectory transitions into finalization, the harness reallocates the necessary portion of this protected reserve into active operation reservations, avoiding duplicate accounting. Because the inequality is the budget clause of the admission check, it runs under the record lock with the rest of that check, and the register-before-send rule keeps two concurrent subtasks from reading the same uncommitted headroom and spending it twice.
 

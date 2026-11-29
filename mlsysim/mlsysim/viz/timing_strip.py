@@ -330,7 +330,9 @@ def capture_to_onset_strip(scenario, speed, t_allowance=None, spare=None, delta_
                            stop_time=None, stop_distance=None, xlim=None):
     """Capture-to-brake-onset strip for the permission path (Ch12 instance).
 
-    t = 0 is the exposure midpoint of the frame that first shows the hazard.
+    t = 0 is the exposure midpoint of the last clear frame. The hazard appears
+    just after capture. The proposal based on that frame reaches admission,
+    and the next renewal stalls.
     Durations come from scenario (an EmbodiedSiteScenario): exposure, the
     observation age to dispatch, Delta_da (scenario.t_dispatch_to_admission
     unless delta_da is given), lease, tick, bus, and brake onset. t_allowance
