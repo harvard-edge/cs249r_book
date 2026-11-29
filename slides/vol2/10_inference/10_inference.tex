@@ -59,13 +59,13 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture shifts from training efficiency to serving deployed models. It begins inside one eight-GPU serving replica, meaning a single complete copy of the model, and scales out to a fleet of replicas under live traffic. The thesis states that serving capacity is the rate of requests meeting their latency contract, and for language models, memory for attention state bounds that rate.
+  This lecture shifts from training efficiency to serving deployed models. It begins inside one eight-GPU serving replica, meaning a single complete copy of the model, and scales out to a fleet of replicas under live traffic. Serving capacity depends on how often the fleet returns acceptable responses on time. For a language model, memory for attention state limits how many requests a replica can admit.
 
   \notecue{Teach}{Read the thesis aloud once. The full lecture runs about 71.5 minutes. Skipping optional slides leaves a 60-minute core path. To fit 50 minutes, cut the model-class table, reasoning-budget slide, and open questions first, and trim pair discussions.}
 
   \notecue{Next}{Next, predict how a model's one-time training bill compares with a single year of serving it.}
 }
-\mlsystitle{Serving at Scale}{Serving capacity is the rate of requests that meet their latency contract, and for language models memory for attention state bounds that rate.}{cover_inference_blueprint.png}
+\mlsystitle{Serving at Scale}{Serving capacity is the rate at which a fleet returns acceptable responses on time. For language models, memory for attention state bounds that rate.}{cover_inference_blueprint.png}
 
 \begin{frame}{Predict: training or a year of serving?}
   \mlsysactivity{Predict}{2 min}
@@ -134,7 +134,7 @@
     \begin{column}{0.43\textwidth}
       \centering\uncover<2->{\safeimg[width=\textwidth,height=2.1cm,keepaspectratio]{recall_slo_filter.pdf}}\\[0.15cm]
       \uncover<3->{\begin{mlsyscard}[top=0.2em,bottom=0.2em]{mlsysaccent}\footnotesize
-        \textbf{Today:} a request counts only if it meets its latency target. A busy GPU can still produce useless work.
+        \textbf{Today:} count completed requests that meet the endpoint's requirements for acceptance and latency.
       \end{mlsyscard}}
     \end{column}
   \end{columns}
@@ -143,7 +143,7 @@
   \mlsysnotemeta{1.5 min}{Core}%
   Before sizing that replica for live traffic, test whether Lecture 9's efficiency yardstick still applies. Recall the three factors of ML goodput from Lecture 9 and decide which one sees a request that arrives too late, since a busy replica can still produce useless work if answers miss deadlines.
 
-  \notecue{Check}{The three factors are scheduling ($S$), runtime ($R$), and program goodput ($P$), measured via model FLOPs utilization (MFU) or model bandwidth utilization (MBU). None catches a late response. Runtime or program goodput is a tempting answer because both track execution efficiency, yet all three measure capacity conversion rather than deadline compliance. A replica at 90\% MBU that delivers half its answers late loses half its useful output. Today adds service-level objective (SLO) goodput on top of ML goodput, counting only requests that meet their first-token and per-token targets (TTFT and TPOT, defined in Section 1).}
+  \notecue{Check}{The three factors are scheduling ($S$), runtime ($R$), and program goodput ($P$), measured via model FLOPs utilization (MFU) or model bandwidth utilization (MBU). None catches a late response. Runtime or program goodput is a tempting answer because both track execution efficiency, yet all three measure capacity conversion rather than deadline compliance. A replica at 90\% MBU that delivers half its answers late loses half its useful output. Service-level objective (SLO) goodput counts completed requests per second that meet the endpoint's acceptance and latency requirements for a fixed request mix. A ranking service can count an acceptable list delivered by its deadline.}
 
   \notecue{Teach}{Give 45 seconds for recall before revealing the equation and the SLO filter diagram.}
 
@@ -171,11 +171,11 @@
   \fleetterm{$T_{\text{compute}}/N$ and $T_{\text{sync}}(N)$}{Compute ($C_1$) and Coordination ($C_3$)}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Adding deadlines on top of ML goodput raises the driving question of how many requests meet their latency contract, and at what cost. The five goals map one-to-one onto the lecture's five segments in the Runtime and Serving layer. The first four segments analyze one eight-GPU reference replica, and the final segment routes, isolates, and scales a fleet of replicas. In the Fleet Law and C$^3$ taxonomy, this lecture acts primarily on $T_{\text{compute}}/N$ and $T_{\text{sync}}(N)$ across Compute ($C_1$) and Coordination ($C_3$).
+  A fleet may keep its GPUs busy and still return too few acceptable responses on time. How much does each response that meets the contract cost? The five goals map one-to-one onto the lecture's five segments in the Runtime and Serving layer. The first four segments analyze one eight-GPU reference replica, and the final segment routes, isolates, and scales a fleet of replicas. In the Fleet Law and C$^3$ taxonomy, this lecture acts primarily on $T_{\text{compute}}/N$ and $T_{\text{sync}}(N)$ across Compute ($C_1$) and Coordination ($C_3$).
 
   \notecue{Teach}{Read the Fleet Law and C$^3$ line aloud once.}
 
-  \notecue{Next}{Section 1 defines the latency contract that determines when a completed request counts as useful capacity.}
+  \notecue{Next}{The endpoint's contract determines which completions count. The next section applies that rule to a streaming service.}
 }
 \end{frame}
 
@@ -191,7 +191,7 @@
 \mlsysdivider{What counts as a served request?}{Serving at Scale, \S10.1 to \S10.4}
 \section{Contract}
 
-\begin{frame}{A request spends a first-token budget and a cadence budget}
+\begin{frame}{A streamed response has a first-token budget and a cadence budget}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=3.9cm,keepaspectratio]{lifecycle_step}{3}\\[0.05cm]
   {\small TTFT: time to first token.\quad TPOT: time per output token.\quad TBT: one gap between tokens.}\\[0.1cm]
@@ -229,13 +229,13 @@
     \end{column}
   \end{columns}
   \vspace{0.08cm}
-  \uncover<3->{\centering\footnotesize SLO goodput: the rate of completed requests that meet their targets, for a fixed request mix.\par}
+  \uncover<3->{\centering\footnotesize SLO goodput counts completions per second meeting the endpoint's targets for a fixed mix.\par}
   \mlsyscredit{Serving at Scale, \S10.3.1 and its self-check.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  With TTFT and TPOT targets set, raw completion rate can misrank systems. On the same request mix and targets, configuration X completes 1,200 req/s with 70\% on time, whereas configuration Y completes 1,000 req/s with 95\% on time. Before reading on, choose A, B, or C for higher capacity.
+  Suppose both configurations return acceptable answers and the streaming endpoint sets targets for TTFT and TPOT. On the same request mix and targets, configuration X completes 1,200 req/s with 70\% on time, whereas configuration Y completes 1,000 req/s with 95\% on time. Before reading on, choose A, B, or C for higher capacity.
 
-  \notecue{Check}{The answer is B. Configuration Y delivers 950 on-time req/s, compared with 840 for X, and late requests earn zero useful capacity no matter how busy the GPUs stayed. A tempting answer is A, which reflects the training habit of maximizing raw throughput without deadlines. This defines SLO goodput, the rate of completed requests meeting stated TTFT and TPOT targets for a fixed request mix. The mix must stay fixed because a 2,000-token prompt requires far more work than a 20-token prompt. Sitting atop Lecture 9's ML goodput, SLO goodput is the capacity yardstick for every mechanism ahead.}
+  \notecue{Check}{The answer is B. Configuration Y delivers 950 on-time req/s, compared with 840 for X, and late requests earn zero useful capacity no matter how busy the GPUs stayed. A tempting answer is A, which reflects the training habit of maximizing raw throughput without deadlines. Here a stream must meet both timing targets to count. The mix must stay fixed because a 2,000-token prompt requires far more work than a 20-token prompt. Sitting atop Lecture 9's ML goodput, SLO goodput is the capacity yardstick for every mechanism ahead.}
 
   \notecue{Teach}{Run a one-minute pair vote on A, B, or C before revealing the calculation and definition.}
 
@@ -258,12 +258,13 @@
 }
 \end{frame}
 
-\begin{frame}{The per-user speed target moves per-GPU output 30 times}
+\begin{frame}{B200 output falls 30-fold as the minimum user rate rises}
   \begin{columns}[c]
     \begin{column}{0.73\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.75cm,keepaspectratio]{frontier_step}{3}\\[0.05cm]
-      {\scriptsize\textcolor{midgray}{Raw row:}\enspace\texttt{b200,sglang,fp8,1024,1024,512,...,17.84,1073.49}\par}
+      \only<1-2|handout:0>{\scriptsize\textcolor{midgray}{Raw row:}\enspace\texttt{b200,sglang,fp8,1024,1024,512,...,17.84,1073.49}\par}%
+      \only<3->{\scriptsize Circles mark the best H100 and GB200 runs with a median of at least 50 tok/s per user.\par}
     \end{column}
     \begin{column}{0.24\textwidth}
       \centering
@@ -274,9 +275,11 @@
   \mlsyscredit{InferenceX (SemiAnalysis), DeepSeek-R1, FP8, 1,024 tokens in and out, snapshot 2026-10-12, via MLSysIM; Serving at Scale, \S10.6.2. Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  How steeply does the latency contract move real throughput? SemiAnalysis's open InferenceX benchmark tests serving stacks across frameworks, parallel layouts, and accelerators on DeepSeek-R1, a mixture-of-experts reasoning model, at FP8 (1,024 input and 1,024 output tokens). Plotting per-user speed ($1/\text{TPOT}$) against per-GPU output, one B200 SGLang serving-engine run at concurrency 512 reaches 17.84 tok/s/user and 1,073.49 tok/s/GPU. Tightening B200's target from 13 to 100+ tok/s/user cuts top per-GPU output from 6,256 to 208 tok/s (30$\times$) because faster streams admit fewer sequences per decode step. At 50 tok/s/user, NVIDIA's GB200 NVL72, a 72-GPU rack sharing one NVLink domain, reaches 3,653 tok/s/GPU versus 82 on H100, a 44.5$\times$ gap despite only about 2.3$\times$ peak FP8 compute. The benchmark does not apportion that gap, yet the main candidates are HBM bandwidth and capacity, keeping experts and KV state inside that NVLink domain, and tuned serving software (Sections 2 through 4).
+  How steeply does the latency contract move real throughput? SemiAnalysis's open InferenceX benchmark tests serving stacks across frameworks, parallel layouts, and accelerators on DeepSeek-R1, a mixture-of-experts reasoning model, at FP8 (1,024 input and 1,024 output tokens). Each point is a measured configuration. For example, the B200 run in the log row sustains 17.84 tok/s/user at the median and 1,073.49 tok/s/GPU. Raising the minimum median user rate from 13 to 100 tok/s cuts the best observed B200 output from 6,256 to 208 tok/s/GPU. Larger batches can raise aggregate output while slowing each stream.
 
-  \notecue{Watch for}{Never compare two serving throughput numbers without stating their per-user latency target.}
+  For a minimum of 50 tok/s/user, consider the measured points on or to the right of the dashed line. The best H100 run delivers 82 tok/s/GPU at a median of 61.6 tok/s/user. The best GB200 NVL72 run delivers 3,653 tok/s/GPU at 61.7 tok/s/user. The observed throughput ratio is 44.5$\times$, while peak dense FP8 compute per GPU differs by about 2.5$\times$. The benchmark varies memory, interconnect, and software together.
+
+  \notecue{Watch for}{The lines join observations. A point where a line crosses the target can fall between two tested configurations.}
 
   \notecue{Next}{Section 1 defined capacity as SLO goodput inside a contract; Section 2 turns to batching and concurrency.}
 }
@@ -675,7 +678,7 @@
   \mlsyscredit{Serving at Scale, \S10.8.3 and eq.~10; Zhong et al., OSDI 2024. Bars: InferenceX, DeepSeek-R1, FP8. Photo: Jesseschulman, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Chunked prefill limits interference on one worker, yet hybrid steps still compromise hardware layout. Prefill-decode disaggregation, as in DistServe (Zhong et al., OSDI 2024), assigns each phase to its own GPU pool and pays a KV handoff of $T = \alpha + M_{\text{KV}} / \beta$ (Lecture 3's $\alpha$-$\beta$ model on Lecture 2's bandwidth staircase). At 450 GB/s per direction over NVLink versus 50 GB/s over cross-node InfiniBand, a 377 MB median chat cache crosses in 0.8 ms or 7.5 ms, while a 128K request's 42.9 GB adds 95 ms to TTFT even over NVLink (all derived). In InferenceX measurements for DeepSeek-R1 FP8, split pools beat colocated pools by 1.7 to 2.9$\times$ at 25 and 50 tok/s/user on B200 and H200, yet tie at 100 tok/s/user on H200 (51 versus 52) and lose on B200 (148 versus 208) when small batches leave little interference while handoff overhead remains.
+  Chunked prefill limits interference on one worker, yet hybrid steps still compromise hardware layout. Prefill-decode disaggregation, as in DistServe (Zhong et al., OSDI 2024), assigns each phase to its own GPU pool and pays a KV handoff of $T = \alpha + M_{\text{KV}} / \beta$ (Lecture 3's $\alpha$-$\beta$ model on Lecture 2's bandwidth staircase). At 450 GB/s per direction over NVLink versus 50 GB/s over cross-node InfiniBand, a 377 MB median chat cache crosses in 0.8 ms or 7.5 ms, while a 128K request's 42.9 GB adds 95 ms to TTFT even over NVLink (all derived). For each layout, the bars show the highest observed throughput that meets the minimum median user rate. At minima of 25 and 50 tok/s/user, split pools deliver 1.7 to 2.9$\times$ as many tokens per GPU on B200 and H200. With a minimum of 100, the two H200 layouts deliver 51 and 52 tok/s/GPU. On B200 the split layout falls behind, 148 to 208 tok/s/GPU.
 
   \notecue{Watch for}{The measurements do not isolate disaggregation alone because software stacks also vary. Choose split or colocated pools by measured SLO goodput.}
 
@@ -907,7 +910,7 @@ class TenantQuota:
   \begin{columns}[c]
     \begin{column}{0.56\textwidth}
       \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{synth_cost.pdf}\\[0.05cm]
-      {\footnotesize Top measured H100 configuration at each target, priced at \$4.00 per GPU-hour (hypothetical).}
+      {\footnotesize Highest measured H100 throughput meeting each minimum, priced at \$4.00 per GPU-hour (hypothetical).}
     \end{column}
     \begin{column}{0.41\textwidth}
       \only<1|handout:0>{\normalsize Name four things that set the cost of one served request.}%
@@ -924,7 +927,7 @@ class TenantQuota:
   \mlsysnotemeta{3 min}{Core}%
   The opening hook assumed \$0.001 per request; now answer the driving question from measured data. Before reading on, name four drivers setting one served request's cost.
 
-  \notecue{Check}{Each of the five segments supplies one driver. Contract sets batch size, iteration-level batching keeps slots full, KV memory caps admission, phase handling and NVLink sharding shape step time, and fleet controls protect the tail. Omitting the latency contract misses the largest multiplier, a 35$\times$ spread. Pricing top InferenceX H100 runs at the chapter's hypothetical \$4.00/GPU-hour yields \$2.32 per million output tokens at 13 tok/s/user (479 output tok/s/GPU), \$13.53 at 50 tok/s/user (82 tok/s/GPU), and \$80.46 at 100 tok/s/user (13.8 tok/s/GPU), all derived. At 50 tok/s/user, a 211-token answer costs roughly \$0.003 in output tokens alone. Halving the bill starts with whichever lever raises SLO goodput at the target.}
+  \notecue{Check}{Each of the five segments supplies one driver. Contract sets batch size, iteration-level batching keeps slots full, KV memory caps admission, phase handling and NVLink sharding shape step time, and fleet controls protect the tail. Omitting the latency contract misses the largest multiplier, a 35$\times$ spread. For minimum median rates of 13, 50, and 100 tok/s/user, the best observed H100 runs deliver 479, 82, and 13.8 output tok/s/GPU, respectively. At the chapter's hypothetical \$4.00 per GPU-hour, those rates cost \$2.32, \$13.53, and \$80.46 per million output tokens. At the middle target, a 211-token answer costs roughly \$0.003 in output tokens alone. Halving the bill starts with whichever lever raises SLO goodput at the target.}
 
   \notecue{Watch for}{DeepSeek-R1 differs from the reference 70B model, so the steep scaling trend transfers while exact dollar rates vary.}
 
@@ -937,7 +940,7 @@ class TenantQuota:
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.18cm}
-    \item Capacity is SLO goodput: completed requests that meet TTFT and TPOT for a fixed mix.
+    \item For a fixed mix, SLO goodput counts completions per second that meet the endpoint's acceptance and latency requirements.
     \item Batching trades waiting for reuse up to a knee; iteration-level admission keeps slots full.
     \item Free HBM over per-request KV state admits 12 long requests or 1,397 chats.
     \item Chunk or split the phases, and shard only as far as the collectives allow.

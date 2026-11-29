@@ -143,6 +143,15 @@ def ixplot(k):
         vis = h in shown
         ax.scatter([r['interactivity_tok_s_user'] for r in rows], [r['output_tok_s_gpu'] for r in rows], s=10, color=C[ck], alpha=0.25 if vis else 0.0, lw=0)
         ax.plot([p[0] for p in f], [p[1] for p in f], color=C[ck], lw=2.4, alpha=1.0 if vis else 0.0)
+        if k == 3 and h in ('h100', 'gb200'):
+            eligible = ((r['interactivity_tok_s_user'], r['output_tok_s_gpu'])
+                        for r in rows if r['interactivity_tok_s_user'] >= 50)
+            user_rate, output = max(eligible, key=lambda point: (point[1], point[0]))
+            ax.plot(user_rate, output, 'o', ms=9, mfc='none', mec=C[ck], mew=2, zorder=5)
+            ax.annotate(f'{output:,.0f}', (user_rate, output), xytext=(-11, 3),
+                        textcoords='offset points', ha='right', va='center',
+                        fontsize=11, fontweight='bold', color=C[ck],
+                        bbox=dict(fc='white', ec='none', alpha=0.85, pad=1))
         lx = LABX[h]
         ly = max([p[1] for p in f if p[0] >= lx] or [f[-1][1]])
         ax.text(lx, ly * LABDY[h], lab, ha='right' if h == 'h100' else 'left', va='center', fontsize=11, color=C[ck], fontweight='bold', alpha=1.0 if vis else 0.0)
@@ -151,19 +160,15 @@ def ixplot(k):
         ax.annotate('6,256 at 13 tok/s per user', b200_peak, xytext=(25, 2), textcoords='offset points', fontsize=11, fontweight='bold', color=C['compute'])
         x100 = [{'hardware': 'b200', 'framework': 'trt', 'precision': 'fp8', 'isl': 1024.0, 'osl': 1024.0, 'conc': 16.0, 'disagg': 0.0, 'num_prefill_gpu': 8.0, 'num_decode_gpu': 8.0, 'interactivity_tok_s_user': 107.71, 'output_tok_s_gpu': 208.02, 'total_tok_s_gpu': 418.26, 'joules_per_output_token': None, 'date': '2026-05-18', 'run_url': 'https://github.com/SemiAnalysisAI/InferenceX/actions/runs/26016874169/attempts/1'}][0]['interactivity_tok_s_user']
         ax.plot(x100, b200_100, 'o', ms=9, color=C['compute'], mec='white')
-        ax.annotate('208 at 100+: 30× less', (x100, b200_100), xytext=(-20, -38), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'])
+        ax.annotate('208 at 108 tok/s per user', (x100, b200_100), xytext=(-20, -38), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'])
     if k >= 3:
         t50 = 50.0
         ax.axvline(t50, color=C['text'], ls='--', lw=1.2)
-        for key, ck in (('h100_at_mid', 'neutral'), ('gb200_at_mid', 'network')):
-            v = {'h100_at_mid': 82.1, 'gb200_at_mid': 3653.27}[key]
-            ax.plot(t50, v, 'o', ms=8, color=C[ck], mec='white', zorder=5)
-            ax.text(t50 - 4, v, {'h100_at_mid': '82', 'gb200_at_mid': '3,653'}[key], ha='right', va='center', fontsize=11, fontweight='bold', color=C[ck], bbox=dict(fc='white', ec='none', alpha=0.85, pad=1))
     ax.set_yscale('log')
     ax.set_ylim(5, 15000)
     ax.set_xlim(-30, 280)
     ax.set_xticks([0, 50, 100, 150, 200, 250])
-    ax.set_xlabel('Output tokens/s each user receives (1 / TPOT)')
+    ax.set_xlabel('Median output tokens/s per user (1 / TPOT)')
     ax.set_ylabel('Output tokens/s per GPU')
     sp.save(fig, out / f'frontier_step{k}.svg')
 for k in (1, 2, 3):
@@ -658,7 +663,7 @@ for k in (1, 2):
     breaker(k)
 
 def synth():
-    rows = [('13 tok/s\nper user', 2.321925712, 'data', '\\$2.32  (479 tok/s/GPU)'), ('50 tok/s\nper user', 13.53363107, 'compute', '\\$13.53  (82 tok/s/GPU)'), ('100 tok/s\nper user', 80.45699574, 'danger', '\\$80.46  (14 tok/s/GPU)')]
+    rows = [('≥13 tok/s\nper user', 2.321925712, 'data', '\\$2.32  (479 tok/s/GPU)'), ('≥50 tok/s\nper user', 13.53363107, 'compute', '\\$13.53  (82 tok/s/GPU)'), ('≥100 tok/s\nper user', 80.45699574, 'danger', '\\$80.46  (14 tok/s/GPU)')]
     sp.hbars(out / 'synth_cost.svg', rows, '', log=True, size=(5.8, 1.9), xlabel='\\$ per million output tokens, H100 (derived)')
 synth()
 
@@ -674,7 +679,7 @@ def recall_slo_filter():
     ax.annotate('', xy=(5.0, 1.75), xytext=(5.0, 2.58), arrowprops=dict(arrowstyle='-|>', color=C['compute'], lw=2.2))
     ax.add_patch(FancyBboxPatch((0.2, 0.2), 9.6, 1.45, boxstyle='round,pad=0.05,rounding_size=0.22', fc=C['data_l'], ec=C['data'], lw=2.0))
     ax.text(5.0, 1.2, 'Lecture 10: SLO filter', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['data'])
-    ax.text(5.0, 0.6, 'on-time TTFT & TPOT only', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
+    ax.text(5.0, 0.6, 'meets endpoint requirements', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
     sp.save(fig, out / 'recall_slo_filter.svg')
 
 # P8 Vote visual: X (1,200 total, 840 SLO) vs Y (1,000 total, 950 SLO)

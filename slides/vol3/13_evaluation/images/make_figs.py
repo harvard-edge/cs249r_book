@@ -9,6 +9,9 @@ are SVG drawn at the size of their slot.
 Run: python3 make_figs.py   (writes SVGs here; `make deck V=3 D=13_evaluation`
 converts them to PDF).
 """
+from math import hypot
+from statistics import NormalDist
+
 import mlsysim
 import sys
 from pathlib import Path
@@ -209,20 +212,24 @@ def wilson_fig():
     sp.save(fig, HERE / 'wilson.svg')
 
 def ranks():
-    """SWE-bench Verified, Epoch AI runs, top 25 by score (MLSysIM)."""
+    """Adjacent score differences with pointwise intervals assuming independent estimates."""
     rows = sorted(({'model': 'claude-opus-4-7_max', 'release_date': '2026-04-16', 'mean_score': 0.8347107438, 'stderr': 0.01690116918}, {'model': 'gpt-5.5-pre-release_xhigh', 'release_date': '2026-04-23', 'mean_score': 0.805785124, 'stderr': 0.01800019887}, {'model': 'gemini-3.5-flash_high', 'release_date': '2026-05-19', 'mean_score': 0.7933884298, 'stderr': 0.01842242025}, {'model': 'claude-opus-4-6', 'release_date': '2026-02-05', 'mean_score': 0.7871900826, 'stderr': 0.0186235373}, {'model': 'glm-5.2_max', 'release_date': '2026-06-16', 'mean_score': 0.787, 'stderr': 0.0186569119}, {'model': 'deepseek-v4-pro_max', 'release_date': '2026-04-24', 'mean_score': 0.7763975155, 'stderr': 0.01897828052}, {'model': 'qwen3.7-max', 'release_date': '2026-05-19', 'mean_score': 0.7727272727, 'stderr': 0.01906835447}, {'model': 'gpt-5.4-2026-03-05_high', 'release_date': '2026-03-05', 'mean_score': 0.7685950413, 'stderr': 0.019189407}, {'model': 'claude-opus-4-5-20251101', 'release_date': '2025-11-24', 'mean_score': 0.7665289256, 'stderr': 0.01924895909}, {'model': 'kimi-k2.6', 'release_date': '2026-04-20', 'mean_score': 0.7665289256, 'stderr': 0.01924895909}, {'model': 'qwen3.6-max-preview', 'release_date': '2026-04-20', 'mean_score': 0.7665289256, 'stderr': 0.01924895909}, {'model': 'gemini-3.1-pro-preview-customtools', 'release_date': '2026-02-19', 'mean_score': 0.7561983471, 'stderr': 0.01953721336}, {'model': 'gemini-3-flash-preview', 'release_date': '2025-12-17', 'mean_score': 0.7541322314, 'stderr': 0.01959300214}, {'model': 'claude-sonnet-4-6', 'release_date': '2026-02-17', 'mean_score': 0.7520661157, 'stderr': 0.0196481827}, {'model': 'gpt-5.3-codex_high', 'release_date': '2026-02-05', 'mean_score': 0.7479338843, 'stderr': 0.0197567395}, {'model': 'glm-5.1', 'release_date': '2026-04-07', 'mean_score': 0.7417, 'stderr': 0.0199}, {'model': 'gpt-5.2-2025-12-11_high', 'release_date': '2025-12-11', 'mean_score': 0.7376033058, 'stderr': 0.02001783206}, {'model': 'kimi-k2.5', 'release_date': '2026-01-27', 'mean_score': 0.7376033058, 'stderr': 0.02001783206}, {'model': 'gpt-5-2025-08-07_high', 'release_date': '2025-08-07', 'mean_score': 0.7355371901, 'stderr': 0.02006832182}, {'model': 'claude-opus-4-1-20250805', 'release_date': '2025-08-05', 'mean_score': 0.7334710744, 'stderr': 0.02011824555}, {'model': 'gemini-3-pro-preview', 'release_date': '2025-11-18', 'mean_score': 0.729338843, 'stderr': 0.02021641171}, {'model': 'glm-5', 'release_date': '2026-02-11', 'mean_score': 0.7207792208, 'stderr': 0.0208941416}, {'model': 'gpt-5-2025-08-07_medium', 'release_date': '2025-08-07', 'mean_score': 0.7148760331, 'stderr': 0.020542754}, {'model': 'claude-sonnet-4-5-20250929', 'release_date': '2025-09-29', 'mean_score': 0.7128099174, 'stderr': 0.02058723494}, {'model': 'claude-opus-4-20250514', 'release_date': '2025-05-22', 'mean_score': 0.7066115702, 'stderr': 0.02071754535}, {'model': 'gpt-5.1-2025-11-13_high', 'release_date': '2025-11-13', 'mean_score': 0.6797520661, 'stderr': 0.02122974956}, {'model': 'gpt-5-mini-2025-08-07_medium', 'release_date': '2025-08-07', 'mean_score': 0.6466942149, 'stderr': 0.02174960114}, {'model': 'o3-2025-04-16_medium', 'release_date': '2025-04-16', 'mean_score': 0.6231884058, 'stderr': 0.02207233566}, {'model': 'claude-3-7-sonnet-20250219', 'release_date': '2025-02-24', 'mean_score': 0.6095041322, 'stderr': 0.02219846697}, {'model': 'qwen3.6-plus', 'release_date': '2026-03-31', 'mean_score': 0.5785123967, 'stderr': 0.02246855652}, {'model': 'gemini-2.5-pro', 'release_date': '2025-06-17', 'mean_score': 0.5755693582, 'stderr': 0.02251275674}, {'model': 'gpt-4.1-2025-04-14', 'release_date': '2025-04-14', 'mean_score': 0.4854166667, 'stderr': 0.02283586375}, {'model': 'gpt-4o-2024-11-20', 'release_date': '2024-11-20', 'mean_score': 0.3099173554, 'stderr': 0.02104262598}), key=lambda r: -r['mean_score'])[:25]
-    z = 1.959963985
+    z = NormalDist().inv_cdf(0.975)
+    pairs = list(zip(rows, rows[1:]))
+    gaps = [100 * (a['mean_score'] - b['mean_score']) for a, b in pairs]
+    half_widths = [100 * z * hypot(a['stderr'], b['stderr']) for a, b in pairs]
+
     fig, ax = plt.subplots(figsize=(5.9, 2.5))
-    xs = range(1, len(rows) + 1)
-    ax.errorbar(list(xs), [100 * r['mean_score'] for r in rows], yerr=[100 * z * r['stderr'] for r in rows], fmt='o', color=BLUE, ecolor=BLUE, elinewidth=2, capsize=2.5, ms=5)
-    a, b = (rows[0], rows[1])
-    ax.annotate('ranks 1 and 2 overlap', (1.5, 100 * a['mean_score'] + 4), xytext=(5, 89), fontsize=12, color=PURPLE, fontweight='bold', arrowprops=dict(arrowstyle='-', color=PURPLE, lw=1.2))
-    ax.set_xticks([1, 5, 10, 15, 20, 25])
-    ax.set_xlim(0, 26)
-    ax.set_ylim(60, 92)
-    ax.set_xlabel('Leaderboard rank (one evaluator, one scaffold)')
-    ax.set_ylabel('Resolved (%)')
+    ax.errorbar(range(1, len(pairs) + 1), gaps, yerr=half_widths, fmt='o',
+                color=BLUE, elinewidth=1.8, capsize=2.5, ms=4.5)
+    ax.axhline(0, color=PURPLE, linestyle='--', linewidth=1.5)
+    ticks = [1, 5, 10, 15, 20, len(pairs)]
+    ax.set_xticks(ticks, [f'{i}–{i + 1}' for i in ticks])
+    ax.set(xlim=(0, len(pairs) + 1), ylim=(-7, 9), yticks=[-5, 0, 5])
+    ax.set_xlabel('Neighboring leaderboard ranks')
+    ax.set_ylabel('Score gap (points)')
     ax.grid(axis='y', color=sp.C['grid'], lw=0.6)
+    ax.set_axisbelow(True)
     sp.save(fig, HERE / 'ranks.svg')
 
 def run_curves():
