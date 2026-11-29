@@ -158,7 +158,7 @@ Running that continuous service takes more than an efficient steady-state replic
 
 The service contract makes that distinction measurable. Offered load is the work arriving at the endpoint, including requests the service may reject; admitted load is the work it accepts. A service-level objective (SLO) specifies the required outcome over a measurement window, such as a latency percentile or successful-request fraction. For language models, request rate alone is insufficient because prompt and output lengths determine different amounts of work. Capacity comparisons must therefore hold the request mix and SLO fixed while measuring how much offered work completes successfully within the targets.
 
-An admitted request passes through routing, preprocessing, queueing, batch formation, model execution, and response delivery, crossing between the host CPU and the accelerator twice on the way (@fig-inference-lifecycle). The host manages admission, tokenization, and detokenization, while the GPU executes the prompt prefill pass and iterative KV-cache decode loop. The figure maps noncompute serving overhead against the time-to-first-token (TTFT) and time-per-output-token (TPOT, the average gap between streamed tokens) latency budgets. For an autoregressive model, prefill processes the prompt and builds cached attention keys and values; decode extends that KV cache as it generates subsequent tokens. Waiting before prefill delays the first token, while competition during decode delays the stream. The scheduler must budget both delays alongside execution time. Batching and cache management govern work within a replica, sharding changes the replica's capacity, and routing and autoscaling distribute demand across replicas.
+An admitted language-model request passes through routing, preprocessing, queueing, batch formation, model execution, and response delivery, crossing between the host CPU and the accelerator twice on the way (@fig-inference-lifecycle). The host manages admission, tokenization, and detokenization, while the GPU executes the prompt prefill pass and iterative KV-cache decode loop. The figure maps noncompute serving overhead against the time-to-first-token (TTFT) and time-per-output-token (TPOT, the average gap between streamed tokens) latency budgets. For an autoregressive model, prefill processes the prompt and builds cached attention keys and values; decode extends that KV cache as it generates subsequent tokens. Waiting before prefill delays the first token, while competition during decode delays the stream. The scheduler must budget both delays alongside execution time. Batching and cache management govern work within a replica, sharding changes the replica's capacity, and routing and autoscaling distribute demand across replicas.
 
 ::: {.column-margin .margin-pointer}
 ↩ Prefill's arithmetic-bound regime and decode's bandwidth floor, measured as MBU, are established in @sec-performance-engineering-fleet-efficiency-metric-dff4.
@@ -442,7 +442,7 @@ A training iteration that takes 2 seconds instead of the usual 1 second slows a 
 
 Failure handling follows those different contracts. Training restores a checkpoint and repeats lost work, charging recovery time to the run. Interactive serving has far less time per request, so redirecting work needs spare capacity and recoverable request state, and substituting a smaller model needs an acceptable quality fallback. SLOs\index{SLO!inference latency bounds} define which failures and delays the service may tolerate, and a recovery mechanism helps only when its added work fits within that contract.
 
-The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained} is the rate of completed requests that meet the stated TTFT and TPOT targets for a fixed request mix. It is the serving counterpart of the useful-progress goodput that coordination protects in training (@sec-vol2-introduction-dim-coord). ML goodput measures how much of the fleet's capacity becomes useful work at the ideal rate; SLO goodput counts only the part of that capacity that completes requests within their targets. A request that misses its contract counts for nothing, however busy the accelerators were while serving it, so increasing arrivals without completing more requests within those targets does not increase useful capacity.
+The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained} is the number of completed requests per second whose responses meet the endpoint's acceptance and latency requirements for a fixed request mix. A ranking service may require a ranked list of acceptable quality by a full-response deadline. A streaming generator may set targets for both TTFT and TPOT. SLO goodput is the serving counterpart of the useful-progress goodput that coordination protects in training (@sec-vol2-introduction-dim-coord). ML goodput measures the fraction of fleet capacity that becomes useful work at the ideal rate. A late or unacceptable response consumes some of that capacity without contributing to SLO goodput.
 
 ::: {.column-margin .margin-pointer}
 ↩ ML goodput, the fraction of fleet capacity that becomes useful work at the ideal rate, and its three factors are established in @sec-performance-engineering-measurement-scale.
@@ -1542,7 +1542,7 @@ The knee occurs where the variable compute cost $(\BatchSize\times \MarginalRequ
 # │
 # │ Goal: Show the batching trade-off as measured on production serving stacks.
 # │ Show: B200 frontier spans ~30× from peak throughput to 100 tok/s/user;
-# │       at 50 tok/s/user GB200 NVL72 delivers ~44× an H100 per GPU, against
+# │       with a 50 tok/s/user minimum GB200 NVL72 delivers ~44× an H100, against
 # │       a ~2.5× gap in peak dense FP8 rate.
 # │ How: Frontier and best rate at a target over
 # │      data/inferencex_dsr1_fp8_1k1k.csv; peak rates from
@@ -1550,70 +1550,64 @@ The knee occurs where the variable compute cost $(\BatchSize\times \MarginalRequ
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, load_series
-from mlsysim.fmt import check, fmt_int, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+
+def _best_observed_point(points, minimum_user_rate):
+    """Select the highest GPU throughput meeting the target, breaking ties by user rate."""
+    eligible = (point for point in points if point[0] >= minimum_user_rate)
+    return max(eligible, key=lambda point: (point[1], point[0]))
 
 # ┌── LEGO ───────────────────────────────────────────────
 class ServingFrontier:
     """Measured throughput-interactivity frontier of LLM serving by accelerator."""
 
     # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
-    rows = load_series("vol2/10_inference/data/inferencex_dsr1_fp8_1k1k.csv").entries
+    series = load_series("vol2/10_inference/data/inferencex_dsr1_fp8_1k1k.csv")
     hardware = (("h100", "H100"), ("h200", "H200"), ("b200", "B200"), ("gb200", "GB200 NVL72"), ("mi355x", "MI355X"))
-    target_tps_user = 50  # scenario assumption: a comfortable streaming rate for chat
+    target_tps_user = 50  # scenario assumption: minimum median output rate per user
     high_tps_user = 100
     h100_fp8 = Hardware.Cloud.H100.compute.precision_flops["fp8"]
     gb200_rack = Hardware.Cloud.GB200_NVL72
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
-    plotted_hw_keys = tuple(hw for hw, _ in hardware)
-    plotted_rows = (lambda rows=rows, keys=plotted_hw_keys: [r for r in rows if r["hardware"] in keys])()
+    observed = {}
     frontiers = {}
+    best_at_target = {}
     for _hw, _ in hardware:
-        _pts = (
-            lambda rows=plotted_rows, hw=_hw: sorted(
-                ((r["interactivity_tok_s_user"], r["output_tok_s_gpu"]) for r in rows if r["hardware"] == hw), key=lambda p: -p[0]
-            )
-        )()
-        _out, _best = [], -1.0
-        for _a, _b in _pts:
-            if _b > _best:
-                _out.append((_a, _b))
-                _best = _b
-        frontiers[_hw] = sorted(_out)
-    h100_at_target = (
-        lambda rows=plotted_rows, t=target_tps_user: max(
-            r["output_tok_s_gpu"] for r in rows if r["hardware"] == "h100" and r["interactivity_tok_s_user"] >= t
-        )
-    )()
-    gb200_at_target = (
-        lambda rows=plotted_rows, t=target_tps_user: max(
-            r["output_tok_s_gpu"] for r in rows if r["hardware"] == "gb200" and r["interactivity_tok_s_user"] >= t
-        )
-    )()
+        _points = [(r["interactivity_tok_s_user"], r["output_tok_s_gpu"]) for r in series.where(hardware=_hw)]
+        observed[_hw] = _points
+        # Descending order visits the highest throughput first when user rates tie.
+        _frontier = []
+        for _point in sorted(_points, reverse=True):
+            if not _frontier or _point[1] > _frontier[-1][1]:
+                _frontier.append(_point)
+        frontiers[_hw] = list(reversed(_frontier))
+        best_at_target[_hw] = _best_observed_point(_points, target_tps_user)
+        check(best_at_target[_hw] in frontiers[_hw], f"{_hw}: best eligible observation must lie on its frontier.")
+    h100_user_rate, h100_at_target = best_at_target["h100"]
+    gb200_user_rate, gb200_at_target = best_at_target["gb200"]
     gen_ratio = gb200_at_target / h100_at_target
     gb200_fp8_per_gpu = gb200_rack.compute.precision_flops["fp8"] / gb200_rack.accelerator_count
     peak_ratio = (gb200_fp8_per_gpu / h100_fp8).to("").magnitude
     b200_peak = max(y for _, y in frontiers["b200"])
     b200_peak_tps_user = max(frontiers["b200"], key=lambda p: p[1])[0]
-    b200_at_high = (
-        lambda rows=plotted_rows, h=high_tps_user: max(
-            r["output_tok_s_gpu"] for r in rows if r["hardware"] == "b200" and r["interactivity_tok_s_user"] >= h
-        )
-    )()
+    _, b200_at_high = _best_observed_point(observed["b200"], high_tps_user)
     b200_span = b200_peak / b200_at_high
-    config_count = len(plotted_rows)
+    config_count = sum(len(points) for points in observed.values())
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
-    check(20 <= gen_ratio <= 80, f"Prose says GB200 is roughly 44x an H100 at 50 tok/s/user, got {gen_ratio:.1f}.")
+    check(20 <= gen_ratio <= 80, f"Prose says GB200 is roughly 44x an H100 with a 50 tok/s/user minimum, got {gen_ratio:.1f}.")
     check(gen_ratio > 5 * peak_ratio, "Prose says the measured gap far exceeds the peak-rate gap.")
     check(10 <= b200_span <= 60, f"Prose says the B200 frontier spans roughly 30x, got {b200_span:.1f}.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     target_tps_user_str = fmt_int(target_tps_user)
     high_tps_user_str = fmt_int(high_tps_user)
-    h100_at_target_str = fmt_int(round(h100_at_target, -1))
-    gb200_at_target_str = fmt_int(round(gb200_at_target, -1))
-    gen_mult_str = fmt_multiple(round(gen_ratio), precision=0)
+    h100_user_rate_str = fmt(h100_user_rate, precision=1)
+    gb200_user_rate_str = fmt(gb200_user_rate, precision=1)
+    h100_at_target_str = fmt_int(round(h100_at_target))
+    gb200_at_target_str = fmt_int(round(gb200_at_target))
+    gen_mult_str = fmt_multiple(gen_ratio, precision=1)
     peak_mult_str = fmt_multiple(round(peak_ratio, 1), precision=1)
     b200_peak_str = fmt_int(round(b200_peak, -2))
     b200_peak_tps_user_str = fmt_int(round(b200_peak_tps_user))
@@ -1622,13 +1616,13 @@ class ServingFrontier:
     config_count_str = fmt_int(config_count)
 ```
 
-While the analytical batching model locates the knee from each model class's ratio of fixed to per-request cost (notebook \ref{nbk-inference-batching-efficiency-curve}), production serving stacks measure the resulting throughput-latency frontier directly. The open InferenceX benchmark serves DeepSeek-R1, a mixture-of-experts reasoning model, with 1,024-token prompts and 1,024-token responses on each accelerator across many combinations of serving framework, parallelism, and concurrency [@semianalysis2026inferencex]. For every configuration it records the output tokens per second each user receives, called interactivity (the reciprocal of TPOT), and the output tokens per second each GPU delivers across all users. @Fig-throughput-interactivity plots `{python} ServingFrontier.config_count_str` such configurations at FP8 precision and traces, for each accelerator, the frontier of configurations that no other configuration beats on both rates.
+While the analytical batching model locates the knee from each model class's ratio of fixed to per-request cost (notebook \ref{nbk-inference-batching-efficiency-curve}), production serving stacks measure the resulting throughput-latency frontier directly. The open InferenceX benchmark serves DeepSeek-R1, a mixture-of-experts reasoning model, with 1,024-token prompts and 1,024-token responses on each accelerator across many combinations of serving framework, parallelism, and concurrency [@semianalysis2026inferencex]. For every configuration it records the median output rate per user, called interactivity (the reciprocal of TPOT), and the output tokens per second each GPU delivers across all users. @Fig-throughput-interactivity plots `{python} ServingFrontier.config_count_str` such configurations at FP8 precision and traces the frontier for each accelerator. Improving either rate beyond a frontier point requires giving up some of the other rate among the observed configurations.
 
-Every frontier in the plot falls as interactivity rises, because a faster stream per user permits fewer concurrent sequences per decode step. The best B200 configuration delivers about `{python} ServingFrontier.b200_peak_str` output tokens per second per GPU when each user receives about `{python} ServingFrontier.b200_peak_tps_user_str` tokens per second. It delivers about `{python} ServingFrontier.b200_at_high_str` when each user must receive at least `{python} ServingFrontier.high_tps_user_str`, a `{python} ServingFrontier.b200_span_mult_str` difference in per-GPU output paid for faster streams. The interactivity target alone moves per-GPU output by that much, so it must be fixed before any two throughput figures can be compared.
+Every frontier in the plot falls as interactivity rises. Batching helps explain the slope. Sharing a decode step among more sequences can raise aggregate output while lengthening the step that each stream waits for. The best B200 configuration delivers about `{python} ServingFrontier.b200_peak_str` output tokens per second per GPU at a median user rate of about `{python} ServingFrontier.b200_peak_tps_user_str` tokens per second. The highest observed per-GPU output falls to about `{python} ServingFrontier.b200_at_high_str` when the minimum median user rate rises to `{python} ServingFrontier.high_tps_user_str`, a `{python} ServingFrontier.b200_span_mult_str` difference in per-GPU output paid for faster streams. Comparing per-GPU output across systems therefore requires a common minimum user rate.
 
-The same frontiers separate hardware generations by more than their datasheets do. At `{python} ServingFrontier.target_tps_user_str` tokens per second per user, the best measured H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU and the best GB200 NVL72 configuration about `{python} ServingFrontier.gb200_at_target_str`, a `{python} ServingFrontier.gen_mult_str` difference. Yet the peak dense FP8 rate of a GB200 GPU is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidates lie mostly beyond peak arithmetic, in memory bandwidth and capacity per GPU, a 72-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. A throughput figure quoted without its latency target therefore says little about either system.
+To size for a median of at least `{python} ServingFrontier.target_tps_user_str` tokens per second per user, select the highest observed per-GPU output among configurations on or to the right of the target line for each accelerator. The selected H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU at a median user rate of `{python} ServingFrontier.h100_user_rate_str`. The selected GB200 NVL72 configuration delivers about `{python} ServingFrontier.gb200_at_target_str` tokens per second per GPU at `{python} ServingFrontier.gb200_user_rate_str` per user, a `{python} ServingFrontier.gen_mult_str` difference in per-GPU output. Yet the peak dense FP8 rate of a GB200 GPU is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidates lie mostly beyond peak arithmetic, in memory bandwidth and capacity per GPU, a 72-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. These selections meet the benchmark's median streaming-rate target. Establishing request-level SLO goodput also requires the endpoint's acceptance and timing measurements.
 
-::: {#fig-throughput-interactivity fig-env="figure" fig-pos="htb" fig-cap="**Throughput versus Interactivity in Measured LLM Serving**: Output tokens per second per GPU against output tokens per second per user for DeepSeek-R1 at FP8 with 1,024-token prompts and responses. Faint points are individual serving configurations (framework, parallelism, and concurrency); each line is the frontier of configurations that no other configuration on the same accelerator beats on both axes. The dashed line marks 50 tokens per second per user. Data from @semianalysis2026inferencex, latest published result per configuration as of October 2026." fig-alt="Scatter plot with frontier lines. The horizontal axis is interactivity in output tokens per second per user from 0 to 280; the vertical axis is output tokens per second per GPU on a logarithmic scale from 1 to 15,000. Five descending frontier lines for H100, H200, B200, GB200 NVL72, and MI355X all fall as interactivity rises. GB200 NVL72 is highest, near 8,000 at low interactivity and about 3,650 at 50 tokens per second per user; B200 starts near 6,300; MI355X and H200 lie below it; H100 is lowest, about 80 at 50 tokens per second per user. A dashed vertical line marks 50 tokens per second per user."}
+::: {#fig-throughput-interactivity fig-env="figure" fig-pos="htb" fig-cap="**Throughput versus Interactivity in Measured LLM Serving**: Each point represents one DeepSeek-R1 FP8 configuration with 1,024-token prompts and responses. Lines interpolate between observed frontier points on each accelerator. A ring marks the highest observed per-GPU output at or above the dashed minimum median user rate. Only measured points provide candidates for sizing. Data from @semianalysis2026inferencex, latest published result per configuration as of October 2026." fig-alt="Scatter plot of median output tokens per second per user against output tokens per second per GPU on a logarithmic vertical axis. Lines connect measured frontier points. Five rings lie just to the right of the dashed vertical target at 50 tokens per second per user. From highest to lowest per-GPU output, the rings mark GB200 NVL72, B200, MI355X, H200, and H100."}
 
 ```{python}
 #| echo: false
@@ -1638,8 +1632,8 @@ The same frontiers separate hardware generations by more than their datasheets d
 # │ Context: @fig-throughput-interactivity.
 # │
 # │ Goal: Plot per-GPU throughput against per-user interactivity by accelerator.
-# │ Show: Faint configuration points, one frontier line per accelerator, and
-# │       the 50 tok/s/user reference.
+# │ Show: Measured configurations and frontier points, one ring per accelerator
+# │       at the best observed point meeting the median user-rate target.
 # │ How: ServingFrontier (above); book_style.setup_plot().
 # │ Provenance: vol2/10_inference/data/inferencex_dsr1_fp8_1k1k.csv
 # │             (@semianalysis2026inferencex) via ServingFrontier; per-GPU
@@ -1650,34 +1644,28 @@ The same frontiers separate hardware generations by more than their datasheets d
 # └─────────────────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
 
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(7.2, 4))
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(book_style.BODY_FIGSIZE[0], 4))
 _C = ServingFrontier
-_col = {
-    "h100": COLORS["BrownLine"],
-    "h200": COLORS["VioletLine"],
-    "b200": COLORS["BlueLine"],
-    "gb200": COLORS["GreenLine"],
-    "mi355x": COLORS["RedLine"],
+_styles = {
+    "h100": (COLORS["BrownLine"], "o"),
+    "h200": (COLORS["VioletLine"], "s"),
+    "b200": (COLORS["BlueLine"], "^"),
+    "gb200": (COLORS["GreenLine"], "D"),
+    "mi355x": (COLORS["RedLine"], "v"),
 }
 for _hw, _name in _C.hardware:
-    _pts = [r for r in _C.plotted_rows if r["hardware"] == _hw]
-    ax.scatter(
-        [r["interactivity_tok_s_user"] for r in _pts],
-        [r["output_tok_s_gpu"] for r in _pts],
-        s=10,
-        color=_col[_hw],
-        alpha=0.25,
-        edgecolor="none",
-        zorder=2,
-    )
-    _f = _C.frontiers[_hw]
-    ax.plot([p[0] for p in _f], [p[1] for p in _f], "-o", ms=3.5, lw=1.8, color=_col[_hw], label=_name, zorder=3)
-ax.axvline(_C.target_tps_user, color=COLORS["primary"], ls="--", lw=1, zorder=1)
-ax.text(_C.target_tps_user + 3, 9e3, f"{_C.target_tps_user} tokens/s per user", fontsize=9, color=COLORS["primary"], va="top")
+    _color, _marker = _styles[_hw]
+    _x, _y = zip(*_C.observed[_hw])
+    ax.scatter(_x, _y, s=10, color=_color, alpha=0.25, edgecolor="none", zorder=2)
+    _x, _y = zip(*_C.frontiers[_hw])
+    ax.plot(_x, _y, marker=_marker, ms=3.5, lw=1.5, color=_color, label=_name, zorder=3)
+ax.axvline(_C.target_tps_user, color=COLORS["primary"], ls="--", lw=1, zorder=1, label=f"Minimum {_C.target_tps_user} tokens/s per user")
+_x, _y = zip(*_C.best_at_target.values())
+ax.scatter(_x, _y, s=95, facecolors="none", edgecolors=COLORS["primary"], linewidths=1.3, label="Best meeting minimum", zorder=4)
 ax.set_yscale("log")
 ax.set_xlim(0, 280)
 ax.set_ylim(1, 1.5e4)
-ax.set_xlabel("Interactivity: output tokens/s per user (1 / TPOT)")
+ax.set_xlabel("Median output tokens/s per user (1 / TPOT)")
 ax.set_ylabel("Output tokens/s per GPU (log scale)")
 ax.legend(loc="upper right", fontsize=9, frameon=True, framealpha=0.95)
 plt.show()
@@ -5052,7 +5040,7 @@ class HardwareSetupSharding:
 
 ### Memory and latency triggers for model sharding {#sec-inference-scale-sharding-becomes-necessary-81d4}
 
-A single-GPU replica fails when model weights overflow its HBM capacity or when its serial forward pass takes too long to meet the endpoint's TTFT and TPOT targets. Model sharding addresses the memory and latency rows of @tbl-distribution-triggers through different mechanisms, and the timing analysis below determines whether parallel execution repays its communication cost.
+A single-GPU replica fails when model weights overflow its HBM capacity or when its serial forward pass takes too long to meet the endpoint's latency targets, such as TTFT and TPOT for a streaming generator. Model sharding addresses the memory and latency rows of @tbl-distribution-triggers through different mechanisms, and the timing analysis below determines whether parallel execution repays its communication cost.
 
 The first driver is memory capacity. If the selected representation must remain in accelerator memory but does not fit on one device, the replica needs multiple devices. For a model with $\Parameters$ parameters at precision $\NumericBitWidth$ bits, @eq-weight-memory gives the weight payload before metadata and runtime state:
 
@@ -6466,7 +6454,7 @@ Backpressure propagation\index{Backpressure!propagation} complements the breaker
 
 Backpressure works only when the request contract propagates through the whole serving graph. The gateway converts the client timeout into an absolute deadline and every downstream stage subtracts elapsed time before admitting more work. If the client disconnects or the deadline expires, cancellation must reach queued CPU work, accelerator batches, retrieval calls, and streamed output. A canceled request that remains in a continuous batch is zombie work\index{Zombie work!canceled request drain}: it consumes KV pages and decode bandwidth while producing no useful response. Some kernels cannot be interrupted mid-launch, so cancellation commonly takes effect at the next batch or token boundary; the scheduler must measure that cancellation lag rather than promise instantaneous preemption.
 
-The same request identifier must connect routing, queueing, prefill, decode, cache allocation, and response streaming. A useful serving trace records admitted and rejected requests, queue delay, TTFT, TPOT, input and output tokens, cache pages, batch membership, preemptions, cancellations, and fallback decisions. Because aggregate accelerator utilization cannot distinguish useful work from late or canceled work, two request-level metrics close that gap. SLO goodput reports how much completed work met its contract, while the **wasted-token rate**\index{Wasted-token rate!definition} measures the fraction of generated tokens spent on requests that were canceled, timed out, or delivered after their deadline, capturing the execution the system performed after the result had lost value.
+For a streaming generator, the same request identifier must connect routing, queueing, prefill, decode, cache allocation, and response delivery. A useful serving trace records admitted and rejected requests, queue delay, TTFT, TPOT, input and output tokens, cache pages, batch membership, preemptions, cancellations, and fallback decisions. Because aggregate accelerator utilization cannot distinguish useful work from late or canceled work, two request-level metrics close that gap. SLO goodput reports how much completed work met its contract, while the **wasted-token rate**\index{Wasted-token rate!definition} measures the fraction of generated tokens spent on requests that were canceled, timed out, or delivered after their deadline.
 
 A saturated LLM fleet operating under severe KV cache pressure has three workload-specific relief options. Engines can apply context eviction\index{Context eviction!KV cache pressure} through an explicitly supported sliding-window or approximate policy with a quality check, or truncate retained history and recompute its state. Silently dropping old KV entries is not equivalent to recomputing a shorter conversation, because later cached states already depend on the earlier context. Disabling speculative execution reduces draft work, but reclaiming its memory also requires unloading draft weights and releasing the associated cache state. Finally, fallback routing\index{Fallback routing!graceful degradation} can send eligible requests to a smaller model with available capacity, provided that model meets the application's fallback quality contract.
 
@@ -8567,7 +8555,7 @@ When model state exceeds device memory, sharding spreads a replica across accele
 ::: {.callout-takeaways title="Serving capacity is constrained by its contract"}
 
 * **Serving cost recurs throughout deployment**: Training is paid per model version, while inference expense accrues with traffic (principle \ref{pri-serving-cost-dominance}). In the chapter's high-volume recommendation scenario, lifetime serving cost reaches `{python} InferenceEconomics.leverage_ratio_mult_str` the training cost, making efficiency a recurring lever, measured as cost per completed request at a fixed request mix, quality, and SLO.
-* **SLO goodput is the capacity measure**: A serving fleet's capacity is the rate of completed requests that meet their TTFT and per-token targets for a fixed request mix, so batching, sharding, caching, and autoscaling help only when they raise that rate. Aggregate throughput overstates capacity whenever queueing, first-token delay, or slow token delivery makes completed work miss its contract.
+* **SLO goodput is the capacity measure**: With the request mix fixed, count completions per second that meet the endpoint's acceptance and latency requirements. A faster batch can raise raw throughput while lowering goodput if more ranked lists arrive after their deadline or more generated streams miss their first-token or token-cadence target.
 * **Batching trades waiting for reuse**: Throughput saturates past a knee set by the ratio of fixed to per-request batch cost, and a batching window caps formation delay but not queueing for a busy replica. Little's law then sizes the concurrency and replica count that a target rate and mean latency imply.
 * **Decode turns memory into capacity**: Long-prompt prefill often binds on compute, while small-batch decode rereads active weights and expands private KV state token by token (principle \ref{pri-autoregressive-bottleneck}). Continuous batching, PagedAttention, prefix reuse, and KV compression matter because they convert scarce HBM bandwidth and memory into admitted requests.
 * **Prefill and decode compete for a shared worker**: A monolithic long-prompt prefill lands in every active stream's token gap. Chunked prefill bounds that gap by moving the cost into the long prompt's own time to first token, while separate prefill and decode pools remove the interference only when their KV-cache transfer is repaid in SLO goodput.

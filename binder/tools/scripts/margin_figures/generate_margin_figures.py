@@ -196,7 +196,7 @@ def ch01_delay_composition_bar():
     ax.plot([0, total], [y + h + 0.10] * 2, color=TIME, lw=0.8)
     for xe in (0, total):
         ax.plot([xe, xe], [y + h + 0.06, y + h + 0.14], color=TIME, lw=0.6)
-    ax.text(total / 2, y + h + 0.20, f"{total:.1f} ms before braking", ha="center", va="bottom",
+    ax.text(total / 2, y + h + 0.20, f"{total:.1f} ms subtotal", ha="center", va="bottom",
             color=TIME, fontsize=4.8, fontweight="bold")
     ax.set_xlim(-1, total + 1); ax.set_ylim(0, 1); _clean(ax)
     return fig, [f"{total:.1f} milliseconds", f"{backbone:.0f} milliseconds", f"{lease:.0f} milliseconds"]

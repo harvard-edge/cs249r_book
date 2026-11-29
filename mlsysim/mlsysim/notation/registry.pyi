@@ -3361,7 +3361,7 @@ class NotationRegistry:
     PreTriggerWindowDuration: NotationSymbol  # length of the ring-buffer window before an intervention trigger that the logger freezes and keeps ($T_{\text{pre}}$) [s]
     PreactivationMatrix: NotationSymbol  # preactivation matrix of one layer for a batch, one example per row ($\mathbf{Z}$)
     PreactivationVector: NotationSymbol  # preactivation vector of one layer for one example, the logit vector at the output layer ($\mathbf{z}$)
-    PrebrakeDelay: NotationSymbol  # time from the capture of the frame that first shows a hazard to the onset of retarding force ($\tau_{\text{delay}}$) [s]
+    PrebrakeDelay: NotationSymbol  # delay charged before braking on the specified response path ($\tau_{\text{delay}}$) [s]
     PrebrakeDelayCeiling: NotationSymbol  # largest pre-brake delay that still lets the machine stop within its clearance, clearance minus margins and braking distance divided by speed ($\tau_{\text{delay},\max}$) [s]
     PredecessorGraphVertex: NotationSymbol  # vertex at the tail of a precedence edge, whose output the edge's head vertex needs before it can start ($u$)
     PredicateLipschitzConstant: NotationSymbol  # Lipschitz constant of a signal temporal logic predicate's margin with respect to the weighted state norm, the largest margin change per unit of normalized state discrepancy ($L_{\phi}$) [varies]
