@@ -56,11 +56,11 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     ['deadline', 'Earlier deadline']
   ]);
   scenario.dataset.carbonScenario = '';
-  const overhead = select('Overheads', [
+  const overhead = select('Shift overhead', [
     ['unknown', 'Not quantified'],
-    ['smaller', 'Assume smaller'],
-    ['equal', 'Assume equal'],
-    ['larger', 'Assume larger']
+    ['smaller', 'Below avoided emissions'],
+    ['equal', 'Equal to avoided emissions'],
+    ['larger', 'Above avoided emissions']
   ]);
   overhead.dataset.carbonOverhead = '';
   const live = document.createElement('p');
@@ -83,7 +83,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     visualCameraIndex = i;
     root.dataset.visualCameraIndex = String(i);
     if (!stageNode || stageNode.clientWidth >= 560) { if (stageNode) stageNode.scrollLeft = 0; return; }
-    stageNode.scrollLeft = Math.max(0, (i < 2 ? 195 : 380) * art.getBoundingClientRect().width / 560 - stageNode.clientWidth / 2);
+    stageNode.scrollLeft = Math.max(0, (i < 2 ? 195 : i === 6 ? 280 : 380) * art.getBoundingClientRect().width / 560 - stageNode.clientWidth / 2);
   }
 
   function state(i) {
@@ -121,7 +121,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
       const ok = s.feasible && s.benefit === 'conditional-saving', bad = !s.feasible || s.benefit === 'conditional-increase';
       overlay.append(
         svg('rect', { x: 100, y: 255, width: 360, height: 19, rx: 3, fill: ok ? '#dcfce7' : bad ? '#fee2e2' : '#fef3c7', stroke: ok ? '#16a34a' : bad ? '#dc2626' : '#d97706', 'stroke-width': 1.5 }),
-        svg('text', { x: 280, y: 268, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 700, fill: ok ? '#14532d' : bad ? '#991b1b' : '#92400e' }, !s.feasible ? '✕ Infeasible schedule: constraint violated' : s.benefit === 'conditional-saving' ? '✓ CO2,net > 0: net carbon savings' : s.benefit === 'break-even' ? '= Break-even: avoided equals overhead' : s.benefit === 'conditional-increase' ? '✕ CO2,net < 0: overhead exceeds savings' : '? Conditional: net savings require avoided > overheads')
+        svg('text', { x: 280, y: 268, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 700, fill: ok ? '#14532d' : bad ? '#991b1b' : '#92400e' }, !s.feasible ? '✕ Infeasible schedule: constraint violated' : s.benefit === 'conditional-saving' ? 'Avoided emissions exceed overheads · shift saves carbon' : s.benefit === 'break-even' ? 'Avoided emissions equal overheads · break-even' : s.benefit === 'conditional-increase' ? 'Overheads exceed avoided emissions · shift emits more' : '? Conditional: net savings require avoided > overheads')
       );
     }
     capacity.setAttribute('fill', scenario.value === 'capacity' ? '#f1f5f9' : '#EAF1F8');
@@ -138,6 +138,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     job.setAttribute('stroke', s.checked && !s.feasible ? '#dc2626' : '#16a34a');
     live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.checked && !s.feasible ? 'blocked' : s.checkpoint ? 'waiting' : 'not started'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
     ledger.textContent = i < 5 ? 'Net carbon not yet evaluated. The checkpoint enables waiting; it does not prove that waiting saves carbon.' : `Charges included: checkpoint/restart + idle standby + migration/transfer (when incurred). ${i < 6 ? 'Compare these with avoided execution emissions.' : !s.feasible ? 'This proposed schedule is infeasible; no saving is claimed.' : s.benefit === 'conditional-saving' ? 'Under the selected smaller-overhead assumption, the shift reduces net carbon.' : s.benefit === 'break-even' ? 'Under the selected equal-overhead assumption, the shift breaks even.' : s.benefit === 'conditional-increase' ? 'Under the selected larger-overhead assumption, the shift increases net carbon.' : 'Feasible, but net savings are unproven until avoided and induced emissions are quantified.'}`;
+    if (i === 6) steps[i].description = ledger.textContent;
     root.dataset.originalState = JSON.stringify(s);
     camera(i);
   }
@@ -148,7 +149,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     layout: 'compact',
     viewControls: settings,
     title: 'When is waiting for a lower-carbon window actually useful?',
-    intro: 'Evaluate 3 temporal scheduling constraints and 3 shift-overhead carbon terms to see when deferring a checkpointed job reduces net emissions.',
+    intro: 'Choose a schedule, predict whether the job can finish, and compare its avoided emissions with the cost of waiting.',
     scope: 'Three-lane carbon-aware scheduling timeline (Grid signal CO2,grid(t), Job state, and Capacity headroom N(t)) with interactive constraint and overhead comparisons. The grid curve is schematic; waiting reduces net carbon only when avoided execution emissions exceed checkpoint, idle standby, and migration overheads.',
     steps,
     render(i, { stage, details }) {

@@ -754,11 +754,36 @@
       popover.style.removeProperty('max-height');
       if (returnFocus) keysButton.focus({ preventScroll: true });
     }
+    // Moving a diagram into or out of a dialog resets its native scrollports. Keep
+    // the inspected area, including a reader's manual pan or a half-finished move.
+    function captureDiagramView() {
+      const ports = [stage, ...stage.querySelectorAll(':not(svg, svg *)')].filter(node => {
+        const style = getComputedStyle(node);
+        return [style.overflowX, style.overflowY].some(value => value === 'auto' || value === 'scroll');
+      });
+      const views = ports.map(node => ({ node,
+        x: node.scrollWidth > node.clientWidth ? (node.scrollLeft + node.clientWidth / 2) / node.scrollWidth : null,
+        y: node.scrollHeight > node.clientHeight ? (node.scrollTop + node.clientHeight / 2) / node.scrollHeight : null
+      }));
+      return () => {
+        // A previously fitting scene has no pan position. Its lesson can now frame the
+        // committed step at the new size. Never redraw a paused interpolation.
+        if (target == null && views.some(({ node, x, y }) =>
+          (x === null && node.scrollWidth > node.clientWidth) || (y === null && node.scrollHeight > node.clientHeight))) {
+          render(index, compact ? { stage, details, assumptions, index, step: steps[index] } : { stage, details, index, step: steps[index] });
+        }
+        for (const { node, x, y } of views) {
+          if (x !== null) node.scrollLeft = x * node.scrollWidth - node.clientWidth / 2;
+          if (y !== null) node.scrollTop = y * node.scrollHeight - node.clientHeight / 2;
+        }
+      };
+    }
     let dialogBody = null, onEscape = null;
     function closeExpanded() {
       if (!dialog) return;
       pause();
       const current = dialog;
+      const restoreDiagramView = captureDiagramView();
       dialog = null;
       dialogBody = null;
       expandButton.hidden = false;
@@ -767,6 +792,7 @@
       placeholder = null;
       if (current.open) current.close();
       current.remove();
+      restoreDiagramView();
       const focusTarget = restoreFocus;
       restoreFocus = null;
       if (focusTarget?.isConnected) {
@@ -780,6 +806,7 @@
       if (destroyed || dialog) return;
       pause();
       if (compact) closePopover(false);
+      const restoreDiagramView = captureDiagramView();
       restoreFocus = event?.currentTarget === expandButton ? expandButton : document.activeElement;
       expandButton.hidden = true;
       placeholder = document.createComment('Original figure position');
@@ -810,6 +837,7 @@
       } else dialog.append(close, root);
       document.body.append(dialog);
       dialog.showModal();
+      restoreDiagramView();
       if (compact) scheduleDock();
     }
     listen(expandButton, 'click', expand);

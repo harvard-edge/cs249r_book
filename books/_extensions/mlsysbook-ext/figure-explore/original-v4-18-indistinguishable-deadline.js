@@ -14,47 +14,73 @@ window.MLSysFigureLessons["original-v4-18-indistinguishable-deadline"]=async(roo
  const add=(tag,attrs={},text)=>{const el=mk(tag,attrs,text);overlay.append(el);return el;};
  add('path',{d:`M${(vb.x+W*.08).toFixed(1)},${(vb.y+H*.08).toFixed(1)}h${(W*.84).toFixed(1)}v${(H*.84).toFixed(1)}h-${(W*.84).toFixed(1)}z`,fill:'none',stroke:'none','data-mlsys-focus':''});
  const lerp=(a,b,t)=>a+(b-a)*t;
- const routePt=(pts,p)=>{if(pts.length===1)return pts[0];const lens=pts.slice(1).map((b,i)=>Math.hypot(b[0]-pts[i][0],b[1]-pts[i][1]));const tot=lens.reduce((s,x)=>s+x,0)||1;let rem=Math.max(0,Math.min(1,p))*tot,j=0;while(j<lens.length-1&&rem>lens[j]){rem-=lens[j];j++;}const q=lens[j]?rem/lens[j]:1;return[lerp(pts[j][0],pts[j+1][0],q),lerp(pts[j][1],pts[j+1][1],q)];};
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Approach with identical observations at 1.30 m/s", "description": "In panels (a) and (b), both bases approach the 1.10 m harm boundary at v = 1.30 m/s while panel (c) shows identical teal sensor traces—no passive channel distinguishes dry concrete from clear hydraulic film yet."}, {"label": "Reach the action deadline unbeaten", "description": "At the vertical red action deadline (x = 435 in panel c), a state-specific brake would have to begin now, yet dry and film observation histories remain 100% identical."}, {"label": "Issue the same brake command", "description": "Crossing the action deadline commits the same brake command in both worlds (133.6 ms pre-brake delay plus 0.19 m localization, margin, and tracking overhead)."}, {"label": "Diverge too late: 0.969 m dry vs. 2.132 m oil", "description": "Wheel-slip traces in panel (c) finally separate inside the pink late-separation zone—after the deadline: dry floor (a = 2.0 m/s²) stops short at 0.969 m < 1.10 m, whereas hidden oil film (a = 0.49 m/s²) needs 2.132 m and overruns the harm boundary."}, {"label": "Enforce the 1.00 m/s inspected-floor restriction", "description": "Without a timely pre-deadline detector, the permission path must bound speed for the worst credible unseparated floor: cutting aisle speed 23.1% to 1.00 m/s on inspected floors (a = 1.18 m/s²) brings total stop down to 0.831 m < 1.10 m."}];
+ // SI inputs from the WarehouseFinishedStopAtAisleSpeed, OilFilm and Restricted scenarios.
+ const model={
+  "clearance": 1.1,
+  "delay": 0.1336,
+  "allowance": 0.19,
+  "jerk": 7.111111111111111,
+  "aisleSpeed": 1.3,
+  "restrictedSpeed": 1.0,
+  "dryDecel": 2.0,
+  "filmDecel": 0.4903325,
+  "controlledDecel": 1.1767979999999998
+};
+ // All four comparisons have an acceleration plateau in the chapter's jerk-limited stop.
+ function requiredClearance(speed,deceleration){
+  const brake=speed*speed/(2*deceleration)+speed*deceleration/(2*model.jerk);
+  return speed*model.delay+brake+model.allowance;
+ }
+ const dry=requiredClearance(model.aisleSpeed,model.dryDecel);
+ const film=requiredClearance(model.aisleSpeed,model.filmDecel);
+ const slowerFilm=requiredClearance(model.restrictedSpeed,model.filmDecel);
+ const controlled=requiredClearance(model.restrictedSpeed,model.controlledDecel);
+ const metres=value=>`${value.toFixed(3)} m`;
+ const available=`${model.clearance.toFixed(2)} m`;
+ const steps=[
+  {label:'Approach with matching observations',description:'The two machines approach at the same speed. Their cameras and lidar provide the same history on dry concrete and on hidden film in this example.'},
+  {label:'Reach the action deadline',description:'A floor-specific response would have to begin now. The sensor histories still coincide.'},
+  {label:'Issue the same brake command',description:'Both machines receive the same brake command. The floor determines how much deceleration that command can produce.'},
+  {label:'Observe the late separation',description:`The film trace diverges after the action deadline. At ${model.aisleSpeed.toFixed(2)} m/s the known components require ${metres(dry)} of clearance on dry concrete and ${metres(film)} on film, against ${available} available.`},
+  {label:'Distinguish the controlled-floor case',description:`Even at ${model.restrictedSpeed.toFixed(2)} m/s the hidden film requires ${metres(slowerFilm)}. Withhold this mode on the unresolved route. A separate inspected route with a maintained friction floor requires ${metres(controlled)} under the same partial timing model. Operation still needs qualified dispatch-to-admission timing and stopping reserve.`}
+ ];
 
  const scanLine=add('line',{x1:140,x2:140,y1:296,y2:430,stroke:'#007A87','stroke-width':2.5,'stroke-dasharray':'5 3','data-motion-object':'true'});
  const dryCar=add('circle',{cx:95,cy:112,r:8,fill:'#1A4D3E',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
  const oilCar=add('circle',{cx:435,cy:112,r:8,fill:'#A51C30',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
  const badgeDry=add('text',{x:175,y:44,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#1A4D3E',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
  const badgeOil=add('text',{x:515,y:44,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#A51C30',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
- const scanXs=[220,435,485,575,435];
- const dryXs=[115,175,210,250,228];
- const oilXs=[455,515,565,638,568];
+ const scanXs=[220,435,485,575,575];
+ const dryXs=[115,175,210,250,250];
+ const oilXs=[455,515,565,638,638];
  const readouts=[
-  'Pre-deadline approach (v = 1.30 m/s): y_dry(t) ≡ y_film(t) in panel (c) · state unseparated',
-  'Action deadline t* reached: identical observation histories leave 0 bits to select a film-only brake early',
-  'Common brake triggered (τ_delay = 133.6 ms, overhead = 0.19 m): physical friction now governs outcome',
-  'Late separation (t > t*): dry stops at 0.969 m (< 1.10 m) · hidden oil film needs 2.132 m → OVERRUNS 1.10 m',
-  'Qualified restriction: inspected floors + v = 1.00 m/s (−23.1%, a = 1.18 m/s²) → 0.831 m stop (< 1.10 m)'
+  `Approach at ${model.aisleSpeed.toFixed(2)} m/s · dry and film observations match.`,
+  'Action deadline reached · the available histories still support both floors.',
+  'Common brake command · traction remains unknown at the decision.',
+  `Known-component clearance: dry ${metres(dry)} · film ${metres(film)} · available ${available}.`,
+  `At ${model.restrictedSpeed.toFixed(2)} m/s: unresolved film ${metres(slowerFilm)} · separately controlled floor ${metres(controlled)} before dispatch-to-admission and reserve.`
  ];
  function paint(from,to,p){
   const idx=p<1?from:to;
   const sx=lerp(scanXs[from],scanXs[to],p),dx=lerp(dryXs[from],dryXs[to],p),ox=lerp(oilXs[from],oilXs[to],p);
   scanLine.setAttribute('x1',sx);scanLine.setAttribute('x2',sx);
-  scanLine.setAttribute('stroke',idx===3?'#A51C30':idx===4?'#1A4D3E':'#007A87');
+  scanLine.setAttribute('stroke',idx>=3?'#A51C30':'#007A87');
   dryCar.setAttribute('cx',dx);oilCar.setAttribute('cx',ox);
-  oilCar.setAttribute('fill',idx===4?'#1A4D3E':'#A51C30');
-  badgeDry.textContent=idx===4?'restricted 1.00 m/s: 0.831 m':idx>=3?'dry 1.30 m/s: 0.969 m (safe)':'v = 1.30 m/s';
-  badgeOil.setAttribute('fill',idx===4?'#1A4D3E':'#A51C30');
-  badgeOil.textContent=idx===4?'inspected floor: 0.831 m (safe)':idx>=3?'oil 1.30 m/s: 2.132 m (overrun!)':'v = 1.30 m/s (hidden film)';
+  badgeDry.textContent=idx>=3?`dry at ${model.aisleSpeed.toFixed(2)} m/s: ${metres(dry)} required`:`${model.aisleSpeed.toFixed(2)} m/s`;
+  badgeOil.textContent=idx>=3?`film at ${model.aisleSpeed.toFixed(2)} m/s: exceeds clearance`:`${model.aisleSpeed.toFixed(2)} m/s · hidden film`;
   readout.textContent=readouts[idx];
-  invariant.textContent='Observational indistinguishability: if y_safe(t) = y_hazard(t) through t*, permission must qualify one action for all unseparated states.';
-  root.dataset.values=JSON.stringify({step:idx,d_dry_m:0.969,d_oil_m:2.132,d_restricted_m:0.831,d_clear_m:1.10});
+  invariant.textContent='Permission requires an action qualified for every floor consistent with the observations at the deadline. The two illustrated histories belong to this observation policy.';
+  root.dataset.values=JSON.stringify({step:idx,d_dry_m:dry,d_oil_m:film,d_restricted_m:controlled,d_slower_film_m:slowerFilm,d_clear_m:model.clearance});
  }
 
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why does late sensor separation fail to save a high-speed approach on hidden film?",
-  intro:"Advance both worlds past the action deadline at 1.30 m/s to see why dry stopping at 0.969 m and oil overrun at 2.132 m force a 1.00 m/s restriction.",
-  scope:"mlsysim OilFilm & WarehouseRestrictedTransit scenarios (new-explore-batch.calc.py): D_clear = 1.10 m, \u03c4_delay = 133.6 ms, fixed overhead = 0.19 m; at v = 1.30 m/s dry concrete (a = 2.0 m/s\u00b2) requires 0.969 m while clear oil film (a = 0.49 m/s\u00b2) requires 2.132 m; inspected-floor restricted mode (v = 1.00 m/s, a = 1.18 m/s\u00b2) requires 0.831 m.",
+  intro:'Advance two matching observation histories through the brake deadline. Then check whether a slower approach can qualify the route.',
+  scope:`The chapter’s jerk-limited stop adds delay travel and fixed positional allowances. These are known-component clearance requirements; dispatch-to-admission timing and operating reserve still need qualification. The drawing shows the ${model.aisleSpeed.toFixed(2)} m/s pair throughout. The ${model.restrictedSpeed.toFixed(2)} m/s inspected-floor example assumes an independently maintained friction floor.`,
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}

@@ -337,8 +337,8 @@ const spec = {
       "values": [
         "Registered",
         "env_r18_01 (bound via correlated evidence)",
-        "Not confirmed stopped (1 / 2 DAG edges)",
-        "Not established (0 / 2 DAG edges)",
+        "Pending shutdown confirmation",
+        "Pending artifact preservation",
         "Owned (awaiting cleanup DAG predecessors)"
       ],
       "facts": {
@@ -579,7 +579,7 @@ const spec = {
     },
     {
       "label": "Retain an unconfirmed release",
-      "description": "If the release call times out or returns only transport acceptance, execution follows the lower red arrow into the dotted red box (Retained, owned · release unconfirmed), keeping env_r18_01 on record for retry or escalation.",
+      "description": "A timeout or transport receipt leaves release unconfirmed. The owner reconciles the outcome for env_r18_01. A further attempt needs admission under the endpoint’s repeat contract, the same logical release identity, and a fresh attempt identity.",
       "text": {
         "closedhead": "Closure gate",
         "retainedhead": "Retained, owned",
@@ -592,7 +592,7 @@ const spec = {
         "artifact": "external artifacts preserved",
         "release": "timeout / unconfirmed",
         "closed": "not closed",
-        "retained": "release unconfirmed; retry"
+        "retained": "reconcile release outcome"
       },
       "values": [
         "Registered",

@@ -18,7 +18,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Assemble bounded context and invoke model", "description": "In phases 1 and 2, the runtime compiles state and budgets into a prompt and invokes the model, which emits an untrusted action proposal carrying zero execution authority."}, {"label": "Authorize and execute the tool", "description": "In phase 3, the runtime validates schema, policy, and grants before dispatching phase 4 tool execution; phase 5 records the external outcome (marking timed-out calls unknown, never assumed)."}, {"label": "Bypass phase 4 on rejected proposals", "description": "When phase 3 denies an out-of-policy proposal, the red dashed arc routes structured error feedback directly into phase 5 observation history without touching any external tool."}, {"label": "Pause in Wait without exiting", "description": "Proposals requiring human approval in phase 3 or pending background jobs in phase 6 enter the dashed Wait state and resume cleanly once settled rather than terminating."}, {"label": "Assess evidence for next turn or acceptance", "description": "In phase 6, the runtime checks phase 5 external evidence against the contract—looping back to phase 1 when incomplete, or entering green Accept deliverable once independent checks pass."}, {"label": "Stop without acceptance on exhausted budgets", "description": "If step, token, or wall-clock budgets expire—or a timed-out tool leaves state unknown—phase 6 exits to red Stop without acceptance (failed, unresolved, or escalated) rather than trusting model self-reports."}];
+ const steps=[{"label": "Assemble bounded context and invoke model", "description": "In phases 1 and 2, the runtime compiles state and budgets into a prompt and invokes the model, which emits an untrusted action proposal carrying zero execution authority."}, {"label": "Authorize and execute the tool", "description": "In phase 3, the runtime validates schema, policy, and grants before dispatching phase 4 tool execution; phase 5 records the external outcome (marking timed-out calls unknown, never assumed)."}, {"label": "Bypass phase 4 on rejected proposals", "description": "When phase 3 denies an out-of-policy proposal, the red dashed arc routes structured error feedback directly into phase 5 observation history without touching any external tool."}, {"label": "Pause in Wait without exiting", "description": "Proposals requiring human approval in phase 3 or pending background jobs in phase 6 enter the dashed Wait state and resume cleanly once settled rather than terminating."}, {"label": "Case A: Accept a verified repair", "description": "In this case the required regression test passes. Phase 5 records the result, and phase 6 accepts the repair because that evidence meets the completion contract."}, {"label": "Case B: Stop with the repair unresolved", "description": "Consider the same repair with a different test outcome. The test runner times out and the remaining budget expires before the runtime can obtain a result. Phase 6 stops with the repair unresolved."}];
 
  const phases=[[30,30,220,64,'#7C3AED'],[320,30,220,64,'#0284C7'],[610,30,220,64,'#7C3AED'],[610,250,220,64,'#D97706'],[320,250,220,64,'#7C3AED'],[30,250,220,64,'#7C3AED'],[170,126,220,48,'#64748b'],[30,370,190,54,'#16A34A'],[270,370,250,54,'#DC2626']];
  const hi=phases.map(([x,y,w,h,c])=>add('rect',{x:x-2.5,y:y-2.5,width:w+5,height:h+5,rx:6,fill:c,'fill-opacity':'.11',stroke:c,'stroke-width':2.2,visibility:'hidden'}));
@@ -39,17 +39,17 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   'Phases 3 → 4 → 5: Runtime authorizes → Tool executes → Runtime logs outcome (timeout = unknown)',
   'Phase 3 → 5 exception: Rejected proposal skips Phase 4 completely; error recorded as observation',
   'Wait detour: Needs approval / async job pauses turn in Wait (resumes; not a terminal exit)',
-  'Phase 6 → Accept: Independent phase 5 evidence satisfies contract → deliverable accepted',
-  'Phase 6 → Stop without acceptance: Budget exhausted or outcome unknown → failed, unresolved, or escalated'
+  'Case A · Required test passed → completion contract met → accept repair',
+  'Case B · Test result unknown + budget exhausted → stop with repair unresolved'
  ];
  function paint(from,to,p){
   const idx=p<1?from:to,moving=from!==to&&p<1;
   hi.forEach((el,k)=>el.setAttribute('visibility',activeSet[idx].includes(k)?'visible':'hidden'));
   const s=from!==to?segs[to]:segs[idx],q=from!==to?p:1,[x,y]=routePt(s,q);
   tok.setAttribute('visibility',moving?'visible':'hidden');
-  tok.setAttribute('cx',x);tok.setAttribute('cy',y);tok.setAttribute('fill',cols[idx]);
+  tok.setAttribute('cx',x);tok.setAttribute('cy',y);tok.setAttribute('fill',cols[moving?to:idx]);
   tag.setAttribute('fill',cols[idx]);
-  tag.textContent=['Proposal ≠ execution','Authorized → Phase 4 → Phase 5','Rejected: Phase 4 untouched','Paused in Wait (resumable)','Contract met → Accepted','Unresolved → Escalate'][idx];
+  tag.textContent=['Proposal ≠ execution','Authorized → Phase 4 → Phase 5','Rejected: Phase 4 untouched','Paused in Wait (resumable)','Case A · Repair accepted','Case B · Repair unresolved'][idx];
   readout.textContent=readouts[idx];
   invariant.textContent='Responsibility boundary: only Phase 3 authorizes Phase 4 side effects, and only Phase 5 external evidence can justify Phase 6 acceptance.';
   root.dataset.values=JSON.stringify({step:idx,phase_count:6,tool_touched:idx===1});
@@ -58,7 +58,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why can a model proposal never execute or self-certify without runtime gates?",
-  intro:"Trace a turn across all 6 lifecycle phases to contrast authorized tool execution, rejected proposals, approval waits, and contract-verified acceptance.",
+  intro:"Follow the runtime from proposal to authorization, then compare how the same repair can end with a passing test or an unresolved timeout.",
   scope:"Six-phase agent turn responsibility model: Runtime (phases 1, 3, 5, 6), Model (phase 2 proposal only), and Tool (phase 4 authorized execution), plus exception arcs for rejected calls, approval/background waits, next-turn loops, and unresolved stops.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},

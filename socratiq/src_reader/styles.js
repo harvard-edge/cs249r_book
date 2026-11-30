@@ -106,6 +106,7 @@ export const readerStyles = `
     transition: background-color .16s ease, box-shadow .16s ease, transform .16s ease;
   }
 
+  .reader-launcher[data-over-player]:not(:focus-visible) { opacity: 0; pointer-events: none; }
   .reader-launcher:hover { background: var(--reader-accent-strong); box-shadow: 0 7px 22px rgb(0 0 0 / 28%); }
   .reader-launcher:active { transform: translateY(1px); }
   .reader-launcher:focus-visible,

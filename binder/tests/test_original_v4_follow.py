@@ -1,4 +1,5 @@
 """Horizontal V4 follow targets survive resize/Expand without overriding manual scroll."""
+import json
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,8 @@ def test_horizontal_follow_restores_position_and_leaves_manual_scroll(module):
     # This minimal drawing isolates the viewport contract. Actual source artwork
     # and chapter fidelity are checked separately in the chapter browser sweep.
     name = 'original-v4-' + module
+    registry = json.loads((EXT / 'figure-registry.json').read_text())
+    artwork = registry['vol4:fig-' + module]
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={'width': 390, 'height': 1000}, reduced_motion='reduce')
@@ -31,14 +34,14 @@ def test_horizontal_follow_restores_position_and_leaves_manual_scroll(module):
         page.add_style_tag(path=str(EXT / (name + '.css')))
         page.add_script_tag(path=str(EXT / 'original-player.js'))
         page.add_script_tag(path=str(EXT / (name + '.js')))
-        page.evaluate("""async name => {
+        page.evaluate("""async ([name, artwork]) => {
             const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
-            svg.setAttribute('viewBox','0 0 680 500');
-            svg.dataset.mlsysArtworkKind='png';
+            svg.setAttribute('viewBox', `0 0 ${artwork.art_width} ${artwork.art_height}`);
+            svg.dataset.mlsysArtworkKind=artwork.art_kind;
             window.lesson = await MLSysFigureLessons[name](document.querySelector('#root'), {
                 outer:document.querySelector('#outer'), verifiedArtwork:svg
             });
-        }""", name)
+        }""", [name, artwork])
         menu = page.locator('.mlsys-original-sequence select')
         values = menu.locator('option').evaluate_all('(options)=>options.map(o=>o.value)')
         for value in values:
@@ -51,13 +54,21 @@ def test_horizontal_follow_restores_position_and_leaves_manual_scroll(module):
             page.keyboard.press('Escape')
             page.wait_for_timeout(60)
             assert abs(page.evaluate('scroller.scrollLeft') - before) <= 1, (module, value)
-        assert before > 0
-        page.evaluate('scroller.scrollLeft=0')
+        # The endpoint may legitimately be at either edge. Pan away from it.
+        manual = page.evaluate("""() => {
+            const maximum = scroller.scrollWidth - scroller.clientWidth;
+            scroller.scrollLeft = scroller.scrollLeft < maximum / 2 ? maximum : 0;
+            return scroller.scrollLeft;
+        }""")
+        assert abs(manual - before) > 1
         page.wait_for_timeout(100)
-        assert page.evaluate('scroller.scrollLeft') == 0, 'paused manual inspection must not recenter'
+        assert page.evaluate('scroller.scrollLeft') == manual, 'paused manual inspection must not recenter'
         page.evaluate("document.querySelector('#outer').style.width='340px'")
         page.wait_for_timeout(100)
-        assert page.evaluate('scroller.scrollLeft') > 0, 'a resized frame should recover the active target'
+        resized = page.evaluate('scroller.scrollLeft')
+        menu.select_option(values[0])
+        menu.select_option(values[-1])
+        assert resized == pytest.approx(page.evaluate('scroller.scrollLeft'), abs=1)
         # Resize an interrupted movement without committing its pending endpoint.
         menu.select_option(values[0])
         page.emulate_media(reduced_motion='no-preference')

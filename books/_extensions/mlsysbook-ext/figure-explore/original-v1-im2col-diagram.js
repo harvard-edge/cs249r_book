@@ -82,6 +82,12 @@
     svg.setAttribute('aria-label', 'im2col patch unfolding into a 4 by 8 GEMM matrix');
     svg.prepend(svgNode('rect', { x: -14, y: -12, width: 510, height: 226, fill: '#ffffff' }));
 
+    // The printed examples point to fixed patches and rows. The moving outlines
+    // take over that role in Explore while the original remains intact in Diagram.
+    const referenceMarks = svg.querySelectorAll(
+      'path[stroke="rgb(100%, 0%, 0%)"], path[stroke="rgb(49.412537%, 19.216919%, 48.234558%)"], path[fill="rgb(49.412537%, 19.216919%, 48.234558%)"]'
+    );
+    referenceMarks.forEach(mark => mark.setAttribute('visibility', 'hidden'));
     const overlay = svgNode('g', { class: 'im2col-overlay' });
     // Mask uninitialized rows of the 4x8 matrix cleanly until unfolded
     const rowMasks = [0, 1, 2, 3].map(r => svgNode('rect', {
@@ -166,7 +172,7 @@
         focusBox.setAttribute('height', '184');
       }
 
-      status.textContent = `Input: 18 scalars · Unfolded buffer: ${ev.copies}/32 slots (${(ev.copies / 18).toFixed(2)}× input size) · Completed outputs: ${ev.outputs}/4.`;
+      status.textContent = `Input: 18 scalars · Reserved buffer: 32 slots (${(32 / 18).toFixed(2)}× input size) · Filled: ${ev.copies}/32 · Completed outputs: ${ev.outputs}/4.`;
       eq.textContent = i >= 5
         ? `Dot product (row ${i - 5}): ` + rows[i - 5].map((v, k) => `${v}×${k + 1}`).join(' + ') + ` = ${outputs[i - 5]}`
         : i >= 1

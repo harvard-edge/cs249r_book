@@ -10,7 +10,7 @@ window.MLSysFigureLessons["original-v3-vol3-overlapping-trace-intervals"]=async(
  const LANES=[["Trajectory", 20], ["Context / model", 75], ["Tests", 130], ["Lint", 185], ["Operation B", 270]];
  const palette={compute:['#e0f2fe','#0284c7'],memory:['#dcfce7','#16a34a'],system:['#f3e8ff','#7c3aed'],tool:['#fef3c7','#d97706'],fault:['#fee2e2','#dc2626'],neutral:['#f8fafc','#94a3b8']};
  const box=(id,x,y,w,label,kind='neutral',h=38)=>({id,x,y,w,h,label,kind});
- const x=t=>145+t/11.7*575;function model(i){const boxes=[box('trajectory',145,20,575,'Enclosing elapsed interval · 11.7 s','system'),box('retrieval',145,75,x(.2)-145,'','memory'),box('planning',x(.2),75,x(3.2)-x(.2),'Planning','compute')];if(i>=1){boxes.push(box('tests',x(3.2),130,x(i<3?i===1?4:5.2:9.2)-x(3.2),i>=3?'Tests · 6.0 s':i===1?'run':'Tests active','tool'));boxes.push(box('lint',x(3.2),185,x(i<2?4:5.2)-x(3.2),i>=2?'Lint · 2.0 s':'run','tool'));}if(i>=3)boxes.push(box('gap',x(9.2),75,x(9.7)-x(9.2),'','neutral'));if(i>=4)boxes.push(box('synthesis',x(9.7),75,x(11.7)-x(9.7),'Synthesis','compute'));if(i>=5){boxes.push(box('client',145,270,160,'Client: timeout','fault'),box('operation',335,270,185,i>=6?'Outcome established':'Operation unresolved','system'));}if(i>=6)boxes.push(box('callback',550,270,170,'Correlated callback','memory'));const leaf=.2+3+6+2+2,wall=11.7,gap=9.7-9.2;const results=[
+ const x=t=>145+t/11.7*575;function model(i){const boxes=[box('trajectory',145,20,575,'Enclosing elapsed interval · 11.7 s','system'),box('retrieval',145,75,x(.2)-145,'','memory'),box('planning',x(.2),75,x(3.2)-x(.2),'Planning','compute')];if(i>=1){boxes.push(box('tests',x(3.2),130,x(i<3?i===1?3.2:5.2:9.2)-x(3.2),i>=3?'Tests · 6.0 s':i===1?'run':'Tests active','tool'));boxes.push(box('lint',x(3.2),185,x(i<2?3.2:5.2)-x(3.2),i>=2?'Lint · 2.0 s':'run','tool'));}if(i>=3)boxes.push(box('gap',x(9.2),75,x(9.7)-x(9.2),'','neutral'));if(i>=4)boxes.push(box('synthesis',x(9.7),75,x(11.7)-x(9.7),'Synthesis','compute'));if(i>=5){boxes.push(box('client',145,270,160,'Client: timeout','fault'),box('operation',335,270,185,i>=6?'Outcome established':'Operation unresolved','system'));}if(i>=6)boxes.push(box('callback',550,270,170,'Correlated callback','memory'));const leaf=.2+3+6+2+2,wall=11.7,gap=9.7-9.2;const results=[
 'Panel A [0, 3.2] s: Retrieval (0.2 s) + Planning (3.0 s) = 3.2 s serial leaf work | Critical path so far: 3.2 s | Elapsed host time: 3.2 s.',
 'Panel A at 3.2 s fork: Targeted tests ([3.2, 9.2] s) and Static lint ([3.2, 5.2] s) launch concurrently in parallel lanes and share elapsed clock time.',
 'Panel A at 5.2 s: Static lint finishes (2.0 s), bringing completed leaf work to 5.2 s, but Targeted tests (6.0 s total) still hold the join gate open.',
@@ -21,7 +21,7 @@ window.MLSysFigureLessons["original-v3-vol3-overlapping-trace-intervals"]=async(
 ];return{boxes,notes:[[145,245,'Observed gap: '+gap.toFixed(1)+' s · no cause assigned']],result:results[i],invariant:'enclosing span never added to children'};}
  const steps=[
   ["Retrieve then plan", "In Panel A's Context/model lane, Retrieval runs across [0, 0.2] s (0.2 s) followed serially by Planning across [0.2, 3.2] s (3.0 s) on the shared host clock, accumulating 3.2 s of elapsed time."],
-  ["Fork checks", "At 3.2 s, Planning finishes and forks two independent checks in parallel lanes: Targeted tests ([3.2, 9.2] s, 6.0 s) and Static lint ([3.2, 5.2] s, 2.0 s). Because both run concurrently, their intervals overlap on the time axis."],
+  ["Fork checks", "At 3.2 s, Planning finishes and the two start marks align on the clock. No check time has elapsed. The independent branches are Targeted tests ([3.2, 9.2] s, 6.0 s) and Static lint ([3.2, 5.2] s, 2.0 s). Because both run concurrently, their intervals overlap on the time axis."],
   ["Lint finishes", "At 5.2 s, Static lint finishes its 2.0 s interval while Targeted tests is still running (4.0 s remaining). Because Synthesis waits at the join arrow for both checks, completing the shorter lint branch does not advance Synthesis."],
   ["Tests finish and join", "At 9.2 s, Targeted tests completes its 6.0 s interval (dark critical-path outline), satisfying the join at 3.2 + max(6.0, 2.0) = 9.2 s of accounted work, followed by an unattributed 0.5 s gap ([9.2, 9.7] s) before Synthesis dispatches."],
   ["Synthesis finishes", "Synthesis runs across [9.7, 11.7] s (2.0 s), completing the enclosing 11.7 s Trajectory bar. Summing all 5 leaf durations yields 13.2 s, whereas critical-path work (11.2 s) plus the 0.5 s gap equals 11.7 s of elapsed time."],
@@ -39,7 +39,10 @@ window.MLSysFigureLessons["original-v3-vol3-overlapping-trace-intervals"]=async(
  [...svg.querySelectorAll('rect')].filter(n=>Number(n.getAttribute('x'))===278&&Number(n.getAttribute('y'))===165)[1]?.setAttribute('opacity',i>=3?1:.15);
  rect(150,40).setAttribute('opacity',i>=4?1:.35);
  text('6.0 s').setAttribute('opacity',i>=3?1:.2);text('2.0 s').setAttribute('opacity',i>=2?1:.2);text('Synthesis').setAttribute('opacity',i>=4?1:.2);
- const testEnd=i<1?3.2:i===1?4:i===2?5.2:9.2,lintEnd=i<1?3.2:i===1?4:5.2;
+ const testEnd=i<=1?3.2:i===2?5.2:9.2,lintEnd=i<=1?3.2:5.2;
+ if(i===1){
+  for(const y of [165,220])overlay.append(make('line',{x1:278,x2:278,y1:y,y2:y+35,stroke:palette.tool[1],'stroke-width':3}));
+ }
  const items=[bar('tests',278,165,(testEnd-3.2)*40,35,'tool'),bar('lint',278,220,(lintEnd-3.2)*40,35,'tool'),bar('synthesis',538,95,i>=4?80:0,35,'compute')];
  for(const x of [20,240,460])rect(x,390).setAttribute('opacity',i>=5&&(x<460||i>=6)?1:.2);
  if(i>=6)text('Operation: unresolved').textContent='Operation: established';

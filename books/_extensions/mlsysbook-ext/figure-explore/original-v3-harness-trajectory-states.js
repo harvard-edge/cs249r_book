@@ -18,7 +18,7 @@ window.MLSysFigureLessons["original-v3-harness-trajectory-states"]=async(root,co
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Cycle READY → CALLING_MODEL → WAITING_TOOL", "description": "In the ordinary cycle among the 5 live states, READY verifies admission guards before reserving CALLING_MODEL, dispatches an admitted tool call into WAITING_TOOL, and returns to READY once wait policy is met."}, {"label": "Hold reviewed actions in AWAITING_APPROVAL", "description": "When policy requires human review, CALLING_MODEL transitions to dashed AWAITING_APPROVAL; operator approval advances to WAITING_TOOL only if active dispatch guards still pass at release time."}, {"label": "Return denied or stale approvals to READY", "description": "If an approval request is denied, expires, or becomes stale against newer state, AWAITING_APPROVAL emits a bounded refused observation back to READY without dispatching the tool."}, {"label": "Pause only from quiescent READY", "description": "Operator pause enters PAUSED (no new work) cleanly from READY and resumes back to READY, avoiding mid-flight state corruption."}, {"label": "Drain obligations in FINALIZING", "description": "Completion requests—or cancel, kill, budget, or deadline triggers from any of the 5 live states—enter FINALIZING, which immediately stops new admission and settles outstanding reservations."}, {"label": "Settle in 1 of 3 absorbing outcomes", "description": "Only after FINALIZING resolves or transfers remaining duties does the trajectory enter 1 of the 3 double-bordered absorbing states: COMPLETED, FAILED, or CANCELED."}];
+ const steps=[{"label": "Cycle READY → CALLING_MODEL → WAITING_TOOL", "description": "In the ordinary cycle among the 5 live states, READY verifies admission guards before reserving CALLING_MODEL, dispatches an admitted tool call into WAITING_TOOL, and returns to READY once wait policy is met."}, {"label": "Hold reviewed actions in AWAITING_APPROVAL", "description": "When policy requires human review, CALLING_MODEL transitions to dashed AWAITING_APPROVAL; operator approval advances to WAITING_TOOL only if active dispatch guards still pass at release time."}, {"label": "Return denied or stale approvals to READY", "description": "If an approval request is denied, expires, or becomes stale against newer state, AWAITING_APPROVAL emits a bounded refused observation back to READY without dispatching the tool."}, {"label": "Pause while a remote test runs", "description": "A pause request arrives in WAITING_TOOL while test_r18 is running. The harness holds new admissions and withdraws the local wait, then passes through READY into PAUSED. The operation table continues to track the remote test and its reservation."}, {"label": "Drain obligations in FINALIZING", "description": "Completion requests—or cancel, kill, budget, or deadline triggers from any of the 5 live states—enter FINALIZING, which immediately stops new admission and settles outstanding reservations."}, {"label": "Settle in 1 of 3 absorbing outcomes", "description": "Only after FINALIZING resolves or transfers remaining duties does the trajectory enter 1 of the 3 double-bordered absorbing states: COMPLETED, FAILED, or CANCELED."}];
 
  const stBoxes=[[70,180,160,50,'#0f172a'],[330,180,160,50,'#0284C7'],[70,310,160,50,'#D97706'],[330,310,160,50,'#D97706'],[70,60,160,50,'#64748b'],[580,180,160,50,'#7C3AED'],[620,270,166,50,'#16A34A'],[620,330,166,50,'#DC2626'],[620,390,166,50,'#64748b']];
  const hi=stBoxes.map(([x,y,w,h,c])=>add('rect',{x:x-3,y:y-3,width:w+6,height:h+6,rx:5,fill:c,'fill-opacity':'.12',stroke:c,'stroke-width':2.3,visibility:'hidden'}));
@@ -29,7 +29,7 @@ window.MLSysFigureLessons["original-v3-harness-trajectory-states"]=async(root,co
   [[150,205],[410,205],[150,335],[150,205]],
   [[410,205],[410,335],[150,335]],
   [[410,335],[225,400],[150,205]],
-  [[150,205],[150,85],[150,205]],
+  [[150,335],[110,310],[110,230],[150,205],[130,180],[130,112],[150,85]],
   [[410,205],[660,205]],
   [[660,205],[700,295]]
  ];
@@ -38,7 +38,7 @@ window.MLSysFigureLessons["original-v3-harness-trajectory-states"]=async(root,co
   'Ordinary turn loop: READY (guards pass) → CALLING_MODEL → WAITING_TOOL → READY',
   'Approval detour: CALLING_MODEL → AWAITING_APPROVAL → approved + fresh guards pass → WAITING_TOOL',
   'Refusal loopback: denied, expired, or stale approval → refused observation → READY (0 tool calls)',
-  'Quiescent control hold: READY ↔ PAUSED (no new dispatches admitted while paused)',
+  'WAITING_TOOL → READY → PAUSED under one admission hold. The existing test remains owned and can settle while continuation is paused.',
   'Mandatory drain: any live exit → FINALIZING · admission stopped while reservations & leases settle',
   'Absorbing terminal states (3): COMPLETED, FAILED, or CANCELED entered only from FINALIZING'
  ];
@@ -49,8 +49,8 @@ window.MLSysFigureLessons["original-v3-harness-trajectory-states"]=async(root,co
   cursor.setAttribute('visibility',moving?'visible':'hidden');
   cursor.setAttribute('cx',x);cursor.setAttribute('cy',y);cursor.setAttribute('fill',cols[idx]);
   note.setAttribute('fill',cols[idx]);
-  note.textContent=['Guarded live cycle (5 live states)','Approval + re-verified guards','Refused/stale → READY observation','PAUSED entered only from READY','FINALIZING drains open duties','3 absorbing terminal outcomes'][idx];
-  readout.textContent=readouts[idx];
+  note.textContent=moving&&to===3?'Admission held · test_r18 tracked':['Guarded live cycle (5 live states)','Approval + re-verified guards','Refused/stale → READY observation','Continuation paused · test_r18 tracked','FINALIZING drains open duties','3 absorbing terminal outcomes'][idx];
+  readout.textContent=moving&&to===3?'Pause requested during WAITING_TOOL. New admissions are held while the continuation leaves its local wait.':readouts[idx];
   invariant.textContent='Harness invariant: approval alone never bypasses dispatch guards, and no trajectory reaches a terminal state without FINALIZING.';
   root.dataset.values=JSON.stringify({step:idx,live_states:5,terminal_states:3});
  }

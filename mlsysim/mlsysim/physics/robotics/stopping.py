@@ -594,7 +594,7 @@ def calc_latch_contact_stopping_profile(
     Returns
     -------
     dict
-        - "f_at_brake_onset": Force at brake command onset (Quantity in N).
+        - "f_at_brake_onset": Contact force at physical brake onset (Quantity in N).
         - "x_remaining": Remaining allowable displacement (Quantity in mm).
         - "a_arm_needed": Required arm deceleration to honor force limit (Quantity in m/s^2).
         - "t_arm_stop": Arm stopping duration (Quantity in ms).
@@ -606,10 +606,10 @@ def calc_latch_contact_stopping_profile(
 
     When a robot manipulator contacts a compliant latch or strike plate:
     1. Force accumulation rate: df/dt = k_latch * v_approach
-    2. Force at brake command onset (tripwire force + accumulation during response time):
-       f_cmd = f_tripwire + k_latch * v_approach * t_response
+    2. Contact force at physical brake onset (tripwire force + accumulation during response time):
+       f_onset = f_tripwire + k_latch * v_approach * t_response
     3. Remaining allowable deflection before exceeding contact limit f_limit:
-       x_remaining = (f_limit - f_cmd) / k_latch
+       x_remaining = (f_limit - f_onset) / k_latch
     4. Required constant arm deceleration to halt within x_remaining:
        a_arm_needed = v_approach^2 / (2 * x_remaining)
     5. Duration of the arm stopping phase:

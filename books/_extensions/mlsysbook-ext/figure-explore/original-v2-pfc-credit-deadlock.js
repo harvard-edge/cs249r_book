@@ -82,9 +82,9 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
 
   const steps = [
     { label: 'All buffers full', description: 'Each of the 4 switch queues (Q1–Q4, buffers b1–b4) holds 4 packets (16 packets total: A0–A3 in Q1, B0–B3 in Q2, C0–C3 in Q3, D0–D3 in Q4). Every head packet needs 1 free slot in the next queue clockwise, leaving 0 free slots across the ring.' },
-    { label: 'PAUSE travels upstream', description: 'Because all 4 slots in each queue are occupied, every switch sends a dashed red PFC PAUSE frame counterclockwise (Q1 pauses Q4, Q2 pauses Q1, Q3 pauses Q2, and Q4 pauses Q3) while solid forwarding dependencies still point clockwise.' },
+    { label: 'PAUSE travels upstream', description: 'Each switch has already crossed its pause threshold. Its dashed red PFC PAUSE frame travels counterclockwise (Q1 pauses Q4, Q2 pauses Q1, Q3 pauses Q2, and Q4 pauses Q3) while solid forwarding dependencies still point clockwise.' },
     { label: 'Deadlock', description: 'The 4 queues lock in a cyclic buffer dependency deadlock: all 16 packets wait clockwise for a full downstream queue while all 4 senders are paused counterclockwise. Lossless queues cannot drop packets on their own, so waiting cannot create space.' },
-    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 / Q1, reducing queued packets from 16 to 15. Dropping A0 opens 1 green free slot in Q1, allowing Q1 to de-assert PAUSE toward upstream Q4.' },
+    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 / Q1, reducing queued packets from 16 to 15. The green slot marks the space freed in Q1. Under the illustrated resume threshold, that slot lets Q1 release upstream Q4.' },
     { label: 'Queue 4 forwards D0', description: 'With PAUSE cleared on link Q4 → Q1, Switch 4 / Q4 forwards head packet D0 clockwise into the free slot in Q1. Now Q1 is full again (A1, A2, A3, D0) and the 1 free slot shifts counterclockwise to Q4.' },
     { label: 'Queue 3 forwards C0', description: 'The green free slot in Q4 clears PAUSE toward upstream Switch 3 / Q3, which forwards head packet C0 clockwise into Q4. All 15 surviving packets remain in the ring as the 1 free slot moves counterclockwise to Q3.' },
     { label: 'Queue 2 forwards B0', description: 'With 1 free slot now in Q3, Switch 2 / Q2 resumes and forwards head packet B0 clockwise into Q3. The free slot steps counterclockwise into Q2, clearing backpressure toward Switch 1 / Q1.' },
@@ -100,7 +100,7 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
     layout: 'compact',
     title: 'What must change before a deadlocked queue can forward?',
     intro: 'Trace how 4 full switch queues (16 packets total) lock in a cyclic PFC pause deadlock until a watchdog drops 1 packet to open a free slot.',
-    scope: 'A 4-switch cyclic buffer dependency ring (Switch 1 / Q1 through Switch 4 / Q4, corresponding to buffers b1–b4 in the chapter text) with 4 packet slots per queue (16 packets initially: A0–A3, B0–B3, C0–C3, D0–D3). A full 4-slot queue asserts PFC PAUSE counterclockwise to its upstream neighbor, and 1 freed slot allows the upstream queue to resume forwarding clockwise.',
+    scope: 'A 4-switch cyclic buffer dependency ring (Switch 1 / Q1 through Switch 4 / Q4, corresponding to buffers b1–b4 in the chapter text) with 4 packet slots per queue (16 packets initially: A0–A3, B0–B3, C0–C3, D0–D3). In this example all four queues are already full. The trace assumes that freeing one slot crosses the resume threshold and that PAUSE and resume take effect immediately. An operating fabric triggers PAUSE before overflow, reserves headroom for in-flight traffic, and resumes at its configured threshold.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {

@@ -6,7 +6,7 @@ const spec = {
   "asset": "fig-vol3-occ-worktrees.svg",
   "question": "Why can a checked private change still fail publication?",
   "intro": "Trace 12 guarded publication steps across private worktrees to see why stale dependencies and concurrent head updates require revalidation and fresh candidate checks.",
-  "scope": "Three-panel optimistic concurrency control (OCC) diagram: Panel (a) shows isolated interface and caller worktrees inside separate execution sandboxes sharing repository storage; Panel (b) shows the commit DAG where base revision h0 branches into interface head h1 and caller worker w1; Panel (c) shows the 4-step guarded publication gate (1 revalidate, 2 build candidate, 3 checks, 4 atomic update) across target heads h0, h1, and h2 and candidate commits c1, c2, and c3.",
+  "scope": "The caller starts from h0 while an interface change advances the shared head to h1. Panel (b) illustrates why two textually compatible edits can still disagree. Panel (c) follows the protected publication attempts for the revised caller commit c2 and the later merge candidate c3.",
   "purpose": "Make semantic staleness, exact-candidate evidence, and failed compare-and-swap visible before successful revalidation and publication.",
   "guard": "Textual merge success does not establish semantic correctness. Checks apply to the exact candidate they examined. Atomic publication must compare the captured target head; a moved head requires revalidation. Worktrees isolate files, not tool execution authority or external effects.",
   "slots": {
@@ -113,14 +113,14 @@ const spec = {
         "revalidate": "not yet revalidated",
         "build": "no candidate",
         "checks": "not yet checked",
-        "cas": "CAS expects h0",
+        "cas": "awaiting capture",
         "published": "not published",
         "loop": "checks belong to an exact candidate"
       },
       "values": [
         "none (editing in worktree)",
         "No evidence",
-        "h0",
+        "No active publication attempt",
         "h0",
         "Unpublished (private worktrees at h0)",
         "Private worktree; separate sandbox"
@@ -128,7 +128,7 @@ const spec = {
       "facts": {
         "candidate": "none",
         "checked_candidate": null,
-        "expected_head": "h0",
+        "expected_head": null,
         "target_head": "h0",
         "compared_head": null,
         "guard": false,
@@ -156,14 +156,14 @@ const spec = {
         "revalidate": "not yet revalidated",
         "build": "no candidate",
         "checks": "not yet checked",
-        "cas": "CAS expects h0",
+        "cas": "awaiting capture",
         "published": "not published",
         "loop": "checks belong to an exact candidate"
       },
       "values": [
         "none",
         "No evidence",
-        "h0 (caller base)",
+        "No active publication attempt",
         "h1 (interface changed)",
         "Unpublished (caller dependency stale vs h1)",
         "Private worktree; separate sandbox"
@@ -171,7 +171,7 @@ const spec = {
       "facts": {
         "candidate": "none",
         "checked_candidate": null,
-        "expected_head": "h0",
+        "expected_head": null,
         "target_head": "h1",
         "compared_head": null,
         "guard": false,
@@ -205,8 +205,8 @@ const spec = {
       }
     },
     {
-      "label": "Build a textually clean but stale candidate",
-      "description": "In Panel (b), because caller worker w1 edited files disjoint from the interface commit h1, staging a merge into candidate c1 succeeds without textual conflict. However, Gate 1 (revalidate h_base vs. h_head) in Panel (c) detects the red dashed stale dependency on h0 and exits via request revision.",
+      "label": "Request a caller revision",
+      "description": "The edits touch different files, so the hypothetical merge in panel (b) would be textually clean. The integration service captures h1 and finds that w1 depends on the old interface at h0. Gate 1 returns a revision request before the service builds a candidate.",
       "text": {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
@@ -214,82 +214,24 @@ const spec = {
         "base": "h_base = h0",
         "head": "h_head = h1",
         "worker": "private worker w1",
-        "candidate": "candidate c1",
+        "candidate": "merge preview",
         "revalidate": "dependency stale",
-        "build": "c1 on h0",
+        "build": "no candidate",
         "checks": "not yet checked",
-        "cas": "CAS expects h0",
+        "cas": "head captured: h1",
         "published": "not published",
-        "loop": "checks belong to an exact candidate"
+        "loop": "head moved: revalidate"
       },
       "values": [
-        "c1 (textually clean, semantically stale)",
+        "None built",
         "No evidence",
-        "h0",
+        "h1 (captured for attempt 1)",
         "h1",
-        "Blocked at Gate 1 (request revision)",
+        "Revision requested at Gate 1",
         "Private worktree; separate sandbox"
       ],
       "facts": {
-        "candidate": "c1",
-        "checked_candidate": null,
-        "expected_head": "h0",
-        "target_head": "h1",
-        "compared_head": null,
-        "guard": false,
-        "published": false,
-        "head_moved": false,
-        "textually_clean": true,
-        "private_worktree_is_sandbox": false
-      },
-      "camera": [
-        600,
-        150
-      ],
-      "motion": {
-        "label": "build c1",
-        "route": [
-          [
-            530,
-            160
-          ],
-          [
-            660,
-            160
-          ]
-        ],
-        "role": "state",
-        "lock_camera": false
-      }
-    },
-    {
-      "label": "Revalidate the changed dependency",
-      "description": "In Panel (c) Gate 1 (1 revalidate), the integration service captures current target head h1, revalidates the caller's read dependencies against h1, and updates the caller patch to match the new interface signature.",
-      "text": {
-        "shared": "shared target: h1",
-        "interface": "interface revision h1",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
-        "head": "h_head = h1",
-        "worker": "private worker w1",
-        "candidate": "candidate c1",
-        "revalidate": "revalidated h1",
-        "build": "c1 on h0",
-        "checks": "not yet checked",
-        "cas": "CAS expects h1",
-        "published": "not published",
-        "loop": "checks belong to an exact candidate"
-      },
-      "values": [
-        "c1 (superseded)",
-        "No evidence",
-        "h1 (captured for attempt 2)",
-        "h1",
-        "Gate 1 passed at h1; ready to build c2",
-        "Private worktree; separate sandbox"
-      ],
-      "facts": {
-        "candidate": "c1",
+        "candidate": "none",
         "checked_candidate": null,
         "expected_head": "h1",
         "target_head": "h1",
@@ -305,7 +247,69 @@ const spec = {
         310
       ],
       "motion": {
-        "label": "revalidate",
+        "label": "stale read",
+        "route": [
+          [
+            530,
+            146
+          ],
+          [
+            400,
+            100
+          ],
+          [
+            88,
+            290
+          ]
+        ],
+        "role": "state",
+        "lock_camera": false
+      }
+    },
+    {
+      "label": "Revalidate the revised patch",
+      "description": "The caller worker revises its patch on h1 and returns commit c2 with an updated dependency receipt. For the new attempt, the integration service captures h1 and verifies the dependencies declared by that receipt.",
+      "text": {
+        "shared": "shared target: h1",
+        "interface": "interface revision h1",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
+        "head": "h_head = h1",
+        "worker": "caller commit c2",
+        "candidate": "selection pending",
+        "revalidate": "revalidated h1",
+        "build": "no candidate",
+        "checks": "not yet checked",
+        "cas": "CAS expects h1",
+        "published": "not published",
+        "loop": "head moved: revalidate"
+      },
+      "values": [
+        "None selected (revised c2 submitted)",
+        "No evidence",
+        "h1 (captured for attempt 2)",
+        "h1",
+        "Gate 1 passed at h1",
+        "Private worktree; separate sandbox"
+      ],
+      "facts": {
+        "candidate": "none",
+        "checked_candidate": null,
+        "expected_head": "h1",
+        "target_head": "h1",
+        "compared_head": null,
+        "guard": false,
+        "published": false,
+        "head_moved": false,
+        "textually_clean": true,
+        "private_worktree_is_sandbox": false
+      },
+      "camera": [
+        88,
+        310
+      ],
+      "motion": {
+        "label": "receipt",
         "route": [
           [
             530,
@@ -325,15 +329,15 @@ const spec = {
       }
     },
     {
-      "label": "Build candidate c2 against captured h1",
-      "description": "At Panel (c) Gate 2 (2 build candidate), the service stages a new immutable integration commit c2 combining captured head h1 with the revised caller changes. Candidate c2 has a new commit hash and no verification evidence yet.",
+      "label": "Select c2 for the captured head",
+      "description": "The worker based its revised commit c2 on h1. Since the captured target still equals that base, Gate 2 selects c2 directly as the fast-forward candidate. Protected checks must now evaluate that exact commit.",
       "text": {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h1",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c2",
         "revalidate": "revalidated h1",
         "build": "c2 on h1",
@@ -343,7 +347,7 @@ const spec = {
         "loop": "checks belong to an exact candidate"
       },
       "values": [
-        "c2 (built on captured h1)",
+        "c2 (fast-forward candidate on h1)",
         "No evidence (c2 unchecked)",
         "h1",
         "h1",
@@ -392,10 +396,10 @@ const spec = {
       "text": {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h1",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c2",
         "revalidate": "revalidated h1",
         "build": "c2 on h1",
@@ -450,10 +454,10 @@ const spec = {
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h2",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c2",
         "revalidate": "revalidated h1",
         "build": "c2 on h1",
@@ -508,10 +512,10 @@ const spec = {
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h2",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c2",
         "revalidate": "revalidated h1",
         "build": "c2 on h1",
@@ -562,14 +566,14 @@ const spec = {
     },
     {
       "label": "Revalidate against the new target h2",
-      "description": "Following the dashed purple arrow (head moved: return to step 1) back to Gate 1, the service captures new target head h2 and revalidates the caller's dependencies against h2 rather than blindly re-running update-ref.",
+      "description": "The service captures the new target h2. In this example, the intervening change leaves the revised caller’s declared dependencies valid. Gate 1 can advance to construction of a new candidate on h2.",
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h2",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c2",
         "revalidate": "revalidated h2",
         "build": "c2 on h1",
@@ -628,14 +632,14 @@ const spec = {
     },
     {
       "label": "Build a fresh candidate c3",
-      "description": "At Gate 2 (2 build candidate), the service stages fresh merge commit c3 combining captured head h2 with the worker branch. Because c3 is a new tree, prior checks bound to c2 cannot validate c3.",
+      "description": "The captured head h2 differs from the revised caller’s base h1. Gate 2 now stages the merge of h2 and the caller commit c2, producing c3. The earlier evidence names c2, so the protected checks must run on c3.",
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h2",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c3",
         "revalidate": "revalidated h2",
         "build": "c3 on h2",
@@ -690,10 +694,10 @@ const spec = {
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = h2",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c3",
         "revalidate": "revalidated h2",
         "build": "c3 on h2",
@@ -748,10 +752,10 @@ const spec = {
       "text": {
         "shared": "shared target: c3",
         "interface": "interface revision h2",
-        "caller": "private caller from h0",
-        "base": "h_base = h0",
+        "caller": "revised caller on h1",
+        "base": "original base h0",
         "head": "h_head = c3",
-        "worker": "private worker w1",
+        "worker": "caller commit c2",
         "candidate": "candidate c3",
         "revalidate": "revalidated h2",
         "build": "c3 on h2",
