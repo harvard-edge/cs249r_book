@@ -36,7 +36,7 @@ window.MLSysFigureLessons['original-v4-two-link-singularity']=async(root,context
   'At the 10° posture, decomposing the 37.8 rad/s demand exposes individual joint rates q̇₁ = 18.19 rad/s and q̇₂ = -33.09 rad/s—over 15× the ±2.175 rad/s drive limit on Joint 2, which caps feasible tool speed along the weakest direction to 0.066 m/s.'
  ];
  const steps=labels.map((label,i)=>({label,description:descriptions[i]}));
- const sourceFig=document.createElement('div');sourceFig.className='two-link-source-ref';const sourceCap=document.createElement('p');sourceCap.className='two-link-source-caption';sourceCap.textContent='Chapter reference curve (singular values and joint-rate norm across elbow angle θ₂):';const sourceArt=context.verifiedArtwork.cloneNode(true);sourceArt.setAttribute('data-verified-source','');sourceFig.append(sourceCap,sourceArt);
+ const sourceFig=document.createElement('div');sourceFig.className='two-link-source-ref';const sourceCap=document.createElement('p');sourceCap.className='two-link-source-caption';sourceCap.textContent='Chapter figure comparing the bent and nearly straight elbow, with both velocity ellipses drawn to the same scale.';const sourceArt=context.verifiedArtwork.cloneNode(true);sourceArt.setAttribute('data-verified-source','');sourceFig.append(sourceCap,sourceArt);
  function draw(deg,phase){const k=Math.max(0,Math.min(D.samples.length-1,Math.round((90-deg)*10))),s=D.samples[k],p0=px([0,0]),p1=px(s.elbow),p2=px(s.tool);
   arm.setAttribute('d',path([p0,p1,p2]));[p0,p1,p2].forEach((p,i)=>{joints[i].setAttribute('cx',p[0]);joints[i].setAttribute('cy',p[1]);});
   [p0,p1].forEach((p,i)=>{halos[i].setAttribute('cx',p[0]);halos[i].setAttribute('cy',p[1]);halos[i].setAttribute('visibility',phase===5?'visible':'hidden');});

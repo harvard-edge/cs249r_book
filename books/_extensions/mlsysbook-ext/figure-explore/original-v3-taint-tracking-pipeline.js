@@ -43,21 +43,19 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
    const p1=routePt([[105,68],[265,115],[445,115]],p),p2=routePt([[105,162],[265,115],[445,158]],p);
    tokA.setAttribute('cx',p1[0]);tokA.setAttribute('cy',p1[1]);tokA.setAttribute('fill','#DC2626');
    tokB.setAttribute('cx',p2[0]);tokB.setAttribute('cy',p2[1]);
-  }else if(idx===1){
-   tokA.setAttribute('cx',445);tokA.setAttribute('cy',130);tokA.setAttribute('fill','#7C3AED');
-  }else if(idx===2||to===2){
-   const [x,y]=routePt([[445,130],[675,130],[675,190]],from===1&&to===2?p:1);
+  }else if(moving&&to===2){
+   const [x,y]=routePt([[445,115],[545,115],[580,115],[675,160],[675,190]],p);
    tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);tokA.setAttribute('fill','#DC2626');
-  }else if(idx===3||to===3){
-   const [x,y]=routePt([[105,303],[357,303]],from===2&&to===3?p:1);
+  }else if(moving&&to===3){
+   const [x,y]=routePt([[105,303],[357,303]],p);
    tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);tokA.setAttribute('fill','#D97706');
-  }else{
-   const [x,y]=routePt([[357,303],[675,303],[675,350]],from===3&&to===4?p:1);
+  }else if(moving&&to===4){
+   const [x,y]=routePt([[357,303],[545,303],[580,303],[675,320],[675,350]],p);
    tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);tokA.setAttribute('fill','#DC2626');
   }
   stamp.setAttribute('fill',(idx===2||idx===4)?'#DC2626':'#7C3AED');
   stamp.textContent=['2 labeled sources tagged','Label join: ι union, κ intersection','Egress blocked: r ∉ κ(y)','Untrusted claim isolated as data','Integrity blocked: ι(x) ⊈ Inf(o)'][idx];
-  readout.textContent=readouts[idx];
+  readout.textContent=moving&&to===2?'May the search endpoint receive the derived query under its recipient label?':moving&&to===4?'Does the README assertion satisfy the evidence policy for a test pass?':readouts[idx];
   invariant.textContent='Dual lattice law: confidentiality intersects (κ = ∩ κᵢ) to block leaks; integrity unions (ι = ∪ ιᵢ) to block untrusted authority.';
   root.dataset.values=JSON.stringify({step:idx,release_allowed:false,evidence_accepted:false});
  }

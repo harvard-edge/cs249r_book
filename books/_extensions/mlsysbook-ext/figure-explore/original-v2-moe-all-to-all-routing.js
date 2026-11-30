@@ -30,6 +30,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   const labels = 'abcdefghijklmnop'.split('');
   const assignment = [2, 0, 3, 1, 1, 3, 0, 2, 0, 2, 1, 3, 3, 1, 2, 0];
   const expertRows = Array.from({ length: 4 }, (_, r) => labels.filter((_, i) => assignment[i] === r));
+  const staysLocal = i => Math.floor(i / 4) === assignment[i];
+  const localLabels = labels.filter((_, i) => staysLocal(i));
+  const remoteCount = labels.length - localLabels.length;
   const origin = i => [54 + (i % 4) * 32, 116 + Math.floor(i / 4) * 90];
   const expert = i => [329 + expertRows[assignment[i]].indexOf(labels[i]) * 32, 116 + assignment[i] * 90];
   const returned = i => [604 + (i % 4) * 32, 116 + Math.floor(i / 4) * 90];
@@ -60,9 +63,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
 
   const steps = [
     { label: 'Tokens at their owners', description: 'In column 1 (Tokens / top-1 gate), each of the 4 ranks holds 4 sequence tokens (16 tokens a–p total). Each rank’s top-1 gate selects 1 destination expert per token and records its routing metadata: on Rank 0, amber-highlighted token a in slot 0 selects Expert 2.' },
-    { label: 'Dispatch to expert ranks', description: 'The first AllToAll exchange (Dispatch) shuffles all 16 tokens across the fabric to the ranks hosting their selected experts: Expert 0 receives (b, g, i, p), Expert 1 receives (d, e, k, n), Expert 2 receives (a, h, j, o) including amber token a from Rank 0, and Expert 3 receives (c, f, l, m).' },
+    { label: 'Dispatch to expert ranks', description: `Dispatch groups tokens by their selected expert. Of the ${labels.length} tokens, ${remoteCount} change ranks. The ${localLabels.length} tokens ${localLabels.join(', ')} stay on their own rank. Token a crosses from rank 0 to expert 2, where it joins h, j, and o.` },
     { label: 'Expert computation', description: 'In the center column (Expert FFNs), each of the 4 experts runs its feed-forward network locally on its 4 dispatched tokens (a–p → a′–p′). At Expert 2, input token a is transformed into expert activation a′ while retaining its origin metadata (Rank 0, slot a).' },
-    { label: 'Inverse return', description: 'The second AllToAll exchange (Return) reverses the dispatch permutation across the fabric, sending all 16 expert outputs (a′–p′) back to their originating ranks and sequence slots. Amber output a′ travels from Expert 2 back to Rank 0, slot a.' },
+    { label: 'Inverse return', description: `The return exchange restores each output to its original sequence slot. The ${remoteCount} remote outputs cross back, including a′ from expert 2 to rank 0. The ${localLabels.length} outputs whose experts are local stay on their original ranks.` },
     { label: 'Combine at origin', description: 'In the right column (Combine / gate-weighted sum), each of the 4 ranks multiplies its 4 returned expert outputs by their saved gating weights (on Rank 0, y_a = gate₂(a) × a′), restoring original sequence order after 2 AllToAll collectives.' }
   ];
 
@@ -72,7 +75,7 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
     layout: 'compact',
     title: 'How does each expert result find its original token?',
     intro: 'Follow token a from Rank 0 to Expert 2 and back as 2 AllToAll shuffles route 16 tokens across 4 ranks and 4 experts.',
-    scope: 'Expert parallelism across 4 ranks (Rank 0–Rank 3), each owning 4 input tokens (16 tokens total: a–d on Rank 0, e–h on Rank 1, i–l on Rank 2, m–p on Rank 3) and hosting 1 expert FFN (Expert 0–Expert 3). Under top-1 gating, 1 forward MoE layer requires 2 AllToAll collectives (Dispatch and Return) before the gate-weighted Combine step.',
+    scope: 'Expert parallelism across 4 ranks (Rank 0–Rank 3), each owning 4 input tokens (16 tokens total: a–d on Rank 0, e–h on Rank 1, i–l on Rank 2, m–p on Rank 3) and hosting 1 expert FFN (Expert 0–Expert 3). This example assigns four tokens to each expert. Other gate decisions can give experts different loads. Under top-1 gating, the forward layer uses 2 AllToAll collectives (Dispatch and Return) before the gate-weighted Combine step.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {
@@ -132,18 +135,24 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
-      const motions = to === 1 || to === 3
-        ? labels.map((lbl, i) => ({
-            label: lbl + (to === 3 ? '′' : ''),
-            amber: i === 0,
-            path: to === 1 ? [origin(i), expert(i)] : [expert(i), returned(i)]
-          }))
+      const exchange = to === 1 || to === 3;
+      const motions = exchange
+        ? labels.flatMap((lbl, i) => {
+            const label = lbl + (to === 3 ? '′' : '');
+            const start = to === 1 ? origin(i) : expert(i);
+            const end = to === 1 ? expert(i) : returned(i);
+            if (staysLocal(i)) {
+              moving.append(tile(...end, label, false, false, { 'data-local-token': lbl }));
+              return [];
+            }
+            return [{ label, amber: i === 0, path: [start, end] }];
+          })
         : to === 2
         ? [{ label: 'a → a′', amber: true, path: [expert(0), [expert(0)[0], expert(0)[1] - 16], expert(0)] }]
         : to === 4
         ? [{ label: 'y_a', amber: true, path: [returned(0), [returned(0)[0], returned(0)[1] - 16], returned(0)] }]
         : [];
-      if (motions.length === 16) overlay.querySelectorAll('[data-live-token]').forEach(n => n.setAttribute('visibility', 'hidden'));
+      if (exchange) overlay.querySelectorAll('[data-live-token]').forEach(n => n.setAttribute('visibility', 'hidden'));
       status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = tile(0, 0, m.label, m.amber, false, { 'data-motion-object': 'true' });

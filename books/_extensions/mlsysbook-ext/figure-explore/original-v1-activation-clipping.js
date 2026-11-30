@@ -10,7 +10,7 @@
   const STEPS = [
     {
       label: 'Inspect the post-ReLU tail',
-      description: 'Across 32,904,484 post-ReLU activations in ResNet-50 layer1.0.conv2, 99.9959% sit at or below 1.1221 while a sparse tail stretches to 2.0922.'
+      description: 'The digitized ResNet-50 layer1.0.conv2 histogram represents 32,904,484 post-ReLU activations. An estimated 99.9959% fall at or below 1.1221, with a sparse tail reaching 2.0922.'
     },
     {
       label: 'Anchor UINT8 at the max (2.09)',
@@ -18,11 +18,11 @@
     },
     {
       label: 'Tighten to KL-entropy (1.39)',
-      description: 'Moving β to the KL-entropy threshold 1.3940 clips only 113 activations (0.0003%), shrinks step width Δ to 0.005467, and lowers total RMSE by 34% to its minimum of 0.001582.'
+      description: 'At the KL-entropy threshold of 1.3940, the estimated clipped count is 113 (0.0003%) and the step width is 0.005467. Its bin-center RMSE of 0.001582 is the lowest among the displayed presets.'
     },
     {
       label: 'Tighten to 99.99% percentile (1.12)',
-      description: 'At the 99.99% percentile β = 1.1221, step width tightens further to Δ = 0.004400 while 1,351 tail activations saturate (0.0041%), holding total RMSE near optimum at 0.001608.'
+      description: 'At the 99.99% percentile threshold of 1.1221, the step width narrows to 0.004400. An estimated 1,351 activations saturate (0.0041%), and the bin-center RMSE rises slightly to 0.001608.'
     },
     {
       label: 'Cut into the upper shoulder (0.80)',
@@ -113,7 +113,7 @@
     sliderInput.type = 'range';
     sliderInput.min = '0.40';
     sliderInput.max = '2.0922';
-    sliderInput.step = '0.005';
+    sliderInput.step = '0.0001';
     sliderInput.value = '2.0922';
     sliderInput.setAttribute('aria-label', 'Clip threshold beta');
     const sliderVal = htmlEl('span', 'ac-slider-val', 'β = 2.09');
@@ -121,7 +121,16 @@
     toolbar.append(sliderLabel);
 
     let ui = null;
-    let currentStepIndex = 0;
+    let customBeta = 1.25;
+    const customIndex = STEPS.length;
+    const steps = [...STEPS, {
+      label: 'Try a custom threshold',
+      get description() {
+        const result = evaluateBeta(customBeta);
+        return `At β = ${result.beta.toFixed(4)}, the step width is ${result.scale.toFixed(6)}, an estimated ${result.clippedPct.toFixed(4)}% saturate, and bin-center RMSE is ${result.rmseTotal.toFixed(6)}. Moving the slider changes how the integer grid aligns with the histogram bins. Use held-out examples to check task accuracy.`;
+      }
+    }];
+    const betaAt = index => index === customIndex ? customBeta : STEP_BETAS[index];
 
     function ensureScene(stage, details) {
       if (ui) return ui;
@@ -239,7 +248,7 @@
         cards[kind] = { vl, nt };
       });
 
-      const cap = htmlEl('p', 'ac-cap', 'Calibration comparison across the 32,904,484-activation layer profile:');
+      const cap = htmlEl('p', 'ac-cap', 'These estimates weight each digitized bin center by its count. The original activations can lie anywhere within their bin.');
       const table = htmlEl('div', 'ac-compare');
       const head = htmlEl('div', 'ac-row ac-head');
       ['β', 'Δ (UINT8)', 'Clipped %', 'Total RMSE'].forEach(label => head.append(htmlEl('span', '', label)));
@@ -275,7 +284,7 @@
       const accent = modeStep === 0 ? '#006395' : (isTailSevere ? '#CB202D' : (Math.abs(stats.beta - 1.394) < 0.03 ? '#7E317B' : '#008F45'));
 
       sliderInput.value = stats.beta.toFixed(4);
-      sliderVal.textContent = 'β = ' + stats.beta.toFixed(2);
+      sliderVal.textContent = 'β = ' + stats.beta.toFixed(4);
       root.dataset.beta = stats.beta.toFixed(4);
 
       const tailW = Math.max(0, xMax - xBeta);
@@ -308,7 +317,7 @@
       ui.badgeTitle.setAttribute('x', (bx + 24 * sx).toFixed(1));
       ui.badgeTitle.setAttribute('y', (by + 56 * sy).toFixed(1));
       ui.badgeTitle.setAttribute('fill', accent);
-      ui.badgeTitle.textContent = `β = ${stats.beta.toFixed(2)} · Δ = ${stats.scale.toFixed(5)}`;
+      ui.badgeTitle.textContent = `β = ${stats.beta.toFixed(4)} · Δ = ${stats.scale.toFixed(5)}`;
       ui.badgeSub.setAttribute('x', (bx + 24 * sx).toFixed(1));
       ui.badgeSub.setAttribute('y', (by + 108 * sy).toFixed(1));
       ui.badgeSub.textContent = `RMSE ${stats.rmseTotal.toFixed(5)} (${stats.clippedPct.toFixed(4)}% clipped)`;
@@ -330,17 +339,17 @@
       ui.cards.quant.vl.textContent = stats.rmseQuant.toFixed(6);
       ui.cards.quant.nt.textContent = 'in-range grid rounding';
       ui.cards.total.vl.textContent = stats.rmseTotal.toFixed(6);
-      ui.cards.total.nt.textContent = 'clip RMSE ' + stats.rmseClip.toFixed(6);
+      ui.cards.total.nt.textContent = 'Bin-center estimate · clip RMSE ' + stats.rmseClip.toFixed(6);
 
       ui.presetRows.forEach(row => {
         const rb = Number(row.dataset.beta);
-        row.classList.toggle('is-current', Math.abs(rb - stats.beta) < 0.025);
+        row.classList.toggle('is-current', rb === stats.beta);
       });
     }
 
     sliderInput.addEventListener('input', () => {
-      if (player && player.state && player.state.playing) player.pause();
-      paintBeta(Number(sliderInput.value), currentStepIndex);
+      customBeta = Number(sliderInput.value);
+      player.go(customIndex);
     });
 
     const player = window.MLSysOriginalPlayer.create({
@@ -351,17 +360,15 @@
       intro: 'Move the clip threshold from 2.09 down to 1.39, 1.12, and 0.50, and watch quantization step width trade off against clipped-tail error.',
       scope: 'Computed from the digitized 100-bin ResNet-50 layer1.0.conv2 post-ReLU profile (Wu et al., 2020; 32,904,484 activations) with asymmetric UINT8 quantization on [0, β] (zero-point 0, 256 levels).',
       viewControls: toolbar,
-      steps: STEPS,
+      steps,
       render(index, { stage, details }) {
-        currentStepIndex = index;
         ensureScene(stage, details);
-        paintBeta(STEP_BETAS[index], index);
+        paintBeta(betaAt(index), index);
       },
       transition({ from, to, stage, details, onFrame }) {
-        currentStepIndex = to;
         ensureScene(stage, details);
-        const start = STEP_BETAS[from];
-        const end = STEP_BETAS[to];
+        const start = betaAt(from);
+        const end = betaAt(to);
         onFrame(t => {
           const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
           paintBeta(start + (end - start) * eased, to);

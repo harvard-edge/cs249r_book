@@ -18,14 +18,14 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Split dense and categorical inputs", "description": "Continuous dense features enter the left path toward the Bottom MLP while sparse categorical IDs enter the right path to index 3 multi-gigabyte embedding tables."}, {"label": "Transform dense features in Bottom MLP", "description": "Small weight matrices in the blue Bottom MLP project continuous inputs into one 128-dimensional dense activation vector with high arithmetic reuse in on-chip SRAM."}, {"label": "Gather 512-byte sparse rows", "description": "Each categorical ID performs a random HBM gather of one 128-dim FP32 row (512 bytes) with zero arithmetic reuse; a 1,000,000,000-user table spans 512.0 GB across multiple devices."}, {"label": "Align 4 shared-width vectors", "description": "Pooling/lookup yields 3 sparse 128-dim vectors matching the 1 dense 128-dim Bottom MLP vector—4 aligned representations ready for cross-feature correlation."}, {"label": "Compute 6 pairwise dot products", "description": "The purple Feature Interaction stage evaluates all C(4, 2) = 6 pairwise dot products among the 1 dense and 3 gathered sparse vectors to capture user-item affinities."}, {"label": "Predict click probability in Top MLP", "description": "Concatenating the 6 interaction scalars with the dense representation feeds the compute-dense Top MLP, emitting the final calibrated click-through probability."}];
+ const steps=[{"label": "Split dense and categorical inputs", "description": "Continuous dense features enter the left path toward the Bottom MLP while sparse categorical IDs enter the right path to index 3 multi-gigabyte embedding tables."}, {"label": "Transform dense features in Bottom MLP", "description": "Small weight matrices in the blue Bottom MLP project continuous inputs into one 128-dimensional dense activation vector with high arithmetic reuse in on-chip SRAM."}, {"label": "Gather 512-byte sparse rows", "description": "Each ID selects one 128-value FP32 row. The user ID selects the outlined 512-byte row in the first table. The billion-row example occupies 512 GB in total."}, {"label": "Align 4 shared-width vectors", "description": "Each gathered row has the same 128-value width as the dense vector. Follow the user row into the outlined vector above its table."}, {"label": "Compute 6 pairwise dot products", "description": "The user and item vectors meet at the interaction stage, where their dot product produces one scalar. Pairing all four distinct vectors yields six such scalars."}, {"label": "Predict click probability in Top MLP", "description": "The top MLP combines the six interaction scalars with the dense representation to predict the probability of a click."}];
 
  const regions=[
   [[9.5,191.7,60.2,18.4,'#006395'],[111.3,213.7,115.8,16.2,'#e67817']],
   [[9.5,143.1,60.2,23.2,'#006395']],
-  [[121.8,133.8,20.8,60.2,'#e67817'],[158.8,133.8,20.8,60.2,'#e67817'],[195.8,133.8,20.8,60.2,'#e67817']],
-  [[9.5,143.1,60.2,23.2,'#006395'],[121.8,112.9,20.8,9.3,'#e67817'],[158.8,112.9,20.8,9.3,'#e67817'],[195.8,112.9,20.8,9.3,'#e67817']],
-  [[23.4,59.7,199.1,23.2,'#7e317b']],
+  [[121.8,148.8,20.8,4.7,'#9a4300']],
+  [[121.8,112.9,20.8,9.3,'#9a4300']],
+  [[23.4,59.7,199.1,23.2,'#7e317b'],[121.8,112.9,20.8,9.3,'#9a4300'],[158.8,112.9,20.8,9.3,'#9a4300']],
   [[92.8,20.3,60.2,23.2,'#006395']]
  ];
  const hiLayer=add('g');
@@ -33,11 +33,12 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
  const tokSparse=[132.2,169.2,206.2].map(x=>add('circle',{cx:x,cy:221.8,r:3.8,fill:'#e67817',stroke:'#fff','stroke-width':1.2,'data-motion-object':'true'}));
  const tag=add('text',{x:228,y:28,'text-anchor':'middle','font-size':7.8,'font-weight':'700',fill:'#7e317b',stroke:'#fff','stroke-width':3.0,'paint-order':'stroke'},'');
  const densePts=[[39.6,200.9],[39.6,154.7],[39.6,154.7],[39.6,120],[85,71.3],[122.9,31.9]];
- const sparseY=[221.8,221.8,163.9,117.5,71.3,31.9];
+ const gatherY=[151.15,171.99,160.41];
+ const sparseY=(step,k)=>[221.8,221.8,gatherY[k],117.5,71.3,31.9][step];
  const readouts=[
   'Inputs split: continuous vector → Bottom MLP · 3 categorical IDs → sparse embedding tables',
   'Bottom MLP (compute-bound): dense GEMMs produce 1 × 128-dim FP32 vector (512 B)',
-  'Sparse gather (memory-capacity & BW-bound): 3 × 512 B random reads; 10⁹ × 128 × 4 B = 512.0 GB/table',
+  'Gather: 3 × 512 B read for these IDs. The example user table stores 10⁹ × 128 × 4 B = 512 GB.',
   'Aligned width D = 128: 1 dense vector + 3 gathered sparse vectors = 4 vectors (2,048 B)',
   'Feature interaction: C(4, 2) = 6 pairwise dot products capture cross-feature correlations',
   'Top MLP → output: dense layers score concatenated features into click probability p(click)'
@@ -53,19 +54,19 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
    t.setAttribute('visibility',moving?'visible':'hidden');
    const sx0=from>=5?122.9:from>=4?125+k*25:132.2+k*37;
    const sx1=to>=5?122.9:to>=4?125+k*25:132.2+k*37;
-   t.setAttribute('cx',lerp(sx0,sx1,p));t.setAttribute('cy',lerp(sparseY[from],sparseY[to],p));
+   t.setAttribute('cx',lerp(sx0,sx1,p));t.setAttribute('cy',lerp(sparseY(from,k),sparseY(to,k),p));
   });
-  tag.textContent=['','dense GEMM (D=128)','3 × 512 B random gathers','4 vectors × 128-dim','C(4,2) = 6 dot products','p(click) emitted'][idx];
+  tag.textContent=['','dense GEMM (D=128)','user row: 512 B','user vector: 128 values','user · item (1 of 6 pairs)','p(click) emitted'][idx];
   readout.textContent=readouts[idx];
-  invariant.textContent='Hardware split: Bottom/Top MLPs reuse weights in SRAM; 512.0 GB embedding tables demand HBM capacity and random-gather bandwidth.';
+  invariant.textContent='The MLPs reuse weights. The embedding tables need storage capacity, and each lookup reads only the selected row.';
   root.dataset.values=JSON.stringify({step:idx,table_gb:512.0,row_bytes:512,pairwise_dots:6});
  }
 
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why do dense MLPs and sparse embedding gathers stress opposite hardware limits?",
-  intro:"Trace dense features and sparse 512-byte row gathers from 512.0 GB tables through 6 pairwise interactions into the top MLP.",
-  scope:"mlsysim Scenarios.BillionUserTable: 1,000,000,000 rows \u00d7 128 FP32 values (4 bytes) = 512.0 GB per table (512 bytes per gathered row, zero arithmetic reuse), paired with 1 bottom-MLP dense vector and 3 sparse vectors producing C(4, 2) = 6 pairwise dot products.",
+  intro:"Follow one 512-byte user row from its embedding table into a pairwise interaction with the item vector.",
+  scope:"mlsysim Scenarios.BillionUserTable: 1,000,000,000 rows \u00d7 128 FP32 values (4 bytes) = 512.0 GB for the illustrative user table (512 bytes per gathered row), paired with 1 bottom-MLP dense vector and 3 sparse vectors producing C(4, 2) = 6 pairwise dot products.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}

@@ -52,7 +52,7 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
     { label: 'Staged · GPU source', description: 'Start the staged send with the n-byte payload G resident in GPU memory. The registered host-memory buffer is empty (0 host writes, 0 host reads, 0 × n bytes of host bus traffic), and nothing has reached the RDMA NIC or network fabric.' },
     { label: 'Staged · host write', description: 'Without GPUDirect RDMA, DMA copies the n-byte payload G along the left dashed path through the PCIe switch and CPU root complex into the registered host-memory buffer (1 × n write, 0 × n reads, 1 × n bytes of host bus traffic so far).' },
     { label: 'Staged · NIC read', description: 'The RDMA NIC DMA engine reads the n-byte staged copy back out of host memory through the CPU root complex and PCIe switch (1 × n write + 1 × n read = 2 × n bytes of total host-memory bus traffic for a single n-byte payload).' },
-    { label: 'Staged · network send', description: 'The RDMA NIC transmits the n-byte payload G onto the fabric link. Host staging consumed 2 host-memory transfers (2 × n bytes of host bus traffic) before a single payload byte left the node.' },
+    { label: 'Staged · network send', description: 'The RDMA NIC transmits the n-byte payload G onto the fabric link. This unchunked example stages the whole payload before sending it. Streaming chunks could overlap transmission with staging. The host still handles one n-byte write and one n-byte read in total.' },
     { label: 'Direct · independent send', description: 'Reset to an independent send of the same n-byte payload G using GPUDirect RDMA. Payload G starts in GPU memory and the registered host-memory buffer stays empty (0 host writes, 0 host reads).' },
     { label: 'Direct · NIC reads GPU', description: 'The RDMA NIC DMA engine reads the n-byte payload G directly from GPU memory across the solid green PCIe switch peer-to-peer path. The CPU root complex and host memory incur 0 writes and 0 reads (0 × n bytes of host bus traffic).' },
     { label: 'Direct · network send', description: 'The RDMA NIC transmits the same n-byte payload G to the fabric. GPUDirect RDMA eliminates all 2 × n bytes of host-memory bounce traffic while preserving the required PCIe peer-to-peer read and fabric transmission.' }
@@ -64,7 +64,7 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
     layout: 'compact',
     title: 'Which copies disappear with GPUDirect RDMA?',
     intro: 'Compare the host-staged send path (2 host-memory transfers) against the GPUDirect RDMA peer-to-peer PCIe path (0 host-memory transfers) for one n-byte GPU payload.',
-    scope: 'One sending node containing GPU memory (holding an n-byte payload G), a PCIe switch, a CPU root complex with a registered host-memory buffer, and an RDMA NIC. Steps 1–4 trace the dashed host-staged path (2 × n bytes of host-memory traffic); Steps 5–7 trace the solid green GPUDirect RDMA peer-to-peer path (0 × n bytes of host-memory traffic).',
+    scope: 'One unchunked payload G of n bytes on a sending node with GPU memory, a PCIe switch, a CPU root complex with a registered host-memory buffer, and an RDMA NIC. Steps 1–4 trace the dashed host-staged path (2 × n bytes of host-memory traffic); Steps 5–7 trace the solid green GPUDirect RDMA peer-to-peer path (0 × n bytes of host-memory traffic).',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {

@@ -37,9 +37,9 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const states=[
  ['Set the timing boundaries','At the left enqueue boundary, both host timers (green Call timer and blue Synchronized host timer) are ready to start, while the orange Device-event timer waits for the accelerator stream to reach the start event.'],
  ['The host call returns','Once the host finishes enqueueing the kernel into the launch queue, the host call returns and the green Call timer stops—measuring only host-side launch overhead before the accelerator has started executing.'],
- ['The stream reaches the start event','After earlier queued stream work finishes, the accelerator stream reaches the recorded start event and the orange Device-event timer begins, while the host thread remains blocked at the completion barrier.'],
+ ['The stream reaches the start event','The stream reaches the recorded start event just before the bracketed kernel. The orange device-event interval begins here. The blue synchronized host timer already includes enqueue and dispatch, and the host is waiting for completion.'],
  ['The accelerator executes the work','Inside the orange device-work block, the orange Device-event timer and blue Synchronized host timer advance together, whereas the green Call timer stayed frozen when the asynchronous launch returned.'],
- ['The stream reaches the stop event','When the bracketed accelerator kernel finishes, the stream records the stop event and the orange Device-event timer stops—capturing pure device execution without launch queueing or host wakeup delay.'],
+ ['The stream reaches the stop event','The stream records the stop event after this kernel. The orange interval measures elapsed time between the two events. Any transfer or other operation placed between those events would also count.'],
  ['The host observes completion','Once the completion signal crosses back to unblock the host barrier, the blue Synchronized host timer stops—measuring full end-to-end host-visible latency (enqueue + stream wait + device work + synchronization).']
  ];
  const positions=[G.start,G.call,G.deviceStart,G.deviceMid,G.deviceStop,G.hostStop];let committed=0,mounted=false;

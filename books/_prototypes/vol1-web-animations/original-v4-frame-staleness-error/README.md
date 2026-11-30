@@ -2,7 +2,7 @@
 
 Animate fresh wrist/finger pose against an unchanged stale capture pose, exposing the lever-arm penalty and the epoch-validation decision.
 
-One canonical wrist-camera frame, zero ingestion delay only to isolate this contribution. Geometry and the tolerance ring are exaggerated, not a metric drawing; the readout is the conservative scalar error bound, not the red arrow length. Actual use must charge full capture-to-use age.
+One canonical wrist-camera frame, zero ingestion delay only to isolate this contribution. The arm angle is exaggerated. The distance between the slot center and the fingertip center is proportional to the modeled error bound, using the same scale as the tolerance ring. Actual use must charge full capture-to-use age.
 
 Keep actual slot fixed; error readout is a sum-of-magnitudes bound with small-angle rotational approximation. Geometry is exaggerated. Expiration rejects stale composition without undoing motion.
 

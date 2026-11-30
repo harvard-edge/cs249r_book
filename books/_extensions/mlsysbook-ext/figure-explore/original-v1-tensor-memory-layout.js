@@ -169,7 +169,7 @@
         focusBox.setAttribute('height', '108');
         status.textContent = 'Row 0 traversal [1, 2, 3]: unit-stride contiguous in row-major ([0, 1, 2]), strided (+2) in column-major ([0, 2, 4]).';
         cards.logical.b.textContent = 'row 0 scan: (0,0) → (0,1) → (0,2)';
-        cards.row.b.textContent = 'offsets [0, 1, 2] · unit stride +1 (coalesced)';
+        cards.row.b.textContent = 'offsets [0, 1, 2] · contiguous, unit stride +1';
         cards.col.b.textContent = 'offsets [0, 2, 4] · stride +2 (skips 4, 5)';
       } else if (s.mode === 'colSweep') {
         [0, 1].forEach(i => dynamic.append(drawRect(logBox(i, 1), '#006395')));
@@ -188,7 +188,7 @@
         status.textContent = 'Column 1 traversal [2, 5]: stride +3 jump in row-major ([1, 4]), unit-stride contiguous in column-major ([2, 3]).';
         cards.logical.b.textContent = 'col 1 scan: (0,1) → (1,1)';
         cards.row.b.textContent = 'offsets [1, 4] · stride +3 jump';
-        cards.col.b.textContent = 'offsets [2, 3] · unit stride +1 (coalesced)';
+        cards.col.b.textContent = 'offsets [2, 3] · contiguous, unit stride +1';
       } else if (s.mode === 'transpose') {
         dynamic.append(
           svgNode('rect', { x: 236.5, y: 13.5, width: 190, height: 26.2, rx: 3, fill: 'none', stroke: '#7E317B', 'stroke-width': 2.6 }),
@@ -223,7 +223,7 @@
       outer,
       layout: 'compact',
       intro: 'Map each (i, j) index of the 2 × 3 tensor to 1D storage using strides [3, 1] and [1, 2], then swap strides for a zero-copy transpose.',
-      title: 'How do strides map 2D indices, memory coalescing, and zero-copy views?',
+      title: 'How do strides map a 2D traversal onto contiguous or strided memory?',
       scope: 'Exact chapter 2 × 3 tensor (values 1–6) and its row-major [3, 1] and column-major [1, 2] 1D storage layouts. Offsets count scalar elements; byte offsets multiply by dtype width.',
       steps,
       render(i, { stage, details }) {

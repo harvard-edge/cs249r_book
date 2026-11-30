@@ -42,26 +42,27 @@ with sync_playwright() as p:
   assert root.locator('svg rect[data-evidence-epoch]').count()==70
   original=page.locator('#fig-09-ray-update-epochs svg')
   assert original.locator('rect[width="34"][height="34"]').count()==70
-  for step in range(13):
+  expected_counts=[0,0,5,6,9,9,9]
+  for step,free in enumerate(expected_counts):
    page.evaluate('i=>window.rayPlayer.go(i)',step)
    snapshot=root.evaluate('''r=>({free:r.dataset.updatedFree,hit:r.dataset.hitRecorded,published:r.dataset.mapPublished,behind:[...r.querySelectorAll('rect[y="102"][width="34"]')].slice(10).map(c=>[c.dataset.evidenceEpoch,c.getAttribute('fill')]),off:[...r.querySelectorAll('rect[width="34"][height="34"]')].filter(c=>c.getAttribute('y')!=='102').map(c=>[c.dataset.evidenceEpoch,c.dataset.occupancy]),ray:+r.querySelector('line[x1="74"]').getAttribute('x2')})''')
-   assert int(snapshot['free'])==max(0,min(9,step-1)),snapshot
-   assert snapshot['hit']==str(step>=11).lower()
+   assert int(snapshot['free'])==free,snapshot
+   assert snapshot['hit']==str(step>=5).lower()
    assert all(epoch=='0' and 'url(' in fill for epoch,fill in snapshot['behind']),snapshot
    assert all(epoch=='unchanged' and state=='unchanged' for epoch,state in snapshot['off']),snapshot
    assert snapshot['ray']<=415,snapshot
-   if step in [0,7,11,12]:
+   if step in [0,3,5,6]:
     root.screenshot(path=str(a.screenshots/f'player-{width}-{theme}-{step}.png'))
   # A manual transition freezes both ray motion and semantic state on pause.
   page.evaluate('window.rayPlayer.go(1);window.rayPlayer.next()');page.wait_for_timeout(120);page.evaluate('window.rayPlayer.pause()')
-  x=root.locator('line[x1="74"]').get_attribute('x2');page.wait_for_timeout(180);assert root.locator('line[x1="74"]').get_attribute('x2')==x
-  assert root.get_attribute('data-updated-free')=='0'
+  x=root.locator('line[x1="74"]').get_attribute('x2');free=root.get_attribute('data-updated-free');page.wait_for_timeout(180);assert root.locator('line[x1="74"]').get_attribute('x2')==x
+  assert root.get_attribute('data-updated-free')==free
   page.evaluate('window.rayPlayer.play()');page.wait_for_timeout(100);page.evaluate('window.rayPlayer.pause()')
-  page.evaluate('window.rayPlayer.go(7)');root.focus();page.keyboard.press('p');assert root.get_attribute('data-ray-step')=='6'
-  page.emulate_media(reduced_motion='reduce');root.get_by_role('button',name='Next',exact=True).click();page.wait_for_function("document.querySelector('#ray-review-player').dataset.rayStep==='7'")
+  page.evaluate('window.rayPlayer.go(4)');root.focus();page.keyboard.press('p');assert root.get_attribute('data-ray-step')=='3'
+  page.emulate_media(reduced_motion='reduce');root.get_by_role('button',name='Next',exact=True).click();page.wait_for_function("document.querySelector('#ray-review-player').dataset.rayStep==='4'")
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
   root.scroll_into_view_if_needed();page.screenshot(path=str(a.screenshots/f'chapter-{width}-{theme}.png'))
-  reports.append({'width':width,'theme':theme,'states':13,'behind_return_unchanged':True,'off_ray_unchanged':True,'pause_keyboard_reduced_motion':'passed'})
+  reports.append({'width':width,'theme':theme,'states':len(expected_counts),'behind_return_unchanged':True,'off_ray_unchanged':True,'pause_keyboard_reduced_motion':'passed'})
   page.close()
  browser.close()
 print(json.dumps(reports,indent=2))

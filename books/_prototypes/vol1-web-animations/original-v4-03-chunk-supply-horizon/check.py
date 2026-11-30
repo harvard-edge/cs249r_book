@@ -45,7 +45,8 @@ def verify(page,i):
   if i==3:assert root.get_attribute('data-first-chunk-state')=='replaced'
   if i>=5:assert root.get_attribute('data-first-evidence-valid')=='false'
   counts=json.loads(root.get_attribute('data-setpoint-counts'));assert sum(counts.values())==16
-  if i>=3:assert counts['consumed']==2
+  if i>=3:assert counts['consumed']==2 and counts['replaced']==12
+  assert int(root.get_attribute('data-outside-horizon'))==(7 if i>=5 else 0)
 
 def main():
  parser=argparse.ArgumentParser();parser.add_argument('--screenshots',default='/tmp/'+NAME+'-review');a=parser.parse_args();out=Path(a.screenshots);out.mkdir(parents=True,exist_ok=True);path=fixture(out)

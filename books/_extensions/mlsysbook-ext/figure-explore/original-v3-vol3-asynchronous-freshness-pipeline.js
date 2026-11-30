@@ -25,7 +25,7 @@
     'B has a resolved failure. A still has no usable reward.',
     `A has lag ${lag('A')} and B has lag ${lag('B')}. Both reach group assembly. A’s unavailable reward blocks its group’s update.`,
     'C has a resolved pass. Its behavior version still needs to be checked.',
-    `C has lag ${lag('C')}, above the limit of ${maxLag}. A’s group still lacks a resolved reward. No group update is shown.`
+    `C has lag ${lag('C')}, above the limit of ${maxLag}. A and B show their earlier record checks. Training admission requires current lag and a resolved reward for every member. No group update is shown.`
   ];
   const colors = {
     pending: ['#fef3c7', '#d97706'], fresh: ['#dcfce7', '#16a34a'], stale: ['#fee2e2', '#dc2626']
@@ -51,6 +51,10 @@
       stages[id] = svg.querySelector(`[id="${id}"], [id$="-${id}"]`);
       if (!stages[id]) throw Error('Missing original stage ' + id);
     }
+    // Leave room inside the exclusion box for the record and its check version.
+    stages['record-exclusion'].setAttribute('height', 39);
+    const exclusionLabel = stages['record-exclusion'].nextElementSibling;
+    exclusionLabel.setAttribute('y', Number(exclusionLabel.getAttribute('y')) - 2);
     const decisions = [297, 329, 361].map(y => {
       const label = svg.querySelector(`text[x="528"][y="${y}"]`);
       if (!label) throw Error('Missing original version decision at ' + y);
@@ -77,17 +81,17 @@
       if (i >= 1) {
         const ready = i >= 4;
         items.push(tag('A', ready ? 'group-assembly' : 'record-verification', 0, 11,
-          ready ? `A · v0 · lag ${lag('A')}` : i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
+          ready ? `A · lag ${lag('A')} at v${records.A.checked}` : i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
       }
       if (i >= 3) {
         const ready = i >= 4;
         items.push(tag('B', ready ? 'group-assembly' : 'record-verification', 0, 31,
-          ready ? `B · v1 · lag ${lag('B')}` : 'B · resolved fail', ready ? 'fresh' : 'pending', 94));
+          ready ? `B · lag ${lag('B')} at v${records.B.checked}` : 'B · resolved fail', ready ? 'fresh' : 'pending', 94));
       }
       if (i >= 5) {
         items.push(i === 5
           ? tag('C', 'record-verification', 0, 11, 'C · resolved pass', 'fresh', 98)
-          : tag('C', 'record-exclusion', 165, -13, `C · v0 · lag ${lag('C')}`, 'stale', 90));
+          : tag('C', 'record-exclusion', 0, -11, `C · lag ${lag('C')} at v${records.C.checked}`, 'stale', 94));
       }
       return items;
     }

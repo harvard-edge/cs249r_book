@@ -15,8 +15,8 @@ window.MLSysFigureLessons["original-v3-vol3-tail-sampling-pipeline"]=async(root,
 'Accounting record: N = 1 admitted (Trial A: pending) | Bounded buffer: 1 slot held (Trial A awaiting verdict) | Trace store: 0 bodies.',
 'Accounting record: N = 2 admitted (Trial A: pending, Trial B: pending) | Bounded buffer: 2 slots held (A, B) | Trace store: 0 bodies.',
 'Accounting record: N = 2 admitted (Trial A: pending + body evicted, Trial B: pending) | Bounded buffer: 1 slot held (B); A evicted under pressure | Trace store: 0 bodies.',
-'Accounting record: N = 2 (Trial A: failed + body missing, Trial B: pending) | Selection rung 1 cannot recover evicted spans for A, but cohort failure denominator (1 / 2) remains exact.',
-'Accounting record: N = 2 (Trial A: failed + body missing, Trial B: accepted) | Selection precedence classifies Trial B at rung 4 (Ordinary accepted).',
+'Accounting record: N = 2 (Trial A: failed + body missing, Trial B: pending) | Confirmed failures: 1 | Pending verdicts: 1 | Cohort denominator: 2 admitted. The final failure rate awaits B’s verdict.',
+'Accounting record: N = 2 (Trial A: failed + body missing, Trial B: accepted) | Final cohort failure rate: 1 / 2 admitted trials. Selection precedence classifies B at rung 4 (Ordinary accepted).',
 'Accounting record: N = 2 (Trial A: failed + body missing, Trial B: accepted) | Trace store retains Trial B control body with inclusion probability p = 1/2.'
 ];return{boxes,result:results[i],invariant:'accounting bypasses body buffer'};}
  const steps=[
@@ -24,9 +24,9 @@ window.MLSysFigureLessons["original-v3-vol3-tail-sampling-pipeline"]=async(root,
   ["Buffer A pending", "After passing the Capture boundary (minimize, redact), Trial A occupies a provisional slot in the green Bounded buffer while its asynchronous task verdict remains pending."],
   ["Admit and buffer B", "When Trial B is admitted, its accounting row also enters the Evaluation accounting record directly (bringing the cohort denominator to 2 admitted trials), and its minimized trace body takes a second slot in the Bounded buffer."],
   ["Evict A under pressure", "Memory pressure forces the Bounded buffer to evict Trial A along the red dashed evicted arrow before its verdict arrives. Trial A loses its span body, and the eviction is logged in the bottom Evaluation accounting record without removing Trial A from the cohort denominator."],
-  ["Late failure for A", "A delayed regression verdict reports that Trial A failed (Selection precedence rung 1: Failed or violation). The Evaluation accounting record logs Trial A as failed with body missing, preserving the exact failure count even though the evicted spans cannot be reconstructed."],
-  ["Accept B", "Trial B receives an accepted verdict from above and matches Selection precedence rung 4 (Ordinary accepted), where a random control sample is selected for baseline comparison."],
-  ["Retain selected B", "The control sampler selects Trial B and writes its body to the purple Trace store alongside its declared inclusion probability p = 1/2, while unselected ordinary bodies go to Discarded and both trials remain accounted for in the bottom cohort record."]
+  ["Late failure for A", "A delayed regression verdict reports that Trial A failed (Selection precedence rung 1: Failed or violation). The Evaluation accounting record logs A as failed with its body missing and keeps B’s verdict pending. Two trials were admitted and one failure is confirmed. The final cohort failure rate awaits B’s verdict."],
+  ["Accept B", "Trial B receives an accepted verdict from above and matches Selection precedence rung 4 (Ordinary accepted), where it becomes eligible for control sampling. Both verdicts are now known: one of the two admitted trials failed."],
+  ["Retain selected B", "The control sampler selects Trial B and writes its body to the purple Trace store alongside its declared inclusion probability p = 1/2, while both trials remain in the accounting record. This probability belongs to B’s sampling rule. The cohort’s failure rate comes from the two recorded verdicts."]
  ].map(([label,description])=>({label,description}));
  let currentNodes=new Map(), currentScene=null;
  const template=context.verifiedArtwork.cloneNode(true);let overlay;
@@ -43,7 +43,7 @@ window.MLSysFigureLessons["original-v3-vol3-tail-sampling-pipeline"]=async(root,
  if(i>=4)items.push(chip('verdictA',615,130,'A!','fault',20,20));
  if(i>=5&&i<6)items.push(chip('selectedB',615,244,'B','memory',16,20));
  items.push(chip('acctA',210,411,i>=4?'A: failed · body missing':i>=3?'A: body evicted':'A: admitted','system',205,18));
- if(i>=2)items.push(chip('acctB',470,411,i>=5?'B: accepted':'B: admitted','system',185,18));
+ if(i>=2)items.push(chip('acctB',470,411,i>=5?'B: accepted':'B: verdict pending','system',185,18));
  return{items,focus:i>=6?'B':i>=4?'verdictA':i>=3?'lossA':i>=2?'B':'A',cue:'Body chips follow original buffer slots, eviction, verdict, and store paths. Accounting rows enter the original bottom band directly and survive body loss.'};
 }
  function route(from,to,id){if(id==='lossA'&&to===3)return[[233,179],[343,179],[343,247]];if(id==='B'&&to===6)return[[255,179],[390,179],[635,179],[635,244],[615,244],[635,244],[635,140],[700,140],[700,191]];return null;}

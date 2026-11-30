@@ -12,12 +12,12 @@
     ['present', 'present', '', '', 'shard', ''],
   ];
   const steps = [
-    {label: 'Begin with persistent shards', description: 'Before entering the 6 execution phase columns for this sharding unit, 1 rank permanently holds only 2 persistent allocations: its 1/N Parameter shard (row 1) and 1/N Optimizer shard (row 2). Gathered parameters, activations, and gradients are not yet allocated.'},
-    {label: 'Gather forward parameters', description: 'In phase column 1 (Gather forward, collective 1 of 3), AllGather reconstructs the unit’s full parameters across ranks into row 3 (Gathered parameters: live). Total resident allocations rise to 3 rows (Parameter shard, Optimizer shard, and Gathered parameters).'},
-    {label: 'Forward creates saved activations', description: 'In phase column 2 (Forward compute), the forward pass consumes the live Gathered parameters and writes row 4 (Saved activations: live) for backpropagation. Resident allocations reach 4 rows (plus row 6 dashed optional next-unit prefetch if overlap headroom permits).'},
-    {label: 'Release gathered parameters', description: 'In phase column 3 (Release parameters), FSDP frees row 3 (Gathered parameters) immediately after forward compute to reclaim HBM for subsequent layers, dropping resident allocations to 3 rows. Row 4 (Saved activations) must remain live until backward compute consumes it.'},
-    {label: 'Gather backward parameters', description: 'In phase column 4 (Gather backward, collective 2 of 3), a second AllGather reconstructs row 3 (Gathered parameters: live) just before this unit’s backward pass, bringing resident allocations back to 4 rows alongside the retained Saved activations.'},
-    {label: 'Backward produces a full gradient', description: 'In phase column 5 (Backward compute), backward kernels read both row 3 (Gathered parameters) and row 4 (Saved activations) to compute row 5 (Gradient buffer: full). Simultaneously live allocations peak at 5 rows (or 6 if optional backward prefetch is active).'},
+    {label: 'Begin with persistent shards', description: 'Before forward begins, the rank holds its parameter shard and optimizer-state shard for this unit. These two rows stay live throughout the trace. The remaining rows represent temporary state.'},
+    {label: 'Gather forward parameters', description: 'In phase column 1 (Gather forward, collective 1 of 3), AllGather reconstructs the unit’s full parameters across ranks into row 3 (Gathered parameters: live). Three categories are now live together: the parameter shard, optimizer shard, and gathered parameters.'},
+    {label: 'Forward creates saved activations', description: 'In phase column 2 (Forward compute), the forward pass consumes the live Gathered parameters and writes row 4 (Saved activations: live) for backpropagation. Four categories are now live. With enough memory headroom the rank could also prefetch the next unit, shown by the dashed row.'},
+    {label: 'Release gathered parameters', description: 'In phase column 3 (Release parameters), FSDP frees row 3 (Gathered parameters) immediately after forward compute to reclaim HBM for subsequent layers, leaving three active rows. Row 4 (Saved activations) must remain live until backward compute consumes it.'},
+    {label: 'Gather backward parameters', description: 'In phase column 4 (Gather backward, collective 2 of 3), a second AllGather reconstructs row 3 (Gathered parameters: live) just before this unit’s backward pass, bringing the live count back to four categories, including the retained activations.'},
+    {label: 'Backward produces a full gradient', description: 'In phase column 5 (Backward compute), backward kernels read both row 3 (Gathered parameters) and row 4 (Saved activations) to compute row 5 (Gradient buffer: full). Five categories overlap here. A next-unit prefetch would add a sixth. Peak bytes depend on buffer sizes and any shared storage.'},
     {label: 'Release consumed backward state', description: 'As soon as backward compute finishes its final reads in column 5, FSDP releases both row 3 (Gathered parameters) and row 4 (Saved activations), leaving 3 resident rows: the 2 persistent shards and the unreduced full local gradient in row 5.'},
     {label: 'Reduce the gradient to its owned shard', description: 'In phase column 6 (Reduce / update, collective 3 of 3), ReduceScatter sums the full gradient across ranks and replaces row 5 with this rank’s 1/N reduced gradient shard (shard), ready for the local optimizer update on the 2 persistent shards.'},
   ];
@@ -29,7 +29,7 @@
     if (art.getAttribute('viewBox') !== '0 0 680 410') throw new Error('FSDP lifetime geometry requires review');
     art.classList.add('original-fsdp-art');
     art.setAttribute('role', 'img');
-    art.setAttribute('aria-label', 'One-rank allocation lifetimes across six execution phases. Rows identify objects; columns are phases, not memory locations.');
+    art.setAttribute('aria-label', 'Lifetimes of six buffer categories on one rank across six execution phases.');
     const texts = [...art.querySelectorAll('text')];
     const rectangles = [...art.querySelectorAll('rect')];
     const cells = Array.from({length: 6}, (_, column) => Array.from({length: 6}, (_, row) => {
@@ -61,7 +61,7 @@
     const currentOutline = document.createElementNS(NS, 'rect');
     for (const [name, value] of Object.entries({x: 166, y: 104, width: 78, height: 210, rx: 3, fill: 'none', stroke: '#d97706', 'stroke-width': 2, 'pointer-events': 'none'})) currentOutline.setAttribute(name, value);
     art.append(currentOutline);
-    const livePanel=document.createElement('section');livePanel.className='original-fsdp-live';livePanel.setAttribute('aria-label','Current allocations on this rank; a live state view, not another execution phase');
+    const livePanel=document.createElement('section');livePanel.className='original-fsdp-live';livePanel.setAttribute('aria-label','Buffer categories currently live on this rank');
     const liveHeading=document.createElement('h5');liveHeading.textContent='Live now';livePanel.append(liveHeading);
     const liveSubheading=document.createElement('p');liveSubheading.className='original-fsdp-live-subtitle';liveSubheading.textContent='current state';livePanel.append(liveSubheading);
     const liveObjects=rows.map((label,row)=>{
@@ -126,7 +126,7 @@
       root, outer: context.outer, layout: 'compact',
       title: 'Why can gathered weights disappear while activations remain?',
       intro: 'Step through 6 execution phases on 1 FSDP rank to see why gathered parameters are released between forward and backward while saved activations remain live.',
-      scope: 'One rank executing 1 FSDP sharding unit (ZeRO-3 with reshard-after-forward) across 6 execution phase columns and 6 allocation rows. Each unit performs 3 collectives per step (forward AllGather, backward AllGather, and gradient ReduceScatter). Rows track logical buffer residency (from 2 persistent shards up to 5 live allocations during backward compute), not physical memory addresses or equal time durations.',
+      scope: 'One rank executing 1 FSDP sharding unit (ZeRO-3 with reshard-after-forward) across six execution phases and six logical buffer categories. Each unit performs 3 collectives per step (forward AllGather, backward AllGather, and gradient ReduceScatter). Rows identify buffer categories. Implementations may alias storage or reuse buffers, so a byte budget needs each buffer’s size and storage lifetime. Column widths are schematic.',
       steps: steps.map((step, index) => ({label: step.label, get description() { return currentIndex === index ? step.description : step.description; }})),
       render(index, {stage, details}) {
         currentIndex=index;
