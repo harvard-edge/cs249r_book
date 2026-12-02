@@ -5,10 +5,10 @@
   const make=(tag,attrs={},text)=>{const el=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));if(text!==undefined)el.textContent=text;return el;};
   const lesson=[
     ['Start with the prompt','The 4 blue prompt tokens (“The”, “cat”, “sat”, “on”) are known at the start. The KV cache has 0 entries, and the 3 future decoded words have not appeared yet.','ready',0],
-    ['Process the whole prompt','All 4 prompt tokens enter the wide prefill pass together. One weight read across the model layers serves all 4 prompt positions in parallel.','prefill',0],
+    ['Process the whole prompt','All 4 prompt tokens enter the wide prefill pass together. Each layer reuses its weights across all 4 prompt positions.','prefill',0],
     ['Save the prompt keys and values','Prefill writes 4 key/value entries (“The · cat · sat · on”) into the KV cache so later decode passes can attend to the prompt without recomputing it.','write-prompt',4],
     ['Predict the first token: the','The final prompt position (“on”) predicts the first output token, “the.” That prediction will become the input to decode pass 1; the KV cache still holds 4 entries.','first',4],
-    ['Decode the: read earlier entries','Input token “the” enters decode pass 1 (1 token wide). Its attention reads all 4 cached prompt entries from memory while computing Q, K, and V for “the.”','read',4,0],
+    ['Decode the: read earlier entries','Input token “the” enters decode pass 1 (1 token wide). Its query attends to the 4 stored prompt entries and to the keys and values just computed for “the.”','read',4,0],
     ['Append the consumed token: the','Decode pass 1 appends the keys and values of its consumed input “the” to the KV cache, which now retains 5 entries (“The · cat · sat · on · the”).','append',5,0],
     ['Predict the next token: mat','Decode pass 1 emits the next prediction, “mat.” The KV cache still has 5 entries ending at “the” because “mat” has not been consumed by a pass yet.','emit',5,0],
     ['Feed mat into the next pass','Predicted token “mat” follows the dashed autoregressive handoff arrow to become the single input token for decode pass 2. The KV cache remains at 5 entries.','handoff',5,1],
@@ -20,7 +20,7 @@
     ['Append the consumed token: today','Decode pass 3 appends the keys and values of “today,” bringing the KV cache to 7 retained entries (4 prompt tokens plus 3 consumed decode tokens).','append',7,2],
     ['Predict the end token','Decode pass 3 emits “[end],” stopping generation. Because no further pass consumes “[end],” the KV cache stops at 7 entries.','emit',7,2],
     ['Compare the two phases','Prefill amortized weight reads across 4 prompt tokens at once; decode repeated full weight reads across 3 sequential passes while reading a KV cache that grew from 4 to 7 entries.','complete',7,2],
-    ['Release the request cache','Generation is complete and no further attention step needs the 7 entries. This request’s private KV cache is eligible for reclamation.','release',0,2]
+    ['Release the request cache','Once “[end]” stops generation, the runtime releases all 7 KV entries held for this request. The generated tokens remain visible.','release',0,2]
   ];
   window.MLSysFigureLessons=window.MLSysFigureLessons||{};
   window.MLSysFigureLessons['original-prefill']=async(root,{outer,verifiedArtwork})=>{
@@ -28,6 +28,10 @@
     root.classList.add('mlsys-original-prefill');
     const svg=verifiedArtwork.cloneNode(true);svg.removeAttribute('width');svg.removeAttribute('height');
     svg.setAttribute('role','img');svg.setAttribute('aria-label','Original prefill and decode diagram: prompt tokens, model passes, generated tokens, and retained key/value entries.');
+ // The printed phase captions beneath the cache slots are groups of glyphs in this artwork.
+ for (const firstGlyph of svg.querySelectorAll('g > use:first-child[y]')) {
+   if (Number(firstGlyph.getAttribute('y')) > 140) firstGlyph.parentElement.setAttribute('data-mlsys-keep', '');
+ }
     const originalBox=svg.getAttribute('viewBox');
     // Keep glyph and clip references private to this instance of the original SVG.
     const ids=new Map();svg.querySelectorAll('[id]').forEach((el,i)=>{const old=el.id,id=`${outer.id}-prefill-art-${i}`;ids.set(old,id);el.id=id;});
@@ -53,7 +57,7 @@
     const viewControl=document.createElement('label');viewControl.className='prefill-view-control';viewControl.textContent='Diagram view ';const view=document.createElement('select');view.setAttribute('aria-label','Diagram view');for(const [v,t]of [['follow','Follow the current phase'],['whole','Whole diagram']]){const o=document.createElement('option');o.value=v;o.textContent=t;view.append(o);}view.value=matchMedia('(max-width: 600px)').matches?'follow':'whole';viewControl.append(view);
     const inset=document.createElement('section');inset.className='prefill-cache-inset';inset.setAttribute('aria-label','Detail of the same retained KV cache');
     const insetTitle=document.createElement('strong');insetTitle.textContent='Cache detail — the same retained entries';
-    const insetCells=document.createElement('div');insetCells.className='prefill-cache-cells';
+    const insetCells=document.createElement('div');insetCells.className='prefill-cache-cells';inset.setAttribute('data-mlsys-keep','');
     const insetNodes=retained.map(token=>{const n=document.createElement('span');n.textContent=token;insetCells.append(n);return n;});
     const insetOperation=document.createElement('p');inset.append(insetTitle,insetCells,insetOperation);
     const cacheStatus=document.createElement('p');cacheStatus.className='prefill-cache-status';cacheStatus.setAttribute('aria-live','off');
@@ -76,9 +80,9 @@
       tokenLabels.forEach(({g,label},i)=>{let visible=false;if(i===0)visible=index>=3;else if(i===1)visible=index>=6;else if(i===2)visible=index>=7;else if(i===3)visible=index>=10;else if(i===4)visible=index>=11;else if(i===5)visible=index>=14;label.style.visibility=visible?'visible':'hidden';g.firstChild.setAttribute('fill',visible?'#dcfda6':'#fff');});
       cache.forEach((cell,i)=>{cell.style.fill=i<count?'rgb(98.039246%, 83.137512%, 68.624878%)':'white';cacheLabels[i].style.visibility=i<count?'visible':'hidden';cacheLabels[i].style.opacity='1';cell.style.strokeWidth=(kind==='read'&&i<count)?'1.4':'.59776';});
       insetNodes.forEach((n,i)=>{n.dataset.retained=String(i<count);n.classList.toggle('is-read',kind==='read'&&i<count);n.textContent=i<count?retained[i]:'·';});
-      insetOperation.textContent=kind==='release'?'The request has finished. Its private cache can be reclaimed; generated tokens remain visible.':kind==='read'?`Read all ${count} earlier entries into the highlighted pass. These entries remain stored.`:kind==='append'?`Append the consumed input “${retained[count-1]}.” Earlier entries stay unchanged.`:'The newly predicted output is not a cache entry until a later pass consumes it.';
+      insetOperation.textContent=kind==='release'?'The empty slots are available for another request.':kind==='read'?`Read all ${count} earlier entries into the highlighted pass. These entries remain stored.`:kind==='append'?`Append the consumed input “${retained[count-1]}.” Earlier entries stay unchanged.`:'The newly predicted output is not a cache entry until a later pass consumes it.';
       compareDecodeFocus.style.visibility=index===15?'visible':'hidden';
-      cacheStatus.textContent=kind==='release'?'Request complete: no retained entries are needed by this request. Its private cache is eligible for reclamation.':count?`Retained KV entries (${count}): ${retained.slice(0,count).join(' · ')}. Each labeled cell stands for that token’s keys and values across the model.`:'Retained KV entries: none. Orange cells mark available places in this illustrative request cache.';
+      cacheStatus.textContent=kind==='release'?'The request has released its cache and now holds zero KV entries.':count?`Retained KV entries (${count}): ${retained.slice(0,count).join(' · ')}. Each labeled cell stands for that token’s keys and values across the model.`:'Retained KV entries: none. Orange cells mark available places in this illustrative request cache.';
       root.dataset.prefillState=String(index);root.dataset.cacheCount=String(count);updateView();motion.replaceChildren();
     }
     const trajectory=(from,to,bend=0)=>t=>({x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t-bend*4*t*(1-t)});

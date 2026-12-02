@@ -5,11 +5,43 @@
 {label:'Normalize the isolated row',description:'Applying softmax to the isolated row in Panel (b) assigns probability 1/2 = 0.50 to keys 5 and 6 and 0 to keys 0 through 4. Only example-2 values (V = 0) reach query 6, yielding the uncontaminated weighted output (2 * 0) / 2 = 0.0000.'}];
 art.setAttribute('viewBox','0 0 700 445');const base=art.querySelector('g[transform]'),cells=rects.filter(n=>+n.getAttribute('width')===26&&+n.getAttribute('height')===26),row=6,originalFills=cells.map(n=>n.getAttribute('fill'));if(cells.length!==128)throw Error('Mask grid changed');texts.filter(n=>n.textContent==='−∞'||n.textContent==='leak').forEach(n=>n.style.display='none');let resultText;
 function render(i,{stage,details}){attach(stage,details);(function(s){const vb=s.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number),bg=[...s.children].find(n=>n.localName==='rect'&&n.getAttribute('fill')==='#ffffff'&&(+n.getAttribute('x')||0)===0&&(+n.getAttribute('y')||0)===0);if(bg){bg.setAttribute('y',String(vb[1]));bg.setAttribute('width',String(vb[2]));bg.setAttribute('height',String(vb[3]));}if(!s.querySelector('[data-mlsys-focus]')){const fg=document.createElementNS('http://www.w3.org/2000/svg','path');fg.setAttribute('d',`M${vb[0]+vb[2]*0.08},${vb[1]+vb[3]*0.08}h${vb[2]*0.84}v${vb[3]*0.84}h${-vb[2]*0.84}z`);fg.setAttribute('fill','none');fg.setAttribute('stroke','none');fg.setAttribute('data-mlsys-focus','');s.insertBefore(fg,s.lastElementChild||null);}})(art);art.querySelectorAll('[data-dynamic]').forEach(n=>n.remove());cells.forEach((n,j)=>{n.setAttribute('fill',originalFills[j]);n.style.opacity='1'});const blocked=i>=2,offset=blocked?64:0,normalized=i===1||i===3;const probs=Array.from({length:8},(_,j)=>j<=row&&(!blocked||j>=5)?1/(blocked?row-5+1:row+1):0),values=Array.from({length:8},(_,j)=>j<5?10:0),output=probs.reduce((a,p,j)=>a+p*values[j],0);for(let j=0;j<8;j++){const n=cells[offset+row*8+j];n.setAttribute('fill',j<=row&&(!blocked||j>=5)?j<5?'#fee2e2':'#dcfce7':'#f1f5f9');const t=el('text',{x:+n.getAttribute('x')+13,y:+n.getAttribute('y')+17,'text-anchor':'middle','font-size':10,fill:'#0f172a','data-dynamic':'true'},normalized?(probs[j]===0?'0':probs[j].toFixed(2)):j<=row&&(!blocked||j>=5)?'0':'−∞');n.parentNode.append(t)}const x=blocked?550:220;layer.append(el('rect',{x:x-100,y:390,width:200,height:43,rx:3,fill:blocked?'#dcfce7':'#fee2e2',stroke:blocked?'#16a34a':'#dc2626'}));resultText=el('text',{x,y:408,'text-anchor':'middle','font-size':12,fill:'#0f172a'},'Query 6 output: '+(normalized?output.toFixed(4):'not normalized'));layer.append(resultText,el('text',{x,y:425,'text-anchor':'middle','font-size':10,fill:'#475569'},normalized?'raw values × weight 1/'+(blocked?row-5+1:row+1):blocked?'only same-example values admitted':'five cross-example values admitted'));
-if(normalized){const count=blocked?2:5;for(let j=0;j<count;j++){const t=el('text',{x:x-36+j*(blocked?50:18),y:382,'font-size':11,fill:blocked?'#15803d':'#b91c1c'},blocked?'0':'10');layer.append(t)}}
-proof.textContent=normalized?'Row 6 softmax probabilities: ['+probs.map(p=>Number(p.toFixed(4))).join(', ')+'] (sum = '+probs.reduce((a,b)=>a+b,0).toFixed(4)+') | Value vector V = [10, 10, 10, 10, 10, 0, 0, 0] | Query 6 weighted output = '+output.toFixed(4)+'.':blocked?'Panel (b) row 6 pre-softmax logits: [−∞, −∞, −∞, −∞, −∞, 0, 0, −∞] | Offsets [0, 5, 8] mask all 5 example-1 keys before softmax.':
+if(normalized){const firstKey = blocked ? 5 : 0;
+  for (let key = firstKey; key <= row; key++) {
+    layer.append(el('text', {x: outputKeyX(x, key, firstKey), y:382, 'text-anchor':'middle',
+      'font-size':11, fill: key < 5 ? '#b91c1c' : '#15803d'}, String(values[key])));
+  }}
+proof.textContent=normalized?'Row 6 softmax probabilities (rounded): ['+probs.map(p=>Number(p.toFixed(4))).join(', ')+'] (unrounded sum = '+probs.reduce((a,b)=>a+b,0).toFixed(4)+') | Value vector V = [10, 10, 10, 10, 10, 0, 0, 0] | Query 6 weighted output = '+output.toFixed(4)+'.':blocked?'Panel (b) row 6 pre-softmax logits: [−∞, −∞, −∞, −∞, −∞, 0, 0, −∞] | Offsets [0, 5, 8] mask all 5 example-1 keys before softmax.':
 'Panel (a) row 6 pre-softmax logits: [0, 0, 0, 0, 0, 0, 0, −∞] | 5 cross-example keys (j = 0..4, V = 10) in red leak block + 2 same-example keys (j = 5..6, V = 0) permitted.';state({query:row,masked:blocked,softmax:normalized,probabilities:normalized?probs:null,weightedOutput:normalized?output:null});stage.scrollLeft=stage.clientWidth>=540?0:blocked?stage.scrollWidth:Math.max(0,220*art.getBoundingClientRect().width/700-stage.clientWidth/2)}
+function outputKeyX(center, key, firstKey) {
+  return center + (key - (row + firstKey) / 2) * 20;
+}
+function cellCenter(blocked, key) {
+  const cell = cells[(blocked ? 64 : 0) + row * 8 + key];
+  const b = cell.getBBox();
+  const local = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2);
+  return local.matrixTransform(cell.getCTM()).matrixTransform(art.getCTM().inverse());
+}
 function valueToken(x,y,label){const g=el('g',{'data-motion-object':'true'});g.append(el('rect',{x:-8,y:-8,width:16,height:16,fill:label==='0'?'#e0f2fe':'#fee2e2',stroke:label==='0'?'#0284c7':'#b91c1c'}),el('text',{'text-anchor':'middle',y:3,'font-size':9,fill:label==='0'?'#0369a1':'#7f1d1d'},label));g.setAttribute('transform',`translate(${x},${y})`);layer.append(g);return g}
 function transition({from,to,onFrame,stage}){const blocked=to>=2;stage.scrollLeft=stage.clientWidth>=540?0:blocked?stage.scrollWidth:Math.max(0,220*art.getBoundingClientRect().width/700-stage.clientWidth/2);layer.replaceChildren();const x=blocked?550:220;layer.append(el('rect',{x:x-100,y:390,width:200,height:43,fill:blocked?'#dcfce7':'#fee2e2',stroke:'#64748b'}));layer.append(el('text',{x,y:411,'text-anchor':'middle','font-size':12,fill:'#0f172a'},to===2?'Mask before softmax':'Query 6: awaiting values'));
-const carriers=[];if(to===1||to===3){const count=to===1?5:2;for(let j=0;j<count;j++){const sourceX=to===1?131+26*j:601+26*j,g=valueToken(sourceX,253,to===1?'10':'0');carriers.push({g,x:sourceX,end:x-32+j*(to===1?16:64)})}}else{for(let j=0;j<5;j++){const g=valueToken(461+26*j,253,'×');carriers.push({g,x:461+26*j,end:461+26*j})}}proof.textContent=to===2?'Cross-example values are blocked while scores become −∞. Softmax has not started.':'Raw values travel to query 6. Each uses softmax weight 1/'+(to===1?row+1:row-5+1)+'; the weighted sum commits only after all permitted contributions arrive.';onFrame(p=>{root.dataset.animationProgress=String(p);carriers.forEach(({g,x,end})=>g.setAttribute('transform',`translate(${x+(end-x)*p},${253+(to===2?0:125*p)})`))})}
+const normalizing = to === 1 || to === 3;
+const firstKey = to === 3 ? 5 : 0;
+const lastKey = normalizing ? row : 4;
+const carriers = [];
+for (let key = firstKey; key <= lastKey; key++) {
+  const start = cellCenter(blocked, key);
+  const label = normalizing ? (key < 5 ? '10' : '0') : '×';
+  const token = valueToken(start.x, start.y, label);
+  const end = normalizing ? {x: outputKeyX(x, key, firstKey), y:378} : start;
+  carriers.push({token, start, end});
+}
+proof.textContent=to===2?'Cross-example values are blocked while scores become −∞. Softmax has not started.':'Each permitted key contributes its value with weight 1/'+(row-firstKey+1)+'. The zero values still count in the softmax denominator.';
+onFrame(progress => {
+  root.dataset.animationProgress = String(progress);
+  for (const {token, start, end} of carriers) {
+    const cx = start.x + (end.x - start.x) * progress;
+    const cy = start.y + (end.y - start.y) * progress;
+    token.setAttribute('transform', `translate(${cx},${cy})`);
+  }
+});}
 
 const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,title:TITLE,intro:INTRO,layout:'compact',scope:SCOPE,steps,render,transition});return{pause:()=>player.pause(),destroy:()=>player.destroy()};};})();

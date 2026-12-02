@@ -162,23 +162,23 @@ const spec = {
     },
     {
       "label": "Commit effect and result atomically",
-      "description": "Because op_A is unseen in the retention window, the endpoint takes the 4th branch (Unseen) and executes 1 atomic transaction that commits the external effect and records retained result R together.",
+      "description": "Because op_A is unseen in the retention window, the endpoint takes the 4th branch (Unseen) and executes 1 atomic transaction that applies the effect and records the result.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a1",
         "request": "op_A · payload P",
         "timeout": "not observed",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "stored result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a1 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "awaiting reply"
       ],
       "facts": {
@@ -233,23 +233,23 @@ const spec = {
     },
     {
       "label": "Lose the committed reply",
-      "description": "The endpoint has committed the effect and stored result R, but the response packet for attempt a1 is lost on the network. When the client times out, client knowledge is unknown even though the endpoint completion record is durable.",
+      "description": "The endpoint has committed the effect and stored the result, but the response packet for attempt a1 is lost on the network. From the timeout alone, the client cannot tell whether the effect occurred.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a1",
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "stored result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a1 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "unknown"
       ],
       "facts": {
@@ -291,16 +291,16 @@ const spec = {
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "stored result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a2 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "unknown"
       ],
       "facts": {
@@ -347,24 +347,24 @@ const spec = {
     },
     {
       "label": "Return the retained result",
-      "description": "Endpoint lookup matches (C, R, op_A) with identical payload P in the 1st branch (Completed: same payload) and returns retained result R directly to the runtime without re-executing the external effect.",
+      "description": "Endpoint lookup matches (C, R, op_A) with identical payload P in the 1st branch (Completed: same payload) and returns the stored result directly to the runtime without re-executing the external effect.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a2",
         "request": "op_A · payload P",
-        "timeout": "a2: received retained R",
-        "unresolved": "resolved via retained R",
-        "retained": "matched P → return R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "matched P → return result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a2 · P",
         "Committed once",
-        "R durably retained",
-        "retained R"
+        "Result durably retained",
+        "stored result"
       ],
       "facts": {
         "operation": "op_A",
@@ -389,7 +389,7 @@ const spec = {
         }
       ],
       "motion": {
-        "label": "R",
+        "label": "result",
         "route": [
           [
             535,
@@ -427,19 +427,19 @@ const spec = {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
-        "timeout": "a1: effect unknown to client",
-        "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "stored result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a3 · P2",
         "Committed once",
-        "R durably retained",
-        "retained R"
+        "Result durably retained",
+        "stored result"
       ],
       "facts": {
         "operation": "op_A",
@@ -473,24 +473,24 @@ const spec = {
     },
     {
       "label": "Reject the ID conflict",
-      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload conflict), returning a deterministic conflict error while leaving the committed effect and retained result R untouched.",
+      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload conflict), returning a deterministic conflict error while leaving the committed effect and stored result intact.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
-        "timeout": "a1: effect unknown to client",
-        "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "stored result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "P2 differs: reject"
       },
       "values": [
         "op_A",
         "a3 · P2",
         "Committed once",
-        "R durably retained",
-        "conflict"
+        "Result durably retained",
+        "Original result received · a3 rejected"
       ],
       "facts": {
         "operation": "op_A",

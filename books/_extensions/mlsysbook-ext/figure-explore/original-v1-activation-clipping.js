@@ -18,11 +18,11 @@
     },
     {
       label: 'Tighten to KL-entropy (1.39)',
-      description: 'At the KL-entropy threshold of 1.3940, the estimated clipped count is 113 (0.0003%) and the step width is 0.005467. Its bin-center RMSE of 0.001582 is the lowest among the displayed presets.'
+      description: 'At the KL-entropy threshold of 1.3940, activations in the pink region saturate at the cutoff. An estimated 113 values (0.0003%) clip, while the finer grid lowers total bin-center RMSE to 0.001582.'
     },
     {
       label: 'Tighten to 99.99% percentile (1.12)',
-      description: 'At the 99.99% percentile threshold of 1.1221, the step width narrows to 0.004400. An estimated 1,351 activations saturate (0.0041%), and the bin-center RMSE rises slightly to 0.001608.'
+      description: 'At the 99.99% percentile threshold of 1.1221, the step width narrows to 0.004400. The wider pink region contains an estimated 1,351 clipped activations (0.0041%). Their larger clipping error outweighs the gain in rounding precision, raising total bin-center RMSE to 0.001608.'
     },
     {
       label: 'Cut into the upper shoulder (0.80)',

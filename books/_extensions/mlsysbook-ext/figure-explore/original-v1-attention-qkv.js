@@ -18,18 +18,18 @@ window.MLSysFigureLessons["original-v1-attention-qkv"]=async(root,context)=>{
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Project 6 tokens into Q, K, and V", "description": "Three learned projection matrices map the 6 input tokens ('Data', 'visualization', 'em', 'powers', 'users', 'to') into cyan Query rows on the left, red Key columns above, and green Value vectors below."}, {"label": "Match one query row against 6 keys", "description": "Follow the query for token 4 ('powers') across the red key columns in sequence order. The first key ('Data') connects to the rightmost column and the last ('to') connects to the leftmost."}, {"label": "Populate all 36 pairwise cells", "description": "Repeating query-key matching across all 6 rows materializes the full 6 × 6 = 36 similarity matrix—exposing the O(N²) score footprint that naive attention stores in memory."}, {"label": "Normalize row affinities", "description": "The white labels show illustrative softmax weights as percentages for the 'powers' query. Trace the largest weight (34%) up its key wire to 'em'. The colored background is the printed diagram’s illustrative gradient."}, {"label": "Aggregate weighted green values", "description": "Row 4's normalized weights scale all 6 green Value vectors from below and sum them into contextualized Output row 4 on the right."}, {"label": "Emit all 6 contextualized outputs", "description": "All six queries share the same keys and values. Each row of attention weights combines the green value vectors into one output vector."}];
+ const steps=[{"label": "Project 6 tokens into Q, K, and V", "description": "Three learned projection matrices map the 6 input tokens ('Data', 'visualization', 'em', 'powers', 'users', 'to') into cyan Query rows on the left, red Key columns above, and green Value vectors below."}, {"label": "Match one query row against 6 keys", "description": "Follow the query for token 4 ('powers') across the red key columns in sequence order. The first key ('Data') connects to the rightmost column and the last ('to') connects to the leftmost."}, {"label": "Populate all 36 pairwise cells", "description": "Repeating query-key matching across all 6 rows materializes the full 6 × 6 = 36 similarity matrix—exposing the O(N²) score footprint that naive attention stores in memory."}, {"label": "Normalize row affinities", "description": "Softmax turns the scaled scores for “powers” into weights that sum to one. The white labels show illustrative percentages. Trace 34% along the red wire to “em”. The background colors belong to the printed diagram."}, {"label": "Aggregate weighted green values", "description": "The 34% weight multiplies the green value vector for “em”. Adding that contribution to the other five weighted values produces the outlined fourth output on the right."}, {"label": "Emit all 6 contextualized outputs", "description": "All six queries share the same keys and values. Each row of attention weights combines the green value vectors into one output vector."}];
 
  const xs=[154.2,164.8,175.4,186.1,196.7,207.3],ys=[78.9,89.5,100.1,110.8,121.4,132.0];
  const qBox=add('rect',{x:68,y:73,width:74,height:64,rx:3,fill:'#006395','fill-opacity':'.08',stroke:'#006395','stroke-width':1.5,visibility:'hidden'});
  const kBox=add('rect',{x:147,y:10,width:66,height:61,rx:3,fill:'#b91c1c','fill-opacity':'.08',stroke:'#b91c1c','stroke-width':1.5,visibility:'hidden'});
- const vBox=add('rect',{x:147,y:142,width:66,height:56,rx:3,fill:'#008f45','fill-opacity':'.08',stroke:'#008f45','stroke-width':1.5,visibility:'hidden'});
- const oBox=add('rect',{x:218,y:73,width:106,height:64,rx:3,fill:'#7e317b','fill-opacity':'.08',stroke:'#7e317b','stroke-width':1.5,visibility:'hidden'});
+ const vBox=add('rect',{x:39,y:151,width:18,height:52,rx:3,fill:'#008f45','fill-opacity':'.08',stroke:'#008f45','stroke-width':1.5,visibility:'hidden'});
+ const oBox=add('rect',{x:323,y:86,width:16,height:43,rx:3,fill:'#7e317b','fill-opacity':'.08',stroke:'#7e317b','stroke-width':1.5,visibility:'hidden'});
  const gridBox=add('rect',{x:148,y:73,width:65.5,height:65.5,rx:3,fill:'none',stroke:'#006395','stroke-width':1.8,visibility:'hidden'});
  const rowHi=add('rect',{x:148.5,y:ys[3]-5.6,width:64.5,height:11.2,rx:2.5,fill:'#006395','fill-opacity':'.16',stroke:'#006395','stroke-width':1.6,visibility:'hidden'});
- const outRowHi=add('rect',{x:219,y:ys[3]-5.6,width:104,height:11.2,rx:2.5,fill:'#008f45','fill-opacity':'.18',stroke:'#008f45','stroke-width':1.6,visibility:'hidden'});
+ const outRowHi=add('rect',{x:323,y:108,width:16,height:6,rx:2.5,fill:'#008f45','fill-opacity':'.18',stroke:'#008f45','stroke-width':1.6,visibility:'hidden'});
  const probe=add('circle',{r:5.2,fill:'none',stroke:'#e67817','stroke-width':2,'data-motion-object':'true',visibility:'hidden'});
- const callout=add('text',{x:180.8,y:69.5,'text-anchor':'middle','font-size':7.8,'font-weight':'700',fill:'#006395',stroke:'#fff','stroke-width':2.8,'paint-order':'stroke'},'');
+ const callout=add('text',{x:273,y:48,'text-anchor':'middle','font-size':7.8,'font-weight':'700',fill:'#006395',stroke:'#fff','stroke-width':2.8,'paint-order':'stroke'},'');
  const tokens=['Data','visualization','em','powers','users','to'];
  const weights=[0.06,0.11,0.34,0.25,0.16,0.08];
  // Key wires follow token order from the right edge of the printed matrix.
@@ -46,7 +46,7 @@ window.MLSysFigureLessons["original-v1-attention-qkv"]=async(root,context)=>{
   'Full score matrix QKᵀ: 6 × 6 = 36 cells materialized (O(N²) intermediate state)',
   'Softmax(row 4): α₄ = [0.06, 0.11, 0.34, 0.25, 0.16, 0.08] · Σ_j α_{4,j} = 1.00',
   'Value aggregation: o₄ = Σ_{j=1..6} α_{4,j} v_j → contextualized vector for "powers"',
-  'All 6 output vectors emitted from 36 attention weights × 6 green Value vectors'
+  'Each of the 6 weight rows combines the same 6 values into one output vector.'
  ];
  function paint(from,to,p){
   const idx=p<1?from:to;
@@ -65,8 +65,8 @@ window.MLSysFigureLessons["original-v1-attention-qkv"]=async(root,context)=>{
    probe.setAttribute('cx',lerp(keyXs[0],keyXs.at(-1),q));probe.setAttribute('cy',ys[3]);
    callout.textContent=`q₄ · k${col+1} (${tokens[col]})`;
   }else if(from===3&&to===4||idx===4){
-   probe.setAttribute('visibility','visible');
-   const [x,y]=routePt([[180.8,ys[3]],[180.8,155],[255,ys[3]]],from===3&&to===4?p:1);
+   probe.setAttribute('visibility',from===3&&to===4&&p<1?'visible':'hidden');
+   const [x,y]=routePt([[keyXs[2],ys[3]],[48,173],[331,111]],from===3&&to===4?p:1);
    probe.setAttribute('cx',x);probe.setAttribute('cy',y);
    callout.textContent='o₄ = Σ α₄ⱼ vⱼ';
   }else{

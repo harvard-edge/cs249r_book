@@ -60,6 +60,16 @@
     const barHeading = texts.find(text => text.textContent === 'peak live');
     if (!barHeading) throw Error('1F1B activation bar heading changed');
     barHeading.textContent = 'live / peak';
+    const liveKey = texts.find(t => t.textContent === '1F1B live');
+    const comparisonKey = texts.find(t => t.textContent === 'GPipe live');
+    liveKey.textContent = 'live now';
+    rectangles.find(r => r.getAttribute('x') === '614' && r.getAttribute('y') === '326').setAttribute('fill', '#1F407A');
+    comparisonKey.textContent = 'GPipe peak';
+    comparisonKey.setAttribute('x', '908');
+    rectangles.find(r => r.getAttribute('x') === '764' && r.getAttribute('y') === '326').setAttribute('x', '886');
+    art.append(element('rect', {x: 740, y: 326, width: 12, height: 16, fill: '#C7D7EB', stroke: '#1F407A'}),
+      element('text', {x: 762, y: 339, 'font-size': 16, fill: '#334155'}, 'peak so far'));
+
     const peakLabels = [], peakBars = [];
     for (let rank = 0; rank < stages; rank++) {
       const printedPeak = texts.find(n => +n.getAttribute('x') === 978 && +n.getAttribute('y') === 78 + rank * 56);
@@ -73,7 +83,19 @@
     // Retain the source row labels while its wide schedule scrolls on phones.
     const rowLabels = element('g', {'data-mlsys-keep': '', 'aria-hidden': 'true'});
     rowLabels.append(element('rect', {x: 0, y: 42, width: 90, height: 230, fill: '#fff'}));
-    texts.filter(n => +n.getAttribute('x') === 82).forEach(n => rowLabels.append(n.cloneNode(true)));
+    const mobileCounts = [];
+    for (const text of texts.filter(n => +n.getAttribute('x') === 82)) {
+      const label = text.cloneNode(true);
+      rowLabels.append(label);
+      if (text.textContent.startsWith('stage ')) {
+        label.classList.add(NAME + '-stage-number');
+        const count = text.cloneNode(true);
+        count.classList.add(NAME + '-mobile-count');
+        count.setAttribute('font-size', '11');
+        rowLabels.append(count);
+        mobileCounts.push(count);
+      }
+    }
     art.append(rowLabels);
     const board = document.createElement('div'); board.className = NAME + '-board';
     const cards = Array.from({length: stages}, (_, rank) => {
@@ -84,13 +106,36 @@
     });
     const proof = document.createElement('p'); proof.className = NAME + '-proof';
     const legend = document.createElement('p'); legend.className = NAME + '-legend';
-    legend.textContent = 'F: forward; B: backward; red hatching: idle. Dashed blue outline on a completed F cell: its activation is still retained. In the right-hand bars, dark blue counts activations live now and pale blue extends to the peak so far. Each dashed position marks one of the eight microbatches in the all-forwards-first comparison.';
+    legend.textContent = 'A dashed blue outline on a completed forward cell marks an activation still in memory. In each bar, dark blue shows the current count and pale blue extends to the peak reached so far. The full bar spans the eight activations per stage that GPipe would retain at its peak.';
     const operationText = slot => cells.filter(c => c.slot === slot).map(c => `GPU ${c.rank}: ${c.kind === 'idle' ? 'idle' : (c.kind === 'F' ? 'save' : 'release') + ' m' + c.micro}`).join('; ');
-    const steps = [{label: 'Begin with no saved activations', description: 'Start the 4-stage (p = 4), 8-microbatch (m = 8) 1F1B schedule across 22 equal schematic time slots. Forward completion (F) saves a microbatch activation on that stage; backward completion (B) consumes and frees it. Live counts across [GPU 0, GPU 1, GPU 2, GPU 3]: [0, 0, 0, 0].'}];
+    const steps = [{label: 'Begin with no saved activations', description: 'No stage holds an activation yet. In each GPU row, a forward pass adds a dashed outline to its cell when it saves an activation. The matching backward pass removes that outline.'}];
     for (let slot = 0; slot < slots; slot++) {
-      const s = states[slot + 1];
-      const phaseName = slot < 4 ? 'Warm-up phase' : slot < 15 ? 'Steady-state 1F1B alternation' : 'Drain phase';
-      steps.push({label: `Complete slot ${slot + 1}`, description: `${phaseName} (slot ${slot + 1} of ${slots}): ${operationText(slot)}. ` + (slot === slots - 1 ? `All saved activations are released ([0, 0, 0, 0] live). Peak live counts were [${peaks.join(', ')}] for GPU 0 through GPU 3 (bounded by p − stage = 4, 3, 2, 1), versus ${microbatches} per stage for all-forwards-first GPipe. Each stage still spent ${idle[0]} of ${slots} slots idle (bubble fraction (p − 1)/(m + p − 1) = 3/11 ≈ 27%).` : `Live activations on [GPU 0..3]: [${s.live.map(arr => arr.length).join(', ')}] (peaks so far: [${s.peaks.join(', ')}], capped at 4, 3, 2, 1 vs. 8 in GPipe).`)});
+      const number = slot + 1;
+      const state = states[number];
+      const firstStage = cells.find(c => c.slot === slot && c.rank === 0);
+      let description;
+      if (number <= stages) {
+        description = number === 1
+          ? 'GPU 0 finishes the forward pass for m1. Its dashed F1 cell marks the activation it keeps while m1 moves downstream.'
+          : `The forward pass for m1 reaches GPU ${slot}. Meanwhile GPU 0 saves m${firstStage.micro}, bringing its live count to ${state.live[0].length}. It still needs the gradient for m1 before it can release that first activation.`;
+      } else if (number <= 2 * stages) {
+        const consumer = cells.find(c => c.slot === slot && c.kind === 'B' && c.micro === 1);
+        description = `GPU ${consumer.rank} completes B1 and releases its activation for m1. ` +
+          (consumer.rank === 0 ? 'GPU 0 can now save the next microbatch without exceeding its earlier peak.'
+            : `GPU ${consumer.rank - 1} can use the resulting gradient in the next slot. Its outlined F1 cell still holds the activation for that backward pass.`);
+      } else if (number <= 2 * microbatches) {
+        description = firstStage.kind === 'F'
+          ? `GPU 0 saves m${firstStage.micro} after releasing an earlier activation in the previous slot. Its bar returns to ${state.live[0].length} live, the same peak it reached during warm-up.`
+          : `GPU 0 completes B${firstStage.micro} and releases m${firstStage.micro}. Its bar drops to ${state.live[0].length} live. The pale segment still records its peak of ${state.peaks[0]}.`;
+      } else if (number < slots) {
+        const lastBatch = cells.find(c => c.slot === slot && c.micro === microbatches);
+        description = `GPU ${lastBatch.rank} ${lastBatch.kind === 'F' ? 'saves' : 'releases'} the activation for the last microbatch, m${microbatches}. ` +
+          (lastBatch.kind === 'F' ? 'Other stages are already draining backward work for earlier microbatches.'
+            : `Its gradient can now travel back to GPU ${lastBatch.rank - 1}. The peak bars keep their earlier values as the remaining activations drain.`);
+      } else {
+        description = `GPU 0 releases m${microbatches}, the last live activation. The peak counts were ${peaks.join(', ')} across GPUs 0–3, compared with ${microbatches} per stage under GPipe. Each stage still spent ${idle[0]} of ${slots} slots idle.`;
+      }
+      steps.push({label: `Complete slot ${number}`, description});
     }
     let stageNode, mounted = false, current = 0, observer;
     function pinLabels() {
@@ -120,9 +165,11 @@
         }
         for (let rank = 0; rank < stages; rank++) {
           const liveCount = state.live[rank].length, peakCount = state.peaks[rank];
+          mobileCounts[rank].textContent = `live ${liveCount} / peak ${peakCount}`;
           peakBars[rank].forEach((bar, b) => {
             bar.setAttribute('fill', b < liveCount ? '#1F407A' : b < peakCount ? '#C7D7EB' : '#f1f5f9');
             bar.setAttribute('stroke', b < peakCount ? '#1F407A' : '#94a3b8');
+            bar.setAttribute('stroke-dasharray', b < peakCount ? 'none' : '3 2');
           });
           peakLabels[rank].textContent = `${liveCount}/${peakCount}`;
           peakLabels[rank].setAttribute('font-size', '13');

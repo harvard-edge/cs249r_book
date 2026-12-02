@@ -52,8 +52,13 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
   const rowYs = [146, 196, 246, 296, 346];
   const barWidths = [216, 276, 156, 306, 360];
   const ends = [496, 556, 436, 586, 640];
-  const dWidths = [52, 80, 36, 66, 58];
   const counts = [1, 2, 1, 2, 3];
+  const dWidths = counts.map(count => 36 * count);
+  dWidths.forEach((width, k) => {
+    const y = 135 + 50 * k;
+    art.querySelector(`rect[x="110"][y="${y}"]`).setAttribute('width', width);
+    art.querySelector(`text[text-anchor="middle"][y="${y + 16}"]`).setAttribute('x', 110 + width / 2);
+  });
   const models = [1, 3, 5, 7, 9];
   const accepted = [0, 1, 2, 3];
   const n = accepted.reduce((s, k) => s + counts[k], 0);
@@ -62,7 +67,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
 
   const steps = [
     { label: 'Select and broadcast', description: 'The coordinator selects a cohort of 5 clients (Client 1 to Client 5, holding D1–D5 with nk = 1, 2, 1, 2, 3 local examples) and broadcasts initial global model θ = 0 while private datasets stay on each device.' },
-    { label: 'Local work', description: 'Each client runs E local epochs on its private data to produce local updates θ1 = 1, θ2 = 3, θ3 = 5, θ4 = 7, and θ5 = 9. Clients 1–4 finish before the red dashed round deadline, whereas straggler Client 5 is still running.' },
+    { label: 'Local work', description: 'Clients 1–4 finish their local epochs and obtain models with values 1, 3, 5, and 7. Client 5 is still training. Its blue bar reaches the red deadline before it can upload a model.' },
     { label: 'Timely uploads', description: 'The 4 timely clients (Clients 1–4) upload their completed models (θ1 = 1, θ2 = 3, θ3 = 5, θ4 = 7) and example counts (n1 = 1, n2 = 2, n3 = 1, n4 = 2) to the coordinator before the deadline.' },
     { label: 'Close the round', description: 'When the round deadline expires, straggler Client 5 (θ5 = 9, n5 = 3) is dropped. Only the 4 timely clients enter the round, fixing the accepted example denominator at n_round = 1 + 2 + 1 + 2 = 6 examples.' },
     { label: 'Example-weighted aggregate', description: 'The coordinator computes the example-weighted sum 1×1 + 2×3 + 1×5 + 2×7 = 26 and divides by the 6 accepted examples to publish the next global model: Next θ = 26 / 6 ≈ 4.33.' }
@@ -73,7 +78,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
     outer: context.outer,
     layout: 'compact',
     title: 'Whose model enters this FedAvg round?',
-    intro: 'Follow 5 selected clients through local training and a round deadline that aggregates 4 timely uploads across 6 accepted examples.',
+    intro: 'Follow each upload to the round deadline. Which clients supply both a model and an example count for the average?',
     scope: 'Coordinator and 5-client FedAvg round with toy scalar models θk = 1, 3, 5, 7, 9 and local dataset sizes nk = 1, 2, 1, 2, 3 examples (D1–D5). Illustrates over-selection, round deadline enforcement, and example-weighted aggregation Σ(nk / n_round) θk.',
     steps,
     render(index, { stage, details }) {
@@ -126,7 +131,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
         accepted.forEach(k => {
           overlay.append(
             hi(ends[k], 135 + k * 50, 26, 22, '#d97706', 2.2),
-            chip(ends[k] + 13, rowYs[k] - 20, `θ${k + 1}=${models[k]}`, '#fef3c7', '#d97706', '#7c2d12', { 'data-accepted-client': String(k + 1) })
+            chip(ends[k] + (k === 0 ? 45 : 13), rowYs[k] - 20, `θ${k + 1}=${models[k]}`, '#fef3c7', '#d97706', '#7c2d12', { 'data-accepted-client': String(k + 1) })
           );
         });
       }
@@ -147,7 +152,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
         : index === 2
         ? 'Timely uploads received: C1(θ=1,n=1), C2(θ=3,n=2), C3(θ=5,n=1), C4(θ=7,n=2)'
         : index === 1
-        ? 'Local training in progress across 5 clients; deadline set at x = round cutoff'
+        ? 'Clients 1–4 finish local training · Client 5 still training'
         : 'Broadcast global θ = 0 to 5 selected clients; raw datasets D1–D5 remain local';
       overlay.append(
         el('rect', { x: 240, y: 8, width: 650, height: 24, rx: 4, fill: index === 4 ? '#f3e8ff' : '#f8fafc', stroke: index === 4 ? '#7c3aed' : '#64748b', 'stroke-width': 1.4 }),
@@ -160,7 +165,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
         ? `Deadline closed: clients 1–4 accepted; client 5 excluded. Denominator: ${n} accepted examples.`
         : index === 2
         ? 'Coordinator holds 4 timely uploads; client 5 has not completed.'
-        : 'Private data D1–D5 remains on the clients; only model copies cross the network.';
+        : 'Private data D1–D5 remains on the clients; the broadcast sends each client a copy of the global model.';
       camera(index === 0 ? 350 : index === 1 ? 420 : index === 4 ? 720 : 620);
     },
     transition({ from, to, onFrame }) {

@@ -34,17 +34,17 @@
       },
       {
         label: 'Carve 2 units from cached B for Tensor D',
-        description: 'Before A is released, Tensor D allocates 2 units at the front of B’s 4-unit cached block ([4..6]), leaving a 2-unit cached remainder ([6..8]). Live: 10, Cached: 2 (largest free block: 2).',
+        description: 'Before A is released, the allocator gives D the first 2 units of B’s cached block. The other 2 units stay free. Live: 10, Cached: 2 (largest free block: 2).',
         live: 10, free: 2, largest: 2
       },
       {
         label: 'Snapshot (c): release A into a split pool',
-        description: 'Tensor A finishes and returns its 4 front units ([0..4]) to the cache. Total reusable memory is now 4 + 2 = 6 units, but live Tensor D ([4..6]) splits the two free blocks (largest free block: 4).',
+        description: 'Releasing A frees the first 4 units of the pool. The 2 units between D and C are also free. D separates these gaps, so the largest contiguous block holds only 4 of the 6 free units.',
         live: 6, free: 6, largest: 4
       },
       {
         label: 'Fail the 6-unit contiguous request',
-        description: 'A new tensor requests 6 contiguous units. Sliding the 6-unit span hits live Tensor D after 4 units at [0..6] and hits live Tensor C after 2 units at [6..12], causing external fragmentation OOM.',
+        description: 'A new tensor requests 6 contiguous units. Starting at the first gap, the dashed span crosses live tensor D after 4 units. Starting at the other gap, it crosses C after 2. Neither gap can hold the request, so allocation fails in this fixed pool.',
         live: 6, free: 6, largest: 4
       }
     ];

@@ -55,7 +55,9 @@ window.MLSysFigureLessons["original-v4-18-indistinguishable-deadline"]=async(roo
  const badgeOil=add('text',{x:515,y:44,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#A51C30',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
  const scanXs=[220,435,485,575,575];
  const dryXs=[115,175,210,250,250];
- const oilXs=[455,515,565,638,638];
+ // The two panels share an approach through the instant of the brake command.
+ const panelOffset=340;
+ const oilXs=[...dryXs.slice(0,3).map(x=>x+panelOffset),635,635];
  const readouts=[
   `Approach at ${model.aisleSpeed.toFixed(2)} m/s · dry and film observations match.`,
   'Action deadline reached · the available histories still support both floors.',
