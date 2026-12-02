@@ -19,6 +19,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   art.setAttribute('role', 'img');
   art.setAttribute('aria-label', 'How does each expert result find its original token? Original chapter diagram with live token routing.');
   const overlay = el('g', { 'data-v2c-overlay': '' });
+  const dispatchRoute = art.querySelector('path[d="M180,89 H190 L295,269 H305"]');
+  const returnRoute = art.querySelector('path[d="M455,269 H465 L570,89 H580"]');
+  if (!dispatchRoute || !returnRoute) throw Error('Expert route geometry changed');
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 28, y: 26, width: 704, height: 388, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
@@ -104,14 +107,8 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
       }
       if (index >= 3) overlay.append(el('rect', { x: 26, y: 68, width: 434, height: 352, fill: '#ffffff', 'fill-opacity': '0.45' }));
 
-      // Highlight token a's route across the AllToAll bands
-      const a0 = origin(0), a1 = expert(0), a2 = returned(0);
-      if (index >= 1) {
-        overlay.append(el('line', { x1: 180, y1: a0[1], x2: 305, y2: a1[1], stroke: '#d97706', 'stroke-width': 2.5 }));
-      }
-      if (index >= 3) {
-        overlay.append(el('line', { x1: 455, y1: a1[1], x2: 580, y2: a2[1], stroke: '#d97706', 'stroke-width': 2.5 }));
-      }
+      dispatchRoute.style.opacity = index >= 1 && index <= 2 ? '1' : '.24';
+      returnRoute.style.opacity = index >= 3 ? '1' : '.24';
 
       // Render live 16 tokens in their exact verified SVG slots
       labels.forEach((lbl, i) => {

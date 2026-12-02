@@ -12,6 +12,12 @@ const segments = points.map((end, index) => {
 });
 const dot = make('circle', {r: 5, fill: '#d97706', stroke: '#7c2d12', 'data-motion-object': 'true'});
 const overlay = make('g');
+function styleLiveMarker(atSave) {
+  dot.setAttribute('r', atSave ? '6' : '5');
+  dot.setAttribute('fill', atSave ? 'none' : '#d97706');
+  dot.setAttribute('stroke', atSave ? '#d97706' : '#7c2d12');
+  dot.setAttribute('stroke-width', atSave ? '2' : '1');
+}
 const durableDots = [...art.querySelectorAll('circle')];
 const failureMarks = art.querySelectorAll('polygon[points^="445,"],line[x1="451"],text[x="458"]');
 art.insertBefore(trace, durableDots[0]);
@@ -45,6 +51,7 @@ function state(index) {
   art.dataset.failed = String(index >= 5);
   traceTo(index);
   const [x, y] = points[index];
+  styleLiveMarker(index === 1 || index === 3);
   dot.setAttribute('cx', x);
   dot.setAttribute('cy', y);
   dot.dataset.progressLevel = ['pre-save', 'first-durable-level', 'unsaved', 'second-durable-level',
@@ -66,4 +73,4 @@ function state(index) {
   root.dataset.state = String(index);
   root.dataset.animationProgress = '1';
 }
-(function(){const vb=art.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number),fg=document.createElementNS('http://www.w3.org/2000/svg','path');fg.setAttribute('d',`M${vb[0]+vb[2]*0.08},${vb[1]+vb[3]*0.08}h${vb[2]*0.84}v${vb[3]*0.84}h${-vb[2]*0.84}z`);fg.setAttribute('fill','none');fg.setAttribute('stroke','none');fg.setAttribute('data-mlsys-focus','');art.append(fg);})();const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Why does failure cost both rework and recovery?',intro:'Trace how two completed saves advance durable progress before a failure discards unsaved rework and pauses training through recovery.',scope:'Schematic checkpoint-recovery timeline with two completed saves (T_write) across compute intervals (T_ckpt), followed by a mid-interval failure that charges both lost unsaved progress (rework) and restart latency (T_recovery). Progress is schematic; pale trace segments show reference history and future.',steps,render(index,{stage,details}){if(!mounted){stage.append(source);details.append(readout);mounted=true;}state(index);const scale=art.getBoundingClientRect().width/680;source.scrollLeft=Math.max(0,points[index][0]*scale-source.clientWidth/2);},transition({from,to,onFrame}){if(to!==from+1)return;const a=points[from],b=points[to];onFrame(p=>{root.dataset.animationProgress=String(p);const q=[a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p];traceTo(to, q);dot.setAttribute('cx',q[0]);dot.setAttribute('cy',q[1]);source.scrollLeft=Math.max(0,q[0]*art.getBoundingClientRect().width/680-source.clientWidth/2);dot.dataset.progressLevel=to===5?'rollback-pending':'operation-pending';});}});return{pause:()=>player.pause(),destroy:()=>player.destroy()};};})();
+(function(){const vb=art.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number),fg=document.createElementNS('http://www.w3.org/2000/svg','path');fg.setAttribute('d',`M${vb[0]+vb[2]*0.08},${vb[1]+vb[3]*0.08}h${vb[2]*0.84}v${vb[3]*0.84}h${-vb[2]*0.84}z`);fg.setAttribute('fill','none');fg.setAttribute('stroke','none');fg.setAttribute('data-mlsys-focus','');art.append(fg);})();const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Why does failure cost both rework and recovery?',intro:'Trace how two completed saves advance durable progress before a failure discards unsaved rework and pauses training through recovery.',scope:'Schematic checkpoint-recovery timeline with two completed saves (T_write) across compute intervals (T_ckpt), followed by a mid-interval failure that charges both lost unsaved progress (rework) and restart latency (T_recovery). Progress is schematic; pale trace segments show reference history and future.',steps,render(index,{stage,details}){if(!mounted){stage.append(source);details.append(readout);mounted=true;}state(index);const scale=art.getBoundingClientRect().width/680;source.scrollLeft=Math.max(0,points[index][0]*scale-source.clientWidth/2);},transition({from,to,onFrame}){if(to!==from+1)return;const a=points[from],b=points[to];styleLiveMarker(false);onFrame(p=>{root.dataset.animationProgress=String(p);const q=[a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p];traceTo(to, q);dot.setAttribute('cx',q[0]);dot.setAttribute('cy',q[1]);source.scrollLeft=Math.max(0,q[0]*art.getBoundingClientRect().width/680-source.clientWidth/2);dot.dataset.progressLevel=to===5?'rollback-pending':'operation-pending';});}});return{pause:()=>player.pause(),destroy:()=>player.destroy()};};})();

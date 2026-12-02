@@ -167,7 +167,7 @@ with sync_playwright() as p:
    page.evaluate(COMPACT,[theme,INTRO])
    root=page.locator('#root')
    order=page.evaluate("[...document.querySelector('#root').children].map(n=>n.className)")
-   assert order==['mlsys-original-title','mlsys-original-intro','mlsys-original-assumptions','mlsys-original-view-controls','mlsys-original-stage','mlsys-original-jump-anchor','mlsys-original-dock','mlsys-original-narration','mlsys-original-details'],order
+   assert order==['mlsys-original-title','mlsys-original-intro','mlsys-original-assumptions','mlsys-original-view-controls','mlsys-original-pan-hint','mlsys-original-stage','mlsys-original-jump-anchor','mlsys-original-dock','mlsys-original-narration','mlsys-original-details'],order
    assert page.locator('.mlsys-original-view-controls select[aria-label="Diagram view"]').count()==1,'viewControls sit beside the stage'
    assert root.get_attribute('data-numbered-labels')=='2','lint hook counts labels that start with a stage number'
    assert page.evaluate('window.sawAssumptions'),'compact render receives the Assumptions disclosure'

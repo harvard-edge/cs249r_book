@@ -123,6 +123,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
       checked: i >= 2,
       feasible,
       admitted,
+      blocked: i >= 3 && !feasible,
       done,
       charged: i >= 5,
       relation: overhead.value,
@@ -162,14 +163,15 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     capText.replaceChildren(...[...capLabel.childNodes].map(n => n.cloneNode(true)));
     if (scenario.value === 'capacity') capText.textContent = 'no run-window headroom';
     jobText.replaceChildren(...[...jobLabel.childNodes].map(n => n.cloneNode(true)));
-    if (s.checked && !s.feasible) jobText.textContent = 'not admitted';
+    if (s.blocked) jobText.textContent = 'not admitted';
     else if (s.done) jobText.textContent = 'finished';
     else if (s.admitted) jobText.textContent = 'running';
+    else if (s.checked) jobText.textContent = 'proposed run';
     job.style.opacity = i >= 2 ? '1' : '.25';
     progress.setAttribute('width', s.done ? 138 : s.admitted ? 8 : 0);
-    job.setAttribute('fill', s.checked && !s.feasible ? '#fee2e2' : '#dcfce7');
-    job.setAttribute('stroke', s.checked && !s.feasible ? '#dc2626' : '#16a34a');
-    live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.checked && !s.feasible ? 'blocked' : s.checkpoint ? 'waiting' : 'running before the pause'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
+    job.setAttribute('fill', s.blocked ? '#fee2e2' : s.checked && !s.admitted ? '#f1f5f9' : '#dcfce7');
+    job.setAttribute('stroke', s.blocked ? '#dc2626' : s.checked && !s.admitted ? '#64748b' : '#16a34a');
+    live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.blocked ? 'blocked' : s.checkpoint ? 'waiting' : 'running before the pause'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
     ledger.textContent = i < 5 ? 'Net carbon not yet evaluated. The checkpoint enables waiting; it does not prove that waiting saves carbon.' : `Charges included: checkpoint/restart + idle standby + migration/transfer (when incurred). ${i < 6 ? 'Compare these with avoided execution emissions.' : !s.feasible ? 'This proposed schedule is infeasible; no saving is claimed.' : s.benefit === 'conditional-saving' ? 'Under the selected smaller-overhead assumption, the shift reduces net carbon.' : s.benefit === 'break-even' ? 'Under the selected equal-overhead assumption, the shift breaks even.' : s.benefit === 'conditional-increase' ? 'Under the selected larger-overhead assumption, the shift increases net carbon.' : 'Feasible, but net savings are unproven until avoided and induced emissions are quantified.'}`;
     if (i === 6) steps[i].description = ledger.textContent;
     root.dataset.originalState = JSON.stringify(s);
@@ -205,7 +207,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
       live.dataset.motionObject = 'true';
       if (to === 1) live.textContent = 'Creating a checkpoint; the restart point becomes available at completion.';
       if (to === 2) live.textContent = 'Checking available headroom and the full job’s finish against the deadline.';
-      if (to === 3) live.textContent = feasible ? 'Restoring the checkpoint and admitting the run; training has not completed.' : 'Admission remains blocked by the selected constraint.';
+      if (to === 3) live.textContent = feasible ? 'Restoring the checkpoint and admitting the run; training has not completed.' : 'The scheduler holds the job because the proposed run violates the selected constraint.';
       if (to === 4) live.textContent = feasible ? 'Job is running; finish is pending.' : 'Job remains blocked; there is no executed run.';
       if (to === 5) ledger.textContent = 'Accounting for checkpoint/restart, idle standby, and migration/transfer costs; net benefit is not established.';
       if (to === 6) ledger.textContent = 'Comparing the selected overhead relation with avoided execution emissions; result pending.';

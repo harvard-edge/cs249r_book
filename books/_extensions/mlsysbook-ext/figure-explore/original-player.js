@@ -193,7 +193,7 @@
       root.dataset.layout = 'compact';
       introText = make('p', 'mlsys-original-intro', intro);
       introText.hidden = !intro;
-      panHint = make('p', 'mlsys-original-pan-hint', 'Swipe sideways to see the full diagram.');
+      panHint = make('p', 'mlsys-original-pan-hint', 'Swipe the diagram left or right.');
       panHint.hidden = true;
       // Shortcut description for the group: referenced, never rendered or traversed twice.
       keysDesc = make('p', 'mlsys-original-keys-desc', 'N for next step, P for previous, K to play or pause, R to restart, minus for slower, plus for faster.');

@@ -20,6 +20,9 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
   art.setAttribute('aria-label', 'Which copies disappear with GPUDirect RDMA? Original chapter diagram with live payload transfers.');
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const hostTraffic = art.querySelector('text[x="120"][y="128"]');
+  const directRoute = art.querySelector('path[stroke="#16a34a"][marker-end]');
+  const stagedRoute = art.querySelectorAll('[stroke="#64748b"][stroke-dasharray][marker-end]');
+  if (!directRoute || stagedRoute.length !== 4) throw Error('RDMA route geometry changed');
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 24, y: 24, width: 636, height: 310, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
@@ -81,6 +84,11 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
       moving.replaceChildren();
       root.dataset.modelState = String(index);
       const direct = index >= 4, phase = direct ? index - 4 : index;
+      directRoute.style.opacity = direct ? '1' : '.16';
+      for (const segment of stagedRoute) {
+        segment.style.opacity = direct ? '.18' : '1';
+        segment.setAttribute('stroke-width', direct ? '1.3' : '1.9');
+      }
       const writes = !direct && phase >= 1 ? 1 : 0;
       const reads = !direct && phase >= 2 ? 1 : 0;
       const sent = phase >= 3 || (direct && phase >= 2);

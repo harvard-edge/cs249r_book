@@ -162,6 +162,7 @@ const spec = {
     },
     {
       "label": "Commit effect and result atomically",
+      "marks": [{"x": 535, "y": 286}],
       "description": "Because op_A is unseen in the retention window, the endpoint takes the 4th branch (Unseen) and executes 1 atomic transaction that applies the effect and records the result.",
       "text": {
         "intent": "op_A · C / R · payload P",
@@ -169,7 +170,7 @@ const spec = {
         "request": "op_A · payload P",
         "timeout": "not observed",
         "unresolved": "attempt budget not exhausted",
-        "retained": "stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
         "conflict": "not selected"
@@ -192,7 +193,7 @@ const spec = {
         "authorized": true
       },
       "camera": [
-        675,
+        595,
         295
       ],
       "motion": {
@@ -240,7 +241,7 @@ const spec = {
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
         "conflict": "not selected"
@@ -291,7 +292,7 @@ const spec = {
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
         "conflict": "not selected"
@@ -429,7 +430,7 @@ const spec = {
         "request": "op_A · payload P2",
         "timeout": "a1 timed out",
         "unresolved": "a2 received stored result",
-        "retained": "stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
         "conflict": "not selected"
@@ -480,7 +481,7 @@ const spec = {
         "request": "op_A · payload P2",
         "timeout": "a1 timed out",
         "unresolved": "a2 received stored result",
-        "retained": "stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
         "conflict": "P2 differs: reject"
@@ -563,7 +564,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
-  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
+  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]&&!(i===2&&key==='retained')){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}

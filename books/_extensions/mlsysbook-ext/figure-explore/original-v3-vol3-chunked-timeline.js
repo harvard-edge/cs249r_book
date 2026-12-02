@@ -29,6 +29,7 @@ window.MLSysFigureLessons["original-v3-vol3-chunked-timeline"]=async(root,contex
  markers.forEach((n,k)=>{n.setAttribute('opacity',k===0||k<=done?1:.12);n.dataset.outputMarker=String(k);});
  [...svg.children].filter(n=>n.localName==='path'&&n.getAttribute('d')?.includes('638.7,68')).forEach(n=>n.setAttribute('opacity',i>=3?1:.12));
  text('prompt complete',132).setAttribute('opacity',i>=2?1:.15);text('prompt complete',318).setAttribute('opacity',done===8?1:.15);
+ text('one output token for each ongoing decode',368).textContent = 'First triangle: prior token. Each later triangle marks one new token per ongoing stream.';
  const note=make('text',{x:360,y:382,'text-anchor':'middle',class:'v3b-live-text'},'Replay: '+done+' / 8 mixed iterations complete · '+(done*512)+' / 4096 prompt tokens');overlay.append(note);
  return{items,focus:done?'chunk'+(done-1):'mono-work',cue:'Original weight-only millisecond geometry is retained. The two schedules replay separately; playback speed is illustrative.'};
 }

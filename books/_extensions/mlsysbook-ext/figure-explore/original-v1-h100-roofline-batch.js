@@ -56,7 +56,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  // The x-axis tick labels and title (below the measured frame) stay readable under the dock and pill.
  const axisKeep=svg('rect',{x:D.art.frame.x0,y:D.art.frame.y1,width:D.art.frame.x1-D.art.frame.x0,height:D.art.height-D.art.frame.y1,fill:'none','data-mlsys-keep':''});
  layer.append(slope,ceiling,fade,ghost,halo,dot,panel,axisKeep);
- const box=html('div','rb-plot');box.append(plot);
+ const box=html('div','rb-plot'),ridgeNote=html('p','rb-ridge-note');box.append(plot,ridgeNote);
  // Readable values at every width: the same committed endpoint as the plot.
  const readout=html('div','rb-readout');readout.setAttribute('aria-live','off');
  const cell=(k)=>{const c=html('div','rb-cell'),v=html('span','rb-value');c.append(html('span','rb-key',k),v);readout.append(c);return v;};
@@ -68,10 +68,13 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  function sizes(){const k=small.matches?2.3:1;dot.setAttribute('r',R.dot*k);halo.setAttribute('r',R.halo*k);halo.setAttribute('stroke-width',4*k);}
  function moveTo([x,y]){dot.setAttribute('cx',x);dot.setAttribute('cy',y);halo.setAttribute('cx',x);halo.setAttribute('cy',y);
   const away=Math.hypot(x-gx,y-gy)>R.dot;fade.style.visibility=ghost.style.visibility=away?'visible':'hidden';}
- function paintPanel(s,title){const t=s.text;lines[0].textContent=title;lines[1].textContent=`${t.ai} FLOP/byte`;lines[2].textContent=`${t.attainable} TFLOP/s (${t.pct}% of peak)`;lines[3].textContent=s.bound==='compute'?'compute bound':'bandwidth bound';}
+ function paintPanel(s,title){const t=s.text;lines[0].textContent=title;lines[1].textContent=`${t.ai} FLOP/byte`;lines[2].textContent=`${t.attainable} TFLOP/s (${t.pct}% of peak)`;lines[3].textContent=s.bound==='compute'?'Right of ridge · compute bound':'Left of ridge · bandwidth bound';}
  function commit(i){
   const s=L[i].s,t=s.text;committed=i;moveTo(s.xy);panel.classList.remove('is-pending');paintPanel(s,`Classifier · batch ${t.batch}`);
   slope.style.visibility=s.bound==='bandwidth'?'visible':'hidden';ceiling.style.visibility=s.bound==='compute'?'visible':'hidden';
+  ridgeNote.textContent=s.bound==='compute'
+   ?`Right of the FP16 ridge: ${t.ai} > ${D.h100.text.ridge} FLOP/byte.`
+   :`Left of the FP16 ridge: ${t.ai} < ${D.h100.text.ridge} FLOP/byte.`;
   vBatch.textContent=t.batch;vAi.textContent=`${t.ai} FLOP/byte (ridge ${D.h100.text.ridge})`;vAtt.textContent=`${t.attainable} TFLOP/s · ${t.pct}% of ${D.h100.text.peak}`;
   vBound.textContent=s.bound==='compute'?'FP16 compute ceiling':'HBM bandwidth slope';vBound.dataset.bound=s.bound;
   wSeg.style.width=100*s.weight_mb/maxMb+'%';aSeg.style.width=100*s.act_mb/maxMb+'%';

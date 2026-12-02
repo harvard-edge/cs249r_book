@@ -88,7 +88,7 @@
     }
     const readout = document.createElement('div'); readout.className = 'osi-readout';
     readout.setAttribute('aria-label', 'Exact capture state');
-    const labels = ['Ready byte', 'Head · fixed after filling', 'Tail · oldest to newest', 'Omitted middle', 'Capture occupancy', 'Outlined ring slot'];
+    const labels = ['Ready byte', 'Head · fixed after filling', 'Tail · oldest to newest', 'Omitted middle', 'Capture occupancy', 'Tail ring positions'];
     const values = labels.map(label => {
       const item = document.createElement('div'), name = document.createElement('span'), value = document.createElement('strong');
       name.textContent = label; item.append(name, value); readout.append(item); return value;
@@ -113,7 +113,11 @@
       values[0].textContent = current ? `${i % 2 ? 'stdout' : 'stderr'}: ${current}` : s.staged ? 'Capture complete' : 'Waiting';
       values[1].textContent = s.head.join(' ') || 'Empty'; values[2].textContent = s.tail.join(' ') || 'Empty';
       values[3].textContent = byteCount(s.omitted); values[4].textContent = `${s.head.length + s.tail.length} / ${HEAD + TAIL} byte slots`;
-      values[5].textContent = s.staged ? 'Capture complete' : s.seen.length >= HEAD ? `${s.write}: next write` : 'Waiting for the head to fill';
+      let ringPosition = 'Waiting for the head to fill';
+      if (s.staged) ringPosition = 'Capture complete';
+      else if (i === HEAD) ringPosition = `Pointer: next write at slot ${s.write}`;
+      else if (i > HEAD) ringPosition = `Outline: ${current} in slot ${(i - HEAD - 1) % TAIL}. Pointer: next write at slot ${s.write}.`;
+      values[5].textContent = ringPosition;
       root.dataset.streamStep = String(i); root.dataset.streamOmitted = String(s.omitted); root.dataset.streamTail = s.tail.join('');
       root.dataset.streamSeen = String(s.seen.length); root.dataset.streamStaged = String(s.staged);
       follow(s.staged ? 754 : i === 0 ? 105 : i <= HEAD ? 261 : 586);
