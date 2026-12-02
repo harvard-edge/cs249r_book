@@ -28,7 +28,10 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
   const slackText = ts.find(n => n.textContent === 'slack');
   const waitNodes = [...art.querySelectorAll('line[x1="110"][y1="156"],text[x="183"][y="150"],rect[x="100"][y="178"],text[x="160"][y="193"]')];
   const eqText = ts.find(n => +n.getAttribute('x') === 300 && +n.getAttribute('y') === 248);
-  if ([job, jobText, capacity, capText, deadline, deadlineText, slack, slackText].some(n => !n)) throw Error('Carbon source mapping changed');
+  if ([job, jobText, capacity, capText, deadline, deadlineText, slack, slackText, eqText].some(n => !n)) throw Error('Carbon source mapping changed');
+  deadlineText.classList.add(NAME + '-deadline');
+  jobText.classList.add(NAME + '-job');
+  slackText.classList.add(NAME + '-slack');
   const capLabel = capText.cloneNode(true), jobLabel = jobText.cloneNode(true);
   const progress = svg('rect', { x: 261, y: 145, width: 0, height: 22, rx: 2, fill: '#86efac', 'data-motion-object': 'true' });
   job.after(progress);
@@ -67,11 +70,30 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
   live.className = NAME + '-live';
   const ledger = document.createElement('p');
   ledger.className = NAME + '-proof';
+  // A narrow timeline can fit the schedule or its single-line equation at reading
+  // size. Let the original equation wrap beneath the timeline at the comparison steps.
+  const accounting = document.createElement('div');
+  accounting.className = NAME + '-accounting';
+  accounting.dataset.mlsysKeep = '';
+  const formula = document.createElement('p');
+  for (const node of eqText.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      // Wrap between complete terms so a line never splits the integrand.
+      formula.append(node.textContent.replaceAll(' ', '\u00a0').replaceAll('\u00a0+', ' +').replaceAll('=\u00a0', '= '));
+    } else {
+      const sub = document.createElement('sub');
+      sub.textContent = node.textContent;
+      formula.append(sub);
+    }
+  }
+  const finish = document.createElement('strong');
+  const carbonVerdict = document.createElement('p');
+  accounting.append(finish, formula, carbonVerdict);
   let stageNode, now = 0, observer;
 
   const steps = [
-    ['Inspect the original forecast', 'In the top lane, the schematic grid carbon curve CO2,grid(t) peaks during high-carbon hours before dropping into a low-carbon window. A low-carbon trough alone does not guarantee that deferring the job is feasible or net-beneficial.'],
-    ['Checkpoint and wait', 'In the middle Job lane, the scheduler writes a checkpoint and holds the job along the dashed waits (checkpointed) arrow through the high-carbon hours while the bottom Capacity lane is hatched busy.'],
+    ['Inspect the original forecast', 'A training job is running when the scheduler sees a lower-carbon window in the forecast. Can the job pause through the peak and still finish before its deadline?'],
+    ['Checkpoint and wait', 'The scheduler checkpoints the running job. The dashed arrow follows the wait through the high-carbon hours. The hatching below marks the period when cluster capacity is busy.'],
     ['Check headroom and deadline', 'At the start of the low-carbon window, the scheduler checks all 3 temporal scheduling constraints together: low CO2,grid(t), available cluster headroom N(t) in the Capacity lane, and enough time to finish T_job before the red dashed deadline.'],
     ['Admit the job or hold it', 'If both cluster headroom N(t) and deadline slack are satisfied (the original feasible case), the scheduler restores the checkpoint to admit the job; if the comparison control removes headroom or pulls the deadline earlier, admission is blocked.'],
     ['Execute the admitted run', 'When admitted, the green job block runs for duration T_job inside the low-carbon window where headroom N(t) is available, finishing with dashed slack before the deadline.'],
@@ -82,7 +104,14 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
   function camera(i) {
     visualCameraIndex = i;
     root.dataset.visualCameraIndex = String(i);
-    if (!stageNode || stageNode.clientWidth >= 560) { if (stageNode) stageNode.scrollLeft = 0; return; }
+    if (!stageNode) return;
+    const overview = i >= 5 && stageNode.clientWidth < 520;
+    stageNode.classList.toggle(NAME + '-overview', overview);
+    art.setAttribute('viewBox', overview ? '0 -8 560 240' : '0 -8 560 284');
+    if (overview || stageNode.clientWidth >= 560) {
+      stageNode.scrollLeft = 0;
+      return;
+    }
     stageNode.scrollLeft = Math.max(0, (i < 2 ? 195 : i === 6 ? 280 : 380) * art.getBoundingClientRect().width / 560 - stageNode.clientWidth / 2);
   }
 
@@ -114,16 +143,20 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     slackText.style.visibility = earlier ? 'hidden' : 'visible';
     waitNodes.forEach(n => { n.style.opacity = i >= 1 ? '1' : '.18'; });
     [capacity, capText, deadline, deadlineText, slack, slackText].forEach(n => { n.style.opacity = i >= 2 ? '1' : '.18'; });
-    if (eqText) eqText.style.opacity = i >= 5 ? '1' : '.15';
+    eqText.style.opacity = i >= 5 ? '1' : '.15';
     if (i === 1) overlay.append(svg('rect', { x: 96, y: 138, width: 164, height: 66, rx: 4, fill: 'none', stroke: '#d97706', 'stroke-width': 2.2 }));
     if (i === 5) overlay.append(svg('rect', { x: 292, y: 234, width: 248, height: 21, rx: 3, fill: '#fef3c7', 'fill-opacity': .35, stroke: '#d97706', 'stroke-width': 2 }));
     if (i === 6) {
       const ok = s.feasible && s.benefit === 'conditional-saving', bad = !s.feasible || s.benefit === 'conditional-increase';
+      const verdict = !s.feasible ? '✕ Infeasible schedule: constraint violated' : s.benefit === 'conditional-saving' ? 'Avoided emissions exceed overheads · shift saves carbon' : s.benefit === 'break-even' ? 'Avoided emissions equal overheads · break-even' : s.benefit === 'conditional-increase' ? 'Overheads exceed avoided emissions · shift emits more' : '? Conditional: net savings require avoided > overheads';
+      carbonVerdict.textContent = verdict;
       overlay.append(
-        svg('rect', { x: 100, y: 255, width: 360, height: 19, rx: 3, fill: ok ? '#dcfce7' : bad ? '#fee2e2' : '#fef3c7', stroke: ok ? '#16a34a' : bad ? '#dc2626' : '#d97706', 'stroke-width': 1.5 }),
-        svg('text', { x: 280, y: 268, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 700, fill: ok ? '#14532d' : bad ? '#991b1b' : '#92400e' }, !s.feasible ? '✕ Infeasible schedule: constraint violated' : s.benefit === 'conditional-saving' ? 'Avoided emissions exceed overheads · shift saves carbon' : s.benefit === 'break-even' ? 'Avoided emissions equal overheads · break-even' : s.benefit === 'conditional-increase' ? 'Overheads exceed avoided emissions · shift emits more' : '? Conditional: net savings require avoided > overheads')
+        svg('rect', { x: 100, y: 258, width: 360, height: 17, rx: 3, fill: ok ? '#dcfce7' : bad ? '#fee2e2' : '#fef3c7', stroke: ok ? '#16a34a' : bad ? '#dc2626' : '#d97706', 'stroke-width': 1.5 }),
+        svg('text', { x: 280, y: 270, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 700, fill: ok ? '#14532d' : bad ? '#991b1b' : '#92400e' }, verdict)
       );
     }
+    finish.textContent = s.done ? 'The job finishes before its deadline.' : s.scenario === 'deadline' ? 'The proposed run would miss its deadline.' : 'The cluster lacks headroom for the proposed run.';
+    carbonVerdict.hidden = i !== 6;
     capacity.setAttribute('fill', scenario.value === 'capacity' ? '#f1f5f9' : '#EAF1F8');
     capacity.setAttribute('stroke', scenario.value === 'capacity' ? '#dc2626' : '#1F407A');
     capText.replaceChildren(...[...capLabel.childNodes].map(n => n.cloneNode(true)));
@@ -136,7 +169,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     progress.setAttribute('width', s.done ? 138 : s.admitted ? 8 : 0);
     job.setAttribute('fill', s.checked && !s.feasible ? '#fee2e2' : '#dcfce7');
     job.setAttribute('stroke', s.checked && !s.feasible ? '#dc2626' : '#16a34a');
-    live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.checked && !s.feasible ? 'blocked' : s.checkpoint ? 'waiting' : 'not started'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
+    live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.checked && !s.feasible ? 'blocked' : s.checkpoint ? 'waiting' : 'running before the pause'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
     ledger.textContent = i < 5 ? 'Net carbon not yet evaluated. The checkpoint enables waiting; it does not prove that waiting saves carbon.' : `Charges included: checkpoint/restart + idle standby + migration/transfer (when incurred). ${i < 6 ? 'Compare these with avoided execution emissions.' : !s.feasible ? 'This proposed schedule is infeasible; no saving is claimed.' : s.benefit === 'conditional-saving' ? 'Under the selected smaller-overhead assumption, the shift reduces net carbon.' : s.benefit === 'break-even' ? 'Under the selected equal-overhead assumption, the shift breaks even.' : s.benefit === 'conditional-increase' ? 'Under the selected larger-overhead assumption, the shift increases net carbon.' : 'Feasible, but net savings are unproven until avoided and induced emissions are quantified.'}`;
     if (i === 6) steps[i].description = ledger.textContent;
     root.dataset.originalState = JSON.stringify(s);
@@ -158,7 +191,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
         stageNode = stage;
         stage.classList.add(NAME + '-stage');
         stage.tabIndex = 0;
-        stage.append(art);
+        stage.append(art, accounting);
         details.append(live, ledger);
         observer = new ResizeObserver(() => camera(visualCameraIndex));
         observer.observe(stage);

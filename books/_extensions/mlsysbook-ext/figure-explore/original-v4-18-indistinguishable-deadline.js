@@ -45,7 +45,7 @@ window.MLSysFigureLessons["original-v4-18-indistinguishable-deadline"]=async(roo
   {label:'Reach the action deadline',description:'A floor-specific response would have to begin now. The sensor histories still coincide.'},
   {label:'Issue the same brake command',description:'Both machines receive the same brake command. The floor determines how much deceleration that command can produce.'},
   {label:'Observe the late separation',description:`The film trace diverges after the action deadline. At ${model.aisleSpeed.toFixed(2)} m/s the known components require ${metres(dry)} of clearance on dry concrete and ${metres(film)} on film, against ${available} available.`},
-  {label:'Distinguish the controlled-floor case',description:`Even at ${model.restrictedSpeed.toFixed(2)} m/s the hidden film requires ${metres(slowerFilm)}. Withhold this mode on the unresolved route. A separate inspected route with a maintained friction floor requires ${metres(controlled)} under the same partial timing model. Operation still needs qualified dispatch-to-admission timing and stopping reserve.`}
+  {label:'Distinguish the controlled-floor case',description:`The paths show braking from ${model.aisleSpeed.toFixed(2)} m/s. At ${model.restrictedSpeed.toFixed(2)} m/s, hidden film still requires ${metres(slowerFilm)} of clearance, more than the ${available} available. Withhold this mode on the unresolved route. A separate inspected route with a maintained friction floor requires ${metres(controlled)} under the same partial timing model. Operation still needs qualified dispatch-to-admission timing and stopping reserve.`}
  ];
 
  const scanLine=add('line',{x1:140,x2:140,y1:296,y2:430,stroke:'#007A87','stroke-width':2.5,'stroke-dasharray':'5 3','data-motion-object':'true'});
