@@ -159,10 +159,10 @@
     const expandButton = button('Expand', 'Inspect the diagram in an expanded view');
     let speedSelect = null, cueStep = null, cueState = null;
     // Compact-only parts; all remain null in the default layout.
-    let introText = null, keysDesc = null, dock = null, cue = null, cueText = null, viewSlot = null;
-    let jumpAnchor = null, jump = null, jumpCount = null, jumpText = null, statusLive = null, announcer = null, rateText = null;
+    let introText = null, keysDesc = null, dock = null, cue = null, cueText = null, viewSlot = null, panHint = null;
+    let jumpAnchor = null, jump = null, jumpCount = null, jumpText = null, statusLive = null, announcer = null;
     let statusChip = null, faceCount = null, faceStatus = null, keysButton = null, popover = null;
-    let speedInputs = [], playLabel = null, playIcon = null, playTip = null, popoverRestart = null, narrationFocusable = false;
+    let speedInputs = [], playLabel = null, playIcon = null, pauseButton = null, narrationFocusable = false;
     if (!compact) {
       for (const [control, label, symbol] of [[restartButton,'Restart','↺'],[expandButton,'Expand','↗']]) {
         control.setAttribute('aria-label', label);
@@ -193,48 +193,58 @@
       root.dataset.layout = 'compact';
       introText = make('p', 'mlsys-original-intro', intro);
       introText.hidden = !intro;
+      panHint = make('p', 'mlsys-original-pan-hint', 'Swipe sideways to see the full diagram.');
+      panHint.hidden = true;
       // Shortcut description for the group: referenced, never rendered or traversed twice.
-      keysDesc = make('p', 'mlsys-original-keys-desc', 'Shortcuts: N next, P back, K play or pause, R restart, minus slower, plus faster.');
+      keysDesc = make('p', 'mlsys-original-keys-desc', 'N for next step, P for previous, K to play or pause, R to restart, minus for slower, plus for faster.');
       keysDesc.id = id + '-keys';
       keysDesc.hidden = true;
       controls.setAttribute('aria-describedby', keysDesc.id);
-      // Name from visible text (hidden on phones); icons are decorative. The tooltip is an
-      // aria-hidden child, so it never joins the accessible name (a ::after would).
-      const decorate = (control, label, glyph, tip) => {
+      // Keep visible shortcut hints and tooltips out of the button's accessible name.
+      const decorate = (control, label, glyph, tip, shortcut) => {
         control.removeAttribute('title');
         control.classList.add('mlsys-original-btn', 'mlsys-original-btn-' + glyph);
         const text = make('span', 'mlsys-original-control-label', label);
         const mark = icon(glyph);
-        const bubble = make('span', 'mlsys-original-tip', tip);
-        bubble.setAttribute('aria-hidden', 'true');
-        control.replaceChildren(mark, text, bubble);
-        return [text, mark, bubble];
+        control.replaceChildren(mark, text);
+        if (shortcut) control.setAttribute('aria-keyshortcuts', shortcut);
+        if (tip) {
+          const bubble = make('span', 'mlsys-original-tip', tip);
+          bubble.setAttribute('aria-hidden', 'true');
+          control.append(bubble);
+        }
+        return [text, mark];
       };
-      [playLabel, playIcon, playTip] = decorate(playButton, 'Play', 'play', 'Play (K)');
-      decorate(backButton, 'Back', 'back', 'Back one step (P)');
-      decorate(nextButton, 'Next', 'next', 'Next step (N)');
-      decorate(restartButton, 'Restart', 'restart', 'Restart (R)');
+      [playLabel, playIcon] = decorate(playButton, 'Play sequence', 'play', null, 'K');
+      for (const [control, label, glyph, key] of [[backButton, 'Previous', 'back', 'P'], [nextButton, 'Next step', 'next', 'N']]) {
+        decorate(control, label, glyph, label + ' (' + key + ')', key);
+        const keycap = make('kbd', 'mlsys-original-keycap', key);
+        keycap.setAttribute('aria-hidden', 'true');
+        control.querySelector('.mlsys-original-tip').before(keycap);
+      }
+      decorate(restartButton, 'Restart', 'restart', null, 'R');
+      restartButton.classList.add('mlsys-original-popover-restart');
       decorate(expandButton, 'Expand', 'expand', 'Expand to the full window');
+      pauseButton = make('button');
+      pauseButton.type = 'button';
+      decorate(pauseButton, 'Pause', 'pause', 'Pause sequence (K)', 'K');
+      pauseButton.hidden = true;
       statusChip = make('span', 'mlsys-original-status');
       statusChip.setAttribute('aria-hidden', 'true');
-      playButton.after(statusChip);
-      // Speed lives behind a button whose name says so and whose face shows the current rate.
       keysButton = make('button', 'mlsys-original-options-button');
       keysButton.type = 'button';
-      decorate(keysButton, 'Speed', 'options', 'Speed, restart, and shortcuts');
-      rateText = make('span', 'mlsys-original-rate', '1×');
-      keysButton.querySelector('.mlsys-original-tip').before(rateText);
+      decorate(keysButton, 'Options', 'options', 'Playback, speed, and shortcuts');
       keysButton.setAttribute('aria-expanded', 'false');
       popover = make('div', 'mlsys-original-popover');
       popover.id = id + '-options';
       popover.hidden = true;
       popover.setAttribute('role', 'group');
-      popover.setAttribute('aria-label', 'Speed and options');
+      popover.setAttribute('aria-label', 'Playback options');
       keysButton.setAttribute('aria-controls', popover.id);
       const speedSet = make('fieldset', 'mlsys-original-speed-set');
       speedSet.setAttribute('role', 'radiogroup');
       speedSet.setAttribute('aria-label', 'Playback speed');
-      speedSet.append(make('legend', '', 'Speed'));
+      speedSet.append(make('legend', '', 'Playback speed'));
       speeds.forEach(rate => {
         const choice = make('label', 'mlsys-original-speed-choice');
         const input = make('input');
@@ -246,13 +256,10 @@
         speedSet.append(choice);
         speedInputs.push(input);
       });
-      popoverRestart = make('button', 'mlsys-original-popover-restart');
-      popoverRestart.type = 'button';
-      popoverRestart.append(icon('restart'), make('span', '', 'Restart'));
       // Key legend: keyboard users only. Touch-only devices hide it (CSS, pointer: coarse).
       const keySection = make('div', 'mlsys-original-popover-keys');
       const keyList = make('ul', 'mlsys-original-keylist');
-      for (const [glyph, keys, text] of [['next', ['N'], 'Next step'], ['back', ['P'], 'Back one step'], ['play', ['K'], 'Play or pause'],
+      for (const [glyph, keys, text] of [['next', ['N'], 'Next step'], ['back', ['P'], 'Previous step'], ['play', ['K'], 'Play or pause'],
         ['restart', ['R'], 'Restart'], [null, ['−', '+'], 'Slower or faster'], ['close', ['Esc'], 'Close expanded view']]) {
         const row = make('li');
         row.append(glyph ? icon(glyph) : make('span', 'mlsys-original-icon'));
@@ -261,8 +268,9 @@
         keyList.append(row);
       }
       keySection.append(make('p', 'mlsys-original-popover-title', 'Keys, while the figure has focus'), keyList);
-      popover.append(speedSet, make('p', 'mlsys-original-popover-note', 'Speed changes motion and reading pauses, never the values.'),
-        popoverRestart, keySection);
+      const actions = make('div', 'mlsys-original-popover-actions');
+      actions.append(playButton, restartButton);
+      popover.append(actions, speedSet, keySection);
       // One line attached to the bar: the current step title, shown only while the dock is
       // pinned away from the narration. Decorative copy of the narration heading.
       cue = make('div', 'mlsys-original-cue');
@@ -301,6 +309,7 @@
       }
     }
     const owningFigure = outer.matches('figure') ? outer : outer.querySelector(':scope > figure');
+    const visibilityTarget = owningFigure || root;
     let stopHeaderWatch = () => {};
     const sequenceLabel = compact ? make('label', 'mlsys-original-sequence') : make('label', 'mlsys-original-sequence', 'Sequence ');
     if (compact) {
@@ -335,31 +344,34 @@
     const details = compact ? make('div', 'mlsys-original-details-body') : make('div', 'mlsys-original-details');
     if (compact) {
       detailsWrap.append(make('summary', 'mlsys-original-details-summary', 'Inspect the calculation'), details);
-      // DOM order is the visual order: Play, status, menu, Back, Next, Restart, Expand, Speed.
-      statusChip.after(sequenceLabel);
-      controls.append(keysButton);
+      const navigation = make('div', 'mlsys-original-navigation');
+      navigation.append(backButton, nextButton);
+      const tools = make('div', 'mlsys-original-tools');
+      tools.append(sequenceLabel, statusChip, pauseButton, expandButton, keysButton);
+      controls.replaceChildren(navigation, tools);
       dock.append(controls, popover, cue, keysDesc, statusLive, announcer);
-      root.append(heading, introText, assumptions, ...(viewSlot ? [viewSlot] : []), stage, jumpAnchor, dock, narration, detailsWrap);
+      root.append(heading, introText, assumptions, ...(viewSlot ? [viewSlot] : []), panHint, stage, jumpAnchor, dock, narration, detailsWrap);
     } else {
       const hints = make('p', 'mlsys-original-shortcuts', 'Keyboard: N next · P back · K play/pause · R restart · −/+ speed.');
       root.append(heading, assumptions, sequenceLabel, narration, controls, hints, stage, details);
     }
 
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const touch = window.matchMedia('(pointer: coarse)');
     let index = 0, target = null, playing = false, destroyed = false;
     let phase = 'idle', frame = 0, clock = null, controller = null, epoch = 0;
-    let visible = true;
+    let visible = true, route = null;
     let dialog = null, placeholder = null, restoreFocus = null;
     const listeners = [];
     function listen(node, type, fn, opts) {
       node.addEventListener(type, fn, opts);
       listeners.push(() => node.removeEventListener(type, fn, opts));
     }
-    let alteredOption = null, narrationKey = '', dockFrame = 0, resize = null;
+    let alteredOption = null, narrationKey = '', dockFrame = 0, panFrame = 0, resize = null;
     // Compact status: Ready only at step 1 (before play, after Restart); Complete only at the end;
     // Moving / Reading / Paused while a play is under way or interrupted; otherwise no word, since
     // the counter already says where the reader is. Never names a destination as reached.
-    let interrupted = false, spokenStatus = 'Ready', announceSteps = false, tipsOff = null;
+    let interrupted = false, pausedManualStep = false, spokenStatus = 'Ready', announceSteps = false, tipsOff = null;
     function statusWord() {
       if (target != null) return clock && !clock.running ? 'Paused' : 'Moving';
       if (phase === 'reading') return clock && !clock.running ? 'Paused' : 'Reading';
@@ -384,15 +396,21 @@
         alteredOption = index;
       }
       sequence.value = String(index);
-      faceCount.textContent = moving ? (index + 1) + '→' + (target + 1) : (index + 1) + '/' + steps.length;
+      faceCount.textContent = (index + 1) + (moving ? '→' + (target + 1) : '') + '/' + steps.length;
       const label = playing || clock?.running || (phase === 'moving' && !clock) ? 'Pause' : index === steps.length - 1 && target == null ? 'Replay' : 'Play';
-      if (playLabel.textContent !== label) {
-        playLabel.textContent = label;
+      if (playLabel.textContent !== label + ' sequence') {
+        playLabel.textContent = label + ' sequence';
         playIcon.replaceWith(playIcon = icon(label.toLowerCase()));
-        playTip.textContent = label + ' (K)';
       }
+      const focused = document.activeElement;
+      if (pauseButton.hidden !== !playing) pauseButton.hidden = !playing;
       backButton.disabled = index === 0 && target == null;
       nextButton.disabled = index === steps.length - 1 && target == null;
+      // A boundary can disable the focused step button, or completion can hide Pause.
+      // Keep the next keystroke in this figure without scrolling the chapter.
+      if (focused === pauseButton && !playing) keysButton.focus({ preventScroll: true });
+      if (focused === backButton && backButton.disabled) nextButton.focus({ preventScroll: true });
+      if (focused === nextButton && nextButton.disabled) backButton.focus({ preventScroll: true });
       root.dataset.playback = phase;
       root.dataset.playing = String(playing);
       root.dataset.step = String(index);
@@ -456,6 +474,7 @@
       if (compact) {
         details.querySelectorAll('details').forEach(d => { d.open = true; });
         detailsWrap.hidden = !details.children.length && !details.textContent.trim();
+        schedulePanHint();
       }
       showNarration(index);
       syncControls();
@@ -467,6 +486,7 @@
     }
     function clearAction() {
       ++epoch;
+      pausedManualStep = false;
       stopClock();
       if (controller) controller.abort();
       controller = null;
@@ -497,6 +517,7 @@
       }
       if (current.elapsed >= current.duration) {
         current.running = false;
+        current.finished = true;
         current.resolve();
       } else frame = requestAnimationFrame(advanceClock);
     }
@@ -508,7 +529,7 @@
       return promise;
     }
     function resumeClock() {
-      if (!clock || clock.elapsed >= clock.duration) return;
+      if (!clock || clock.finished) return;
       clock.running = true;
       clock.last = null;
       if (!frame) frame = requestAnimationFrame(advanceClock);
@@ -527,21 +548,29 @@
       speed = rate;
       if (speedSelect) speedSelect.value = String(speed);
       speedInputs.forEach(input => { input.checked = Number(input.value) === speed; });
-      if (rateText) rateText.textContent = speed + '×';
       root.dataset.speed = String(speed);
     }
     function changeSpeed(direction) {
       setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, speeds.indexOf(speed) + direction))]);
     }
     function pause() {
-      if (playing || clock?.running) interrupted = true;
+      if (playing || clock?.running) {
+        interrupted = true;
+        pausedManualStep = !playing && phase === 'moving';
+      }
       playing = false;
       if (clock) clock.running = false;
       stopClock();
       syncControls();
     }
     function blocked() {
-      return document.hidden || (!visible && !dialog?.open) || !!outer.closest('[hidden], [aria-hidden="true"]') || !!root.closest('[hidden], [aria-hidden="true"]') ||
+      // Intersection callbacks are asynchronous. A reader can open the tab and
+      // press a shortcut before the first callback after scrolling to this figure.
+      if (!visible && !dialog?.open) {
+        const bounds = visibilityTarget.getBoundingClientRect();
+        if (bounds.bottom <= 0 || bounds.top >= window.innerHeight || bounds.right <= 0 || bounds.left >= window.innerWidth) return true;
+      }
+      return document.hidden || !!outer.closest('[hidden], [aria-hidden="true"]') || !!root.closest('[hidden], [aria-hidden="true"]') ||
         root.getClientRects().length === 0;
     }
     // Compact: the automatic reading pause scales with the narration's word count, bounded
@@ -552,19 +581,28 @@
     }
     async function dwell() {
       if (!playing || destroyed) return;
-      if (index === steps.length - 1) { playing = false; syncControls(); return; }
+      // Detailed playback can stop at an authored decision. A lesson may also
+      // play a shorter route through existing endpoints (e.g., each output write).
+      if (index === steps.length - 1 || (route ? !route.length : steps[index].pauseAfter)) {
+        interrupted = !route && index !== steps.length - 1;
+        route = null;
+        playing = false;
+        syncControls();
+        return;
+      }
       phase = 'reading';
       const token = epoch;
       if (compact) syncControls();
       try {
-        await startClock(compact ? readingFor(index) : readingMs);
+        await startClock(route ? 0 : compact ? readingFor(index) : readingMs);
         if (destroyed || token !== epoch) return;
         clock = null;
         phase = 'idle';
-        if (playing) move(index + 1);
+        if (playing) move(route ? route.shift() : index + 1);
       } catch (error) { if (error.name !== 'AbortError') fail(error); }
     }
     function fail(error) {
+      route = null;
       pause();
       clearAction();
       endpoint(index);
@@ -618,6 +656,7 @@
     function go(next) {
       if (destroyed) return;
       if (!Number.isInteger(next) || next < 0 || next >= steps.length) throw new RangeError('Invalid original figure step.');
+      route = null;
       playing = false;
       interrupted = false;
       clearAction();
@@ -625,6 +664,7 @@
     }
     function next() {
       if (destroyed) return;
+      route = null;
       playing = false;
       interrupted = false;
       if (target != null) { const next = target; clearAction(); endpoint(next); return; }
@@ -638,12 +678,36 @@
       if (destroyed || blocked() || steps.length === 1) return;
       playing = true;
       interrupted = false;
+      pausedManualStep = false;
       if (clock) resumeClock();
       else if (index === steps.length - 1) { clearAction(); endpoint(0); move(1); }
       else move(index + 1);
       syncControls();
     }
-    function toggle() { if (playing || (clock && clock.running)) pause(); else play(); }
+    function playSequence(indices) {
+      if (!Array.isArray(indices) || !indices.length || indices.some((step, i) =>
+        !Number.isInteger(step) || step <= (i ? indices[i - 1] : index) || step >= steps.length)) {
+        throw new RangeError('A playback sequence requires increasing step indices after the current step.');
+      }
+      if (destroyed || blocked()) return;
+      route = indices.slice();
+      playing = true;
+      interrupted = false;
+      move(route.shift());
+    }
+    function toggle(resumeStep = false) {
+      if (playing || clock?.running) { pause(); return; }
+      // K resumes the action it paused. Play sequence explicitly starts a sequence.
+      if (resumeStep && pausedManualStep && clock) {
+        if (blocked()) return;
+        interrupted = false;
+        pausedManualStep = false;
+        resumeClock();
+        syncControls();
+        return;
+      }
+      play();
+    }
     // Compact dock geometry. The dock (control bar) sits right under the diagram. When its
     // natural place is below the fold it pins to the viewport bottom only together with its
     // one-line step title (the cue), and only if bar + cue cover at most COVER_CAP of the visible
@@ -744,7 +808,7 @@
       popover.hidden = false;
       placePopover();
       keysButton.setAttribute('aria-expanded', 'true');
-      (speedInputs.find(input => input.checked) || speedInputs[0]).focus({ preventScroll: true });
+      playButton.focus({ preventScroll: true });
     }
     function closePopover(returnFocus) {
       if (!popover || popover.hidden) return;
@@ -756,11 +820,28 @@
     }
     // Moving a diagram into or out of a dialog resets its native scrollports. Keep
     // the inspected area, including a reader's manual pan or a half-finished move.
-    function captureDiagramView() {
-      const ports = [stage, ...stage.querySelectorAll(':not(svg, svg *)')].filter(node => {
+    function diagramScrollports() {
+      return [stage, ...stage.querySelectorAll(':not(svg, svg *)')].filter(node => {
         const style = getComputedStyle(node);
         return [style.overflowX, style.overflowY].some(value => value === 'auto' || value === 'scroll');
       });
+    }
+    function schedulePanHint() {
+      if (panFrame || destroyed || (!touch.matches && panHint.hidden)) return;
+      panFrame = requestAnimationFrame(() => {
+        panFrame = 0;
+        const pannable = touch.matches && stage.clientWidth > 0 && diagramScrollports().some(node =>
+          node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1 &&
+          ['auto', 'scroll'].includes(getComputedStyle(node).overflowX));
+        // Preserve a lesson's own visible gesture hint. Accessible names and
+        // instructions in collapsed calculations do not guide a sighted reader.
+        const instruction = /\b(?:swipe|pan|scroll)\s+(?:horizontally|sideways|left|right|(?:the|this) (?:diagram|figure|artwork)|to (?:see|inspect))/i;
+        const show = pannable && ![introText, viewSlot, stage].some(node => node && instruction.test(node.innerText));
+        if (panHint.hidden === show) panHint.hidden = !show;
+      });
+    }
+    function captureDiagramView() {
+      const ports = diagramScrollports();
       const views = ports.map(node => ({ node,
         x: node.scrollWidth > node.clientWidth ? (node.scrollLeft + node.clientWidth / 2) / node.scrollWidth : null,
         y: node.scrollHeight > node.clientHeight ? (node.scrollTop + node.clientHeight / 2) / node.scrollHeight : null
@@ -787,7 +868,7 @@
       dialog = null;
       dialogBody = null;
       expandButton.hidden = false;
-      if (viewSlot && viewSlot.parentNode !== root) stage.before(viewSlot);
+      if (viewSlot && viewSlot.parentNode !== root) panHint.before(viewSlot);
       if (placeholder?.parentNode) placeholder.replaceWith(root);
       placeholder = null;
       if (current.open) current.close();
@@ -831,6 +912,8 @@
         bar.append(close);
         // Focus may sit on Close (outside the figure): the same one-thing-per-Escape rule applies.
         dialog.addEventListener('keydown', onEscape);
+        // Close receives initial focus and lives above the player root.
+        dialog.addEventListener('keydown', event => { if (!root.contains(event.target)) shortcut(event); });
         dialogBody = make('div', 'mlsys-original-dialog-body');
         dialogBody.append(root);
         dialog.append(bar, dialogBody);
@@ -841,10 +924,17 @@
       if (compact) scheduleDock();
     }
     listen(expandButton, 'click', expand);
-    listen(playButton, 'click', toggle);
+    listen(playButton, 'click', () => {
+      if (compact) closePopover(true);
+      toggle();
+      if (compact && playing) pauseButton.focus({ preventScroll: true });
+    });
     listen(backButton, 'click', back);
     listen(nextButton, 'click', next);
-    listen(restartButton, 'click', restart);
+    listen(restartButton, 'click', () => {
+      restart();
+      if (compact) closePopover(true);
+    });
     if (speedSelect) listen(speedSelect, 'change', () => setSpeed(speedSelect.value));
     listen(sequence, 'change', () => go(Number(sequence.value)));
     if (compact) {
@@ -855,7 +945,7 @@
         listen(input, 'click', () => { if (document.activeElement !== input) input.focus({ preventScroll: true }); });
       });
       listen(keysButton, 'click', () => { if (popover.hidden) openPopover(); else closePopover(true); });
-      listen(popoverRestart, 'click', () => { restart(); closePopover(false); playButton.focus({ preventScroll: true }); });
+      listen(pauseButton, 'click', pause);
       // The pill moves the reader (and keyboard focus) to the step explanation under the bar.
       listen(jump, 'click', () => {
         narration.focus({ preventScroll: true });
@@ -896,17 +986,28 @@
       }, true);
       listen(document, 'scroll', scheduleDock, { capture: true, passive: true });
       listen(window, 'resize', scheduleDock, { passive: true });
-      resize = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleDock) : null;
+      listen(touch, 'change', schedulePanHint);
+      listen(root, 'change', schedulePanHint);
+      listen(stage, 'load', schedulePanHint, true);
+      resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { scheduleDock(); schedulePanHint(); }) : null;
       resize?.observe(root);
+      resize?.observe(stage);
     }
-    listen(root, 'keydown', event => {
-      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
-          event.target.closest('input, textarea, select, a, [contenteditable]:not([contenteditable="false"])')) return;
-      if (['-', '_', '+', '='].includes(event.key)) {
-        event.preventDefault(); changeSpeed(event.key === '-' || event.key === '_' ? -1 : 1); return;
+    function shortcut(event) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          event.target.isContentEditable || event.target.closest('input, textarea, select, a, [role="textbox"], [role="combobox"]')) return;
+      if (['-', '−', '_', '+', '='].includes(event.key)) {
+        event.preventDefault(); changeSpeed(['+', '='].includes(event.key) ? 1 : -1); return;
       }
-      const action = { n: next, p: back, k: toggle, r: restart }[event.key.toLowerCase()];
+      const action = { n: next, p: back, k: () => toggle(true), r: restart }[event.key.toLowerCase()];
       if (action) { event.preventDefault(); action(); }
+    }
+    listen(root, 'keydown', shortcut);
+    // The tablist keeps focus on the active tab. Only its linked Explore tab
+    // forwards lesson shortcuts; arrows and Home/End stay with the tablist.
+    if (owningFigure) listen(owningFigure, 'keydown', event => {
+      if (event.target.matches('[role="tab"][aria-selected="true"]') &&
+          event.target.getAttribute('aria-controls') === root.closest('[role="tabpanel"]')?.id) shortcut(event);
     });
     listen(document, 'visibilitychange', () => { if (document.hidden) pause(); });
     listen(reduce, 'change', () => { if (reduce.matches && target != null) { const next = target; const auto = playing; clearAction(); endpoint(next); playing = auto; if (playing) dwell(); } });
@@ -914,8 +1015,10 @@
       visible = entries[0].isIntersecting;
       if (!visible && !dialog?.open) pause();
     }) : null;
-    if (observer) observer.observe(root);
-    const mutation = new MutationObserver(() => { if (blocked()) pause(); });
+    // The focused Explore tab belongs to its figure even when the diagram
+    // immediately below it is still beyond the viewport edge.
+    if (observer) observer.observe(visibilityTarget);
+    const mutation = new MutationObserver(() => { if ((playing || clock?.running) && blocked()) pause(); });
     mutation.observe(outer, { attributes: true, subtree: true, attributeFilter: ['hidden', 'aria-hidden', 'class', 'style'] });
     let ancestor = outer.parentElement;
     while (ancestor && ancestor !== document.body) {
@@ -941,6 +1044,7 @@
       root.removeAttribute('tabindex');
       if (compact) {
         cancelAnimationFrame(dockFrame); dockFrame = 0;
+        cancelAnimationFrame(panFrame); panFrame = 0;
         resize?.disconnect();
         root.classList.remove('mlsys-original-compact');
         delete root.dataset.layout;
@@ -959,7 +1063,7 @@
     }
     owningFigure?.classList.add('mlsys-original-sticky-frame');
     stopHeaderWatch = watchHeader(root);
-    return { go, next, back, play, pause, restart, expand, closeExpanded, destroy, setSpeed,
+    return { go, next, back, play, playSequence, pause, restart, expand, closeExpanded, destroy, setSpeed,
       get state() { return { index, target, playing, phase, paused: !!clock && !clock.running, speed, destroyed }; } };
   }
   window.MLSysOriginalPlayer = Object.freeze({ create });

@@ -17,7 +17,12 @@
       const button=document.createElement('button');
       button.type='button';button.id=prefix+'-'+name+'-tab';button.setAttribute('role','tab');
       button.setAttribute('aria-controls',panel.id);button.textContent=name==='diagram'?'Diagram':'Explore';
-      panel.setAttribute('aria-labelledby',button.id);button.addEventListener('click',()=>select(name));
+      panel.setAttribute('aria-labelledby',button.id);
+      button.addEventListener('click',()=>{
+        select(name);
+        // WebKit can leave focus on the chapter body after a pointer click.
+        button.focus({preventScroll:true});
+      });
       button.addEventListener('keydown',event=>{
         const key=event.key;if(!['ArrowLeft','ArrowRight','Home','End'].includes(key))return;
         event.preventDefault();const target=key==='Home'?'diagram':key==='End'?'explore':name==='diagram'?'explore':'diagram';

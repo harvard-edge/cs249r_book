@@ -51,8 +51,7 @@ with sync_playwright() as p:
 
 
 # ---------------------------------------------------------------------------
-# Opt-in compact layout (layout:'compact'). The default-layout checks above are
-# unchanged; everything below covers only the opt-in path.
+# Shared compact layout. The earlier scenarios exercise explicit classic compatibility.
 # ---------------------------------------------------------------------------
 import re, sys, json
 
@@ -178,19 +177,18 @@ with sync_playwright() as p:
    group=root.get_by_role('group',name='Animation controls')
    assert group.get_attribute('title') is None,'no group tooltip'
    desc=page.locator('#'+group.get_attribute('aria-describedby'))
-   assert desc.count()==1 and desc.evaluate('n=>n.hidden') and 'N next' in desc.text_content() and 'minus slower' in desc.text_content(),'shortcut description is referenced, not rendered twice'
+   assert desc.count()==1 and desc.evaluate('n=>n.hidden') and all(key in desc.text_content() for key in ['N', 'P', 'minus', 'plus']),'shortcut description is referenced, not rendered twice'
    assert root.get_by_role('combobox',name='Playback speed').count()==0,'no speed dropdown in the bar'
    phone = page.evaluate("document.querySelector('#root').getBoundingClientRect().width")<=660
-   SPEED=re.compile(r'^Speed \d(\.\d)?×$')
-   visible=['Play','Back','Next','Expand']+([] if phone else ['Restart'])
-   for name in visible:assert group.get_by_role('button',name=name,exact=True).count()==1,name
-   assert group.get_by_role('button',name=SPEED).count()==1 and group.get_by_role('button',name=SPEED).inner_text().strip().endswith('1×'),'Speed button names and shows the rate'
-   # Back/Next are single chevrons (one stroke path), not skip-to-start/end bars.
+   keys=group.get_by_role('button',name='Options',exact=True)
+   visible=['Previous','Next step','Expand','Options']
+   for name in visible:assert group.get_by_role('button',name=name,exact=True).is_visible(),name
+   assert root.get_by_role('button',name='Play sequence',exact=True).count()==0
+   assert root.get_by_role('button',name='Restart',exact=True).count()==0
    assert page.evaluate("[...document.querySelectorAll('.mlsys-original-btn-back svg, .mlsys-original-btn-next svg')].every(g=>g.querySelectorAll('path').length===1&&!g.querySelector('[fill=\"currentColor\"]'))")
-   if phone:assert group.get_by_role('button',name='Restart',exact=True).count()==0,'phone Restart lives in the popover'
-   bars=page.evaluate('''()=>[...document.querySelectorAll('.mlsys-original-controls > :is(button,label)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [Math.round(r.top+r.height/2),Math.round(r.width),Math.round(r.height)]})''')
-   assert max(c for c,_,_ in bars)-min(c for c,_,_ in bars)<=4,('one row',bars)
-   # Phones: 44 px for every target. Desktop WebKit draws a native menu at its own height (>= 24 px).
+   bars=page.evaluate('''()=>[...document.querySelectorAll('.mlsys-original-controls :is(button,label)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [Math.round(r.top+r.height/2),Math.round(r.width),Math.round(r.height)]})''')
+   # Navigation stays together. The tools can wrap to a second row on phones.
+   assert abs(bars[0][0]-bars[1][0])<=4 and (phone or max(c for c,_,_ in bars)-min(c for c,_,_ in bars)<=4),('layout',bars)
    assert all(w>=44 and h>=44 for _,w,h in bars) if phone else all(h>=(24 if w>200 else 40) for _,w,h in bars),('targets',bars)
    assert page.evaluate('''()=>[...document.querySelectorAll('.mlsys-original-controls button')].every(b=>!b.title&&b.querySelector(':scope > .mlsys-original-tip[aria-hidden="true"]')?.textContent)'''),'visible tooltips replace title'
    menu=group.get_by_role('combobox',name='Sequence',exact=True)
@@ -211,7 +209,7 @@ with sync_playwright() as p:
    page.evaluate('player.next()');page.wait_for_timeout(60)
    assert root.get_attribute('data-status')=='moving' and root.get_attribute('data-step')=='0'
    assert menu.evaluate('s=>s.value')=='0' and menu.evaluate('s=>s.selectedOptions[0].textContent')=='1 → 2 / 4 · Read the source (stage 2)'
-   assert page.locator('.mlsys-original-face-count').text_content()=='1→2'
+   assert page.locator('.mlsys-original-face-count').text_content()=='1→2/4'
    page.evaluate('player.pause()');assert root.get_attribute('data-status')=='paused'
    narr=page.locator('.mlsys-original-narration strong').text_content();assert narr.endswith('Next · Read the source (stage 2)'),narr
    # Paused mid-move: only the target's title, never its body (the diagram has not reached it yet).
@@ -230,29 +228,36 @@ with sync_playwright() as p:
    assert root.get_attribute('data-status')=='idle','a manual step after a pause clears the status'
    page.evaluate('player.play()');page.wait_for_function("document.querySelector('#root').dataset.status==='reading'",timeout=3000)
    page.wait_for_function('player.state.index===3 && !player.state.playing',timeout=6000);assert root.get_attribute('data-status')=='complete'
-   assert group.get_by_role('button',name='Replay',exact=True).count()==1
-   # Speed: −/+ work in compact; the popover offers the four rates.
+   keys.click(); replay=root.get_by_role('button',name='Replay sequence',exact=True); assert replay.is_visible() and replay.evaluate('b=>b===document.activeElement'); page.keyboard.press('Escape')
+   # K resumes the mode it paused. A single requested movement must stop on arrival.
+   page.evaluate('player.restart()');root.focus()
+   page.keyboard.press('n');page.wait_for_timeout(50);page.keyboard.press('k')
+   assert root.get_attribute('data-status')=='paused' and root.get_attribute('data-step')=='0'
+   page.keyboard.press('k');page.wait_for_function('player.state.index===1')
+   page.wait_for_timeout(500)
+   assert root.get_attribute('data-step')=='1' and root.get_attribute('data-playing')=='false'
+   # Speed shortcuts and the four rates in Options.
    root.focus();page.keyboard.press('+');assert page.evaluate('player.state.speed')==1.5
    page.keyboard.press('-');page.keyboard.press('-');assert page.evaluate('player.state.speed')==0.5
-   keys=group.get_by_role('button',name=SPEED);keys.click()
+   keys.click()
    assert keys.get_attribute('aria-expanded')=='true'
    radios=root.get_by_role('radiogroup',name='Playback speed').get_by_role('radio')
-   assert radios.evaluate_all('xs=>xs.map(x=>x.value)')==['0.5','1','1.5','2'] and page.evaluate('document.activeElement.value')=='0.5'
+   assert radios.evaluate_all('xs=>xs.map(x=>x.value)')==['0.5','1','1.5','2'] and radios.evaluate_all('xs=>xs.find(x=>x.checked).value')=='0.5'
    root.get_by_role('radio',name='2×').click();assert page.evaluate('player.state.speed')==2
    assert page.evaluate('document.activeElement.value')=='2','the clicked speed radio keeps focus (Safari)'
    page.keyboard.press('ArrowLeft');assert page.evaluate('player.state.speed')==1.5,'arrow keys keep working'
    page.keyboard.press('ArrowRight');assert page.evaluate('player.state.speed')==2
-   assert keys.inner_text().strip().endswith('2×')
+   assert keys.get_attribute('aria-expanded')=='true' and radios.evaluate_all('xs=>xs.find(x=>x.checked).value')=='2'
    pop=page.evaluate(BOX,'.mlsys-original-popover');assert pop['top']>=-1 and pop['bottom']<=801,('popover inside the viewport',pop)
    assert page.evaluate("getComputedStyle(document.querySelector('.mlsys-original-popover')).maxHeight")!='none','popover height bounded'
    assert 'Close expanded view' in page.locator('.mlsys-original-keylist').inner_text() and page.locator('.mlsys-original-keylist kbd').count()==7
-   if phone:root.get_by_role('button',name='Restart',exact=True).click();assert page.evaluate('player.state.index')==0;keys.click()
+   root.get_by_role('button',name='Restart',exact=True).click();assert page.evaluate('player.state.index')==0;keys.click()
    page.keyboard.press('Escape');assert keys.get_attribute('aria-expanded')=='false' and page.evaluate('document.activeElement.classList.contains("mlsys-original-options-button")')
-   for name in ['Back','Expand']:
+   for name in ['Previous','Expand']:
     group.get_by_role('button',name=name,exact=True).focus();assert group.get_by_role('button',name=name,exact=True).count()==1,(name,'name stable on focus')
    # Tooltips (WCAG 1.4.13): hover shows the tip, the tip itself is hoverable (it persists while the
    # pointer moves onto it), and Escape hides it without moving focus or closing anything.
-   page.evaluate('player.go(1)');root.focus();nxt=group.get_by_role('button',name='Next',exact=True);tip=nxt.locator('.mlsys-original-tip')
+   page.evaluate('player.go(1)');root.focus();nxt=group.get_by_role('button',name='Next step',exact=True);tip=nxt.locator('.mlsys-original-tip')
    nxt.hover();page.wait_for_timeout(50);assert tip.is_visible(),'hover shows the tooltip'
    tb=tip.bounding_box();page.mouse.move(tb['x']+tb['width']/2,tb['y']+tb['height']/2);page.wait_for_timeout(50);assert tip.is_visible(),'tooltip persists while hovered'
    page.keyboard.press('Escape');assert not tip.is_visible() and page.evaluate("document.activeElement===document.querySelector('#root')"),'Escape dismisses the tooltip in place'
@@ -279,8 +284,8 @@ with sync_playwright() as p:
     assert dock.get_attribute('data-stuck')=='bottom' and dock.get_attribute('data-cue')=='above',(dock.get_attribute('data-stuck'),dock.get_attribute('data-cue'))
     dk=page.evaluate(BOX,'.mlsys-original-dock');ck=page.evaluate(BOX,'.mlsys-original-cue')
     assert abs(dk['bottom']-800)<=1 and abs(ck['bottom']-dk['top'])<=1 and ck['height']<=32 and page.locator('.mlsys-original-cue').inner_text()=='Read the source (stage 2)',ck
-    # Pinned: no status word, and Speed shows only its rate, so the menu keeps room for the title.
-    assert not page.locator('.mlsys-original-status').is_visible() and keys.locator('.mlsys-original-control-label').evaluate('n=>n.getBoundingClientRect().width')<=1 and keys.is_visible(),'pinned: no status, Speed shows its rate'
+    # Pinning must preserve readable controls while leaving room for the step title.
+    assert keys.locator('.mlsys-original-control-label').is_visible() and keys.is_visible()
     # A keep-visible readout at the diagram's bottom edge: the bar no longer pins over it (no pinned
     # bar without its title either); the pill rides above the readout instead of covering it.
     page.evaluate('''()=>{const svg=document.querySelector('#root .mlsys-original-stage svg');const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
