@@ -151,6 +151,7 @@ written. Every run manifest records the plan's SHA-256, which matches
 `plan.json`. The runner and protocol are those of `../gpu-energy-workloads/`,
 and the launcher includes the changes its README lists after its last run.
 `compare_gpu_energy_boards.py` was changed after these runs, to match whole
-workload entries and to report the runs it excludes. Its output on these data is
-the same as that of the version written before the runs. The protocol, the
+workload entries, to report the runs it excludes and to stop when raw records
+are missing. Its output on these data is the same as that of the version
+written before the runs. The protocol, the
 boundary and the summary columns are described in `../gpu-energy/README.md`.
