@@ -136,6 +136,11 @@ def _rows(root):
     return [dict(zip(header, line.split(","))) for line in lines[1:]], provenance
 
 
+def _files(folder):
+    """Every file directly in ``folder``, by name, to show that a refused rerun left them alone."""
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir()) if p.is_file()}
+
+
 def test_committed_plan_is_valid_and_declares_every_efficiency():
     plan = protocol.load_plan(PLAN_PATH)
     assert {c["split"] for c in plan["configs"]} == {"calibration", "heldout"}
@@ -270,6 +275,37 @@ def test_board_comparison_counts_a_run_at_the_edge_of_the_range_as_inside(tmp_pa
     assert (decode["H100_other_seed_inside"], decode["A100_other_seed_inside"]) == ("1", "1")
 
 
+def test_board_comparison_stops_when_a_test_lacks_its_raw_records(tmp_path, capsys):
+    # One test keeps its trials.jsonl files and another has only manifests. A rerun must not rebuild the
+    # comparison from the runs that are left.
+    _board_test(tmp_path / "gpu-energy", 1, [("H100", "h1", 310), ("A100", "a1", 330)], name="llama3")
+    _board_test(tmp_path / "gpu-energy-workloads", 2, [("H100", "h2", 400), ("A100", "a2", 320)])
+    _board_test(tmp_path / "gpu-energy-boards", 1, [("H100", "h3", 300), ("A100", "a3", 310)], other=False)
+    assert boards.main(["--data", str(tmp_path)]) == 0
+    committed = _files(tmp_path / "gpu-energy-boards")
+    for run in (tmp_path / "gpu-energy-workloads" / "runs").iterdir():
+        (run / protocol.TRIALS_FILE).unlink()
+    with pytest.raises(boards.RawRecordsMissing, match="gpu-energy-workloads"):
+        boards.compare(tmp_path)
+    assert boards.main(["--data", str(tmp_path)]) == 1
+    assert boards.main(["--check", "--data", str(tmp_path)]) == 1
+    assert _files(tmp_path / "gpu-energy-boards") == committed
+    assert "paper/data/README.md" in capsys.readouterr().err
+
+
+def test_board_comparison_with_no_rows_is_never_written_or_accepted(tmp_path):
+    # Runs on a substituted GPU never verify, so the comparison has no rows. An empty file on disk
+    # would match an empty rebuild, so --check must not accept it.
+    for folder, seed in (("gpu-energy", 1), ("gpu-energy-workloads", 2), ("gpu-energy-boards", 1)):
+        _board_test(tmp_path / folder, seed, [("H100", "wrong-device", 300)], other=False)
+    assert boards.main(["--data", str(tmp_path)]) == 1
+    assert not (tmp_path / "gpu-energy-boards" / "board_energy.csv").exists()
+    energy, summary = boards.compare(tmp_path)
+    (tmp_path / "gpu-energy-boards" / "board_energy.csv").write_text(energy)
+    (tmp_path / "gpu-energy-boards" / "board_summary.csv").write_text(summary)
+    assert boards.main(["--check", "--data", str(tmp_path)]) == 1
+
+
 def test_seed_plans_differ_only_in_seed_and_repeat_the_board_configurations():
     first, second = (protocol.load_plan(path) for path in SEED_PLAN_PATHS)
     board = protocol.load_plan(BOARDS_PLAN_PATH)
@@ -331,6 +367,31 @@ def test_seed_comparison_refuses_a_pair_measured_on_two_boards(tmp_path):
     _seed_folders(tmp_path, [("run-0", "u1", "u2", 300, 290, 2193)])
     with pytest.raises(SystemExit, match="run-0"):
         seeds.compare(tmp_path)
+
+
+def test_seed_comparison_stops_when_a_seed_lacks_its_raw_records(tmp_path, capsys):
+    _seed_folders(tmp_path, [("run-0", "u1", "u1", 300, 290, 2193), ("run-1", "u2", "u2", 320, 304, 2198)])
+    assert seeds.main(["--data", str(tmp_path)]) == 0
+    committed = _files(tmp_path / "gpu-energy-seeds")
+    (tmp_path / "gpu-energy-seeds" / "seed-2198" / "runs" / "run-0" / protocol.TRIALS_FILE).unlink()
+    with pytest.raises(seeds.boards.RawRecordsMissing, match="seed-2198"):
+        seeds.compare(tmp_path)
+    assert seeds.main(["--data", str(tmp_path)]) == 1
+    assert seeds.main(["--check", "--data", str(tmp_path)]) == 1
+    assert _files(tmp_path / "gpu-energy-seeds") == committed
+    assert "paper/data/README.md" in capsys.readouterr().err
+
+
+def test_seed_comparison_with_no_pairs_is_never_written_or_accepted(tmp_path):
+    # Each seed has a run the other lacks, so there is no pair. An empty file on disk would match an
+    # empty rebuild, so --check must not accept it.
+    _seed_folders(tmp_path, [("run-0", "u1", None, 300, 0, 2193), ("run-1", None, "u2", 0, 300, 2198)])
+    assert seeds.main(["--data", str(tmp_path)]) == 1
+    assert not (tmp_path / "gpu-energy-seeds" / "seed_pairs.csv").exists()
+    pairs, summary = seeds.compare(tmp_path)
+    (tmp_path / "gpu-energy-seeds" / "seed_pairs.csv").write_text(pairs)
+    (tmp_path / "gpu-energy-seeds" / "seed_summary.csv").write_text(summary)
+    assert seeds.main(["--check", "--data", str(tmp_path)]) == 1
 
 
 def test_modal_launcher_requests_the_gpu_the_plan_names():
@@ -641,7 +702,6 @@ def _edit_first_line(run, root):
 @pytest.mark.parametrize("tamper, reason", [
     (_edit_first_line, "sha256"),
     (lambda run, root: (run / "trial-llama-b1-09.json").write_text("{}"), "not part of the run"),
-    (lambda run, root: (run / protocol.TRIALS_FILE).unlink(), "missing"),
     (lambda run, root: (root / "plan.json").write_text(json.dumps(_plan(trials=4))), "different plan"),
 ])
 def test_runs_that_do_not_verify_are_excluded(measured_root, tamper, reason):
@@ -649,6 +709,64 @@ def test_runs_that_do_not_verify_are_excluded(measured_root, tamper, reason):
     rows, provenance = _rows(measured_root)
     assert rows == []
     assert any(reason in p for p in provenance["runs_excluded"][0]["problems"])
+
+
+def test_missing_raw_records_stop_the_analysis_and_leave_the_summary_alone(measured_root, capsys):
+    # Some tests are committed as manifests without their trials.jsonl. A rerun there must not replace
+    # the committed summary with one built from nothing, and --check must not pass.
+    assert analysis.main(["--root", str(measured_root)]) == 0
+    committed = _files(measured_root)
+    (measured_root / "runs/run-a" / protocol.TRIALS_FILE).unlink()
+    assert analysis.MISSING_RAW in protocol.manifest_problems(
+        measured_root / "runs/run-a", protocol.sha256_file(measured_root / "plan.json"), _plan())
+    with pytest.raises(analysis.RawRecordsMissing, match="run-a"):
+        analysis.summarize(measured_root)
+    assert analysis.main(["--root", str(measured_root)]) == 1
+    assert analysis.main(["--check", "--root", str(measured_root)]) == 1
+    assert _files(measured_root) == committed
+    assert "paper/data/README.md" in capsys.readouterr().err
+
+
+def test_one_run_without_its_raw_records_stops_the_analysis_of_the_others(measured_root):
+    _write_run(measured_root, _plan(), [_decode_record(1, uuid="GPU-b")], name="run-b", uuid="GPU-b")
+    (measured_root / "runs/run-b" / protocol.TRIALS_FILE).unlink()
+    assert analysis.main(["--root", str(measured_root)]) == 1
+    assert not (measured_root / "summary.csv").exists()
+
+
+def test_a_run_that_is_excluded_anyway_also_stops_the_analysis_without_its_raw_records(measured_root):
+    # A pilot measured under another plan is excluded, and summary.provenance.json records why. Without
+    # its trials.jsonl that record would change, so the rule applies to it too.
+    _write_run(measured_root, _plan(trials=4), [_decode_record(1, uuid="GPU-p")], name="run-pilot", uuid="GPU-p")
+    (measured_root / "plan.json").write_text(json.dumps(_plan()))
+    _, provenance = _rows(measured_root)
+    assert [run["run"] for run in provenance["runs_excluded"]] == ["run-pilot"]
+    (measured_root / "runs/run-pilot" / protocol.TRIALS_FILE).unlink()
+    assert analysis.main(["--root", str(measured_root)]) == 1
+    assert not (measured_root / "summary.csv").exists()
+
+
+def test_a_run_refused_before_its_first_trial_is_excluded_without_stopping_the_analysis(measured_root):
+    # The runner refuses a substituted GPU before any trial: the manifest lists none and there is no file.
+    _write_run(measured_root, _plan(), [], name="run-refused", device_name="NVIDIA H200")
+    assert not (measured_root / "runs/run-refused" / protocol.TRIALS_FILE).exists()
+    rows, provenance = _rows(measured_root)
+    assert rows and [run["run"] for run in provenance["runs_excluded"]] == ["run-refused"]
+    assert analysis.main(["--root", str(measured_root)]) == 0
+
+
+def test_a_summary_with_no_rows_is_never_written_or_accepted(tmp_path):
+    # No run verifies (a substituted GPU), so a rebuild has no rows. An empty summary on disk would
+    # match that rebuild, so --check must not accept it.
+    _write_run(tmp_path, _plan(), [_decode_record(1)], device_name="NVIDIA H200")
+    assert analysis.main(["--root", str(tmp_path)]) == 1
+    assert not (tmp_path / "summary.csv").exists()
+    text, provenance, choice = analysis.summarize(tmp_path)
+    assert provenance["rows"] == 0
+    (tmp_path / "summary.csv").write_text(text)
+    (tmp_path / "summary.provenance.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+    (tmp_path / "device_choice.csv").write_text(choice)
+    assert analysis.main(["--check", "--root", str(tmp_path)]) == 1
 
 
 def test_substituted_gpu_is_excluded(tmp_path):

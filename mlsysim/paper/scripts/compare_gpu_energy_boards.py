@@ -18,6 +18,10 @@ settings), apart from its name. Each run is one board in the committed data, so
 the counts are counted over runs. ``power_w`` is the mean energy per unit over
 the mean time per unit. Run from ``mlsysim/``; ``--check`` fails if the
 committed files are stale.
+
+If a manifest lists trials while the run's ``trials.jsonl`` is absent, the
+script stops, writes nothing, and ``--check`` fails, as in
+``analyze_gpu_energy.py``. It never writes or accepts a comparison with no rows.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_energy_protocol as protocol  # noqa: E402
+from analyze_gpu_energy import MISSING_RAW, RawRecordsMissing  # noqa: E402
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 BOARDS = "gpu-energy-boards"
@@ -49,14 +54,20 @@ def _key(plan: dict, config: dict, phase: str) -> tuple:
 
 
 def run_rows(root: Path, test: str, keys: set[tuple]) -> list[dict]:
-    """One row per verified run and reported phase whose configuration matches ``keys``."""
+    """One row per verified run and reported phase whose configuration matches ``keys``.
+
+    Raises ``RawRecordsMissing`` when a manifest lists trials and the run's raw records are absent.
+    """
     plan_path = root / "plan.json"
     plan = protocol.load_plan(plan_path)
     plan_sha = protocol.sha256_file(plan_path)
     configs = {c["id"]: c for c in plan["configs"]}
-    rows = []
+    rows, missing = [], []
     for run_dir in sorted(p for p in (root / "runs").glob("*") if p.is_dir()):
         problems = protocol.manifest_problems(run_dir, plan_sha, plan)
+        if MISSING_RAW in problems:
+            missing.append(run_dir.name)
+            continue
         if problems:
             print(f"excluded {test}/{run_dir.name}: " + "; ".join(problems), file=sys.stderr)
             continue
@@ -84,6 +95,8 @@ def run_rows(root: Path, test: str, keys: set[tuple]) -> list[dict]:
                     "prompt_tokens": key[4], "output_tokens": key[5], "trials": len(summaries),
                     "j_per_unit": joules, "s_per_unit": seconds, "power_w": joules / seconds,
                 })
+    if missing:
+        raise RawRecordsMissing(root, missing)
     return rows
 
 
@@ -158,18 +171,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="fail if the committed files are stale")
     parser.add_argument("--data", type=Path, default=DATA)
     args = parser.parse_args(argv)
-    energy, summary = compare(args.data)
+    try:
+        energy, summary = compare(args.data)
+    except RawRecordsMissing as error:
+        print(error, file=sys.stderr)
+        return 1
+    count = energy.count(chr(10)) - 1
+    if not count:
+        # An empty comparison would match an empty rebuild, so it is never written or accepted.
+        print("no verified run matches the boards plan: nothing was written or checked", file=sys.stderr)
+        return 1
     paths = {args.data / BOARDS / "board_energy.csv": energy, args.data / BOARDS / "board_summary.csv": summary}
     if args.check:
         stale = [p.name for p, text in paths.items() if not p.exists() or p.read_text() != text]
         if stale:
             print("stale: " + ", ".join(stale) + " (rerun without --check)", file=sys.stderr)
             return 1
-        print(f"board comparison matches {energy.count(chr(10)) - 1} run rows")
+        print(f"board comparison matches {count} run rows")
         return 0
     for path, text in paths.items():
         path.write_text(text)
-    print(f"wrote {energy.count(chr(10)) - 1} run rows to {args.data / BOARDS}")
+    print(f"wrote {count} run rows to {args.data / BOARDS}")
     return 0
 
 
