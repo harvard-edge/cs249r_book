@@ -17,7 +17,7 @@ window.MLSysFigureLessons["original-v4-10-latch-force-budget"]=async(root,contex
  // Keep the endpoint in view when Expand or rotation changes the artwork scale.
  // Scrolling alone does not trigger this observer, so manual inspection persists.
  let focus=null,resizeFrame=0,disposed=false;
- function recenter(){if(!focus||disposed)return;if(canvas.clientWidth>=520){canvas.scrollLeft=0;canvas.scrollTop=0;return;}const scale=svg.getBoundingClientRect().width/width;canvas.scrollLeft=Math.max(0,focus[0]*scale-canvas.clientWidth/2);canvas.scrollTop=Math.max(0,focus[1]*scale-canvas.clientHeight/2);}
+ function recenter(){if(!focus||disposed)return;const scale=svg.getBoundingClientRect().width/width;canvas.scrollLeft=canvas.scrollWidth>canvas.clientWidth+2?Math.max(0,focus[0]*scale-canvas.clientWidth/2):0;canvas.scrollTop=canvas.scrollHeight>canvas.clientHeight+2?Math.max(0,focus[1]*scale-canvas.clientHeight/2):0;}
  function follow(x,y){focus=[x,y];recenter();}
  const cameraResize=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(!disposed&&!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;recenter();});}):null;
  cameraResize?.observe(canvas);cameraResize?.observe(svg);
@@ -34,7 +34,7 @@ window.MLSysFigureLessons["original-v4-10-latch-force-budget"]=async(root,contex
  const spring=add('path',{d:'',fill:'none',stroke:'#B87333','stroke-width':9,'data-motion-object':'true'});
  add('text',{x:2700,y:1445,'text-anchor':'middle','font-size':56,fill:'#4A5568'},'spring compression (amplified)');
 
- const physicalScene=document.createElementNS(ns,'svg');physicalScene.setAttribute('viewBox','0 0 500 100');physicalScene.classList.add('v4b-physical');physicalScene.setAttribute('role','img');physicalScene.setAttribute('aria-label','Same arm and spring state as the force plot; compression amplified');
+ const physicalScene=document.createElementNS(ns,'svg');physicalScene.setAttribute('viewBox','0 0 500 100');const _fg=document.createElementNS(ns,'path');_fg.setAttribute('d','M40,16h420v68h-420z');_fg.setAttribute('fill','none');_fg.setAttribute('stroke','none');_fg.setAttribute('data-mlsys-focus','');physicalScene.append(_fg);physicalScene.classList.add('v4b-physical');physicalScene.setAttribute('role','img');physicalScene.setAttribute('aria-label','Same arm and spring state as the force plot; compression amplified');
  const pg=add('g');physicalScene.append(pg);
  const miniAdd=(tag,attrs,text)=>{const e=add(tag,attrs,text);pg.append(e);return e;};
  miniAdd('line',{x1:460,x2:460,y1:16,y2:72,stroke:'#718096','stroke-width':4});
@@ -42,22 +42,24 @@ window.MLSysFigureLessons["original-v4-10-latch-force-budget"]=async(root,contex
  const miniSpring=miniAdd('path',{fill:'none',stroke:'#B87333','stroke-width':3,'data-motion-object':'true'});
  const miniLabel=miniAdd('text',{x:250,y:92,'font-size':17,'text-anchor':'middle',fill:'currentColor'},'Same arm/plate state · compression amplified');
  const times=[0,D.trip_ms,D.onset_ms,6,D.unbraked_limit_ms,D.end_ms];
+ const force=t=>{const tau=Math.max(0,(t-D.onset_ms)/1000);return t<=D.onset_ms?D.k*D.v*t/1000:D.onset_force+D.k*(D.v*tau-.5*D.a*tau*tau);};
+ const compressionMm=f=>1000*f/D.k;
+ const forceLabel=t=>`${force(t).toFixed(1)} N (${compressionMm(force(t)).toFixed(4)} mm compression)`;
  const steps=[
  ['First contact: compression starts','At t = 0.00 ms, the rigid arm touches the latch spring at guarded approach speed v_0 = 0.030 m/s with 0.0 N contact force and 0.0000 mm compression, starting a linear force rise at k v_0 = 12 N/ms.'],
  ['Cross the contact tripwire','At t = 1.25 ms, spring compression reaches 0.0375 mm and contact force crosses the 15 N tripwire; detection triggers the stop command, but the arm still moves at 0.030 m/s while waiting for the 2 ms response window.'],
  ['Wait through response to brake onset','Across the 2 ms detection, command, and torque-rise delay (from 1.25 ms to 3.25 ms), unbraked motion adds k v_0 Δt_resp = 24 N so physical braking begins at 39 N (0.0975 mm compression), leaving 100 - 39 = 61 N of stopping budget.'],
- ['Decelerate while the spring keeps compressing','At t = 6.00 ms (τ = 2.75 ms after brake onset), constant deceleration a = 2.951 m/s² slows the arm from 0.030 to 0.022 m/s, yet positive forward velocity continues compressing the spring to 67.6 N (vs. 72.0 N on the dashed red unbraked line).'],
- ['Compare the unbraked branch at the limit','At t = 8.33 ms, the dashed red unbraked trajectory hits the 100 N latch limit at full 0.030 m/s speed, whereas the green braked curve sits at 84.3 N (0.2108 mm compression) with arm speed reduced to 0.015 m/s.'],
+ ['Decelerate while the spring keeps compressing',`At ${times[3].toFixed(2)} ms the arm has slowed but is still compressing the spring. The braked path reaches ${forceLabel(times[3])}; the unbraked path reaches ${(D.k*D.v*times[3]/1000).toFixed(1)} N.`],
+ ['Compare the unbraked branch at the limit',`At ${D.unbraked_limit_ms.toFixed(2)} ms the unbraked approach reaches the ${D.limit.toFixed(0)} N latch limit. The arm on the braked path is still moving and has reached ${forceLabel(D.unbraked_limit_ms)}.`],
  ['Stop at the modeled force limit','At t = 13.42 ms (10.17 ms after brake onset), arm speed reaches 0.000 m/s and spring compression peaks at 0.2500 mm right at the 100 N latch limit, consuming the entire 61 N braking budget with zero spare margin.']
- ].map(([label,description],i)=>({label,get description(){return root.dataset.lessonCommittedIndex===String(i)?description:'Next endpoint, not yet completed: '+description;}}));
- const force=t=>{const tau=Math.max(0,(t-D.onset_ms)/1000);return t<=D.onset_ms?D.k*D.v*t/1000:D.onset_force+D.k*(D.v*tau-.5*D.a*tau*tau);};
+ ].map(([label,description])=>({label,description}));
  function frame(t){const f=force(t),tau=Math.max(0,(t-D.onset_ms)/1000),v=Math.max(0,D.v-D.a*tau),nb=D.k*D.v*t/1000;
   actual.setAttribute('cx',X(t));actual.setAttribute('cy',Y(f));unbraked.style.display=nb<=145?'':'none';unbraked.setAttribute('cx',X(t));unbraked.setAttribute('cy',Y(nb));
   const points=Array.from({length:81},(_,i)=>{const z=t*i/80;return `${i?'L':'M'} ${X(z)} ${Y(force(z))}`;});trace.setAttribute('d',points.join(' '));
   const armX=2250+600*f/D.limit;arm.setAttribute('x',armX);const left=armX+180,right=3250,dx=(right-left)/10;spring.setAttribute('d',`M ${left} 1317 `+Array.from({length:9},(_,i)=>`L ${left+(i+1)*dx} ${1317+(i%2?35:-35)}`).join(' ')+` L ${right} 1317`);
-  const mx=10+250*f/D.limit;miniArm.setAttribute('x',mx);const ml=mx+65,md=(460-ml)/10;miniSpring.setAttribute('d',`M ${ml} 44 `+Array.from({length:9},(_,i)=>`L ${ml+(i+1)*md} ${44+(i%2?12:-12)}`).join(' ')+` L 460 44`);physicalScene.setAttribute('aria-label',`Same modeled arm/plate: force ${f.toFixed(1)} N, compression ${(1000*f/D.k).toFixed(4)} mm, speed ${v.toFixed(3)} m/s; compression amplified`);
+  const mx=10+250*f/D.limit;miniArm.setAttribute('x',mx);const ml=mx+65,md=(460-ml)/10;miniSpring.setAttribute('d',`M ${ml} 44 `+Array.from({length:9},(_,i)=>`L ${ml+(i+1)*md} ${44+(i%2?12:-12)}`).join(' ')+` L 460 44`);physicalScene.setAttribute('aria-label',`Same modeled arm/plate: force ${f.toFixed(1)} N, compression ${compressionMm(f).toFixed(4)} mm, speed ${v.toFixed(3)} m/s; compression amplified`);
   root.dataset.compressionMm=String(1000*f/D.k);root.dataset.time=String(t);root.dataset.force=String(f);root.dataset.velocity=String(v);root.dataset.brakeOnset=String(t>=D.onset_ms);
-  readout.textContent=`Since contact ${t.toFixed(2)} ms · braking-path force ${f.toFixed(1)} N · arm speed ${v.toFixed(3)} m/s · compression ${(1000*f/D.k).toFixed(4)} mm`;
+  readout.textContent=`Since contact ${t.toFixed(2)} ms · braking-path force ${f.toFixed(1)} N · arm speed ${v.toFixed(3)} m/s · compression ${compressionMm(f).toFixed(4)} mm`;
   equation.textContent=t<D.onset_ms?`F = k v t; ${t<D.trip_ms?'tripwire not yet crossed':'tripwire crossed; response pending'}; physical deceleration has not begun.`:`F = 39 N + k(vτ − aτ²/2); τ = ${((t-D.onset_ms)).toFixed(2)} ms; a = ${D.a.toFixed(3)} m/s². Unbraked alternative ${nb.toFixed(1)} N${nb>145?' (above plot range)':''}.`;
  }
  function render(i,{stage,details}){root.dataset.lessonCommittedIndex=String(i);mount(stage,details);frame(times[i]);follow(X(times[i]),Y(force(times[i])));}

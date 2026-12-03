@@ -196,7 +196,7 @@ def ch01_delay_composition_bar():
     ax.plot([0, total], [y + h + 0.10] * 2, color=TIME, lw=0.8)
     for xe in (0, total):
         ax.plot([xe, xe], [y + h + 0.06, y + h + 0.14], color=TIME, lw=0.6)
-    ax.text(total / 2, y + h + 0.20, f"{total:.1f} ms before braking", ha="center", va="bottom",
+    ax.text(total / 2, y + h + 0.20, f"{total:.1f} ms subtotal", ha="center", va="bottom",
             color=TIME, fontsize=4.8, fontweight="bold")
     ax.set_xlim(-1, total + 1); ax.set_ylim(0, 1); _clean(ax)
     return fig, [f"{total:.1f} milliseconds", f"{backbone:.0f} milliseconds", f"{lease:.0f} milliseconds"]
@@ -919,10 +919,10 @@ def ch08_phase_margin_knee():
     PM = lego("08_perception", "PhaseMarginAge")
     tau, used, pm0 = mag(PM.tau_max, "millisecond"), mag(PM.t_used, "millisecond"), float(PM.pm_nom_deg)
     fig, ax = new_fig("sparkline-trend")
-    fig.set_size_inches(1.3, 0.95)
-    t = np.linspace(0, 1.3 * tau, 200)
+    fig.set_size_inches(1.3, 1.12)
+    t = np.linspace(0, 1.53 * tau, 200)
     pm = pm0 * (1 - t / tau)
-    ax.axvspan(tau, 1.3 * tau, color=REDFILL, alpha=0.34, lw=0)
+    ax.axvspan(tau, 1.53 * tau, color=REDFILL, alpha=0.34, lw=0)
     ax.axhline(0, color=GRID, lw=0.6, ls="--")
     m = t <= tau
     ax.plot(t[m], pm[m], color=DATA, lw=1.3)
@@ -931,13 +931,13 @@ def ch08_phase_margin_knee():
     ax.text(used, pm0 * (1 - used / tau) + 0.12 * pm0, f"{used:.0f} ms", ha="center", va="bottom",
             fontsize=4.7, color=INK)
     ax.plot([tau], [0], "o", color=RED, ms=2.6)
-    ax.text(0.97 * tau, -0.2 * pm0, f"{tau:.1f} ms", ha="right", va="center", fontsize=5.0, color=RED,
+    ax.text(0.95 * tau, -0.2 * pm0, f"{tau:.1f} ms", ha="right", va="center", fontsize=5.0, color=RED,
             fontweight="bold")
-    ax.text(1.28 * tau, 0.55 * pm0, "chatter", ha="right", va="center", fontsize=4.9, color=RED)
-    ax.text(0.03 * tau, pm0 * 1.02, f"PM {pm0:.0f}°", ha="left", va="bottom", fontsize=4.9, color=DATA)
-    ax.text(1.3 * tau, -0.62 * pm0, "age", ha="right", va="center", fontsize=4.6, color=INK)
-    ax.set_xlim(0, 1.3 * tau)
-    ax.set_ylim(-0.72 * pm0, 1.25 * pm0)
+    ax.text(1.5 * tau, 0.65 * pm0, "no reserve", ha="right", va="center", fontsize=4.9, color=RED)
+    ax.text(0.03 * tau, pm0 * 1.15, f"PM {pm0:.0f}°", ha="left", va="bottom", fontsize=4.9, color=DATA)
+    ax.text(1.53 * tau, -0.91 * pm0, "age", ha="right", va="center", fontsize=4.6, color=INK)
+    ax.set_xlim(0, 1.53 * tau)
+    ax.set_ylim(-pm0, 1.8 * pm0)
     _clean(ax, keep=("left",))
     return fig, [f"PM {pm0:.0f} degrees", f"{used:.0f} milliseconds", f"{tau:.1f} milliseconds"]
 
@@ -1433,22 +1433,24 @@ def ch14_handshake_strip():
 
 
 @margin("14_intervention", "margin_takeover_allowance_envelope", "budget-envelope",
-        sources=("InterventionTimeoutBudget.t_handshake", ".t_in", ".t_latest", ".t_latest_in", ".v", ".v_in"))
+        sources=("InterventionTimeoutBudget.t_handshake", ".t_in", ".at_aisle.result.deadline_after_admission",
+                 ".at_request.result.deadline_after_admission", ".v", ".v_in"))
 def ch14_takeover_allowance_envelope():
     # The protocol exchange and the whole in-loop takeover against the
     # waiting allowance at the aisle speed (red: the takeover overruns it) and
-    # at the in-loop slow-down (neutral mark: it fits). Partial ledger, before
-    # Delta_da, as in the paragraph it sits beside. 2026-09-29 margins pass.
+    # at the in-loop slow-down (neutral mark: it fits). Both deadlines include
+    # the dispatch-to-admission charge, as required for the design decision.
     T = lego("14_intervention", "InterventionTimeoutBudget")
     ms = lambda q: mag(q, "millisecond")
     hs, t_in = ms(T.t_handshake), ms(T.t_in)
-    tl, tl_in = ms(T.t_latest), ms(T.t_latest_in)
+    tl = ms(T.at_aisle.result.deadline_after_admission)
+    tl_in = ms(T.at_request.result.deadline_after_admission)
     v, v_in = mag(T.v, "meter / second"), mag(T.v_in, "meter / second")
     fig, ax = new_fig("budget-envelope")
-    fig.set_size_inches(1.32, 0.9)
-    budget_envelope(ax, rows=[(f"handshake {hs:.0f} ms", hs, NET), (f"takeover {t_in:.0f} ms", t_in, TIME)],
-                    limit=tl, limit_label=f"{tl:.1f} ms at {v:g} m/s", limit_label_offset=0.02,
-                    marks=[(tl_in, f"{tl_in:.1f} ms at {v_in:g} m/s", NEUTRAL)], value_fmt="")
+    fig.set_size_inches(1.32, 1.09)
+    budget_envelope(ax, rows=[(f"handshake\n{hs:.0f} ms", hs, NET), (f"takeover\n{t_in:.0f} ms", t_in, TIME)],
+                    limit=tl, limit_label=f"{tl:.1f} ms\nat {v:g} m/s", limit_label_offset=0.02,
+                    marks=[(tl_in, f"{tl_in:.1f} ms\nat {v_in:g} m/s", NEUTRAL)], value_fmt="")
     return fig, [f"{hs:.0f} milliseconds", f"{t_in:.0f} milliseconds",
                  f"{tl:.1f} milliseconds", f"{tl_in:.1f} milliseconds"]
 

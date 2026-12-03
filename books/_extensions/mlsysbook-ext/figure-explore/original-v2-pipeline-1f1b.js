@@ -57,6 +57,9 @@
       }
       states.push(snapshot());
     }
+    const barHeading = texts.find(text => text.textContent === 'peak live');
+    if (!barHeading) throw Error('1F1B activation bar heading changed');
+    barHeading.textContent = 'live / peak';
     const peakLabels = [], peakBars = [];
     for (let rank = 0; rank < stages; rank++) {
       const printedPeak = texts.find(n => +n.getAttribute('x') === 978 && +n.getAttribute('y') === 78 + rank * 56);
@@ -81,7 +84,7 @@
     });
     const proof = document.createElement('p'); proof.className = NAME + '-proof';
     const legend = document.createElement('p'); legend.className = NAME + '-legend';
-    legend.textContent = 'F: forward; B: backward; red hatching: idle. Dashed blue outline on a completed F cell: its activation is still retained. The original right-hand bars show the full-schedule peak, not the current live count.';
+    legend.textContent = 'F: forward; B: backward; red hatching: idle. Dashed blue outline on a completed F cell: its activation is still retained. In the right-hand bars, dark blue counts activations live now and pale blue extends to the peak so far. Each dashed position marks one of the eight microbatches in the all-forwards-first comparison.';
     const operationText = slot => cells.filter(c => c.slot === slot).map(c => `GPU ${c.rank}: ${c.kind === 'idle' ? 'idle' : (c.kind === 'F' ? 'save' : 'release') + ' m' + c.micro}`).join('; ');
     const steps = [{label: 'Begin with no saved activations', description: 'Start the 4-stage (p = 4), 8-microbatch (m = 8) 1F1B schedule across 22 equal schematic time slots. Forward completion (F) saves a microbatch activation on that stage; backward completion (B) consumes and frees it. Live counts across [GPU 0, GPU 1, GPU 2, GPU 3]: [0, 0, 0, 0].'}];
     for (let slot = 0; slot < slots; slot++) {
@@ -121,8 +124,8 @@
             bar.setAttribute('fill', b < liveCount ? '#1F407A' : b < peakCount ? '#C7D7EB' : '#f1f5f9');
             bar.setAttribute('stroke', b < peakCount ? '#1F407A' : '#94a3b8');
           });
-          peakLabels[rank].textContent = index === slots ? String(peakCount) : `${liveCount}/${peakCount}`;
-          peakLabels[rank].setAttribute('font-size', index === slots ? '16' : '13');
+          peakLabels[rank].textContent = `${liveCount}/${peakCount}`;
+          peakLabels[rank].setAttribute('font-size', '13');
         }
         focus.setAttribute('x', String(92 + 34 * Math.max(0, index - 1)));
         cards.forEach((item, rank) => {

@@ -96,3 +96,17 @@ def test_names_only_unnamed_logo_home_link_and_keeps_logo_images_decorative():
     assert ('<a href="about.html" class="navbar-brand navbar-brand-logo">'
             '<img src="other.png" alt="" class="navbar-logo"></a>') in output
     assert repair_navbar_logo_links(output) == (output, 0)
+
+
+def test_postrender_uses_current_volume_output(tmp_path, monkeypatch):
+    import fix_figure_alts
+
+    page = tmp_path / "chapter.html"
+    page.write_text('<div class="quarto-figure" alt="Authored description">'
+                    '<figure><img src="plot.png"><figcaption>Caption</figcaption></figure></div>')
+    monkeypatch.setenv("QUARTO_PROJECT_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["fix_figure_alts.py"])
+    fix_figure_alts.main()
+    assert page.read_text() == ('<div class="quarto-figure"><figure>'
+                                '<img src="plot.png" alt="Authored description">'
+                                '<figcaption>Caption</figcaption></figure></div>')

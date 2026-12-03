@@ -64,17 +64,21 @@
       const tail = later.slice(-TAIL), omitted = seen.length - head.length - tail.length;
       return {seen, head, ring, tail, omitted, write: later.length % TAIL, staged: false};
     }
-    snapshots.push({...snapshot(BYTES.length), staged: true});
-    const steps = [{label: 'Start with fixed capture memory', description: 'The child process emits 16 ASCII bytes (A through P) across separate stdout and stderr pipes. The non-blocking readiness loop drains whichever pipe is ready into a fixed 4-byte head buffer and an 8-byte circular tail ring, capping total capture memory at 12 byte slots.'}];
+    const finalCapture = snapshot(BYTES.length);
+    const notice = `${byteCount(finalCapture.omitted)} omitted`;
+    const payloadBytes = finalCapture.head.length + finalCapture.tail.length;
+    const bodyBytes = payloadBytes + new TextEncoder().encode(notice).length;
+    snapshots.push({...finalCapture, staged: true});
+    const steps = [{label: 'Start with fixed capture memory', description: 'The child process emits 16 ASCII bytes (A through P) across separate stdout and stderr pipes. The non-blocking readiness loop drains whichever pipe is ready into a fixed 4-byte head buffer and an 8-byte circular tail ring, holding up to 12 payload bytes.'}];
     for (let i = 0; i < BYTES.length; i++) {
       const n = i + 1, s = snapshots[n], channel = i % 2 ? 'stderr' : 'stdout';
       let description;
       if (n <= HEAD) description = `The readiness loop reads byte ${n} of 16 (${BYTES[i]}) from ${channel} into head slot ${n - 1} (${s.head.length} / ${HEAD} head slots filled; ${s.head.length + s.tail.length} / 12 total capture slots). Once full, these first ${HEAD} bytes remain fixed.`;
       else if (n <= HEAD + TAIL) description = `The 4-byte head is full, so byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL} (${s.tail.length} / ${TAIL} tail slots filled; ${s.head.length + s.tail.length} / 12 total capture slots; 0 bytes omitted).`;
-      else description = `Byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL}, overwriting oldest tail byte ${snapshots[n - 1].ring[(n - HEAD - 1) % TAIL]}. Capture memory stays capped at 12 / 12 byte slots while omitted middle bytes increase to ${s.omitted} (${n} read = 4 head + 8 tail + ${s.omitted} omitted).`;
+      else description = `Byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL}, overwriting oldest tail byte ${snapshots[n - 1].ring[(n - HEAD - 1) % TAIL]}. Retained payload stays at 12 / 12 byte slots while omitted middle bytes increase to ${s.omitted} (${n} read = 4 head + 8 tail + ${s.omitted} omitted).`;
       steps.push({label: n <= HEAD ? `Read ${BYTES[i]}: fill the head` : n <= HEAD + TAIL ? `Read ${BYTES[i]}: fill the tail` : `Read ${BYTES[i]}: overwrite the oldest tail byte`, description});
     }
-    steps.push({label: 'Stage the bounded observation', description: 'After the child exits with status 0, the adapter serializes the 4-byte head (A B C D), the omission notice (4 bytes omitted: E F G H), and the 8-byte tail in chronological order (I J K L M N O P) into a 12-byte bounded observation.'});
+    steps.push({label: 'Stage the bounded observation', description: `The body contains the head ABCD, the notice “${notice}”, and the chronological tail IJKLMNOP. These ASCII fields occupy ${bodyBytes} bytes before framing (${payloadBytes} retained output bytes plus ${bodyBytes - payloadBytes} notice bytes). Allow additional space to encode the exit status and field boundaries. The adapter knows the omission count and has no retained handle.`});
     const canvas = document.createElement('div'); canvas.className = 'osi-canvas'; canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'Original capture diagram. Scroll sideways to inspect. The view follows the current buffer.'); canvas.append(svg);
     const swipe = document.createElement('p'); swipe.className = 'osi-swipe'; swipe.textContent = 'Swipe the diagram sideways to inspect. The view follows each byte into its buffer.';
     function follow(x) {
@@ -100,7 +104,7 @@
       ringPointer.setAttribute('cx', pointer.getAttribute('x')); ringPointer.setAttribute('cy', Number(pointer.getAttribute('y')) - 3.3);
       ringPointer.setAttribute('visibility', s.seen.length >= HEAD && !s.staged ? 'visible' : 'hidden');
       countLabel.textContent = byteCount(s.omitted);
-      const fieldText = s.staged ? ['status: exited 0', s.head.join(' '), `${byteCount(s.omitted)} omitted`, s.tail.join(''), 'handle: none'] : ['status', 'head', 'notice: bytes omitted', 'tail', 'handle'];
+      const fieldText = s.staged ? ['status: exited 0', s.head.join(''), notice, s.tail.join(''), 'handle: none'] : ['status', 'head', 'notice: bytes omitted', 'tail', 'handle'];
       stageFields.forEach((n, j) => {n.textContent = fieldText[j]; n.setAttribute('font-size', j === 3 && s.staged ? '11' : '14');});
       const rv = i > HEAD && !s.staged ? ringValues[(i - HEAD - 1) % TAIL] : null;
       const box = s.staged ? [673, 88, 162, 90] : i === 0 ? [215, 137, 432, 134] : i <= HEAD ? [Number(headRects[i - 1].getAttribute('x')) + 25, 159, 19.5, 26] : [Number(rv.getAttribute('x')) - 10, Number(rv.getAttribute('y')) - 3.3 - 10, 20, 20];
@@ -114,7 +118,7 @@
       follow(s.staged ? 754 : i === 0 ? 105 : i <= HEAD ? 261 : 586);
       if (!details.querySelector('.osi-accounting')) {
         const p = document.createElement('p'); p.className = 'osi-accounting';
-        p.textContent = 'Capture accounting: bytes read = retained head + retained tail + omitted middle. This byte capacity excludes notice/status framing, pipe buffers, and any separately authorized retained record. Bytes and model tokens have different budgets.';
+        p.textContent = 'Capture accounting: bytes read = retained head + retained tail + omitted middle. The payload buffers have their own capacity. The staged body also budgets for the omission notice, and its encoding adds status and framing. Pipe buffers and any separately authorized retained record have their own limits. Bytes and model tokens have different budgets.';
         details.append(p);
       }
     }
@@ -141,7 +145,8 @@
         if (progress >= 1) packet.setAttribute('visibility', 'hidden');
       });
     }
-    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can capture stay bounded while a child keeps writing?', intro: 'Trace 16 output bytes through a 4-byte head buffer and an 8-byte tail ring so capture memory stays capped at 12 byte slots.', scope: 'Bounded stream capture of 16 ASCII bytes (A through P) alternating across stdout and stderr into a 4-byte head buffer and an 8-byte circular tail ring (12 byte slots total, with bytes E through H omitted).', steps, render, transition});
+    const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};__syncFocusGuard(svg);
+    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can capture stay bounded while a child keeps writing?', intro: 'Trace 16 output bytes through a 4-byte head buffer and an 8-byte tail ring to see how retained payload stays bounded and how much space the omission notice adds.', scope: 'Bounded stream capture of 16 ASCII bytes (A through P) alternating across stdout and stderr into a 4-byte head buffer and an 8-byte circular tail ring (12 payload slots total).', steps, render, transition});
     return player;
   };
 })();

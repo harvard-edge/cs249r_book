@@ -1,4 +1,7 @@
 """Authored state regressions; chapter screenshots cover source-art fidelity."""
+import json
+import math
+import re
 from pathlib import Path
 
 import pytest
@@ -31,6 +34,63 @@ def mount(page, name, artwork):
       const art = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
       window.mountedPlayer = await MLSysFigureLessons[name](root, {outer:root, verifiedArtwork:art});
     }""", [name, artwork])
+
+
+def test_hidden_film_and_inspected_floor_remain_separate_at_restricted_speed(page, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "mlsysim"))
+    from mlsysim.engine.scenarios import Scenarios
+
+    dry = Scenarios.WarehouseFinishedStopAtAisleSpeed
+    film = Scenarios.WarehouseFinishedStopOilFilm
+    inspected = Scenarios.WarehouseFinishedStopRestricted
+    slower_film = film.variant(speed=inspected.speed)
+    expected = {key: scenario.result.required_distance.to("m").magnitude for key, scenario in (
+        ("d_dry_m", dry), ("d_oil_m", film),
+        ("d_slower_film_m", slower_film), ("d_restricted_m", inspected),
+    )}
+    clearance = dry.d_clear.to("m").magnitude
+    assert expected["d_restricted_m"] < clearance < expected["d_slower_film_m"]
+
+    art = ROOT / "books/vol4/18_frontier/images/svg/indistinguishable_observation_deadline.svg"
+    mount(page, "original-v4-18-indistinguishable-deadline", art.read_text())
+    final = page.evaluate("lesson.steps.length - 1")
+    page.evaluate("i => lesson.render(i, scene)", final - 1)
+    markers = page.locator("[data-explore-overlay] circle[data-motion-object]")
+
+    def outcomes():
+        return markers.evaluate_all("dots => dots.map(dot => [dot.getAttribute('cx'), dot.getAttribute('fill')])")
+
+    aisle_outcomes = outcomes()
+    assert len(aisle_outcomes) == 2 and aisle_outcomes[0][1] != aisle_outcomes[1][1]
+    page.evaluate("i => lesson.render(i, scene)", final)
+    # The restricted-speed comparison in the readout cannot move or recolor either aisle-speed marker.
+    assert outcomes() == aisle_outcomes
+    values = json.loads(page.locator("#root").get_attribute("data-values"))
+    assert values["d_clear_m"] == pytest.approx(clearance)
+    for key, distance in expected.items():
+        assert values[key] == pytest.approx(distance, abs=0.0005)  # published to the millimeter
+
+
+def test_mug_lease_timeline_distinguishes_brake_onset_from_rest(page):
+    name = "original-v4-10-mug-lease-timeline"
+    model = json.loads((ROOT / "books/_prototypes/vol1-web-animations" / name / "data.json").read_text())
+    remaining = model["tolerance_mm"] - model["e0_mm"]
+    expiries = (remaining / model["belt_mm_ms"], math.sqrt(2 * remaining / model["slip_mm_ms2"]))
+    ages = (0, expiries[0], model["stall_ms"], expiries[1], model["inference_ms"])
+    mount(page, name, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3923 2762"/>')
+    assert page.evaluate("lesson.steps.length") == len(ages)
+    scene = page.locator(f".{name}-scene")
+    for index, age in enumerate(ages):
+        page.evaluate("i => lesson.render(i, scene)", index)
+        assert float(page.locator("#root").get_attribute("data-evidence-age-ms")) == pytest.approx(age)
+        onset_count = sum(age >= expiry + model["stop_after_ms"] for expiry in expiries)
+        pending_count = sum(expiry <= age < expiry + model["stop_after_ms"] for expiry in expiries)
+        labels = scene.locator("text").all_text_contents()
+        assert sum("onset" in label for label in labels) == onset_count
+        assert sum("pending" in label for label in labels) == pending_count
+        # These inputs bound time to brake onset. They cannot establish when the mechanism is at rest.
+        narration = page.evaluate("i => lesson.steps[i].description", index)
+        assert not re.search(r"\b(?:already|has|is|had) (?:stopped|stationary|at rest)\b", narration, re.I)
 
 
 def test_curation_records_follow_takeover_intervals(page):

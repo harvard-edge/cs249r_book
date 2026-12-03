@@ -8,7 +8,7 @@ window.MLSysFigureLessons["original-v4-07-open-vs-closed-loop"]=async(root,conte
  root.classList.add("mlsys-original-v4-07-open-vs-closed-loop");
  const canvas=document.createElement('div');canvas.className='v4b-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original artwork. Scroll to inspect; Expand opens a larger view.');canvas.append(svg);
  svg.setAttribute('role','img');svg.setAttribute('aria-label',"Why does the same heading error spend physical clearance?");
- const overlay=document.createElementNS(ns,'g');svg.append(overlay);
+ const overlay=document.createElementNS(ns,'g');svg.append(overlay);{const vb=svg.viewBox.baseVal,_fg=document.createElementNS(ns,'path');_fg.setAttribute('d',`M${(vb.x+vb.width*.08).toFixed(1)},${(vb.y+vb.height*.08).toFixed(1)}h${(vb.width*.84).toFixed(1)}v${(vb.height*.84).toFixed(1)}h-${(vb.width*.84).toFixed(1)}z`);_fg.setAttribute('fill','none');_fg.setAttribute('stroke','none');_fg.setAttribute('data-mlsys-focus','');overlay.append(_fg);}
  const add=(tag,attrs={},text)=>{const el=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))el.setAttribute(k,String(v));if(text!=null)el.textContent=text;overlay.append(el);return el;};
  const readout=document.createElement('p');readout.className='v4b-readout';readout.setAttribute('aria-live','off');
  const equation=document.createElement('p');equation.className='v4b-equation';
@@ -17,7 +17,7 @@ window.MLSysFigureLessons["original-v4-07-open-vs-closed-loop"]=async(root,conte
  // Keep the endpoint in view when Expand or rotation changes the artwork scale.
  // Scrolling alone does not trigger this observer, so manual inspection persists.
  let focus=null,resizeFrame=0,disposed=false;
- function recenter(){if(!focus||disposed)return;if(canvas.clientWidth>=520){canvas.scrollLeft=0;canvas.scrollTop=0;return;}const scale=svg.getBoundingClientRect().width/width;canvas.scrollLeft=Math.max(0,focus[0]*scale-canvas.clientWidth/2);canvas.scrollTop=Math.max(0,focus[1]*scale-canvas.clientHeight/2);}
+ function recenter(){if(!focus||disposed)return;const scale=svg.getBoundingClientRect().width/width;canvas.scrollLeft=canvas.scrollWidth>canvas.clientWidth+2?Math.max(0,focus[0]*scale-canvas.clientWidth/2):0;canvas.scrollTop=canvas.scrollHeight>canvas.clientHeight+2?Math.max(0,focus[1]*scale-canvas.clientHeight/2):0;}
  function follow(x,y){focus=[x,y];recenter();}
  const cameraResize=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(!disposed&&!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;recenter();});}):null;
  cameraResize?.observe(canvas);cameraResize?.observe(svg);
@@ -34,15 +34,15 @@ window.MLSysFigureLessons["original-v4-07-open-vs-closed-loop"]=async(root,conte
  ['Start from the recorded centerline','At x = 0.00 m (t = 0.00 s), both the blue replay marker in panel (a) and the red base in panel (b) start on the centerline with 0.150 m of rack side clearance and a 1.0° heading bias.'],
  ['Advance two meters','At x = 2.00 m (t = 1.33 s at 1.5 m/s), panel (a) scores the 1.0° bias at 3.05 × 10⁻⁴ rad² MSE and resets to y = 0.000 m, whereas panel (b) integrates prior motion to y = 0.035 m (0.115 m clearance left).'],
  ['Advance four meters','At x = 4.00 m (t = 2.67 s), offline replay still reports the same 3.05 × 10⁻⁴ rad² per-step score on the centerline, while the physical base in panel (b) drifts to y = 0.070 m (0.080 m clearance left).'],
- ['Advance six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving only 0.045 m of side clearance—where a permission path must already intervene to reserve stopping distance.'],
- ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory in panel (b) crosses the 0.15 m side-clearance line while panel (a) replay remains flat at 0.000 m.']
- ].map(([label,description],i)=>({label,get description(){return root.dataset.lessonCommittedIndex===String(i)?description:'Next endpoint, not yet completed: '+description;}}));
+ ['Advance six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving 0.045 m of side clearance. Predict where this unmitigated trajectory reaches the rack.'],
+ ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory reaches the 0.15 m side-clearance line while replay remains at 0.000 m. The latest safe intervention also depends on detection, actuation delay and braking travel.']
+ ].map(([label,description])=>({label,description}));
  const positions=[0,2,4,6,D.exhausted];
  function frame(x){const y=x*Math.tan(D.theta),remaining=D.clearance-y;
   upper.setAttribute('cx',X(x));lower.setAttribute('cx',X(x));lower.setAttribute('cy',Y(y));trace.setAttribute('d',`M ${X(0)} ${Y(0)} L ${X(x)} ${Y(y)}`);
   base.setAttribute('transform',`translate(${X(x)} ${Y(y)}) rotate(-1)`);root.dataset.position=String(x);root.dataset.offset=String(y);root.dataset.remaining=String(remaining);
   readout.textContent=`Forward ${x.toFixed(2)} m · replay input offset 0.000 m · physical offset ${y.toFixed(3)} m · remaining side clearance ${Math.max(0,remaining).toFixed(3)} m`;
-  equation.textContent=`y = x tan(1°) = ${y.toFixed(3)} m; t = x / (v cos 1°), v = ${D.speed.toFixed(1)} m/s = ${(x/(D.speed*Math.cos(D.theta))).toFixed(2)} s. Recorded-state angular MSE = ${D.mse.toExponential(3)} rad². ${remaining<1e-9?'Clearance exhausted; stopping would have to begin earlier.':'Stopping reserve is not modeled by this drift plot.'}`;
+  equation.textContent=`y = x tan(1°) = ${y.toFixed(3)} m; At v = ${D.speed.toFixed(1)} m/s, t = x / (v cos 1°) = ${(x/(D.speed*Math.cos(D.theta))).toFixed(2)} s. Recorded-state angular MSE = ${D.mse.toExponential(3)} rad². ${remaining<1e-9?'Clearance exhausted; stopping would have to begin earlier.':'Stopping reserve is not modeled by this drift plot.'}`;
  }
  function render(i,{stage,details}){root.dataset.lessonCommittedIndex=String(i);mount(stage,details);frame(positions[i]);follow(X(positions[i]),Y(positions[i]*Math.tan(D.theta)));}
  function transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{frame(positions[from]+(positions[to]-positions[from])*p);root.dataset.animationProgress=String(p);});}

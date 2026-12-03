@@ -7,18 +7,18 @@ minutes: 75
 notes_minutes: 71.5
 core_minutes: 59.5
 target_ideas: 30
-thesis: "Serving capacity is the rate of requests that meet their latency contract, and for language models memory for attention state bounds that rate."
+thesis: "Serving capacity is the rate at which a fleet returns acceptable responses on time. For language models, memory for attention state bounds that rate."
 
 hook:
   minutes: "0-3"
   setup: "Napkin Math 10.1 as a predict build. Step 1: a $2M training bar for a 70B model. Step 2: a hidden bar for first-year serving with ???: 1 million daily users, 50 requests each, $0.001 per request (scenario input, labeled on the slide). Step 3: $18.25M, 9.1x the training run."
   question_to_class: "What does the first year of serving cost? A) about $2M B) about $5M C) about $18M D) about $200M"
-  payoff: "C. 18.25 billion requests a year at $0.001; a 10 percent cut in cost per request saves $1.8M a year. The synthesis prices a token from measured data: the top H100 configurations in InferenceX deliver 479, 82, and 14 output tokens/s per GPU at 13, 50, and 100 tokens/s per user, so at a hypothetical $4.00 per GPU-hour a million output tokens costs $2.32, $13.53, or $80.46. The latency contract sets the cost."
-  sources: ["Serving at Scale, Napkin Math 10.1", "InferenceX (SemiAnalysis), DeepSeek-R1 FP8 1k/1k, snapshot 2026-10-12 via MLSysIM", "Serving at Scale, table 25 (hypothetical price)", "images/calcs.py"]
+  payoff: "C. 18.25 billion requests a year at $0.001; a 10 percent cut in cost per request saves $1.8M a year. The synthesis prices a token from measured data: with minimum median user rates of 13, 50, and 100 tokens/s, the best observed H100 runs deliver 479, 82, and 14 output tokens/s per GPU, so at a hypothetical $4.00 per GPU-hour a million output tokens costs $2.32, $13.53, or $80.46. The latency contract sets the cost."
+  sources: ["Serving at Scale, Napkin Math 10.1", "InferenceX (SemiAnalysis), DeepSeek-R1 FP8 1k/1k, snapshot 2026-10-12 via MLSysIM", "Serving at Scale, table 25 (hypothetical price)", "derived"]
 
 recall: "Lecture 9 (Fleet Efficiency): ML goodput = scheduling x runtime x program goodput. None of the three factors sees a request that arrives after its deadline; today adds SLO goodput on top."
 
-driving_question: "How many requests can a fleet serve within its latency targets, and what does each one cost?"
+driving_question: "How many acceptable responses can the fleet return on time, and what does each one cost?"
 
 goals:
   - "Define SLO goodput and the serving tax, and read a measured throughput and latency frontier."
@@ -27,15 +27,15 @@ goals:
   - "Decide how to split phases and shard a replica, and test a decode step against its target."
   - "Route, contain, and scale a fleet of replicas under real traffic."
 
-running_example: "The chapter's reference replica: a 70B GQA model (Llama 3.1 70B config.json: 80 layers, 64 query heads, 8 KV heads, head width 128, 131,072-token context) on one 8x H100 node (80 GiB, 85.9 GB of HBM each; 687.2 GB per node), FP16 weights 141.2 GB (Napkin Math 10.5), 17.65 GB per GPU; Napkin Math 10.7 keeps the chapter's round 140 GB on decimal 80 GB GPUs and says so; 327,680 B of KV per token; 526.0 GB free for KV (Napkin Math 10.5); constructed batch-one decode budget 85 / 69.7 / 49.6 ms (table 26). It is fed by measured traffic: the Azure LLM inference trace 2023 (Patel et al., ISCA 2024; 19,366 chat requests in one hour, median prompt 1,020 and answer 129 tokens, mean answer 211) and the 2024 one-week conversation trace (Stojkovic et al., HPCA 2025). Measured cross-hardware anchor: InferenceX DeepSeek-R1 FP8."
+running_example: "The chapter's reference replica: a 70B GQA model (Llama 3.1 70B config.json: 80 layers, 64 query heads, 8 KV heads, head width 128, 131,072-token context) on one 8x H100 node (80 GB nameplate, 85.9 decimal GB of HBM each; 687.2 GB per node), FP16 weights 141.2 GB (Napkin Math 10.5), 17.65 GB per GPU; Napkin Math 10.7 keeps the chapter's round 140 GB on decimal 80 GB GPUs and says so; 327,680 B of KV per token; 526.0 GB free for KV (Napkin Math 10.5); constructed batch-one decode budget 85 / 69.7 / 49.6 ms (table 26). It is fed by measured traffic: the Azure LLM inference trace 2023 (Patel et al., ISCA 2024; 19,366 chat requests in one hour, median prompt 1,020 and answer 129 tokens, mean answer 211) and the 2024 one-week conversation trace (Stojkovic et al., HPCA 2025). Measured cross-hardware anchor: InferenceX DeepSeek-R1 FP8."
 
 segments:
   - name: Contract
     divider_question: "What counts as a served request?"
     read: "§10.1 to §10.4"
     concept_questions: [1, 2, 3]
-    land: "Capacity is completed requests inside the contract, and the contract sets the batch."
-    real_data: "InferenceX frontiers (325 configurations); Azure trace log row"
+    land: "For a fixed mix, capacity is the rate of completions that meet the endpoint's acceptance and latency requirements."
+    real_data: "InferenceX frontiers (255 configurations on the five accelerators shown); Azure trace log row"
     minutes: 9.5
   - name: Batching
     divider_question: "How long should a request wait to share a step?"
@@ -70,8 +70,8 @@ concept_questions:
   - id: 1
     q: "What counts as serving capacity?"
     picture: "Vote frame: X completes 1,200 req/s at 70 percent within targets, Y 1,000 at 95 percent."
-    numbers: "840 against 950 (calcs.py); Serving at Scale §10.3.1 self-check"
-    example: "A benchmark of short prompts ranks two systems backward."
+    numbers: "840 against 950 (derived); Serving at Scale §10.3.1 self-check"
+    example: "A ranking endpoint can require an acceptable list by its deadline. The streaming example assumes acceptable answers and counts streams that meet both TTFT and TPOT targets."
     read: "§10.3.1"
   - id: 2
     q: "Where does a request's latency budget go outside the model?"
@@ -82,7 +82,7 @@ concept_questions:
   - id: 3
     q: "How much does the latency target change per-GPU output?"
     picture: "frontier_step1-3: measured InferenceX frontiers."
-    numbers: "B200 6,256 tok/s/GPU at 13 tok/s/user against 208 at 100+ (30x); at 50 tok/s/user H100 82, GB200 NVL72 3,653 (44x) against about 2.3x peak FP8 (chapter §10.6.2)."
+    numbers: "With minimum median user rates of 13 and 100 tok/s, peak observed B200 output falls from 6,256 to 208 tok/s/GPU (30x). For a minimum of 50, H100 delivers 82 tok/s/GPU at 61.6 tok/s/user and GB200 NVL72 delivers 3,653 at 61.7. The throughput ratio is 44.5x and the peak dense FP8 rate per GPU differs by about 2.5x (chapter §10.6.2)."
     example: "DeepSeek-R1 FP8, 1,024 tokens in and out."
     read: "§10.6.2"
   - id: 4
@@ -113,7 +113,7 @@ concept_questions:
     q: "How many requests fit in a replica's KV budget?"
     picture: "kv_step1-2: 12 blocks of 42.9 GB against 1,397 median chats in 526 GB."
     numbers: "687.2 - 141.2 - 20 = 526.0 GB; 42.9 GB per 128K request, 12 fit (Napkin Math 10.5); median Azure chat 1,149 tokens, 377 MB, 1,397 fit (derived)."
-    example: "Long context binds memory 116 times harder than chat."
+    example: "Long context limits memory 116 times more tightly than chat."
     read: "§10.7.1"
   - id: 9
     q: "How do paging, prefix sharing, and precision change admission?"
@@ -135,8 +135,8 @@ concept_questions:
     read: "§10.8.2"
   - id: 12
     q: "When do separate prefill and decode pools pay for the KV handoff?"
-    picture: "disagg.svg: InferenceX split-pool against colocated bars at 25, 50, 100 tok/s/user."
-    numbers: "Handoff alpha + M/beta: 377 MB in 0.8 ms (NVLink) or 7.5 ms (InfiniBand); 42.9 GB in 95 ms (derived); split pools 1.7 to 2.9x better at 25 and 50 tok/s/user, tie or lose at 100."
+    picture: "disagg.svg: InferenceX split-pool against colocated bars for minimum median user rates of 25, 50, and 100 tok/s."
+    numbers: "Handoff alpha + M/beta: 377 MB in 0.8 ms (NVLink) or 7.5 ms (InfiniBand); 42.9 GB in 95 ms (derived); split pools 1.7 to 2.9x better with minima of 25 and 50 tok/s/user, roughly tied on H200 and behind on B200 with a minimum of 100."
     example: "DistServe (Zhong et al., OSDI 2024)."
     read: "§10.8.3"
   - id: 13
@@ -255,7 +255,7 @@ left_to_reading:
     why: "Interruption economics are owned by Lecture 8."
 
 closing:
-  return_to_hook: "The synthesis prices a token from the measured H100 frontier at three per-user targets ($2.32, $13.53, $80.46 per million output tokens, 35x apart) and lists what sets cost per request, segment by segment."
+  return_to_hook: "The synthesis prices a token from the highest observed H100 output meeting each of three minimum median user rates ($2.32, $13.53, $80.46 per million output tokens, 35x apart) and lists what sets cost per request, segment by segment."
   read_and_practice: ["§10.3, §10.6 to §10.8, §10.11, §10.15.1", "the chapter's self-check questions", "Napkin Math 10.5 by hand"]
   further_reading:
     - cite: "Yu et al., Orca, OSDI 2022"

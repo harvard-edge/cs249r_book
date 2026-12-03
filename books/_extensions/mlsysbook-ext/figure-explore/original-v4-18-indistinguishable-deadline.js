@@ -1,0 +1,88 @@
+/* Original-artwork Explore mechanism. Shared player owns the pausable clock. */
+(()=>{'use strict';
+window.MLSysFigureLessons=window.MLSysFigureLessons||{};
+window.MLSysFigureLessons["original-v4-18-indistinguishable-deadline"]=async(root,context)=>{
+ if(!context.verifiedArtwork||!window.MLSysOriginalPlayer)throw Error('Verified original artwork and shared player required');
+ const svg=context.verifiedArtwork.cloneNode(true),NS='http://www.w3.org/2000/svg';
+ const vb=svg.viewBox.baseVal,W=vb.width,H=vb.height;
+ if(!W||!H)throw Error('Original artwork viewBox required');
+ root.classList.add("original-v4-18-indistinguishable-deadline");
+ svg.setAttribute('role','img');svg.setAttribute('aria-label',"Why does late sensor separation fail to save a high-speed approach on hidden film?");
+ svg.querySelectorAll('text').forEach(n=>{const f=n.getAttribute('fill');if(f)n.style.setProperty('fill',f,'important');});
+ const overlay=document.createElementNS(NS,'g');overlay.setAttribute('data-explore-overlay','');svg.append(overlay);
+ const mk=(tag,attrs={},text)=>{const el=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))el.setAttribute(k,String(v));if(text!=null)el.textContent=text;if(tag==='text'&&attrs.fill)el.style.setProperty('fill',String(attrs.fill),'important');return el;};
+ const add=(tag,attrs={},text)=>{const el=mk(tag,attrs,text);overlay.append(el);return el;};
+ add('path',{d:`M${(vb.x+W*.08).toFixed(1)},${(vb.y+H*.08).toFixed(1)}h${(W*.84).toFixed(1)}v${(H*.84).toFixed(1)}h-${(W*.84).toFixed(1)}z`,fill:'none',stroke:'none','data-mlsys-focus':''});
+ const lerp=(a,b,t)=>a+(b-a)*t;
+ const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
+ const readout=document.createElement('p');readout.className='mlsys-exp-readout';
+ const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
+ // SI inputs from the WarehouseFinishedStopAtAisleSpeed, OilFilm and Restricted scenarios.
+ const model={
+  "clearance": 1.1,
+  "delay": 0.1336,
+  "allowance": 0.19,
+  "jerk": 7.111111111111111,
+  "aisleSpeed": 1.3,
+  "restrictedSpeed": 1.0,
+  "dryDecel": 2.0,
+  "filmDecel": 0.4903325,
+  "controlledDecel": 1.1767979999999998
+};
+ // All four comparisons have an acceleration plateau in the chapter's jerk-limited stop.
+ function requiredClearance(speed,deceleration){
+  const brake=speed*speed/(2*deceleration)+speed*deceleration/(2*model.jerk);
+  return speed*model.delay+brake+model.allowance;
+ }
+ const dry=requiredClearance(model.aisleSpeed,model.dryDecel);
+ const film=requiredClearance(model.aisleSpeed,model.filmDecel);
+ const slowerFilm=requiredClearance(model.restrictedSpeed,model.filmDecel);
+ const controlled=requiredClearance(model.restrictedSpeed,model.controlledDecel);
+ const metres=value=>`${value.toFixed(3)} m`;
+ const available=`${model.clearance.toFixed(2)} m`;
+ const steps=[
+  {label:'Approach with matching observations',description:'The two machines approach at the same speed. Their cameras and lidar provide the same history on dry concrete and on hidden film in this example.'},
+  {label:'Reach the action deadline',description:'A floor-specific response would have to begin now. The sensor histories still coincide.'},
+  {label:'Issue the same brake command',description:'Both machines receive the same brake command. The floor determines how much deceleration that command can produce.'},
+  {label:'Observe the late separation',description:`The film trace diverges after the action deadline. At ${model.aisleSpeed.toFixed(2)} m/s the known components require ${metres(dry)} of clearance on dry concrete and ${metres(film)} on film, against ${available} available.`},
+  {label:'Distinguish the controlled-floor case',description:`Even at ${model.restrictedSpeed.toFixed(2)} m/s the hidden film requires ${metres(slowerFilm)}. Withhold this mode on the unresolved route. A separate inspected route with a maintained friction floor requires ${metres(controlled)} under the same partial timing model. Operation still needs qualified dispatch-to-admission timing and stopping reserve.`}
+ ];
+
+ const scanLine=add('line',{x1:140,x2:140,y1:296,y2:430,stroke:'#007A87','stroke-width':2.5,'stroke-dasharray':'5 3','data-motion-object':'true'});
+ const dryCar=add('circle',{cx:95,cy:112,r:8,fill:'#1A4D3E',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
+ const oilCar=add('circle',{cx:435,cy:112,r:8,fill:'#A51C30',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
+ const badgeDry=add('text',{x:175,y:44,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#1A4D3E',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
+ const badgeOil=add('text',{x:515,y:44,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#A51C30',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
+ const scanXs=[220,435,485,575,575];
+ const dryXs=[115,175,210,250,250];
+ const oilXs=[455,515,565,638,638];
+ const readouts=[
+  `Approach at ${model.aisleSpeed.toFixed(2)} m/s · dry and film observations match.`,
+  'Action deadline reached · the available histories still support both floors.',
+  'Common brake command · traction remains unknown at the decision.',
+  `Known-component clearance: dry ${metres(dry)} · film ${metres(film)} · available ${available}.`,
+  `At ${model.restrictedSpeed.toFixed(2)} m/s: unresolved film ${metres(slowerFilm)} · separately controlled floor ${metres(controlled)} before dispatch-to-admission and reserve.`
+ ];
+ function paint(from,to,p){
+  const idx=p<1?from:to;
+  const sx=lerp(scanXs[from],scanXs[to],p),dx=lerp(dryXs[from],dryXs[to],p),ox=lerp(oilXs[from],oilXs[to],p);
+  scanLine.setAttribute('x1',sx);scanLine.setAttribute('x2',sx);
+  scanLine.setAttribute('stroke',idx>=3?'#A51C30':'#007A87');
+  dryCar.setAttribute('cx',dx);oilCar.setAttribute('cx',ox);
+  badgeDry.textContent=idx>=3?`dry at ${model.aisleSpeed.toFixed(2)} m/s: ${metres(dry)} required`:`${model.aisleSpeed.toFixed(2)} m/s`;
+  badgeOil.textContent=idx>=3?`film at ${model.aisleSpeed.toFixed(2)} m/s: exceeds clearance`:`${model.aisleSpeed.toFixed(2)} m/s · hidden film`;
+  readout.textContent=readouts[idx];
+  invariant.textContent='Permission requires an action qualified for every floor consistent with the observations at the deadline. The two illustrated histories belong to this observation policy.';
+  root.dataset.values=JSON.stringify({step:idx,d_dry_m:dry,d_oil_m:film,d_restricted_m:controlled,d_slower_film_m:slowerFilm,d_clear_m:model.clearance});
+ }
+
+ return window.MLSysOriginalPlayer.create({
+  root,outer:context.outer,layout:'compact',
+  title:"Why does late sensor separation fail to save a high-speed approach on hidden film?",
+  intro:'Advance two matching observation histories through the brake deadline. Then check whether a slower approach can qualify the route.',
+  scope:`The chapter’s jerk-limited stop adds delay travel and fixed positional allowances. These are known-component clearance requirements; dispatch-to-admission timing and operating reserve still need qualification. The drawing shows the ${model.aisleSpeed.toFixed(2)} m/s pair throughout. The ${model.restrictedSpeed.toFixed(2)} m/s inspected-floor example assumes an independently maintained friction floor.`,
+  steps,
+  render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
+  transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}
+ });
+};})();

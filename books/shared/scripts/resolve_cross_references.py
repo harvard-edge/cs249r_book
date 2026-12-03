@@ -41,6 +41,8 @@ HOW TO USE:
 3. Test all: python3 scripts/resolve_cross_references.py  # processes all HTML files
 """
 
+from html import escape
+from html.parser import HTMLParser
 import json
 import re
 import sys
@@ -695,6 +697,31 @@ def _callout_display_number(build_dir: Path, abs_path: str, ref_id: str) -> str 
     return number
 
 
+class _BareReferenceLocations(HTMLParser):
+    """Locate Quarto's bare reference tokens without reserializing the page."""
+
+    def __init__(self, source: str):
+        super().__init__(convert_charrefs=False)
+        self.line_starts = [0, *(m.end() for m in re.finditer("\n", source))]
+        self.in_attributes: set[int] = set()
+        self.in_text: set[int] = set()
+        self.feed(source)
+        self.close()
+
+    def _collect(self, raw: str, locations: set[int]) -> None:
+        if "?@" in raw:
+            line, column = self.getpos()
+            start = self.line_starts[line - 1] + column
+            locations.update(start + m.start() for m in re.finditer(r"\?@", raw))
+
+    def handle_starttag(self, tag, attrs):
+        self._collect(self.get_starttag_text(), self.in_attributes)
+
+    def handle_data(self, data):
+        if self.cdata_elem is None:
+            self._collect(data, self.in_text)
+
+
 def resolve_cross_references(
     html_content: str,
     from_file: Path,
@@ -719,7 +746,7 @@ def resolve_cross_references(
     #      ships as this when the project is `type: website`).
     #   3. EPUB-specific `<a href="@xxx-yyy">…</a>`.
     pattern1 = rf'<a href="#({CROSSREF_PREFIXES}-[a-zA-Z0-9-]+)" class="quarto-xref"><span class="quarto-unresolved-ref">[^<]*</span></a>'
-    pattern2 = rf'(<strong>)?\?\@({CROSSREF_PREFIXES}-[a-zA-Z0-9-]+)(</strong>)?'
+    pattern2 = rf'\?@({CROSSREF_PREFIXES}-[a-zA-Z0-9-]+)'
     pattern3 = rf'<a href="@({CROSSREF_PREFIXES}-[a-zA-Z0-9-]+)"([^>]*)>([^<]*)</a>'
     # Pattern 4 — `Principle \ref{pri-X}` leaks as an inline-math span.
     # Source prose says: `Principle \ref{pri-data-as-code}`. Pandoc parses the
@@ -746,19 +773,26 @@ def resolve_cross_references(
     unmapped_refs = []
 
     def fix_simple_reference(match):
-        has_strong = bool(match.group(1) and match.group(3))
-        sec_ref = match.group(2)
+        sec_ref = match.group(1)
+        in_attribute = match.start() in locations.in_attributes
+        if not in_attribute and match.start() not in locations.in_text:
+            return match.group(0)
         abs_path = chapter_mapping.get(sec_ref)
         title = chapter_titles.get(sec_ref)
         if abs_path and title:
+            # A lightbox title or image description can repeat the caption.
+            # Only page text can hold a link; attributes hold the visible name.
+            if in_attribute:
+                return escape(title)
             rel_path = calculate_relative_path(from_file, abs_path, build_dir, epub_mapping)
-            link = f'<a href="{rel_path}">{title}</a>'
-            return f'<strong>{link}</strong>' if has_strong else link
+            return f'<a href="{rel_path}">{escape(title, quote=False)}</a>'
         else:
             unmapped_refs.append(sec_ref)
             return match.group(0)
 
-    fixed_content = re.sub(pattern2, fix_simple_reference, fixed_content)
+    if "?@" in fixed_content:
+        locations = _BareReferenceLocations(fixed_content)
+        fixed_content = re.sub(pattern2, fix_simple_reference, fixed_content)
 
     # Fix Pattern 3 (EPUB)
     def fix_epub_reference(match):
