@@ -162,23 +162,24 @@ const spec = {
     },
     {
       "label": "Commit effect and result atomically",
-      "description": "Because op_A is unseen in the retention window, the endpoint takes the 4th branch (Unseen) and executes 1 atomic transaction that commits the external effect and records retained result R together.",
+      "marks": [{"x": 535, "y": 286}],
+      "description": "Because op_A is unseen in the retention window, the endpoint takes the 4th branch (Unseen) and executes 1 atomic transaction that applies the effect and records the result.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a1",
         "request": "op_A · payload P",
         "timeout": "not observed",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a1 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "awaiting reply"
       ],
       "facts": {
@@ -192,7 +193,7 @@ const spec = {
         "authorized": true
       },
       "camera": [
-        675,
+        595,
         295
       ],
       "motion": {
@@ -233,23 +234,23 @@ const spec = {
     },
     {
       "label": "Lose the committed reply",
-      "description": "The endpoint has committed the effect and stored result R, but the response packet for attempt a1 is lost on the network. When the client times out, client knowledge is unknown even though the endpoint completion record is durable.",
+      "description": "The endpoint has committed the effect and stored the result, but the response packet for attempt a1 is lost on the network. From the timeout alone, the client cannot tell whether the effect occurred.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a1",
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a1 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "unknown"
       ],
       "facts": {
@@ -291,16 +292,16 @@ const spec = {
         "request": "op_A · payload P",
         "timeout": "a1: effect unknown to client",
         "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a2 · P",
         "Committed once",
-        "R durably retained",
+        "Result durably retained",
         "unknown"
       ],
       "facts": {
@@ -347,24 +348,24 @@ const spec = {
     },
     {
       "label": "Return the retained result",
-      "description": "Endpoint lookup matches (C, R, op_A) with identical payload P in the 1st branch (Completed: same payload) and returns retained result R directly to the runtime without re-executing the external effect.",
+      "description": "Endpoint lookup matches (C, R, op_A) with identical payload P in the 1st branch (Completed: same payload) and returns the stored result directly to the runtime without re-executing the external effect.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a2",
         "request": "op_A · payload P",
-        "timeout": "a2: received retained R",
-        "unresolved": "resolved via retained R",
-        "retained": "matched P → return R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "matched P → return result",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a2 · P",
         "Committed once",
-        "R durably retained",
-        "retained R"
+        "Result durably retained",
+        "stored result"
       ],
       "facts": {
         "operation": "op_A",
@@ -389,7 +390,7 @@ const spec = {
         }
       ],
       "motion": {
-        "label": "R",
+        "label": "result",
         "route": [
           [
             535,
@@ -427,19 +428,19 @@ const spec = {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
-        "timeout": "a1: effect unknown to client",
-        "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "not selected"
       },
       "values": [
         "op_A",
         "a3 · P2",
         "Committed once",
-        "R durably retained",
-        "retained R"
+        "Result durably retained",
+        "stored result"
       ],
       "facts": {
         "operation": "op_A",
@@ -473,24 +474,24 @@ const spec = {
     },
     {
       "label": "Reject the ID conflict",
-      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload conflict), returning a deterministic conflict error while leaving the committed effect and retained result R untouched.",
+      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload conflict), returning a deterministic conflict error while leaving the committed effect and stored result intact.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
-        "timeout": "a1: effect unknown to client",
-        "unresolved": "attempt budget not exhausted",
-        "retained": "retained result R",
+        "timeout": "a1 timed out",
+        "unresolved": "a2 received stored result",
+        "retained": "available on retry",
         "effect": "a1 effect committed",
-        "result": "R retained",
+        "result": "result retained",
         "conflict": "P2 differs: reject"
       },
       "values": [
         "op_A",
         "a3 · P2",
         "Committed once",
-        "R durably retained",
-        "conflict"
+        "Result durably retained",
+        "Original result received · a3 rejected"
       ],
       "facts": {
         "operation": "op_A",
@@ -563,7 +564,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
-  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
+  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]&&!(i===2&&key==='retained')){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}

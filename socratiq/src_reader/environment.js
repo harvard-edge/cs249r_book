@@ -3,10 +3,10 @@ const MOBILE_QUERY = '(max-width: 800px)';
 /** Own page appearance and visual viewport listeners for one reader mount. */
 export function createReaderEnvironment({ host, shell }) {
   const launcher = shell.querySelector('.reader-launcher');
-  let controlObserver = null;
-  const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerControls) : null;
+  let playerObserver = null;
+  const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerContent) : null;
   if (launcher) launcherResize?.observe(launcher);
-  document.addEventListener('mlsys-view-change', watchPlayerControls, true);
+  document.addEventListener('mlsys-view-change', watchPlayerContent, true);
   updateViewportVars();
   updateTheme();
   window.addEventListener('resize', updateViewportVars, { passive: true });
@@ -49,16 +49,16 @@ export function createReaderEnvironment({ host, shell }) {
     }
   }
 
-  // The floating launcher yields its pointer target only while an inline player
-  // control occupies the same pixels. Scrolling or changing the view restores it.
-  function watchPlayerControls() {
-    controlObserver?.disconnect();
-    controlObserver = null;
+  // Keep the launcher clear of the controls, marked readouts, narration, and figure caption.
+  function watchPlayerContent() {
+    playerObserver?.disconnect();
+    playerObserver = null;
     if (!launcher || typeof IntersectionObserver !== 'function') return;
-    const controls = document.querySelectorAll(
-      'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, input, select, button, summary)'
+    const targets = document.querySelectorAll(
+      'figure[data-figure-view="explore"] > figcaption, ' +
+      'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, [data-mlsys-keep], .mlsys-original-narration, .mlsys-original-details-body, input, select, button, summary)'
     );
-    if (!controls.length || launcher.hidden) {
+    if (!targets.length || launcher.hidden) {
       launcher.removeAttribute('data-over-player');
       return;
     }
@@ -66,15 +66,15 @@ export function createReaderEnvironment({ host, shell }) {
     const viewport = document.documentElement;
     const margin = [-rect.top, rect.right - viewport.clientWidth, rect.bottom - viewport.clientHeight, -rect.left];
     const overlapping = new Set();
-    controlObserver = new IntersectionObserver((entries, observer) => {
-      if (observer !== controlObserver) return;
+    playerObserver = new IntersectionObserver((entries, observer) => {
+      if (observer !== playerObserver) return;
       for (const entry of entries) {
         if (entry.isIntersecting) overlapping.add(entry.target);
         else overlapping.delete(entry.target);
       }
       launcher.toggleAttribute('data-over-player', overlapping.size > 0);
     }, { rootMargin: margin.map(px => `${px}px`).join(' ') });
-    controls.forEach(control => controlObserver.observe(control));
+    targets.forEach(target => playerObserver.observe(target));
   }
 
   function updateViewportVars() {
@@ -92,7 +92,7 @@ export function createReaderEnvironment({ host, shell }) {
     host.style.setProperty('--reader-bottom-clearance', `${bottomClearance}px`);
     shell.dataset.mobile = String(mobile);
     shell.dataset.compact = String(compact);
-    watchPlayerControls();
+    watchPlayerContent();
   }
 
   function detectTheme() {
@@ -157,9 +157,9 @@ export function createReaderEnvironment({ host, shell }) {
     updateViewport: updateViewportVars,
     positionSelectionAction,
     destroy() {
-      controlObserver?.disconnect();
+      playerObserver?.disconnect();
       launcherResize?.disconnect();
-      document.removeEventListener('mlsys-view-change', watchPlayerControls, true);
+      document.removeEventListener('mlsys-view-change', watchPlayerContent, true);
       document.removeEventListener('socratiqThemeChanged', updateTheme);
       window.removeEventListener('resize', updateViewportVars);
       window.visualViewport?.removeEventListener('resize', updateViewportVars);

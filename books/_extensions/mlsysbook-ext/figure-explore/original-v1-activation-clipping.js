@@ -14,15 +14,15 @@
     },
     {
       label: 'Anchor UINT8 at the max (2.09)',
-      description: 'Setting β = 2.0922 clips 0 activations (0.0000%), but spreads 256 UINT8 codes at Δ = 0.008205 and leaves total RMSE at 0.002412 because nearly half the code space serves sparse outliers.'
+      description: 'At the maximum, β = 2.0922, all activations fit. Nearly half the 256 UINT8 codes cover the sparse tail above the percentile threshold of 1.1221. The step width is 0.008205 and total RMSE is 0.002412.'
     },
     {
       label: 'Tighten to KL-entropy (1.39)',
-      description: 'At the KL-entropy threshold of 1.3940, the estimated clipped count is 113 (0.0003%) and the step width is 0.005467. Its bin-center RMSE of 0.001582 is the lowest among the displayed presets.'
+      description: 'At the KL-entropy threshold of 1.3940, activations in the pink region saturate at the cutoff. An estimated 113 values (0.0003%) clip, while the finer grid lowers total bin-center RMSE to 0.001582.'
     },
     {
       label: 'Tighten to 99.99% percentile (1.12)',
-      description: 'At the 99.99% percentile threshold of 1.1221, the step width narrows to 0.004400. An estimated 1,351 activations saturate (0.0041%), and the bin-center RMSE rises slightly to 0.001608.'
+      description: 'At the 99.99% percentile threshold of 1.1221, the step width narrows to 0.004400. The wider pink region contains an estimated 1,351 clipped activations (0.0041%). Their larger clipping error outweighs the gain in rounding precision, raising total bin-center RMSE to 0.001608.'
     },
     {
       label: 'Cut into the upper shoulder (0.80)',
@@ -358,7 +358,7 @@
       layout: 'compact',
       title: 'How does activation clipping trade grid resolution against tail saturation?',
       intro: 'Move the clip threshold from 2.09 down to 1.39, 1.12, and 0.50, and watch quantization step width trade off against clipped-tail error.',
-      scope: 'Computed from the digitized 100-bin ResNet-50 layer1.0.conv2 post-ReLU profile (Wu et al., 2020; 32,904,484 activations) with asymmetric UINT8 quantization on [0, β] (zero-point 0, 256 levels).',
+      scope: 'Computed from the digitized 100-bin ResNet-50 layer1.0.conv2 post-ReLU profile (Wu et al., 2020; 32,904,484 activations) with asymmetric UINT8 quantization on [0, β] (zero-point 0, 256 levels). An asymmetric INT8 encoding with zero-point −128 represents the same levels at the same spacing.',
       viewControls: toolbar,
       steps,
       render(index, { stage, details }) {

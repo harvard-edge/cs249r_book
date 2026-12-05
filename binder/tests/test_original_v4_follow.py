@@ -72,7 +72,7 @@ def test_horizontal_follow_restores_position_and_leaves_manual_scroll(module):
         # Resize an interrupted movement without committing its pending endpoint.
         menu.select_option(values[0])
         page.emulate_media(reduced_motion='no-preference')
-        page.get_by_role('button', name='Next', exact=True).click()
+        page.get_by_role('button', name='Next step', exact=True).click()
         page.wait_for_timeout(40)
         page.evaluate('lesson.pause()')
         evidence = page.evaluate("({step:document.querySelector('#root').dataset.step, progress:document.querySelector('#root').dataset.animationProgress, values:document.querySelector('#root').dataset.values})")

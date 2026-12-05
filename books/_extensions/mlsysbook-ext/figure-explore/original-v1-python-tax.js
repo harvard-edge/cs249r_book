@@ -189,13 +189,13 @@
         ? (n < 5 ? `dispatch op ${Math.min(5, Math.ceil((i + 1) / 2))} (10 μs)` : '5 dispatches done (50 μs)')
         : (i < 12 ? 'compiled graph ready' : '1 launch done (5 μs)');
       cards.queue.v.textContent = eager
-        ? (i % 2 ? `op ${Math.ceil(i / 2)} queued` : 'empty (waiting on Python)')
+        ? (i % 2 ? `op ${Math.ceil(i / 2)} queued` : n === 5 ? 'empty (sequence complete)' : 'empty (waiting on Python)')
         : (i === 12 ? '1 fused kernel queued' : 'empty');
       cards.device.v.textContent = eager
         ? (n ? `${n} / 5 kernels run (${n} μs)` : 'idle')
         : (i >= 13 ? '5 fused ops run (4 μs)' : 'idle');
       cards.storage.v.textContent = eager
-        ? (n === 0 ? 'x₀ ready in HBM' : n === 5 ? 'x₅ written (5 HBM round-trips)' : `x${n} spilled to HBM`)
+        ? (n === 0 ? 'x₀ ready in HBM' : n === 5 ? 'x₅ written after four intermediate writes and reads' : `x${n} spilled to HBM`)
         : (i >= 13 ? 'x₁–x₄ in SRAM; x₅ written once' : 'x₀ ready in HBM');
     }
 

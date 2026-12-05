@@ -83,16 +83,17 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
   const steps = [
     { label: 'All buffers full', description: 'Each of the 4 switch queues (Q1–Q4, buffers b1–b4) holds 4 packets (16 packets total: A0–A3 in Q1, B0–B3 in Q2, C0–C3 in Q3, D0–D3 in Q4). Every head packet needs 1 free slot in the next queue clockwise, leaving 0 free slots across the ring.' },
     { label: 'PAUSE travels upstream', description: 'Each switch has already crossed its pause threshold. Its dashed red PFC PAUSE frame travels counterclockwise (Q1 pauses Q4, Q2 pauses Q1, Q3 pauses Q2, and Q4 pauses Q3) while solid forwarding dependencies still point clockwise.' },
-    { label: 'Deadlock', description: 'The 4 queues lock in a cyclic buffer dependency deadlock: all 16 packets wait clockwise for a full downstream queue while all 4 senders are paused counterclockwise. Lossless queues cannot drop packets on their own, so waiting cannot create space.' },
-    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 / Q1, reducing queued packets from 16 to 15. The green slot marks the space freed in Q1. Under the illustrated resume threshold, that slot lets Q1 release upstream Q4.' },
+    { label: 'Deadlock', description: 'Each head packet needs a slot in the next clockwise queue. All four queues are full, and each has paused its upstream neighbor. No sender can free a slot by forwarding its head packet.' },
+    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 / Q1, reducing queued packets from 16 to 15. The green slot in Q1 clears its PAUSE toward Q4 under the illustrated resume threshold. The other three PAUSE arrows remain active.' },
     { label: 'Queue 4 forwards D0', description: 'With PAUSE cleared on link Q4 → Q1, Switch 4 / Q4 forwards head packet D0 clockwise into the free slot in Q1. Now Q1 is full again (A1, A2, A3, D0) and the 1 free slot shifts counterclockwise to Q4.' },
     { label: 'Queue 3 forwards C0', description: 'The green free slot in Q4 clears PAUSE toward upstream Switch 3 / Q3, which forwards head packet C0 clockwise into Q4. All 15 surviving packets remain in the ring as the 1 free slot moves counterclockwise to Q3.' },
     { label: 'Queue 2 forwards B0', description: 'With 1 free slot now in Q3, Switch 2 / Q2 resumes and forwards head packet B0 clockwise into Q3. The free slot steps counterclockwise into Q2, clearing backpressure toward Switch 1 / Q1.' },
     { label: 'Queue 1 forwards A1', description: 'Switch 1 / Q1 forwards its next packet A1 clockwise into Q2, returning the 1 free slot to Q1. One full rotation of 4 clockwise hops has completed after the watchdog drop, though dropped packet A0 must still be recovered by end-to-end RDMA transport retransmission.' }
   ];
 
-  // Dim static PAUSE elements in step 0 so step 1 visibly asserts them
-  const staticPauses = [...art.querySelectorAll('text,path,line')].filter(n => n.textContent.trim() === 'PAUSE' || n.getAttribute('stroke') === '#dc2626');
+  // The source draws PAUSE from switch 2, 3, 4, then 1 toward each predecessor.
+  const pauseArrows = [...art.querySelectorAll('path[stroke="#dc2626"][marker-end]')];
+  const pauseLabels = [...art.querySelectorAll('text')].filter(label => label.textContent.trim() === 'PAUSE');
 
   const controller = window.MLSysOriginalPlayer.create({
     root,
@@ -122,7 +123,12 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
       root.dataset.packetCount = String(q.reduce((n, a) => n + a.length, 0));
       root.dataset.deadlocked = String(index <= 2);
 
-      staticPauses.forEach(n => { n.style.opacity = index === 0 ? '0.18' : index >= 3 ? '0.45' : '1'; });
+      pauseArrows.forEach((arrow, i) => {
+        const sender = (i + 1) % switches.length;
+        const opacity = index === 0 || sender === freeIdx ? '0.12' : '1';
+        arrow.style.opacity = opacity;
+        pauseLabels[i].style.opacity = opacity;
+      });
 
       switches.forEach((sw, s) => {
         const full = q[s].length === 4;

@@ -9,22 +9,22 @@ const L = {
   steps: [
     {
       label: 'Token-row ownership',
-      description: 'In the left grid (Sequence shards), the input Q/K/V tensor is partitioned along the sequence dimension as [S/c, h, d_head] = [1, 4, d_head] per rank. Each of the 4 ranks (Rt) owns 1 token row across all 4 heads (R0 owns t0, R1 owns t1, R2 owns t2, R3 owns t3; 16 tiles total).',
+      description: 'Each row contains one token’s query, key, and value slices for every head. In row t0, the tile for head h2 belongs to R0, just like the other tiles in that row.',
       cards: [[0, 't0: h0→R0 h1→R0 h2→R0 h3→R0 | t1: h0→R1 h1→R1 h2→R1 h3→R1 | t2: h0→R2 h1→R2 h2→R2 h3→R2 | t3: h0→R3 h1→R3 h2→R3 h3→R3', 'compute']]
     },
     {
       label: 'AllToAll transpose',
-      description: 'Collective 1 of 2 (AllToAll) routes each (t, h) tile from token-owner rank Rt to head-owner rank Rh, transposing ownership in the center grid (Head shards) to [S, h/c, d_head] = [4, 1, d_head] per rank. Now each rank owns 1 complete head column across all 4 tokens (R0 owns h0, R1 owns h1, R2 owns h2, R3 owns h3; all 16 tiles conserved).',
+      description: 'Find t0, h2 in the center grid. Its owner changes from R0 to R2. Every tile in column h2 now belongs to R2, including t2, h2, which was already local.',
       cards: [[1, 't0: h0→R0 h1→R1 h2→R2 h3→R3 | t1: h0→R0 h1→R1 h2→R2 h3→R3 | t2: h0→R0 h1→R1 h2→R2 h3→R3 | t3: h0→R0 h1→R1 h2→R2 h3→R3', 'available']]
     },
     {
       label: 'Local attention per head',
-      description: 'In the bottom Local attention block, each of the 4 ranks independently runs standard single-GPU attention across the full 4-token sequence (t0–t3) for its 1 assigned head column (Rh computes head h). Because attention heads do not interact before the output projection, 0 inter-rank messages are needed during attention.',
+      description: 'R2 now has the queries, keys, and values for every token in head h2. It can compute attention for that head without another exchange. Each other rank does the same for its own column.',
       cards: [[1, 't0: h0→R0 h1→R1 h2→R2 h3→R3 | t1: h0→R0 h1→R1 h2→R2 h3→R3 | t2: h0→R0 h1→R1 h2→R2 h3→R3 | t3: h0→R0 h1→R1 h2→R2 h3→R3 · attention computed', 'compute']]
     },
     {
       label: 'Inverse AllToAll',
-      description: 'Collective 2 of 2 (Inverse AllToAll) routes each computed attention output tile (t, h) from head-owner rank Rh back to token-owner rank Rt in the right grid (Sequence outputs). Ownership returns to [S/c, h, d_head] = [1, 4, d_head] token rows across all 16 tiles so each rank can run the output projection and MLP locally on its token.',
+      description: 'The inverse AllToAll returns the computed output for t0, h2 from R2 to R0. R0 again owns the whole t0 row, now containing attention outputs from all heads for the output projection.',
       cards: [[2, 't0: h0→R0 h1→R0 h2→R0 h3→R0 | t1: h0→R1 h1→R1 h2→R1 h3→R1 | t2: h0→R2 h1→R2 h2→R2 h3→R2 | t3: h0→R3 h1→R3 h2→R3 h3→R3 · output values', 'available']]
     }
   ],
@@ -90,9 +90,13 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
       Object.entries({ x: 230, y: 282, width: 174, height: 20, rx: 4, fill: '#dcfce7', stroke: '#16a34a', 'stroke-width': 1.4 }).forEach(([k, v]) => pill.setAttribute(k, v));
       const msg = document.createElementNS(NS, 'text');
       Object.entries({ x: 317, y: 296, 'text-anchor': 'middle', 'font-size': 9.4, 'font-weight': 700, fill: '#14532d' }).forEach(([k, v]) => msg.setAttribute(k, v));
-      msg.textContent = '0 network msgs · 4 local heads';
+      msg.textContent = '1 head per rank · no exchange';
       overlay.append(pill, msg);
     } else if (index === 3) frame(517, 72, 126, 126, '#16a34a');
+    // Keep t0, h2 identifiable across the three ownership grids.
+    const gridX = index === 0 ? 40 : index === 3 ? 520 : 280;
+    frame(gridX + 2 * 30 + 2, 77, 26, 26, '#334155');
+
   }
 
   function endpoint(index) {

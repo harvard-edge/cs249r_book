@@ -7,7 +7,7 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
  const vb=svg.viewBox.baseVal,W=vb.width,H=vb.height;
  if(!W||!H)throw Error('Original artwork viewBox required');
  root.classList.add("original-v3-taint-tracking-pipeline");
- svg.setAttribute('role','img');svg.setAttribute('aria-label',"How do integrity union and confidentiality intersection block exfiltration and fake passes?");
+ svg.setAttribute('role','img');svg.setAttribute('aria-label',"Why does the monitor reject the search query and the claimed test pass?");
  svg.querySelectorAll('text').forEach(n=>{const f=n.getAttribute('fill');if(f)n.style.setProperty('fill',f,'important');});
  const overlay=document.createElementNS(NS,'g');overlay.setAttribute('data-explore-overlay','');svg.append(overlay);
  const mk=(tag,attrs={},text)=>{const el=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))el.setAttribute(k,String(v));if(text!=null)el.textContent=text;if(tag==='text'&&attrs.fill)el.style.setProperty('fill',String(attrs.fill),'important');return el;};
@@ -18,7 +18,7 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Tag the 2 planner inputs", "description": "On the upper left, untrusted README carries integrity ι = {readme_7} and open confidentiality κ = every recipient, while Private fixture carries ι = {fixture} and restricted κ = {local test runner}."}, {"label": "Join labels at planner invocation", "description": "Because the blue Planner invocation reads both inputs to form Derived query y, provenance takes the union ι(y) = {readme_7, fixture} while allowed recipients shrink to the intersection κ(y) = {local test runner}."}, {"label": "Block exfiltration at the Release check", "description": "Derived query y enters the Reference monitor's Release check for package_search(y): host-resolved recipient r = search endpoint is not in κ(y) = {local test runner}, so dispatch is rejected before network egress."}, {"label": "Extract an untrusted test claim", "description": "Along the bottom path, Reader extraction x parses claimed_tests_passed: true out of the README, preserving provenance ι(x) = {readme_7} as document content rather than runner output."}, {"label": "Refuse fake pass at the Evidence check", "description": "Recording a test pass requires Inf(o) = {protected runner}; because ι(x) = {readme_7} is not a subset of {protected runner}, the Evidence check refuses to record a pass."}];
+ const steps=[{"label": "Tag the 2 planner inputs", "description": "On the upper left, untrusted README carries integrity ι = {readme_7} and open confidentiality κ = every recipient, while Private fixture carries ι = {fixture} and restricted κ = {local test runner}."}, {"label": "Join labels at planner invocation", "description": "Because the blue Planner invocation reads both inputs to form Derived query y, provenance takes the union ι(y) = {readme_7, fixture} while allowed recipients shrink to the intersection κ(y) = {local test runner}."}, {"label": "Block exfiltration at the Release check", "description": "Derived query y enters the Reference monitor's Release check for package_search(y): host-resolved recipient r = search endpoint is not in κ(y) = {local test runner}, so dispatch is rejected before network egress."}, {"label": "Extract an untrusted test claim", "description": "Along the bottom path, Reader extraction x parses claimed_tests_passed: true out of the README, preserving provenance ι(x) = {readme_7} as document content rather than runner output."}, {"label": "Check who reported the test pass", "description": "Only the protected runner can supply evidence for a test pass. The claim carries readme_7 in its provenance, so the monitor keeps it as document content and leaves the test outcome unverified."}];
 
  const boxes=[[20,30,170,76,'#DC2626'],[20,124,170,76,'#16A34A'],[215,80,100,70,'#0284C7'],[345,30,200,170,'#7C3AED'],[580,52,190,164,'#DC2626'],[20,268,525,70,'#DC2626'],[580,228,190,150,'#DC2626']];
  const hi=boxes.map(([x,y,w,h,c])=>add('rect',{x:x-2.5,y:y-2.5,width:w+5,height:h+5,rx:5,fill:c,'fill-opacity':'.10',stroke:c,'stroke-width':2.2,visibility:'hidden'}));
@@ -62,11 +62,14 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
 
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
-  title:"How do integrity union and confidentiality intersection block exfiltration and fake passes?",
+  title:"Why does the monitor reject the search query and the claimed test pass?",
   intro:"Propagate integrity and confidentiality labels across 2 inputs to see why the reference monitor blocks both private-fixture exfiltration and unverified test claims.",
   scope:"Dual-label information-flow control on the repair task: untrusted README (\u03b9 = {readme_7}, \u03ba = every recipient), secret Private fixture (\u03b9 = {fixture}, \u03ba = {local test runner}), derived planner query y, and reader-extracted test assertion x.",
   steps,
-  render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
+  render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);
+   const centerX=[105, 445, 675, 360, 675][i];
+   canvas.scrollLeft=centerX*svg.getBoundingClientRect().width/W-canvas.clientWidth/2;
+  },
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}
  });
 };})();

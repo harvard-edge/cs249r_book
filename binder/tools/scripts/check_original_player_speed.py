@@ -224,23 +224,22 @@ def actual_mounts(args):
                     # Allow the now-visible original artwork to complete its initial responsive layout.
                     page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
                     outer = page.locator('[id="' + figure + '"]')
-                    comp = outer.locator('.mlsys-original-player,.life-panel')
+                    comp = outer.locator('.mlsys-original-player')
                     component_id = comp.get_attribute('id')
                     assert component_id, (key, 'stable component identity')
                     comp = page.locator('[id="' + component_id + '"]')
-                    speed = comp.get_by_role('combobox', name=re.compile(r'^(Playback|Animation) speed$'))
-                    # The opt-in compact layout keeps speed out of the bar: the same four rates are
-                    # radio buttons in its Speed popover (the button shows the rate), and -/+ still apply.
+                    speed = comp.get_by_role('combobox', name='Playback speed', exact=True)
+                    # Compact mounts provide speed radios in Options; classic mounts use a select.
                     compact = comp.get_attribute('data-layout') == 'compact'
                     want = '1.5'
                     rate_of = (lambda: str(page.evaluate('(id)=>document.getElementById(id).dataset.speed', component_id))) if compact else speed.input_value
                     initial = comp.get_attribute('data-step')
-                    stage = comp.locator('.mlsys-original-stage,.life-workspace')
+                    stage = comp.locator('.mlsys-original-stage')
                     assert stage.count() == 1, (key, 'stage selector')
                     baseline = stage.inner_html()
                     if compact:
                         assert speed.count() == 0, (key, 'compact layout has no speed menu in the bar')
-                        options = comp.get_by_role('button', name=re.compile(r'^Speed \d(\.\d)?×$'))
+                        options = comp.get_by_role('button', name='Options', exact=True)
                         options.click()
                         radios = comp.get_by_role('radiogroup', name='Playback speed').get_by_role('radio')
                         assert radios.evaluate_all('(xs)=>xs.map(x=>x.value)') == RATES, key
@@ -266,14 +265,11 @@ def actual_mounts(args):
                             assert comp.get_attribute('data-step') == initial, (key, rate, 'endpoint changed')
                             assert stage.inner_html() == baseline, (key, rate, 'paused diagram changed')
                             assert comp.get_attribute('data-playing') in (None, 'false'), key
-                            assert comp.get_attribute('data-running') in (None, 'false'), key
                         comp.focus(); page.keyboard.press('+')
                         assert speed.input_value() == '2', key
                         page.keyboard.press('-')
                         assert speed.input_value() == '1.5', key
                     # Restart retains the reader preference; no target math is touched.
-                    # CNN intentionally disables its redundant Restart button at0.
-                    # The documented R shortcut exercises the same reset contract.
                     comp.focus(); page.keyboard.press('r')
                     assert rate_of() == want, key
                     assert comp.get_attribute('data-step') == '0', key
@@ -284,7 +280,6 @@ def actual_mounts(args):
                     assert comp.get_attribute('data-step') == '0', (key, 'expand endpoint')
                     assert rate_of() == want, (key, 'expand speed')
                     assert comp.get_attribute('data-playing') in (None, 'false'), key
-                    assert comp.get_attribute('data-running') in (None, 'false'), key
                     bounds = dialog.evaluate('(node)=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,iw:innerWidth,ih:innerHeight}}')
                     assert bounds['w'] >= bounds['iw']-2 and bounds['h'] >= bounds['ih']-2, (key, bounds)
                     assert abs(bounds['x'])<=1 and abs(bounds['y'])<=1, (key, bounds)
@@ -292,7 +287,7 @@ def actual_mounts(args):
                     assert close.is_visible(), key
                     dialog.evaluate('(node)=>node.scrollTop=Math.min(500,node.scrollHeight-node.clientHeight)')
                     page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-                    controls = comp.locator('.mlsys-original-controls,.life-controls')
+                    controls = comp.locator('.mlsys-original-controls')
                     cr = controls.bounding_box(); xr = close.bounding_box()
                     assert cr and xr and xr['y']>=-1 and xr['y']+xr['height']<=900, (key, 'close', xr)
                     assert cr['y']>=xr['y']+xr['height']-1 and cr['y']+cr['height']<=900, (key, 'toolbar', cr, xr)
@@ -306,7 +301,6 @@ def actual_mounts(args):
                     assert comp.get_attribute('data-step') == '0' and rate_of() == want, key
                     assert expand.evaluate('(button)=>button===document.activeElement'), (key, 'focus restore')
                     assert comp.get_attribute('data-playing') in (None, 'false'), key
-                    assert comp.get_attribute('data-running') in (None, 'false'), key
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), key
                     assert not errors, (key, errors)
                     if key == next(iter(links)):
