@@ -208,7 +208,7 @@ test('a check without usable notes still works, judged against the passage', asy
 });
 
 test('a busy shared model counts down from Retry-After and retries once', async ({page}) => {
-  const busy = {status: 429, headers: {'Retry-After': '2', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'upstream_rate_limited'}})};
+  const busy = {status: 429, headers: {'Retry-After': '2', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'service_busy'}})};
   const requests = await stub(page, (entry, count) => (count === 1 ? busy : {body: sse('Answer after waiting.')}));
   await page.goto('/vol1/chapter/');
   await select(page, '#passage');
@@ -344,7 +344,47 @@ test('the first-run tour waits until the first answer has finished', async ({pag
 });
 
 const sseCut = text => `data: ${JSON.stringify({choices: [{delta: {content: text}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'length'}]})}\n\ndata: [DONE]\n\n`;
-const busyFor = seconds => ({status: 429, headers: {'Retry-After': String(seconds), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'upstream_rate_limited'}})});
+// The gateway's own limit (service_busy) has no backup model, so it exercises the countdown.
+const busyFor = (seconds, code = 'service_busy') => ({status: 429, headers: {'Retry-After': String(seconds), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code}})});
+
+test('a busy main model is answered by the backup model, labeled', async ({page}) => {
+  const models = [];
+  await page.route(endpoint, async route => {
+    const body = route.request().postDataJSON();
+    models.push(body.model);
+    if (models.length === 1) return route.fulfill(busyFor(40, 'upstream_rate_limited'));
+    return route.fulfill({contentType: 'text/event-stream', body: sse('**Bandwidth** is a rate.')});
+  });
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  await ready(page);
+  expect(models).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
+  await expect(page.locator('#socratiq-reader .reader-backup-note')).toHaveText('Answered by the smaller backup model because the main model was busy.');
+  await expect(page.locator('#socratiq-reader .reader-error')).toBeHidden();
+});
+
+test('a hint that uses a give-away term never reaches the page; a correct answer may use it', async ({page}) => {
+  await stub(page, (entry, count) => {
+    if (entry.mode === 'check') return {body: withNotes('Why does reuse reduce memory traffic?', KEY)};
+    if (count === 2) return {body: withNotes('Partly right. **Hint:** each value is reused across the grid.\n\nTry again?', {verdict: 'partial'})};
+    return {body: withNotes('Correct: each value is reused, so traffic per operation falls.', {verdict: 'correct'})};
+  });
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await composer(page).fill('Something about memory.');
+  await composer(page).press('Enter');
+  await ready(page);
+  const hint = page.locator('#socratiq-reader .reader-answer').last();
+  await expect(hint).not.toContainText('reused');
+  await expect(hint).toContainText('Look again at the passage');
+  await composer(page).fill('Values are used many times so traffic falls.');
+  await composer(page).press('Enter');
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText('reused');
+});
 
 test('a variant marker never shows the answer key', async ({page}) => {
   await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));

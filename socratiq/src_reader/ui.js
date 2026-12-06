@@ -30,6 +30,7 @@ import {
   normalizeCheckKey,
   normalizeConfidence,
   normalizeVerdict,
+  redactKeyTermLeaks,
   splitTutorReply,
 } from '../src_shared/tutor-policy.mjs';
 
@@ -1079,6 +1080,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (!isAutoRetry) autoRetryUsed = false;
     const requestCheck = checkPayload(mode);
     const notesMode = modeHasNotes(mode);
+    // Hints must not give the answer away; this is enforced here, not only in the prompt.
+    const guardHint = text => (mode === 'check-respond' && requestCheck?.key
+      ? redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question }).text
+      : text);
+    let usedBackup = false;
     const followStream = !initial && isAtBottom(readerBody);
     const userTurn = reuseUserTurn || appendUserTurn(question);
     const answerNode = appendAssistantTurn();
@@ -1106,6 +1112,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         question,
         mode,
         check: requestCheck,
+        onBackupModel: () => { usedBackup = true; },
         history: boundHistory(history),
         learnerPreferences: readLearnerPreferences(),
         onContextBudget: (budget) => {
@@ -1117,14 +1124,22 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible);
+          answerNode.innerHTML = renderSafeMarkdown(guardHint(splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible));
           if (followStream) scrollThreadToEnd();
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
       const reply = splitTutorReply(String(answer || ''), { notesMode });
-      const completeAnswer = reply.visible.trim();
+      const verdict = normalizeVerdict(reply.notes);
+      // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
+      const completeAnswer = (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible)).trim();
       answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
+      if (usedBackup) {
+        const note = document.createElement('p');
+        note.className = 'reader-backup-note';
+        note.textContent = 'Answered by the smaller backup model because the main model was busy.';
+        answerNode.appendChild(note);
+      }
       if (completeAnswer) addCopyButton(answerNode, completeAnswer, requestSource);
       history.push({ role: 'user', content: question }, { role: 'assistant', content: completeAnswer });
       history = boundHistory(history);

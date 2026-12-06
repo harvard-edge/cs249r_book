@@ -259,6 +259,8 @@ export const readerStyles = `
   .reader-copy { margin-top: 7px; min-height: 32px; }
   .reader-cutoff { margin: 8px 0 0; color: #6f6469; font-size: 11px; font-style: italic; }
   .reader-shell[data-theme="dark"] .reader-cutoff { color: #c0b6bd; }
+  .reader-backup-note { margin: 8px 0 0; color: #6f6469; font-size: 11px; }
+  .reader-shell[data-theme="dark"] .reader-backup-note { color: #c0b6bd; }
   .reader-learning [data-learning="reveal"], .reader-learning [data-learning="reflect"] { border-style: dashed; }
   .reader-shell[data-theme="dark"] .reader-learning button,
   .reader-shell[data-theme="dark"] .reader-copy { border-color: var(--reader-accent-dark-border); color: var(--reader-accent-dark); }

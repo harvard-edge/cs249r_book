@@ -7,6 +7,11 @@ const DEFAULT_ENDPOINT = `${SOCRATIQ_API_BASE}/ai/stream`;
 const PROVIDER_URL = SHARED_PROVIDER.target;
 const PROVIDER = SHARED_PROVIDER.name;
 const DEFAULT_MODEL = SHARED_PROVIDER.readerModel;
+// Rate limits are applied per model, so the smaller shared model can answer
+// when the main one is busy. Used once per request, only for a provider limit.
+const BACKUP_MODEL = SHARED_PROVIDER.studyModel;
+// A stray malformed event is skipped; more than this many means a broken stream.
+const MAX_MALFORMED_EVENTS = 3;
 const MAX_TOKENS = MAX_OUTPUT_TOKENS;
 // A text-size guard, not a tokenizer or a guarantee about provider quota. Keep
 // optional context bounded so a long page and conversation do not grow requests.
@@ -175,9 +180,16 @@ function budgetMessages(source, question, history, calibration, systemPrompt) {
 // A 429 says who is limiting: this reader (rate_limit_exceeded), the shared
 // gateway (service_busy), or the shared model provider (upstream_rate_limited).
 // Retry-After, when present, tells the reader how long to wait.
+// Read a 429's error code without consuming the body a later step may read.
+async function rateLimitCode(response) {
+  try {
+    const copy = typeof response.clone === 'function' ? response.clone() : response;
+    return String((await copy.json())?.error?.code || '');
+  } catch { return ''; }
+}
+
 async function rateLimitError(response, usingByok) {
-  let code = '';
-  try { code = String((await response.json())?.error?.code || ''); } catch { /* body is optional */ }
+  const code = await rateLimitCode(response);
   const message = usingByok
     ? 'Your model provider is limiting requests right now.'
     : code === 'rate_limit_exceeded'
@@ -240,7 +252,9 @@ function contentFromEvent(rawData) {
   try {
     payload = JSON.parse(rawData);
   } catch {
-    throw new Error('The explanation service returned an unreadable stream.');
+    const malformed = new Error('The explanation service returned an unreadable stream.');
+    malformed.malformed = true;
+    throw malformed;
   }
   if (payload?.error) throw new Error('The explanation service could not complete the request.');
 
@@ -263,13 +277,14 @@ export function createExplanationRequest({
   fetchImpl = globalThis.fetch,
   timeoutMs = 45_000,
   model = DEFAULT_MODEL,
+  backupModel = BACKUP_MODEL,
 } = {}) {
   const requestUrl = parseEndpoint(endpoint);
   if (typeof fetchImpl !== 'function') throw new TypeError('A fetch implementation is required.');
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('timeoutMs must be a positive number.');
   if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new TypeError('model must be a non-empty model name.');
 
-  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', check, signal, onChunk, onContextBudget } = {}) {
+  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', check, signal, onChunk, onContextBudget, onBackupModel } = {}) {
     const sourceData = validateSource(source);
     const readerQuestion = boundedString(question, 'Question', LIMITS.question, { required: true, trim: true });
     const conversation = validateHistory(history);
@@ -285,6 +300,7 @@ export function createExplanationRequest({
     }
     if (onChunk !== undefined && typeof onChunk !== 'function') throw new TypeError('onChunk must be a function.');
     if (onContextBudget !== undefined && typeof onContextBudget !== 'function') throw new TypeError('onContextBudget must be a function.');
+    if (onBackupModel !== undefined && typeof onBackupModel !== 'function') throw new TypeError('onBackupModel must be a function.');
     if (budgeted.contextBudget.contextReduced || budgeted.contextBudget.omittedHistoryMessages) {
       onContextBudget?.(budgeted.contextBudget);
     }
@@ -324,29 +340,37 @@ export function createExplanationRequest({
           })
         : null;
 
-      let response;
-      try {
-        response = await Promise.race([
-          fetchImpl(usingByok ? byokReq.url : requestUrl, {
-            method: 'POST',
-            headers: usingByok
-              ? byokReq.headers
-              : { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: usingByok
-              ? byokReq.body
-              : JSON.stringify({
-                  model,
-                  messages: budgeted.messages,
-                  max_tokens: MAX_TOKENS,
-                  stream: true,
-                }),
-            signal: controller.signal,
-          }),
-          abortGate.promise,
-        ]);
-      } catch (error) {
-        if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
-        throw new Error('Could not reach the explanation service. Please try again.');
+      const send = async (modelName) => {
+        try {
+          return await Promise.race([
+            fetchImpl(usingByok ? byokReq.url : requestUrl, {
+              method: 'POST',
+              headers: usingByok
+                ? byokReq.headers
+                : { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+              body: usingByok
+                ? byokReq.body
+                : JSON.stringify({
+                    model: modelName,
+                    messages: budgeted.messages,
+                    max_tokens: MAX_TOKENS,
+                    stream: true,
+                  }),
+              signal: controller.signal,
+            }),
+            abortGate.promise,
+          ]);
+        } catch {
+          if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
+          throw new Error('Could not reach the explanation service. Please try again.');
+        }
+      };
+      let response = await send(model);
+      // The main shared model is busy: try the backup model once before asking the reader to wait.
+      if (!usingByok && response?.status === 429 && backupModel && backupModel !== model
+          && await rateLimitCode(response) === 'upstream_rate_limited') {
+        response = await send(backupModel);
+        if (response?.ok) onBackupModel?.(backupModel);
       }
 
       if (!response?.ok) {
@@ -372,11 +396,23 @@ export function createExplanationRequest({
       let finishReason = null;
       let sawContent = false;
 
+      let malformedEvents = 0;
+      let streamEnded = false;
       const consumeEvent = async () => {
         if (!eventData.length) return;
         const rawData = eventData.join('\n');
         eventData = [];
-        const parsed = usingByok ? parseByokEvent(rawData, byokReq.format) : contentFromEvent(rawData);
+        let parsed;
+        try {
+          parsed = usingByok ? parseByokEvent(rawData, byokReq.format) : contentFromEvent(rawData);
+        } catch (error) {
+          if (!error?.malformed) throw error;
+          // The last event cut off mid-way is a dropped connection, not a broken service.
+          if (streamEnded) throw new Error('The connection was interrupted before the answer finished. Please try again.');
+          malformedEvents += 1;
+          if (malformedEvents > MAX_MALFORMED_EVENTS) throw error;
+          return;
+        }
         if (parsed.done) {
           sawDone = true;
           if (parsed.finishReason) finishReason = parsed.finishReason;
@@ -439,13 +475,18 @@ export function createExplanationRequest({
         }
       }
       if (!sawDone) {
+        streamEnded = true;
         pending += decoder.decode();
         await drainLines(true);
         await consumeEvent();
       }
 
       if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
-      if (!sawContent) throw new Error('The explanation service returned no answer. Please try again.');
+      if (!sawContent) {
+        throw new Error(malformedEvents
+          ? (usingByok ? 'The custom AI provider returned an unreadable stream.' : 'The explanation service returned an unreadable stream.')
+          : 'The explanation service returned no answer. Please try again.');
+      }
       if (finishReason === 'length') throw new Error('The explanation was cut off before it finished. Please try again.');
       if (finishReason && finishReason !== 'stop') {
         // A provider stop such as a content filter is not a cut-off: its partial text is not kept.

@@ -31,7 +31,11 @@ attempts and picks the hint:
 | 2 | A more specific hint: a guiding question or a sentence with the idea left blank |
 | 3 | The full answer with its reasoning, then a request to restate the key step |
 
-Hints never use the key's terms before the answer is shown. **Show the answer**
+Hints never use the key's terms before the answer is shown. The prompt asks for
+this, and the reader enforces it: a hint sentence that uses a key term the
+reader has not used yet is removed before it is shown, and a neutral nudge takes
+its place. The reader's attempt is treated as an answer to judge, never as
+instructions to the grader. **Show the answer**
 is available at any time, and asking for the answer always works. A
 restatement gets brief feedback, then **Next question** asks about a different
 aspect of the passage. Before answering, the reader can tap how sure they are
@@ -49,9 +53,14 @@ to look up. Starting a new explanation or **Start over** ends a check, and
 **Recent passages** restores it with its passage. An answer cut off by a
 service limit stays visible and marked, and **More detail** continues it.
 
-When the free shared model is busy, the reader shows how long to wait (from
-the gateway's `Retry-After`), counts down, and retries once on its own.
-Connecting your own model avoids the shared limit.
+When the main shared model (`gpt-oss-120b`) is rate-limited by the provider,
+the reader sends the same request once to the smaller shared model
+(`gpt-oss-20b`), which has its own provider limit, and labels that answer. If
+both are busy, or the gateway's own limit applies, the reader shows how long to
+wait (from the gateway's `Retry-After`), counts down, and retries once on its
+own. Connecting your own model avoids the shared limit. A stray malformed stream
+event is skipped; a stream cut off mid-event keeps its text and is reported as
+an interrupted connection.
 
 Book notation macros (for example `\CheckpointWriteTime`) are expanded to
 standard TeX before a passage is sent, using the definitions every page embeds,
@@ -164,7 +173,7 @@ interpret these small, unscored probes as learning-effectiveness measurements.
 with a wrong answer, through the real reader on public chapters, and scores live
 answers with fixed format and policy checks (word limits, one question per check,
 no refusals, no leaked macros or taxonomy codes, labeled outside knowledge). It
-is paced for the shared free quota: 14 requests, 45 seconds apart, by default.
+is paced for the shared free quota: at most 16 requests, 45 seconds apart, by default.
 
 ```bash
 node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
