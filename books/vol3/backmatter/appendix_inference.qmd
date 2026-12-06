@@ -21,6 +21,7 @@ Start from the agent-level question in @tbl-appdx-inference-lookup and jump to t
 | How sampling placement, grammar masks, and speculative verification add work         | @sec-vol3-appendix-inference-decode-loop | Transfer and storage formulas, plus the conditions for exact speculative sampling           |
 | How much memory a trajectory's context occupies, and how attention design changes it | @sec-vol3-appendix-inference-kv-cache    | Bytes per token from model geometry, multi-head versus grouped versus multi-query attention |
 | How tool waits change live state and how load changes waiting                        | @sec-vol3-appendix-inference-queueing    | Little's law with matched boundaries and a scoped single-server waiting approximation       |
+| How many trajectories one node can hold, and when reloading beats recomputing        | @sec-vol3-appendix-inference-queueing    | The attention-state pool, a mean-footprint resident count, and a reload break-even          |
 | Which model, accelerator, and node values the book assumes                           | @sec-vol3-appendix-inference-assumptions | The reference inputs, ready to substitute                                                   |
 
 : **Question-to-Derivation Lookup**: Agent-level questions and the sections that derive their answers. {#tbl-appdx-inference-lookup tbl-colwidths="[42,26,32]"}
@@ -196,7 +197,7 @@ Token selection, optional grammar constraints, and speculative verification add 
 
 ### Where token sampling runs
 
-Copying a 128,000-entry floating-point logit vector across a host bus on every decode step of a multi-stream batch moves tens of megabytes per second before a single token is chosen. At each step the model produces one logit per vocabulary entry. Let $|\TokenVocabulary|$ be the vocabulary size and $\LogitStorageSize$ the bytes stored per logit. One vector occupies $|\TokenVocabulary|\LogitStorageSize$ bytes. If $\BatchSize$ streams each emit $\PerStreamTokenRate$ tokens per second and transfer one full vector per token to a host sampler, the logit payload rate is $\BatchSize \PerStreamTokenRate|\TokenVocabulary|\LogitStorageSize$ bytes per second. Batching transfers can reduce the number of transfer operations, but not that payload under these assumptions.
+Copying a full floating-point logit vector across a host bus for every stream on every decode step moves a payload that grows with both vocabulary size and batch size before a single token is chosen. At each step the model produces one logit per vocabulary entry. Let $|\TokenVocabulary|$ be the vocabulary size and $\LogitStorageSize$ the bytes stored per logit. One vector occupies $|\TokenVocabulary|\LogitStorageSize$ bytes. If $\BatchSize$ streams each emit $\PerStreamTokenRate$ tokens per second and transfer one full vector per token to a host sampler, the logit payload rate is $\BatchSize \PerStreamTokenRate|\TokenVocabulary|\LogitStorageSize$ bytes per second. Batching transfers can reduce the number of transfer operations, but not that payload under these assumptions.
 
 Sampling on the accelerator permits an interface that transfers only the selected token identifier. If each identifier occupies $\TokenIdentifierSize$ bytes, its payload rate is $\BatchSize \PerStreamTokenRate \TokenIdentifierSize$, giving a payload ratio of $|\TokenVocabulary|\LogitStorageSize/\TokenIdentifierSize$. Neither expression counts protocol framing, requested log probabilities, or synchronization. Those costs must be measured on the actual path before choosing a placement. The calculation concerns an internal serving interface, not the application response format. A service may decode and buffer tokens into response chunks whose boundaries need not match tokens; @sec-vol3-foundation-model-contract specifies how the runtime handles that response.
 
@@ -304,6 +305,7 @@ class TrajectoryQueue:
     live = arrival_rate * w_traj
     model_share = t_model / (t_model + t_tool)
     in_call = live * model_share
+    live_ratio = live / in_call  # live trajectories per trajectory in a model call
     resident_tb = live * kv_gb / 1e3
     nodes_resident = live * kv_gb / pool_gb
     nodes_in_call = in_call * kv_gb / pool_gb
@@ -321,6 +323,7 @@ class TrajectoryQueue:
     w_traj_min_str = fmt_int(w_traj / 60)
     live_str = fmt_int(live)
     in_call_str = fmt_int(in_call)
+    live_ratio_str = fmt_int(live_ratio)
     model_share_str = fmt_int(model_share * 100)
     resident_val_str = fmt(resident_tb, precision=1)
     nodes_resident_str = fmt_int(round(nodes_resident))
@@ -373,7 +376,7 @@ Batch slots are not independent servers. Their occupants share weight reads, ari
 
 ### Little's law with tool waits
 
-Suppose an agent trajectory spends 20 s waiting on a sandbox or database tool for every 4 s of model execution. Then six times as many trajectories sit alive in the system as are actively running on accelerators. By Little's law\index{Little's law!appendix refresher}, for a stable system with well-defined finite long-run averages, the mean number of items inside a boundary equals their entry rate times their mean time inside that same boundary [@little1961]:
+Suppose an agent trajectory spends `{python} TrajectoryQueue.t_tool_str` s waiting on a sandbox or database tool for every `{python} TrajectoryQueue.t_model_str` s of model execution. Then `{python} TrajectoryQueue.live_ratio_str` times as many trajectories sit alive in the system as are actively running on accelerators. By Little's law\index{Little's law!appendix refresher}, for a stable system with well-defined finite long-run averages, the mean number of items inside a boundary equals their entry rate times their mean time inside that same boundary [@little1961]:
 
 $$\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$$ {#eq-appdx-littles-law}
 
