@@ -168,18 +168,21 @@ try {
       status: 200, contentType: 'application/javascript; charset=utf-8', path: BUNDLE,
     }));
     const pending = [];
+    // Pacing happens before each step, never inside this handler: holding a
+    // request here longer than the reader's 45 s timeout made the reader give up
+    // (run 4). Each receipt is labeled with the step that sent it.
+    let currentStep = null;
     await page.route(STREAM, async route => {
       if (route.request().method() !== 'POST') return route.continue();
       if (sent >= MAX_REQUESTS) return route.abort('blockedbyclient');
-      const wait = last + GAP_MS - Date.now();
-      if (wait > 0) await new Promise(done => setTimeout(done, wait));
       sent += 1; last = Date.now();
+      const stepName = currentStep;
       const index = sent;
       const request = route.request().postDataJSON();
       let response; let body = ''; let error = null;
       try { response = await route.fetch({timeout: 90_000}); body = await response.text(); }
       catch (failure) { error = failure.message; }
-      pending.push({index, at: new Date(last).toISOString(), status: response?.status(), error, request, rawBody: body});
+      pending.push({index, step: stepName, at: new Date(last).toISOString(), status: response?.status(), error, request, rawBody: body});
       if (error) return route.abort('failed');
       return route.fulfill({response, body});
     });
@@ -191,9 +194,20 @@ try {
     let checkKey = null; let checkQuestion = '';
     for (const step of STEPS) {
       if (sent >= MAX_REQUESTS) break;
-      const before = pending.length;
+      const wait = last + GAP_MS - Date.now();
+      if (last && wait > 0) await page.waitForTimeout(wait);
+      currentStep = step.name;
       if (step.action === 'explain') await page.getByRole('button', {name: 'Explain this', exact: true}).click();
-      else if (step.action) await page.getByRole('group', {name: 'Learning actions'}).getByRole('button', {name: step.action, exact: true}).click();
+      else if (step.action) {
+        const button = page.getByRole('group', {name: 'Learning actions'}).getByRole('button', {name: step.action, exact: true});
+        // A step whose control is absent (an earlier step failed) is recorded, not fatal.
+        if (!(await button.isVisible())) {
+          summary.push({passage: passage.id, step: step.name, expectedMode: step.mode, status: null, skipped: `"${step.action}" not available`, checks: []});
+          console.log(`${passage.id} ${step.name}: skipped ("${step.action}" not available)`);
+          continue;
+        }
+        await button.click();
+      }
       else {
         const box = page.locator('#socratiq-reader .reader-composer textarea');
         await box.fill(step.type(passage));
@@ -209,7 +223,8 @@ try {
         await stop.waitFor({state: 'visible', timeout: 130_000});
         await stop.waitFor({state: 'hidden', timeout: 240_000});
       }
-      const receipt = pending.at(-1) && pending.length > before ? pending.at(-1) : undefined;
+      // The last request this step sent (an automatic retry replaces a 429).
+      const receipt = pending.filter(entry => entry.step === step.name).at(-1);
       const failed = await page.locator('#socratiq-reader .reader-error-text').isVisible();
       await page.waitForTimeout(300);
       const rendered = failed ? '' : (await page.locator('#socratiq-reader .reader-answer').last().textContent()).trim();
