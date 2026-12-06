@@ -26,7 +26,8 @@ test('learning actions retain source and completed history, and launcher sends n
   });
   await openSelected(page);
   expect(requests).toHaveLength(0);
-  const input = page.getByRole('textbox', {name: 'Ask a follow-up question'});
+  // The composer's accessible name changes while a check is active.
+  const input = page.locator('#socratiq-reader .reader-composer textarea');
   await input.fill('Keep my draft');
   for (const label of ['Simplify', 'Show an example', 'Check my understanding', 'Map to taxonomy']) {
     await page.getByRole('button', {name: label, exact: true}).click();
@@ -36,8 +37,7 @@ test('learning actions retain source and completed history, and launcher sends n
   expect(requests[0].history).toEqual([]);
   expect(requests[1].history).toEqual([{role: 'user', content: requests[0].question}, {role: 'assistant', content: answer}]);
   expect(requests[2].source).toEqual(requests[0].source);
-  expect(requests[2].question).toContain('one conceptual question at a time');
-  expect(requests[2].question).toContain('Do not reveal the answer until I respond');
+  expect(requests[2].question).toBe('Check my understanding.');
   expect(requests[3].question).toContain('ML Systems Taxonomy');
   await input.fill('I think it measures data movement.');
   await page.getByRole('button', {name: 'Send question'}).click();

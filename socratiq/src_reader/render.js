@@ -1,6 +1,7 @@
 import markdownit from 'markdown-it';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import { katexMacros, pageMacros } from './macros.js';
 
 const markdown = markdownit({
   html: false,
@@ -129,6 +130,8 @@ export function renderSafeMarkdown(source = '') {
         displayMode: item.displayMode,
         throwOnError: false,
         trust: false,
+        // A fresh copy each time: KaTeX may add definitions to this object.
+        macros: katexMacros(pageMacros()),
       });
     } catch {
       const fallback = document.createElement('code');

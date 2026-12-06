@@ -23,16 +23,15 @@ import {
   validateByokKeyFormat,
 } from '../src_shared/byok-provider.js';
 import { resolveChapterTaxonomy } from '../src_shared/taxonomy-map.js';
+import { MODE_QUESTIONS } from '../src_shared/tutor-policy.mjs';
 
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_VISIBLE_TURNS = 12;
-const INITIAL_QUESTION = 'Explain this passage.';
-const LEARNING_QUESTIONS = {
-  simplify: 'Explain this passage in simpler language, defining any essential technical terms.',
-  example: 'Show a concrete example that helps me understand this passage.',
-  check: 'Check my understanding of this passage. Ask me one conceptual question at a time. Do not reveal the answer until I respond; then give feedback before asking another question.',
-  taxonomy: "Locate this passage in the ML Systems Taxonomy (Foundations F, Stack S, Lifecycle P, Qualities Q, System Types T): name the relevant taxonomy subject area(s), connect it to this volume's analytical lens, and explain what upstream or downstream system layers it constrains.",
-};
+const INITIAL_QUESTION = MODE_QUESTIONS.explain;
+// Explicit reader actions select a tutoring mode; free text never does.
+const ACTION_MODES = new Set(['simplify', 'example', 'check', 'taxonomy', 'more', 'reveal', 'reflect']);
+// Modes that start a new line of explanation and therefore end a check exchange.
+const CHECK_ENDING_MODES = new Set(['explain', 'more', 'simplify', 'example', 'taxonomy', 'reflect']);
 
 /**
  * Mount the focused SocratiQ reader.
@@ -62,7 +61,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       html[data-socratiq-picking="true"] main li:hover,
       html[data-socratiq-picking="true"] main blockquote:hover,
       html[data-socratiq-picking="true"] main figcaption:hover,
-      html[data-socratiq-picking="true"] main dd:hover {
+      html[data-socratiq-picking="true"] main dd:hover,
+      html[data-socratiq-picking="true"] [data-socratiq-candidate] {
         cursor: pointer !important;
         outline: 2px dashed rgba(165, 28, 48, 0.55) !important;
         outline-offset: 4px !important;
@@ -165,7 +165,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         </section>
         <div class="reader-instruction">
           <strong>Select a passage to begin.</strong>
-          Highlight text in the book, then choose “Explain this” or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.
+          Highlight text in the book, then choose “Explain this” or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>. With a keyboard, use “Choose a paragraph” and the arrow keys.
           <button class="reader-choose" type="button">Choose a paragraph</button>
         </div>
         <div class="reader-thread" role="log" aria-label="Explanation conversation" aria-live="off"></div>
@@ -175,6 +175,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           <button type="button" data-learning="example">Show an example</button>
           <button type="button" data-learning="check">Check my understanding</button>
           <button type="button" data-learning="taxonomy">Map to taxonomy</button>
+          <button type="button" data-learning="more" hidden>More detail</button>
+          <button type="button" data-learning="reveal" hidden>Show the answer</button>
+          <button type="button" data-learning="reflect" hidden>End check</button>
           <button type="button" class="reader-reset">Start over</button>
           <button class="reader-choose" type="button">Choose another paragraph</button>
         </div>
@@ -458,7 +461,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let activeController = null;
   let activeAnswerNode = null;
   let lastFailedQuestion = null;
+  let lastFailedMode = 'followup';
   let failedUserTurn = null;
+  let checkActive = false;
   let visibleTurns = 0;
   let selectionTimer = 0;
   let selectionActionPressed = false;
@@ -554,7 +559,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       picker.start();
     });
   });
-  explainButton.addEventListener('click', () => void submitQuestion(INITIAL_QUESTION, {initial: true}));
+  explainButton.addEventListener('click', () => void submitQuestion(INITIAL_QUESTION, {mode: 'explain', initial: true}));
 
   sessionPicker.addEventListener('change', () => {
     const source = sessions.sourceForKey(sessionPicker.value);
@@ -609,16 +614,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       openPanel('selection');
       if (action === 'explain') {
         if (!history.length && !thread.childElementCount) {
-          void submitQuestion(INITIAL_QUESTION, { initial: true });
+          void submitQuestion(INITIAL_QUESTION, { mode: 'explain', initial: true });
         }
-      } else if (LEARNING_QUESTIONS[action]) {
-        void submitQuestion(LEARNING_QUESTIONS[action], { initial: !history.length && !thread.childElementCount });
+      } else if (ACTION_MODES.has(action)) {
+        void submitQuestion(MODE_QUESTIONS[action], { mode: action, initial: !history.length && !thread.childElementCount });
       }
     });
   });
 
   learningButtons.forEach(button => button.addEventListener('click', () => {
-    void submitQuestion(LEARNING_QUESTIONS[button.dataset.learning]);
+    const mode = button.dataset.learning;
+    void submitQuestion(MODE_QUESTIONS[mode], { mode });
   }));
   resetButton.addEventListener('click', () => {
     clearConversation();
@@ -639,7 +645,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   retryButton.addEventListener('click', () => {
     if (!lastFailedQuestion || !activeSource) return;
     errorBox.hidden = true;
-    void submitQuestion(lastFailedQuestion, { reuseUserTurn: failedUserTurn });
+    void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn });
   });
 
   composer.addEventListener('submit', (event) => {
@@ -648,7 +654,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (!question || !activeSource || activeController) return;
     input.value = '';
     input.style.height = '';
-    void submitQuestion(question);
+    void submitQuestion(question, { mode: checkActive ? 'check-respond' : 'followup' });
   });
 
   input.addEventListener('keydown', (event) => {
@@ -686,7 +692,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         target.focus({ preventScroll: true });
       }
       else if (!panel.hidden) closeButton.focus({ preventScroll: true });
-      if (!panel.hidden) tour.start();
+      // Never cover an answer that is being generated; the tour waits for it.
+      if (!panel.hidden && !activeController) tour.start();
     });
   }
 
@@ -723,6 +730,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     } catch {
       return;
     }
+    // Without a selection the browser keeps its own shortcut.
     if (!source || !String(source.quote || '').trim()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -730,7 +738,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     setActiveSource(source);
     hideSelectionAction();
     openPanel('selection');
-    if (!history.length && !thread.childElementCount) void submitQuestion(INITIAL_QUESTION, { initial: true });
+    if (!history.length && !thread.childElementCount) void submitQuestion(INITIAL_QUESTION, { mode: 'explain', initial: true });
   }
 
   function stopRequest(message) {
@@ -808,12 +816,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const savedInputHeight = preserveInput ? input.style.height : '';
     if (passageKey(source) !== passageKey(activeSource)) {
       stopRequest('Response stopped.');
-      sessions.save(activeSource, { history, visibleTurns, lastFailedQuestion, failedUserTurn });
+      sessions.save(activeSource, { history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, checkActive });
       clearConversation();
       const restored = sessions.activate(source);
       activeSource = restored.source;
       if (restored.conversation) {
-        ({ history, visibleTurns, lastFailedQuestion, failedUserTurn } = restored.conversation);
+        ({ history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, checkActive } = restored.conversation);
       }
     } else {
       activeSource = source;
@@ -879,7 +887,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryButton.hidden = false;
     status.textContent = '';
     lastFailedQuestion = null;
+    lastFailedMode = 'followup';
     failedUserTurn = null;
+    checkActive = false;
     input.value = '';
     input.style.height = '';
     errorText.textContent = '';
@@ -890,12 +900,18 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     explainButton.hidden = !activeSource || visibleTurns > 0;
     explainButton.disabled = !activeSource || Boolean(activeController);
     resetButton.hidden = !activeSource || (visibleTurns === 0 && thread.childElementCount === 0);
-    learningButtons.forEach(button => { button.disabled = !activeSource || Boolean(activeController); });
+    learningButtons.forEach(button => {
+      const mode = button.dataset.learning;
+      if (mode === 'reveal' || mode === 'reflect') button.hidden = !checkActive;
+      if (mode === 'more') button.hidden = visibleTurns === 0 || checkActive;
+      button.disabled = !activeSource || Boolean(activeController);
+    });
     // Stop remains available while the input and send controls are disabled.
     composer.setAttribute('aria-disabled', String(!activeSource));
     input.disabled = !activeSource || Boolean(activeController);
     sendButton.disabled = !activeSource || Boolean(activeController);
-    input.placeholder = activeSource ? 'Ask a follow-up…' : 'Select a passage to begin';
+    input.placeholder = !activeSource ? 'Select a passage to begin' : checkActive ? 'Type your answer…' : 'Ask a follow-up…';
+    input.setAttribute('aria-label', checkActive ? 'Answer the check question' : 'Ask a follow-up question');
   }
 
   function appendUserTurn(question) {
@@ -927,7 +943,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     return answer;
   }
 
-  async function submitQuestion(question, { initial = false, reuseUserTurn = null } = {}) {
+  async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null } = {}) {
     if (!activeSource || activeController) return;
     const followStream = !initial && isAtBottom(readerBody);
     const userTurn = reuseUserTurn || appendUserTurn(question);
@@ -952,6 +968,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const answer = await requestExplanation({
         source: requestSource,
         question,
+        mode,
         history: boundHistory(history),
         learnerPreferences: readLearnerPreferences(),
         onContextBudget: () => {
@@ -974,11 +991,33 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
+      updateCheckState(mode);
       status.textContent = contextReduced ? 'Explanation ready. Some surrounding text or older turns were omitted to fit this request.' : 'Explanation ready.';
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
+      const partial = String(error?.partialAnswer || '').trim();
+      if (partial) {
+        // Keep what the reader already saw, clearly marked as incomplete.
+        answerNode.innerHTML = renderSafeMarkdown(partial);
+        const notice = document.createElement('p');
+        notice.className = 'reader-cutoff';
+        notice.textContent = 'This answer was cut off before it finished.';
+        answerNode.appendChild(notice);
+        addCopyButton(answerNode, partial, requestSource);
+        history.push({ role: 'user', content: question }, { role: 'assistant', content: partial });
+        history = boundHistory(history);
+        trimVisibleTurns();
+        lastFailedQuestion = null;
+        failedUserTurn = null;
+        updateCheckState(mode);
+        status.textContent = checkActive
+          ? 'The answer was cut off. Reply to continue the check.'
+          : 'The answer was cut off. Choose More detail or ask a follow-up to continue.';
+        return;
+      }
       answerNode.closest('.reader-turn')?.remove();
       lastFailedQuestion = question;
+      lastFailedMode = mode;
       failedUserTurn = userTurn;
       errorText.textContent = getReadableError(error);
       retryButton.hidden = false;
@@ -992,8 +1031,25 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         sendButton.hidden = false;
         updateComposerState();
         if (followStream) scrollThreadToEnd();
+        restoreLostFocus();
+        if (!panel.hidden) requestAnimationFrame(() => { if (!panel.hidden && !activeController) tour.start(); });
       }
     }
+  }
+
+  function updateCheckState(mode) {
+    if (mode === 'check') checkActive = true;
+    else if (CHECK_ENDING_MODES.has(mode)) checkActive = false;
+  }
+
+  // A control that was disabled during the request drops focus to the page;
+  // return it to the reader so keyboard users keep their place.
+  function restoreLostFocus() {
+    if (panel.hidden) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const target = !input.disabled && !window.matchMedia('(pointer: coarse)').matches ? input : readerBody;
+    target.focus({ preventScroll: true });
   }
 
   function addCopyButton(answerNode, markdown, source) {

@@ -237,7 +237,7 @@ export const readerStyles = `
   .reader-source { position: sticky; top: 0; z-index: 1; padding: 13px 16px 12px; border-bottom: 1px solid #eee7e9; background: #fffdfd; }
   .reader-shell[data-theme="dark"] .reader-source { background: #211e22; border-color: #3d373d; }
   .reader-source-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 5px; }
-  .reader-source-label { margin: 0; color: #877a81; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+  .reader-source-label { margin: 0; color: #6f6469; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
   .reader-taxonomy-badge { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--reader-accent-border); border-radius: 999px; background: var(--reader-accent-soft); color: var(--reader-accent-text); font-size: 10px; font-weight: 650; line-height: 1.2; white-space: nowrap; }
   .reader-shell[data-theme="dark"] .reader-taxonomy-badge { border-color: var(--reader-accent-dark-border); background: var(--reader-accent-dark-soft); color: var(--reader-accent-dark); }
   .reader-source-link { color: var(--reader-accent-text); font-weight: 650; text-decoration: none; }
@@ -257,6 +257,9 @@ export const readerStyles = `
   .reader-learning .reader-reset { color: #665b61; }
   .reader-learning button:disabled { opacity: .5; cursor: default; }
   .reader-copy { margin-top: 7px; min-height: 32px; }
+  .reader-cutoff { margin: 8px 0 0; color: #6f6469; font-size: 11px; font-style: italic; }
+  .reader-shell[data-theme="dark"] .reader-cutoff { color: #c0b6bd; }
+  .reader-learning [data-learning="reveal"], .reader-learning [data-learning="reflect"] { border-style: dashed; }
   .reader-shell[data-theme="dark"] .reader-learning button,
   .reader-shell[data-theme="dark"] .reader-copy { border-color: var(--reader-accent-dark-border); color: var(--reader-accent-dark); }
   .reader-shell[data-theme="dark"] .reader-learning button:hover,
@@ -274,8 +277,10 @@ export const readerStyles = `
   .reader-turn { min-width: 0; max-width: 100%; }
   .reader-turn-user { align-self: flex-end; max-width: 88%; }
   .reader-turn-assistant { align-self: stretch; }
-  .reader-turn-label { margin: 0 0 4px; color: #847980; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .reader-turn-label { margin: 0 0 4px; color: #6f6469; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
   .reader-turn-user .reader-turn-label { text-align: right; }
+  .reader-shell[data-theme="dark"] .reader-turn-label,
+  .reader-shell[data-theme="dark"] .reader-source-label { color: #c0b6bd; }
   .reader-user-text { margin: 0; padding: 9px 12px; border: 1px solid var(--reader-accent-border); border-radius: 13px 13px 4px 13px; background: var(--reader-accent-soft); color: #272329; white-space: pre-wrap; overflow-wrap: anywhere; }
   .reader-shell[data-theme="dark"] .reader-user-text { border-color: var(--reader-accent-dark-border); background: var(--reader-accent-dark-soft); color: #f5e8ed; }
   .reader-answer { color: inherit; overflow-wrap: anywhere; }

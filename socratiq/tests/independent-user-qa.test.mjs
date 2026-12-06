@@ -147,7 +147,8 @@ test('independent production-bundle browser and viewport matrix', {timeout: 2400
                 await page.getByRole('button', {name: 'Copy answer as Markdown'}).last().click();
                 assert.ok((await page.evaluate(() => window.constructedClipboard.at(-1))).includes('Source:'));
                 responseKind = 'error';
-                await page.getByRole('textbox', {name: 'Ask a follow-up question'}).fill('Constructed retry question');
+                // After "Check my understanding" the composer collects the reader's answer.
+                await page.getByRole('textbox', {name: 'Answer the check question'}).fill('Constructed retry answer');
                 await page.getByRole('button', {name: 'Send question', exact: true}).click();
                 await expect(page.getByRole('button', {name: 'Retry', exact: true})).toBeVisible();
                 await expect(page.locator('#socratiq-reader')).not.toContainText('Constructed provider diagnostic');
