@@ -3767,7 +3767,6 @@ class NotationRegistry:
     RequiredDetectionRange: NotationSymbol  # smallest range at which a forward detector must report a hazard ahead of the machine for the stop to fit ($d_{\text{detect}}$) [m]
     RequiredInputBandwidth: NotationSymbol  # input data rate the storage and data pipeline must deliver so the accelerators reach a target fraction of time computing ($\text{BW}_{\text{required}}$) [bytes/s]
     RequiredMemoryBandwidth: NotationSymbol  # memory bandwidth a workload needs to sustain a target operation rate at its arithmetic intensity ($\text{BW}_{\text{req}}$) [bytes/s]
-    RequiredPremiseClaim: NotationSymbol  # one required premise of a conjunctive assurance argument, a child claim that must hold for its parent claim to hold ($P$)
     RequiredPremiseConfidence: NotationSymbol  # probability, as assessed confidence, that one required premise of a conjunctive assurance argument holds ($p$) [dimensionless]
     RequiredPremiseCount: NotationSymbol  # number of independent required premises that jointly support a claim in a conjunctive assurance argument ($n$)
     RequiredResultCount: NotationSymbol  # number of interchangeable admissible results a task contract requires before a fan-out may stop ($k$)
@@ -4670,7 +4669,6 @@ class NotationRegistry:
     TotalChipPower: NotationSymbol  # total power a chip dissipates, the sum of dynamic switching power and static leakage power ($P_{\text{total}}$) [W]
     TotalCollisionQueryTime: NotationSymbol  # total time of the clearance queries for every collision hull in one permission tick ($T_{\text{query\_total}}$) [s]
     TotalDataCost: NotationSymbol  # total cost of a training dataset over its lifecycle ($C_{\text{data}}$) [USD]
-    TotalDelayPhaseShift: NotationSymbol  # phase that the combined compute, bus and zero-order-hold delays contribute near crossover ($\phi_{\text{total}}$) [rad]
     TotalEnergy: NotationSymbol  # total energy a workload consumes ($E_{\text{total}}$) [J]
     TotalExecutedTrialCount: NotationSymbol  # total number of trials a test campaign executed ($N_{\text{total}}$)
     TotalFailureRecoveryTime: NotationSymbol  # wall-clock time from a failure until training is productive again, including replay of the work lost since the last checkpoint: detection, restart, checkpoint load and replay ($T_{\text{downtime}}$) [s]
