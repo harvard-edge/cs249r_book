@@ -1,6 +1,6 @@
 ---
 engine: jupyter
-notation-local: [\RealizedDeviceComputeRate]
+notation-local: [\RealizedDeviceComputeRate, \ScaledSerialFraction]
 format:
   html:
     number-sections: false
@@ -110,7 +110,7 @@ Crossing a server chassis boundary drops per-direction interconnect bandwidth by
 
 ::: {#psp-appendix-fleet-node-level-numbers .callout-perspective title="Node-level numbers for fleet reasoning"}
 
-Fleet reasoning depends on a few node-level numbers that directly affect fleet design. The training state rule\index{Training state rule} of about `{python} FleetStateRule.ckpt_bpp_str` bytes per parameter describes common Adam checkpoint state, with larger footprints when gradients, activations, metadata, or extra optimizer buffers are included. NVLink vs. high-bandwidth memory (HBM) bandwidth informs intra-node parallelism placement. Peak FLOP/s and HBM capacity feed model FLOPs utilization (MFU), effective FLOP/s, batch sizing, and model sharding. @Tbl-fleet-numbers-quick-ref and the communication numbers below give inter-node and current-generation values. The memory hierarchy and roofline ridge points within a node (@sec-appdx-dam-taxonomy-memory-hierarchy) provide the necessary baseline. Those node-level baselines make the fleet-level ratios easier to interpret.
+Fleet reasoning depends on a few node-level numbers that directly affect fleet design. The training state rule\index{Training state rule} of about `{python} FleetStateRule.state_bpp_str` bytes per parameter describes common mixed-precision Adam training state, and a resumable checkpoint, which omits gradients, holds about `{python} FleetStateRule.ckpt_bpp_str`, with larger footprints when activations, metadata, or extra optimizer buffers are included. NVLink vs. high-bandwidth memory (HBM) bandwidth informs intra-node parallelism placement. Peak FLOP/s and HBM capacity feed model FLOPs utilization (MFU), effective FLOP/s, batch sizing, and model sharding. @Tbl-fleet-numbers-quick-ref and the communication numbers below give inter-node and current-generation values. The memory hierarchy and roofline ridge points within a node (@sec-appdx-dam-taxonomy-memory-hierarchy) provide the necessary baseline. Those node-level baselines make the fleet-level ratios easier to interpret.
 :::
 
 ```{python}
@@ -152,7 +152,7 @@ class FleetNumbersHighlights:
 
 ::: {#psp-appendix-fleet-three-numbers .callout-perspective title="Three fleet numbers that matter most"}
 
-* **Bandwidth gap**: NVLink per-direction bandwidth within a node is ~`{python} FleetNumbersHighlights.nvlink_to_ib_ratio_mult_str` faster than an InfiniBand NDR port between nodes. This ratio determines where parallelism boundaries belong, with model parallelism within a node and data parallelism across nodes.
+* **Bandwidth gap**: NVLink per-direction bandwidth within a node is ~`{python} FleetNumbersHighlights.nvlink_to_ib_ratio_mult_str` faster than an InfiniBand NDR port between nodes. This ratio determines where parallelism boundaries belong, with tensor parallelism within a node and pipeline and data parallelism across nodes.
 * **MTBF scaling**: A cluster's mean time between failures is the single-component mean time to failure (MTTF) divided by the number of components ($1/\RequiredComponentCount$ scaling). At `{python} FleetNumbersHighlights.cl_mega_str` GPUs, expect a failure every `{python} FleetNumbersHighlights.mtbf_100k_min_str`.
 * **Effective utilization**: After MFU, scaling efficiency, and dedicated-cluster operational overhead compound, a dedicated cluster with `{python} FleetNumbersHighlights.cluster_1024_gpus_str` delivers roughly `{python} FleetNumbersHighlights.eff_fraction_pct_str` of its peak FLOP/s as useful training work.
 
@@ -330,7 +330,7 @@ The bandwidth cliff between intra-node fabrics and scale-out network ports decid
 
 | **Interconnect**                                           |                    **Bandwidth**                    | **Typical role**                            |
 |:-----------------------------------------------------------|:---------------------------------------------------:|:--------------------------------------------|
-| **NVLink 4.0 (H100)**                                      |  `{python} FleetCommNumbers.nvlink_bw_gb_per_s_str` | Tensor/pipeline parallelism within a node   |
+| **NVLink 4.0 (H100)**                                      |  `{python} FleetCommNumbers.nvlink_bw_gb_per_s_str` | Tensor parallelism within a node            |
 | **TPU v5p ICI**                                            |  `{python} FleetCommNumbers.tpuv5_ici_gb_per_s_str` | Intra-pod model parallelism (Google)        |
 | **PCIe Gen5 x16**                                          |  `{python} FleetCommNumbers.pcie5_bw_gb_per_s_str`  | CPU-GPU data transfer, NIC attachment       |
 | **IB GXDR (`{python} FleetCommNumbers.ib_gxdr_line_str`)** | `{python} FleetCommNumbers.ib_gxdr_bw_gb_per_s_str` | Next-gen inter-node (2026+)                 |
@@ -598,16 +598,16 @@ class FleetPowerNumbers:
 
 Fleet-scale capacity planning and sustainability reporting require a few power numbers that every fleet engineer should know. At fleet scale, the key numbers are **rack power density**\index{Power density!rack}, **power usage effectiveness (PUE)**\index{PUE}, and the **air-cooling limit**\index{Air-cooling limit}, which determine where construction is feasible and what the facility load will be (@tbl-appendix-fleet-power-cooling-reference).
 
-| **Quantity**               |                    **Typical value**                    | **Use**                                                                                                                                                       |
-|:---------------------------|:-------------------------------------------------------:|:--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Traditional rack**       |      `{python} FleetPowerNumbers.rack_trad_kw_str`      | Baseline for non-AI data centers                                                                                                                              |
-| **AI rack (current gen)**  |       `{python} FleetPowerNumbers.rack_ai_kw_str`       | Evaluate cooling capacity                                                                                                                                     |
-| **AI rack (high-density)** |     `{python} FleetPowerNumbers.rack_ai_high_kw_str`    | Direct-to-chip liquid                                                                                                                                         |
-| **Air cooling limit**      | ~`{python} FleetPowerNumbers.air_limit_kw_str` per rack | Illustrative configuration limit; verify installed capacity                                                                                                   |
-| **PUE (liquid-cooled AI)** |       ~`{python} FleetPowerNumbers.pue_liquid_str`      | Best case: facility load ≈ IT load                                                                                                                            |
-| **PUE (best air-cooled)**  |        ~`{python} FleetPowerNumbers.pue_air_str`        | Hyperscale best practice                                                                                                                                      |
-| **PUE (industry average)** |    ~`{python} FleetPowerNumbers.pue_industry_avg_str`   | Sanity check for cost/carbon                                                                                                                                  |
-| **H100 TDP**               |   `{python} FleetPowerNumbers.h100_tdp_w_str` per GPU   | GPU-only proxy: `{python} FleetPowerNumbers.tenk_gpus_str` $\times$ `{python} FleetPowerNumbers.h100_tdp_w_str` = `{python} FleetPowerNumbers.tenk_it_mw_str` |
+| **Quantity**                     |                    **Typical value**                    | **Use**                                                                                                                                                       |
+|:---------------------------------|:-------------------------------------------------------:|:--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Traditional rack**             |      `{python} FleetPowerNumbers.rack_trad_kw_str`      | Baseline for non-AI data centers                                                                                                                              |
+| **AI rack (current gen)**        |       `{python} FleetPowerNumbers.rack_ai_kw_str`       | Evaluate cooling capacity                                                                                                                                     |
+| **AI rack (high-density)**       |     `{python} FleetPowerNumbers.rack_ai_high_kw_str`    | Direct-to-chip liquid                                                                                                                                         |
+| **Air cooling limit**            | ~`{python} FleetPowerNumbers.air_limit_kw_str` per rack | Illustrative configuration limit; verify installed capacity                                                                                                   |
+| **PUE (liquid-cooled AI)**       |       ~`{python} FleetPowerNumbers.pue_liquid_str`      | Best case: facility load ≈ IT load                                                                                                                            |
+| **PUE (best air-cooled)**        |        ~`{python} FleetPowerNumbers.pue_air_str`        | Hyperscale best practice                                                                                                                                      |
+| **PUE (industry average, 2022)** |    ~`{python} FleetPowerNumbers.pue_industry_avg_str`   | Sanity check for cost/carbon                                                                                                                                  |
+| **H100 TDP**                     |   `{python} FleetPowerNumbers.h100_tdp_w_str` per GPU   | GPU-only proxy: `{python} FleetPowerNumbers.tenk_gpus_str` $\times$ `{python} FleetPowerNumbers.h100_tdp_w_str` = `{python} FleetPowerNumbers.tenk_it_mw_str` |
 
 : **Power and Cooling Reference Numbers**: Rack power densities, air-cooling limits, and PUE values that govern fleet-scale capacity planning and sustainability reporting. Each row pairs a typical value with the engineering decision it informs. {#tbl-appendix-fleet-power-cooling-reference}
 
@@ -615,7 +615,7 @@ A GPU-only power proxy\index{PUE!IT load} (MW) = (number of GPUs $\times$ therma
 
 ### Current hardware reference (c. 2025--2026) {.unnumbered}
 
-Frontier accelerators from the 2025--2026 generation provide the point-in-time per-chip specifications needed for back-of-envelope fleet sizing (@tbl-fleet-hardware-ref), illustrating how compute throughput, memory capacity, and interconnect bandwidth evolve at different rates across vendors.
+Frontier accelerators deployed in 2025--2026 fleets provide the point-in-time per-chip specifications needed for back-of-envelope fleet sizing (@tbl-fleet-hardware-ref), illustrating how compute throughput, memory capacity, and interconnect bandwidth evolve at different rates across vendors.
 
 ```{python}
 #| echo: false
@@ -664,7 +664,7 @@ class FleetHardwareRef:
 | **Intra-Node Link**  | `{python} FleetPowerNumbers.b200_nvlink_bw_gb_per_s_str` (NVLink 5.0) |       896 GB/s (Infinity Fabric) [@amd2023mi300x]        | `{python} FleetHardwareRef.tpuv6_ici_gb_per_s_str` (ICI) [@googleCloudTpuV6eDocs] |
 | **TDP**              |               `{python} FleetHardwareRef.b200_tdp_w_str`              |       `{python} FleetHardwareRef.mi300x_tdp_w_str`       |                                   Not published                                   |
 
-: **Fleet-Scale Hardware Reference (c. 2025--2026)**: Per-accelerator specifications for the 2025--2026 generations. The B200, MI300X, and TPU v6e (Trillium) represent the frontier of fleet-scale compute density and memory bandwidth. Intra-node link rates are bidirectional aggregates per accelerator. Google does not publish a per-chip TDP for the TPU v6e. {#tbl-fleet-hardware-ref}
+: **Fleet-Scale Hardware Reference (c. 2025--2026)**: Per-accelerator specifications for accelerators deployed in 2025--2026 fleets. The B200, MI300X, and TPU v6e (Trillium) represent the frontier of fleet-scale compute density and memory bandwidth. Intra-node link rates are bidirectional aggregates per accelerator. Google does not publish a per-chip TDP for the TPU v6e. {#tbl-fleet-hardware-ref}
 
 At the cluster level, a single DGX H100 SuperPOD scalable unit packages `{python} FleetHardwareRef.superpod_nodes_str` DGX H100 nodes (`{python} FleetHardwareRef.superpod_gpus_str` H100 GPUs) [@nvidia2023dgxSuperpodH100], whereas full data-center deployments link dozens of such pods together. Meta's Grand Teton clusters reach `{python} FleetHardwareRef.meta_genai_gpus_str` H100 GPUs [@meta2024genaiInfrastructure], Google's Tensor Processing Unit (TPU) v5p pods scale to `{python} FleetHardwareRef.tpuv5p_pod_chips_str` chips, and the largest announced clusters as of 2025 exceed `{python} FleetHardwareRef.mega_gpus_str` accelerators.
 
@@ -738,7 +738,7 @@ On a real cluster, that shift from HBM bandwidth to network and synchronization 
 
 ### Amdahl's Law at fleet scale {#sec-appdx-fleet-foundations-amdahls-fleet}
 
-When a distributed training loop spends 10 percent of every step waiting on exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes, adding thousands of extra GPUs cannot accelerate the fixed job by more than 10$\times$. Amdahl's Law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it covers every operation that forces all $\DeviceCount$ GPUs to wait:
+When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leave a residual equal to 10 percent of a fixed job's single-device run time that does not shrink as devices are added, adding thousands of extra GPUs cannot accelerate that job by more than 10$\times$. Amdahl's Law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it covers every operation that forces all $\DeviceCount$ GPUs to wait:
 
 - **AllReduce synchronization**: All GPUs must complete their gradient computation before any can proceed.
 - **Pipeline bubbles**: The warmup and cooldown phases of pipeline parallelism leave stages idle.
@@ -789,7 +789,7 @@ class FleetAmdahlExample:
     speedup_8192_mult_str = fmt_multiple(round(speedups[8192]), precision=0, commas=False)
 ```
 
-To see the fleet-scale implications, consider a training workload where `{python} FleetAmdahlExample.s_fleet_pct_str` of wall-clock time is spent in synchronization, communication, and other serial overhead. Amdahl's Law gives the following speedups:
+To see the fleet-scale implications, consider a fixed training workload in which synchronization, communication, and other serial overhead leave a residual equal to `{python} FleetAmdahlExample.s_fleet_pct_str` of the single-device step time that does not shrink as devices are added. The fraction is measured against the single-device baseline, not read off a profile of the distributed step, where the same residual occupies a far larger share. Amdahl's Law gives the following speedups:
 
 - With 32 GPUs: `{python} FleetAmdahlExample.speedup_32_mult_str` speedup (~`{python} FleetAmdahlExample.efficiency_32_pct_str` scaling efficiency)
 - With 256 GPUs: `{python} FleetAmdahlExample.speedup_256_mult_str` speedup (diminishing returns begin)
@@ -813,13 +813,13 @@ class FleetAmdahlOverheadRecap:
 
 ::: {#psp-appendix-fleet-compound-overhead .callout-perspective title="The compound overhead trap"}
 
-The `{python} FleetAmdahlExample.s_fleet_pct_str` serial fraction above is optimistic. In practice, fleet-scale serial overhead accumulates from multiple sources: `{python} FleetAmdahlOverheadRecap.pipeline_pct_str` pipeline bubbles + `{python} FleetAmdahlOverheadRecap.checkpoint_pct_str` checkpointing + `{python} FleetAmdahlOverheadRecap.failure_pct_str` failure recovery + `{python} FleetAmdahlOverheadRecap.maintenance_pct_str` maintenance. These are not all strictly serial in the Amdahl sense (some overlap with computation), but they illustrate how quickly small per-category overheads compound into significant throughput loss.
+The overhead budgets of @tbl-fleet-overhead-budgets measure a different quantity from the `{python} FleetAmdahlExample.s_fleet_pct_str` serial fraction above. They are shares of fleet wall time. Pipeline bubbles (`{python} FleetAmdahlOverheadRecap.pipeline_pct_str`) lie inside each step and are charged to scaling efficiency, while checkpointing (`{python} FleetAmdahlOverheadRecap.checkpoint_pct_str`), failure recovery (`{python} FleetAmdahlOverheadRecap.failure_pct_str`), and maintenance (`{python} FleetAmdahlOverheadRecap.maintenance_pct_str`) fall outside the steps and reduce dedicated-cluster runtime goodput. Read as an Amdahl serial fraction, their sum would cap speedup at a few times, far below what fleets achieve. These small per-category overheads instead compound with scaling losses into the significant throughput loss quantified in @sec-appdx-fleet-foundations-weak-scaling-fleet.
 
 :::
 
 ### The communication-computation ratio {#sec-appdx-fleet-foundations-comm-compute-ratio}
 
-When 256 GPUs train a 350M-parameter model over InfiniBand, gradient AllReduce takes three times longer than the forward and backward passes combined, leaving the accelerators idle for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
+When 256 GPUs train a 340M-parameter model over InfiniBand, gradient AllReduce takes about three times longer than the forward and backward passes combined, leaving the accelerators idle for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
 
 $$ \CommunicationComputeRatio= \frac{\CommunicationTime(\DeviceCount)}{\IronLawComputeTime/\DeviceCount} $$ {#eq-comm-compute-ratio}
 
@@ -916,11 +916,11 @@ Communication-to-computation ratios across representative scenarios (@tbl-fleet-
 
 : **Communication-Computation Ratio ($\CommunicationComputeRatio$)**: When $\CommunicationComputeRatio\ll 1$, communication can potentially be hidden if dependencies permit. When $\CommunicationComputeRatio\gg 1$, the system is communication-bound and GPUs sit idle waiting for data. The NVLink row is a bandwidth-only point-to-point lower bound; a tensor-parallel collective also incurs topology, latency, and contention costs. {#tbl-fleet-comm-comp}
 
-The `{python} FleetCommCompRatio.params_7b_b_str` model on `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs achieves $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_7b_str`, so communication takes about `{python} FleetCommCompRatio.rho_7b_pct_str` as long as computation, which can be partially overlapped. The `{python} FleetCommCompRatio.params_small_m_str` model on the same cluster has $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_350m_str`. Communication dominates, which makes this configuration communication-bound. The solution is either to use fewer GPUs (reduce $\DeviceCount$ in the AllReduce) or to increase the computation per step (larger batch size, gradient accumulation). For the single `{python} FleetCommCompRatio.act_payload_mb_str` point-to-point payload, the ideal bandwidth-only lower bound is $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_p2p_lower_bound_str`, which is not a tensor-parallel collective model and cannot by itself establish whether an implementation is compute-bound.
+The `{python} FleetCommCompRatio.params_7b_b_str` model on `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs achieves $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_7b_str`, so communication takes about `{python} FleetCommCompRatio.rho_7b_pct_str` as long as computation, which can be partially overlapped. The `{python} FleetCommCompRatio.params_small_m_str` model on the same cluster has $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_350m_str`. Communication dominates, which makes this configuration communication-bound. The solution is either to use fewer GPUs, so that each GPU computes a larger share of a fixed global batch while the ring AllReduce time barely changes, or to increase the computation per step (larger batch size, gradient accumulation). For the single `{python} FleetCommCompRatio.act_payload_mb_str` point-to-point payload, the ideal bandwidth-only lower bound is $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_p2p_lower_bound_str`, which is not a tensor-parallel collective model and cannot by itself establish whether an implementation is compute-bound.
 
 ### Weak scaling at fleet scale {#sec-appdx-fleet-foundations-weak-scaling-fleet}
 
-Provisioning 8,192 GPUs to finish a fixed 7B-parameter training run faster quickly hits Amdahl's synchronization wall. Using those same 8,192 GPUs to train a 70B- or 700B-parameter model keeps per-device arithmetic work high enough to amortize communication. Amdahl's Law paints a pessimistic picture because it assumes a fixed problem size. Fleet-scale training therefore often follows **weak scaling**\index{Weak scaling!fleet scale}: the problem size (tokens, data, model parameters) grows proportionally with the number of GPUs. Gustafson's Law captures this more optimistic view [@gustafson1988].
+Provisioning 8,192 GPUs to finish a fixed 7B-parameter training run faster quickly hits Amdahl's synchronization wall. Using those same 8,192 GPUs to train a 70B- or 700B-parameter model keeps per-device arithmetic work high enough to amortize communication. Amdahl's Law paints a pessimistic picture because it assumes a fixed problem size. Fleet-scale training therefore often follows **weak scaling**\index{Weak scaling!fleet scale}: the problem size (tokens, data, model parameters) grows proportionally with the number of GPUs. Gustafson's Law captures this more optimistic view [@gustafson1988]. If $\ScaledSerialFraction$ is the serial share of the scaled run on $\DeviceCount$ devices, the scaled speedup is $\DeviceCount - \ScaledSerialFraction(\DeviceCount - 1)$, which grows nearly linearly with $\DeviceCount$ while $\ScaledSerialFraction$ stays small. Because $\ScaledSerialFraction$ is measured on the scaled run rather than on the single-device baseline, it is not Amdahl's $\SerialFraction$.
 
 Weak scaling reflects how fleets are actually used, not merely a mathematical convenience. Engineers do not use 8,192 GPUs to train a 7B model faster; they use them to train a 70B or 700B model in reasonable time. As models and training batches grow, engineers often increase the compute performed between synchronization points. For dense Transformers, compute is commonly estimated as about 6$\times$ parameters $\times$ tokens, while gradient communication scales with parameter bytes. The communication-computation ratio $\CommunicationComputeRatio$ therefore depends on batch size, sequence length, accumulation, and parallelism layout rather than on parameter count alone.
 
@@ -980,7 +980,7 @@ class FleetEffectiveFlops:
 
 ::: {#psp-appendix-fleet-compound-loss-utilization .callout-perspective title="The compound loss of fleet utilization"}
 
-A dedicated `{python} FleetEffectiveFlops.n_gpus_str`-GPU H100 cluster has a peak aggregate throughput of `{python} FleetEffectiveFlops.peak_tflop_per_s_str`. This illustrative decomposition keeps the factors disjoint: MFU represents per-device kernel and memory efficiency, scaling efficiency represents distributed communication and pipeline losses, and dedicated-cluster runtime goodput represents checkpointing, failure recovery, and maintenance (excluding the shared-fleet scheduler preemption deducted in @sec-appdx-c3-taxonomy-effective-flops). The effective throughput is:
+A dedicated `{python} FleetEffectiveFlops.n_gpus_str`-GPU H100 cluster has a peak aggregate throughput of `{python} FleetEffectiveFlops.peak_tflop_per_s_str`. This illustrative decomposition keeps the factors disjoint: MFU, taken at the top of the `{python} FleetComputationNumbers.mfu_range_str` range as an assumed single-device baseline, represents only per-device kernel and memory efficiency, scaling efficiency represents distributed communication and pipeline losses, and dedicated-cluster runtime goodput represents checkpointing, failure recovery, and maintenance (excluding the shared-fleet scheduler preemption deducted in @sec-appdx-c3-taxonomy-effective-flops). The effective throughput is:
 
 $$\EffectiveFleetThroughput = \DeviceCount\PeakRate \times \ModelFlopsUtilization \times \ScalingEfficiency \times \RuntimeGoodput$$
 
@@ -1071,7 +1071,7 @@ The shift from traditional data center workloads to AI training has multiplied t
 
 : **Power Density: Traditional vs. AI Workloads**: AI racks consume roughly `{python} FleetThermalRecap.rack_ratio_mult_str` the power of traditional racks. The ~`{python} FleetThermalRecap.air_limit_kw_str` air-cooling value is a configuration reference, not a universal physical ceiling. Higher rack density requires checking the installed airflow, heat exchangers, and server cooling design. {#tbl-fleet-power-density-fleet}
 
-The `{python} FleetThermalRecap.rack_ratio_mult_str` increase in rack power density between traditional and AI workloads is a binding constraint on facility design, not merely an engineering challenge. Existing data centers built for `{python} FleetThermalRecap.rack_trad_kw_str` racks cannot be "retrofitted" with AI hardware. The electrical distribution, cooling infrastructure, and floor loading must all be redesigned. Those facility-wide redesign requirements explain why new AI-focused data centers are being built from the ground up with liquid cooling as the baseline assumption.
+The `{python} FleetThermalRecap.rack_ratio_mult_str` increase in rack power density between traditional and AI workloads is a binding constraint on facility design, not merely an engineering challenge. Existing data centers built for `{python} FleetThermalRecap.rack_trad_kw_str` racks cannot host current AI racks at full density without redesigning the electrical distribution, cooling infrastructure, and floor loading. Those facility-wide redesign requirements explain why new AI-focused data centers are being built from the ground up with liquid cooling as the baseline assumption.
 
 ### The energy hierarchy at scale {#sec-appdx-fleet-foundations-energy-hierarchy}
 

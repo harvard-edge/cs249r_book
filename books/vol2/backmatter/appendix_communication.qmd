@@ -145,13 +145,13 @@ $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth=$ 
 
 **Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. Gradient tensors from a single layer of a large model are typically `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
 
-**Systems insight**: This is why NCCL and Gloo batch small gradient tensors into larger "buckets" before launching AllReduce. Sending each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost hundreds of times per iteration instead of a handful.
+**Systems insight**: This is why data-parallel frameworks such as PyTorch DDP fuse small gradient tensors into larger "buckets" before launching an AllReduce through NCCL or Gloo. Sending each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost hundreds of times per iteration instead of a handful.
 
 :::
 
 ### The LogGP model extension {#sec-appdx-comm-foundations-loggp}
 
-The $\MessageStartupLatency$-$\LinkBandwidth$ model assumes a message is a single, atomic transfer. Real networks instead pipeline messages: a sender can inject a new packet before the previous one has been fully received. The **LogGP model**\index{LogGP model} [@alexandrov1995] extends LogP with a long-message gap parameter:
+The $\MessageStartupLatency$-$\LinkBandwidth$ model assumes a message is a single, atomic transfer. Real networks instead pipeline messages: a sender can inject a new packet before the previous one has been fully received. The **LogGP model**\index{LogGP model} [@alexandrov1995] extends the LogP model (network latency $\LogpNetworkLatency$, per-message processor overhead, injection gap, and processor count) with a per-byte gap $\LongMessageGapPerByte$ for long messages:
 
 - **$\MessageInjectionGap$ (gap)**: The minimum interval between consecutive message injections at the sender. This interval models the NIC's injection rate limit.
 - **$\SenderOverhead$, $\ReceiverOverhead$ (overhead)**: The CPU time consumed by the processor to initiate or complete a message, during which it cannot do useful compute.
@@ -432,17 +432,17 @@ class CommPipeline:
 
 : **Pipeline Bubble Fraction**: Percentage of GPU-time lost to pipeline bubbles for various stage counts and microbatch counts. The conservative choice $\MicrobatchCount\geq 4\PipelineParallelDegree$ keeps the modeled fraction below 20 percent. {#tbl-pipeline-bubble}
 
-Deeper pipelines require proportionally more microbatches to maintain high accelerator utilization. When activation memory bounds limit the microbatch count, systems must adopt alternative scheduling strategies to mitigate bubble overhead.
+Deeper pipelines require proportionally more microbatches to maintain high accelerator utilization. When the global batch size limits the microbatch count, systems must adopt alternative scheduling strategies to mitigate bubble overhead.
 
 ### Interleaved scheduling {#sec-appdx-comm-foundations-interleaved}
 
-When activation memory prevents a team from increasing $\MicrobatchCount$, splitting each GPU's layer assignment into smaller nonconsecutive model chunks lets the first microbatch reach the last device after fewer layers per stage. **Interleaved scheduling** (used in Megatron-LM) assigns $\VirtualPipelineStagesPerDevice$ virtual stages to each physical GPU instead of one, so the pipeline has $\PipelineParallelDegree \times \VirtualPipelineStagesPerDevice$ virtual stages while the bubble numerator retains the physical stage count $\PipelineParallelDegree$, as @eq-interleaved-bubble shows:
+When the global batch size, or the kernel efficiency lost to ever-smaller microbatches, prevents a team from increasing $\MicrobatchCount$, splitting each GPU's layer assignment into smaller nonconsecutive model chunks lets the first microbatch reach the last device after fewer layers per stage. **Interleaved scheduling** (used in Megatron-LM) assigns $\VirtualPipelineStagesPerDevice$ virtual stages to each physical GPU instead of one, so the pipeline has $\PipelineParallelDegree \times \VirtualPipelineStagesPerDevice$ virtual stages while the bubble numerator retains the physical stage count $\PipelineParallelDegree$, as @eq-interleaved-bubble shows:
 
 $$ \InterleavedPipelineBubbleFraction= \frac{\PipelineParallelDegree - 1}{\PipelineParallelDegree - 1 + \MicrobatchCount\times \VirtualPipelineStagesPerDevice} $$ {#eq-interleaved-bubble}
 
-The microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction that comes at the cost of more frequent, smaller communication between stages.
+The microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction that costs $\VirtualPipelineStagesPerDevice$ times as many stage-boundary transfers, each still carrying one microbatch's activations, so pipeline communication volume grows by the same factor.
 
-Interleaved scheduling highlights a recurring theme in distributed ML: communication granularity is a tunable knob. Smaller, more frequent transfers improve overlap and reduce idle time, but increase the aggregate latency overhead. The same trade-off governs gradient compression.
+Interleaved scheduling highlights a recurring theme in distributed ML: communication granularity is a tunable knob. More frequent transfers improve overlap and reduce idle time, but they multiply the per-message startup cost and the bytes moved. The same trade-off governs gradient compression.
 
 ## Compression Economics {#sec-appdx-comm-foundations-compression}
 
@@ -453,16 +453,6 @@ Gradient compression promises to reduce communication volume by 10--1000$\times$
 :::
 
 ### The compression equation {#sec-appdx-comm-foundations-compression-equation}
-
-Compressing a 1 GB gradient tensor down to 16 MB cuts network transfer time on a 256-GPU ring from 40 ms to less than 2 ms, but only if the GPU kernels that quantize or sparsify the tensor finish in less than the 38 ms saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
-
-$$ \CompressedCommunicationTime = \CodecEncodeTime + \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) + \CodecDecodeTime $$ {#eq-compression-total}
-
-Compression is beneficial when $\CompressedCommunicationTime < \TransferTimeForPayload(\CollectivePayloadSize)$ and the reduced precision or sparsity does not slow model convergence. Rearranging this inequality yields the break-even condition in @eq-compression-breakeven:
-
-$$ \CodecEncodeTime + \CodecDecodeTime < \TransferTimeForPayload(\CollectivePayloadSize) - \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) $$ {#eq-compression-breakeven}
-
-In the bandwidth-dominated regime ($\CollectivePayloadSize\gg \LatencyBandwidthCrossoverSize$), the communication time scales linearly with message size, and the right-hand side simplifies to approximately $\TransferTimeForPayload(\CollectivePayloadSize) \times (1 - 1/\CompressionRatio)$. For high compression ratios ($\CompressionRatio \gg 1$), this bound approaches $\TransferTimeForPayload(\CollectivePayloadSize)$, so compression is worthwhile as long as the codec overhead is less than the uncompressed communication time.
 
 ```{python}
 #| echo: false
@@ -539,6 +529,16 @@ class CommCompression:
     breakeven_256_100_str = fmt(breakeven_ms(100, 256), precision=1, commas=False)
 ```
 
+Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, but only if the GPU kernels that quantize or sparsify the tensor finish in less than the time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
+
+$$ \CompressedCommunicationTime = \CodecEncodeTime + \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) + \CodecDecodeTime $$ {#eq-compression-total}
+
+Compression is beneficial when $\CompressedCommunicationTime < \TransferTimeForPayload(\CollectivePayloadSize)$ and the reduced precision or sparsity does not slow model convergence. Rearranging this inequality yields the break-even condition in @eq-compression-breakeven:
+
+$$ \CodecEncodeTime + \CodecDecodeTime < \TransferTimeForPayload(\CollectivePayloadSize) - \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) $$ {#eq-compression-breakeven}
+
+In the bandwidth-dominated regime ($\CollectivePayloadSize\gg \LatencyBandwidthCrossoverSize$), the communication time scales linearly with message size, and the right-hand side simplifies to approximately $\TransferTimeForPayload(\CollectivePayloadSize) \times (1 - 1/\CompressionRatio)$. For high compression ratios ($\CompressionRatio \gg 1$), this bound approaches $\TransferTimeForPayload(\CollectivePayloadSize)$, so compression is worthwhile as long as the codec overhead is less than the uncompressed communication time.
+
 ::: {#nbk-appendix-communication-top-k-compression-worth-it .callout-notebook title="Worked example: Is compression worth it?"}
 
 **Setup**: Ring AllReduce of a `{python} CommCompression.ring_msg_gb_str` gradient across `{python} CommCompression.ring_n_str` H100 GPUs on InfiniBand NDR, taking `{python} CommCompression.uncompressed_ms_str` uncompressed. Assume a collective-compatible compressed representation achieves `{python} CommCompression.compress_ratio_mult_str` compression with `{python} CommCompression.compress_overhead_ms_str` total encode + decode overhead.
@@ -552,7 +552,7 @@ class CommCompression:
 - Total with compression: `{python} CommCompression.compressed_total_ms_str`
 - Speedup: `{python} CommCompression.compress_speedup_mult_str`
 
-**Result**: Compression shortens communication time by `{python} CommCompression.compress_speedup_mult_str`. The `{python} CommCompression.compress_overhead_ms_str` codec overhead is a small fraction of the `{python} CommCompression.uncompressed_ms_str` uncompressed baseline.
+**Result**: Compression, codec time included, shortens total AllReduce time by `{python} CommCompression.compress_speedup_mult_str`. The `{python} CommCompression.compress_overhead_ms_str` codec overhead is a small fraction of the `{python} CommCompression.uncompressed_ms_str` uncompressed baseline.
 
 **Systems insight**: Compression saves communication time under the assumed payload ratio, codec cost, and unchanged collective structure. Independent top-k selections do not generally preserve that structure: sparse indices, differing supports, and merge operations must also be modeled. Lossy compression can require more iterations to reach the same accuracy, negating a per-iteration gain.
 

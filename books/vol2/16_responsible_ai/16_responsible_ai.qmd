@@ -911,7 +911,8 @@ For the loan example with $\FirstGroupSampleSize= \SecondGroupSampleSize= 100$, 
 # │ Context: the significance-conclusion sentence immediately below.
 # │
 # │ Goal: Compute the demographic-parity z-statistic for the loan example.
-# │ Show: z = 4.26, exceeding the two-sided critical value 1.96.
+# │ Show: z = 4.26, exceeding the two-sided critical value 1.96; 95 percent
+# │       gap interval 0.17 to 0.43; z = 1.35 at 10 per group.
 # │ How: Load the sample sizes and approval rates (scenario inputs); compute the
 # │      pooled proportion and the two-proportion z statistic.
 # │
@@ -933,16 +934,27 @@ class FairnessZTest:
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     p_pooled = _T.pooled_rate  # 0.55
     z = _T.z  # 4.26
+    gap = _T.gap  # 0.30
+    ci_low, ci_high = _T.interval  # unpooled 95 percent interval, 0.17 to 0.43
+    n_small = _T.small_n_per_group  # 10 per group
+    z_small = _T.z_at(n_small)  # 1.35
 
     # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
     check(z > z_critical, "z must exceed the critical value to reject H0")
+    check(z_small < z_critical, "the same gap on the small sample must not reach the critical value")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
     z_math = fmt_math(r"\ProportionTestStatistic = " + z_str)
+    gap_str = fmt(gap, precision=2, commas=False)
+    ci_low_str = fmt(ci_low, precision=2, commas=False)
+    ci_high_str = fmt(ci_high, precision=2, commas=False)
+    n_small_str = fmt(n_small, precision=0, commas=False)
+    z_small_str = fmt(z_small, precision=2, commas=False)
+    z_small_math = fmt_math(r"\ProportionTestStatistic = " + z_small_str)
 ```
 
-With `{python} FairnessZTest.z_math` (far exceeding critical value $\ConfidenceCriticalQuantile = 1.96$, the value the statistic exceeds in magnitude only 5 percent of the time when the null hypothesis holds), the test rejects $\StatisticalHypothesis_0$ and concludes the demographic parity violation is statistically significant at $\ObservedSignificanceLevel < 0.001$, where the p-value $\ObservedSignificanceLevel$ is the probability of a gap at least this large under $\StatisticalHypothesis_0$. A confidence interval reports the same evidence as a range of plausible gaps, the observed gap plus or minus the critical value times the gap's standard error, and it narrows only with the square root of the group sample sizes. Similar tests can be constructed for equal opportunity and equalized odds by restricting to subpopulations where $\TrueOutcome=1$ or $\TrueOutcome=0$ respectively.
+With `{python} FairnessZTest.z_math` (far exceeding critical value $\ConfidenceCriticalQuantile = 1.96$, the value the statistic exceeds in magnitude only 5 percent of the time when the null hypothesis holds), the test rejects $\StatisticalHypothesis_0$ and concludes the demographic parity violation is statistically significant at $\ObservedSignificanceLevel < 0.001$, where the p-value $\ObservedSignificanceLevel$ is the probability of a gap at least this large under $\StatisticalHypothesis_0$. A confidence interval reports the same evidence as a range of plausible gaps, the observed gap plus or minus the critical value times the gap's standard error, and it narrows only with the square root of the group sample sizes. For the loan example, the 95 percent interval on the `{python} FairnessZTest.gap_str` gap runs from `{python} FairnessZTest.ci_low_str` to `{python} FairnessZTest.ci_high_str`, whereas the same rates on `{python} FairnessZTest.n_small_str` applicants per group give only `{python} FairnessZTest.z_small_math`, below the critical value. Similar tests can be constructed for equal opportunity and equalized odds by restricting to subpopulations where $\TrueOutcome=1$ or $\TrueOutcome=0$ respectively.
 
 Statistical significance does not establish the severity or acceptability of a disparity. Even a small rate difference can affect many people at fleet scale; the decision depends on the consequences and approved criteria as well as magnitude. Conversely, large disparities in small samples may not reach statistical significance but still warrant investigation or intervention. A significant gap also says nothing about its cause, the question that @sec-responsible-ai-causal-fairness addresses.
 
@@ -985,7 +997,7 @@ class GenderShadesIntersection:
 *Error concentrates at the intersection: darker-skinned women.*
 :::
 
-Even a statistically significant test on race or gender alone can miss where errors concentrate: in the Gender Shades evaluation, which tested commercial gender classifiers on face images grouped by skin type and gender, IBM's gender-classification system achieved `{python} GenderShadesIntersection.light_male_pct_str` accuracy for lighter-skinned men but only `{python} GenderShadesIntersection.dark_female_pct_str` for darker-skinned women [@buolamwini2018gender]. Standard fairness analysis that evaluates single axes of identity independently obscures such compounded disparities, a failure mode sometimes called fairness gerrymandering\index{Fairness!gerrymandering}, in which a model looks fair on each attribute taken alone while failing subgroups defined by their combination. Detecting and mitigating these gaps requires evaluating model performance on intersectional subgroups (for example, $\text{Race}{\times}\text{Gender}$) rather than marginal averages alone.
+Even a statistically significant test on race or gender alone can miss where errors concentrate: in the Gender Shades evaluation, which tested commercial gender classifiers on face images grouped by skin type and gender, IBM's gender-classification system achieved `{python} GenderShadesIntersection.light_male_pct_str` accuracy for lighter-skinned men but only `{python} GenderShadesIntersection.dark_female_pct_str` for darker-skinned women [@buolamwini2018gender]. Standard fairness analysis that evaluates single axes of identity independently understates such compounded disparities. IBM's gaps by gender alone and by skin type alone were real but smaller than its intersectional gap. In the extreme case, sometimes called fairness gerrymandering\index{Fairness!gerrymandering}, a model looks fair on each attribute taken alone while failing subgroups defined by their combination. Detecting and mitigating these gaps requires evaluating model performance on intersectional subgroups (for example, $\text{Race}{\times}\text{Gender}$) rather than marginal averages alone.
 
 ```{python}
 #| echo: false
@@ -1624,7 +1636,7 @@ Measurement overhead arises because computing group-specific metrics requires ma
 
 Data availability sets a second constraint on those counters, because error-rate criteria need outcome labels ($\TrueOutcome$) alongside sensitive attributes $(\ProtectedGroupMembership)$ across a sample that supports the intended population claim, whereas demographic parity needs group membership and decisions without outcomes. Obtaining those sensitive attributes requires an explicit governance and engineering choice among authorized direct collection, restricted audit records, encrypted or differentially private group statistics, or an offline sample. When inferred attributes are used instead, the audit must evaluate inference errors rather than treat the inferred groups as known. When the evidence cannot support a metric, the system must report that limitation rather than interpret missing measurements as fair behavior.
 
-Selecting acceptable disparity thresholds then demands domain expertise and stakeholder input, since the four-fifths rule is a screening convention from U.S. employment selection rather than a universal legal test for lending or fraud detection. Thresholds must reflect context-specific harm assessments, statistical uncertainty, and documented legal rationale. Because distribution shift, feedback loops, or model updates can erode fairness over time, temporal stability further requires monitoring those thresholds across evaluation windows. Automated alerting (for example, "alert if $|\text{SPD}| > 0.15$ for 7 consecutive days") defines when an owner receives a signal. The persistence window reduces sensitivity to brief fluctuations at the cost of response delay, so its acceptability depends on the harm and exposure during that interval, as @sec-responsible-ai-model-performance-monitoring-0ab2 develops.
+Selecting acceptable disparity thresholds then demands domain expertise and stakeholder input, since the four-fifths rule is a screening convention from U.S. employment selection rather than a universal legal test for lending or fraud detection. Thresholds must reflect context-specific harm assessments, statistical uncertainty, and documented legal rationale. Because distribution shift, feedback loops, or model updates can erode fairness over time, temporal stability further requires monitoring those thresholds across evaluation windows. Automated alerting (for example, "alert if $|\text{SPD}| > 0.15$ for 7 consecutive days") defines when an owner receives a signal. The persistence window reduces sensitivity to brief fluctuations at the cost of response delay, so its acceptability depends on the harm and exposure during that interval; @sec-responsible-ai-model-performance-monitoring-0ab2 connects such an alert to investigation and a release-gated response.
 
 Offline and CI-stage audits are the first place these metrics run, and open-source toolkits such as Fairlearn package the per-group bookkeeping [@bird2020fairlearn], as in the audit of @lst-bias-detection. Applied to the running loan example, that audit's per-group table would report approval rates of `{python} FairnessMetricsTable.approval_a_str` for Group A and `{python} FairnessMetricsTable.approval_b_str` for Group B, the disparate impact ratio of `{python} FairnessMetricsTable.di_ratio_str` that falls below the 0.8 screening threshold in @tbl-responsible-ai-fairness-metrics. That comparison is an audit signal, not a lending-law verdict. The architecture must supply aligned decisions and group membership through an authorized audit path. Metrics that require outcome labels must use the relevant observed outcomes rather than substitute past decisions; an offline audit does not require exposing group attributes throughout runtime serving.
 
