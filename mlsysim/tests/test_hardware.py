@@ -197,6 +197,22 @@ def test_t4_fp32_and_int4_resolve_to_datasheet_rates_not_fp16_peak():
     assert t4.compute.peak_flops.m_as("TFLOP/s") == pytest.approx(65.0)
 
 
+def test_trainium2_matches_neuron_architecture_page():
+    """Trainium2 stored 380 TFLOP/s BF16, 760 TFLOP/s FP8 and 2.4 TB/s. The AWS
+    Neuron Trainium2 architecture page gives 667 BF16, 1,299 FP8 and 181 FP32
+    TFLOPS per chip, with 96 GiB of HBM at 2.9 TB/s."""
+    from mlsysim.core.units import resolve_precision
+    trn2 = Hardware.Cloud.Trainium2
+    pf = trn2.compute.precision_flops
+    fp32, _ = resolve_precision("fp32")
+    fp8, _ = resolve_precision("fp8")
+    assert trn2.compute.peak_flops.m_as("TFLOP/s") == pytest.approx(667.0)
+    assert pf[fp8].m_as("TFLOP/s") == pytest.approx(1299.0)
+    assert pf[fp32].m_as("TFLOP/s") == pytest.approx(181.0)
+    assert trn2.memory.bandwidth.m_as("TB/s") == pytest.approx(2.9)
+    assert trn2.memory.capacity.to("GiB").magnitude == pytest.approx(96)
+
+
 def test_t4_fp32_roofline_uses_cuda_core_rate():
     """A compute-bound FP32 workload on the T4 must be limited by 8.1 TFLOP/s,
     not by the 65 TFLOP/s FP16 peak, and the solve must not warn about a
