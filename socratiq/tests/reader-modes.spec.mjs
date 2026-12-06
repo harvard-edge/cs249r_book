@@ -561,6 +561,72 @@ test('help during a check is told the open question and noted in the record', as
   expect(requests[3].system).toContain('used an example while answering');
 });
 
+test('a key written inline without the marker never reaches the page', async ({page}) => {
+  await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does a systolic array cut memory traffic? ${JSON.stringify(KEY)}\nTake your time.` : 'Feedback.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does a systolic array cut memory traffic?');
+  await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
+});
+
+test('on the last try an unconfirmed "correct" shows the answer from the key', async ({page}) => {
+  await stub(page, (entry, count) => {
+    if (entry.mode === 'check') return {body: withNotes('Why does a systolic array cut memory traffic?', KEY)};
+    if (count === 4) return {body: withNotes('Correct! You explained the reuse.', {verdict: 'correct', evidence: ['each loaded value feeds many operations']})};
+    return {body: withNotes('Not yet. Think about the edge of the array. Try again?', {verdict: 'wrong'})};
+  });
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'The clock is faster.']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  const last = page.locator('#socratiq-reader .reader-answer').last();
+  await expect(last).toContainText(`That could not be confirmed as correct. Here is the answer: ${KEY.answer}`);
+  await expect(last).not.toContainText('You explained');
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Restate the answer in your own words');
+});
+
+test('a hint request stays a hint even if the model grades or reveals it', async ({page}) => {
+  for (const verdict of ['correct', 'revealed']) {
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+    const requests = await stub(page, entry => (entry.mode === 'check'
+      ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
+      : {body: withNotes('Think about the edge of the grid. Try again?', {verdict})}));
+    await page.goto('/vol1/chapter/');
+    await select(page, '#passage');
+    await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+    await ready(page);
+    await learning(page, 'Give me a hint').click();
+    await ready(page);
+    await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Think about the edge of the grid. Try again?');
+    await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready. Hint 1 of 2.');
+    await expect(composer(page)).toHaveAttribute('aria-label', 'Answer the check question');
+    expect(requests.length).toBe(2);
+  }
+});
+
+test('help after the answer is shown is not restricted', async ({page}) => {
+  const requests = await stub(page, checkReplies());
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await composer(page).fill('A guess.');
+  await composer(page).press('Enter');
+  await ready(page);
+  await learning(page, 'Show the answer').click();
+  await ready(page);
+  await learning(page, 'Simplify').click();
+  await ready(page);
+  expect(requests.at(-1).system).not.toContain('A check question is open');
+});
+
 test('a variant marker never shows the answer key', async ({page}) => {
   await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));
   await page.goto('/vol1/chapter/');

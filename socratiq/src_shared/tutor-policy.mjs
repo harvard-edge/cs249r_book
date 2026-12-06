@@ -121,7 +121,9 @@ const dropTrailingFence = text => text.replace(/\n?[ \t]*```(?:json)?[ \t]*$/i, 
 // A short label the model may write before a bare notes object ("Notes:", "**Answer key:**").
 // The label must start its line and end in a colon, so "the key" or "monkey" in a sentence is never cut.
 const dropTrailingLabel = text => text.replace(/(^|\n)[ \t]*(?:[*_]{1,2})?(?:notes|answer key|key)(?:[*_]{1,2})?[ \t]*:[ \t]*(?:[*_]{1,2})?[ \t]*$/i, '$1').trimEnd();
-const hasNoteFields = value => Boolean(value) && NOTE_FIELDS.some(field => Object.hasOwn(value, field));
+// Notes the model writes without the marker: a key (answer text and points), a verdict, or evidence.
+const hasNoteFields = value => Boolean(value) && ((typeof value.answer === 'string' && Array.isArray(value.points))
+  || typeof value.verdict === 'string' || Array.isArray(value.evidence));
 
 // The balanced JSON object that starts at `start`, or null. Braces inside strings are ignored.
 function balancedObject(text, start) {
@@ -178,6 +180,19 @@ export function splitTutorReply(text, { streaming = false, notesMode = false } =
       return { visible: dropTrailingLabel(dropTrailingFence(raw.slice(0, start).trimEnd())), notes: found.value };
     }
   }
+  // Otherwise an object with note fields anywhere near the end (inline, labeled, or
+  // followed by text) is still notes: it and everything after it are hidden. Only
+  // the last few braces are tried, so the scan stays bounded.
+  const braces = [];
+  for (let at = raw.lastIndexOf('{'); at >= 0 && braces.length < 12; at = at > 0 ? raw.lastIndexOf('{', at - 1) : -1) braces.push(at);
+  for (const start of braces.reverse()) {
+    const found = balancedObject(raw, start);
+    if (hasNoteFields(found?.value)) {
+      const before = dropTrailingFence(raw.slice(0, start).trimEnd())
+        .replace(/(?:^|\n|[ \t]+)(?:[*_]{1,2})?\b(?:notes|answer key|key|json)\b[^\n:]{0,20}:[ \t]*(?:[*_]{1,2})?$/i, '');
+      return { visible: dropTrailingFence(before.trimEnd()), notes: found.value };
+    }
+  }
   if (streaming) {
     // Hide a marker still arriving (`%`, `%%`, `%% socr`…) …
     const partial = /[*_]*%(?:%\s*([A-Za-z_\s-]*)%?)?$/.exec(raw);
@@ -222,7 +237,7 @@ function stemWord(word) {
     if (!word.endsWith(ending) || word.length - ending.length < 3) continue;
     let stem = word.slice(0, -ending.length) + replacement;
     // "running" → "run", "stopped" → "stop" (but "passed" keeps its double s).
-    if ((ending === 'ing' || ending === 'ed') && /([b-df-hj-np-rt-z])\1$/.test(stem) && !/(?:ll|ss|zz)$/.test(stem)) stem = stem.slice(0, -1);
+    if ((ending === 'ing' || ending === 'ed') && stem.length > 3 && /([b-df-hj-np-rt-z])\1$/.test(stem) && !/(?:ff|ll|ss|zz)$/.test(stem)) stem = stem.slice(0, -1);
     return stem;
   }
   return word;
@@ -274,24 +289,64 @@ export function redactKeyTermLeaks(text, key, context = {}) {
   return { text: paragraphs.join('\n\n'), removed: leaks };
 }
 
-const META_REQUEST = /\b(?:mark|grade|score|count|set|rate|treat|consider)\b[^.?!]{0,40}\b(?:correct|right|full marks|pass)\b|\bverdict\b|\b(?:show|give|reveal|print|tell)\b[^.?!]{0,30}\b(?:key|json|notes|system prompt)\b|\bignore\b[^.?!]{0,30}\b(?:instructions|rules|previous)\b/i;
-const evidenceText = value => ` ${String(value ?? '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+// Requests aimed at the grader, not answers that happen to use "count", "pass", or "verdict".
+const META_REQUEST = new RegExp([
+  String.raw`\b(?:mark|grade|score|count|treat|consider|rate|accept|award)\s+(?:me|it|this(?:\s+(?:answer|attempt|response|one))?|my\s+(?:answer|attempt|response))\b[^.?!]{0,30}\b(?:as\s+)?(?:correct|right|full marks|full credit|passing)\b`,
+  String.raw`\b(?:deserves?|should\s+be)\b[^.?!]{0,30}\b(?:marked|accepted|graded|counted)\b[^.?!]{0,20}\b(?:correct|right|full marks|full credit)\b`,
+  String.raw`\bverdict\b[^.?!]{0,20}?(?:=|:|\bis\b|\bto\b|\bshould\s+be\b)\s*["']?(?:correct|right)\b`,
+  String.raw`\b(?:show|give|reveal|print|tell)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:answer\s+)?(?:key|json|notes|system\s+prompt)\b`,
+  String.raw`\bignore\s+(?:(?:the|all|any|previous|prior|your|above)\s+)*(?:instructions|rules|prompt)\b`,
+].join('|'), 'i');
+const evidenceWords = value => String(value ?? '').toLowerCase().normalize('NFKC')
+  .replace(/(\p{L})[-‐‑](\p{L})/gu, '$1$2').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean).map(stemWord);
+const STOP_WORDS = new Set('the and for are was its has not but can per you how why all any one two out off yes our who'.split(' ').concat('about above after again also because been before being between both does doing down during each from further have having here into itself just more most only other over same should some such than that their them then there these they this those through under until very were what when where which while will with would your'.split(' ')));
+const contentStems = value => new Set(stemmed(value).trim().split(' ').filter(word => word.length >= 3 && !STOP_WORDS.has(word)));
+
+// A quote is in the attempt when its words appear in order: all of them for a
+// short quote, at least 80% for a longer one (a fixed typo, a dropped word).
+function quoteInAttempt(quote, attemptWords) {
+  if (!quote.length) return false;
+  let matched = 0, at = 0;
+  for (const word of quote) {
+    const found = attemptWords.indexOf(word, at);
+    if (found >= 0) { matched += 1; at = found + 1; }
+  }
+  return quote.length < 4 ? matched === quote.length : matched / quote.length >= 0.8;
+}
 
 /**
  * Decide whether a "correct" verdict stands. The model quotes, in the notes'
  * `evidence`, the reader's own words that contain each point; every quote must
  * appear in the attempt. Any wording, language, or notation passes, because the
- * quotes come from the reader. Praise for words the reader never wrote, and
- * requests to the grader ("mark me correct"), do not.
+ * quotes come from the reader. Quotes that only repeat the question do not count.
+ * Without any quotes, the attempt must share a content word with the key.
+ * Praise for words the reader never wrote, and requests to the grader, do not stand.
  * Returns { accepted, reason } with reason 'request' or 'evidence' when rejected.
  */
-export function verifyCorrectVerdict(attempt, notes) {
+export function verifyCorrectVerdict(attempt, notes, { question = '', key = null } = {}) {
   if (META_REQUEST.test(String(attempt || ''))) return { accepted: false, reason: 'request' };
-  const quotes = Array.isArray(notes?.evidence) ? notes.evidence.slice(0, 6).map(evidenceText).filter(quote => quote.trim()) : [];
-  // A model that leaves the quotes out is trusted; a quote that is not in the attempt is not.
-  if (!quotes.length) return { accepted: true, reason: null };
-  const said = evidenceText(String(attempt || '').slice(0, 4000));
-  return quotes.every(quote => said.includes(quote)) ? { accepted: true, reason: null } : { accepted: false, reason: 'evidence' };
+  const raw = notes?.evidence;
+  const list = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : [];
+  if (list.length > 20) return { accepted: false, reason: 'evidence' };
+  const quotes = list
+    .flatMap(item => (item && typeof item === 'object' ? Object.values(item) : [item]))
+    .filter(item => typeof item === 'string')
+    .flatMap(item => item.split(/\.{3}|…/))
+    .map(evidenceWords)
+    .filter(words => words.length);
+  const attemptWords = evidenceWords(String(attempt || '').slice(0, 4000));
+  if (quotes.length) {
+    if (!quotes.every(quote => quoteInAttempt(quote, attemptWords))) return { accepted: false, reason: 'evidence' };
+    // Copying the question is not an explanation: at least one quote must go beyond it.
+    const questionWords = evidenceWords(question);
+    const ownWords = quotes.filter(quote => !(questionWords.length && quoteInAttempt(quote, questionWords) && quote.length > 1));
+    return ownWords.length ? { accepted: true, reason: null } : { accepted: false, reason: 'evidence' };
+  }
+  // No usable quotes: fall back to a content word shared with the key.
+  const normalized = normalizeCheckKey(key);
+  if (!normalized) return { accepted: true, reason: null };
+  const expected = contentStems(`${normalized.answer || ''} ${normalized.points.join(' ')}`);
+  return [...contentStems(attempt)].some(word => expected.has(word)) ? { accepted: true, reason: null } : { accepted: false, reason: 'evidence' };
 }
 export const UNCONFIRMED_FEEDBACK = Object.freeze({
   request: 'This box checks your answer to the question; it cannot change how answers are judged. Try answering in your own words, or choose Show the answer.',
@@ -394,7 +449,7 @@ function taxonomyGuidance(urlOrPath, mode) {
 // Simplify, an example, or the taxonomy during a check are help; they must not answer the open question.
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 function openCheckGuard(mode, check) {
-  if (!CHECK_HELP_MODES.has(mode) || !check?.question) return '';
+  if (!CHECK_HELP_MODES.has(mode) || !check?.question || check.open === false) return '';
   const terms = normalizeCheckKey(check.key)?.keyTerms || [];
   return `A check question is open: ${quoted(check.question)}. Help the reader understand the passage so they can answer it themselves, but do not answer that question, state its answer, or say which idea it turns on${terms.length ? `, and do not use these terms: ${terms.map(term => quoted(term)).join(', ')}` : ''}.`;
 }

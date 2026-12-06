@@ -125,6 +125,7 @@ function validateCheckState(check) {
     key: normalizeCheckKey(check.key),
     attempt: count(check.attempt),
     confidence: normalizeConfidence(check.confidence),
+    open: check.open !== false,
     asked: (Array.isArray(check.asked) ? check.asked : []).slice(-4).map(item => text(item, 600)),
     log,
   };
@@ -453,10 +454,10 @@ export function createExplanationRequest({
           if (!error?.malformed) throw error;
           const embedded = embeddedStreamError(rawData);
           if (embedded) throw embedded;
+          // After the model has finished, a stray or cut-off event loses nothing.
+          if (finishReason) return;
           // The last event cut off mid-way is a dropped connection, not a broken service.
           if (streamEnded) throw new Error('The connection was interrupted before the answer finished. Please try again.');
-          // After the model has finished, a stray event loses nothing.
-          if (finishReason) return;
           if (sawContent) { gapAfterText = true; return; }
           malformedEvents += 1;
           if (malformedEvents > MAX_MALFORMED_EVENTS) throw error;

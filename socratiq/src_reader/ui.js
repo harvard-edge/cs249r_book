@@ -1039,6 +1039,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       attempt: mode === 'check-respond' ? (current?.attempts || 0) + 1 : current?.attempts || 0,
       // A hint request is not an answer, so no confidence goes with it.
       confidence: mode === 'check-respond' && question !== HINT_REQUEST ? pendingConfidence : null,
+      // Help prompts guard the question only while it is still open.
+      open: check?.phase === 'asking',
       asked: check?.asked || [],
       log: log.map(({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key }) => ({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key })),
     };
@@ -1173,10 +1175,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          // Feedback on an answer appears whole, once its verdict is known and checked,
-          // so a reader never sees praise or a key term that is then taken back.
-          if (mode === 'check-respond') return;
-          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible);
+          // Check replies (question, feedback, restatement, answer, summary) appear whole,
+          // once their notes are parsed and checked: no key, praise, or give-away word is
+          // ever shown and then taken back.
+          if (notesMode) return;
+          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true }).visible);
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
@@ -1186,11 +1189,23 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       // the attempt and the attempt is not a request to the grader. Otherwise the
       // reader sees a neutral message, never praise for words they did not write.
       let unconfirmed = null;
-      if (mode === 'check-respond' && verdict === 'correct') {
-        const decision = verifyCorrectVerdict(question, reply.notes);
-        if (!decision.accepted) { verdict = 'partial'; unconfirmed = UNCONFIRMED_FEEDBACK[decision.reason]; }
+      const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
+      if (mode === 'check-respond' && verdict === 'correct' && !hintRequest) {
+        const decision = verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question, key: requestCheck?.key });
+        if (!decision.accepted) {
+          const answerKey = normalizeCheckKey(requestCheck?.key)?.answer;
+          // On the last try the answer is due: show it from the key rather than unconfirmed praise.
+          if (lastTry && answerKey) {
+            verdict = 'revealed';
+            unconfirmed = `That could not be confirmed as correct. Here is the answer: ${answerKey}\n\nRestate the key step in your own words.`;
+          } else if (!lastTry) {
+            verdict = 'partial';
+            unconfirmed = UNCONFIRMED_FEEDBACK[decision.reason];
+          }
+        }
       }
-      if (hintRequest && verdict !== 'revealed') verdict = 'asked for a hint';
+      // A hint request gets a hint: it is never graded, and never turned into an early reveal.
+      if (hintRequest && !lastTry) verdict = 'asked for a hint';
       const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
       // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
       const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
