@@ -16,10 +16,10 @@ name: '🔧 Infra · 🛡️ Publish Guard'
 #   max_age_minutes    Refuse to trust runs older than this. Default 1440
 #                      (24h). Prevents stale green from gating publish.
 #   event              Only trust runs of this trigger event (e.g. "push").
-#                      Blank (default) keeps the legacy any-event behavior.
-#                      Without it, a fork PR whose head branch is named
-#                      <branch>, or a quick workflow_dispatch, can satisfy
-#                      the gate.
+#                      Blank (default) trusts push, schedule, and dispatch
+#                      runs. Pull-request runs and runs whose head repository
+#                      is not this repository are always ignored, so a fork
+#                      PR from a branch named <branch> cannot clear the gate.
 #
 # Outputs:
 #   gate_status        "ok" if the latest validate run on <branch> is green
@@ -91,9 +91,14 @@ jobs:
             EVENT_FILTER="&event=$EVENT"
             echo "Restricting to '$EVENT' runs."
           fi
+          # Never trust a pull-request run or a run whose code came from another
+          # repository: a fork PR from a branch named "$BRANCH" matches the
+          # branch filter, and its green run must not clear a live publish.
+          # (gh --jq takes no --arg, so the repo name is interpolated here; it
+          # comes from the github context, not user input.)
           RUN_JSON=$(gh api \
             "repos/$OWNER/$REPO/actions/workflows/$WORKFLOW/runs?branch=$BRANCH${EVENT_FILTER}&per_page=30" \
-            --jq '[.workflow_runs[] | select(.status == "completed")][0] // empty')
+            --jq "[.workflow_runs[] | select(.status == \"completed\" and (.event | startswith(\"pull_request\") | not) and .head_repository.full_name == \"$OWNER/$REPO\")][0] // empty")
 
           if [ -z "$RUN_JSON" ]; then
             echo "::error::No completed run of '$WORKFLOW' found on branch '$BRANCH'."
