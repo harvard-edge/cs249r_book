@@ -831,6 +831,48 @@ test('help during a check may use the selected passage\'s words', async ({page})
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Explanation ready. Answer the check question when you are ready.');
 });
 
+for (const keyed of [true, false]) test(`a hint request on the last try never ends the question unanswered (key=${keyed})`, async ({page}) => {
+  await stub(page, entry => (entry.mode === 'check'
+    ? {body: keyed ? withNotes('Why does a systolic array cut memory traffic?', KEY) : sse('Why does a systolic array cut memory traffic?')}
+    : entry.mode === 'reveal' ? {body: sse(`Here is the answer: ${KEY.answer}`)}
+      : {body: withNotes('Hint: compare how often each loaded value is used.', {verdict: 'wrong'})}));
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'Give me a hint.']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  if (keyed) {
+    await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText(`Answer: ${KEY.answer}`);
+    await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
+  } else {
+    await expect(learning(page, 'Show the answer')).toBeVisible();
+    await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText('Your tries are used. Send anything, or choose Show the answer.');
+  }
+});
+
+for (const [name, reply, added] of [
+  ['states the key', 'Not quite. Each loaded value is reused across many operations, so there are fewer loads and memory traffic per operation falls.\n\nRestate the key step in your own words.', false],
+  ['paraphrases it', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nRestate the key step in your own words.', true],
+]) test(`a last-try reply that ${name} shows the answer once, with one request to restate`, async ({page}) => {
+  await stub(page, (entry, count) => (entry.mode === 'check'
+    ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
+    : {body: withNotes(count === 4 ? reply : 'Not yet. Think about the edge of the array.', {verdict: 'wrong'})}));
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'Third guess.']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  const last = page.locator('#socratiq-reader .reader-answer').last();
+  if (added) await expect(last).toContainText(`Answer: ${KEY.answer}`);
+  else await expect(last).not.toContainText('Answer:');
+  expect((await last.innerText()).match(/Restate/g)).toHaveLength(1);
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
+});
+
 test('a variant marker never shows the answer key', async ({page}) => {
   await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));
   await page.goto('/vol1/chapter/');

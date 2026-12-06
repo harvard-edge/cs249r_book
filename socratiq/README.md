@@ -59,10 +59,12 @@ quotes that only repeat the question, praise for words the reader never wrote
 (seen in a live evaluation), and requests aimed at the grader ("mark me
 correct", "verdict: correct") become a plain "not confirmed yet" message with a
 hint and are recorded as "not confirmed"; answers that discuss judges or
-verdicts are not requests. On the last try the answer is always shown: if the
-model's reply leaves it out, the key's answer is added. If the key was lost and
-the model did not mark its reply as the answer, the question stays open: the
-try line says the tries are used, and sending anything (or **Show the answer**,
+verdicts are not requests. On the last try the answer is always shown, even
+for a hint request: unless the reply already covers most of the key's content
+words that the reader did not supply (in any simple word form), the key's
+answer is added, with one request to restate it. If the key was lost and the
+model did not mark its reply as the answer, the question stays open: the try
+line says the tries are used, and sending anything (or **Show the answer**,
 then the main button) shows the answer. The first rejected
 "correct" on a question is not counted as a try, since the model may have
 paraphrased the reader or misread an answer as a request. A **Give me a
@@ -89,12 +91,16 @@ only a text "answer" counts as a key there unless it is inside code. A reply cro
 with candidate objects is cut rather than scanned at length.
 
 As a last line of defense, a key written out in any other format never reaches
-the page. A block under a label that names the answer ("Answer:", "Reference
-answer:", "Key points:", "Key terms:", "Misconceptions:", "Notes:", a YAML
-field, a table header) is removed through the next blank line, reworded or
-not, unless its body is only a verdict ("Answer: not yet"). A single "**Key
-point:**" nudge stays unless it repeats half of the key's answer and points
-beyond the reader's own words. Whatever labels are kept, every sentence is
+the page. A block under a label that names the answer is removed through the
+next blank line, reworded or not, unless its body is only a verdict ("Answer:
+not yet"). Such labels include up to two words before "answer" ("Sample
+answer", "The short answer", but never "your answer"), "Answer key", "Key
+points", "Key ideas", "Key idea", "Key terms", "Misconceptions", "Notes",
+"Solution", YAML fields, and table headers, written with a colon, a dash, or
+as a heading or bold line of their own. A single "**Key point:**" or "Note:"
+nudge stays in a hint unless it covers half of the key, or half of one point
+(counting the passage's words), beyond the reader's own words; a question
+needs no asides, so the question step keeps none. Whatever labels are kept, every sentence is
 still checked. When the key is known, a sentence that repeats six words in a
 row from its answer, points, or misconceptions, or a line that is just a short
 key item, is removed, unless the reader already has those words: the selected
@@ -102,13 +108,27 @@ passage (for the question and for help), the question, or their own attempt.
 A sentence that covers half of the answer's content words is removed even in
 the passage's words, since it singles out the answer; when the answer adds
 words beyond the question and passage, it must also cover half of those, so
-quoting the premise is not stating the answer. The reader's own attempt words
-do not count toward that half. Hints may name a listed misconception, as the
+quoting the premise is not stating the answer. A sentence that covers most of
+one point's words beyond the question and passage states that point too. The
+reader's own attempt words do not count. Questions are kept even when they use
+the key's wording ("Why does traffic fall?" asks), unless they propose the
+answer ("Is it because ...?") and state it; in the question step, an aside
+naming a key term the passage does not use is removed. In hints, wording copied
+from the passage is not an echo, so a pointer to the passage stays. Hints may name a listed misconception, as the
 prompt asks. This applies to the question, to hints, and to Simplify,
 examples, and the taxonomy map while a question is open, which are shown whole
 after the check, with a note (and a status) when text was left out; such help
 that is cut off is offered again. A new check question puts keyboard focus in
-the answer box. A check step left
+the answer box.
+
+These checks match words, so they catch a key that is labeled, copied, or
+lightly edited, not one the model rewords: a paraphrase, an analogy, a fill-in
+hint that fills its own blank, or a list under a neutral label. On a
+reviewer-written set of 22 such give-aways, 14 still reached the page, while 2
+of 28 legitimate replies lost text. The prompt is the protection against
+rewording; how often the model rewords the key in practice has not been
+measured. The key is also visible in the browser's developer tools, so hiding
+it protects the exercise, not a secret. A check step left
 with nothing to show is offered again with **Retry** and not counted. Status messages name each step
 ("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
 notes are missing or malformed, the check still works and is judged against the

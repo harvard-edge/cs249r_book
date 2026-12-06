@@ -338,8 +338,32 @@ export function findKeyTermLeaks(feedback, key, { question = '', attempt = '' } 
 
 // A line that starts a written-out key in any format: "Answer:", "**Key points:**",
 // a YAML field, or a table header such as "| Answer | Points |".
-const KEY_LABEL_LINE = /^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*(?:(?:reference|expected|correct|model)[ \t_-]*)?(?:answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|misconceptions|notes|solution|socratiq[ \t_-]*notes)[ \t]*(?:\*\*|__)?[ \t]*[:|]/im;
+// A label that names the answer, at the start of a line: up to two words before
+// "answer" ("Sample answer", "The short answer", never "your answer"), a heading or a
+// bold-only line, an optional parenthetical, then ":", "|", a dash, or the line's end.
+const KEY_LABEL_NAMES = String.raw`(?:(?:(?!(?:your|my)\b)[a-z]+[ \t]+){0,2}answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|key[ \t_-]*ideas?|misconceptions|notes?|solution|socratiq[ \t_-]*notes)`;
+const KEY_LABEL_LINE = new RegExp(String.raw`^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*${KEY_LABEL_NAMES}(?:[ \t]*\([^)\n]{0,40}\))?[ \t]*(?:\*\*|__)?[ \t]*(?:[:|]|[-–—](?=[ \t])|(?=[ \t]*$))`, 'im');
+// Common words that say nothing about an answer (stemmed when used).
+const FILLER = 'about after also because been before being between both could does each even every from have into just like more most much must only other over rather really same should since some such than that their them then there these they thing this those through under very what when where which while will with would your instead still real need happen';
 const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
+const FILLER_WORDS = new Set(wordsOf(FILLER));
+const PROPOSAL_QUESTION = /^[\s*_"'“(]*(?:is|are|was|were|does|do|did|can|could|would|will|should|isn't|aren't|doesn't|don't)\b|\bbecause\b/i;
+const contentWords = value => wordsOf(value).filter(word => word.length > 3 && !FILLER_WORDS.has(word));
+/**
+ * Whether a reply already states the key: it covers 60% of the content words of the
+ * key's answer and points that the reader did not supply (not in the question or
+ * their attempt). Too few such words to judge means it does not.
+ */
+export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
+  const normalized = normalizeCheckKey(key);
+  if (!normalized) return false;
+  const known = new Set(wordsOf(`${question} ${attempt}`));
+  const target = [...new Set(contentWords(`${normalized.answer} ${normalized.points.join(' ')}`))].filter(word => !known.has(word));
+  if (target.length < 3) return false;
+  const shown = new Set(wordsOf(reply));
+  return target.filter(word => shown.has(word)).length / target.length >= 0.6;
+}
+
 /**
  * Remove a key the model echoed into text the reader sees, whatever its format.
  * Everything from a line that starts a written-out key (see KEY_LABEL_LINE) is
@@ -348,34 +372,43 @@ const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
  * dropped, unless those words are already in the question.
  * Returns { text, removed }.
  */
-export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQuestions = false, misconceptions = true } = {}) {
+export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage = '', keepQuestions = false, misconceptions = true, keyTerms = false } = {}) {
   let result = String(text ?? '');
   let removed = false;
   const normalized = normalizeCheckKey(key);
   // Words the reader already has (the question, their own attempt) are not echoes.
   const asked = ` ${wordsOf(`${question} ${attempt}`).join(' ')} `;
+  // The passage, when given separately, only exempts wording copied from it.
+  const seen = passage ? `${asked}${wordsOf(passage).join(' ')} ` : asked;
   const grams = new Set(), wholes = [], shortItems = new Set();
   // A sentence that covers half the answer's content words states the answer, even in
   // the passage's words; only the reader's own attempt words do not count toward it.
-  const answerWords = normalized ? new Set(wordsOf(normalized.answer).filter(word => word.length > 3)) : new Set();
+  const answerWords = normalized ? new Set(contentWords(normalized.answer)) : new Set();
   const attemptWords = new Set(wordsOf(attempt));
   // When the answer adds words beyond the question and passage, a sentence must also
   // cover half of those new words: quoting the premise is not stating the answer.
-  const knownWords = new Set(wordsOf(question));
+  const knownWords = new Set(wordsOf(`${question} ${passage}`));
   const newWords = [...answerWords].filter(word => !knownWords.has(word));
+  // In a question, a lead-in or aside that names a key term the passage does not use gives it away.
+  const termWords = keyTerms && normalized ? normalized.keyTerms.map(term => wordsOf(term).join(' ')).filter(term => term && !` ${wordsOf(question).join(' ')} `.includes(` ${term} `)) : [];
+  const namesTerm = sentence => termWords.some(term => ` ${wordsOf(sentence).join(' ')} `.includes(` ${term} `));
+  // A sentence that covers most of one point's words that the question and passage do
+  // not already use (three or more) states that point too.
+  const pointLists = normalized ? normalized.points.map(point => [...new Set(contentWords(point))].filter(word => !knownWords.has(word))).filter(list => list.length >= 3) : [];
   const statesAnswer = sentence => {
-    if (answerWords.size < 6) return false;
     const words = new Set(wordsOf(sentence).filter(word => !attemptWords.has(word)));
     const share = list => list.filter(word => words.has(word)).length / list.length;
-    return share([...answerWords]) >= 0.5 && (newWords.length < 3 || share(newWords) >= 0.5);
+    if (pointLists.some(list => share(list) >= 0.6)) return true;
+    if (answerWords.size < 4) return false;
+    return share([...answerWords]) >= 0.5 && (newWords.length < 2 || share(newWords) >= 0.5);
   };
   for (const item of normalized ? [normalized.answer, ...normalized.points, ...(misconceptions ? normalized.misconceptions : [])] : []) {
     const words = wordsOf(item);
     if (words.length >= 2 && words.length < 4) shortItems.add(words.join(' '));
-    if (words.length >= 4 && words.length < 6 && !asked.includes(` ${words.join(' ')} `)) wholes.push(` ${words.join(' ')} `);
+    if (words.length >= 4 && words.length < 6 && !seen.includes(` ${words.join(' ')} `)) wholes.push(` ${words.join(' ')} `);
     for (let at = 0; at + 6 <= words.length; at += 1) {
       const gram = words.slice(at, at + 6).join(' ');
-      if (!asked.includes(` ${gram} `)) grams.add(gram);
+      if (!seen.includes(` ${gram} `)) grams.add(gram);
     }
   }
   const echoes = sentence => {
@@ -391,8 +424,10 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
   // "Points:" are cut only when the block repeats the key beyond the reader's own
   // words. A block runs to the next blank line (past blank lines right after a bare
   // label). Text around kept blocks is still scrubbed below.
-  const keyWords = new Set((normalized ? wordsOf(`${normalized.answer} ${normalized.points.join(' ')}`) : [])
-    .filter(word => word.length > 3 && !asked.includes(` ${word} `)));
+  const fresh = value => contentWords(value).filter(word => !asked.includes(` ${word} `));
+  const keyWords = new Set(normalized ? fresh(`${normalized.answer} ${normalized.points.join(' ')}`) : []);
+  // Under a "Key point:" label, a point stated in the passage's words is still the answer.
+  const pointWords = normalized ? normalized.points.map(point => new Set(fresh(point))).filter(set => set.size >= 3) : [];
   let cursor = 0;
   for (let guard = 0; guard < 12; guard += 1) {
     const label = KEY_LABEL_LINE.exec(result.slice(cursor));
@@ -406,13 +441,15 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
     const end = blankAt < 0 ? result.length : from + blankAt;
     const block = result.slice(start, end);
     const verdictOnly = /^(?:not yet|not quite|partly(?: right| correct)?|partially(?: right| correct)?|almost|close|correct|right|wrong|incorrect)[.!]?$/i.test(body);
-    // Only a single "Key point:" nudge can be kept; a list of points is the key.
-    const pointLabel = /^[^:|]*\bpoint\b/i.test(label[0]) && !/answer/i.test(label[0]);
+    // Only a single nudge ("Key point:", "Note:") can be kept, and only if it covers less
+    // than half of the key and of each point, counting the passage's words.
+    // A question needs no asides, so in the question step (keyTerms) no nudge is kept.
+    const nudgeLabel = /\b(?:point|note)\b/i.test(label[0]) && !/answer|idea/i.test(label[0]);
     let keep = verdictOnly;
-    if (pointLabel) {
+    if (nudgeLabel && normalized && !keyTerms) {
       const blockWords = new Set(wordsOf(block));
-      const overlap = keyWords.size ? [...keyWords].filter(word => blockWords.has(word)).length / keyWords.size : 0;
-      keep = Boolean(normalized) && overlap < 0.5;
+      const share = set => (set.size ? [...set].filter(word => blockWords.has(word)).length / set.size : 0);
+      keep = share(keyWords) < 0.5 && pointWords.every(set => share(set) < 0.5);
     }
     if (keep) { cursor = end; continue; }
     const head = result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
@@ -427,7 +464,14 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
     const bare = wordsOf(line).join(' ');
     if (bare && shortItems.has(bare) && !asked.includes(` ${bare} `)) { removed = true; return ''; }
     const sentences = line.split(/(?<=[.!?]["'”’)\]*_]*)\s+/);
-    const kept = sentences.filter(sentence => (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) || !(echoes(sentence) || statesAnswer(sentence)));
+    // A question is kept even if it echoes the key's wording ("Why does X fall?" asks),
+    // unless it proposes the answer ("Is it because ...?", "Does X ...?") and states it.
+    const kept = sentences.filter(sentence => {
+      if (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) {
+        return !(PROPOSAL_QUESTION.test(sentence) && statesAnswer(sentence));
+      }
+      return !(statesAnswer(sentence) || echoes(sentence) || namesTerm(sentence));
+    });
     if (kept.length !== sentences.length) removed = true;
     return kept.join(' ').trimEnd();
   });

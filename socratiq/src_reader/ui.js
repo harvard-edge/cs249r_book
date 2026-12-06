@@ -32,6 +32,7 @@ import {
   normalizeVerdict,
   redactKeyTermLeaks,
   scrubKeyEchoes,
+  coversKey,
   NEUTRAL_HINT,
   HELP_WITHHELD,
   splitTutorReply,
@@ -1147,7 +1148,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // Naming a listed misconception is asked for, and the reader's own words are theirs.
     const guardHint = text => (hintRung
       ? scrubKeyEchoes(redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question, attemptNumber: requestCheck.attempt }).text,
-        requestCheck.key, { question: requestCheck.question, attempt: question, misconceptions: false }).text || NEUTRAL_HINT
+        requestCheck.key, { question: requestCheck.question, attempt: question, passage: String(requestSource?.quote || ''), misconceptions: false }).text || NEUTRAL_HINT
       : text);
     // Help during an open question (Simplify, an example, the taxonomy map) must not
     // give its answer away either; such a reply is checked whole before it is shown.
@@ -1220,7 +1221,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         // reaches the page; the question itself is kept.
         // Words from the selected passage are already on the reader's screen: a question
         // that quotes them gives nothing away.
-        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true, question: String(requestSource?.quote || '') }).text;
+        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true, keyTerms: true, question: String(requestSource?.quote || '') }).text;
         // A reply sent as one object with a "question" field still has its question.
         if (!reply.visible.trim() && typeof reply.notes?.question === 'string') reply.visible = reply.notes.question.trim();
       }
@@ -1235,13 +1236,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
       // On the last try the answer is due. If the model's reply leaves it out, the key's
       // answer is added, so "Answer shown" is always true.
+      // Words from the question and the reader's attempt do not count as the answer shown;
+      // a last-try hint request gets the answer too.
       const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
-      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct' && !hintRequest) {
-        const answerWords = new Set(keyAnswer.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
-        const shownWords = new Set(reply.visible.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
-        const covered = [...answerWords].filter(word => shownWords.has(word)).length / Math.max(answerWords.size, 1);
-        if (covered < 0.5) reply.visible = `${reply.visible.trim()}\n\n**Answer:** ${keyAnswer}\n\nRestate the key step in your own words.`;
-      } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict) && !hintRequest) {
+      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct'
+        && !coversKey(reply.visible, requestCheck.key, { question: requestCheck.question, attempt: question })) {
+        const body = reply.visible.split(/\n{2,}/).filter(part => !/\brestate\b/i.test(part)).join('\n\n').trim();
+        reply.visible = `${body}${body ? '\n\n' : ''}**Answer:** ${keyAnswer}\n\nRestate the key step in your own words.`;
+      } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
         // Without a key, an answer the model did not mark as given is not claimed as shown:
         // the question stays open and Show the answer asks for it.
         answerWithheld = true;

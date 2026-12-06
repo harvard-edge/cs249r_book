@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   TUTOR_MODES, MODE_QUESTIONS, MODE_WORD_LIMITS, LEVEL_GUIDANCE, NOTES_MARKER, HINT_LADDER_ATTEMPTS,
   buildTutorSystemPrompt, normalizeMode, splitTutorReply, normalizeCheckKey, normalizeVerdict,
-  normalizeConfidence, findKeyTermLeaks, modeHasNotes, redactKeyTermLeaks, NEUTRAL_HINT, verifyCorrectVerdict, UNCONFIRMED_FEEDBACK, scrubKeyEchoes, HELP_WITHHELD,
+  normalizeConfidence, findKeyTermLeaks, modeHasNotes, redactKeyTermLeaks, NEUTRAL_HINT, verifyCorrectVerdict, UNCONFIRMED_FEEDBACK, scrubKeyEchoes, HELP_WITHHELD, coversKey,
 } from '../src_shared/tutor-policy.mjs';
 import { createExplanationRequest } from '../src_reader/transport.mjs';
 
@@ -768,7 +768,9 @@ test('a key written out in any format is scrubbed from what the reader sees', ()
   assert.equal(scrubKeyEchoes('Why?\n```yaml\nanswer: x\npoints:\n  - y\n```', null).text, 'Why?');
   assert.equal(scrubKeyEchoes('Think about it. Note that an operand is reused across the array here. What changes?', KEY, { question: 'Why?' }).text, 'Think about it. What changes?');
   // Words the question already used are not an echo, and the question itself is kept.
-  assert.equal(scrubKeyEchoes('Why is traffic per operation falls with array width true?', KEY, { keepQuestions: true }).text, 'Why is traffic per operation falls with array width true?');
+  // A question that echoes key wording is kept, unless it states a whole point (a yes/no give-away).
+  assert.equal(scrubKeyEchoes('Why does traffic per operation fall as the array gets wider?', KEY, { keepQuestions: true }).text, 'Why does traffic per operation fall as the array gets wider?');
+  assert.equal(scrubKeyEchoes('Is it true that traffic per operation falls with array width?', KEY, { keepQuestions: true }).text, '');
   assert.equal(redactKeyTermLeaks('Simplified: values are reused many times.', KEY, { nudge: false }).text, HELP_WITHHELD);
 });
 
@@ -846,4 +848,59 @@ test('an answer label after a kept "Key point:" is still cut; quoting the premis
   const k2 = { ...KEY, answer: `${premise.replace(/\.$/, '')}, so a small request is dominated by latency instead.` };
   const question = `The passage says ${premise.toLowerCase()} Why can a small request still be slow?`;
   assert.equal(scrubKeyEchoes(question, k2, { keepQuestions: true, question: `${premise} Latency measures how long an individual request takes.` }).text, question);
+});
+
+test('every common label that names the answer is cut, not the reader\'s own answer', () => {
+  const key = { ...KEY, answer: 'Each operand is reused across the array, so traffic per operation falls.' };
+  const body = 'values serve many operations, so fewer bytes move.';
+  for (const label of ['Ideal answer:', 'Sample answer:', 'Short answer:', 'Full answer:', 'Suggested answer:', 'The answer:',
+    'Answer (in brief):', '### Answer\n', '**Answer**\n', 'Answer -', 'Answer key —', 'Key ideas:', 'Notes:']) {
+    const out = scrubKeyEchoes(`Not yet.\n\n${label} ${body}`, key, { question: 'Why?' }).text;
+    assert.doesNotMatch(out, /serve many/, label);
+  }
+  for (const kept of ['Your answer: values stay in registers. What does that save?', 'Check your answer: does it name the reuse?']) {
+    assert.equal(scrubKeyEchoes(kept, key, { question: 'Why?' }).text, kept);
+  }
+});
+
+test('a single nudge that states one point is cut; one that only points is kept', () => {
+  const key = { ...KEY, answer: 'Each operand is reused across the array, so traffic per operation falls.', points: ['neighbors pass operands along each row', 'memory traffic per operation drops'] };
+  assert.doesNotMatch(scrubKeyEchoes('Not yet.\n\n**Key point:** neighbors pass operands along each row.', key, { question: 'Why?' }).text, /neighbors/);
+  assert.doesNotMatch(scrubKeyEchoes('Not yet.\n\nNote: neighbors pass operands along each row.', key, { question: 'Why?' }).text, /neighbors/);
+  const nudge = 'Not yet.\n\nNote: look at what happens at the edge of the array.';
+  assert.equal(scrubKeyEchoes(nudge, key, { question: 'Why?' }).text, nudge);
+});
+
+test('questions are checked for stating the answer and for key terms the passage lacks; hints may quote the passage', () => {
+  const key = { ...KEY, answer: 'Batching spreads the fixed per-request overhead across many requests, so the service rate rises.', keyTerms: ['amortized overhead'] };
+  const passage = 'Each request pays a fixed setup cost before any useful work begins.';
+  const out = scrubKeyEchoes('Does batching spread the fixed per-request overhead across many requests so the service rate rises?', key, { keepQuestions: true, keyTerms: true, question: passage }).text;
+  assert.equal(out, '');
+  const aside = scrubKeyEchoes('Why does batching help? (Hint: think of amortized overhead.)', key, { keepQuestions: true, keyTerms: true, question: passage }).text;
+  assert.equal(aside, 'Why does batching help?');
+  const pointer = 'Reread the sentence that says each request pays a fixed setup cost before any useful work begins. What does a batch change?';
+  assert.equal(scrubKeyEchoes(pointer, { ...key, points: ['each request pays a fixed setup cost before any useful work begins'] }, { question: 'Why?', passage, misconceptions: false }).text, pointer);
+});
+
+test('coversKey ignores the reader\'s own words and needs most of the key', () => {
+  const key = { ...KEY, answer: 'Batching spreads the fixed per-request overhead across many requests, so the service rate rises.', points: ['fixed overhead is shared', 'service rate rises'] };
+  assert.equal(coversKey('Batching spreads fixed overhead across requests, so the service rate rises.', key), true);
+  assert.equal(coversKey('Batching amortizes the fixed per-request overhead over many requests; the service rate goes up.', key), true);
+  const attempt = 'batching shares the fixed overhead';
+  assert.equal(coversKey('You said batching shares the fixed overhead. Think about the rate.', key, { attempt }), false);
+  assert.equal(coversKey('The whole step waits.', { ...KEY, answer: 'The whole step waits for the slowest worker.', points: [] }), false);
+});
+
+test('a "Key point:" that states one point in the passage\'s words is cut; a pointer to the passage is kept', () => {
+  // Constructed after a reviewer's leak case (one point of three, under a nudge label).
+  const key = { answer: 'Reverse-mode differentiation must keep the forward values that the backward rules read, so saved activations grow with batch size and depth and often dominate training memory. Activation checkpointing stores fewer of them and recomputes the rest during the backward pass, trading extra computation for memory.',
+    points: ['backward rules read forward values, so they must be saved', 'saved activations grow with batch size and depth', 'checkpointing recomputes dropped activations, trading compute for memory'],
+    misconceptions: ['gradients themselves are what fill memory'], keyTerms: ['saved activations', 'recompute', 'forward values'] };
+  const question = 'Why does training a deeper network with a larger batch use so much more memory than running it for inference?';
+  const passage = 'Reverse-mode differentiation keeps the forward values that backward rules read, so saved activations grow with batch size and depth and often dominate training memory; activation checkpointing trades recomputation for that storage.';
+  const options = { question, attempt: 'Training needs memory for the gradients.', passage, misconceptions: false };
+  const nudge = 'Gradients are part of it, but not the main cost.\n\nKey point: the backward pass reads values the forward pass produced, so those values have to be kept around until then, and there are more of them with more layers and bigger batches.\n\nTry again.';
+  assert.equal(scrubKeyEchoes(nudge, key, options).text, 'Gradients are part of it, but not the main cost.\n\nTry again.');
+  const pointer = 'Gradients are part of it, but not the main cost. Reread what the passage says the backward rules read. Try again.';
+  assert.equal(scrubKeyEchoes(pointer, key, options).text, pointer);
 });
