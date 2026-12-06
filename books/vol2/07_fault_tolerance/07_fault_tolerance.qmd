@@ -173,9 +173,9 @@ class FaultToleranceIntroRecap:
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpus_example_str = fmt(gpus_example, precision=0, commas=True)
-    rate_str = fmt_usd(rate, precision=0, commas=False, per="GPU-hour")
-    daily_cost_str = fmt_usd(daily_cost, scale="M", precision=1, commas=False)
-    idle_cost_per_min_str = fmt_usd(round(idle_cost_per_min, -1), precision=0, commas=False)
+    rate_usd_str = fmt_usd(rate, precision=0, commas=False, per="GPU-hour")
+    daily_cost_usd_str = fmt_usd(daily_cost, scale="M", precision=1, commas=False)
+    idle_cost_per_min_usd_str = fmt_usd(round(idle_cost_per_min, -1), precision=0, commas=False)
     vit_ckpt_str = fmt_memory(vit_ckpt, unit=GB, precision=1, commas=False)
     recsys_table_str = fmt_text(fmt_memory(recsys_table, unit=TB, precision=0, commas=False), "+")
 ```
@@ -184,7 +184,7 @@ class FaultToleranceIntroRecap:
 <span id="sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b"></span>
 :::
 
-Imagine a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster midway through a three-month training run for a new foundation model. The parallel training plan and the communication layer beneath it have done their job, and thousands of devices exchange gradients through AllReduce, AllGather, and AllToAll as if they were one machine. Then the arithmetic of scale catches up. A GPU fails every few hours, and if the system cannot absorb that ordinary physical event, synchronized training halts while compute worth about `{python} FaultToleranceIntroRecap.daily_cost_str` a day sits idle. **Fault tolerance**\index{Fault tolerance!definition} is the system property that lets distributed execution continue making useful progress when components fail, degrade, or disappear. In the fleet stack of @fig-fleet-stack, fault tolerance occupies the Reliability & Control row of the Distribution band, where it protects the progress that parallelism and communication produce.
+Imagine a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster midway through a three-month training run for a new foundation model. The parallel training plan and the communication layer beneath it have done their job, and thousands of devices exchange gradients through AllReduce, AllGather, and AllToAll as if they were one machine. Then the arithmetic of scale catches up. A GPU fails every few hours, and if the system cannot absorb that ordinary physical event, synchronized training halts while compute worth about `{python} FaultToleranceIntroRecap.daily_cost_usd_str` a day sits idle. **Fault tolerance**\index{Fault tolerance!definition} is the system property that lets distributed execution continue making useful progress when components fail, degrade, or disappear. In the fleet stack of @fig-fleet-stack, fault tolerance occupies the Reliability & Control row of the Distribution band, where it protects the progress that parallelism and communication produce.
 
 That fragility is the direct consequence of successful synchronization. Every collective in @sec-collective-communication assumed that all ranks in its process group arrive, and each dependent consumer waits for every contribution. One stalled device can therefore stop progress in its synchronous training group, even while unrelated jobs continue elsewhere in the fleet. Fault-tolerant ML systems preserve progress by detecting failure, checkpointing recoverable state, restarting or elastically reshaping jobs, and treating hardware churn as normal execution rather than an exceptional path. That reliability envelope covers both halves of the fleet's work. Training needs recovery that preserves weeks of accumulated progress, while serving needs redundancy, failover, and graceful degradation that preserve a latency contract, and both draw their spare capacity from a shared fleet pool.
 
@@ -271,21 +271,21 @@ class NinesReliability:
 
     # ┌── 4. OUTPUT ────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
-    availability_str = fmt_percent(availability_pct / 100, precision=2, commas=False, style='prose')
+    availability_pct_str = fmt_percent(availability_pct / 100, precision=2, commas=False, style='prose')
     downtime_min_str = fmt_time(downtime_min_year, 'minute', precision=1, commas=False, style='word')
     cluster_pct_str = fmt_percent(round(cluster_prob * 100) / 100, precision=0, commas=False, style='prose')
     fleet_mtbf_str = fmt_time(fleet_mtbf, hour, precision=0, commas=False, style="word")
     fast_mttr_str = fmt_time(fast_mttr, minute, precision=0, commas=False, style="word")
     slow_mttr_str = fmt_time(slow_mttr, minute, precision=0, commas=False, style="word")
-    fast_availability_str = fmt_percent(fast_availability, precision=2, commas=False, style="prose")
-    slow_availability_str = fmt_percent(slow_availability, precision=2, commas=False, style="prose")
+    fast_availability_pct_str = fmt_percent(fast_availability, precision=2, commas=False, style="prose")
+    slow_availability_pct_str = fmt_percent(slow_availability, precision=2, commas=False, style="prose")
 ```
 
-The same product governs instantaneous availability, a different quantity from the survival function $\ComponentReliability(\TimeInstant)$. Availability $\SteadyStateAvailability$ is the probability that a component is up at a randomly chosen instant, counting repairs, whereas $\ComponentReliability(\TimeInstant)$ is the probability that it has not yet failed by time $\TimeInstant$. If each GPU is independently up with probability $\GpuAvailability$, all $\RequiredComponentCount$ are up together with probability $(\GpuAvailability)^{\RequiredComponentCount}$, which is the reliability gap of @eq-reliability-gap, in which high per-device availability still yields low availability for a job that needs every device. For the chapter's `{python} NinesReliability.n_gpus_str`-GPU cluster, a per-GPU availability of `{python} NinesReliability.availability_str` (only `{python} NinesReliability.downtime_min_str` of downtime per year) leaves about a `{python} NinesReliability.cluster_pct_str` chance that every GPU is up at the same instant. This compounding erodes even highly reliable hardware once $\RequiredComponentCount$ reaches fleet scale, so software must handle failures automatically.
+The same product governs instantaneous availability, a different quantity from the survival function $\ComponentReliability(\TimeInstant)$. Availability $\SteadyStateAvailability$ is the probability that a component is up at a randomly chosen instant, counting repairs, whereas $\ComponentReliability(\TimeInstant)$ is the probability that it has not yet failed by time $\TimeInstant$. If each GPU is independently up with probability $\GpuAvailability$, all $\RequiredComponentCount$ are up together with probability $(\GpuAvailability)^{\RequiredComponentCount}$, which is the reliability gap of @eq-reliability-gap, in which high per-device availability still yields low availability for a job that needs every device. For the chapter's `{python} NinesReliability.n_gpus_str`-GPU cluster, a per-GPU availability of `{python} NinesReliability.availability_pct_str` (only `{python} NinesReliability.downtime_min_str` of downtime per year) leaves about a `{python} NinesReliability.cluster_pct_str` chance that every GPU is up at the same instant. This compounding erodes even highly reliable hardware once $\RequiredComponentCount$ reaches fleet scale, so software must handle failures automatically.
 
 ::: {#psp-fault-tolerance-scale-transforms-failure .callout-perspective title="Scale transforms failure"}
 
-A cluster of `{python} NinesReliability.n_gpus_str` GPUs turns a per-GPU MTTF of `{python} FleetReliabilityRates.gpu_mttf_prose_str` into a system MTBF of `{python} NinesReliability.fleet_mtbf_str`. For a repairable system, steady-state availability\index{Availability!MTBF and MTTR} is $\SteadyStateAvailability= \MeanTimeBetweenFailures/(\MeanTimeBetweenFailures+\MeanTimeToRepair)$, where mean time to recovery (MTTR)\index{MTTR!availability impact}\index{MTTR!recovery interval}\index{Mean time to recovery|see{MTTR}} is the recovery interval. Cutting MTTR from `{python} NinesReliability.slow_mttr_str` to `{python} NinesReliability.fast_mttr_str` raises availability from `{python} NinesReliability.slow_availability_str` to `{python} NinesReliability.fast_availability_str`. This availability treats the whole job as one repairable system that resumes after each recovery. It therefore measures a different quantity from the instantaneous probability, computed above from a per-GPU availability, that every GPU is up at once. The stationary two-state model assumes unconstrained repair capacity and complete outage; correlated incidents, repair contention, and degraded operation require direct measurement [@birolini2017]. Systems must engineer recovery, not merely improve components.
+A cluster of `{python} NinesReliability.n_gpus_str` GPUs turns a per-GPU MTTF of `{python} FleetReliabilityRates.gpu_mttf_prose_str` into a system MTBF of `{python} NinesReliability.fleet_mtbf_str`. For a repairable system, steady-state availability\index{Availability!MTBF and MTTR} is $\SteadyStateAvailability= \MeanTimeBetweenFailures/(\MeanTimeBetweenFailures+\MeanTimeToRepair)$, where mean time to recovery (MTTR)\index{MTTR!availability impact}\index{MTTR!recovery interval}\index{Mean time to recovery|see{MTTR}} is the recovery interval. Cutting MTTR from `{python} NinesReliability.slow_mttr_str` to `{python} NinesReliability.fast_mttr_str` raises availability from `{python} NinesReliability.slow_availability_pct_str` to `{python} NinesReliability.fast_availability_pct_str`. This availability treats the whole job as one repairable system that resumes after each recovery. It therefore measures a different quantity from the instantaneous probability, computed above from a per-GPU availability, that every GPU is up at once. The stationary two-state model assumes unconstrained repair capacity and complete outage; correlated incidents, repair contention, and degraded operation require direct measurement [@birolini2017]. Systems must engineer recovery, not merely improve components.
 
 :::
 
@@ -1298,7 +1298,7 @@ class SDCCollective:
     check(abs(exposure_gpu_hr - 55.56) < 0.1, f"Expected ~55.6 GPU-hours exposure, got {exposure_gpu_hr:.2f}")
     check(abs(float(p_sdc_per_gpu_hr) / 10**_sdc_exp - 1) < 1e-9, "SDC rate must be an exact power of ten to render as 10^k")
     # ┌── 4. OUTPUT ────────────────────────────────────────
-    prob_str = fmt_percent(p_step_sdc, precision=4, commas=False, style='prose')
+    prob_pct_str = fmt_percent(p_step_sdc, precision=4, commas=False, style='prose')
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
     n_gpus_k_str = fmt_text(fmt_int(n_gpus // 1000), "k")
     training_step_s_str = fmt_time(training_step_s, unit="second", precision=0, commas=False)
@@ -1317,9 +1317,9 @@ class SDCCollective:
 1. **Fleet size**: `{python} SDCCollective.n_gpus_str` accelerators.
 2. **Individual risk**: `{python} SDCCollective.sdc_rate_math` per GPU-hour (an illustrative generic SDC-rate assumption).
 3. **The exposure**: In a `{python} SDCCollective.training_step_attr_str` window, the fleet has `{python} SDCCollective.exposure_eq_math` "GPU-hours" of exposure.
-4. **The probability**: $\Pr(\text{at least one SDC}) \approx$ `{python} SDCCollective.prob_str`.
+4. **The probability**: $\Pr(\text{at least one SDC}) \approx$ `{python} SDCCollective.prob_pct_str`.
 
-**Systems insight**: Under this illustrative constant-rate assumption, a `{python} SDCCollective.n_gpus_k_str`-GPU fleet expects one SDC event every `{python} SDCCollective.steps_between_str` (roughly every `{python} SDCCollective.hours_between_str`), even though the per-step probability is only `{python} SDCCollective.prob_str`. A CRC or hash can protect each shard or reduced buffer against corruption in transit or storage, while a redundant reduction can test the arithmetic path independently. Each check moves robustness from a *restart* problem toward a *verification* problem only for the failure mechanism it covers.
+**Systems insight**: Under this illustrative constant-rate assumption, a `{python} SDCCollective.n_gpus_k_str`-GPU fleet expects one SDC event every `{python} SDCCollective.steps_between_str` (roughly every `{python} SDCCollective.hours_between_str`), even though the per-step probability is only `{python} SDCCollective.prob_pct_str`. A CRC or hash can protect each shard or reduced buffer against corruption in transit or storage, while a redundant reduction can test the arithmetic path independently. Each check moves robustness from a *restart* problem toward a *verification* problem only for the failure mechanism it covers.
 
 :::
 
@@ -1388,17 +1388,17 @@ Losing an uncheckpointed day on a 10,000-GPU foundation-model run burns hundreds
 
 Three workload properties set the price of a training interruption: the burn rate of the cluster running the job, the footprint of state that must be saved and reloaded, and how sensitive model quality is to lost or reordered updates. Those three factors separate multi-terabyte foundation models and continuous recommenders from smaller vision, speech, and scientific workloads (@tbl-failure-impact-by-model).
 
-| **Model type**                  | **Typical training duration** |                        **Checkpoint size**                        |      **State sensitivity**      |                              **Failure cost**                             |
-|:--------------------------------|:-----------------------------:|:-----------------------------------------------------------------:|:-------------------------------:|:-------------------------------------------------------------------------:|
-| **Archetype A (GPT-4/Llama-3)** |        Weeks to months        |    `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` (175B)    |  High (position in data order)  | `{python} FaultToleranceIntroRecap.daily_cost_str` compute per 24 hr loss |
-| **Vision (ViT-Large)**          |           1--3 days           |          `{python} FaultToleranceIntroRecap.vit_ckpt_str`         |   Medium (augmentation state)   |                           \$10--50K per day loss                          |
-| **Archetype B (DLRM at Scale)** |           Continuous          | `{python} FaultToleranceIntroRecap.recsys_table_str` (embeddings) | Very High (embedding freshness) |                          Revenue impact per hour                          |
-| **Speech (Whisper-scale)**      |           3--7 days           |                              5--10 GB                             |              Medium             |                          \$50--200K per day loss                          |
-| **Scientific (AlphaFold)**      |         Days to weeks         |                             10--50 GB                             |     High (exploration state)    |                               Research delay                              |
+| **Model type**                  | **Typical training duration** |                        **Checkpoint size**                        |      **State sensitivity**      |                                **Failure cost**                               |
+|:--------------------------------|:-----------------------------:|:-----------------------------------------------------------------:|:-------------------------------:|:-----------------------------------------------------------------------------:|
+| **Archetype A (GPT-4/Llama-3)** |        Weeks to months        |    `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` (175B)    |  High (position in data order)  | `{python} FaultToleranceIntroRecap.daily_cost_usd_str` compute per 24 hr loss |
+| **Vision (ViT-Large)**          |           1--3 days           |          `{python} FaultToleranceIntroRecap.vit_ckpt_str`         |   Medium (augmentation state)   |                             \$10--50K per day loss                            |
+| **Archetype B (DLRM at Scale)** |           Continuous          | `{python} FaultToleranceIntroRecap.recsys_table_str` (embeddings) | Very High (embedding freshness) |                            Revenue impact per hour                            |
+| **Speech (Whisper-scale)**      |           3--7 days           |                              5--10 GB                             |              Medium             |                            \$50--200K per day loss                            |
+| **Scientific (AlphaFold)**      |         Days to weeks         |                             10--50 GB                             |     High (exploration state)    |                                 Research delay                                |
 
 : **Failure Impact by Model Type**: The cost of training failures varies dramatically by model type, driven by training duration, checkpoint overhead, and the value of accumulated training state. The Archetype A cost is one lost day on the chapter's 10,000-GPU cluster; the vision, speech, and scientific rows give illustrative ranges rather than measured values. These differences demand model-specific fault tolerance strategies. {#tbl-failure-impact-by-model}
 
-Large language model training illustrates how a costly allocation magnifies each hour of lost progress. The chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster at approximately `{python} FaultToleranceIntroRecap.rate_str` incurs `{python} FaultToleranceIntroRecap.daily_cost_str` in compute costs per day. A job checkpointed only once a day can lose up to a full day of progress to one failure, which costs `{python} FaultToleranceIntroRecap.daily_cost_str` in wasted compute plus schedule delay. At the checkpoint interval derived in @sec-fault-tolerance-young-daly, the same failure costs minutes of rework instead of a day. The checkpoint overhead is correspondingly large. At the `{python} FaultToleranceIntroRecap.ckpt_bpp_str`-byte-per-parameter resumable format that the checkpointing analysis uses (BF16 weights, FP32 master weights, and two FP32 Adaptive Moment Estimation (Adam) moments), the 175B-parameter running example writes `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` at every save.
+Large language model training illustrates how a costly allocation magnifies each hour of lost progress. The chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster at approximately `{python} FaultToleranceIntroRecap.rate_usd_str` incurs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in compute costs per day. A job checkpointed only once a day can lose up to a full day of progress to one failure, which costs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in wasted compute plus schedule delay. At the checkpoint interval derived in @sec-fault-tolerance-young-daly, the same failure costs minutes of rework instead of a day. The checkpoint overhead is correspondingly large. At the `{python} FaultToleranceIntroRecap.ckpt_bpp_str`-byte-per-parameter resumable format that the checkpointing analysis uses (BF16 weights, FP32 master weights, and two FP32 Adaptive Moment Estimation (Adam) moments), the 175B-parameter running example writes `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` at every save.
 
 ### Investing in protection {#sec-fault-tolerance-investing-protection}
 
@@ -1456,12 +1456,12 @@ class HotSpareBreakeven:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
-    spare_cost_day_str = fmt_usd(round(spare_cost_day), precision=0)
-    value_per_min_day_str = fmt_usd(round(value_per_min_day, -2), precision=0)
+    spare_cost_day_usd_str = fmt_usd(round(spare_cost_day), precision=0)
+    value_per_min_day_usd_str = fmt_usd(round(value_per_min_day, -2), precision=0)
     breakeven_s_str = fmt_time(round(breakeven_s), "second", precision=0, commas=False, style="word")
 ```
 
-One investment worked through the criterion shows what it decides. Let $\FaultToleranceInvestment$ be a hot-spare node held idle beside the chapter's `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster, so that a failed node's replacement no longer waits for the scheduler to find capacity. Its marginal cost is `{python} HotSpareBreakeven.gpus_per_node_str` GPUs idling all day, about `{python} HotSpareBreakeven.spare_cost_day_str` per day. Its marginal benefit is the recovery time it removes from each failure while every other GPU waits. At the cascade's `{python} FailureCascadeExample.failures_per_day_str`, each minute removed from every recovery is worth about `{python} HotSpareBreakeven.value_per_min_day_str` per day, so the spare pays for itself once it shortens each recovery by about `{python} HotSpareBreakeven.breakeven_s_str`, provided it is refilled before the next failure arrives some `{python} FailureCascadeExample.mtbf_hours_str` later. The same node beside an eight-GPU job, whose GPU-only MTBF in @tbl-cluster-mtbf-scaling is `{python} ClusterMtbfScaling.mtbf0_str`, would sit idle far longer than it could ever save. Scale reverses the verdict on the same hardware. That reversal reflects the first of three rules of failure at scale.
+One investment worked through the criterion shows what it decides. Let $\FaultToleranceInvestment$ be a hot-spare node held idle beside the chapter's `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster, so that a failed node's replacement no longer waits for the scheduler to find capacity. Its marginal cost is `{python} HotSpareBreakeven.gpus_per_node_str` GPUs idling all day, about `{python} HotSpareBreakeven.spare_cost_day_usd_str` per day. Its marginal benefit is the recovery time it removes from each failure while every other GPU waits. At the cascade's `{python} FailureCascadeExample.failures_per_day_str`, each minute removed from every recovery is worth about `{python} HotSpareBreakeven.value_per_min_day_usd_str` per day, so the spare pays for itself once it shortens each recovery by about `{python} HotSpareBreakeven.breakeven_s_str`, provided it is refilled before the next failure arrives some `{python} FailureCascadeExample.mtbf_hours_str` later. The same node beside an eight-GPU job, whose GPU-only MTBF in @tbl-cluster-mtbf-scaling is `{python} ClusterMtbfScaling.mtbf0_str`, would sit idle far longer than it could ever save. Scale reverses the verdict on the same hardware. That reversal reflects the first of three rules of failure at scale.
 
 ::: {#psp-fault-tolerance-three-rules-failure-at-scale .callout-perspective title="Three rules of failure at scale"}
 
@@ -2129,7 +2129,7 @@ Verify your understanding of how failure rate and checkpoint cost set the optima
 
 ## Failure Detection and Recovery {#sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54}
 
-A GPU silently hangs, dropping its utilization to zero while its peer GPUs wait indefinitely at an AllReduce barrier. On the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster, every minute the system takes to notice this hung rank and reboot the node costs about `{python} FaultToleranceIntroRecap.idle_cost_per_min_str` in idle compute. Checkpoints preserve state, but the recovery process itself determines how much compute a failure wastes. In the accounting of the Fleet Law (@eq-fleet-law), that waiting belongs to the synchronization term $\SynchronizationTime(\DeviceCount)$. Every surviving rank idles at the barrier until the group is whole again, so detection, restart, and reload add directly to step time averaged over the run. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges the same time to runtime goodput, the share of a job's held allocation spent on steps a checkpoint retains.
+A GPU silently hangs, dropping its utilization to zero while its peer GPUs wait indefinitely at an AllReduce barrier. On the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster, every minute the system takes to notice this hung rank and reboot the node costs about `{python} FaultToleranceIntroRecap.idle_cost_per_min_usd_str` in idle compute. Checkpoints preserve state, but the recovery process itself determines how much compute a failure wastes. In the accounting of the Fleet Law (@eq-fleet-law), that waiting belongs to the synchronization term $\SynchronizationTime(\DeviceCount)$. Every surviving rank idles at the barrier until the group is whole again, so detection, restart, and reload add directly to step time averaged over the run. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges the same time to runtime goodput, the share of a job's held allocation spent on steps a checkpoint retains.
 
 @Eq-recovery-time decomposes recovery time into four primary components:
 
@@ -2559,10 +2559,10 @@ class StragglerTax:
     straggler_step_str = fmt(straggler_step_s, precision=0, commas=False)
     healthy_gpus_str = fmt(healthy_gpus, precision=0)
     effective_speed_str = fmt(effective_speed, precision=1, commas=False)
-    straggler_frac_str = fmt_percent(straggler_frac_pct / 100, precision=1, commas=False, style='prose')
+    straggler_frac_pct_str = fmt_percent(straggler_frac_pct / 100, precision=1, commas=False, style='prose')
     throughput_loss_str = fmt_int(throughput_loss_pct, commas=False)
-    gpu_cost_str = fmt_usd(gpu_cost_per_hour, precision=0, commas=False, per="GPU-hour")
-    wasted_cost_str = fmt_usd(wasted_cost_per_hour, precision=0, per="hour")
+    gpu_cost_usd_str = fmt_usd(gpu_cost_per_hour, precision=0, commas=False, per="GPU-hour")
+    wasted_cost_usd_per_hr_str = fmt_usd(wasted_cost_per_hour, precision=0, per="hour")
 ```
 
 ::: {.column-margin}
@@ -2582,8 +2582,8 @@ class StragglerTax:
 **Math**:
 
 - Normal step time: `{python} StragglerTax.normal_step_str` second; straggler step time: `{python} StragglerTax.straggler_step_str` seconds
-- Effective cluster speed: 1 step $\div$ `{python} StragglerTax.straggler_step_str` s = `{python} StragglerTax.effective_speed_str` steps/sec (`{python} StragglerTax.throughput_loss_str` percent throughput loss from `{python} StragglerTax.straggler_frac_str` of the hardware)
-- Hourly idle compute waste: `{python} StragglerTax.n_gpus_str` GPUs $\times$ `{python} StragglerTax.throughput_loss_str`% $\times$ `{python} StragglerTax.gpu_cost_str` = `{python} StragglerTax.wasted_cost_str`
+- Effective cluster speed: 1 step $\div$ `{python} StragglerTax.straggler_step_str` s = `{python} StragglerTax.effective_speed_str` steps/sec (`{python} StragglerTax.throughput_loss_str` percent throughput loss from `{python} StragglerTax.straggler_frac_pct_str` of the hardware)
+- Hourly idle compute waste: `{python} StragglerTax.n_gpus_str` GPUs $\times$ `{python} StragglerTax.throughput_loss_str`% $\times$ `{python} StragglerTax.gpu_cost_usd_str` = `{python} StragglerTax.wasted_cost_usd_per_hr_str`
 
 **Systems insight**: Replacement is worthwhile only when the expected time saved exceeds recovery and replay costs. Suppose the slowdown is expected to persist for the next $\SlowdownPersistenceUpdateCount$ useful updates, whose step times are $\DegradedStepTime$ on the degraded allocation and $\HealthyStepTime$ after replacement. Once the straggler is detected (so $\FailureDetectionTime$ is already sunk), the simplified break-even condition is $\SlowdownPersistenceUpdateCount(\DegradedStepTime - \HealthyStepTime) > \JobRestartTime + \CheckpointLoadTime + \RecoveryWarmupTime + \LostWorkReplayTime$, combining the post-detection recovery terms of @eq-recovery-time with $\LostWorkReplayTime$, the time to replay uncheckpointed steps. If the job writes a graceful checkpoint before draining the slow rank, $\CheckpointWriteTime$ replaces $\LostWorkReplayTime$. A short-lived slowdown may clear before replacement pays off; false-positive detection and uncertain persistence also affect the decision. MTBF describes failure recurrence, not how long this slowdown will last.
 
@@ -2865,13 +2865,13 @@ class SpotRecoveryPrices:
     check(0 < spot < on_demand, "spot capacity must be cheaper than on-demand capacity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────
-    spot_str = fmt_usd(spot, precision=2, commas=False, per="GPU-hour")
-    on_demand_str = fmt_usd(on_demand, precision=0, commas=False, per="GPU-hour")
+    spot_usd_str = fmt_usd(spot, precision=2, commas=False, per="GPU-hour")
+    on_demand_usd_str = fmt_usd(on_demand, precision=0, commas=False, per="GPU-hour")
 ```
 
 Hardware faults are not the only event that removes workers from a running job. Cloud providers often price preemptible ("spot") instances below on-demand capacity, with the caveat that they can be reclaimed with little warning. Once workers vanish, recovery faces the same missing-state and membership problems as a hardware failure. An advance notice, when available, can allow a coordinated save or drain before departure and therefore changes the recovery opportunity.
 
-Both fixed-size and elastic jobs can recover from preemption using checkpoints, but a fixed-size job must regain its required allocation before restarting. An elastic job can instead resume at reduced scale if enough capacity remains and the training invariants survive the resize. Recovery still pays for detection, state restoration, and group reconstruction; repeated reclamations can erase the apparent price advantage. At the reference fleet prices of `{python} SpotRecoveryPrices.spot_str` for spot capacity against `{python} SpotRecoveryPrices.on_demand_str` for on-demand capacity, the savings can outweigh the lost work and resizing delays; @sec-fleet-orchestration-spot-instances develops the full spot-versus-on-demand cost model. Outside the data center, mobile and edge training push worker churn further by treating mid-round departure as the normal operating condition rather than an occasional preemption (lighthouse \ref{lhs-fault-tolerance-archetype-c-federated-mobilenet-client-dropout}).
+Both fixed-size and elastic jobs can recover from preemption using checkpoints, but a fixed-size job must regain its required allocation before restarting. An elastic job can instead resume at reduced scale if enough capacity remains and the training invariants survive the resize. Recovery still pays for detection, state restoration, and group reconstruction; repeated reclamations can erase the apparent price advantage. At the reference fleet prices of `{python} SpotRecoveryPrices.spot_usd_str` for spot capacity against `{python} SpotRecoveryPrices.on_demand_usd_str` for on-demand capacity, the savings can outweigh the lost work and resizing delays; @sec-fleet-orchestration-spot-instances develops the full spot-versus-on-demand cost model. Outside the data center, mobile and edge training push worker churn further by treating mid-round departure as the normal operating condition rather than an occasional preemption (lighthouse \ref{lhs-fault-tolerance-archetype-c-federated-mobilenet-client-dropout}).
 
 ::: {#lhs-fault-tolerance-archetype-c-federated-mobilenet-client-dropout .callout-lighthouse title="Archetype C (Federated MobileNet): Dropout as the normal case"}
 
@@ -2983,9 +2983,9 @@ class ReplicaAvailability:
     check(3.6 < down1_h / 24 < 3.7, "margin ladder shows 3.65 days for one replica")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────
-    a1_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
-    a2_str = fmt_percent(a2, precision=2, commas=False, style="prose")
-    a3_str = fmt_percent(a3, precision=4, commas=False, style="prose")
+    a1_pct_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
+    a2_pct_str = fmt_percent(a2, precision=2, commas=False, style="prose")
+    a3_pct_str = fmt_percent(a3, precision=4, commas=False, style="prose")
     down1_str = fmt_time(down1_h / 24, "day", precision=2, commas=False, style="word")
     down2_str = fmt_time(down2_h * 60, "minute", precision=1, commas=False, style="word")
     down3_str = fmt_time(down3_h * 3600, "second", precision=1, commas=False, style="word")
@@ -2997,7 +2997,7 @@ $$ \RedundantServiceAvailability= 1 - (1 - \ReplicaAvailability)^{\RedundantRepl
 
 where $\RedundantReplicaCount$ is the number of replicas.
 
-For a single replica, availability of `{python} ReplicaAvailability.a1_str` corresponds to `{python} ReplicaAvailability.down1_str` of downtime per year. Adding independent replicas changes the tail of the failure distribution quickly. Two replicas give `{python} ReplicaAvailability.a2_str`, or `{python} ReplicaAvailability.down2_str` of downtime per year, and three replicas give `{python} ReplicaAvailability.a3_str`, or `{python} ReplicaAvailability.down3_str`. The arithmetic assumes independent failures and enough capacity on any surviving replica to meet the service target; shared power, shared networking, and shared software bugs reduce actual availability below these theoretical values.
+For a single replica, availability of `{python} ReplicaAvailability.a1_pct_str` corresponds to `{python} ReplicaAvailability.down1_str` of downtime per year. Adding independent replicas changes the tail of the failure distribution quickly. Two replicas give `{python} ReplicaAvailability.a2_pct_str`, or `{python} ReplicaAvailability.down2_str` of downtime per year, and three replicas give `{python} ReplicaAvailability.a3_pct_str`, or `{python} ReplicaAvailability.down3_str`. The arithmetic assumes independent failures and enough capacity on any surviving replica to meet the service target; shared power, shared networking, and shared software bugs reduce actual availability below these theoretical values.
 
 ::: {.column-margin}
 ![](images/svg/vol2_fault_tolerance_margin_004.svg){width="100%" fig-alt="Time ladder showing annual downtime dropping from 3.65 days with one replica to 52.6 minutes with two and 31.5 seconds with three."}
@@ -3235,12 +3235,12 @@ class ModelFallbackCascade:
     vit_params_str = fmt(vit_params_m, precision=0)
     effnet_params_str = fmt(effnet_params_m, precision=0)
     mobilenet_params_str = fmt(mobilenet_params_m, precision=1)
-    vit_top1_str = fmt_percent(round(vit_top1 * 100) / 100, precision=0, style="prose")
-    effnet_top1_str = fmt_percent(round(effnet_top1 * 100) / 100, precision=0, style="prose")
-    mobilenet_top1_str = fmt_percent(round(mobilenet_top1 * 100) / 100, precision=0, style="prose")
+    vit_top1_pct_str = fmt_percent(round(vit_top1 * 100) / 100, precision=0, style="prose")
+    effnet_top1_pct_str = fmt_percent(round(effnet_top1 * 100) / 100, precision=0, style="prose")
+    mobilenet_top1_pct_str = fmt_percent(round(mobilenet_top1 * 100) / 100, precision=0, style="prose")
 ```
 
-In an image classification cascade, the primary path might run a ViT-Large model with `{python} ModelFallbackCascade.vit_params_str` million parameters and `{python} ModelFallbackCascade.vit_top1_str` ImageNet top-1 accuracy. Under pressure, it might fall back to EfficientNet-B4 with `{python} ModelFallbackCascade.effnet_params_str` million parameters and `{python} ModelFallbackCascade.effnet_top1_str` accuracy, then fall back again to MobileNet-V3-Large with `{python} ModelFallbackCascade.mobilenet_params_str` million parameters and `{python} ModelFallbackCascade.mobilenet_top1_str` accuracy when only minimal classification remains affordable. If even that path cannot meet the SLO, the service can return cached labels, a coarse category, or "classification unavailable" rather than blocking the request indefinitely. For that ladder to be real rather than aspirational, the production system must keep multiple models deployed, route requests to the appropriate level, monitor fallback frequency, and measure the quality impact of each level.
+In an image classification cascade, the primary path might run a ViT-Large model with `{python} ModelFallbackCascade.vit_params_str` million parameters and `{python} ModelFallbackCascade.vit_top1_pct_str` ImageNet top-1 accuracy. Under pressure, it might fall back to EfficientNet-B4 with `{python} ModelFallbackCascade.effnet_params_str` million parameters and `{python} ModelFallbackCascade.effnet_top1_pct_str` accuracy, then fall back again to MobileNet-V3-Large with `{python} ModelFallbackCascade.mobilenet_params_str` million parameters and `{python} ModelFallbackCascade.mobilenet_top1_pct_str` accuracy when only minimal classification remains affordable. If even that path cannot meet the SLO, the service can return cached labels, a coarse category, or "classification unavailable" rather than blocking the request indefinitely. For that ladder to be real rather than aspirational, the production system must keep multiple models deployed, route requests to the appropriate level, monitor fallback frequency, and measure the quality impact of each level.
 
 Recommendation and ranking systems use the same pattern when a complex deep learning model falls back to a top-n popularity list, a linear ranker, or a cached response during primary serving failures. Complex models often fight for the last mile of accuracy while simple heuristics provide the bulk of the utility, so the fallback path must be monitored as a first-class quality signal rather than treated as a silent failover. Otherwise the product appears healthy while quality is silently traded for availability.
 
@@ -3505,7 +3505,7 @@ class Opt175BCaseStudy:
     auto_restarts_str = fmt(auto_restarts, precision=0)
     hosts_cycled_str = fmt(hosts_cycled, precision=0)
     tflops_per_gpu_str = fmt(tflops_per_gpu, precision=0)
-    peak_fraction_str = fmt_percent(round(peak_fraction * 100) / 100, precision=0, style="prose")
+    peak_fraction_pct_str = fmt_percent(round(peak_fraction * 100) / 100, precision=0, style="prose")
 ```
 
 Training a 175-billion-parameter language model across `{python} Opt175BCaseStudy.gpus_str` GPUs for two months, keeping a 4,096-chip supercomputer slice routable despite daily hardware faults, and serving low-latency recommendations across dozens of microservices each stress a different layer of the fault-tolerance stack. Public operational reports from Meta, Google, and Netflix show how production fleets combine failure detection, state preservation, topology reconfiguration, and chaos testing at scale. Their reported numbers are operational magnitudes that expose the design pressure on each system rather than universal hardware constants.
@@ -3516,7 +3516,7 @@ Over two months of training the Open Pre-trained Transformer (OPT-175B) on `{pyt
 
 During the OPT run, the team monitored progress through train-log freshness checks. The public logbook records a 15-minute modified-file threshold, later relaxed to one hour, as part of restart monitoring [@opt2022logbook]. For a hang that raised no error, this threshold contributed to $\FailureDetectionTime$; polling and response delays could extend the wait before restart. The logbook illustrates the trade-off of @eq-timeout-calculation in operational form, since relaxing the threshold reduced sensitivity to delayed logs while allowing longer idle windows.
 
-Recovery procedures also had to account for loss spikes associated with numerical instability. Unlike a fail-stop event, this symptom made recent model state suspect without identifying a failed device. The team combined rollback to an earlier checkpoint with a lower learning rate to recover from divergence [@opt2022logbook]. The paper separately reports approximately `{python} Opt175BCaseStudy.tflops_per_gpu_str` TFLOP/s per A100 (about `{python} Opt175BCaseStudy.peak_fraction_str` of dense FP16 peak) [@zhang2022opt]; that execution-rate metric alone does not establish end-to-end useful throughput after interruptions and replay. The enduring lesson is the distinction between recovery paths. A failed device calls for replacement and restoration of valid state, while numerical divergence can require an older checkpoint and a changed optimization policy. Retaining checkpoint history makes that second path possible.
+Recovery procedures also had to account for loss spikes associated with numerical instability. Unlike a fail-stop event, this symptom made recent model state suspect without identifying a failed device. The team combined rollback to an earlier checkpoint with a lower learning rate to recover from divergence [@opt2022logbook]. The paper separately reports approximately `{python} Opt175BCaseStudy.tflops_per_gpu_str` TFLOP/s per A100 (about `{python} Opt175BCaseStudy.peak_fraction_pct_str` of dense FP16 peak) [@zhang2022opt]; that execution-rate metric alone does not establish end-to-end useful throughput after interruptions and replay. The enduring lesson is the distinction between recovery paths. A failed device calls for replacement and restoration of valid state, while numerical divergence can require an older checkpoint and a changed optimization policy. Retaining checkpoint history makes that second path possible.
 
 ### Google TPU pod resilience {#sec-fault-tolerance-reliability-reliability-google-tpu-pod-resilience}
 
