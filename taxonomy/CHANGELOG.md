@@ -6,6 +6,8 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (November 2026)
 
+- Book-alignment and definition review for the architectures chapter's tokenization and mixture-of-experts material and the distributed training chapter's alignment and critic-free online RL material: tokenization's cost now follows vocabulary size for the embedding and output projection and the tokenizer for sequence length; expert routing covers token choice and expert choice and states that per-expert load is known only at run time; GRPO's advantage is normalized by the group mean and standard deviation; RL rollout records the longest-response tail of synchronous training. Add embedding weight tying. Book links for these passages extend to active parameters, embeddings, expert capacity, all-to-all, load balancing, RL training co-location, RLVR, policy staleness, and the reward model. The accepted review and its sources are retained in `reviews/book-alignment/`.
+
 - Resolve the coalescing/bank-conflict compound entry, graph-tracing versus JIT scope, and risk-acceptance criteria versus ALARP. Withdraw unsupported safety relationships rather than satisfying an arbitrary edge quota. Preserve identifiers and record affected assignments for scope review.
 - Distinguish search terms from synonyms across exports and the explorer. Explicit source-backed term decisions classify selected narrower methods and implementations; unassessed legacy terms do not assert lexical equivalence.
 - Extend the public maintenance interface to additions, moves, explicit splits, merges/retirements, term decisions, and draft version transitions. Add local versioned archives, a complete mechanical review inventory, and a prospective human-review protocol.
