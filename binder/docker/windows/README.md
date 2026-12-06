@@ -6,7 +6,7 @@ This directory contains the Windows Server 2022 container configuration for buil
 
 - **Base Image**: Windows Server 2022 LTSC
 - **PowerShell**: 7.4.1 (ZIP install, container-safe)
-- **Quarto**: 1.9.27 (Scoop)
+- **Quarto**: latest stable release, resolved at build time (Scoop)
 - **Python**: 3.13.1 + production dependencies
 - **TeX Live**: 2025 snapshot with required packages
 - **R**: 4.5.2 + R Markdown packages

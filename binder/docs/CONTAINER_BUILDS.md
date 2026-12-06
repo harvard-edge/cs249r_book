@@ -103,7 +103,7 @@ gh workflow run book-build-container.yml \
 - **TeX Live**: Full distribution (texlive-full)
 - **R**: R-base with all required packages
 - **Python**: Python 3.13 with all requirements
-- **Quarto**: Version 1.9.27
+- **Quarto**: latest stable release, resolved at build time
 - **Tools**: Inkscape, Ghostscript, fonts
 
 #### Windows Container
@@ -111,7 +111,7 @@ gh workflow run book-build-container.yml \
 - **TeX Live**: MiKTeX distribution
 - **R**: R-base with all required packages
 - **Python**: Python 3.x with all requirements
-- **Quarto**: Version 1.9.27
+- **Quarto**: latest stable release, resolved at build time
 - **Tools**: Inkscape, Ghostscript, Chocolatey package manager
 
 ### Environment Variables
