@@ -218,7 +218,7 @@ try {
       await stop.waitFor({state: 'visible', timeout: 10_000});
       await stop.waitFor({state: 'hidden', timeout: 240_000});
       // A busy shared model makes the reader count down and retry once; wait for it.
-      const countdown = page.locator('#socratiq-reader .reader-error-text', {hasText: 'Trying again in'});
+      const countdown = page.locator('#socratiq-reader .reader-error-text', {hasText: 'Trying again automatically'});
       if (await countdown.isVisible()) {
         await stop.waitFor({state: 'visible', timeout: 130_000});
         await stop.waitFor({state: 'hidden', timeout: 240_000});
