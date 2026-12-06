@@ -177,3 +177,13 @@ test('a provider stop such as a content filter does not keep partial text', asyn
   assert.match(error.message, /could not finish/);
   assert.equal(error.partialAnswer, undefined);
 });
+
+test('the mode template and its length come last in the system prompt', () => {
+  for (const mode of TUTOR_MODES) {
+    const prompt = buildTutorSystemPrompt({ mode, level: 'beginner', url });
+    const marker = prompt.indexOf(MODE_MARKERS[mode]);
+    assert.ok(marker > prompt.indexOf(LEVEL_GUIDANCE.beginner), `${mode} template follows level guidance`);
+    assert.ok(prompt.trimEnd().endsWith('never the parts this mode requires.'), `${mode} ends with its length rule`);
+    assert.ok(prompt.slice(marker).includes(`at most ${MODE_WORD_LIMITS[mode]} words in total`));
+  }
+});

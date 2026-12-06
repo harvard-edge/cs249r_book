@@ -188,7 +188,7 @@ try {
       const receipt = pending[before];
       const failed = await page.locator('#socratiq-reader .reader-error-text').isVisible();
       await page.waitForTimeout(300);
-      const rendered = failed ? '' : (await page.locator('#socratiq-reader .reader-answer').last().innerText()).trim();
+      const rendered = failed ? '' : (await page.locator('#socratiq-reader .reader-answer').last().textContent()).trim();
       const answer = streamedMarkdown(receipt?.rawBody);
       const system = receipt?.request?.messages?.[0]?.content || '';
       const record = {
