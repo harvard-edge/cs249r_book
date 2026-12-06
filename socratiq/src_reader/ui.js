@@ -54,6 +54,8 @@ const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 're
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
+// A sentence asking the reader to restate ("Now restate the key step in your own words.").
+const RESTATE_REQUEST = /^\W*(?:now,?\s+|please\s+|so,?\s+|next,?\s+)?(?:can you\s+|could you\s+|try to\s+)?(?:re-?state|put)\b[^.?!]*\b(?:own words|key step|answer)\b/i;
 const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**
@@ -1158,7 +1160,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       // Words already on screen (the question and the selected passage) give nothing away.
       const known = `${check?.current?.question || ''} ${requestSource?.quote || ''}`;
       const redacted = redactKeyTermLeaks(text, helpKey, { question: known, nudge: false }).text;
-      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: known });
+      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: known, glossary: true });
       const body = scrubbed.text.replace(HELP_WITHHELD, '').trim();
       // Whatever was left out, the reader is told so.
       return scrubbed.removed || redacted.includes(HELP_WITHHELD) ? `${body}${body ? '\n\n' : ''}${HELP_WITHHELD}` : scrubbed.text;
@@ -1241,7 +1243,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
       if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct'
         && !coversKey(reply.visible, requestCheck.key, { question: requestCheck.question, attempt: question })) {
-        const body = reply.visible.split(/\n{2,}/).filter(part => !/\brestate\b/i.test(part)).join('\n\n').trim();
+        // Only the model's own request to restate is dropped (one is added after the answer).
+        const body = reply.visible.split(/\n/).map(line => line.split(/(?<=[.!?])[ \t]+/)
+          .filter(part => !RESTATE_REQUEST.test(part)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         reply.visible = `${body}${body ? '\n\n' : ''}**Answer:** ${keyAnswer}\n\nRestate the key step in your own words.`;
       } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
         // Without a key, an answer the model did not mark as given is not claimed as shown:
@@ -1252,7 +1256,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (mode === 'check-respond' && verdict === 'correct' && !(hintRequest && !lastTry)) {
         const decision = hintRequest ? { accepted: false, reason: 'evidence' } : verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question });
         if (!decision.accepted) {
-          const answerKey = normalizeCheckKey(requestCheck?.key)?.answer;
+          const answerKey = keyAnswer;
           if (lastTry && answerKey) {
             // The answer is due: show it from the key rather than unconfirmed praise.
             verdict = 'revealed';

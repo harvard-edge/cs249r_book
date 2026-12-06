@@ -338,11 +338,14 @@ export function findKeyTermLeaks(feedback, key, { question = '', attempt = '' } 
 
 // A line that starts a written-out key in any format: "Answer:", "**Key points:**",
 // a YAML field, or a table header such as "| Answer | Points |".
-// A label that names the answer, at the start of a line: up to two words before
-// "answer" ("Sample answer", "The short answer", never "your answer"), a heading or a
-// bold-only line, an optional parenthetical, then ":", "|", a dash, or the line's end.
-const KEY_LABEL_NAMES = String.raw`(?:(?:(?!(?:your|my)\b)[a-z]+[ \t]+){0,2}answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|key[ \t_-]*ideas?|misconceptions|notes?|solution|socratiq[ \t_-]*notes)`;
-const KEY_LABEL_LINE = new RegExp(String.raw`^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*${KEY_LABEL_NAMES}(?:[ \t]*\([^)\n]{0,40}\))?[ \t]*(?:\*\*|__)?[ \t]*(?:[:|]|[-–—](?=[ \t])|(?=[ \t]*$))`, 'im');
+// A label at the start of a line, after bullets or heading marks: "answer" with an
+// optional "the" and one qualifier ("Sample answer", "The short answer"; never "your
+// answer" or "Good answer"), or a notes field name; then an optional parenthetical,
+// and ":", "|", a dash, or the line's end (a heading or a bold-only line).
+// The bullet prefix takes one mark at a time: nested quantifiers backtrack
+// exponentially on long rule lines ("----", "|---|---|").
+const KEY_LABEL_NAMES = String.raw`(?:(?:the[ \t]+)?(?:(?:sample|short|full|complete|final|reference|expected|correct|model|ideal|suggested|brief|official)[ \t]+)?answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|key[ \t_-]*ideas?|misconceptions|notes?|solution|socratiq[ \t_-]*notes)`;
+const KEY_LABEL_LINE = new RegExp(String.raw`^[ \t]*(?:[-*>#|][ \t]*)*(?:\*\*|__)?[ \t]*${KEY_LABEL_NAMES}(?:[ \t]*\([^)\n]{0,40}\))?[ \t]*(?:\*\*|__)?[ \t]*(?:[:|]|[-–—](?=[ \t])|(?=[ \t]*$))`, 'im');
 // Common words that say nothing about an answer (stemmed when used).
 const FILLER = 'about after also because been before being between both could does each even every from have into just like more most much must only other over rather really same should since some such than that their them then there these they thing this those through under very what when where which while will with would your instead still real need happen';
 const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
@@ -366,13 +369,24 @@ export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
 
 /**
  * Remove a key the model echoed into text the reader sees, whatever its format.
- * Everything from a line that starts a written-out key (see KEY_LABEL_LINE) is
- * cut; with a key, a sentence that repeats six words in a row from its answer,
- * points, or misconceptions (or all of a shorter one, four words or more) is
- * dropped, unless those words are already in the question.
- * Returns { text, removed }.
+ * - A labeled block (see KEY_LABEL_LINE) runs to the next blank line. Answer,
+ *   solution, misconception, and points labels are always cut; nudges ("Key
+ *   point:", "Note:", and in help the glossary headings) stay unless they cover
+ *   half of the key or of one point. The question step keeps no nudge but keeps
+ *   a question inside a cut block.
+ * - With a key, a sentence is dropped if it repeats six words in a row from the
+ *   answer, points, or misconceptions (or all of a 4-5 word item), if it states
+ *   the answer (statesAnswer: half the answer's content words, or most of one
+ *   point's words beyond the question and passage), or, in the question step, if
+ *   it names a key term the passage lacks (namesTerm). A line that is only a
+ *   short key item is dropped.
+ * - Questions: in the question step they stay unless they propose and state the
+ *   answer; in hints, guiding questions are checked only for copied wording and
+ *   key terms.
+ * Words in `question` and `attempt` are the reader's; `passage` only exempts
+ * copied wording. Returns { text, removed }.
  */
-export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage = '', keepQuestions = false, misconceptions = true, keyTerms = false } = {}) {
+export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage = '', keepQuestions = false, misconceptions = true, keyTerms = false, glossary = false } = {}) {
   let result = String(text ?? '');
   let removed = false;
   const normalized = normalizeCheckKey(key);
@@ -444,7 +458,11 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
     // Only a single nudge ("Key point:", "Note:") can be kept, and only if it covers less
     // than half of the key and of each point, counting the passage's words.
     // A question needs no asides, so in the question step (keyTerms) no nudge is kept.
-    const nudgeLabel = /\b(?:point|note)\b/i.test(label[0]) && !/answer|idea/i.test(label[0]);
+    // Labels that are not the key's own fields are nudges: "Key point", "Key idea",
+    // "Note", and in help (glossary) also the plural "Key ideas", "Notes", "Key terms"
+    // headings a Simplify reply uses. Answers, solutions, misconceptions, and lists of
+    // points are always the key.
+    const nudgeLabel = !/answer|solution|misconception|socratiq|\bpoints\b/i.test(label[0]) && (glossary || !/\b(?:ideas|notes|terms)\b/i.test(label[0]));
     let keep = verdictOnly;
     if (nudgeLabel && normalized && !keyTerms) {
       const blockWords = new Set(wordsOf(block));
@@ -452,10 +470,16 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
       keep = share(keyWords) < 0.5 && pointWords.every(set => share(set) < 0.5);
     }
     if (keep) { cursor = end; continue; }
+    // In the question step, a question inside a cut block (a "Note:" line right above
+    // it) is kept unless it proposes and states the answer.
+    const questions = keepQuestions
+      ? block.slice(label[0].length).split(/(?<=[.!?]["'”’)\]*_]*)\s+/).map(part => part.trim())
+        .filter(part => /\?["'”’)\]*_]*$/.test(part) && !(PROPOSAL_QUESTION.test(part) && statesAnswer(part))).join(' ')
+      : '';
     const head = result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
-    const tail = result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim();
+    const tail = `${questions}${questions ? '\n\n' : ''}${result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim()}`.trim();
     result = `${head}${head && tail ? '\n\n' : ''}${tail}`;
-    cursor = head.length;
+    cursor = head.length + (head && tail ? 2 : 0) + questions.length;
     removed = true;
   }
   if (!normalized) return { text: result, removed };
@@ -467,9 +491,11 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
     // A question is kept even if it echoes the key's wording ("Why does X fall?" asks),
     // unless it proposes the answer ("Is it because ...?", "Does X ...?") and states it.
     const kept = sentences.filter(sentence => {
-      if (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) {
-        return !(PROPOSAL_QUESTION.test(sentence) && statesAnswer(sentence));
-      }
+      const asks = /\?["'”’)\]*_\s]*$/.test(sentence);
+      if (keepQuestions && asks) return !(PROPOSAL_QUESTION.test(sentence) && statesAnswer(sentence));
+      // A guiding question in a hint may use a point's words ("Does a faster step
+      // guarantee ...?"); only copied key wording or a key term removes it.
+      if (asks) return !(echoes(sentence) || namesTerm(sentence));
       return !(statesAnswer(sentence) || echoes(sentence) || namesTerm(sentence));
     });
     if (kept.length !== sentences.length) removed = true;

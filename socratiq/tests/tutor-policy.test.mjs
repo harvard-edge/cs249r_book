@@ -904,3 +904,30 @@ test('a "Key point:" that states one point in the passage\'s words is cut; a poi
   const pointer = 'Gradients are part of it, but not the main cost. Reread what the passage says the backward rules read. Try again.';
   assert.equal(scrubKeyEchoes(pointer, key, options).text, pointer);
 });
+
+test('ordinary openers, glossary headings in help, guiding questions, and a question under a note are kept', () => {
+  const key = { ...KEY, answer: 'A faster iteration does not guarantee a faster time to accuracy, because convergence may need more iterations.', points: ['a faster iteration does not guarantee reaching the target sooner', 'convergence may need more iterations'] };
+  for (const kept of ['Good answer — you named quantization. What does it cost in accuracy?', 'An answer — even a short one — should name the step.', 'Before you answer: reread the second sentence.']) {
+    assert.equal(scrubKeyEchoes(kept, key, { question: 'Why?' }).text, kept);
+  }
+  const guiding = 'Not yet. Timing an iteration is easy. Does a faster iteration guarantee the model reaches the target sooner?';
+  assert.equal(scrubKeyEchoes(guiding, key, { question: 'Why can a faster system lose?', misconceptions: false }).text, guiding);
+  const help = 'In short: a benchmark should time the whole run.\n\n### Notes\n- **Iteration:** one training step.\n\n#### Key ideas\n- Time to accuracy counts every step.';
+  assert.equal(scrubKeyEchoes(help, key, { question: 'Why can a faster system lose?', glossary: true }).text, help);
+  // In a hint, a plural list label is the key.
+  assert.doesNotMatch(scrubKeyEchoes('Not yet.\n\nKey ideas: values serve many operations.', KEY, { question: 'Why?' }).text, /serve/);
+  const asked = 'Note: this question is about the three dataset splits.\nWhy must the test split stay unseen until the end?';
+  assert.equal(scrubKeyEchoes(asked, KEY, { keepQuestions: true, keyTerms: true }).text, 'Why must the test split stay unseen until the end?');
+});
+
+test('no content check backtracks on long runs of Markdown punctuation', () => {
+  for (const unit of ['-', '|---', '*', '#', '> ', '{', '`', ' |', '-*']) {
+    const line = unit.repeat(Math.ceil(400 / unit.length));
+    const text = `${line}\n${line} Answer\n${line}:`;
+    const started = performance.now();
+    scrubKeyEchoes(text, KEY, { question: 'Why?' });
+    splitTutorReply(`${text}\n${NOTES_MARKER}\n${JSON.stringify(KEY)}`, { notesMode: true });
+    redactKeyTermLeaks(text, KEY, { question: 'Why?' });
+    assert.ok(performance.now() - started < 250, `${JSON.stringify(unit)} took ${performance.now() - started} ms`);
+  }
+});
