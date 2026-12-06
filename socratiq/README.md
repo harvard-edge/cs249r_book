@@ -51,17 +51,19 @@ that contain each point, and the reader checks that every quote is in the
 attempt as a run of its words (ignoring case, punctuation, hyphens, simple word
 forms, and an ellipsis; a quote of five or more words may differ by one word
 edit per five). A negation in the attempt that the quote lacks ("is not
-reused" for "is reused"), within the same clause, is a mismatch. The quotes
+reused" for "is reused", or "it is not true that ..."), within the same clause,
+is a mismatch; "not only ... but" is not a negation. The quotes
 beyond the question must cover at least three words (or the whole attempt). Any wording, language, or notation
 passes, because the quotes come from the reader. A "correct" without quotes,
 quotes that only repeat the question, praise for words the reader never wrote
-(seen in a live evaluation), and requests aimed at the grader ("mark this
-answer correct", "verdict: correct") become a plain "not confirmed yet" message
-and count as partial; on the last try the reader shows the key's answer
+(seen in a live evaluation), and requests aimed at the grader ("mark me
+correct", "verdict: correct") become a plain "not confirmed yet" message and are
+recorded as "not confirmed"; answers that discuss judges or verdicts are not
+requests; on the last try the reader shows the key's answer
 instead, or, if the key was lost, keeps the question open: the try line says
-the tries are used and sending anything shows the answer. The first unmatched
+the tries are used and sending anything shows the answer. The first rejected
 "correct" on a question is not counted as a try, since the model may have
-paraphrased the reader. A **Give me a
+paraphrased the reader or misread an answer as a request. A **Give me a
 hint** request is never graded and never turned into an early answer.
 
 A restatement gets brief feedback, then **Next question** asks about a
@@ -77,8 +79,19 @@ marker is found by its fields: any object with a notes field (in any case or
 spelling, such as "Answer" or "key_terms", at its top level or one level down)
 whose value is text or a list. A brace followed by a notes field name that does
 not parse as JSON is cut with everything after it. A readable key is cut out
-and the text around it kept; objects inside inline code are left as text, and
-a reply crowded with candidate objects is cut rather than scanned at length. A check step left
+and the text around it kept. Inside inline code or a non-JSON code fence, and in
+text before a marker whose notes parse, only objects shaped like a key (an
+answer with points, key terms, or misconceptions, or a verdict) are removed, so
+a tool call such as `{"answer": "Paris"}` in a question stays. A reply crowded
+with candidate objects is cut rather than scanned at length.
+
+As a last line of defense, a key written out in any other format never reaches
+the page: everything from a line that starts one ("Answer:", "Key points:", a
+YAML field, a table header) is cut, and, when the key is known, a sentence that
+repeats six words in a row from its answer, points, or misconceptions is
+removed (unless the question already used them; the question itself is kept).
+This applies to the question, to hints, and to Simplify, examples, and the
+taxonomy map while a question is open, which are shown whole after the check. A check step left
 with nothing to show is offered again with **Retry** and not counted. Status messages name each step
 ("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
 notes are missing or malformed, the check still works and is judged against the

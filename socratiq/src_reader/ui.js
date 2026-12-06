@@ -31,6 +31,7 @@ import {
   normalizeConfidence,
   normalizeVerdict,
   redactKeyTermLeaks,
+  scrubKeyEchoes,
   splitTutorReply,
   UNCONFIRMED_FEEDBACK,
   verifyCorrectVerdict,
@@ -1141,7 +1142,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // last try is never redacted, whatever verdict the model writes.
     const hintRung = mode === 'check-respond' && requestCheck?.key && requestCheck.attempt <= HINT_LADDER_ATTEMPTS;
     const guardHint = text => (hintRung
-      ? redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question, attemptNumber: requestCheck.attempt }).text
+      ? scrubKeyEchoes(redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question, attemptNumber: requestCheck.attempt }).text,
+        requestCheck.key, { question: requestCheck.question }).text
+      : text);
+    // Help during an open question (Simplify, an example, the taxonomy map) must not
+    // give its answer away either; such a reply is checked whole before it is shown.
+    const helpKey = CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' ? check.current?.key : null;
+    const guardHelp = text => (helpKey
+      ? scrubKeyEchoes(redactKeyTermLeaks(text, helpKey, { question: check?.current?.question, nudge: false }).text, helpKey, { question: check?.current?.question }).text
       : text);
     let usedBackup = false;
     const userTurn = reuseUserTurn || appendUserTurn(question);
@@ -1190,12 +1198,20 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           // Check replies (question, feedback, restatement, answer, summary) appear whole,
           // once their notes are parsed and checked: no key, praise, or give-away word is
           // ever shown and then taken back.
-          if (notesMode) return;
+          if (notesMode || helpKey) return;
           answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true }).visible);
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
       const reply = splitTutorReply(String(answer || ''), { notesMode });
+      if (mode === 'check') {
+        // A key written out in another format (a table, YAML, "Answer: ...") never
+        // reaches the page; the question itself is kept.
+        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true }).text;
+        // A reply sent as one object with a "question" field still has its question.
+        if (!reply.visible.trim() && typeof reply.notes?.question === 'string') reply.visible = reply.notes.question.trim();
+      }
+      if (helpKey) reply.visible = guardHelp(reply.visible);
       let verdict = normalizeVerdict(reply.notes);
       // "Correct" stands only if the model's quotes of the reader's words are really in
       // the attempt and the attempt is not a request to the grader. Otherwise the
@@ -1213,15 +1229,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
             // The answer is due: show it from the key rather than unconfirmed praise.
             verdict = 'revealed';
             unconfirmed = `That could not be confirmed as correct. Here is the answer:\n\n${answerKey}\n\nRestate the key step in your own words.`;
-          } else if (!lastTry && decision.reason === 'evidence' && check?.current && !check.current.recheckUsed) {
-            // The model may have paraphrased the reader instead of quoting them. The first
-            // time on a question, the try is not counted and the reader answers again.
+          } else if (!lastTry && check?.current && !check.current.recheckUsed) {
+            // The model may have paraphrased the reader instead of quoting them (or misread
+            // an answer as a request). The first time on a question, the try is not counted.
             check.current.recheckUsed = true;
             uncounted = true;
-            unconfirmed = 'The feedback on that answer could not be matched to your own words, so this try was not counted. Please answer again in a sentence or two, in your own words.';
+            unconfirmed = decision.reason === 'request'
+              ? `${UNCONFIRMED_FEEDBACK.request} This try was not counted.`
+              : 'The feedback on that answer could not be matched to your own words, so this try was not counted. Please answer again in a sentence or two, in your own words.';
           } else {
             // "Correct" never stands once rejected. Without a key, Show the answer asks for it.
-            verdict = 'partial';
+            verdict = 'not confirmed';
             answerWithheld = lastTry;
             unconfirmed = lastTry
               ? 'Your answer could not be confirmed as correct. Choose Show the answer to see it, then compare it with yours.'
@@ -1332,7 +1350,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       current.confidences = [...current.confidences, hintRequest ? null : pendingConfidence].slice(-6);
       if (!hintRequest) pendingConfidence = null;
       syncConfidenceButtons();
-      const verdict = notes?.verdict === 'asked for a hint' ? 'asked for a hint' : normalizeVerdict(notes);
+      const verdict = ['asked for a hint', 'not confirmed'].includes(notes?.verdict) ? notes.verdict : normalizeVerdict(notes);
       // The last try shows the answer, unless the reader saw none (a rejected "correct" with no key).
       const shown = verdict === 'revealed' || (current.attempts > HINT_LADDER_ATTEMPTS && !answerWithheld);
       current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
@@ -1378,7 +1396,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (check?.phase === 'asking' && triesUsed()) return 'Feedback ready: not confirmed. Your tries are used; choose Show the answer to see it.';
       if (check?.phase === 'restate') return 'Answer shown. Restate it in your own words.';
       const tries = check?.current?.attempts || 0;
-      const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : '';
+      const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : verdict === 'not confirmed' ? ': not confirmed' : '';
       const last = tries >= HINT_LADDER_ATTEMPTS ? ' Your next try shows the answer.' : '';
       if (verdict === 'asked for a hint') return `Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS} ready.${last}`;
       return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.${last}`;

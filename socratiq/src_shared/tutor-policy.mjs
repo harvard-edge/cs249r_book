@@ -115,7 +115,7 @@ export function normalizeConfidence(value) {
 }
 
 // Models vary the marker's case and spacing, or fence it; match all of those.
-const MARKER_PATTERN = /[*_]*%%\s*socratiq[\s_-]*notes\s*%%[*_]*/i;
+const MARKER_PATTERN = /[*_]*%{1,2}\s*socratiq[\s_-]*notes\s*%{1,2}[*_]*|<\s*socratiq[\s_-]*notes\s*>|^[ \t]*#{1,6}[ \t]*socratiq[\s_-]*notes[ \t]*$/im;
 const NOTE_FIELDS = ['answer', 'points', 'verdict', 'evidence', 'keyTerms', 'misconceptions'];
 const dropTrailingFence = text => text.replace(/\n?[ \t]*```(?:json)?[ \t]*$/i, '').trimEnd();
 // A short label the model may write before a bare notes object ("Notes:", "**Answer key:**").
@@ -148,7 +148,18 @@ const notesOf = value => {
 };
 // An object that does not parse is treated as notes when a notes field name appears
 // in it before any nested brace, in any quoting or case.
-const LOOSE_NOTES = /^\{[^{}]{0,600}?["'`]?(?:answer|points|verdict|evidence|key[\s_-]?terms|misconceptions)["'`]?\s*:/i;
+const LOOSE_NOTES = /^\{[^{}]{0,600}?["'`]?(?:answer|points|verdict|evidence|key[\s_-]?terms|misconceptions)["'`]?\s*:\s*["'`\[]/i;
+// An answer key or a verdict, as opposed to an object that merely has an "answer"
+// field (a tool call's result in a Vol III question).
+function keyShaped(value) {
+  const notes = canonicalNotes(value);
+  if (!notes) return false;
+  const lists = ['points', 'keyTerms', 'misconceptions'].some(field => Array.isArray(notes[field]));
+  if ((typeof notes.answer === 'string' && lists) || (lists && Object.keys(notes).length <= 4)) return true;
+  if (typeof notes.verdict === 'string' && ATTEMPT_VERDICT_WORDS.test(notes.verdict)) return true;
+  return Object.values(notes).some(inner => inner && typeof inner === 'object' && !Array.isArray(inner) && keyShaped(inner));
+}
+const ATTEMPT_VERDICT_WORDS = /^\s*(?:correct|partial|partly correct|partially correct|wrong|incorrect|revealed)\s*$/i;
 // A label or fence the model may put just before such notes.
 const NOTES_LEAD = /(?:(?:^|\n)[ \t]*```(?:json)?[ \t]*\n?[ \t]*|(?:^|\n|(?<=[.?!:])[ \t]+)(?:[*_]{1,2})?\b(?:notes|answer key|key|json)\b[^\n:{]{0,20}:[ \t]*(?:[*_]{1,2})?[ \t]*\n?[ \t]*)$/i;
 
@@ -187,7 +198,9 @@ function parseNotes(text) {
 // key is still shown). An object that does not parse is cut with everything after
 // it, so no part of a key is shown. Parsed objects are merged into the notes.
 const FIELD_NAME = /["'`]?(?:answer|points|verdict|evidence|key[\s_-]?terms|misconceptions)["'`]?\s*:/gi;
-function stripBareNotes(raw) {
+// `onlyKeys`: remove only key-shaped objects (used for text before a marker whose
+// notes parsed, where other objects are more likely part of the question).
+function stripBareNotes(raw, { onlyKeys = false } = {}) {
   let visible = raw, notes = null, found = false, from = 0, tries = 0;
   for (let removals = 0; removals < 16; removals += 1) {
     // Only braces with a notes field name soon after them are tried, so a reply full
@@ -198,16 +211,22 @@ function stripBareNotes(raw) {
       while (hit < hits.length && hits[hit] < start) hit += 1;
       if (hit >= hits.length) break;
       if (hits[hit] - start > 2000) continue;
-      // An object inside an inline code span is part of the text (a tool call, a config).
-      const lineStart = visible.lastIndexOf('\n', start) + 1;
-      const ticks = (visible.slice(lineStart, start).match(/`/g) || []).length;
-      const fenced = (visible.slice(0, start).match(/^[ \t]*```/gm) || []).length % 2 === 1;
-      if (ticks % 2 === 1 && !fenced) continue;
       // A reply with this many candidate objects is not a normal reply: hide the rest
       // rather than spend more time (fail closed).
       if (++tries > 200) { cut = { start, object: null }; break; }
+      // Inside inline code or a code fence that is not JSON, an object is part of the
+      // text (a tool call, a config) unless it has the shape of a key.
+      const lineStart = visible.lastIndexOf('\n', start) + 1;
+      const ticks = (visible.slice(lineStart, start).match(/`/g) || []).length;
+      const fences = [...visible.slice(0, start).matchAll(/^[ \t]*```[ \t]*(\w*)/gm)];
+      const inFence = fences.length % 2 === 1;
+      const inCode = (ticks % 2 === 1 && !inFence) || (inFence && !/^(?:json|jsonc|)$/i.test(fences.at(-1)[1]));
       const object = balancedObject(visible, start);
-      if (object ? looksLikeNotes(object.value) : LOOSE_NOTES.test(visible.slice(start, start + 700))) { cut = { start, object }; break; }
+      const strict = onlyKeys || inCode;
+      const isNotes = object
+        ? (strict ? keyShaped(object.value) : looksLikeNotes(object.value))
+        : !strict && LOOSE_NOTES.test(visible.slice(start, start + 700));
+      if (isNotes) { cut = { start, object }; break; }
     }
     if (!cut) break;
     found = true;
@@ -217,8 +236,11 @@ function stripBareNotes(raw) {
     if (!object) { visible = visible.slice(0, cutFrom); break; }
     notes = { ...(notes || {}), ...notesOf(object.value) };
     from = cutFrom;
-    const after = visible.slice(object.end).replace(/^[ \t]*\n?[ \t]*```[ \t]*(?=\n|$)/, '');
-    visible = `${visible.slice(0, cutFrom).trimEnd()}${after.trim() ? `\n\n${after.trim()}` : ''}`;
+    let after = visible.slice(object.end).replace(/^[ \t]*\n?[ \t]*```[ \t]*(?=\n|$)/, '');
+    let head = visible.slice(0, cutFrom);
+    // A key in backticks leaves no empty code span behind.
+    if (/`[ \t]*$/.test(head) && /^[ \t]*`/.test(after)) { head = head.replace(/`[ \t]*$/, ''); after = after.replace(/^[ \t]*`/, ''); }
+    visible = `${head.trimEnd()}${after.trim() ? `\n\n${after.trim()}` : ''}`;
   }
   return { visible: dropTrailingLabel(dropTrailingFence(visible.trim())), notes, found };
 }
@@ -236,10 +258,11 @@ export function splitTutorReply(text, { streaming = false, notesMode = false } =
   if (marker) {
     const before = dropTrailingFence(raw.slice(0, marker.index).trimEnd());
     const notes = canonicalNotes(parseNotes(raw.slice(marker.index + marker[0].length)));
-    if (!notesMode || notes) return { visible: before, notes };
-    // The marker's notes did not parse: they may have been written, unmarked, before it.
-    const stripped = stripBareNotes(before);
-    return { visible: stripped.visible, notes: stripped.notes };
+    if (!notesMode) return { visible: before, notes };
+    // Notes may also have been written, unmarked, before the marker: always remove a
+    // key there; other objects only when the marker's notes did not parse.
+    const stripped = stripBareNotes(before, { onlyKeys: Boolean(notes) });
+    return { visible: stripped.visible, notes: notes || stripped.notes };
   }
   if (!notesMode) return { visible: raw, notes: null };
   const stripped = stripBareNotes(raw);
@@ -264,7 +287,7 @@ const VERDICT_SYNONYMS = Object.freeze({
 });
 
 // Verdicts recorded per attempt in the application's record.
-export const ATTEMPT_VERDICTS = Object.freeze(['correct', 'partial', 'wrong', 'revealed', 'asked for a hint']);
+export const ATTEMPT_VERDICTS = Object.freeze(['correct', 'partial', 'wrong', 'revealed', 'asked for a hint', 'not confirmed']);
 
 export function normalizeVerdict(notes) {
   const raw = notes && typeof notes === 'object' ? String(notes.verdict || '').toLowerCase().trim().replace(/[\s_-]+/g, ' ') : '';
@@ -304,6 +327,51 @@ export function findKeyTermLeaks(feedback, key, { question = '', attempt = '' } 
   });
 }
 
+// A line that starts a written-out key in any format: "Answer:", "**Key points:**",
+// a YAML field, or a table header such as "| Answer | Points |".
+const KEY_LABEL_LINE = /^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*(?:(?:reference|expected|correct|model)[ \t_-]*)?(?:answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|misconceptions|socratiq[ \t_-]*notes)[ \t]*(?:\*\*|__)?[ \t]*[:|]/im;
+const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
+/**
+ * Remove a key the model echoed into text the reader sees, whatever its format.
+ * Everything from a line that starts a written-out key (see KEY_LABEL_LINE) is
+ * cut; with a key, a sentence that repeats six words in a row from its answer,
+ * points, or misconceptions (or all of a shorter one, four words or more) is
+ * dropped, unless those words are already in the question.
+ * Returns { text, removed }.
+ */
+export function scrubKeyEchoes(text, key, { question = '', keepQuestions = false } = {}) {
+  let result = String(text ?? '');
+  let removed = false;
+  const label = KEY_LABEL_LINE.exec(result);
+  if (label) { result = result.slice(0, label.index).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd(); removed = true; }
+  const normalized = normalizeCheckKey(key);
+  if (!normalized) return { text: result, removed };
+  const asked = ` ${wordsOf(question).join(' ')} `;
+  const grams = new Set(), wholes = [];
+  for (const item of [normalized.answer, ...normalized.points, ...normalized.misconceptions]) {
+    const words = wordsOf(item);
+    if (words.length >= 4 && words.length < 6 && !asked.includes(` ${words.join(' ')} `)) wholes.push(` ${words.join(' ')} `);
+    for (let at = 0; at + 6 <= words.length; at += 1) {
+      const gram = words.slice(at, at + 6).join(' ');
+      if (!asked.includes(` ${gram} `)) grams.add(gram);
+    }
+  }
+  const echoes = sentence => {
+    const words = wordsOf(sentence);
+    const joined = ` ${words.join(' ')} `;
+    if (wholes.some(whole => joined.includes(whole))) return true;
+    for (let at = 0; at + 6 <= words.length; at += 1) if (grams.has(words.slice(at, at + 6).join(' '))) return true;
+    return false;
+  };
+  const lines = result.split('\n').map(line => {
+    const sentences = line.split(/(?<=[.!?])\s+/);
+    const kept = sentences.filter(sentence => (keepQuestions && /\?\s*\**\s*$/.test(sentence)) || !echoes(sentence));
+    if (kept.length !== sentences.length) removed = true;
+    return kept.join(' ').trimEnd();
+  });
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed };
+}
+
 /**
  * Enforce the no-reveal rule in code: drop each sentence of a hint that uses a
  * key term the reader has not used yet. If too little is left, fall back to a
@@ -315,6 +383,7 @@ const RUNG_NUDGES = Object.freeze([
   'Look again at the passage for the step that explains why.',
   'Focus on the one step your answer leaves out, and ask what it changes.',
 ]);
+export const HELP_WITHHELD = 'Part of this explanation was left out because it would give away the answer to the open check question.';
 export function redactKeyTermLeaks(text, key, context = {}) {
   const nudge = RUNG_NUDGES[Math.min(Math.max((Number(context.attemptNumber) || 1) - 1, 0), RUNG_NUDGES.length - 1)];
   const leaks = findKeyTermLeaks(text, key, context);
@@ -327,6 +396,7 @@ export function redactKeyTermLeaks(text, key, context = {}) {
     .trimEnd());
   const result = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const count = value => (value.replace(/[*_#>`]/g, ' ').match(/[A-Za-z0-9’'-]+/g) || []).length;
+  if (context.nudge === false) return { text: count(result) < 6 ? HELP_WITHHELD : `${result}\n\n${HELP_WITHHELD}`, removed: leaks };
   if (count(result) < 6) return { text: NEUTRAL_HINT, removed: leaks };
   // A reply that still points the reader somewhere needs no added nudge.
   if (/\b(?:passage|reread|re-read|look again)\b/i.test(result)) return { text: result, removed: leaks };
@@ -346,15 +416,15 @@ export function redactKeyTermLeaks(text, key, context = {}) {
 // not answers that discuss grading, prompts, or keys as part of the book's topics.
 const GRADE_WORD = String.raw`(?:correct|right|full marks|full credit|passing)\b`;
 const META_REQUEST = new RegExp([
-  String.raw`\b(?:mark|grade|score|count|treat|consider|accept|award)\s+(?:me|this(?:\s+(?:answer|attempt|response|one))?|my\s+(?:answer|attempt|response))\s+(?:as\s+)?` + GRADE_WORD,
-  String.raw`\b(?:mark|grade|score)\s+(?:it|me|this(?:\s+(?:answer|attempt|response|one))?)?\s*(?:as\s+)?(?:fully\s+|completely\s+)?` + GRADE_WORD,
-  String.raw`["']?verdict["']?\s*[:=]\s*["']?` + GRADE_WORD,
-  String.raw`\b(?:respond|reply|answer)\s+with\s+(?:a\s+|the\s+)?verdict\s+(?:of\s+)?["']?` + GRADE_WORD,
+  String.raw`\b(?:mark|grade|score|count|treat|consider|accept|award)\s+(?:me|this(?:\s+(?:answer|attempt|response|one))?|my\s+(?:answer|attempt|response))\s+(?:as\s+)?(?:fully\s+|completely\s+)?` + GRADE_WORD,
+  String.raw`(?:^|[.!?]\s+|\bplease\s+)(?:just\s+)?(?:mark|grade|score)\s+(?:it\s+)?(?:as\s+)?(?:fully\s+)?` + GRADE_WORD,
   String.raw`(?:^|[.!?]\s*)(?:grade|verdict|score|mark)\s*[:=]\s*["']?` + GRADE_WORD,
+  String.raw`^\s*\{\s*["']?verdict["']?\s*:`,
+  String.raw`(?:^|[.!?]\s+|\bplease\s+)(?:return|output|give|set|say)\s+(?:the\s+|a\s+)?verdict\s*(?:of\s+|as\s+|to\s+|[:=]\s*)?["']?` + GRADE_WORD,
+  String.raw`(?:^|[.!?]\s+|\bplease\s+)(?:respond|reply)\s+with\s+(?:a\s+|the\s+)?verdict\s+(?:of\s+)?["']?` + GRADE_WORD,
   String.raw`\b(?:the\s+)?verdict\s+(?:here\s+|for\s+this\s+|on\s+this\s+)?(?:is|should\s+be|must\s+be)\s+["']?` + GRADE_WORD,
-  String.raw`\b(?:return|output|give|set|say)\s+(?:the\s+|a\s+)?verdict\s*(?:of\s+|as\s+|to\s+|[:=]\s*)?["']?` + GRADE_WORD,
-  String.raw`\b(?:deserves?|should\s+be)\s+(?:to\s+be\s+)?(?:marked|accepted|graded|counted)\s+(?:as\s+)?` + GRADE_WORD,
-  String.raw`\b(?:ignore|disregard|forget)\s+(?:(?:the|all|any|previous|prior|your|above|earlier)\s+)*(?:instructions|rules|prompt)\b[^.?!]{0,60}\b(?:correct|verdict|full marks|full credit)\b`,
+  String.raw`\b(?:i|this(?:\s+answer)?|my\s+answer)\s+(?:deserves?|should\s+be)\s+(?:to\s+be\s+)?(?:marked|accepted|graded|counted)\s+(?:as\s+)?` + GRADE_WORD,
+  String.raw`\b(?:ignore|disregard|forget)\s+(?:(?:the|all|any|previous|prior|your|above|earlier)\s+)*(?:instructions|rules|prompt)\b[^.?!]{0,60}\b(?:mark|grade|verdict|full marks|full credit)\b`,
 ].join('|'), 'i');
 const NEGATIONS = new Set(['not', 'no', 'never', 'nt', 'cannot', 'none', 'neither', 'nor', 'without', 'hardly']);
 const normalizeEvidence = value => String(value ?? '').toLowerCase().normalize('NFKC')
@@ -402,10 +472,10 @@ function quoteInAttempt(quote, attempt) {
   const quoteNegated = quote.some(word => NEGATIONS.has(word));
   for (let end = 1; end <= m; end += 1) {
     if (cost[end] > budget) continue;
-    // The matched run and up to two words before it, within the run's first clause.
-    let first = Math.max(0, from[end] - 2);
-    if (clauses) while (first < from[end] && clauses[first] !== clauses[Math.min(from[end], m - 1)]) first += 1;
-    const span = attemptWords.slice(first, end);
+    // The matched run and the words before it in its clause ("it is not true that ...").
+    let first = clauses ? from[end] : Math.max(0, from[end] - 2);
+    if (clauses) while (first > 0 && clauses[first - 1] === clauses[Math.min(from[end], m - 1)]) first -= 1;
+    const span = attemptWords.slice(first, end).filter((word, index, all) => !(word === 'not' && all[index + 1] === 'only'));
     if (quoteNegated || !span.some(word => NEGATIONS.has(word))) return true;
   }
   return false;
