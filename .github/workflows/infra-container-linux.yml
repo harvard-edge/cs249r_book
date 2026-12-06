@@ -139,10 +139,26 @@ jobs:
     runs-on: ubuntu-latest
     if: github.repository_owner == 'harvard-edge'
     timeout-minutes: 5
+    outputs:
+      quarto-version: ${{ steps.quarto.outputs.version }}
     steps:
+      - name: 🔎 Resolve the latest stable Quarto
+        id: quarto
+        run: |
+          set -euo pipefail
+          # Same feed quarto-actions/setup reads for `version: release`.
+          version=$(curl -fsSL -m 30 --retry 5 --retry-delay 4 --retry-all-errors \
+            https://quarto.org/docs/download/_download.json | jq -r '.version')
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not resolve the latest stable Quarto (got '$version')"
+            exit 1
+          fi
+          echo "Latest stable Quarto: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: 🔎 Probe required URLs and TL mirror pool
         env:
-          QUARTO_VERSION: '1.9.27'
+          QUARTO_VERSION: ${{ steps.quarto.outputs.version }}
           TEXLIVE_REPOSITORY_URL: 'https://mirrors.mit.edu/CTAN/systems/texlive/tlnet'
         run: |
           set -uo pipefail
@@ -393,6 +409,10 @@ jobs:
           push: true  # Also push to registry
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Changes only when Quarto ships a new stable release, which is
+          # what invalidates the cached Quarto layer.
+          build-args: |
+            QUARTO_VERSION=${{ needs.preflight.outputs.quarto-version }}
           no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no_cache || false }}  # Use cache unless explicitly disabled
           platforms: ${{ env.PLATFORM }}
           provenance: false  # Disable provenance for better compatibility
