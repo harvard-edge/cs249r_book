@@ -691,6 +691,44 @@ test('a negated answer is not confirmed as correct', async ({page}) => {
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: partly right. Hint 1 of 2.');
 });
 
+test('a key whose first field is not a notes field is still hidden and kept', async ({page}) => {
+  const requests = await stub(page, (entry, count) => (entry.mode === 'check'
+    ? {body: sse(`Why does a systolic array cut memory traffic?\n\n${JSON.stringify({question: 'Why?', ...KEY})}`)}
+    : {body: withNotes('Not yet. Look at the edge of the array. Try again?', {verdict: 'wrong'})}));
+  await openCheck(page);
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does a systolic array cut memory traffic?');
+  await composer(page).fill('A guess.');
+  await composer(page).press('Enter');
+  await ready(page);
+  expect(requests.at(-1).system).toContain(KEY.points[0]);
+});
+
+test('after a withheld last try, sending asks for the answer', async ({page}) => {
+  const requests = await stub(page, (entry, count) => {
+    if (entry.mode === 'check') return {body: sse('Why does a systolic array cut memory traffic?')};
+    if (entry.mode === 'reveal') return {body: withNotes('The answer: each loaded value feeds many operations.\n\nRestate it.', {verdict: 'revealed'})};
+    if (count === 4) return {body: withNotes('Correct!', {verdict: 'correct', evidence: ['each loaded value feeds many operations']})};
+    return {body: withNotes('Not yet. Try again?', {verdict: 'wrong'})};
+  });
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'bigger caches maybe']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed. Your tries are used; choose Show the answer to see it.');
+  await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText('Your tries are used. Choose Show the answer to see it.');
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Ask to see the answer');
+  await expect(page.locator('#socratiq-reader .reader-confidence')).toBeHidden();
+  await composer(page).fill('ok');
+  await composer(page).press('Enter');
+  await ready(page);
+  expect(requests.at(-1).mode).toBe('reveal');
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Restate the answer in your own words');
+});
+
 test('a variant marker never shows the answer key', async ({page}) => {
   await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));
   await page.goto('/vol1/chapter/');

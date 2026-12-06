@@ -51,13 +51,17 @@ that contain each point, and the reader checks that every quote is in the
 attempt as a run of its words (ignoring case, punctuation, hyphens, simple word
 forms, and an ellipsis; a quote of five or more words may differ by one word
 edit per five). A negation in the attempt that the quote lacks ("is not
-reused" for "is reused") is a mismatch. Any wording, language, or notation
+reused" for "is reused"), within the same clause, is a mismatch. The quotes
+beyond the question must cover at least three words (or the whole attempt). Any wording, language, or notation
 passes, because the quotes come from the reader. A "correct" without quotes,
 quotes that only repeat the question, praise for words the reader never wrote
 (seen in a live evaluation), and requests aimed at the grader ("mark this
 answer correct", "verdict: correct") become a plain "not confirmed yet" message
 and count as partial; on the last try the reader shows the key's answer
-instead, or offers **Show the answer** if the key was lost. A **Give me a
+instead, or, if the key was lost, keeps the question open: the try line says
+the tries are used and sending anything shows the answer. The first unmatched
+"correct" on a question is not counted as a try, since the model may have
+paraphrased the reader. A **Give me a
 hint** request is never graded and never turned into an early answer.
 
 A restatement gets brief feedback, then **Next question** asks about a
@@ -69,9 +73,12 @@ A hint request carries no confidence rating. During a check, its own controls
 come first, and **Simplify**, **Show an example**, and **Map to taxonomy** are
 help that keeps the check open; while the question is open, their prompts name
 it and ask the model not to answer it. A key the model writes without its
-marker is found by its look (an opening brace and a notes field name), even
-when it is not valid JSON: a readable key is cut out and the text around it
-kept, and an unreadable one is cut with everything after it. A check step left
+marker is found by its fields: any object with a notes field (in any case or
+spelling, such as "Answer" or "key_terms", at its top level or one level down)
+whose value is text or a list. A brace followed by a notes field name that does
+not parse as JSON is cut with everything after it. A readable key is cut out
+and the text around it kept; objects inside inline code are left as text, and
+a reply crowded with candidate objects is cut rather than scanned at length. A check step left
 with nothing to show is offered again with **Retry** and not counted. Status messages name each step
 ("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
 notes are missing or malformed, the check still works and is judged against the

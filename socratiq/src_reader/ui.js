@@ -978,6 +978,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     errorText.textContent = '';
   }
 
+  const triesUsed = () => (check?.current?.attempts || 0) > HINT_LADDER_ATTEMPTS;
+
   function updateComposerState() {
     learningActions.hidden = !activeSource;
     explainButton.hidden = !activeSource || visibleTurns > 0;
@@ -994,7 +996,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (mode === 'more') button.hidden = visibleTurns === 0 || Boolean(check);
       button.disabled = !activeSource || Boolean(activeController);
     });
-    confidenceGroup.hidden = !activeSource || check?.phase !== 'asking';
+    confidenceGroup.hidden = !activeSource || check?.phase !== 'asking' || triesUsed();
     // A check's own controls sit in a bar outside the scrolling area, above the answer
     // box, so they are always in view and come right before it in the tab order.
     checkBar.hidden = !activeSource || !check;
@@ -1012,10 +1014,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     sendButton.disabled = !activeSource || Boolean(activeController);
     const phase = check?.phase;
     input.placeholder = !activeSource ? 'Select a passage to begin'
+      : phase === 'asking' && triesUsed() ? 'Send to see the answer…'
       : phase === 'asking' ? 'Type your answer…'
         : phase === 'restate' ? 'Restate it in your own words…'
           : phase === 'done' ? 'Ask a follow-up, or choose Next question…' : 'Ask a follow-up…';
-    input.setAttribute('aria-label', phase === 'asking' ? 'Answer the check question'
+    input.setAttribute('aria-label', phase === 'asking' && triesUsed() ? 'Ask to see the answer'
+      : phase === 'asking' ? 'Answer the check question'
       : phase === 'restate' ? 'Restate the answer in your own words' : 'Ask a follow-up question');
     sendButton.setAttribute('aria-label', phase === 'asking' || phase === 'restate' ? 'Send answer' : 'Send question');
     const describedBy = [...(phase === 'asking' ? ['socratiq-reader-check-progress'] : []), 'socratiq-reader-footnote'];
@@ -1028,6 +1032,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   // Typed text never chooses a mode; the state of a check exchange does.
   function composerMode() {
+    // With every try used (the answer was withheld), what the reader sends asks for the answer.
+    if (check?.phase === 'asking' && triesUsed()) return 'reveal';
     if (check?.phase === 'asking') return 'check-respond';
     if (check?.phase === 'restate') return 'check-restate';
     return 'followup';
@@ -1369,6 +1375,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (mode === 'check') return 'Question ready. Type your answer.';
     if (mode === 'check-respond') {
       if (check?.phase === 'done') return 'Feedback ready: correct.';
+      if (check?.phase === 'asking' && triesUsed()) return 'Feedback ready: not confirmed. Your tries are used; choose Show the answer to see it.';
       if (check?.phase === 'restate') return 'Answer shown. Restate it in your own words.';
       const tries = check?.current?.attempts || 0;
       const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : '';
