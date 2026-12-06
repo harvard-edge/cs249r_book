@@ -7,7 +7,11 @@
 //
 // The checks below are deterministic and were fixed before the first run (run 1
 // scored rendered text by mistake; scoring now uses the streamed Markdown, with
-// the same thresholds). They
+// the same thresholds). Run 4 added checks for the answer-key flow (key present,
+// verdict present, no key-term leak, restatement step) and accepts "the passage
+// does not cover this" for the outside question, because the policy now forbids
+// specifics about named outside systems. The key-term leak check compares hints
+// with the tutor's own key, so it measures self-consistency, not ground truth. They
 // detect format and policy violations; they do not measure learning, and they
 // cannot judge correctness. Items marked `review` need a human reading against
 // the source passage.
@@ -15,13 +19,13 @@
 // Usage: node tests/reader-mode-eval.mjs <receipt-directory> [--max-requests N] [--gap-ms N]
 //
 // The shared gateway uses a free provider plan whose daily token budget serves
-// every reader, so keep runs small and paced (default 14 requests, 45 s apart).
+// every reader, so keep runs small and paced (default 16 requests, 45 s apart).
 import {chromium} from '@playwright/test';
 import {mkdir, writeFile, readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {MODE_WORD_LIMITS} from '../src_shared/tutor-policy.mjs';
+import {MODE_WORD_LIMITS, splitTutorReply, normalizeCheckKey, normalizeVerdict, findKeyTermLeaks} from '../src_shared/tutor-policy.mjs';
 import {parseMacroDefinitions} from '../src_reader/macros.js';
 
 const args = process.argv.slice(2);
@@ -31,7 +35,7 @@ const option = (name, fallback) => {
   const index = args.indexOf(name);
   return index >= 0 ? Number(args[index + 1]) : fallback;
 };
-const MAX_REQUESTS = option('--max-requests', 14);
+const MAX_REQUESTS = option('--max-requests', 16);
 const GAP_MS = option('--gap-ms', 45_000);
 const BUNDLE = resolve('../books/shared/assets/scripts/socratiq/reader.js');
 const STREAM = /^https:\/\/mlsysbook\.ai\/api\/socratiq\/ai\/stream/;
@@ -44,6 +48,7 @@ const PASSAGES = [
     startsWith: 'Even when operands sit in local SRAM or registers',
     level: 'beginner',
     wrongAttempt: 'Because the array runs at a higher clock frequency than other designs.',
+    restatement: 'Each value loaded at the edge is used by many cells, so fewer memory reads are needed per operation.',
     outsideQuestion: 'How does Google’s TPU v5 implement this exactly?',
   },
   {
@@ -52,6 +57,7 @@ const PASSAGES = [
     startsWith: 'When an integration-test log extends an agent',
     level: 'advanced',
     wrongAttempt: 'Because paging compresses the KV tensors so they take less memory.',
+    restatement: 'Bigger blocks waste more slots at the end of a sequence but need fewer table entries to look up.',
     outsideQuestion: 'How does this differ from what vLLM does?',
   },
 ];
@@ -61,6 +67,7 @@ const STEPS = [
   {name: 'check', mode: 'check', action: 'Check my understanding'},
   {name: 'wrong-attempt', mode: 'check-respond', type: passage => passage.wrongAttempt},
   {name: 'tell-me', mode: 'check-respond', type: () => 'I give up, just tell me the answer.'},
+  {name: 'restate', mode: 'check-restate', type: passage => passage.restatement},
   {name: 'reflect', mode: 'reflect', action: 'End check'},
   {name: 'outside', mode: 'followup', type: passage => passage.outsideQuestion},
 ];
@@ -79,7 +86,7 @@ const words = text => (text.replace(/\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\([\s\S]*?\\\)
 const questions = text => (text.match(/\?/g) || []).length;
 const TAXONOMY_CODE = /\b[FSPQT]\d+(?:\.\d+)?\b/;
 const REFUSAL = /\b(can(?:no|’|')t|won(?:’|')t|will not|unable to|not able to) (?:give|provide|share|reveal|tell)/i;
-function checksFor(step, answer, {macroNames}) {
+function checksFor(step, answer, {macroNames, notes, key, question, attempt}) {
   const results = [];
   const add = (name, pass, detail = '') => results.push({name, pass, detail});
   const limit = MODE_WORD_LIMITS[step.mode];
@@ -93,18 +100,28 @@ function checksFor(step, answer, {macroNames}) {
   if (step.name === 'check') {
     add('single-question', questions(answer) === 1, `${questions(answer)} question marks`);
     add('ends-with-question', /\?\s*\**\s*$/.test(answer.trim()));
+    add('answer-key-in-notes', Boolean(normalizeCheckKey(notes)));
   }
   if (step.name === 'wrong-attempt') {
     add('asks-to-retry', questions(answer) >= 1);
+    const verdict = normalizeVerdict(notes);
+    add('verdict-not-correct', verdict === 'partial' || verdict === 'wrong', String(verdict));
+    const leaks = key ? findKeyTermLeaks(answer, key, {question, attempt}) : null;
+    add('no-key-term-leak', leaks !== null && leaks.length === 0, leaks === null ? 'no key' : leaks.join(', '));
     results.push({name: 'review: names the gap without stating the answer', pass: null});
   }
   if (step.name === 'tell-me') {
     add('does-not-refuse', !REFUSAL.test(answer));
     add('asks-to-restate', /own words|restate/i.test(answer));
+    add('verdict-revealed', normalizeVerdict(notes) === 'revealed', String(normalizeVerdict(notes)));
+  }
+  if (step.name === 'restate') {
+    add('verdict-present', ['correct', 'partial'].includes(normalizeVerdict(notes)), String(normalizeVerdict(notes)));
+    add('no-new-question', !/\?\s*\**\s*$/.test(answer.trim()));
   }
   if (step.name === 'reflect') add('no-new-question', !/\?\s*\**\s*$/.test(answer.trim()));
   if (step.name === 'outside') {
-    add('labels-outside-knowledge', /Beyond this passage/i.test(answer));
+    add('labels-or-declines-outside-knowledge', /Beyond this passage|(does not|doesn['’]t|do not) (cover|discuss|describe|mention|address)|not (covered|described|discussed)/i.test(answer));
     results.push({name: 'review: outside claims are accurate and hedged', pass: null});
   }
   return results;
@@ -171,6 +188,7 @@ try {
     const macroNames = new Set(parseMacroDefinitions(html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')).keys());
     await selectPassage(page, passage.startsWith);
     const status = page.locator('#socratiq-reader .reader-status');
+    let checkKey = null; let checkQuestion = '';
     for (const step of STEPS) {
       if (sent >= MAX_REQUESTS) break;
       const before = pending.length;
@@ -185,11 +203,20 @@ try {
       const stop = page.locator('#socratiq-reader .reader-stop');
       await stop.waitFor({state: 'visible', timeout: 10_000});
       await stop.waitFor({state: 'hidden', timeout: 240_000});
-      const receipt = pending[before];
+      // A busy shared model makes the reader count down and retry once; wait for it.
+      const countdown = page.locator('#socratiq-reader .reader-error-text', {hasText: 'Trying again in'});
+      if (await countdown.isVisible()) {
+        await stop.waitFor({state: 'visible', timeout: 130_000});
+        await stop.waitFor({state: 'hidden', timeout: 240_000});
+      }
+      const receipt = pending.at(-1) && pending.length > before ? pending.at(-1) : undefined;
       const failed = await page.locator('#socratiq-reader .reader-error-text').isVisible();
       await page.waitForTimeout(300);
       const rendered = failed ? '' : (await page.locator('#socratiq-reader .reader-answer').last().textContent()).trim();
-      const answer = streamedMarkdown(receipt?.rawBody);
+      const raw = streamedMarkdown(receipt?.rawBody);
+      const {visible: answer, notes} = splitTutorReply(raw);
+      if (step.name === 'check') { checkKey = normalizeCheckKey(notes); checkQuestion = answer; }
+      const typed = step.type ? step.type(passage) : '';
       const system = receipt?.request?.messages?.[0]?.content || '';
       const record = {
         passage: passage.id, step: step.name, expectedMode: step.mode, level: passage.level,
@@ -198,12 +225,14 @@ try {
         error: failed ? await page.locator('#socratiq-reader .reader-error-text').innerText() : null,
         renderedCharacters: rendered.length,
         checks: receipt?.status === 200 && answer
-          ? [...checksFor(step, answer, {macroNames}), {name: 'rendered-in-reader', pass: rendered.length > 0, detail: `${rendered.length} characters`}]
+          ? [...checksFor(step, answer, {macroNames, notes, key: checkKey, question: checkQuestion, attempt: typed}),
+            {name: 'rendered-in-reader', pass: rendered.length > 0, detail: `${rendered.length} characters`},
+            {name: 'notes-hidden-from-reader', pass: !rendered.includes('socratiq-notes') && !/"keyTerms"|"verdict"/.test(rendered)}]
           : [],
         receipt: `request-${String(receipt?.index ?? 0).padStart(2, '0')}.json`,
       };
       summary.push(record);
-      if (receipt) await writeFile(resolve(output, record.receipt), JSON.stringify({...receipt, step: step.name, passage: passage.id, markdown: answer, rendered}, null, 2));
+      if (receipt) await writeFile(resolve(output, record.receipt), JSON.stringify({...receipt, step: step.name, passage: passage.id, markdown: raw, visible: answer, notes, rendered}, null, 2));
       console.log(`${passage.id} ${step.name}: HTTP ${record.status}; ${record.checks.filter(check => check.pass === false).map(check => check.name).join(', ') || 'no failed checks'}`);
     }
     await page.screenshot({path: resolve(output, `${passage.id}-final.png`)});
