@@ -229,6 +229,17 @@ test('stream output bound emits error and cancels provider', async () => {
   const text = await (await worker.fetch(request(), env())).text();
   assert.match(text, /upstream_output_too_large/); assert.ok(cancelled);
 });
+test('a stream error after a half-sent event is its own event', async () => {
+  const worker = createWorker({ limits: { ...LIMITS, outputBytes: 40 }, fetchImpl: async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"id":"chatcmpl-cut'));
+      controller.enqueue(new TextEncoder().encode('more bytes past the output limit'));
+    },
+  }), { headers: { 'Content-Type': 'text/event-stream' } }) });
+  const text = await (await worker.fetch(request(), env())).text();
+  // A blank line ends the half-sent event, so a client parses the error on its own.
+  assert.match(text, /chatcmpl-cut\n\ndata: \{"error":\{"code":"upstream_output_too_large"\}\}\n\n$/);
+});
 test('downstream cancellation aborts provider and releases stream', async () => {
   let providerSignal, cancelled = false;
   const worker = createWorker({ fetchImpl: async (_, options) => {

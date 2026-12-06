@@ -171,7 +171,8 @@ function boundedStream(body, gate, headers, limits = DEFAULT_LIMITS) {
         finish();
         // Headers are already sent. An SSE error lets both clients reject partial output.
         const code = error instanceof GatewayError ? error.message : 'upstream_stream_failed';
-        controller.enqueue(new TextEncoder().encode(`\ndata: ${JSON.stringify({ error: { code } })}\n\n`));
+        // The blank line first ends any half-sent event, so the error is its own event.
+        controller.enqueue(new TextEncoder().encode(`\n\ndata: ${JSON.stringify({ error: { code } })}\n\n`));
         controller.close();
       }
     },
