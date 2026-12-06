@@ -114,28 +114,64 @@ export function normalizeConfidence(value) {
   return Object.hasOwn(CONFIDENCE_LEVELS, value) ? value : null;
 }
 
+// Models vary the marker's case and spacing, or fence it; match all of those.
+const MARKER_PATTERN = /%%\s*socratiq[\s_-]*notes\s*%%/i;
+const NOTE_FIELDS = ['answer', 'points', 'verdict'];
+const stripFences = text => text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+const dropTrailingFence = text => text.replace(/\n?[ \t]*```(?:json)?[ \t]*$/i, '').trimEnd();
+
+function parseNotes(text) {
+  try {
+    const parsed = JSON.parse(stripFences(text));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
 /**
  * Split a reply into the text the reader sees and the application notes.
- * While streaming, a partially received marker is hidden too.
+ * Notes follow a marker line. In modes that carry notes (`notesMode`), a bare
+ * trailing JSON object with note fields is also treated as notes, and while
+ * `streaming`, a marker or JSON trailer that is still arriving is hidden.
  */
-export function splitTutorReply(text) {
+export function splitTutorReply(text, { streaming = false, notesMode = false } = {}) {
   const raw = String(text ?? '');
-  const at = raw.indexOf(NOTES_MARKER);
-  if (at >= 0) {
-    let notes = null;
-    const json = raw.slice(at + NOTES_MARKER.length).trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-    try { const parsed = JSON.parse(json); if (parsed && typeof parsed === 'object') notes = parsed; } catch { /* malformed or incomplete notes */ }
-    return { visible: raw.slice(0, at).trimEnd(), notes };
+  const marker = MARKER_PATTERN.exec(raw);
+  if (marker) {
+    return { visible: dropTrailingFence(raw.slice(0, marker.index).trimEnd()), notes: parseNotes(raw.slice(marker.index + marker[0].length)) };
   }
-  // Hide a trailing prefix of the marker so it never flashes during streaming.
-  for (let length = Math.min(NOTES_MARKER.length - 1, raw.length); length > 0; length -= 1) {
-    if (raw.endsWith(NOTES_MARKER.slice(0, length))) return { visible: raw.slice(0, -length).trimEnd(), notes: null };
+  if (!notesMode) return { visible: raw, notes: null };
+  const lines = raw.split('\n');
+  // A trailer the model wrote without the marker: the last lines form one JSON object with note fields.
+  for (let index = lines.length - 1; index >= Math.max(0, lines.length - 20); index -= 1) {
+    if (!/^\s*(?:```|\{)/.test(lines[index])) continue;
+    const notes = parseNotes(lines.slice(index).join('\n'));
+    if (notes && NOTE_FIELDS.some(field => Object.hasOwn(notes, field))) {
+      return { visible: dropTrailingFence(lines.slice(0, index).join('\n').trimEnd()), notes };
+    }
+  }
+  if (streaming) {
+    // Hide a marker still arriving (`%`, `%%`, `%% socr`…) …
+    const partial = /%(?:%\s*([A-Za-z_\s-]*)%?)?$/.exec(raw);
+    if (partial && 'socratiqnotes'.startsWith(String(partial[1] || '').toLowerCase().replace(/[\s_-]+/g, ''))) {
+      return { visible: raw.slice(0, partial.index).trimEnd(), notes: null };
+    }
+    // … and a JSON or fenced trailer that has not finished.
+    for (let index = lines.length - 1; index >= Math.max(0, lines.length - 20); index -= 1) {
+      if (/^\s*(?:```|\{")/.test(lines[index])) return { visible: lines.slice(0, index).join('\n').trimEnd(), notes: null };
+    }
   }
   return { visible: raw, notes: null };
 }
 
+const VERDICT_SYNONYMS = Object.freeze({
+  right: 'correct', 'fully correct': 'correct', incorrect: 'wrong', 'not correct': 'wrong',
+  partially: 'partial', 'partially correct': 'partial', 'partly correct': 'partial',
+  reveal: 'revealed', 'answer revealed': 'revealed',
+});
+
 export function normalizeVerdict(notes) {
-  const verdict = notes && typeof notes === 'object' ? String(notes.verdict || '').toLowerCase().trim() : '';
+  const raw = notes && typeof notes === 'object' ? String(notes.verdict || '').toLowerCase().trim().replace(/[\s_-]+/g, ' ') : '';
+  const verdict = VERDICT_SYNONYMS[raw] || raw;
   return CHECK_VERDICTS.includes(verdict) ? verdict : null;
 }
 

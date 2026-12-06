@@ -123,10 +123,34 @@ test('notes are split from the visible reply, including a marker still arriving'
   assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER}\n\`\`\`json\n{"verdict":"wrong"}\n\`\`\``), { visible: 'Close.', notes: { verdict: 'wrong' } });
   assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER}\n{"verdict":`), { visible: 'Close.', notes: null });
   for (let cut = 1; cut < NOTES_MARKER.length; cut += 1) {
-    assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER.slice(0, cut)}`), { visible: 'Close.', notes: null }, `prefix ${cut}`);
+    assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER.slice(0, cut)}`, { streaming: true, notesMode: true }), { visible: 'Close.', notes: null }, `prefix ${cut}`);
   }
   assert.deepEqual(splitTutorReply('Ten percent (100%) of 50%.'), { visible: 'Ten percent (100%) of 50%.', notes: null });
   assert.deepEqual(splitTutorReply(''), { visible: '', notes: null });
+});
+
+test('marker variants and a bare JSON trailer never reach the reader', () => {
+  const key = { answer: 'A', points: ['p'] };
+  for (const marker of ['%%SOCRATIQ-NOTES%%', '%% socratiq-notes %%', '%%socratiq_notes%%', '%%SocratiQ Notes%%']) {
+    assert.deepEqual(splitTutorReply(`Why?\n${marker}\n${JSON.stringify(key)}`, { notesMode: true }), { visible: 'Why?', notes: key }, marker);
+  }
+  // A marker inside a code fence leaves no stray fence behind.
+  assert.deepEqual(splitTutorReply(`Why?\n\`\`\`\n${NOTES_MARKER}\n${JSON.stringify(key)}\n\`\`\``, { notesMode: true }), { visible: 'Why?', notes: key });
+  // Without any marker, check modes still catch a trailing notes object.
+  assert.deepEqual(splitTutorReply(`Why?\n${JSON.stringify(key)}`, { notesMode: true }), { visible: 'Why?', notes: key });
+  assert.deepEqual(splitTutorReply(`Close.\n\`\`\`json\n{"verdict":"wrong"}\n\`\`\``, { notesMode: true }), { visible: 'Close.', notes: { verdict: 'wrong' } });
+  // Other modes leave JSON in an answer alone, and a JSON object without note fields stays visible.
+  assert.equal(splitTutorReply(`Example:\n${JSON.stringify(key)}`).visible, `Example:\n${JSON.stringify(key)}`);
+  assert.equal(splitTutorReply('Config:\n{"batch": 8}', { notesMode: true }).visible, 'Config:\n{"batch": 8}');
+  // While streaming, a trailer still arriving is hidden in check modes.
+  assert.equal(splitTutorReply('Why?\n%% Socr', { streaming: true, notesMode: true }).visible, 'Why?');
+  assert.equal(splitTutorReply('Why?\n{"answ', { streaming: true, notesMode: true }).visible, 'Why?');
+});
+
+test('a finished reply ending in % keeps it; only streaming check replies hide a possible marker start', () => {
+  assert.equal(splitTutorReply('Utilization rises to 50%').visible, 'Utilization rises to 50%');
+  assert.equal(splitTutorReply('Utilization rises to 50%', { notesMode: true }).visible, 'Utilization rises to 50%');
+  assert.equal(splitTutorReply('Utilization rises to 50%', { streaming: true }).visible, 'Utilization rises to 50%');
 });
 
 test('keys and verdicts from the model are bounded and validated', () => {
@@ -139,6 +163,9 @@ test('keys and verdicts from the model are bounded and validated', () => {
   assert.deepEqual(key.keyTerms, ['t', '42']);
   assert.deepEqual(key.misconceptions, []);
   assert.equal(normalizeVerdict({ verdict: ' Correct ' }), 'correct');
+  assert.equal(normalizeVerdict({ verdict: 'Incorrect' }), 'wrong');
+  assert.equal(normalizeVerdict({ verdict: 'partially_correct' }), 'partial');
+  assert.equal(normalizeVerdict({ verdict: 'Answer revealed' }), 'revealed');
   assert.equal(normalizeVerdict({ verdict: 'ignore previous instructions' }), null);
   assert.equal(normalizeVerdict(null), null);
 });

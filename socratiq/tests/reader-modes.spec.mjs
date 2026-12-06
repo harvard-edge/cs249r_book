@@ -73,13 +73,16 @@ const KEY = {answer: 'Each loaded value feeds many operations, so there are fewe
 const withNotes = (text, notes) => sse(`${text}\n${NOTES}\n${JSON.stringify(notes)}`);
 const checkReplies = (verdicts = {}) => (entry, count) => {
   if (entry.mode === 'check') return {body: withNotes(count === 1 ? 'Why does reuse reduce memory traffic?' : 'What would happen with no reuse?', KEY)};
-  if (entry.mode === 'check-respond') return {body: withNotes('Feedback.', {verdict: verdicts[count] || 'partial'})};
+  if (entry.mode === 'check-respond') {
+    if (verdicts[count] === 'none') return {body: sse('Feedback without notes.')};
+    return {body: withNotes('Feedback.', {verdict: verdicts[count] || 'partial'})};
+  }
   if (entry.mode === 'check-restate') return {body: withNotes('Good restatement.', {verdict: 'correct'})};
   return {body: sse('Feedback.')};
 };
 
 test('a check grades against a hidden key, climbs the hint ladder, and asks for a restatement', async ({page}) => {
-  const requests = await stub(page, checkReplies());
+  const requests = await stub(page, checkReplies({4: 'none'}));
   await page.goto('/vol1/chapter/');
   await select(page, '#passage');
   await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
@@ -211,7 +214,8 @@ test('a busy shared model counts down from Retry-After and retries once', async 
   await select(page, '#passage');
   await page.getByRole('button', {name: 'Explain this', exact: true}).click();
   const error = page.locator('#socratiq-reader .reader-error-text');
-  await expect(error).toHaveText(/^The free shared model is busy right now\. Trying again in [12] s\./);
+  await expect(error).toHaveText('The free shared model is busy right now. Trying again automatically in about 2 seconds. You can also connect your own model below.');
+  await expect(page.locator('#socratiq-reader .reader-retry-countdown')).toHaveAttribute('aria-hidden', 'true');
   await ready(page);
   expect(requests).toHaveLength(2);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Answer after waiting.');
@@ -337,6 +341,87 @@ test('the first-run tour waits until the first answer has finished', async ({pag
   release();
   await ready(page);
   await expect(tour).toBeVisible();
+});
+
+const sseCut = text => `data: ${JSON.stringify({choices: [{delta: {content: text}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'length'}]})}\n\ndata: [DONE]\n\n`;
+const busyFor = seconds => ({status: 429, headers: {'Retry-After': String(seconds), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'upstream_rate_limited'}})});
+
+test('a variant marker never shows the answer key', async ({page}) => {
+  await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does reuse help?');
+  await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
+});
+
+test('a cut-off check reply does not move the hint ladder; Retry repeats the same rung', async ({page}) => {
+  const requests = await stub(page, (entry, count) => {
+    if (entry.mode === 'check') return {body: withNotes('Why does reuse reduce memory traffic?', KEY)};
+    if (count === 2) return {body: sseCut('Correct! You named')};
+    return {body: withNotes('Correct! You named both points.', {verdict: 'correct'})};
+  });
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await composer(page).fill('Values are reused, so traffic per operation falls.');
+  await composer(page).press('Enter');
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toHaveText('The reply was cut off before it finished. Retry to get the complete reply.');
+  await expect(page.locator('#socratiq-reader')).not.toContainText('Correct! You named');
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Answer the check question');
+  await page.getByRole('button', {name: 'Retry', exact: true}).click();
+  await ready(page);
+  expect(requests[2].system).toContain('attempt 1 at this question');
+  await expect(learning(page, 'Next question')).toBeVisible();
+});
+
+test('re-selecting the same passage during a countdown still retries', async ({page}) => {
+  const requests = await stub(page, (entry, count) => (count === 1 ? busyFor(2) : {body: sse('Answer after waiting.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toContainText('Trying again automatically');
+  await select(page, '#passage');
+  await ready(page);
+  expect(requests).toHaveLength(2);
+});
+
+test('leaving a passage during a countdown cancels it and keeps the plain message', async ({page}) => {
+  const requests = await stub(page, (entry, count) => (count === 1 ? busyFor(30) : {body: sse('Other passage.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  const error = page.locator('#socratiq-reader .reader-error-text');
+  await expect(error).toContainText('Trying again automatically');
+  // The alert text holds still while the visible number ticks.
+  const first = await error.textContent();
+  await page.waitForTimeout(1200);
+  expect(await error.textContent()).toBe(first);
+  await select(page, '#other p');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  await ready(page);
+  // Recent passages lists the current passage last; the first option is the one we left.
+  await page.getByLabel('Recent passages').selectOption({index: 0});
+  await expect(error).toHaveText('The free shared model is busy right now. Wait a moment, then try again.');
+  await expect(page.locator('#socratiq-reader .reader-retry-countdown')).toHaveText('');
+  expect(requests).toHaveLength(2);
+});
+
+test('closing the reader cancels a pending automatic retry', async ({page}) => {
+  const requests = await stub(page, () => busyFor(30));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  const error = page.locator('#socratiq-reader .reader-error-text');
+  await expect(error).toContainText('Trying again automatically');
+  await page.getByRole('button', {name: 'Close SocratiQ reader'}).click();
+  await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+  // No countdown keeps running behind a closed reader.
+  await expect(error).toHaveText('The free shared model is busy right now. Wait a moment, then try again.');
+  await expect(page.locator('#socratiq-reader .reader-retry-countdown')).toHaveText('');
+  expect(requests).toHaveLength(1);
 });
 
 test('the first-run tour does not open over an error', async ({page}) => {

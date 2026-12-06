@@ -323,6 +323,8 @@ export const readerStyles = `
   .reader-shell[data-theme="dark"] .reader-status { color: #c6bbc2; }
   .reader-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 14px 12px; padding: 9px 10px; border: 1px solid #edc6ce; border-radius: 9px; background: #fff5f6; color: #74243a; font-size: 12px; }
   .reader-shell[data-theme="dark"] .reader-error { border-color: #74414e; background: #39272d; color: #ffdce4; }
+  .reader-retry-countdown { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .reader-retry-countdown:empty { display: none; }
   .reader-retry { flex: 0 0 auto; border: 0; background: none; color: inherit; cursor: pointer; font-weight: 700; text-decoration: underline; }
 
   .reader-composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 13px 5px; border-top: 1px solid #eee7e9; background: #fffdfd; }

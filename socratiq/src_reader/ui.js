@@ -26,6 +26,7 @@ import { resolveChapterTaxonomy } from '../src_shared/taxonomy-map.js';
 import {
   HINT_LADDER_ATTEMPTS,
   MODE_QUESTIONS,
+  modeHasNotes,
   normalizeCheckKey,
   normalizeConfidence,
   normalizeVerdict,
@@ -39,6 +40,8 @@ const INITIAL_QUESTION = MODE_QUESTIONS.explain;
 const ACTION_MODES = new Set(['simplify', 'example', 'check', 'taxonomy', 'more', 'reveal', 'reflect']);
 // The longest Retry-After the reader waits out before trying once more on its own.
 const MAX_AUTO_RETRY_SECONDS = 120;
+// Check steps change state only on a complete reply; a cut-off one is retried.
+const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 'reveal']);
 // Modes that start a new line of explanation and therefore end a check exchange.
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'simplify', 'example', 'taxonomy', 'reflect']);
 
@@ -200,6 +203,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       <p class="reader-status" role="status" aria-live="polite"></p>
       <div class="reader-error" role="alert" hidden>
         <span class="reader-error-text"></span>
+        <span class="reader-retry-countdown" aria-hidden="true"></span>
         <button class="reader-retry" type="button">Retry</button>
       </div>
       <div class="reader-confidence" role="group" aria-label="How sure are you? Optional" hidden>
@@ -252,6 +256,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const status = shell.querySelector('.reader-status');
   const errorBox = shell.querySelector('.reader-error');
   const errorText = shell.querySelector('.reader-error-text');
+  const retryCountdown = shell.querySelector('.reader-retry-countdown');
   const retryButton = shell.querySelector('.reader-retry');
   const composer = shell.querySelector('.reader-composer');
   const input = shell.querySelector('.reader-composer textarea');
@@ -492,6 +497,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let check = null;
   let pendingConfidence = null;
   let retryTimer = 0;
+  let retryPlainMessage = '';
+  let activeMode = null;
   let autoRetryUsed = false;
   let visibleTurns = 0;
   let selectionTimer = 0;
@@ -736,6 +743,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (panel.hidden) return;
     tour.stop({restoreFocus: false});
     stopRequest('Response stopped because the reader was closed.');
+    cancelRetryCountdown();
     panel.hidden = true;
     launcher.hidden = false;
     launcher.setAttribute('aria-expanded', 'false');
@@ -781,7 +789,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const controller = activeController;
     activeController = null;
     controller.abort();
-    if (activeAnswerNode?.textContent === 'Thinking…') activeAnswerNode.textContent = 'Response stopped.';
+    const stoppedMode = activeMode;
+    activeMode = null;
+    if (activeAnswerNode && (activeAnswerNode.textContent === 'Thinking…' || CHECK_STEP_MODES.has(stoppedMode))) {
+      activeAnswerNode.textContent = 'Response stopped.';
+    }
     activeAnswerNode = null;
     stopButton.hidden = true;
     sendButton.hidden = false;
@@ -998,26 +1010,34 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     check.log = [...check.log, current].slice(-6);
   }
 
+  // Stopping a countdown puts back the plain message, so a frozen number is never
+  // left on screen or saved with the passage.
   function cancelRetryCountdown() {
+    if (!retryTimer) return;
     clearInterval(retryTimer);
     retryTimer = 0;
+    retryCountdown.textContent = '';
+    if (retryPlainMessage) errorText.textContent = retryPlainMessage;
+    retryPlainMessage = '';
   }
 
   // The shared model reports how long to wait. Count it down, then try once more.
+  // The alert text is set once; the ticking number is hidden from screen readers
+  // so the alert is not re-announced every second.
   function startRetryCountdown(seconds, message) {
     cancelRetryCountdown();
-    const failedSource = activeSource;
+    const failedKey = passageKey(activeSource);
     const reason = message.replace(/\s*Wait a moment, then try again\.$/, '');
     let remaining = seconds;
-    const show = () => {
-      errorText.textContent = `${reason} Trying again in ${remaining} s. You can also connect your own model below.`;
-    };
-    show();
+    retryPlainMessage = message;
+    errorText.textContent = `${reason} Trying again automatically in about ${seconds} seconds. You can also connect your own model below.`;
+    retryCountdown.textContent = `${remaining} s`;
     retryTimer = setInterval(() => {
       remaining -= 1;
-      if (remaining > 0) { show(); return; }
+      if (remaining > 0) { retryCountdown.textContent = `${remaining} s`; return; }
+      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey;
       cancelRetryCountdown();
-      if (activeController || !lastFailedQuestion || activeSource !== failedSource) return;
+      if (!stillWaiting) return;
       autoRetryUsed = true;
       errorBox.hidden = true;
       void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isRetry: true, isAutoRetry: true });
@@ -1058,6 +1078,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     cancelRetryCountdown();
     if (!isAutoRetry) autoRetryUsed = false;
     const requestCheck = checkPayload(mode);
+    const notesMode = modeHasNotes(mode);
     const followStream = !initial && isAtBottom(readerBody);
     const userTurn = reuseUserTurn || appendUserTurn(question);
     const answerNode = appendAssistantTurn();
@@ -1075,6 +1096,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     let succeeded = false;
     activeController = controller;
     activeAnswerNode = answerNode;
+    activeMode = mode;
     updateComposerState();
     environment.updateViewport();
 
@@ -1095,12 +1117,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '').visible);
+          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible);
           if (followStream) scrollThreadToEnd();
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
-      const reply = splitTutorReply(String(answer || ''));
+      const reply = splitTutorReply(String(answer || ''), { notesMode });
       const completeAnswer = reply.visible.trim();
       answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
       if (completeAnswer) addCopyButton(answerNode, completeAnswer, requestSource);
@@ -1114,8 +1136,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       status.textContent = historyTrimmed ? 'Explanation ready. Older turns were left out to fit this request.' : 'Explanation ready.';
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
-      const partial = splitTutorReply(String(error?.partialAnswer || '')).visible.trim();
-      if (partial) {
+      const partial = splitTutorReply(String(error?.partialAnswer || ''), { notesMode }).visible.trim();
+      // A cut-off check step has lost its notes (verdict or key); counting it
+      // would move the hint ladder. Offer the same step again instead.
+      const cutOffCheckStep = Boolean(partial) && CHECK_STEP_MODES.has(mode);
+      if (partial && !cutOffCheckStep) {
         // Keep what the reader already saw, clearly marked as incomplete.
         answerNode.innerHTML = renderSafeMarkdown(partial);
         const notice = document.createElement('p');
@@ -1139,7 +1164,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       lastFailedQuestion = question;
       lastFailedMode = mode;
       failedUserTurn = userTurn;
-      errorText.textContent = getReadableError(error);
+      errorText.textContent = cutOffCheckStep
+        ? 'The reply was cut off before it finished. Retry to get the complete reply.'
+        : getReadableError(error);
       retryButton.hidden = false;
       errorBox.hidden = false;
       status.textContent = '';
@@ -1151,6 +1178,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (activeController === controller) {
         activeController = null;
         activeAnswerNode = null;
+        activeMode = null;
         stopButton.hidden = true;
         sendButton.hidden = false;
         updateComposerState();
@@ -1306,6 +1334,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       document.getElementById('socratiq-host-layout')?.remove();
       picker?.destroy();
       stopRequest('Response stopped.');
+      cancelRetryCountdown();
       clearTimeout(selectionTimer);
       document.removeEventListener('selectionchange', scheduleSelectionCapture);
       document.removeEventListener('pointerup', scheduleSelectionCapture, true);
