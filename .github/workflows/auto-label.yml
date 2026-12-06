@@ -203,8 +203,6 @@ jobs:
             core.setOutput('type_labels', formatGroup(grouped.type));
             core.setOutput('other_labels', formatGroup(grouped.other));
             core.setOutput('all_labels_json', JSON.stringify(labels.map(l => l.name)));
-            core.setOutput('default_area', grouped.area[0]?.name || '');
-            core.setOutput('default_type', grouped.type[0]?.name || '');
 
       # =====================================================================
       # LLM ANALYSIS — Type label (+ area fallback for issues)
@@ -212,6 +210,9 @@ jobs:
       - name: Analyze with LLM
         uses: ai-action/ollama-action@v2
         id: llm
+        # If the model cannot be pulled or run, still apply the area label
+        # derived from changed files instead of failing the whole job.
+        continue-on-error: true
         with:
           model: llama3.1:8b
           prompt: |
@@ -237,10 +238,12 @@ jobs:
             - If AREA ALREADY DETERMINED shows a label, use exactly that for area
             - If AREA ALREADY DETERMINED says "NOT SET", pick ONE area label
             - Only add other labels if they clearly and obviously apply
-            - If unsure about type, use "${{ steps.fetch-labels.outputs.default_type }}"
+            - If you are not confident about the type, return an empty string for "type"
+            - If AREA is NOT SET and you are not confident, return an empty string for "area"
 
-            Return ONLY a JSON object (no other text):
-            {"area": "area: book", "type": "type: bug", "other": []}
+            Return ONLY a JSON object (no other text), with label names copied
+            exactly from the lists above:
+            {"area": "<one area label or empty>", "type": "<one type label or empty>", "other": []}
 
       # =====================================================================
       # APPLY LABELS
@@ -250,8 +253,6 @@ jobs:
         env:
           LLM_RESPONSE: ${{ steps.llm.outputs.response }}
           ALL_LABELS_JSON: ${{ steps.fetch-labels.outputs.all_labels_json }}
-          DEFAULT_AREA: ${{ steps.fetch-labels.outputs.default_area }}
-          DEFAULT_TYPE: ${{ steps.fetch-labels.outputs.default_type }}
           ISSUE_NUMBER: ${{ steps.get-details.outputs.number }}
           DETERMINISTIC_AREA: ${{ steps.area-from-files.outputs.area_label }}
         with:
@@ -259,8 +260,6 @@ jobs:
             const response = process.env.LLM_RESPONSE || '';
             const deterministicArea = process.env.DETERMINISTIC_AREA || '';
             const allValidLabels = JSON.parse(process.env.ALL_LABELS_JSON || '[]');
-            const defaultArea = process.env.DEFAULT_AREA || '';
-            const defaultType = process.env.DEFAULT_TYPE || '';
 
             console.log('LLM response:', response);
             console.log('Deterministic area:', deterministicArea || '(none)');
@@ -270,8 +269,10 @@ jobs:
               return label.replace(/^(area|type|format):(?! )/, '$1: ');
             };
 
-            // Parse LLM response
-            let result = { area: defaultArea, type: defaultType, other: [] };
+            // Parse LLM response. No defaults: an unknown type or area is
+            // left unlabeled for a human, rather than filled with the first
+            // label alphabetically (which was "type: bug" for everything).
+            let result = { area: '', type: '', other: [] };
             try {
               const jsonMatch = response.match(/\{[\s\S]*?\}/);
               if (jsonMatch) {
@@ -292,17 +293,15 @@ jobs:
             if (allValidLabels.includes(areaLabel)) {
               labels.push(areaLabel);
               console.log(`Area label: "${areaLabel}" (${deterministicArea ? 'deterministic' : 'LLM'})`);
-            } else if (defaultArea) {
-              labels.push(defaultArea);
-              console.log(`Area fallback to default: "${defaultArea}"`);
+            } else {
+              console.log(`No confident area label (got "${areaLabel}"); leaving area for triage`);
             }
 
             // Type: always from LLM
             if (allValidLabels.includes(result.type)) {
               labels.push(result.type);
-            } else if (defaultType) {
-              console.log(`Invalid type "${result.type}", using default "${defaultType}"`);
-              labels.push(defaultType);
+            } else {
+              console.log(`No confident type label (got "${result.type}"); leaving type for triage`);
             }
 
             // Other labels
