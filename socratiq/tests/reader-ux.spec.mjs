@@ -66,7 +66,7 @@ test('keyboard shortcut explains a selected passage and keeps the answer start a
   expect(contextMenuWasPrevented).toBe(false);
 });
 
-test('follow-up streams follow only when the reader is already at the bottom', async ({page}) => {
+test('sending a follow-up brings its start into view wherever the panel was scrolled', async ({page}) => {
   let calls = 0;
   const budgets = [];
   await page.route('https://mlsysbook.ai/api/socratiq/ai/stream**', route => {
@@ -91,19 +91,23 @@ test('follow-up streams follow only when the reader is already at the bottom', a
   await expectReady();
   const body = page.locator('#socratiq-reader .reader-body');
 
-  await body.evaluate(node => {node.scrollTop = 0;});
-  await page.getByRole('textbox', {name: 'Ask a follow-up question'}).fill('Explain that another way.');
-  await page.getByRole('button', {name: 'Send question'}).click();
-  await expectReady();
+  // Sending brings the reader's own message and the start of the reply into view,
+  // wherever the panel was scrolled, and the stream then grows below it.
+  const startVisible = () => page.evaluate(() => {
+    const root = document.querySelector('#socratiq-reader').shadowRoot;
+    const body = root.querySelector('.reader-body').getBoundingClientRect();
+    const user = [...root.querySelectorAll('.reader-turn-user')].at(-1).getBoundingClientRect();
+    const answer = [...root.querySelectorAll('.reader-answer')].at(-1).getBoundingClientRect();
+    return user.top >= body.top - 1 && user.top < body.bottom && answer.top < body.bottom;
+  });
+  for (const [start, question] of [[0, 'Explain that another way.'], ['end', 'One more detail.']]) {
+    await body.evaluate((node, where) => {node.scrollTop = where === 'end' ? node.scrollHeight : 0;}, start);
+    await page.getByRole('textbox', {name: 'Ask a follow-up question'}).fill(question);
+    await page.getByRole('button', {name: 'Send question'}).click();
+    await expectReady();
+    expect(await startVisible()).toBe(true);
+  }
   expect(budgets.at(-1).omittedHistoryMessages).toBeGreaterThan(0);
-  expect(await body.evaluate(node => node.scrollTop)).toBe(0);
-
-  await body.evaluate(node => {node.scrollTop = node.scrollHeight;});
-  await page.getByRole('textbox', {name: 'Ask a follow-up question'}).fill('One more detail.');
-  await page.getByRole('button', {name: 'Send question'}).click();
-  await expectReady();
-  const scroll = await body.evaluate(node => ({top: node.scrollTop, max: node.scrollHeight - node.clientHeight}));
-  expect(scroll.top).toBe(scroll.max);
   expect(calls).toBe(3);
 });
 

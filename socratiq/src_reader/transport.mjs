@@ -1,5 +1,5 @@
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
-import { buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
+import { ATTEMPT_VERDICTS, buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
 import { readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
 import { learnerCalibration } from './calibration.mjs';
 
@@ -114,6 +114,8 @@ function validateCheckState(check) {
     attempts: count(item?.attempts),
     outcome: ['correct', 'revealed', 'open'].includes(item?.outcome) ? item.outcome : 'open',
     confidences: (Array.isArray(item?.confidences) ? item.confidences : []).slice(-6).map(normalizeConfidence),
+    verdicts: (Array.isArray(item?.verdicts) ? item.verdicts : []).slice(-6).map(verdict => (ATTEMPT_VERDICTS.includes(verdict) ? verdict : null)),
+    restated: item?.restated === true,
     key: normalizeCheckKey(item?.key),
   }));
   return {
@@ -245,6 +247,26 @@ function parseEndpoint(endpoint) {
   return url.toString();
 }
 
+// An error the gateway sends inside a stream that has already started.
+const STREAM_ERRORS = Object.freeze({
+  upstream_output_too_large: 'The answer was cut off by the service\'s size limit. Please try again.',
+  upstream_rate_limited: 'The model became busy before the answer finished. Please try again.',
+  request_timeout: 'The answer took too long and was cut off. Please try again.',
+});
+function streamError(code) {
+  return new Error(STREAM_ERRORS[code] || 'The explanation service could not complete the request.');
+}
+// A gateway error line can share an event with a half-written line before it.
+function embeddedStreamError(rawData) {
+  for (const line of rawData.split('\n').reverse()) {
+    try {
+      const payload = JSON.parse(line);
+      if (payload?.error) return streamError(payload.error?.code);
+    } catch { /* not a complete line */ }
+  }
+  return null;
+}
+
 function contentFromEvent(rawData) {
   if (rawData === '[DONE]') return { done: true };
 
@@ -256,7 +278,7 @@ function contentFromEvent(rawData) {
     malformed.malformed = true;
     throw malformed;
   }
-  if (payload?.error) throw new Error('The explanation service could not complete the request.');
+  if (payload?.error) throw streamError(payload.error?.code);
 
   const choice = payload?.choices?.[0];
   if (!choice) throw new Error('The explanation service returned an unexpected response.');
@@ -284,7 +306,7 @@ export function createExplanationRequest({
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('timeoutMs must be a positive number.');
   if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new TypeError('model must be a non-empty model name.');
 
-  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', check, signal, onChunk, onContextBudget, onBackupModel } = {}) {
+  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', check, signal, onChunk, onContextBudget, onBackupModel, allowBackup = true } = {}) {
     const sourceData = validateSource(source);
     const readerQuestion = boundedString(question, 'Question', LIMITS.question, { required: true, trim: true });
     const conversation = validateHistory(history);
@@ -367,10 +389,20 @@ export function createExplanationRequest({
       };
       let response = await send(model);
       // The main shared model is busy: try the backup model once before asking the reader to wait.
-      if (!usingByok && response?.status === 429 && backupModel && backupModel !== model
+      // An automatic retry after a wait skips it, so one click costs at most two backup-free waits.
+      if (!usingByok && allowBackup && response?.status === 429 && backupModel && backupModel !== model
           && await rateLimitCode(response) === 'upstream_rate_limited') {
-        response = await send(backupModel);
-        if (response?.ok) onBackupModel?.(backupModel);
+        const busy = await rateLimitError(response, usingByok);
+        const backup = await send(backupModel);
+        if (backup?.ok) {
+          response = backup;
+          onBackupModel?.(backupModel);
+        } else {
+          void backup?.body?.cancel?.().catch(() => {});
+          // A busy backup reports its own wait; any other backup failure keeps the main model's.
+          if (backup?.status === 429) throw await rateLimitError(backup, usingByok);
+          throw busy;
+        }
       }
 
       if (!response?.ok) {
@@ -398,6 +430,10 @@ export function createExplanationRequest({
 
       let malformedEvents = 0;
       let streamEnded = false;
+      // An unreadable event after text means part of the answer is missing. The
+      // answer stops there: later text is never joined across the gap.
+      let gapAfterText = false;
+      const gapError = () => new Error('Part of the answer could not be read, so it stops here. Please try again.');
       const consumeEvent = async () => {
         if (!eventData.length) return;
         const rawData = eventData.join('\n');
@@ -407,12 +443,16 @@ export function createExplanationRequest({
           parsed = usingByok ? parseByokEvent(rawData, byokReq.format) : contentFromEvent(rawData);
         } catch (error) {
           if (!error?.malformed) throw error;
+          const embedded = embeddedStreamError(rawData);
+          if (embedded) throw embedded;
           // The last event cut off mid-way is a dropped connection, not a broken service.
           if (streamEnded) throw new Error('The connection was interrupted before the answer finished. Please try again.');
+          if (sawContent) { gapAfterText = true; return; }
           malformedEvents += 1;
           if (malformedEvents > MAX_MALFORMED_EVENTS) throw error;
           return;
         }
+        if (gapAfterText && (parsed.content || parsed.done)) throw gapError();
         if (parsed.done) {
           sawDone = true;
           if (parsed.finishReason) finishReason = parsed.finishReason;
@@ -480,6 +520,7 @@ export function createExplanationRequest({
         await drainLines(true);
         await consumeEvent();
       }
+      if (gapAfterText) throw gapError();
 
       if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
       if (!sawContent) {

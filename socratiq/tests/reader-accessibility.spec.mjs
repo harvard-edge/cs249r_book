@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 const endpoint = 'https://mlsysbook.ai/api/socratiq/ai/stream**';
 const answer = '**Bandwidth** is a rate.\n\n$$t = D/B$$\n\n**Think about it:** what limits a single request?';
 const sse = text => `data: ${JSON.stringify({choices: [{delta: {content: text}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`;
-const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/Explanation ready/);
+const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/ready|Answer shown/);
 
 async function violations(page, include) {
   const builder = new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
@@ -38,7 +38,7 @@ test('a check in progress has no WCAG A/AA violations', async ({page}) => {
   await answered(page);
   await page.getByRole('group', {name: 'Learning actions'}).getByRole('button', {name: 'Check my understanding', exact: true}).click();
   await ready(page);
-  await expect(page.getByRole('button', {name: 'Show the answer', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Give me a hint', exact: true})).toBeVisible();
   expect(await violations(page, '#socratiq-reader')).toEqual([]);
 });
 

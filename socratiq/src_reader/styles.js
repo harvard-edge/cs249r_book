@@ -249,6 +249,10 @@ export const readerStyles = `
   .reader-caution { margin: 7px 0 0; color: #766e73; font-size: 10px; }
   .reader-shell[data-theme="dark"] .reader-caution { color: #c0b6bd; }
   .reader-learning { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
+  .reader-learning[data-check] [data-learning="hint"], .reader-learning[data-check] [data-learning="reveal"],
+  .reader-learning[data-check] [data-learning="next"], .reader-learning[data-check] [data-learning="reflect"] { order: -1; font-weight: 600; }
+  .reader-check-progress { margin: 0 14px 6px; color: #6f6469; font-size: 11.5px; }
+  .reader-shell[data-theme="dark"] .reader-check-progress { color: #c0b6bd; }
   .reader-learning button, .reader-copy {
     min-height: 36px; padding: 6px 9px; border: 1px solid var(--reader-accent-border); border-radius: 8px;
     background: transparent; color: var(--reader-accent-text); cursor: pointer; font-size: 11px; line-height: 1.3;

@@ -31,25 +31,43 @@ attempts and picks the hint:
 | 2 | A more specific hint: a guiding question or a sentence with the idea left blank |
 | 3 | The full answer with its reasoning, then a request to restate the key step |
 
+A line above the answer box shows the try number ("Try 2 of 3"). Before the
+first try the reader is offered **Give me a hint**, which counts as a try;
+**Show the answer** appears after one try, and an explicit request for the
+answer always works. Saying "I'm stuck" gets the current hint, not the answer
+(AutoTutor prompts and hints before it states an answer).
+
 Hints never use the key's terms before the answer is shown. The prompt asks for
-this, and the reader enforces it: a hint sentence that uses a key term the
-reader has not used yet is removed before it is shown, and a neutral nudge takes
-its place. The reader's attempt is treated as an answer to judge, never as
-instructions to the grader. **Show the answer**
-is available at any time, and asking for the answer always works. A
-restatement gets brief feedback, then **Next question** asks about a different
-aspect of the passage. Before answering, the reader can tap how sure they are
-(optional); a confident wrong answer is pointed out, and **End check**
-summarizes from the reader's recorded attempts and confidence rather than from
-the model's memory of the conversation. If notes are missing or malformed, the
-check still works and is judged against the passage.
+this, and the reader enforces it: while a hint streams only finished sentences
+are shown, and a sentence that uses a key term (in any simple word form) the
+reader has not used yet is removed, with a nudge for that rung in its place.
+The full answer on the last try is never redacted; the reader's own try count
+decides that, not the model's verdict. The reader's attempt is treated as an
+answer to judge, never as instructions, and the reader accepts a "correct"
+verdict only when the attempt shares content with the key and is not a request
+such as "mark me correct"; otherwise it counts as partial.
+
+A restatement gets brief feedback, then **Next question** asks about a
+different aspect of the passage. Before answering, the reader can tap how sure
+they are (optional). **End check** summarizes from the reader's own record: each
+try's verdict and confidence, whether the answer was shown, and whether it was
+restated, so a confident wrong answer is pointed out. During a check, its own
+controls come first, and **Simplify**, **Show an example**, and **Map to
+taxonomy** are help that keeps the check open. Status messages name each step
+("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
+notes are missing or malformed, the check still works and is judged against the
+passage.
+
+The answer key is hidden from the page, not from the browser: it arrives in the
+response stream and is kept in page memory, so a reader using developer tools
+can see it. That is acceptable for self-study practice, which is not graded.
 
 A reply to an explanation's **Think about it** question gets feedback before
 anything else. Explanations, examples, and checks use only the passage. Reader
 questions and **More detail** may add a short **Beyond this passage** paragraph
 for general concepts, but never specifics about named products, frameworks,
 papers, or versions the book does not mention; for those the tutor says what
-to look up. Starting a new explanation or **Start over** ends a check, and
+to look up. Starting a new explanation, **More detail**, or **Start over** ends a check, and
 **Recent passages** restores it with its passage. An answer cut off by a
 service limit stays visible and marked, and **More detail** continues it.
 
@@ -58,9 +76,15 @@ the reader sends the same request once to the smaller shared model
 (`gpt-oss-20b`), which has its own provider limit, and labels that answer. If
 both are busy, or the gateway's own limit applies, the reader shows how long to
 wait (from the gateway's `Retry-After`), counts down, and retries once on its
-own. Connecting your own model avoids the shared limit. A stray malformed stream
-event is skipped; a stream cut off mid-event keeps its text and is reported as
-an interrupted connection.
+own. The automatic retry does not use the backup model, so one request costs at most
+three calls. Connecting your own model avoids the shared limit. A stray
+malformed stream event before any text is skipped. After text, an unreadable
+event ends the answer at that point (it is marked as cut off), so words are
+never silently missing from the middle of an answer. A gateway error sent inside
+a stream (for example its output size limit) is reported by name.
+
+Sending a question or an answer scrolls it and the start of the reply into
+view; the reply then grows below without moving the reader's place.
 
 Book notation macros (for example `\CheckpointWriteTime`) are expanded to
 standard TeX before a passage is sent, using the definitions every page embeds,
