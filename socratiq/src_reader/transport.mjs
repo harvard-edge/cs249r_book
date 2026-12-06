@@ -104,6 +104,7 @@ export function buildSystemPrompt(urlOrPath = '') {
 
 // The check state is application state, but it holds model-written text (the
 // question and its key), so it is bounded and normalized before use.
+const CHECK_HELP_LABELS = ['Simplify', 'an example', 'the taxonomy map'];
 function validateCheckState(check) {
   if (check === undefined || check === null) return null;
   if (typeof check !== 'object' || Array.isArray(check)) throw new TypeError('check must be an object.');
@@ -116,6 +117,7 @@ function validateCheckState(check) {
     confidences: (Array.isArray(item?.confidences) ? item.confidences : []).slice(-6).map(normalizeConfidence),
     verdicts: (Array.isArray(item?.verdicts) ? item.verdicts : []).slice(-6).map(verdict => (ATTEMPT_VERDICTS.includes(verdict) ? verdict : null)),
     restated: item?.restated === true,
+    help: (Array.isArray(item?.help) ? item.help : []).filter(label => CHECK_HELP_LABELS.includes(label)).slice(0, 3),
     key: normalizeCheckKey(item?.key),
   }));
   return {
@@ -393,14 +395,18 @@ export function createExplanationRequest({
       if (!usingByok && allowBackup && response?.status === 429 && backupModel && backupModel !== model
           && await rateLimitCode(response) === 'upstream_rate_limited') {
         const busy = await rateLimitError(response, usingByok);
-        const backup = await send(backupModel);
+        let backup;
+        try { backup = await send(backupModel); } catch (error) {
+          if (controller.signal.aborted) throw error;
+          throw busy;
+        }
         if (backup?.ok) {
           response = backup;
           onBackupModel?.(backupModel);
         } else {
-          void backup?.body?.cancel?.().catch(() => {});
-          // A busy backup reports its own wait; any other backup failure keeps the main model's.
+          // A busy backup reports its own wait (its body is read first); any other failure keeps the main model's.
           if (backup?.status === 429) throw await rateLimitError(backup, usingByok);
+          void backup?.body?.cancel?.().catch(() => {});
           throw busy;
         }
       }
@@ -438,6 +444,8 @@ export function createExplanationRequest({
         if (!eventData.length) return;
         const rawData = eventData.join('\n');
         eventData = [];
+        // An event with empty data is ignored (SSE dispatch rule).
+        if (rawData === '') return;
         let parsed;
         try {
           parsed = usingByok ? parseByokEvent(rawData, byokReq.format) : contentFromEvent(rawData);
@@ -447,6 +455,8 @@ export function createExplanationRequest({
           if (embedded) throw embedded;
           // The last event cut off mid-way is a dropped connection, not a broken service.
           if (streamEnded) throw new Error('The connection was interrupted before the answer finished. Please try again.');
+          // After the model has finished, a stray event loses nothing.
+          if (finishReason) return;
           if (sawContent) { gapAfterText = true; return; }
           malformedEvents += 1;
           if (malformedEvents > MAX_MALFORMED_EVENTS) throw error;

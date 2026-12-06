@@ -29,11 +29,11 @@ import {
   modeHasNotes,
   normalizeCheckKey,
   normalizeConfidence,
-  finishedSentences,
   normalizeVerdict,
-  plausiblyCorrect,
   redactKeyTermLeaks,
   splitTutorReply,
+  UNCONFIRMED_FEEDBACK,
+  verifyCorrectVerdict,
 } from '../src_shared/tutor-policy.mjs';
 
 const MAX_HISTORY_MESSAGES = 12;
@@ -50,6 +50,7 @@ const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 're
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
+const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**
  * Mount the focused SocratiQ reader.
@@ -509,6 +510,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let retryPlainMessage = '';
   let activeMode = null;
   let activeAttempt = '';
+  let activeUserTurn = null;
   let autoRetryUsed = false;
   let visibleTurns = 0;
   let selectionTimer = 0;
@@ -803,11 +805,19 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     controller.abort();
     const stoppedMode = activeMode;
     activeMode = null;
-    // A stopped answer to a check is not lost: it goes back into the composer.
+    // A stopped answer to a check is not lost: it goes back into the composer, and
+    // its turn leaves the thread so resending does not show it twice.
     if ((stoppedMode === 'check-respond' || stoppedMode === 'check-restate') && activeAttempt && activeAttempt !== HINT_REQUEST && !input.value.trim()) {
       input.value = activeAttempt;
+      if (activeUserTurn?.isConnected) {
+        activeAnswerNode?.closest('.reader-turn')?.remove();
+        activeUserTurn.remove();
+        visibleTurns = Math.max(0, visibleTurns - 1);
+        activeAnswerNode = null;
+      }
     }
     activeAttempt = '';
+    activeUserTurn = null;
     if (activeAnswerNode && (activeAnswerNode.textContent === 'Thinking…' || CHECK_STEP_MODES.has(stoppedMode))) {
       activeAnswerNode.textContent = 'Response stopped.';
     }
@@ -1018,7 +1028,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   // The check state sent with a request. The application, not the model, counts attempts.
-  function checkPayload(mode) {
+  function checkPayload(mode, question = '') {
     if (!check && mode !== 'check') return undefined;
     const current = check?.current;
     const log = [...(check?.log || [])];
@@ -1027,9 +1037,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       question: current?.question || '',
       key: current?.key || null,
       attempt: mode === 'check-respond' ? (current?.attempts || 0) + 1 : current?.attempts || 0,
-      confidence: mode === 'check-respond' ? pendingConfidence : null,
+      // A hint request is not an answer, so no confidence goes with it.
+      confidence: mode === 'check-respond' && question !== HINT_REQUEST ? pendingConfidence : null,
       asked: check?.asked || [],
-      log: log.map(({ question, attempts, outcome, confidences, verdicts, restated, key }) => ({ question, attempts, outcome, confidences, verdicts, restated, key })),
+      log: log.map(({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key }) => ({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key })),
     };
   }
 
@@ -1108,7 +1119,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (!activeSource || activeController) return;
     cancelRetryCountdown();
     if (!isAutoRetry) autoRetryUsed = false;
-    const requestCheck = checkPayload(mode);
+    const requestCheck = checkPayload(mode, question);
+    const hintRequest = mode === 'check-respond' && question === HINT_REQUEST;
     const notesMode = modeHasNotes(mode);
     // Hints must not give the answer away; this is enforced here, not only in the prompt.
     // The reader's own count decides when the answer is due, so the full answer on the
@@ -1133,6 +1145,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const requestSource = activeSource;
     const controller = new AbortController();
     activeAttempt = mode === 'check-respond' || mode === 'check-restate' ? question : '';
+    activeUserTurn = userTurn;
     let historyTrimmed = false;
     let succeeded = false;
     activeController = controller;
@@ -1160,20 +1173,27 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          const visible = splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible;
-          // A hint shows only finished sentences, so a key term is never seen half-written.
-          answerNode.innerHTML = renderSafeMarkdown(hintRung ? guardHint(finishedSentences(visible)) || 'Thinking…' : visible);
+          // Feedback on an answer appears whole, once its verdict is known and checked,
+          // so a reader never sees praise or a key term that is then taken back.
+          if (mode === 'check-respond') return;
+          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true, notesMode }).visible);
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
       const reply = splitTutorReply(String(answer || ''), { notesMode });
       let verdict = normalizeVerdict(reply.notes);
-      // "Correct" is accepted only for an attempt that could be correct, never for a
-      // request such as "mark me correct"; otherwise it counts as partial.
-      if (mode === 'check-respond' && verdict === 'correct' && !plausiblyCorrect(question, requestCheck?.key)) verdict = 'partial';
-      const notes = reply.notes && verdict ? { ...reply.notes, verdict } : reply.notes;
+      // "Correct" stands only if the model's quotes of the reader's words are really in
+      // the attempt and the attempt is not a request to the grader. Otherwise the
+      // reader sees a neutral message, never praise for words they did not write.
+      let unconfirmed = null;
+      if (mode === 'check-respond' && verdict === 'correct') {
+        const decision = verifyCorrectVerdict(question, reply.notes);
+        if (!decision.accepted) { verdict = 'partial'; unconfirmed = UNCONFIRMED_FEEDBACK[decision.reason]; }
+      }
+      if (hintRequest && verdict !== 'revealed') verdict = 'asked for a hint';
+      const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
       // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
-      const completeAnswer = (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible)).trim();
+      const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
       answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
       if (usedBackup) {
         const note = document.createElement('p');
@@ -1187,7 +1207,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
-      updateCheckState(mode, completeAnswer, notes);
+      updateCheckState(mode, completeAnswer, notes, { hintRequest });
       succeeded = true;
       const ready = readyMessage(mode, verdict);
       status.textContent = historyTrimmed ? `${ready} Older turns were left out to fit this request.` : ready;
@@ -1237,6 +1257,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         activeAnswerNode = null;
         activeMode = null;
         activeAttempt = '';
+        activeUserTurn = null;
         stopButton.hidden = true;
         sendButton.hidden = false;
         updateComposerState();
@@ -1247,22 +1268,23 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
-  function updateCheckState(mode, visibleAnswer, notes) {
+  function updateCheckState(mode, visibleAnswer, notes, { hintRequest = false } = {}) {
     if (mode === 'check') {
       if (check?.current && check.current.attempts > 0) finishCurrentQuestion('open');
       check = {
         phase: 'asking',
         log: check?.log || [],
         asked: [...(check?.asked || []), visibleAnswer].filter(Boolean).slice(-4),
-        current: { question: visibleAnswer, key: normalizeCheckKey(notes), attempts: 0, confidences: [], verdicts: [], restated: false, outcome: 'open', logged: false },
+        current: { question: visibleAnswer, key: normalizeCheckKey(notes), attempts: 0, confidences: [], verdicts: [], restated: false, help: [], outcome: 'open', logged: false },
       };
     } else if (mode === 'check-respond' && check?.current) {
       const current = check.current;
       current.attempts += 1;
-      current.confidences = [...current.confidences, pendingConfidence].slice(-6);
-      pendingConfidence = null;
+      // A hint request leaves the reader's confidence choice for their real answer.
+      current.confidences = [...current.confidences, hintRequest ? null : pendingConfidence].slice(-6);
+      if (!hintRequest) pendingConfidence = null;
       syncConfidenceButtons();
-      const verdict = normalizeVerdict(notes);
+      const verdict = notes?.verdict === 'asked for a hint' ? 'asked for a hint' : normalizeVerdict(notes);
       const shown = verdict === 'revealed' || current.attempts > HINT_LADDER_ATTEMPTS;
       current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
       if (verdict === 'correct') {
@@ -1278,6 +1300,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     } else if (mode === 'check-restate' && check) {
       if (check.current) check.current.restated = true;
       check.phase = 'done';
+    } else if (CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' && check.current) {
+      check.current.help = [...(check.current.help || []), HELP_LABELS[mode]].slice(-3);
     } else if (CHECK_ENDING_MODES.has(mode)) {
       check = null;
       pendingConfidence = null;

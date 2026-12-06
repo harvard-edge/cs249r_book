@@ -38,22 +38,30 @@ answer always works. Saying "I'm stuck" gets the current hint, not the answer
 (AutoTutor prompts and hints before it states an answer).
 
 Hints never use the key's terms before the answer is shown. The prompt asks for
-this, and the reader enforces it: while a hint streams only finished sentences
-are shown, and a sentence that uses a key term (in any simple word form) the
+this, and the reader enforces it: feedback on an answer appears whole once it is
+complete, and a sentence that uses a key term (in any simple word form) the
 reader has not used yet is removed, with a nudge for that rung in its place.
 The full answer on the last try is never redacted; the reader's own try count
-decides that, not the model's verdict. The reader's attempt is treated as an
-answer to judge, never as instructions, and the reader accepts a "correct"
-verdict only when the attempt shares content with the key and is not a request
-such as "mark me correct"; otherwise it counts as partial.
+decides that, not the model's verdict.
+
+The reader's attempt is treated as an answer to judge, never as instructions.
+For a "correct" verdict the model quotes, as evidence, the reader's own words
+that contain each point, and the reader checks that every quote is in the
+attempt. Any wording, language, or notation passes, because the quotes come
+from the reader; praise for words the reader never wrote (seen in a live
+evaluation) and requests such as "mark me correct" are replaced by a plain
+"not confirmed yet" message and count as partial. A model that leaves the
+quotes out is trusted.
 
 A restatement gets brief feedback, then **Next question** asks about a
 different aspect of the passage. Before answering, the reader can tap how sure
 they are (optional). **End check** summarizes from the reader's own record: each
 try's verdict and confidence, whether the answer was shown, and whether it was
-restated, so a confident wrong answer is pointed out. During a check, its own
-controls come first, and **Simplify**, **Show an example**, and **Map to
-taxonomy** are help that keeps the check open. Status messages name each step
+restated, and which help was used, so a confident wrong answer is pointed out.
+A hint request carries no confidence rating. During a check, its own controls
+come first, and **Simplify**, **Show an example**, and **Map to taxonomy** are
+help that keeps the check open; their prompts name the open question and ask the
+model not to answer it. Status messages name each step
 ("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
 notes are missing or malformed, the check still works and is judged against the
 passage.
@@ -77,8 +85,9 @@ the reader sends the same request once to the smaller shared model
 both are busy, or the gateway's own limit applies, the reader shows how long to
 wait (from the gateway's `Retry-After`), counts down, and retries once on its
 own. The automatic retry does not use the backup model, so one request costs at most
-three calls. Connecting your own model avoids the shared limit. A stray
-malformed stream event before any text is skipped. After text, an unreadable
+three calls. Connecting your own model avoids the shared limit. Events with
+empty data are ignored, and a stray malformed event before any text or after
+the model has finished is skipped. After text, an unreadable
 event ends the answer at that point (it is marked as cut off), so words are
 never silently missing from the middle of an answer. A gateway error sent inside
 a stream (for example its output size limit) is reported by name.
