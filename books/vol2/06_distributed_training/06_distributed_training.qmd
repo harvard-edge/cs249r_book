@@ -5930,6 +5930,8 @@ A DPO implementation that retains a resident reference has two model roles, the 
 
 The infrastructure difference follows from how each method obtains feedback. Offline DPO learns from a fixed preference dataset, so the policy never receives feedback on new responses. PPO-style training scores responses from the evolving policy and can expose behavior the dataset lacks, provided the reward signal is reliable. The generation phase, the reward and value models, and the memory they occupy are the price of that online loop, so the choice is settled by achieved quality per unit of total resource cost.
 
+A third family keeps the online loop and removes the learned critics. Group relative policy optimization (GRPO)\index{Group relative policy optimization!critic-free RL}\index{GRPO|see{Group relative policy optimization}} [@shao2024deepseekmath] samples a group of responses to each prompt and scores each response against its own group, using the group's mean and standard deviation of reward as the baseline that PPO's value model would otherwise learn. When the task has a checkable answer, such as a math result or a program that must pass its tests, a verifier program can replace the learned reward model as well [@deepseekai2025deepseekr1]. The accelerators then hold only the policy and the frozen reference, the same two-model state as DPO, while PPO's generation phase remains and grows: each prompt now needs several sampled responses, and responses on reasoning tasks tend to lengthen as training proceeds [@deepseekai2025deepseekr1].
+
 To make the infrastructure trade-off concrete, consider aligning a `{python} DistTrainH100Capacity.policy_params_b_str` policy model using a policy/reference pool of 256 H100 GPUs (`{python} DistTrainH100Capacity.h100_mem_gb_str` HBM each). PPO's separate reward and value pools sit outside that allocation. The policy is a 70B-class model rather than the 175B reference, a size at which each role's memory budget stays readable while the four PPO roles together still need at least `{python} DistTrainH100Capacity.min_gpus_mem_str`, more than one node.
 
 ```{python}
@@ -6073,16 +6075,16 @@ On the policy GPUs, total static memory is `{python} RLHFBudget.policy_per_gpu_g
 
 PPO alternates generation and parameter updates. If generation consumes `{python} RLHFBudget.gen_phase_pct_str` of an iteration in this illustrative schedule, updates occupy the remaining `{python} RLHFBudget.train_phase_pct_str`. That time fraction is a share of the schedule rather than an MFU, so update-phase MFU must be multiplied by it to report update computation over the whole iteration, using the same allocated hardware denominator. DPO eliminates online generation, but its measured throughput still depends on sequence lengths, reference scoring, parallelism, and memory use. The static-state comparison in @tbl-ppo-vs-dpo is therefore kept separate from these schedule-dependent effects.
 
-| **Metric**                               |                **PPO (70B policy)**               |                **DPO (70B policy)**               |
-|:-----------------------------------------|:-------------------------------------------------:|:-------------------------------------------------:|
-| **Models required**                      |           4 (policy, ref, reward, value)          |               2 (policy, reference)               |
-| **Static state, one copy of each model** | $\sim$ `{python} RLHFBudget.ppo_total_mem_gb_str` | $\sim$ `{python} RLHFBudget.dpo_total_mem_gb_str` |
-| **Device count**                         |        Depends on placement and phase peak        |      Depends on placement and activation peak     |
-| **Generation phase**                     |                Yes (autoregressive)               |                        None                       |
-| **Update throughput**                    |        Shares the schedule with generation        |             No online-generation phase            |
-| **Data pipeline**                        |                 Online generation                 |              Static preference pairs              |
+| **Metric**                               |                **PPO (70B policy)**               |                **DPO (70B policy)**               |       **GRPO with a verifier (70B policy)**       |
+|:-----------------------------------------|:-------------------------------------------------:|:-------------------------------------------------:|:-------------------------------------------------:|
+| **Models required**                      |           4 (policy, ref, reward, value)          |               2 (policy, reference)               |   2 (policy, reference) plus a verifier program   |
+| **Static state, one copy of each model** | $\sim$ `{python} RLHFBudget.ppo_total_mem_gb_str` | $\sim$ `{python} RLHFBudget.dpo_total_mem_gb_str` | $\sim$ `{python} RLHFBudget.dpo_total_mem_gb_str` |
+| **Device count**                         |        Depends on placement and phase peak        |      Depends on placement and activation peak     |       Depends on placement and rollout peak       |
+| **Generation phase**                     |                Yes (autoregressive)               |                        None                       |     Yes, several sampled responses per prompt     |
+| **Update throughput**                    |        Shares the schedule with generation        |             No online-generation phase            |        Shares the schedule with generation        |
+| **Data pipeline**                        |                 Online generation                 |              Static preference pairs              |        Online generation, verifier scoring        |
 
-: **PPO vs. DPO State and Execution Phases**: Static-state totals sum one copy of each model across its device pool, including trainable optimizer state and gradients. Data-parallel replication and phase-specific runtime allocations add to these totals; the table does not determine a minimum device count or measured MFU. {#tbl-ppo-vs-dpo}
+: **PPO, DPO, and GRPO State and Execution Phases**: Static-state totals sum one copy of each model across its device pool, including trainable optimizer state and gradients. GRPO with a verifier holds the same accelerator state as DPO but keeps PPO's online generation phase. Data-parallel replication and phase-specific runtime allocations add to these totals; the table does not determine a minimum device count or measured MFU. {#tbl-ppo-vs-dpo}
 
 **Systems insight**: In this `{python} DistTrainH100Capacity.critic_params_b_str` reward/value-model scenario, DPO reduces the one-copy static-state budget by `{python} RLHFBudget.dpo_reduction_pct_str` by eliminating the reward and value models. It also removes online generation, but the throughput benefit requires a measured schedule. Infrastructure constraints therefore weigh on the choice between PPO and DPO as much as modeling preferences do. An organization with a limited GPU budget may prefer DPO because it restores the workload to a fixed-data training loop. If the PPO value model is policy-sized rather than `{python} DistTrainH100Capacity.critic_params_b_str`, the reduction is larger still, from `{python} DistTrainH100Capacity.ppo_policy_sized_value_mem_gb_str` to `{python} DistTrainH100Capacity.dpo_total_mem_gb_str`.
 
@@ -6130,6 +6132,105 @@ class DistTrainPaddingWaste:
 Length variance creates two interacting problems. Padding every sequence to the longest in a batch can leave most token positions unused. A batch of one `{python} DistTrainPaddingWaste.long_len_str`-token sequence and fifteen `{python} DistTrainPaddingWaste.short_len_str`-token sequences, padded to `{python} DistTrainPaddingWaste.long_len_str` tokens, fills only `{python} DistTrainPaddingWaste.occupied_str` of its `{python} DistTrainPaddingWaste.positions_str` positions. Kernels that execute padded positions therefore spend about `{python} DistTrainPaddingWaste.padding_pct_str` of their work on padding, while kernels that skip them recover most of that waste. Dynamic batching\index{Dynamic batching!sequence length variance} groups similar lengths to reduce padding, but assignments across workers still need balancing. A worker processing longer sequences can have a larger activation peak and finish later, leaving other workers waiting for the required gradient contributions.
 
 Sequence packing\index{Sequence packing!padding elimination} combines short sequences within a fixed-length input, with attention masking that keeps their contexts separate, and adaptive microbatching sizes each microbatch by token count or predicted memory. Packing must also respect the weighting rule of @sec-distributed-training-systems-systems-dataset-splitting-1edf. The reduction must keep the objective's own denominator, valid-token counts for a token-mean PPO loss and pair counts for standard DPO [@rafailov2023dpo], so packing changes layout but not weighting. Balancing token work across workers then remains a performance goal rather than a correctness requirement.
+
+### Critic-free online RL and the rollout tail {#sec-distributed-training-rlhf-critic-free}
+
+The alignment methods of this section form a progression of fleet workload profiles. Supervised fine-tuning, which trains the model to reproduce curated demonstration responses, is shaped like pretraining: one trainable model, fixed data, and the partitioning of earlier sections unchanged. Offline preference optimization adds a frozen reference but keeps the data fixed. Online RL places an inference service inside the training loop, so the fleet generates, scores, and updates in sequence, and the slowest of those phases sets the step time. GRPO with a verifier sits at the far end of that progression. It frees the critic memory that PPO carried, but it lengthens the phase whose duration depends on the longest response rather than the average one.
+
+In synchronous on-policy training, the update cannot begin until every rollout in the batch has finished, because each response's advantage needs its whole group scored. A batch of responses therefore decodes for as many steps as its longest response, and the sequence slots of shorter responses sit idle once they finish (@fig-grpo-rollout-tail). When rollout replicas run separately from the trainer, each update also ends with a weight synchronization\index{Weight synchronization!online RL}: the new policy weights must reach every rollout replica before the next batch is sampled, or the next batch is generated by a stale policy.
+
+::: {#fig-grpo-rollout-tail fig-env="figure" fig-pos="htb" fig-cap="**One Synchronous GRPO Step**: Eight sampled responses decode in parallel sequence slots, and the generation phase ends only when the longest response finishes, so the slots of shorter responses idle (hatched) until it does. The verifier then scores the group, the policy takes one gradient step, and the new weights are synchronized to the rollout replicas before the next batch. Response lengths and phase widths are schematic, not to scale." fig-alt="Timeline of one training step. Eight horizontal sequence-slot rows share a Generate phase: each row has a blue decode bar of a different length followed by a hatched idle region, and the eighth row's red bar spans the whole phase, labeled longest response sets the phase. A dashed line marks the end of generation, followed by three full-height blocks in order: Score (gray, verifier), Update (blue, policy gradient step), and Sync (amber, weights). A time arrow runs along the bottom."}
+![](images/svg/grpo-rollout-tail.svg)
+
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CRITIC-FREE RL BUDGET (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-rlhf-critic-free
+# │
+# │ Goal: Weigh the critic memory GRPO frees against long-rollout KV growth,
+# │       the rollout tail, and per-update weight synchronization.
+# │ Show: freed critic state, extra KV, decode lower bound, slot occupancy,
+# │       weight-sync time as a share of the generation phase.
+# │ How: KV scales linearly with tokens; a decode step streams at least the
+# │      TP weight shard from HBM; sync moves each GPU's shard over one NDR link.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_percent, fmt_time
+
+class CriticFreeRLBudget:
+    """GRPO-with-verifier budget for the 70B policy of the PPO/DPO notebook."""
+
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    scenario = DistTrainH100Capacity.scenario  # 70B policy, TP 8, 256-sequence rollout batch
+    _r = scenario.result
+    tp = scenario.tp_size
+    base_tokens = scenario.rollout_tokens  # 1,024-token rollouts of the PPO budget
+    rollout_seqs = scenario.rollout_sequences
+    max_tokens = 8192  # scenario assumption: response-length cap on reasoning traces
+    mean_tokens = 2048  # scenario assumption: mean trace length within the batch
+    hbm_bw = Hardware.Cloud.H100.memory.bandwidth
+    link_bw = Systems.Fabrics.InfiniBand_NDR.bandwidth  # one NDR link per GPU
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    freed_critic = _r.reward_weights + _r.value_state
+    kv_base = _r.kv_cache
+    kv_long = kv_base * (max_tokens / base_tokens)  # KV grows linearly with tokens
+    kv_extra = kv_long - kv_base
+    kv_extra_ratio = (kv_extra / freed_critic).to("").magnitude
+    weight_shard = _r.reference_weights / tp  # FP16 policy weights per TP rank
+    decode_step = (weight_shard / hbm_bw).to("millisecond")  # lower bound: weights only
+    gen_phase = (decode_step * max_tokens).to("second")
+    slot_occupancy = mean_tokens / max_tokens
+    sync_time = (weight_shard / link_bw).to("second")
+    sync_share = (sync_time / gen_phase).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(abs((freed_critic - 234 * GB).to(GB).magnitude) < 0.5, f"freed critic state ({freed_critic})")
+    check(kv_extra > freed_critic, "Longer rollouts must reclaim more than the freed critic memory")
+    check(mean_tokens < max_tokens, "Mean trace must be shorter than the cap")
+    check(sync_share < 0.02, "Weight sync must be a small share of generation in this scenario")
+    check(0.3 < sync_time.to("second").magnitude < 0.4, f"sync time ({sync_time})")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    freed_critic_gb_str = fmt_memory(freed_critic, unit=GB, precision=0, commas=False)
+    reward_gb_str = fmt_memory(_r.reward_weights, unit=GB, precision=0, commas=False)
+    value_gb_str = fmt_memory(_r.value_state, unit=GB, precision=0, commas=False)
+    kv_base_gb_str = fmt_memory(kv_base, unit=GB, precision=1, commas=False)
+    kv_long_gb_str = fmt_memory(kv_long, unit=GB, precision=1, commas=False)
+    kv_extra_gb_str = fmt_memory(kv_extra, unit=GB, precision=1, commas=False)
+    kv_extra_mult_str = fmt_multiple(round(kv_extra_ratio, 1), precision=1, commas=False)
+    base_tokens_str = fmt_count(base_tokens, commas=True, label="token")
+    max_tokens_str = fmt_count(max_tokens, commas=True, label="token")
+    mean_tokens_str = fmt_count(mean_tokens, commas=True, label="token")
+    rollout_seqs_str = fmt_count(rollout_seqs, commas=False, label="sequence")
+    tp_value_str = fmt(tp, precision=0, commas=False)
+    max_steps_str = fmt(max_tokens, precision=0, commas=True)
+    weight_shard_gb_str = fmt_memory(weight_shard, unit=GB, precision=1, commas=False)
+    hbm_bw_str = fmt_bandwidth(hbm_bw, unit=TB / second, precision=2, commas=False)
+    link_bw_str = fmt_bandwidth(link_bw, unit=GB / second, precision=0, commas=False)
+    decode_step_ms_str = fmt_time(decode_step, "millisecond", precision=1, commas=False)
+    gen_phase_s_str = fmt_time(gen_phase, "second", precision=1, commas=False)
+    slot_occupancy_pct_str = fmt_percent(slot_occupancy, precision=0, commas=False, style="prose")
+    slot_idle_pct_str = fmt_percent(1 - slot_occupancy, precision=0, commas=False, style="prose")
+    sync_time_s_str = fmt_time(sync_time, "second", precision=2, commas=False)
+    sync_share_pct_str = fmt_percent(round(sync_share, 3), precision=1, commas=False, style="prose")
+```
+
+::: {#nbk-distributed-training-critic-free-rl-budget .callout-notebook title="Critic-free RL budget: Freed memory, rollout tail, and weight sync"}
+
+**Problem**: The `{python} RLHFBudget.policy_b_str` policy of notebook \ref{nbk-distributed-training-rlhf-infrastructure-budget-ppo-vs-dpo} is now trained with GRPO and a verifier. Its batch of `{python} CriticFreeRLBudget.rollout_seqs_str` runs to a cap of `{python} CriticFreeRLBudget.max_tokens_str` per response, with a mean of `{python} CriticFreeRLBudget.mean_tokens_str`. Rollout replicas use the same TP=`{python} CriticFreeRLBudget.tp_value_str` layout and receive fresh weights after every update over one `{python} CriticFreeRLBudget.link_bw_str` InfiniBand link per GPU. How much memory does dropping the critics free, how much do the longer responses take back, and which costs more time, the rollout tail or the weight synchronization?
+
+1. **Freed memory**: Removing the reward model (`{python} CriticFreeRLBudget.reward_gb_str`) and the value model's training state (`{python} CriticFreeRLBudget.value_gb_str`) frees `{python} CriticFreeRLBudget.freed_critic_gb_str` of static state.
+2. **KV growth**: The rollout KV cache grows linearly with response length, from `{python} CriticFreeRLBudget.kv_base_gb_str` at `{python} CriticFreeRLBudget.base_tokens_str` to `{python} CriticFreeRLBudget.kv_long_gb_str` at `{python} CriticFreeRLBudget.max_tokens_str`. The extra `{python} CriticFreeRLBudget.kv_extra_gb_str` of transient state at the peak is `{python} CriticFreeRLBudget.kv_extra_mult_str` the static state the critics freed.
+3. **Rollout tail**: Each decode step on a rollout replica streams at least its `{python} CriticFreeRLBudget.weight_shard_gb_str` weight shard from HBM at `{python} CriticFreeRLBudget.hbm_bw_str`, about `{python} CriticFreeRLBudget.decode_step_ms_str` per token before any KV reads, which only lengthen it. The longest response needs `{python} CriticFreeRLBudget.max_steps_str` decode steps, so the generation phase lasts at least `{python} CriticFreeRLBudget.gen_phase_s_str`. Because the mean response uses only `{python} CriticFreeRLBudget.slot_occupancy_pct_str` of those steps, about `{python} CriticFreeRLBudget.slot_idle_pct_str` of the batch's sequence-slot steps idle in the tail.
+4. **Weight sync**: Each GPU receives its `{python} CriticFreeRLBudget.weight_shard_gb_str` shard in parallel over its own link in about `{python} CriticFreeRLBudget.sync_time_s_str`, roughly `{python} CriticFreeRLBudget.sync_share_pct_str` of the generation-phase lower bound.
+
+**Systems insight**: Dropping the critics moves the binding constraint from static memory to the distribution of response lengths. The longer responses reclaim the freed memory as KV cache, weight synchronization is a small cost at this scale, and the tail idles most of the rollout slots. The fleet's levers for critic-free RL therefore act on length: capping response length, sampling more prompts than an update needs and discarding the slowest, or letting rollout run one update ahead of training at the cost of learning from responses of a slightly older policy.
+
+:::
 
 RLHF shows why no single parallelism strategy is sufficient by itself. The policy model may need tensor and pipeline parallelism, the reference and reward models behave like inference services, the value model may require training state, and the rollout data pipeline changes shape from step to step. The procedure that handles this case is the general one, which identifies the limiting constraint first and then chooses the parallelism pattern that moves the least data while fitting the required state.
 
