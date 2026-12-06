@@ -10,7 +10,7 @@ This directory contains the Windows Server 2022 container configuration for buil
 - **Python**: 3.13.1 + production dependencies
 - **TeX Live**: 2025 snapshot with required packages
 - **R**: 4.5.2 + R Markdown packages
-- **Graphics**: Ghostscript + Inkscape (via Chocolatey)
+- **Graphics**: Ghostscript, Poppler (pdftotext), Inkscape (via Scoop)
 
 ## 🔧 Key Fixes Applied
 
@@ -67,7 +67,7 @@ This workflow is triggered manually or on a schedule.
 4. **Dependencies**: Copy required files
 5. **Quarto**: ZIP installation with PATH setup
 6. **Python**: 3.13.1 + production requirements
-7. **Graphics**: Ghostscript + Inkscape
+7. **Graphics**: Ghostscript, Poppler, Inkscape
 8. **TeX Live**: 2025 snapshot + packages
 9. **R**: 4.5.2 + R Markdown packages
 10. **Cleanup**: Remove temporary files

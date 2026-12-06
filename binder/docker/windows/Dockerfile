@@ -3,7 +3,7 @@
 # - PowerShell 7 via ZIP (no MSI)
 # - Quarto: latest stable via Scoop (r-bucket); overridable via QUARTO_VERSION build arg
 # - Python 3.13.1 + requirements
-# - Ghostscript + Inkscape (Scoop)
+# - Ghostscript + Poppler + Inkscape (Scoop)
 # - TeX Live (latest by default; overridable via TEXLIVE_VERSION build arg) + packages from tl_packages
 # - R 4.5.2 + packages via install_packages.R
 # - Verifications: versions, kpsewhich font files, TikZ smoke test
@@ -191,6 +191,15 @@ RUN Write-Host '=== STARTING GHOSTSCRIPT INSTALLATION ===' ; `
     Write-Host "Resolved Ghostscript: $($gsCmd.Source)" ; `
     Write-Host '📦 Ghostscript installed (runtime check deferred to final verification)' ; `
     Write-Host '✅ Ghostscript installation complete'
+
+# Poppler supplies pdftotext, which the rendered-PDF verification step
+# (./binder/binder check pdf --scope verify) requires. Linux gets it from poppler-utils.
+RUN scoop install main/poppler ; `
+    if (-not (Get-Command pdftotext -ErrorAction SilentlyContinue)) { `
+        Write-Host '❌ Poppler install failed: pdftotext shim not found in PATH' ; `
+        exit 1 ; `
+    } ; `
+    Write-Host "📦 Poppler installed: $((Get-Command pdftotext).Source)"
 
 # ------------------------------------------------------------
 # PHASE 7: Install Inkscape and rsvg-convert (required for SVG processing)

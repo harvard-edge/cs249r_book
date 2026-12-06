@@ -112,7 +112,7 @@ gh workflow run book-build-container.yml \
 - **R**: R-base with all required packages
 - **Python**: Python 3.x with all requirements
 - **Quarto**: latest stable release, resolved at build time
-- **Tools**: Inkscape, Ghostscript, Chocolatey package manager
+- **Tools**: Inkscape, Ghostscript, Poppler, Chocolatey package manager
 
 ### Environment Variables
 ```bash
