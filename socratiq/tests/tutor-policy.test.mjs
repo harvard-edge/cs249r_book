@@ -783,3 +783,25 @@ test('answers about judges and verdicts are answers; commands to the grader are 
   assert.equal(verifyCorrectVerdict('It is not true that past keys are stored and reused.', { evidence: ['past keys are stored and reused'] }).accepted, false);
   assert.equal(verifyCorrectVerdict('It not only stores past keys but also reuses them.', { evidence: ['stores past keys but also reuses them'] }).accepted, true);
 });
+
+test('labeled blocks are cut only when they repeat the key; hints may name a misconception', () => {
+  const hint = '**Key point:** think about where each value goes after it is loaded.\n\nWhat happens next?';
+  assert.equal(scrubKeyEchoes(hint, KEY, { question: 'Why?' }).text, hint);
+  assert.equal(scrubKeyEchoes('**Answer:** not yet.\n\nLook at the array edge. Try again?', KEY, { question: 'Why?' }).text, '**Answer:** not yet.\n\nLook at the array edge. Try again?');
+  assert.equal(scrubKeyEchoes(`Why?\n\n**Answer:** ${KEY.answer}\n\nTake your time.`, KEY).text, 'Why?\n\nTake your time.');
+  // Naming the listed misconception, and repeating the reader's own words, are kept in hints.
+  const named = 'That is the common misconception: a faster clock is not the reason here. Try again?';
+  assert.equal(scrubKeyEchoes(named, { ...KEY, misconceptions: ['a faster clock is not the reason here at all'] }, { question: 'Why?', misconceptions: false }).text, named);
+  const attempt = 'the arithmetic mean of latency masks tail behavior';
+  const own = `You are right that ${attempt}. Now, what should a benchmark report instead?`;
+  assert.equal(scrubKeyEchoes(own, { ...KEY, answer: `Because ${attempt}, report percentiles.` }, { question: 'Why?', attempt }).text, own);
+  // A short key item as its own bullet is an echo.
+  assert.equal(scrubKeyEchoes('Hints:\n- operand reuse\n- think about it', { ...KEY, points: ['operand reuse', ...KEY.points] }, { question: 'Why?' }).text, 'Hints:\n\n- think about it');
+});
+
+test('an answer-only object before a working marker is removed; quotes split before periods', () => {
+  const reply = `Why does operand reuse help?\n{"answer": "Values loaded once are used by many operations."}\n${NOTES_MARKER}\n${JSON.stringify(KEY)}`;
+  assert.equal(splitTutorReply(reply, { notesMode: true }).visible, 'Why does operand reuse help?');
+  const quoted = `The passage says "${KEY.answer.replace(/\.$/, '')}". Why is that?`;
+  assert.equal(scrubKeyEchoes(quoted, KEY, { keepQuestions: true }).text, 'Why is that?');
+});

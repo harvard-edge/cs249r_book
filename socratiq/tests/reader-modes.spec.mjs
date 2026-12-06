@@ -528,7 +528,7 @@ test('praise quoting words the reader never wrote becomes a plain "not confirmed
   await ready(page);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/^Your answer could not be confirmed as covering the key idea yet\./);
   await expect(page.locator('#socratiq-reader')).not.toContainText('You captured');
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed. Hint 1 of 2.');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed.');
   await learning(page, 'End check').click();
   await ready(page);
   expect(requests.at(-1).system).toContain('(attempt 1 not confirmed)');
@@ -692,7 +692,7 @@ test('a negated answer is not confirmed as correct', async ({page}) => {
     await ready(page);
   }
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText('could not be confirmed');
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed. Hint 1 of 2.');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed.');
 });
 
 test('a key whose first field is not a notes field is still hidden and kept', async ({page}) => {
@@ -754,6 +754,28 @@ test('a reply sent as one object with a question field still asks it', async ({p
   await ready(page);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does a systolic array cut memory traffic?');
   await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
+});
+
+test('help cut off during an open question is offered again, not shown', async ({page}) => {
+  await stub(page, entry => {
+    if (entry.mode === 'check') return {body: withNotes('Why does a systolic array cut memory traffic?', KEY)};
+    if (entry.mode === 'simplify') return {body: sseCut(`In short: ${KEY.answer} And so`)};
+    return {body: sse('Feedback.')};
+  });
+  await openCheck(page);
+  await ready(page);
+  await learning(page, 'Simplify').click();
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toHaveText('The reply was cut off before it finished. Retry to get the complete reply.');
+  await expect(page.locator('#socratiq-reader')).not.toContainText('feeds many operations');
+});
+
+test('a question that quotes the selected passage keeps its lead-in', async ({page}) => {
+  const key = {answer: 'Memory bandwidth measures how much data can move per unit time, so a small request is dominated by latency instead.', points: ['bandwidth is a rate', 'latency is per request'], keyTerms: ['dominated by latency']};
+  const question = 'The passage says memory bandwidth measures how much data can move per unit time. Why can a small request still be slow?';
+  await stub(page, () => ({body: withNotes(question, key)}));
+  await openCheck(page);
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(question);
 });
 
 test('a variant marker never shows the answer key', async ({page}) => {

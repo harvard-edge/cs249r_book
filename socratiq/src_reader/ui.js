@@ -32,6 +32,8 @@ import {
   normalizeVerdict,
   redactKeyTermLeaks,
   scrubKeyEchoes,
+  NEUTRAL_HINT,
+  HELP_WITHHELD,
   splitTutorReply,
   UNCONFIRMED_FEEDBACK,
   verifyCorrectVerdict,
@@ -1141,16 +1143,22 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // The reader's own count decides when the answer is due, so the full answer on the
     // last try is never redacted, whatever verdict the model writes.
     const hintRung = mode === 'check-respond' && requestCheck?.key && requestCheck.attempt <= HINT_LADDER_ATTEMPTS;
+    // Naming a listed misconception is asked for, and the reader's own words are theirs.
     const guardHint = text => (hintRung
       ? scrubKeyEchoes(redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question, attemptNumber: requestCheck.attempt }).text,
-        requestCheck.key, { question: requestCheck.question }).text
+        requestCheck.key, { question: requestCheck.question, attempt: question, misconceptions: false }).text || NEUTRAL_HINT
       : text);
     // Help during an open question (Simplify, an example, the taxonomy map) must not
     // give its answer away either; such a reply is checked whole before it is shown.
     const helpKey = CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' ? check.current?.key : null;
-    const guardHelp = text => (helpKey
-      ? scrubKeyEchoes(redactKeyTermLeaks(text, helpKey, { question: check?.current?.question, nudge: false }).text, helpKey, { question: check?.current?.question }).text
-      : text);
+    const guardHelp = text => {
+      if (!helpKey) return text;
+      const redacted = redactKeyTermLeaks(text, helpKey, { question: check?.current?.question, nudge: false }).text;
+      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: check?.current?.question });
+      const body = scrubbed.text.replace(HELP_WITHHELD, '').trim();
+      // Whatever was left out, the reader is told so.
+      return scrubbed.removed || redacted.includes(HELP_WITHHELD) ? `${body}${body ? '\n\n' : ''}${HELP_WITHHELD}` : scrubbed.text;
+    };
     let usedBackup = false;
     const userTurn = reuseUserTurn || appendUserTurn(question);
     const answerNode = appendAssistantTurn();
@@ -1207,7 +1215,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (mode === 'check') {
         // A key written out in another format (a table, YAML, "Answer: ...") never
         // reaches the page; the question itself is kept.
-        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true }).text;
+        // Words from the selected passage are already on the reader's screen: a question
+        // that quotes them gives nothing away.
+        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true, question: String(requestSource?.quote || '') }).text;
         // A reply sent as one object with a "question" field still has its question.
         if (!reply.visible.trim() && typeof reply.notes?.question === 'string') reply.visible = reply.notes.question.trim();
       }
@@ -1280,7 +1290,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const partial = splitTutorReply(String(error?.partialAnswer || ''), { notesMode }).visible.trim();
       // A cut-off check step has lost its notes (verdict or key); counting it
       // would move the hint ladder. Offer the same step again instead.
-      const cutOffCheckStep = Boolean(partial) && CHECK_STEP_MODES.has(mode);
+      // Help cut off during an open question is unchecked text: it is offered again too.
+      const cutOffCheckStep = Boolean(partial) && (CHECK_STEP_MODES.has(mode) || Boolean(helpKey));
       if (partial && !cutOffCheckStep) {
         // Keep what the reader already saw, clearly marked as incomplete.
         answerNode.innerHTML = renderSafeMarkdown(partial);
@@ -1398,6 +1409,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const tries = check?.current?.attempts || 0;
       const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : verdict === 'not confirmed' ? ': not confirmed' : '';
       const last = tries >= HINT_LADDER_ATTEMPTS ? ' Your next try shows the answer.' : '';
+      if (verdict === 'not confirmed') return `Feedback ready: not confirmed.${last}`;
       if (verdict === 'asked for a hint') return `Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS} ready.${last}`;
       return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.${last}`;
     }

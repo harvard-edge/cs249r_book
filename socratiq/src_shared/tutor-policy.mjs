@@ -200,7 +200,14 @@ function parseNotes(text) {
 const FIELD_NAME = /["'`]?(?:answer|points|verdict|evidence|key[\s_-]?terms|misconceptions)["'`]?\s*:/gi;
 // `onlyKeys`: remove only key-shaped objects (used for text before a marker whose
 // notes parsed, where other objects are more likely part of the question).
-function stripBareNotes(raw, { onlyKeys = false } = {}) {
+function stripBareNotes(raw, { onlyKeys = false, key = null } = {}) {
+  // An object that repeats the known key's answer (half of its content words) is notes.
+  const keyWords = new Set(stemmed(key?.answer || '').trim().split(' ').filter(word => word.length > 3));
+  const overlapsKey = value => keyWords.size > 0 && Object.values(canonicalNotes(value) || {}).some(field => {
+    if (typeof field !== 'string') return false;
+    const words = new Set(stemmed(field).trim().split(' '));
+    return [...keyWords].filter(word => words.has(word)).length / keyWords.size >= 0.5;
+  });
   let visible = raw, notes = null, found = false, from = 0, tries = 0;
   for (let removals = 0; removals < 16; removals += 1) {
     // Only braces with a notes field name soon after them are tried, so a reply full
@@ -223,8 +230,10 @@ function stripBareNotes(raw, { onlyKeys = false } = {}) {
       const inCode = (ticks % 2 === 1 && !inFence) || (inFence && !/^(?:json|jsonc|)$/i.test(fences.at(-1)[1]));
       const object = balancedObject(visible, start);
       const strict = onlyKeys || inCode;
+      // Before a marker (outside code), an object with a text "answer" is the key repeated.
+      const answerOnly = onlyKeys && !inCode && typeof canonicalNotes(object?.value)?.answer === 'string';
       const isNotes = object
-        ? (strict ? keyShaped(object.value) : looksLikeNotes(object.value))
+        ? (strict ? keyShaped(object.value) || overlapsKey(object.value) || answerOnly : looksLikeNotes(object.value))
         : !strict && LOOSE_NOTES.test(visible.slice(start, start + 700));
       if (isNotes) { cut = { start, object }; break; }
     }
@@ -261,7 +270,7 @@ export function splitTutorReply(text, { streaming = false, notesMode = false } =
     if (!notesMode) return { visible: before, notes };
     // Notes may also have been written, unmarked, before the marker: always remove a
     // key there; other objects only when the marker's notes did not parse.
-    const stripped = stripBareNotes(before, { onlyKeys: Boolean(notes) });
+    const stripped = stripBareNotes(before, { onlyKeys: Boolean(notes), key: notes });
     return { visible: stripped.visible, notes: notes || stripped.notes };
   }
   if (!notesMode) return { visible: raw, notes: null };
@@ -339,17 +348,17 @@ const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
  * dropped, unless those words are already in the question.
  * Returns { text, removed }.
  */
-export function scrubKeyEchoes(text, key, { question = '', keepQuestions = false } = {}) {
+export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQuestions = false, misconceptions = true } = {}) {
   let result = String(text ?? '');
   let removed = false;
-  const label = KEY_LABEL_LINE.exec(result);
-  if (label) { result = result.slice(0, label.index).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd(); removed = true; }
   const normalized = normalizeCheckKey(key);
-  if (!normalized) return { text: result, removed };
-  const asked = ` ${wordsOf(question).join(' ')} `;
-  const grams = new Set(), wholes = [];
-  for (const item of [normalized.answer, ...normalized.points, ...normalized.misconceptions]) {
+  // Words the reader already has (the question, their own attempt) are not echoes.
+  const asked = ` ${wordsOf(`${question} ${attempt}`).join(' ')} `;
+  const grams = new Set(), wholes = [], shortItems = new Set();
+  const answerWords = normalized ? new Set(wordsOf(normalized.answer).filter(word => word.length > 3)) : new Set();
+  for (const item of normalized ? [normalized.answer, ...normalized.points, ...(misconceptions ? normalized.misconceptions : [])] : []) {
     const words = wordsOf(item);
+    if (words.length >= 2 && words.length < 4) shortItems.add(words.join(' '));
     if (words.length >= 4 && words.length < 6 && !asked.includes(` ${words.join(' ')} `)) wholes.push(` ${words.join(' ')} `);
     for (let at = 0; at + 6 <= words.length; at += 1) {
       const gram = words.slice(at, at + 6).join(' ');
@@ -363,13 +372,38 @@ export function scrubKeyEchoes(text, key, { question = '', keepQuestions = false
     for (let at = 0; at + 6 <= words.length; at += 1) if (grams.has(words.slice(at, at + 6).join(' '))) return true;
     return false;
   };
+  // A labeled block ("Answer: ...", a YAML key, a table) runs to the next blank line.
+  // Without a key it is removed; with one, only when it repeats the key (an echoed
+  // run, or half of the answer's content words), so "Key point: ..." in a hint stays.
+  for (let guard = 0; guard < 8; guard += 1) {
+    const label = KEY_LABEL_LINE.exec(result);
+    if (!label) break;
+    const start = label.index;
+    const blankAt = result.slice(start).search(/\n[ \t]*\n/);
+    const end = blankAt < 0 ? result.length : start + blankAt;
+    const block = result.slice(start, end);
+    const blockWords = new Set(wordsOf(block));
+    const overlap = answerWords.size ? [...answerWords].filter(word => blockWords.has(word)).length / answerWords.size : 0;
+    if (normalized && !echoes(block.replace(/\n/g, ' ')) && overlap < 0.5) {
+      // Keep it, and look for another label after it.
+      const rest = scrubKeyEchoes(result.slice(end), key, { question, attempt, keepQuestions, misconceptions });
+      return { text: `${result.slice(0, end)}${rest.text ? `\n\n${rest.text}` : ''}`.trim(), removed: removed || rest.removed };
+    }
+    result = `${result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd()}\n\n${result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim()}`.trim();
+    removed = true;
+  }
+  if (!normalized) return { text: result, removed };
   const lines = result.split('\n').map(line => {
-    const sentences = line.split(/(?<=[.!?])\s+/);
-    const kept = sentences.filter(sentence => (keepQuestions && /\?\s*\**\s*$/.test(sentence)) || !echoes(sentence));
+    // A bullet or line that is just a short key item ("- operand reuse").
+    const bare = wordsOf(line).join(' ');
+    if (bare && shortItems.has(bare) && !asked.includes(` ${bare} `)) { removed = true; return ''; }
+    const sentences = line.split(/(?<=[.!?]["'”’)\]*_]*)\s+/);
+    const kept = sentences.filter(sentence => (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) || !echoes(sentence));
     if (kept.length !== sentences.length) removed = true;
     return kept.join(' ').trimEnd();
   });
-  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed };
+  const cleaned = lines.join('\n').replace(/```[\w-]*[ \t]*\n\s*```/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return { text: cleaned, removed };
 }
 
 /**

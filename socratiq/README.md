@@ -86,12 +86,16 @@ a tool call such as `{"answer": "Paris"}` in a question stays. A reply crowded
 with candidate objects is cut rather than scanned at length.
 
 As a last line of defense, a key written out in any other format never reaches
-the page: everything from a line that starts one ("Answer:", "Key points:", a
-YAML field, a table header) is cut, and, when the key is known, a sentence that
-repeats six words in a row from its answer, points, or misconceptions is
-removed (unless the question already used them; the question itself is kept).
-This applies to the question, to hints, and to Simplify, examples, and the
-taxonomy map while a question is open, which are shown whole after the check. A check step left
+the page. A labeled block ("Answer:", "Key points:", a YAML field, a table) is
+removed when there is no key, or when it repeats the key; otherwise it stays
+("**Key point:** think about ..." in a hint). When the key is known, a sentence
+that repeats six words in a row from its answer, points, or misconceptions, or
+a line that is just a short key item, is removed, unless the reader already has
+those words: the selected passage (for the question), the question, or their
+own attempt. Hints may name a listed misconception, as the prompt asks. This
+applies to the question, to hints, and to Simplify, examples, and the taxonomy
+map while a question is open, which are shown whole after the check, with a
+note when text was left out; such help that is cut off is offered again. A check step left
 with nothing to show is offered again with **Retry** and not counted. Status messages name each step
 ("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
 notes are missing or malformed, the check still works and is judged against the
