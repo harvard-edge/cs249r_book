@@ -143,39 +143,46 @@ async function renderMermaid(chart, containerId) {
   }
 }
 
-// STREAMDOWN's math rendering
+// STREAMDOWN's math rendering. The input is decoded text from a text node, so
+// everything outside a math span is escaped: decoding must never turn shown
+// markup back into live HTML.
+const MATH_SPAN = /\$\$([\s\S]*?)\$\$|\$([^$]+)\$/g;
 function renderMath(text) {
-  try {
-    // Handle block math ($$...$$)
-    text = text.replace(/\$\$([\s\S]*?)\$\$/g, (match, math) => {
-      try {
-        return katex.renderToString(math.trim(), { displayMode: true });
-      } catch (error) {
-        return `<span class="math-error" title="${escapeHtml(math)}">Math Error: ${escapeHtml(error.message)}</span>`;
-      }
-    });
-
-    // Handle inline math ($...$)
-    text = text.replace(/\$([^$]+)\$/g, (match, math) => {
-      try {
-        return katex.renderToString(math.trim(), { displayMode: false });
-      } catch (error) {
-        return `<span class="math-error" title="${escapeHtml(math)}">Math Error: ${escapeHtml(error.message)}</span>`;
-      }
-    });
-
-    return text;
-  } catch (error) {
-    console.warn('Math rendering error:', error);
-    return text;
+  let html = '';
+  let last = 0;
+  for (const match of text.matchAll(MATH_SPAN)) {
+    html += escapeHtml(text.slice(last, match.index));
+    const display = match[1] !== undefined;
+    const math = (display ? match[1] : match[2]).trim();
+    try {
+      html += katex.renderToString(math, { displayMode: display });
+    } catch (error) {
+      html += `<span class="math-error" title="${escapeHtml(math)}">Math Error: ${escapeHtml(error.message)}</span>`;
+    }
+    last = match.index + match[0].length;
   }
+  return last === 0 ? text : html + escapeHtml(text.slice(last));
 }
 
 // ===== CUSTOM CONTAINERS (Our Unique Features) =====
 
-// Create a lightweight markdown-it instance ONLY for custom containers
+// Model output is untrusted: raw HTML in it is shown as text, never parsed.
 const md = markdownit({
-  html: true,
+  html: false,
+});
+
+// Model-derived HTML may use Markdown structure and our container markup, but
+// nothing that loads remote resources or collects input (beacons, phishing forms).
+export const MODEL_HTML_POLICY = Object.freeze({
+  FORBID_TAGS: ['style', 'img', 'form', 'input', 'textarea', 'select', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+  FORBID_ATTR: ['srcset', 'background', 'formaction'],
+});
+// The wrapper adds its own <style> block; every earlier pass removed model styles.
+const FINAL_HTML_POLICY = Object.freeze({
+  ...MODEL_HTML_POLICY,
+  FORBID_TAGS: MODEL_HTML_POLICY.FORBID_TAGS.filter(tag => tag !== 'style'),
+  FORCE_BODY: true,
+  ADD_TAGS: ['style'],
 });
 
 // 1. Spoiler container with editable input
@@ -854,7 +861,7 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
 
   // Process custom containers first
   const customContainerHtml = md.render(processedText);
-  const sanitizedCustomContainerHtml = DOMPurify.sanitize(customContainerHtml);
+  const sanitizedCustomContainerHtml = DOMPurify.sanitize(customContainerHtml, MODEL_HTML_POLICY);
   
   // Create a temporary container to process the HTML
   const tempDiv = document.createElement('div');
@@ -952,7 +959,7 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
     const processedText = renderMath(textNode.textContent);
     if (processedText !== textNode.textContent) {
       const mathDiv = document.createElement('span');
-      mathDiv.innerHTML = DOMPurify.sanitize(processedText);
+      mathDiv.innerHTML = DOMPurify.sanitize(processedText, MODEL_HTML_POLICY);
       textNode.parentNode.replaceChild(mathDiv, textNode);
     }
   }
@@ -1195,7 +1202,7 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
     </div>
   `;
 
-  preview.innerHTML = DOMPurify.sanitize(finalHtml, { FORCE_BODY: true, ADD_TAGS: ['style'] });
+  preview.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
 
   // Initialize editable inputs (preserved functionality)
   initializeSpoilerEditing(preview);
@@ -1600,7 +1607,7 @@ export class StreamdownMarkdownRenderer {
         </div>
       `;
 
-      preview.innerHTML = DOMPurify.sanitize(finalHtml, { FORCE_BODY: true, ADD_TAGS: ['style'] });
+      preview.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
       
       // Reinitialize custom features
       this.reinitializeCustomFeatures(preview);

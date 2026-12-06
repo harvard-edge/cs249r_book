@@ -57,6 +57,8 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       await submit(urls[2],title,0);
       await submit(urls[2],'Section Quiz',1);
       await submit(urls[3],'Cumulative Quiz - selected material',2,[urls[0],urls[1]]);
+      // The host page is one of several sources: still a multi-page scope.
+      await submit(urls[0],'Cumulative Quiz - host among sources',2,[urls[0],urls[1]]);
       await submit(urls[0],'Same question across volumes',0);
       await submit(urls[1],'Same question across volumes',0);
       await submit(null,'Unassigned restored quiz',1);
@@ -82,6 +84,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
         unassigned,unassignedHistory:unassigned?.quizId ? await api.getQuizHistory(unassigned) : [],
         high:await api.getHighScore(title,urls[2]),completion:await api.isPageCompletedByCumulativeQuiz(urls[2]),
         mixedRecord:await api.getCumulativeQuizRecord(urls[3]),
+        hostAmongSourcesRecord:await api.getCumulativeQuizRecord(urls[0]),
         mixedStats:(await db.getAll('quizStats')).find(row=>row.title==='Cumulative Quiz - selected material'),
         questions:await api.getIncorrectQuestions(),
         historyCounts:await Promise.all(urls.map(async url=>(await api.getQuizHistory(title,url)).length))
@@ -160,6 +163,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
     assert.equal(post.completion,true);
     assert.deepEqual(post.mixedStats.sourcePageUrls,urls.slice(0,2));
     assert.ok(!post.mixedRecord.quizHistory.some(row=>row.quizTitle==='Cumulative Quiz - selected material'));
+    assert.ok(!(post.hostAmongSourcesRecord?.quizHistory || []).some(row=>row.quizTitle==='Cumulative Quiz - host among sources'),'a multi-page quiz never credits its host page');
     assert.equal(new Set(post.questions.filter(row=>row.quizTitle==='Same question across volumes').map(row=>row.pageUrl)).size,2);
     assert.equal(receipt.sectionUrl,urls[1]);
     assert.deepEqual(receipt.generatedScope,urls.slice(0,2));

@@ -200,6 +200,28 @@ test('embedded context button and keyboard mentions select context before sendin
     await input.press('ArrowDown');
     await input.press('Enter');
     assert.match(await input.inputValue(), /@\[F1\.1 Requirements & SLOs\]/);
+
+    // 6. Model output never becomes live HTML: raw markup, including markup in a
+    // paragraph that also holds math, renders as text; math still renders.
+    const rendered = await page.evaluate(async () => {
+      const {updateMarkdownPreview} = await import('/js/components/markdown/streamdown_markdown.js');
+      const clone = document.createElement('div');
+      clone.innerHTML = '<div id="markdown-preview"></div>';
+      document.body.appendChild(clone);
+      const attack = 'Plain <img src="https://beacon.invalid/a.gif"> and <form action="https://phish.invalid"><input placeholder="password"></form> <style>body{display:none}</style>\n\nWith math <img src="https://beacon.invalid/b.gif"> and <form action="https://phish.invalid"><input></form> for $x^2$ here.';
+      await updateMarkdownPreview(attack, clone);
+      const preview = clone.querySelector('#markdown-preview');
+      return {
+        live: [...preview.querySelectorAll('img, form, input, iframe, link, meta')].map(node => node.outerHTML),
+        modelStyle: [...preview.querySelectorAll('style')].some(node => node.textContent.includes('display:none')),
+        text: preview.textContent,
+        katex: preview.querySelectorAll('.katex').length,
+      };
+    });
+    assert.deepEqual(rendered.live, []);
+    assert.equal(rendered.modelStyle, false);
+    assert.match(rendered.text, /<img src="https:\/\/beacon\.invalid\/b\.gif">/, 'markup beside math is shown as text');
+    assert.ok(rendered.katex >= 1, 'math still renders');
   } finally {
     await browser?.close();
     await server.close();

@@ -46,3 +46,13 @@ test('Anki parsing keeps the first headerless card and round trips quoted multil
   assert.throws(() => AnkiConverter.parseAnkiCSV('#separator:Semicolon\n"Unclosed;answer'));
   assert.throws(() => AnkiConverter.parseAnkiCSV('not a valid row'));
 });
+
+test('import validation rejects duplicate card ids across chapters', () => {
+  const input = backup();
+  input.chapter_card_sets.push({ chapter: 2, cards: [{ id: 'constructed-card', question: 'Other question', answer: 'Other answer' }] });
+  assert.throws(() => validateFlashcardImport(input), /Invalid or oversized flashcard import/);
+  const numeric = { chapter_card_sets: [{ chapter: 1, cards: [{ id: 7, question: 'Q1', answer: 'A1' }, { id: 7, question: 'Q2', answer: 'A2' }] }] };
+  assert.throws(() => validateFlashcardImport(numeric));
+  const distinct = { chapter_card_sets: [{ chapter: 1, cards: [{ id: 7, question: 'Q1', answer: 'A1' }, { id: 8, question: 'Q2', answer: 'A2' }] }] };
+  assert.equal(validateFlashcardImport(distinct).chapter_card_sets[0].cards.length, 2);
+});
