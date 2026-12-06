@@ -253,6 +253,7 @@ export const readerStyles = `
   .reader-check-bar[hidden], .reader-check-bar [hidden] { display: none; }
   .reader-shell[data-theme="dark"] .reader-check-bar { border-color: #3d373d; }
   .reader-check-bar button { font-weight: 600; }
+  .reader-check-bar[data-tries-used] [data-learning="reveal"] { border-style: solid; background: var(--reader-accent-soft); }
   .reader-check-progress { flex: 1 1 100%; margin: 0; color: #6f6469; font-size: 11.5px; }
   @media (max-height: 700px), (max-width: 520px) {
     .reader-shell[data-checking] .reader-privacy { display: none; }
@@ -275,6 +276,7 @@ export const readerStyles = `
   .reader-shell[data-theme="dark"] .reader-copy { border-color: var(--reader-accent-dark-border); color: var(--reader-accent-dark); }
   .reader-shell[data-theme="dark"] .reader-learning button:hover, .reader-shell[data-theme="dark"] .reader-check-bar button:hover,
   .reader-shell[data-theme="dark"] .reader-copy:hover { background: var(--reader-accent-dark-soft); }
+  .reader-shell[data-theme="dark"] .reader-check-bar[data-tries-used] [data-learning="reveal"] { background: var(--reader-accent-dark-soft); color: #f4eef2; }
 
   .reader-check-bar [data-learning="next"] { border-width: 2px; font-weight: 600; }
   .reader-confidence { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px 0; font-size: 11px; color: #5f5459; }
@@ -330,7 +332,7 @@ export const readerStyles = `
   .reader-answer .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
   .reader-answer .reader-math-error { color: var(--reader-accent); }
 
-  .reader-status { margin: 0; padding: 0 16px 10px; color: #766970; font-size: 12px; }
+  .reader-status { margin: 0; padding: 6px 16px 10px; color: #766970; font-size: 12px; }
   .reader-shell[data-theme="dark"] .reader-status { color: #c6bbc2; }
   .reader-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 14px 12px; padding: 9px 10px; border: 1px solid #edc6ce; border-radius: 9px; background: #fff5f6; color: #74243a; font-size: 12px; }
   .reader-shell[data-theme="dark"] .reader-error { border-color: #74414e; background: #39272d; color: #ffdce4; }

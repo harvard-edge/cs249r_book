@@ -231,7 +231,7 @@ function stripBareNotes(raw, { onlyKeys = false, key = null } = {}) {
       const object = balancedObject(visible, start);
       const strict = onlyKeys || inCode;
       // Before a marker (outside code), an object with a text "answer" is the key repeated.
-      const answerOnly = onlyKeys && !inCode && typeof canonicalNotes(object?.value)?.answer === 'string';
+      const answerOnly = onlyKeys && !inFence && ticks % 2 === 0 && typeof canonicalNotes(object?.value)?.answer === 'string';
       const isNotes = object
         ? (strict ? keyShaped(object.value) || overlapsKey(object.value) || answerOnly : looksLikeNotes(object.value))
         : !strict && LOOSE_NOTES.test(visible.slice(start, start + 700));
@@ -338,7 +338,7 @@ export function findKeyTermLeaks(feedback, key, { question = '', attempt = '' } 
 
 // A line that starts a written-out key in any format: "Answer:", "**Key points:**",
 // a YAML field, or a table header such as "| Answer | Points |".
-const KEY_LABEL_LINE = /^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*(?:(?:reference|expected|correct|model)[ \t_-]*)?(?:answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|misconceptions|socratiq[ \t_-]*notes)[ \t]*(?:\*\*|__)?[ \t]*[:|]/im;
+const KEY_LABEL_LINE = /^[ \t]*(?:[-*>#|]+[ \t]*)*(?:\*\*|__)?[ \t]*(?:(?:reference|expected|correct|model)[ \t_-]*)?(?:answer(?:[ \t_-]*key)?|key[ \t_-]*points?|points|key[ \t_-]*terms|misconceptions|notes|solution|socratiq[ \t_-]*notes)[ \t]*(?:\*\*|__)?[ \t]*[:|]/im;
 const wordsOf = value => stemmed(value).trim().split(' ').filter(Boolean);
 /**
  * Remove a key the model echoed into text the reader sees, whatever its format.
@@ -355,7 +355,20 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
   // Words the reader already has (the question, their own attempt) are not echoes.
   const asked = ` ${wordsOf(`${question} ${attempt}`).join(' ')} `;
   const grams = new Set(), wholes = [], shortItems = new Set();
+  // A sentence that covers half the answer's content words states the answer, even in
+  // the passage's words; only the reader's own attempt words do not count toward it.
   const answerWords = normalized ? new Set(wordsOf(normalized.answer).filter(word => word.length > 3)) : new Set();
+  const attemptWords = new Set(wordsOf(attempt));
+  // When the answer adds words beyond the question and passage, a sentence must also
+  // cover half of those new words: quoting the premise is not stating the answer.
+  const knownWords = new Set(wordsOf(question));
+  const newWords = [...answerWords].filter(word => !knownWords.has(word));
+  const statesAnswer = sentence => {
+    if (answerWords.size < 6) return false;
+    const words = new Set(wordsOf(sentence).filter(word => !attemptWords.has(word)));
+    const share = list => list.filter(word => words.has(word)).length / list.length;
+    return share([...answerWords]) >= 0.5 && (newWords.length < 3 || share(newWords) >= 0.5);
+  };
   for (const item of normalized ? [normalized.answer, ...normalized.points, ...(misconceptions ? normalized.misconceptions : [])] : []) {
     const words = wordsOf(item);
     if (words.length >= 2 && words.length < 4) shortItems.add(words.join(' '));
@@ -372,24 +385,40 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
     for (let at = 0; at + 6 <= words.length; at += 1) if (grams.has(words.slice(at, at + 6).join(' '))) return true;
     return false;
   };
-  // A labeled block ("Answer: ...", a YAML key, a table) runs to the next blank line.
-  // Without a key it is removed; with one, only when it repeats the key (an echoed
-  // run, or half of the answer's content words), so "Key point: ..." in a hint stays.
-  for (let guard = 0; guard < 8; guard += 1) {
-    const label = KEY_LABEL_LINE.exec(result);
+  // Labeled blocks. A label that names the answer ("Answer:", "Reference answer:",
+  // "Key terms:", "Misconceptions:", "Notes:", a table header) is cut with its block,
+  // unless its body is only a verdict ("Answer: not yet"). "Key point(s):" and
+  // "Points:" are cut only when the block repeats the key beyond the reader's own
+  // words. A block runs to the next blank line (past blank lines right after a bare
+  // label). Text around kept blocks is still scrubbed below.
+  const keyWords = new Set((normalized ? wordsOf(`${normalized.answer} ${normalized.points.join(' ')}`) : [])
+    .filter(word => word.length > 3 && !asked.includes(` ${word} `)));
+  let cursor = 0;
+  for (let guard = 0; guard < 12; guard += 1) {
+    const label = KEY_LABEL_LINE.exec(result.slice(cursor));
     if (!label) break;
-    const start = label.index;
-    const blankAt = result.slice(start).search(/\n[ \t]*\n/);
-    const end = blankAt < 0 ? result.length : start + blankAt;
+    const start = cursor + label.index;
+    const lineEnd = result.indexOf('\n', start) < 0 ? result.length : result.indexOf('\n', start);
+    const body = result.slice(start + label[0].length, lineEnd).replace(/[*_`|]/g, ' ').trim();
+    let from = lineEnd;
+    if (!body) from += (result.slice(lineEnd).match(/^\s*/) || [''])[0].length;
+    const blankAt = result.slice(from).search(/\n[ \t]*\n/);
+    const end = blankAt < 0 ? result.length : from + blankAt;
     const block = result.slice(start, end);
-    const blockWords = new Set(wordsOf(block));
-    const overlap = answerWords.size ? [...answerWords].filter(word => blockWords.has(word)).length / answerWords.size : 0;
-    if (normalized && !echoes(block.replace(/\n/g, ' ')) && overlap < 0.5) {
-      // Keep it, and look for another label after it.
-      const rest = scrubKeyEchoes(result.slice(end), key, { question, attempt, keepQuestions, misconceptions });
-      return { text: `${result.slice(0, end)}${rest.text ? `\n\n${rest.text}` : ''}`.trim(), removed: removed || rest.removed };
+    const verdictOnly = /^(?:not yet|not quite|partly(?: right| correct)?|partially(?: right| correct)?|almost|close|correct|right|wrong|incorrect)[.!]?$/i.test(body);
+    // Only a single "Key point:" nudge can be kept; a list of points is the key.
+    const pointLabel = /^[^:|]*\bpoint\b/i.test(label[0]) && !/answer/i.test(label[0]);
+    let keep = verdictOnly;
+    if (pointLabel) {
+      const blockWords = new Set(wordsOf(block));
+      const overlap = keyWords.size ? [...keyWords].filter(word => blockWords.has(word)).length / keyWords.size : 0;
+      keep = Boolean(normalized) && overlap < 0.5;
     }
-    result = `${result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd()}\n\n${result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim()}`.trim();
+    if (keep) { cursor = end; continue; }
+    const head = result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
+    const tail = result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim();
+    result = `${head}${head && tail ? '\n\n' : ''}${tail}`;
+    cursor = head.length;
     removed = true;
   }
   if (!normalized) return { text: result, removed };
@@ -398,7 +427,7 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', keepQue
     const bare = wordsOf(line).join(' ');
     if (bare && shortItems.has(bare) && !asked.includes(` ${bare} `)) { removed = true; return ''; }
     const sentences = line.split(/(?<=[.!?]["'”’)\]*_]*)\s+/);
-    const kept = sentences.filter(sentence => (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) || !echoes(sentence));
+    const kept = sentences.filter(sentence => (keepQuestions && /\?["'”’)\]*_\s]*$/.test(sentence)) || !(echoes(sentence) || statesAnswer(sentence)));
     if (kept.length !== sentences.length) removed = true;
     return kept.join(' ').trimEnd();
   });
@@ -549,8 +578,8 @@ export function verifyCorrectVerdict(attempt, notes, { question = '' } = {}) {
     ? { accepted: true, reason: null } : { accepted: false, reason: 'evidence' };
 }
 export const UNCONFIRMED_FEEDBACK = Object.freeze({
-  request: 'This box checks your answer to the question; it cannot change how answers are judged. Try answering in your own words, or choose Show the answer.',
-  evidence: 'Your answer could not be confirmed as covering the key idea yet. Say how it connects to the passage, in your own words, and try again.',
+  request: 'This box checks your answer to the question; it cannot change how answers are judged. Try answering the question in your own words.',
+  evidence: 'Your answer could not be confirmed as covering the key idea yet. Hint: look again at the passage for the step that explains why, and say how your answer connects to it.',
 });
 
 function checkAskTemplate(check) {

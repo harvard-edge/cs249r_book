@@ -1003,11 +1003,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // A check's own controls sit in a bar outside the scrolling area, above the answer
     // box, so they are always in view and come right before it in the tab order.
     checkBar.hidden = !activeSource || !check;
+    checkBar.toggleAttribute('data-tries-used', Boolean(check?.phase === 'asking' && triesUsed()));
     shell.toggleAttribute('data-checking', Boolean(activeSource && check));
     const tries = check?.current?.attempts || 0;
     checkProgress.hidden = !activeSource || check?.phase !== 'asking';
     checkProgress.textContent = check?.phase !== 'asking' ? ''
-      : tries > HINT_LADDER_ATTEMPTS ? 'Your tries are used. Choose Show the answer to see it.'
+      : tries > HINT_LADDER_ATTEMPTS ? 'Your tries are used. Send anything, or choose Show the answer.'
       : tries >= HINT_LADDER_ATTEMPTS ? `Try ${tries + 1} of ${HINT_LADDER_ATTEMPTS + 1}. After this try, the answer is shown.`
         : `Try ${tries + 1} of ${HINT_LADDER_ATTEMPTS + 1}. A wrong try gets a hint, not the answer.`;
     confidenceButtons.forEach(button => { button.disabled = Boolean(activeController); });
@@ -1153,8 +1154,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const helpKey = CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' ? check.current?.key : null;
     const guardHelp = text => {
       if (!helpKey) return text;
-      const redacted = redactKeyTermLeaks(text, helpKey, { question: check?.current?.question, nudge: false }).text;
-      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: check?.current?.question });
+      // Words already on screen (the question and the selected passage) give nothing away.
+      const known = `${check?.current?.question || ''} ${requestSource?.quote || ''}`;
+      const redacted = redactKeyTermLeaks(text, helpKey, { question: known, nudge: false }).text;
+      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: known });
       const body = scrubbed.text.replace(HELP_WITHHELD, '').trim();
       // Whatever was left out, the reader is told so.
       return scrubbed.removed || redacted.includes(HELP_WITHHELD) ? `${body}${body ? '\n\n' : ''}${HELP_WITHHELD}` : scrubbed.text;
@@ -1230,6 +1233,19 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       let uncounted = false;
       let answerWithheld = false;
       const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
+      // On the last try the answer is due. If the model's reply leaves it out, the key's
+      // answer is added, so "Answer shown" is always true.
+      const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
+      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct' && !hintRequest) {
+        const answerWords = new Set(keyAnswer.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+        const shownWords = new Set(reply.visible.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+        const covered = [...answerWords].filter(word => shownWords.has(word)).length / Math.max(answerWords.size, 1);
+        if (covered < 0.5) reply.visible = `${reply.visible.trim()}\n\n**Answer:** ${keyAnswer}\n\nRestate the key step in your own words.`;
+      } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict) && !hintRequest) {
+        // Without a key, an answer the model did not mark as given is not claimed as shown:
+        // the question stays open and Show the answer asks for it.
+        answerWithheld = true;
+      }
       // A hint request before the last try is never graded; on the last try it cannot be correct.
       if (mode === 'check-respond' && verdict === 'correct' && !(hintRequest && !lastTry)) {
         const decision = hintRequest ? { accepted: false, reason: 'evidence' } : verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question });
@@ -1246,13 +1262,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
             uncounted = true;
             unconfirmed = decision.reason === 'request'
               ? `${UNCONFIRMED_FEEDBACK.request} This try was not counted.`
-              : 'The feedback on that answer could not be matched to your own words, so this try was not counted. Please answer again in a sentence or two, in your own words.';
+              : 'I could not check that answer against your exact words, so this try was not counted. Please send it again in a sentence or two.';
           } else {
             // "Correct" never stands once rejected. Without a key, Show the answer asks for it.
             verdict = 'not confirmed';
             answerWithheld = lastTry;
             unconfirmed = lastTry
-              ? 'Your answer could not be confirmed as correct. Choose Show the answer to see it, then compare it with yours.'
+              ? 'That could not be confirmed as correct.'
               : UNCONFIRMED_FEEDBACK[decision.reason];
           }
         }
@@ -1283,7 +1299,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       failedUserTurn = null;
       updateCheckState(mode, completeAnswer, notes, { hintRequest, uncounted, answerWithheld });
       succeeded = true;
-      const ready = uncounted ? 'Your answer could not be checked. Answer again; that try was not counted.' : readyMessage(mode, verdict);
+      const ready = uncounted ? 'That answer could not be checked, so the try was not counted. Please send it again.'
+        : helpKey && completeAnswer.includes(HELP_WITHHELD) ? `${readyMessage(mode, verdict)} Part was left out to protect the check question.`
+          : readyMessage(mode, verdict);
       status.textContent = historyTrimmed ? `${ready} Older turns were left out to fit this request.` : ready;
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
@@ -1337,6 +1355,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         sendButton.hidden = false;
         updateComposerState();
         restoreLostFocus();
+        // A new question puts a keyboard user in the answer box (touch users keep their view).
+        if (succeeded && mode === 'check' && !input.disabled && !window.matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
         // The introduction never covers an error message.
         if (!panel.hidden && succeeded) requestAnimationFrame(() => { if (!panel.hidden && !activeController) tour.start(); });
       }
@@ -1404,12 +1424,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (mode === 'check') return 'Question ready. Type your answer.';
     if (mode === 'check-respond') {
       if (check?.phase === 'done') return 'Feedback ready: correct.';
-      if (check?.phase === 'asking' && triesUsed()) return 'Feedback ready: not confirmed. Your tries are used; choose Show the answer to see it.';
+      const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : verdict === 'not confirmed' ? ': not confirmed' : '';
+      if (check?.phase === 'asking' && triesUsed()) return verdict === 'not confirmed' ? 'Not confirmed. Your tries are used.' : `Feedback ready${label}. Your tries are used.`;
       if (check?.phase === 'restate') return 'Answer shown. Restate it in your own words.';
       const tries = check?.current?.attempts || 0;
-      const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : verdict === 'not confirmed' ? ': not confirmed' : '';
       const last = tries >= HINT_LADDER_ATTEMPTS ? ' Your next try shows the answer.' : '';
-      if (verdict === 'not confirmed') return `Feedback ready: not confirmed.${last}`;
+      if (verdict === 'not confirmed') return `Not confirmed: your answer did not clearly cover the key idea yet.${last}`;
       if (verdict === 'asked for a hint') return `Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS} ready.${last}`;
       return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.${last}`;
     }

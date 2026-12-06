@@ -41,7 +41,7 @@ async function select(page, selector) {
     document.dispatchEvent(new Event('selectionchange'));
   });
 }
-const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/ready|Answer shown|cut off|not counted/);
+const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/ready|Answer shown|cut off|not counted|Not confirmed|tries are used/);
 const composer = page => page.locator('#socratiq-reader .reader-composer textarea');
 const learning = (page, name) => page.locator('#socratiq-reader').getByRole('group', {name: /^(Learning|Check) actions$/}).getByRole('button', {name, exact: true});
 
@@ -520,15 +520,15 @@ test('praise quoting words the reader never wrote becomes a plain "not confirmed
   await composer(page).press('Enter');
   await ready(page);
   // The first time, the model may have paraphrased: the try is not counted.
-  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/could not be matched to your own words, so this try was not counted/);
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Your answer could not be checked. Answer again; that try was not counted.');
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/could not check that answer against your exact words, so this try was not counted/);
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('That answer could not be checked, so the try was not counted. Please send it again.');
   await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText(/^Try 1 of 3\./);
   await composer(page).fill('Because the array runs at a higher clock frequency.');
   await composer(page).press('Enter');
   await ready(page);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/^Your answer could not be confirmed as covering the key idea yet\./);
   await expect(page.locator('#socratiq-reader')).not.toContainText('You captured');
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed.');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Not confirmed: your answer did not clearly cover the key idea yet.');
   await learning(page, 'End check').click();
   await ready(page);
   expect(requests.at(-1).system).toContain('(attempt 1 not confirmed)');
@@ -675,7 +675,7 @@ test('on the last try without a key, an unconfirmed "correct" never stands', asy
     await ready(page);
   }
   const last = page.locator('#socratiq-reader .reader-answer').last();
-  await expect(last).toHaveText('Your answer could not be confirmed as correct. Choose Show the answer to see it, then compare it with yours.');
+  await expect(last).toHaveText('That could not be confirmed as correct.');
   await expect(page.locator('#socratiq-reader .reader-status')).not.toContainText('correct.');
   await expect(learning(page, 'Show the answer')).toBeVisible();
 });
@@ -692,7 +692,7 @@ test('a negated answer is not confirmed as correct', async ({page}) => {
     await ready(page);
   }
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText('could not be confirmed');
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed.');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Not confirmed: your answer did not clearly cover the key idea yet.');
 });
 
 test('a key whose first field is not a notes field is still hidden and kept', async ({page}) => {
@@ -722,8 +722,8 @@ test('after a withheld last try, sending asks for the answer', async ({page}) =>
     await composer(page).press('Enter');
     await ready(page);
   }
-  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not confirmed. Your tries are used; choose Show the answer to see it.');
-  await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText('Your tries are used. Choose Show the answer to see it.');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Not confirmed. Your tries are used.');
+  await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText('Your tries are used. Send anything, or choose Show the answer.');
   await expect(composer(page)).toHaveAttribute('aria-label', 'Ask to see the answer');
   await expect(page.locator('#socratiq-reader .reader-confidence')).toBeHidden();
   await composer(page).fill('ok');
@@ -776,6 +776,59 @@ test('a question that quotes the selected passage keeps its lead-in', async ({pa
   await openCheck(page);
   await ready(page);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(question);
+});
+
+test('on the last try, a reply that leaves out the answer gets the key\'s answer', async ({page}) => {
+  await stub(page, entry => (entry.mode === 'check'
+    ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
+    : {body: withNotes('Not yet. Think about the edge of the array.', {verdict: 'wrong'})}));
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'Third guess.']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText(`Answer: ${KEY.answer}`);
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
+});
+
+test('on the last try without a key, a reply that is not marked as the answer keeps the question open', async ({page}) => {
+  await stub(page, entry => (entry.mode === 'check'
+    ? {body: sse('Why does a systolic array cut memory traffic?')}
+    : entry.mode === 'reveal' ? {body: sse(`Here is the answer: ${KEY.answer}`)}
+      : {body: withNotes('Not yet. Think about the edge of the array.', {verdict: 'wrong'})}));
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'Third guess.']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: not yet. Your tries are used.');
+  await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText('Your tries are used. Send anything, or choose Show the answer.');
+  await learning(page, 'Show the answer').click();
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
+});
+
+test('a new check question puts keyboard focus in the answer box', async ({page}) => {
+  await stub(page, () => ({body: withNotes('Why does a systolic array cut memory traffic?', KEY)}));
+  await openCheck(page);
+  await ready(page);
+  await expect(composer(page)).toBeFocused();
+});
+
+test('help during a check may use the selected passage\'s words', async ({page}) => {
+  const key = {...KEY, keyTerms: ['how long an individual request takes']};
+  await stub(page, entry => (entry.mode === 'check'
+    ? {body: withNotes('Why can a high-bandwidth system still feel slow?', key)}
+    : {body: sse('In short: latency measures how long an individual request takes, and bandwidth is a rate.')}));
+  await openCheck(page);
+  await ready(page);
+  await learning(page, 'Simplify').click();
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText('how long an individual request takes');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Explanation ready. Answer the check question when you are ready.');
 });
 
 test('a variant marker never shows the answer key', async ({page}) => {

@@ -805,3 +805,45 @@ test('an answer-only object before a working marker is removed; quotes split bef
   const quoted = `The passage says "${KEY.answer.replace(/\.$/, '')}". Why is that?`;
   assert.equal(scrubKeyEchoes(quoted, KEY, { keepQuestions: true }).text, 'Why is that?');
 });
+
+test('answer-naming labels are cut with their block, even reworded; text above a kept label is still scrubbed', () => {
+  const key = { ...KEY, answer: 'Each operand is reused across the array, so traffic per operation falls.' };
+  for (const reply of ['Not yet.\n\n**Reference answer:**\n\nEach value serves many operations, so fewer bytes move.',
+    'Not yet.\n\nAnswer: each value serves many operations, so fewer bytes move per operation.',
+    'Why?\n\n| Answer | Reason |\n|---|---|\n| values serve many operations | fewer bytes |',
+    'Not yet.\n\nKey points:\n- values serve many operations\n- fewer bytes move']) {
+    assert.doesNotMatch(scrubKeyEchoes(reply, key, { question: 'Why?' }).text, /serve/, reply);
+  }
+  const above = `Not quite. ${key.answer}\n\n**Key point:** think about where values go.`;
+  assert.doesNotMatch(scrubKeyEchoes(above, key, { question: 'Why?' }).text, /traffic per operation falls/);
+  assert.match(scrubKeyEchoes(above, key, { question: 'Why?' }).text, /Key point/);
+  // A singular nudge that restates the reader's own words is kept.
+  const attempt = 'values move between neighbors in the array';
+  assert.match(scrubKeyEchoes(`**Key point:** you said ${attempt}. What does that save?`, key, { question: 'Why?', attempt }).text, /Key point/);
+});
+
+test('a JSON example in a fenced question is kept before a working marker', () => {
+  const question = 'A tool call gets back:\n```json\n{"answer": "Paris", "confidence": 0.41}\n```\nWhat should the planner do next?';
+  assert.equal(splitTutorReply(`${question}\n${NOTES_MARKER}\n${JSON.stringify(KEY)}`, { notesMode: true }).visible, question);
+});
+
+test('a sentence covering half the answer is cut even in the passage\'s words, but not for the reader\'s own words', () => {
+  const key = { ...KEY, answer: 'Each serving node reports the content hash of its loaded bundle, and the pipeline compares that hash with the registered version.' };
+  const passage = `Updates can drift. ${key.answer} A mismatch blocks the rollout.`;
+  const reply = `${key.answer.replace('Each serving node reports', 'Every serving node reports')} What would a mismatch tell the pipeline?`;
+  assert.equal(scrubKeyEchoes(reply, key, { keepQuestions: true, question: passage }).text, 'What would a mismatch tell the pipeline?');
+  const attempt = 'serving nodes report the content hash of the loaded bundle and the pipeline compares it';
+  const hint = 'You said serving nodes report the content hash of the loaded bundle. Compared with what?';
+  assert.equal(scrubKeyEchoes(hint, key, { question: 'Why?', attempt, misconceptions: false }).text, hint);
+});
+
+test('an answer label after a kept "Key point:" is still cut; quoting the premise is not stating the answer', () => {
+  const key = { ...KEY, answer: 'Each operand is reused across the array, so traffic per operation falls.' };
+  const out = scrubKeyEchoes('**Key point:** think about where values go.\n\nAnswer: values serve many operations, so fewer bytes move.', key, { question: 'Why?' }).text;
+  assert.match(out, /Key point/);
+  assert.doesNotMatch(out, /serve many/);
+  const premise = 'Memory bandwidth measures how much data can move per unit time.';
+  const k2 = { ...KEY, answer: `${premise.replace(/\.$/, '')}, so a small request is dominated by latency instead.` };
+  const question = `The passage says ${premise.toLowerCase()} Why can a small request still be slow?`;
+  assert.equal(scrubKeyEchoes(question, k2, { keepQuestions: true, question: `${premise} Latency measures how long an individual request takes.` }).text, question);
+});
