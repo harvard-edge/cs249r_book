@@ -4111,6 +4111,79 @@ class AutoregressiveInferenceCost:
 ```
 :::
 
+#### Mixture of experts {#sec-network-architectures-mixture-of-experts}
+
+```{python}
+#| echo: false
+#| label: moe-total-vs-active
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MIXTURE OF EXPERTS: TOTAL VS. ACTIVE WEIGHTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Mixture-of-experts subsection after the GPT-2 XL lighthouse.
+# │
+# │ Goal: Separate the memory an MoE model must hold from the bytes one
+# │       batch-one decode step streams.
+# │ Show: Mixtral 8x7B holds 93.4 GB of BF16 weights (more than one H100) but
+# │       streams about 25.8 GB per token, the traffic of a 3.6x smaller dense
+# │       model; at batch 8 with uniform routing about 90% of experts are touched.
+# │ How: Models.Language.Mixtral_8x7B total/active parameters at 2 bytes;
+# │      untouched share of experts = (1 - k/E)^B under uniform, independent routing.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Hardware, Models
+from mlsysim.core.units import GB, byte
+from mlsysim.fmt import fmt, fmt_memory, fmt_multiple, fmt_params, fmt_percent, check
+
+# ┌── LEGO ───────────────────────────────────────────────
+class MoeTotalVsActive:
+    """Mixtral 8x7B: resident weights, streamed weights, and the batch union."""
+
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    m = Models.Language.Mixtral_8x7B
+    h100_mem = Hardware.Cloud.H100.memory.capacity
+    bytes_per_param = 2  # BF16 weights
+    batch = 8  # small decode batch for the union estimate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    total_p = m.parameters.to("param").magnitude
+    active_p = m.active_parameters.to("param").magnitude
+    total_bytes = (total_p * bytes_per_param * byte).to(GB)
+    active_bytes = (active_p * bytes_per_param * byte).to(GB)
+    traffic_ratio = total_p / active_p
+    untouched = (1 - m.active_experts_per_token / m.experts) ** batch
+    touched = 1 - untouched
+    tokens_per_expert = batch * m.active_experts_per_token / m.experts
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(total_bytes > h100_mem, "Prose says the BF16 weights exceed one H100's memory.")
+    check(3 < traffic_ratio < 4, "Prose says the streamed traffic is that of a model about 3.6x smaller.")
+    check(0.85 < touched < 0.95, "Prose says about 90 percent of experts are touched at batch 8.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    experts_str = fmt(m.experts, precision=0, commas=False)
+    k_str = fmt(m.active_experts_per_token, precision=0, commas=False)
+    total_params_str = fmt_params(m.parameters, scale="B", precision=1, commas=False)
+    active_params_str = fmt_params(m.active_parameters, scale="B", precision=1, commas=False)
+    total_gb_str = fmt_memory(total_bytes, precision=1)
+    active_gb_str = fmt_memory(active_bytes, precision=1)
+    h100_mem_str = fmt_memory(h100_mem, binary=True, precision=0)
+    traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=1, commas=False)
+    batch_str = fmt(batch, precision=0, commas=False)
+    touched_pct_str = fmt_percent(round(touched, 2), precision=0, commas=False, style="prose")
+    tokens_per_expert_str = fmt(tokens_per_expert, precision=0, commas=False)
+```
+
+Batch-one decoding streams every weight for every token, so a dense transformer's capacity and its per-token cost grow together. A **mixture-of-experts (MoE)**\index{MoE!definition}\index{Mixture of experts|see{MoE}} transformer separates them. It replaces the feed-forward network in each block with several parallel feed-forward networks, called experts, and adds a small router that sends each token to only a few of them [@shazeer2017outrageously]. Attention stays dense, and only the feed-forward work becomes conditional on the token.
+
+Mixtral 8x7B shows what the split buys and what it costs [@jiang2024mixtral]. Each block holds `{python} MoeTotalVsActive.experts_str` experts and routes every token to `{python} MoeTotalVsActive.k_str` of them. All `{python} MoeTotalVsActive.total_params_str` parameters must stay resident, `{python} MoeTotalVsActive.total_gb_str` in BF16, more than one H100's `{python} MoeTotalVsActive.h100_mem_str` of memory. A single token, however, touches only the `{python} MoeTotalVsActive.active_params_str` active parameters, so a batch-one decoding step streams about `{python} MoeTotalVsActive.active_gb_str` of weights, the traffic of a dense model `{python} MoeTotalVsActive.traffic_ratio_mult_str` smaller. Memory capacity follows the total parameter count, while per-token bandwidth and arithmetic follow the active count.
+
+Batching erodes that advantage in a way it does not for a dense model. Different tokens choose different experts, so a batch streams the union of the experts its tokens select. If routing were uniform and independent, a batch of `{python} MoeTotalVsActive.batch_str` tokens would touch about `{python} MoeTotalVsActive.touched_pct_str` of the experts in every block, and the weight traffic per step would approach the full footprint. Each expert would also receive only about `{python} MoeTotalVsActive.tokens_per_expert_str` of those tokens, so its matrix products keep the low arithmetic intensity of batch-one decoding. When the total weights exceed accelerator memory, inactive experts can live in host memory and be fetched as tokens select them, which trades capacity for transfers over a far slower link. An MoE model therefore suits a machine whose memory capacity is plentiful relative to its bandwidth, and its routing is a runtime decision that static shapes and schedules cannot anticipate.
+
+::: {.column-margin .margin-pointer}
+↪ Routing as conditional computation, including load imbalance among experts and the Switch Transformer's single-expert routing, is developed in @sec-model-compression-adaptive-computation-methods-d164.
+:::
+
 Across training and inference, transformers expose different opportunities for reuse. Full-sequence processing parallelizes across token positions while dense attention adds pairwise score cost, whereas small-batch autoregressive decoding stresses memory bandwidth when weights stream from off-chip memory.
 
 ::: {#chk-nn-architectures-prefill-decode .callout-checkpoint title="Prefill and decode"}
@@ -4118,6 +4191,7 @@ Across training and inference, transformers expose different opportunities for r
 - [ ] **Two regimes**: why is the same transformer limited by arithmetic during prefill but by memory bandwidth during batch-one decoding?
 - [ ] **KV cache**: what does serving keep for every earlier token, why can it discard earlier queries, and how does the cache grow with context length and concurrency?
 - [ ] **Long context**: in the memory-against-context figure, which of the three curves sets the limit first, and what does tiled attention change?
+- [ ] **Mixture of experts**: why must memory hold every expert while a batch-one token streams only the active ones, and what does batching do to that advantage?
 
 :::
 
