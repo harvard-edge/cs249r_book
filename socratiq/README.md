@@ -7,8 +7,25 @@ loads only when a reader opens **Study tools**.
 ## Reading and studying
 
 The reader supports selected text → **Explain this**, follow-up questions,
-**Simplify**, **Show an example**, and **Check my understanding**. On touch
-screens, **Choose a paragraph** previews a passage before a request is sent.
+**More detail**, **Simplify**, **Show an example**, **Map to taxonomy**, and
+**Check my understanding**. **Choose a paragraph** previews a passage before a
+request is sent; with a keyboard, the arrow keys move between paragraphs and
+Enter picks one.
+
+Each action is a tutoring mode with its own prompt template and word limit
+(`src_shared/tutor-policy.mjs`). Only the reader's own button choices select a
+mode; typed text never does. **Check my understanding** asks one question and
+turns the composer into an answer box. The tutor names the gap and gives one
+hint on a wrong answer, gives the full answer after two attempts or when asked,
+and **Show the answer** and **End check** are available throughout. Starting a
+new explanation or **Start over** ends a check, and **Recent passages** restores
+it with its passage. Answers label anything not established by the passage as
+**Beyond this passage**. An answer cut off by a service limit stays visible and
+marked, and **More detail** continues it.
+
+Book notation macros (for example `\CheckpointWriteTime`) are expanded to
+standard TeX before a passage is sent, using the definitions every page embeds,
+and the answer renderer accepts the same macros.
 **Recent passages** retains up to five discussions and drafts on the current
 page. **Start over** clears only the current discussion. **Copy answer** includes
 source provenance; the source link returns to the passage in the same tab.
@@ -48,8 +65,13 @@ relationships.
   selected passage, local section context, question, and bounded conversation
   history to the configured proxy. Study AI actions likewise send their requested
   source content. There is no reader usage or learning analytics pipeline.
-- Cloud quiz submission and collaborative synchronization are unavailable. Local
-  storage does not imply that those services have been restored.
+- Quiz results and question ratings stay in the browser. Nothing is sent to a
+  results or scoring service, and collaborative synchronization is unavailable.
+- Progress-report PDFs carry a checksum of their metadata. The salt is public, so
+  the checksum detects accidental edits; it cannot prove who made a report.
+- Model output is rendered without raw HTML. Images, forms, styles, and embeds are
+  removed from model answers and restored chats, and diagrams render in Mermaid's
+  strict mode.
 
 The production chat gateway is `https://mlsysbook.ai/api/socratiq`.
 Its source and operating contract are documented in
@@ -73,7 +95,7 @@ book script or build.
 ```bash
 cd socratiq
 npm ci
-npx playwright install chromium webkit
+npx playwright install chromium webkit firefox
 npm run build:reader
 npm run build:vite
 npm run test:local
@@ -108,13 +130,25 @@ node tests/reader-quality-probes.mjs /tmp/socratiq-probes-UNIQUE-RUN
 Review the saved answers against the source and the declared criteria. Do not
 interpret these small, unscored probes as learning-effectiveness measurements.
 
+`tests/reader-mode-eval.mjs` drives each tutoring mode, including a full check
+with a wrong answer, through the real reader on public chapters, and scores live
+answers with fixed format and policy checks (word limits, one question per check,
+no refusals, no leaked macros or taxonomy codes, labeled outside knowledge). It
+is paced for the shared free quota: 14 requests, 45 seconds apart, by default.
+
+```bash
+node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
+```
+
 ## Code map
 
 | Location | Responsibility |
 | --- | --- |
 | `src_reader/index.js` | Book entry point and configuration |
 | `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
-| `src_reader/picker.js` | Explicit paragraph picking |
+| `src_reader/picker.js` | Explicit paragraph picking, by pointer or keyboard |
+| `src_reader/macros.js` | Book notation macros for capture and rendering |
+| `src_shared/tutor-policy.mjs` | Tutoring modes, word limits, grounding rules, level guidance |
 | `src_reader/ui.js` | Reader interaction and request lifecycle |
 | `src_reader/passage-sessions.js` | Bounded discussion snapshots and restoration |
 | `src_reader/environment.js` | Theme, viewport geometry, and listener cleanup |
