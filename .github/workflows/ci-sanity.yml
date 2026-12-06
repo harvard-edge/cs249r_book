@@ -11,6 +11,10 @@ name: '🧪 CI Sanity'
 #   - workflow-fork-safety: ensure no pull_request-triggered workflow
 #     references vars.* or (non-GITHUB_TOKEN) secrets.*, since those
 #     are not exposed to fork PRs and cause silent build failures.
+#   - workflow-lint: actionlint on every workflow (syntax, expressions,
+#     action inputs/outputs, job graph). Shell scripts inside run: blocks
+#     are not linted (shellcheck off), only the workflow structure.
+#     Config and the reviewed ignores: .github/actionlint.yaml.
 #
 # Triggers:
 #   - pull_request on changes to .github/
@@ -55,3 +59,27 @@ jobs:
 
       - name: 🔐 Check workflows are safe for fork PRs
         run: python3 .github/scripts/check_workflow_fork_safety.py
+
+  workflow-lint:
+    name: '🧹 Workflow lint (actionlint)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # new job: one ~2 MB download plus a lint pass that takes seconds
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+
+      - name: 📦 Install actionlint 1.7.12 (checksum-verified)
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+        run: |
+          set -euo pipefail
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$tarball" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "$tarball" actionlint
+          ./actionlint -version
+
+      - name: 🧹 Lint workflows
+        run: ./actionlint -color -shellcheck= -pyflakes=
