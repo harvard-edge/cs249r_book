@@ -35,6 +35,7 @@ test('stream prepends the scope policy, forwards system/user exactly, and only s
   assert.deepEqual(forwarded.messages, scoped(prompt().messages));
   assert.equal(forwarded.include_reasoning, false);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
+  assert.equal(response.headers.get('Access-Control-Expose-Headers'), 'Retry-After');
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
 });
 test('negative control: changing only system instruction changes forwarded system', async () => {

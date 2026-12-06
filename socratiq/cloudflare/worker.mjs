@@ -142,8 +142,9 @@ function corsFor(request, env) {
     catch { return true; }
   })) fail(503, 'origins_not_configured');
   if (!origin || !origins.includes(origin)) fail(403, 'origin_not_allowed');
-  return { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin', 'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff' };
+  // Retry-After is not CORS-safelisted; expose it so allowed cross-origin readers can wait it out.
+  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Expose-Headers': 'Retry-After', 'Vary': 'Origin',
+    'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 }
 function jsonError(status, code, cors = {}, extra = {}) {
   return new Response(JSON.stringify({ error: { code, message: code.replaceAll('_', ' ') } }), {
