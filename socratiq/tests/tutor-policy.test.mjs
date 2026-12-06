@@ -829,11 +829,13 @@ test('a JSON example in a fenced question is kept before a working marker', () =
   assert.equal(splitTutorReply(`${question}\n${NOTES_MARKER}\n${JSON.stringify(KEY)}`, { notesMode: true }).visible, question);
 });
 
-test('a sentence covering half the answer is cut even in the passage\'s words, but not for the reader\'s own words', () => {
+test('a question step that quotes the passage keeps the quote; hints may repeat the reader\'s own words', () => {
+  // Rewordings and passage quotes are not caught: the passage is on the reader's screen,
+  // and the coverage heuristic that cut these also cut legitimate help (see the README).
   const key = { ...KEY, answer: 'Each serving node reports the content hash of its loaded bundle, and the pipeline compares that hash with the registered version.' };
   const passage = `Updates can drift. ${key.answer} A mismatch blocks the rollout.`;
-  const reply = `${key.answer.replace('Each serving node reports', 'Every serving node reports')} What would a mismatch tell the pipeline?`;
-  assert.equal(scrubKeyEchoes(reply, key, { keepQuestions: true, question: passage }).text, 'What would a mismatch tell the pipeline?');
+  const reply = `${key.answer} What would a mismatch tell the pipeline?`;
+  assert.equal(scrubKeyEchoes(reply, key, { keepQuestions: true, keyTerms: true, question: passage }).text, reply);
   const attempt = 'serving nodes report the content hash of the loaded bundle and the pipeline compares it';
   const hint = 'You said serving nodes report the content hash of the loaded bundle. Compared with what?';
   assert.equal(scrubKeyEchoes(hint, key, { question: 'Why?', attempt, misconceptions: false }).text, hint);
@@ -929,5 +931,22 @@ test('no content check backtracks on long runs of Markdown punctuation', () => {
     splitTutorReply(`${text}\n${NOTES_MARKER}\n${JSON.stringify(KEY)}`, { notesMode: true });
     redactKeyTermLeaks(text, KEY, { question: 'Why?' });
     assert.ok(performance.now() - started < 250, `${JSON.stringify(unit)} took ${performance.now() - started} ms`);
+  }  // Long runs inside a reply, while streaming and when complete, and spaces after a label.
+  for (const unit of ['*', '_', ' ', '\t']) {
+    const run = unit.repeat(32000);
+    const started = performance.now();
+    for (const streaming of [true, false]) splitTutorReply(`Why?${run}x`, { notesMode: true, streaming });
+    scrubKeyEchoes(`Answer${run}x\n| Answer${run}x`, KEY, { question: 'Why?' });
+    assert.ok(performance.now() - started < 250, `run of ${JSON.stringify(unit)} took ${performance.now() - started} ms`);
   }
+});
+
+test('a question kept from a cut block never brings an answer line with it; a copied proposal is cut', () => {
+  const reply = 'Answer (hidden): bursts pile up in queues faster than linearly near full load\nWhy would a service at 90% load see long tails?';
+  assert.equal(scrubKeyEchoes(reply, KEY, { keepQuestions: true, keyTerms: true }).text, 'Why would a service at 90% load see long tails?');
+  const bold = '**Answer:** loads are reused\nWhy does reuse matter?';
+  assert.equal(scrubKeyEchoes(bold, KEY, { keepQuestions: true, keyTerms: true }).text, 'Why does reuse matter?');
+  const copied = `Is it because each operand loaded at the edge feeds N multiply-accumulates?`;
+  assert.equal(scrubKeyEchoes(copied, KEY, { keepQuestions: true, keyTerms: true }).text, '');
+  assert.equal(scrubKeyEchoes('Why does each operand loaded at the edge matter?', KEY, { keepQuestions: true, keyTerms: true }).text, 'Why does each operand loaded at the edge matter?');
 });

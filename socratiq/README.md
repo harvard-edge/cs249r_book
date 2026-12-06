@@ -108,18 +108,15 @@ still checked. When the key is known, a sentence that repeats six words in a
 row from its answer, points, or misconceptions, or a line that is just a short
 key item, is removed, unless the reader already has those words: the selected
 passage (for the question and for help), the question, or their own attempt.
-A sentence that covers half of the answer's content words is removed even in
-the passage's words, since it singles out the answer; when the answer adds
-words beyond the question and passage, it must also cover half of those, so
-quoting the premise is not stating the answer. A sentence that covers most of
-one point's words beyond the question and passage states that point too. The
-reader's own attempt words do not count. Questions are kept even when they use
-the key's wording ("Why does traffic fall?" asks), unless they propose the
-answer ("Is it because ...?") and state it; in the question step, an aside
-naming a key term the passage does not use is removed. Guiding questions in
-hints are checked only for copied key wording and key terms. In hints, wording copied
-from the passage is not an echo, so a pointer to the passage stays. Hints may name a listed misconception, as the
-prompt asks. This applies to the question, to hints, and to Simplify,
+Questions are kept even when they use the key's wording ("Why does traffic
+fall?" asks), unless they propose the answer ("Is it because ...?") in the
+key's copied wording; in the question step, an aside naming a key term the
+passage does not use is removed. Guiding questions in hints are checked only
+for copied key wording and key terms. In hints, wording copied from the
+passage is not an echo, so a pointer to the passage stays, but the rule
+against key terms wins: a pointer that names a key term (even one the passage
+uses) is replaced by the neutral hint. Hints may name a listed misconception,
+as the prompt asks. This applies to the question, to hints, and to Simplify,
 examples, and the taxonomy map while a question is open, which are shown whole
 after the check, with a note (and a status) when text was left out; such help
 that is cut off is offered again. A new check question puts keyboard focus in
@@ -127,10 +124,14 @@ the answer box.
 
 These checks match words, so they catch a key that is labeled, copied, or
 lightly edited, not one the model rewords: a paraphrase, an analogy, a fill-in
-hint that fills its own blank, or a list under a neutral label. On a
-reviewer-written set of 22 such give-aways, 15 still reached the page, while 2
-of 28 legitimate replies lost text (and, on a second set, 2 of 37, both a
-"Note:" aside dropped from a question by design). The prompt is the protection against
+hint that fills its own blank, a list under a neutral label, or a sentence
+quoted from the passage (already on the reader's screen). A word-coverage rule
+for rewordings was tried and removed: across four reviewer-written sets it
+caught one give-away (a passage quote) and cut legitimate help. On those sets
+(all author-constructed): of 19 labeled or copied give-aways, none reached the
+page; of 22 reworded ones, 15 did; and legitimate replies lost text in 2 of 28,
+2 of 37 (a "Note:" aside dropped from a question by design), 1 of 33, and 1 of
+48. The prompt is the protection against
 rewording; how often the model rewords the key in practice has not been
 measured. The key is also visible in the browser's developer tools, so hiding
 it protects the exercise, not a secret. A check step left

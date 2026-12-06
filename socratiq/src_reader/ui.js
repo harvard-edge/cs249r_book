@@ -55,7 +55,7 @@ const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
 // A sentence asking the reader to restate ("Now restate the key step in your own words.").
-const RESTATE_REQUEST = /^\W*(?:now,?\s+|please\s+|so,?\s+|next,?\s+)?(?:can you\s+|could you\s+|try to\s+)?(?:re-?state|put)\b[^.?!]*\b(?:own words|key step|answer)\b/i;
+const RESTATE_REQUEST = /^\W*(?:now,?\s+|please\s+|so,?\s+|next,?\s+)?(?:can you\s+|could you\s+|try\s+(?:to\s+)?)?(?:re-?stat\w*\b[^.?!]*\b(?:own words|key step|answer)\b|put\b[^.?!]*\bin your own words\b)/i;
 const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**

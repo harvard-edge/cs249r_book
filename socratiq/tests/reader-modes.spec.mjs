@@ -853,9 +853,9 @@ for (const keyed of [true, false]) test(`a hint request on the last try never en
 });
 
 for (const [name, reply, added] of [
-  ['states the key', 'Not quite. Each loaded value is reused across many operations and passed between neighbors, so there are fewer loads and memory traffic per operation falls.\n\nRestate the key step in your own words.', false],
+  ['states the key', 'Not quite. Each loaded value is reused across many operations and passed between neighbors, so there are fewer loads and memory traffic per operation falls.\n\nTry restating the key step in your own words.', false],
   ['paraphrases it', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nRestate the key step in your own words.', true],
-  ['reasons and asks to restate in one paragraph', 'Not quite: you restated the question instead of answering it. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops. Now restate the key step in your own words.', true],
+  ['reasons and asks to restate in one paragraph', 'Not quite: you restated the question instead of answering it. Put another way, the edge loads are few. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops. Now restate the key step in your own words.', true],
 ]) test(`a last-try reply that ${name} shows the answer once, with one request to restate`, async ({page}) => {
   await stub(page, (entry, count) => (entry.mode === 'check'
     ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
@@ -872,8 +872,8 @@ for (const [name, reply, added] of [
   else await expect(last).not.toContainText('Answer:');
   // The model's own reasoning is never dropped with its request to restate.
   await expect(last).toContainText('passed between neighbors');
-  if (name.includes('one paragraph')) await expect(last).toContainText('you restated the question instead of answering it');
-  expect((await last.innerText()).match(/Restate/g)).toHaveLength(1);
+  if (name.includes('one paragraph')) await expect(last).toContainText('you restated the question instead of answering it. Put another way, the edge loads are few.');
+  expect((await last.innerText()).match(/restat\w*[^.?!]*own words/gi)).toHaveLength(1);
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
 });
 
