@@ -955,13 +955,13 @@ While momentum smooths gradient direction, it does not address the different sca
 
 Adam\index{Adam optimizer!convergence properties}\index{Adam optimizer!Kingma and Ba}[^fn-adam-optimizer-memory] combines the benefits of both momentum and RMSprop: momentum's gradient smoothing addresses noisy updates, while RMSprop's adaptive scaling handles parameter-specific step sizes. This combination maintains two moving averages for each parameter. Here $\AdamFirstMoment_t$ and $\AdamSecondMoment_t$ are the first- and second-moment buffers, $\AdamMomentDecayRate_1$ and $\AdamMomentDecayRate_2$ are their decay factors, $\LearningRate$ is the learning rate, and $\NumericalStabilityConstant$ is the numerical-stability constant in the denominator:
 \begin{gather*}
-m_t = \beta_1 m_{t-1} + (1-\beta_1)\nabla \LossFunction(\ModelParameters_t)
+\AdamFirstMoment_t = \AdamMomentDecayRate_1 \AdamFirstMoment_{t-1} + (1-\AdamMomentDecayRate_1)\nabla \LossFunction(\ModelParameters_t)
 \\[0.5ex]
-v_t = \beta_2 v_{t-1} + (1-\beta_2)\big(\nabla \LossFunction(\ModelParameters_t)\big)^2
+\AdamSecondMoment_t = \AdamMomentDecayRate_2 \AdamSecondMoment_{t-1} + (1-\AdamMomentDecayRate_2)\big(\nabla \LossFunction(\ModelParameters_t)\big)^2
 \\[0.5ex]
-\hat{m}_t = \frac{m_t}{1-\beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1-\beta_2^t}
+\AdamBiasCorrectedFirstMoment_t = \frac{\AdamFirstMoment_t}{1-\AdamMomentDecayRate_1^t}, \qquad \AdamBiasCorrectedSecondMoment_t = \frac{\AdamSecondMoment_t}{1-\AdamMomentDecayRate_2^t}
 \\[0.5ex]
-\ModelParameters_{t+1} = \ModelParameters_t - \LearningRate \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \NumericalStabilityConstant}
+\ModelParameters_{t+1} = \ModelParameters_t - \LearningRate \frac{\AdamBiasCorrectedFirstMoment_t}{\sqrt{\AdamBiasCorrectedSecondMoment_t} + \NumericalStabilityConstant}
 \end{gather*}
 
 ```{python}
@@ -1445,9 +1445,9 @@ The three-layer MNIST classifier (784 → 128 → 64 → 10) of @sec-neural-comp
 
 The four-term training-memory budget of @eq-training-memory partitions training state into saved forward activations required by backward derivative rules, model parameters, parameter gradients, and optimizer state (including any higher-precision master weights), and only the first category grows with the batch. Consider a batch of training examples passing through a network. The forward pass computes and stores:
 \begin{gather*}
-\mathbf{Z}^{(\LayerIndex)} = \mathbf{A}^{(\LayerIndex-1)}\mathbf{W}^{(\LayerIndex)} + \mathbf{b}^{(\LayerIndex)}
+\PreactivationMatrix^{(\LayerIndex)} = \ActivationMatrix^{(\LayerIndex-1)}\WeightMatrix^{(\LayerIndex)} + \BiasVector^{(\LayerIndex)}
 \\
-\mathbf{A}^{(\LayerIndex)} = f(\mathbf{Z}^{(\LayerIndex)})
+\ActivationMatrix^{(\LayerIndex)} = \ActivationFunction(\PreactivationMatrix^{(\LayerIndex)})
 \end{gather*}
 
 To compute the parameter gradient $\nabla_{\WeightMatrix^{(\LayerIndex)}}\LossFunction = (\ActivationMatrix^{(\LayerIndex-1)})^T(\nabla_{\PreactivationMatrix^{(\LayerIndex)}}\LossFunction)$, the backward rule must read the layer's input activations $\ActivationMatrix^{(\LayerIndex-1)}$. The error signal propagates upstream through the nonlinear activation function via $\nabla_{\PreactivationMatrix^{(\LayerIndex)}}\LossFunction = (\nabla_{\ActivationMatrix^{(\LayerIndex)}}\LossFunction) \odot \ActivationFunction'(\PreactivationMatrix^{(\LayerIndex)})$. For this step, the kernel requires either the pre-activation tensor $\PreactivationMatrix^{(\LayerIndex)}$ (as in GELU) or the post-activation output $\ActivationMatrix^{(\LayerIndex)}$ (when $\ActivationFunction'$ can be computed from the output, as in sigmoid, or via a 1-bit boolean mask in ReLU). Fused kernels and selective recomputation, which discards only the largest saved tensors and recomputes them during backward, can compress this saved footprint. Nevertheless, because activations scale with batch size $\BatchSize$ and sequence length $\SequenceLength$, their storage demands grow with the data dimension, whereas parameter and optimizer memory remain fixed by the model architecture. The GPT-2 calculation in notebook \ref{nbk-training-gpt-2-activation-memory-breakdown} decomposes this memory pressure across attention blocks, feed-forward sublayers, and optimizer states.
