@@ -14,14 +14,44 @@ Enter picks one.
 
 Each action is a tutoring mode with its own prompt template and word limit
 (`src_shared/tutor-policy.mjs`). Only the reader's own button choices select a
-mode; typed text never does. **Check my understanding** asks one question and
-turns the composer into an answer box. The tutor names the gap and gives one
-hint on a wrong answer, gives the full answer after two attempts or when asked,
-and **Show the answer** and **End check** are available throughout. Starting a
-new explanation or **Start over** ends a check, and **Recent passages** restores
-it with its passage. Answers label anything not established by the passage as
-**Beyond this passage**. An answer cut off by a service limit stays visible and
-marked, and **More detail** continues it.
+mode; typed text never does.
+
+**Check my understanding** follows expectation-based tutoring (AutoTutor, and
+the guardrailed tutor in Bastani et al., PNAS 2025, where a tutor given the
+solution and incremental hints avoided the learning loss an unguarded chatbot
+caused). The tutor asks one reasoning question and, in a notes block the reader
+never sees, writes an answer key: the reference answer, the points a correct
+answer needs, likely misconceptions, and the terms that would give it away.
+Each reply is judged against that key, and the reader, not the model, counts
+attempts and picks the hint:
+
+| Attempt | Feedback |
+|---|---|
+| 1 | What is right, which part is missing (by topic), and a pointer to the part of the passage to reread |
+| 2 | A more specific hint: a guiding question or a sentence with the idea left blank |
+| 3 | The full answer with its reasoning, then a request to restate the key step |
+
+Hints never use the key's terms before the answer is shown. **Show the answer**
+is available at any time, and asking for the answer always works. A
+restatement gets brief feedback, then **Next question** asks about a different
+aspect of the passage. Before answering, the reader can tap how sure they are
+(optional); a confident wrong answer is pointed out, and **End check**
+summarizes from the reader's recorded attempts and confidence rather than from
+the model's memory of the conversation. If notes are missing or malformed, the
+check still works and is judged against the passage.
+
+A reply to an explanation's **Think about it** question gets feedback before
+anything else. Explanations, examples, and checks use only the passage. Reader
+questions and **More detail** may add a short **Beyond this passage** paragraph
+for general concepts, but never specifics about named products, frameworks,
+papers, or versions the book does not mention; for those the tutor says what
+to look up. Starting a new explanation or **Start over** ends a check, and
+**Recent passages** restores it with its passage. An answer cut off by a
+service limit stays visible and marked, and **More detail** continues it.
+
+When the free shared model is busy, the reader shows how long to wait (from
+the gateway's `Retry-After`), counts down, and retries once on its own.
+Connecting your own model avoids the shared limit.
 
 Book notation macros (for example `\CheckpointWriteTime`) are expanded to
 standard TeX before a passage is sent, using the definitions every page embeds,
@@ -148,7 +178,7 @@ node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
 | `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
 | `src_reader/picker.js` | Explicit paragraph picking, by pointer or keyboard |
 | `src_reader/macros.js` | Book notation macros for capture and rendering |
-| `src_shared/tutor-policy.mjs` | Tutoring modes, word limits, grounding rules, level guidance |
+| `src_shared/tutor-policy.mjs` | Tutoring modes, word limits, grounding rules, level guidance, check answer keys, hint ladder, notes parsing |
 | `src_reader/ui.js` | Reader interaction and request lifecycle |
 | `src_reader/passage-sessions.js` | Bounded discussion snapshots and restoration |
 | `src_reader/environment.js` | Theme, viewport geometry, and listener cleanup |

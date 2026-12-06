@@ -23,13 +23,22 @@ import {
   validateByokKeyFormat,
 } from '../src_shared/byok-provider.js';
 import { resolveChapterTaxonomy } from '../src_shared/taxonomy-map.js';
-import { MODE_QUESTIONS } from '../src_shared/tutor-policy.mjs';
+import {
+  HINT_LADDER_ATTEMPTS,
+  MODE_QUESTIONS,
+  normalizeCheckKey,
+  normalizeConfidence,
+  normalizeVerdict,
+  splitTutorReply,
+} from '../src_shared/tutor-policy.mjs';
 
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_VISIBLE_TURNS = 12;
 const INITIAL_QUESTION = MODE_QUESTIONS.explain;
 // Explicit reader actions select a tutoring mode; free text never does.
 const ACTION_MODES = new Set(['simplify', 'example', 'check', 'taxonomy', 'more', 'reveal', 'reflect']);
+// The longest Retry-After the reader waits out before trying once more on its own.
+const MAX_AUTO_RETRY_SECONDS = 120;
 // Modes that start a new line of explanation and therefore end a check exchange.
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'simplify', 'example', 'taxonomy', 'reflect']);
 
@@ -50,7 +59,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   const host = document.createElement('div');
   host.id = 'socratiq-reader';
-  document.body.appendChild(host);
+  // Tab order follows the DOM. Placing the reader before the page content puts
+  // the launcher right after the site header instead of after the chapter's
+  // whole table of contents; its controls are fixed-position, so layout is unchanged.
+  const contentRoot = document.getElementById('quarto-content');
+  if (contentRoot?.parentNode) contentRoot.parentNode.insertBefore(host, contentRoot);
+  else document.body.appendChild(host);
   if (!document.getElementById('socratiq-host-layout')) {
     const hostLayoutStyle = document.createElement('style');
     hostLayoutStyle.id = 'socratiq-host-layout';
@@ -177,6 +191,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           <button type="button" data-learning="taxonomy">Map to taxonomy</button>
           <button type="button" data-learning="more" hidden>More detail</button>
           <button type="button" data-learning="reveal" hidden>Show the answer</button>
+          <button type="button" data-learning="next" hidden>Next question</button>
           <button type="button" data-learning="reflect" hidden>End check</button>
           <button type="button" class="reader-reset">Start over</button>
           <button class="reader-choose" type="button">Choose another paragraph</button>
@@ -186,6 +201,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       <div class="reader-error" role="alert" hidden>
         <span class="reader-error-text"></span>
         <button class="reader-retry" type="button">Retry</button>
+      </div>
+      <div class="reader-confidence" role="group" aria-label="How sure are you? Optional" hidden>
+        <span class="reader-confidence-label" aria-hidden="true">How sure are you?</span>
+        <button type="button" data-confidence="guess" aria-pressed="false">Guessing</button>
+        <button type="button" data-confidence="fair" aria-pressed="false">Fairly sure</button>
+        <button type="button" data-confidence="sure" aria-pressed="false">Sure</button>
       </div>
       <form class="reader-composer" aria-disabled="true">
         <textarea rows="1" aria-label="Ask a follow-up question" aria-describedby="socratiq-reader-footnote" placeholder="Select a passage to begin" disabled></textarea>
@@ -223,6 +244,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const learningActions = shell.querySelector('.reader-learning');
   const learningButtons = [...shell.querySelectorAll('[data-learning]')];
   const resetButton = shell.querySelector('.reader-reset');
+  const confidenceGroup = shell.querySelector('.reader-confidence');
+  const confidenceButtons = [...shell.querySelectorAll('[data-confidence]')];
   const explainButton = shell.querySelector('.reader-explain');
   const chooseButtons = [...shell.querySelectorAll('.reader-choose')];
   const thread = shell.querySelector('.reader-thread');
@@ -463,7 +486,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let lastFailedQuestion = null;
   let lastFailedMode = 'followup';
   let failedUserTurn = null;
-  let checkActive = false;
+  // Check my understanding: null, or {phase, current, log, asked}. phase is
+  // 'asking' (answers are graded), 'restate' (the answer was shown; the next
+  // message is a restatement), or 'done' (finished; offer Next question).
+  let check = null;
+  let pendingConfidence = null;
+  let retryTimer = 0;
+  let autoRetryUsed = false;
   let visibleTurns = 0;
   let selectionTimer = 0;
   let selectionActionPressed = false;
@@ -623,8 +652,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   });
 
   learningButtons.forEach(button => button.addEventListener('click', () => {
-    const mode = button.dataset.learning;
-    void submitQuestion(MODE_QUESTIONS[mode], { mode });
+    const action = button.dataset.learning;
+    const mode = action === 'next' ? 'check' : action;
+    void submitQuestion(MODE_QUESTIONS[action], { mode });
+  }));
+  confidenceButtons.forEach(button => button.addEventListener('click', () => {
+    const level = normalizeConfidence(button.dataset.confidence);
+    pendingConfidence = pendingConfidence === level ? null : level;
+    syncConfidenceButtons();
   }));
   resetButton.addEventListener('click', () => {
     clearConversation();
@@ -645,7 +680,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   retryButton.addEventListener('click', () => {
     if (!lastFailedQuestion || !activeSource) return;
     errorBox.hidden = true;
-    void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn });
+    void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isRetry: true });
   });
 
   composer.addEventListener('submit', (event) => {
@@ -654,7 +689,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (!question || !activeSource || activeController) return;
     input.value = '';
     input.style.height = '';
-    void submitQuestion(question, { mode: checkActive ? 'check-respond' : 'followup' });
+    void submitQuestion(question, { mode: composerMode() });
   });
 
   input.addEventListener('keydown', (event) => {
@@ -816,12 +851,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const savedInputHeight = preserveInput ? input.style.height : '';
     if (passageKey(source) !== passageKey(activeSource)) {
       stopRequest('Response stopped.');
-      sessions.save(activeSource, { history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, checkActive });
+      cancelRetryCountdown();
+      sessions.save(activeSource, { history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, check });
       clearConversation();
       const restored = sessions.activate(source);
       activeSource = restored.source;
       if (restored.conversation) {
-        ({ history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, checkActive } = restored.conversation);
+        ({ history, visibleTurns, lastFailedQuestion, lastFailedMode, failedUserTurn, check } = restored.conversation);
       }
     } else {
       activeSource = source;
@@ -880,6 +916,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   function clearConversation() {
     stopRequest('');
+    cancelRetryCountdown();
     history = [];
     visibleTurns = 0;
     thread.replaceChildren();
@@ -889,7 +926,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     lastFailedQuestion = null;
     lastFailedMode = 'followup';
     failedUserTurn = null;
-    checkActive = false;
+    check = null;
+    pendingConfidence = null;
+    syncConfidenceButtons();
     input.value = '';
     input.style.height = '';
     errorText.textContent = '';
@@ -902,16 +941,87 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     resetButton.hidden = !activeSource || (visibleTurns === 0 && thread.childElementCount === 0);
     learningButtons.forEach(button => {
       const mode = button.dataset.learning;
-      if (mode === 'reveal' || mode === 'reflect') button.hidden = !checkActive;
-      if (mode === 'more') button.hidden = visibleTurns === 0 || checkActive;
+      if (mode === 'check') button.hidden = Boolean(check);
+      if (mode === 'reveal') button.hidden = check?.phase !== 'asking';
+      if (mode === 'next') button.hidden = !check || check.phase === 'asking';
+      if (mode === 'reflect') button.hidden = !check;
+      if (mode === 'more') button.hidden = visibleTurns === 0 || Boolean(check);
       button.disabled = !activeSource || Boolean(activeController);
     });
+    confidenceGroup.hidden = !activeSource || check?.phase !== 'asking';
+    confidenceButtons.forEach(button => { button.disabled = Boolean(activeController); });
     // Stop remains available while the input and send controls are disabled.
     composer.setAttribute('aria-disabled', String(!activeSource));
     input.disabled = !activeSource || Boolean(activeController);
     sendButton.disabled = !activeSource || Boolean(activeController);
-    input.placeholder = !activeSource ? 'Select a passage to begin' : checkActive ? 'Type your answer…' : 'Ask a follow-up…';
-    input.setAttribute('aria-label', checkActive ? 'Answer the check question' : 'Ask a follow-up question');
+    const phase = check?.phase;
+    input.placeholder = !activeSource ? 'Select a passage to begin'
+      : phase === 'asking' ? 'Type your answer…'
+        : phase === 'restate' ? 'Restate the key step in your own words…'
+          : phase === 'done' ? 'Ask a follow-up, or choose Next question…' : 'Ask a follow-up…';
+    input.setAttribute('aria-label', phase === 'asking' ? 'Answer the check question'
+      : phase === 'restate' ? 'Restate the answer in your own words' : 'Ask a follow-up question');
+  }
+
+  function syncConfidenceButtons() {
+    confidenceButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.confidence === pendingConfidence)));
+  }
+
+  // Typed text never chooses a mode; the state of a check exchange does.
+  function composerMode() {
+    if (check?.phase === 'asking') return 'check-respond';
+    if (check?.phase === 'restate') return 'check-restate';
+    return 'followup';
+  }
+
+  // The check state sent with a request. The application, not the model, counts attempts.
+  function checkPayload(mode) {
+    if (!check && mode !== 'check') return undefined;
+    const current = check?.current;
+    const log = [...(check?.log || [])];
+    if (mode === 'reflect' && current && !current.logged && current.attempts > 0) log.push(current);
+    return {
+      question: current?.question || '',
+      key: current?.key || null,
+      attempt: mode === 'check-respond' ? (current?.attempts || 0) + 1 : current?.attempts || 0,
+      confidence: mode === 'check-respond' ? pendingConfidence : null,
+      asked: check?.asked || [],
+      log: log.map(({ question, attempts, outcome, confidences, key }) => ({ question, attempts, outcome, confidences, key })),
+    };
+  }
+
+  function finishCurrentQuestion(outcome) {
+    const current = check?.current;
+    if (!current || current.logged) return;
+    current.outcome = outcome;
+    current.logged = true;
+    check.log = [...check.log, current].slice(-6);
+  }
+
+  function cancelRetryCountdown() {
+    clearInterval(retryTimer);
+    retryTimer = 0;
+  }
+
+  // The shared model reports how long to wait. Count it down, then try once more.
+  function startRetryCountdown(seconds, message) {
+    cancelRetryCountdown();
+    const failedSource = activeSource;
+    const reason = message.replace(/\s*Wait a moment, then try again\.$/, '');
+    let remaining = seconds;
+    const show = () => {
+      errorText.textContent = `${reason} Trying again in ${remaining} s. You can also connect your own model below.`;
+    };
+    show();
+    retryTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) { show(); return; }
+      cancelRetryCountdown();
+      if (activeController || !lastFailedQuestion || activeSource !== failedSource) return;
+      autoRetryUsed = true;
+      errorBox.hidden = true;
+      void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isRetry: true, isAutoRetry: true });
+    }, 1000);
   }
 
   function appendUserTurn(question) {
@@ -943,8 +1053,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     return answer;
   }
 
-  async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null } = {}) {
+  async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null, isRetry = false, isAutoRetry = false } = {}) {
     if (!activeSource || activeController) return;
+    cancelRetryCountdown();
+    if (!isAutoRetry) autoRetryUsed = false;
+    const requestCheck = checkPayload(mode);
     const followStream = !initial && isAtBottom(readerBody);
     const userTurn = reuseUserTurn || appendUserTurn(question);
     const answerNode = appendAssistantTurn();
@@ -958,7 +1071,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     sendButton.disabled = true;
     const requestSource = activeSource;
     const controller = new AbortController();
-    let contextReduced = false;
+    let historyTrimmed = false;
+    let succeeded = false;
     activeController = controller;
     activeAnswerNode = answerNode;
     updateComposerState();
@@ -969,21 +1083,25 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         source: requestSource,
         question,
         mode,
+        check: requestCheck,
         history: boundHistory(history),
         learnerPreferences: readLearnerPreferences(),
-        onContextBudget: () => {
-          contextReduced = true;
-          if (activeController === controller) status.textContent = 'Generating an explanation… Some surrounding text or older turns were omitted to fit this request.';
+        onContextBudget: (budget) => {
+          // Trimming the surrounding section is routine; only dropped turns are worth a note.
+          if (!budget?.omittedHistoryMessages) return;
+          historyTrimmed = true;
+          if (activeController === controller) status.textContent = 'Generating an explanation… Older turns were left out to fit this request.';
         },
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          answerNode.innerHTML = renderSafeMarkdown(accumulatedAnswer || '');
+          answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '').visible);
           if (followStream) scrollThreadToEnd();
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
-      const completeAnswer = String(answer || '').trim();
+      const reply = splitTutorReply(String(answer || ''));
+      const completeAnswer = reply.visible.trim();
       answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
       if (completeAnswer) addCopyButton(answerNode, completeAnswer, requestSource);
       history.push({ role: 'user', content: question }, { role: 'assistant', content: completeAnswer });
@@ -991,11 +1109,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
-      updateCheckState(mode);
-      status.textContent = contextReduced ? 'Explanation ready. Some surrounding text or older turns were omitted to fit this request.' : 'Explanation ready.';
+      updateCheckState(mode, completeAnswer, reply.notes);
+      succeeded = true;
+      status.textContent = historyTrimmed ? 'Explanation ready. Older turns were left out to fit this request.' : 'Explanation ready.';
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
-      const partial = String(error?.partialAnswer || '').trim();
+      const partial = splitTutorReply(String(error?.partialAnswer || '')).visible.trim();
       if (partial) {
         // Keep what the reader already saw, clearly marked as incomplete.
         answerNode.innerHTML = renderSafeMarkdown(partial);
@@ -1009,8 +1128,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         trimVisibleTurns();
         lastFailedQuestion = null;
         failedUserTurn = null;
-        updateCheckState(mode);
-        status.textContent = checkActive
+        updateCheckState(mode, partial, null);
+        succeeded = true;
+        status.textContent = check
           ? 'The answer was cut off. Reply to continue the check.'
           : 'The answer was cut off. Choose More detail or ask a follow-up to continue.';
         return;
@@ -1023,6 +1143,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       retryButton.hidden = false;
       errorBox.hidden = false;
       status.textContent = '';
+      const wait = Number(error?.retryAfterSeconds);
+      if (Number.isFinite(wait) && wait > 0 && wait <= MAX_AUTO_RETRY_SECONDS && !autoRetryUsed) {
+        startRetryCountdown(Math.ceil(wait), getReadableError(error));
+      }
     } finally {
       if (activeController === controller) {
         activeController = null;
@@ -1032,14 +1156,45 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         updateComposerState();
         if (followStream) scrollThreadToEnd();
         restoreLostFocus();
-        if (!panel.hidden) requestAnimationFrame(() => { if (!panel.hidden && !activeController) tour.start(); });
+        // The introduction never covers an error message.
+        if (!panel.hidden && succeeded) requestAnimationFrame(() => { if (!panel.hidden && !activeController) tour.start(); });
       }
     }
   }
 
-  function updateCheckState(mode) {
-    if (mode === 'check') checkActive = true;
-    else if (CHECK_ENDING_MODES.has(mode)) checkActive = false;
+  function updateCheckState(mode, visibleAnswer, notes) {
+    if (mode === 'check') {
+      if (check?.current && check.current.attempts > 0) finishCurrentQuestion('open');
+      check = {
+        phase: 'asking',
+        log: check?.log || [],
+        asked: [...(check?.asked || []), visibleAnswer].filter(Boolean).slice(-4),
+        current: { question: visibleAnswer, key: normalizeCheckKey(notes), attempts: 0, confidences: [], outcome: 'open', logged: false },
+      };
+    } else if (mode === 'check-respond' && check?.current) {
+      const current = check.current;
+      current.attempts += 1;
+      current.confidences = [...current.confidences, pendingConfidence].slice(-6);
+      pendingConfidence = null;
+      syncConfidenceButtons();
+      const verdict = normalizeVerdict(notes);
+      if (verdict === 'correct') {
+        finishCurrentQuestion('correct');
+        check.phase = 'done';
+      } else if (verdict === 'revealed' || current.attempts > HINT_LADDER_ATTEMPTS) {
+        finishCurrentQuestion('revealed');
+        check.phase = 'restate';
+      }
+    } else if (mode === 'reveal' && check) {
+      finishCurrentQuestion('revealed');
+      check.phase = 'restate';
+    } else if (mode === 'check-restate' && check) {
+      check.phase = 'done';
+    } else if (CHECK_ENDING_MODES.has(mode)) {
+      check = null;
+      pendingConfidence = null;
+      syncConfidenceButtons();
+    }
   }
 
   // A control that was disabled during the request drops focus to the page;

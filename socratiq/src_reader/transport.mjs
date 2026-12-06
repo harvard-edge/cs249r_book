@@ -1,5 +1,5 @@
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
-import { buildTutorSystemPrompt, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
+import { buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
 import { readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
 import { learnerCalibration } from './calibration.mjs';
 
@@ -97,6 +97,30 @@ export function buildSystemPrompt(urlOrPath = '') {
   return buildTutorSystemPrompt({ mode: 'followup', url: urlOrPath });
 }
 
+// The check state is application state, but it holds model-written text (the
+// question and its key), so it is bounded and normalized before use.
+function validateCheckState(check) {
+  if (check === undefined || check === null) return null;
+  if (typeof check !== 'object' || Array.isArray(check)) throw new TypeError('check must be an object.');
+  const text = (value, length) => String(value ?? '').slice(0, length);
+  const count = value => Math.max(0, Math.min(20, Math.trunc(Number(value) || 0)));
+  const log = (Array.isArray(check.log) ? check.log : []).slice(-6).map(item => ({
+    question: text(item?.question, 600),
+    attempts: count(item?.attempts),
+    outcome: ['correct', 'revealed', 'open'].includes(item?.outcome) ? item.outcome : 'open',
+    confidences: (Array.isArray(item?.confidences) ? item.confidences : []).slice(-6).map(normalizeConfidence),
+    key: normalizeCheckKey(item?.key),
+  }));
+  return {
+    question: text(check.question, 600),
+    key: normalizeCheckKey(check.key),
+    attempt: count(check.attempt),
+    confidence: normalizeConfidence(check.confidence),
+    asked: (Array.isArray(check.asked) ? check.asked : []).slice(-4).map(item => text(item, 600)),
+    log,
+  };
+}
+
 function budgetMessages(source, question, history, calibration, systemPrompt) {
   const sourceData = {...source};
   const originalContext = source.context;
@@ -146,6 +170,25 @@ function budgetMessages(source, question, history, calibration, systemPrompt) {
     contextBudget.contextReduced = low < surrounding.length;
   }
   return {messages: messages(), contextBudget};
+}
+
+// A 429 says who is limiting: this reader (rate_limit_exceeded), the shared
+// gateway (service_busy), or the shared model provider (upstream_rate_limited).
+// Retry-After, when present, tells the reader how long to wait.
+async function rateLimitError(response, usingByok) {
+  let code = '';
+  try { code = String((await response.json())?.error?.code || ''); } catch { /* body is optional */ }
+  const message = usingByok
+    ? 'Your model provider is limiting requests right now.'
+    : code === 'rate_limit_exceeded'
+      ? 'You have sent several requests in a short time.'
+      : 'The free shared model is busy right now.';
+  const error = new Error(`${message} Wait a moment, then try again.`);
+  const header = response.headers?.get?.('retry-after');
+  const seconds = header !== null && header !== undefined && /^\s*\d+\s*$/.test(header) ? Number(header) : NaN;
+  if (Number.isFinite(seconds) && seconds > 0) error.retryAfterSeconds = Math.min(seconds, 3600);
+  error.rateLimit = true;
+  return error;
 }
 
 function abortError(signal, timedOut, cancelledByCaller) {
@@ -226,7 +269,7 @@ export function createExplanationRequest({
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('timeoutMs must be a positive number.');
   if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new TypeError('model must be a non-empty model name.');
 
-  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', signal, onChunk, onContextBudget } = {}) {
+  return async function requestExplanation({ source, question, history = [], learnerPreferences, mode = 'followup', check, signal, onChunk, onContextBudget } = {}) {
     const sourceData = validateSource(source);
     const readerQuestion = boundedString(question, 'Question', LIMITS.question, { required: true, trim: true });
     const conversation = validateHistory(history);
@@ -234,6 +277,7 @@ export function createExplanationRequest({
     const calibration = learnerCalibration(learnerPreferences);
     const systemPrompt = buildTutorSystemPrompt({
       mode: normalizeMode(mode), level: calibration.preferences.level, url: sourceData.url,
+      check: validateCheckState(check),
     });
     const budgeted = budgetMessages(sourceData, readerQuestion, conversation, calibration, systemPrompt);
     if (signal !== undefined && (typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean')) {
@@ -313,7 +357,7 @@ export function createExplanationRequest({
               : `The explanation service rejected the request (HTTP ${response?.status ?? 'unknown'}).`,
           );
         }
-        if (response?.status === 429) throw new Error('The explanation request limit was reached. Wait about a minute before retrying. A shorter passage or a new conversation may help reduce the request size.');
+        if (response?.status === 429) throw await rateLimitError(response, usingByok);
         if (response?.status >= 500) throw new Error('The explanation service is temporarily unavailable. Please try again.');
         throw new Error(`The explanation service rejected the request (HTTP ${response?.status ?? 'unknown'}).`);
       }
@@ -420,6 +464,9 @@ export function createExplanationRequest({
       const failure = new Error(message);
       const partial = accumulated.trim();
       if (partial && !error?.discardPartial) failure.partialAnswer = partial;
+      // Wait guidance from a rate limit survives the redaction wrapper.
+      if (Number.isFinite(error?.retryAfterSeconds)) failure.retryAfterSeconds = error.retryAfterSeconds;
+      if (error?.rateLimit) failure.rateLimit = true;
       throw failure;
     } finally {
       clearTimeout(timeout);

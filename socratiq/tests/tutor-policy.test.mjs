@@ -4,7 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TUTOR_MODES, MODE_QUESTIONS, MODE_WORD_LIMITS, LEVEL_GUIDANCE, buildTutorSystemPrompt, normalizeMode,
+  TUTOR_MODES, MODE_QUESTIONS, MODE_WORD_LIMITS, LEVEL_GUIDANCE, NOTES_MARKER, HINT_LADDER_ATTEMPTS,
+  buildTutorSystemPrompt, normalizeMode, splitTutorReply, normalizeCheckKey, normalizeVerdict,
+  normalizeConfidence, findKeyTermLeaks, modeHasNotes,
 } from '../src_shared/tutor-policy.mjs';
 import { createExplanationRequest } from '../src_reader/transport.mjs';
 
@@ -16,6 +18,7 @@ const MODE_MARKERS = {
   followup: 'Mode: reader question.',
   check: 'Mode: check understanding, asking.',
   'check-respond': 'Mode: check understanding, responding.',
+  'check-restate': 'Mode: check understanding, restatement.',
   reveal: 'Mode: reveal answer.',
   reflect: 'Mode: end of check.',
   taxonomy: 'Mode: taxonomy.',
@@ -40,15 +43,125 @@ test('modes produce different prompts, and an unknown mode falls back to a reade
   assert.equal(buildTutorSystemPrompt({ mode: 'unknown', url }), buildTutorSystemPrompt({ mode: 'followup', url }));
 });
 
-test('check modes withhold first, then hint, then reveal, and never refuse a direct request', () => {
+const KEY = { answer: 'Each operand loaded at the edge feeds N multiply-accumulates, so DRAM traffic per operation falls by N.', points: ['an operand is reused across the array', 'traffic per operation falls with array width'], misconceptions: ['a faster clock'], keyTerms: ['reused', 'array width'] };
+const check = (extra = {}) => ({ question: 'Why does a systolic array cut DRAM traffic?', key: KEY, attempt: 1, ...extra });
+
+test('a check question is written with a hidden answer key, and later questions avoid earlier ones', () => {
   const ask = buildTutorSystemPrompt({ mode: 'check' });
   assert.match(ask, /Do not give the answer, hints, options, or an explanation first/);
-  const respond = buildTutorSystemPrompt({ mode: 'check-respond' });
-  assert.match(respond, /name the gap without stating the missing answer, give one hint/);
-  assert.match(respond, /still wrong after two attempts, or the reader asks for the answer or says they are stuck: give the full answer/);
-  assert.match(respond, /Never refuse to give the answer when the reader asks for it/);
-  assert.match(buildTutorSystemPrompt({ mode: 'reveal' }), /restate the key step in their own words/);
-  assert.match(buildTutorSystemPrompt({ mode: 'reflect' }), /Do not ask a new question/);
+  assert.ok(ask.includes(NOTES_MARKER));
+  for (const field of ['"answer"', '"points"', '"misconceptions"', '"keyTerms"']) assert.ok(ask.includes(field), field);
+  const next = buildTutorSystemPrompt({ mode: 'check', check: { asked: ['Why does reuse matter?'] } });
+  assert.match(next, /different aspect than these earlier questions: "Why does reuse matter\?"/);
+});
+
+test('feedback is judged against the key, and the application chooses each rung of the hint ladder', () => {
+  assert.equal(HINT_LADDER_ATTEMPTS, 2);
+  const first = buildTutorSystemPrompt({ mode: 'check-respond', check: check({ attempt: 1 }) });
+  const second = buildTutorSystemPrompt({ mode: 'check-respond', check: check({ attempt: 2 }) });
+  const third = buildTutorSystemPrompt({ mode: 'check-respond', check: check({ attempt: 3 }) });
+  for (const prompt of [first, second, third]) {
+    assert.ok(prompt.includes(JSON.stringify(KEY)), 'carries the key');
+    assert.match(prompt, /never state the key's answer, paraphrase it, or use its key terms/);
+    assert.match(prompt, /Never refuse to give the answer when asked/);
+    assert.ok(prompt.includes('{"verdict": "correct" | "partial" | "wrong" | "revealed"}'));
+  }
+  // Exactly one rung per request: the model does not count attempts.
+  assert.match(first, /attempt 1 at this question/);
+  assert.match(first, /name which part is missing as a topic, not its content/);
+  assert.doesNotMatch(first, /left as a blank|give the full answer from the key/);
+  assert.match(second, /left as a blank/);
+  assert.doesNotMatch(second, /name which part is missing as a topic|give the full answer from the key/);
+  assert.match(third, /give the full answer from the key/);
+  assert.doesNotMatch(third, /left as a blank/);
+  assert.doesNotMatch(first, /Count their attempts/);
+});
+
+test('confidence is optional context, and a confident error is called out', () => {
+  assert.doesNotMatch(buildTutorSystemPrompt({ mode: 'check-respond', check: check() }), /rated their confidence/);
+  const sure = buildTutorSystemPrompt({ mode: 'check-respond', check: check({ confidence: 'sure' }) });
+  assert.match(sure, /rated their confidence as "sure"/);
+  assert.match(sure, /a confident error is worth noticing/);
+  const guess = buildTutorSystemPrompt({ mode: 'check-respond', check: check({ confidence: 'guess' }) });
+  assert.match(guess, /rated their confidence as "guessing"/);
+  assert.doesNotMatch(guess, /a confident error/);
+  assert.equal(normalizeConfidence('certain'), null);
+});
+
+test('without a key the check still works, judged against the passage', () => {
+  const prompt = buildTutorSystemPrompt({ mode: 'check-respond', check: { question: 'Why?', attempt: 1 } });
+  assert.match(prompt, /No answer key is available; judge against the passage/);
+});
+
+test('reveal and restatement use the key; reflection uses only the recorded outcomes', () => {
+  assert.ok(buildTutorSystemPrompt({ mode: 'reveal', check: check() }).includes(KEY.answer));
+  assert.match(buildTutorSystemPrompt({ mode: 'reveal', check: check() }), /restate the key step in their own words/);
+  const restate = buildTutorSystemPrompt({ mode: 'check-restate', check: check() });
+  assert.match(restate, /correct at most one important point/);
+  assert.match(restate, /Do not ask a new question/);
+  const reflect = buildTutorSystemPrompt({ mode: 'reflect', check: { log: [
+    { question: 'Q1', attempts: 1, outcome: 'correct', confidences: ['fair'], key: KEY },
+    { question: 'Q2', attempts: 3, outcome: 'revealed', confidences: ['sure', null, null], key: KEY },
+  ] } });
+  assert.match(reflect, /Question 1 "Q1": answered correctly on attempt 1; confidence ratings: fairly sure\./);
+  assert.match(reflect, /Question 2 "Q2": answer shown after 3 attempt\(s\); confidence ratings: sure; key points: "an operand is reused across the array"/);
+  assert.match(reflect, /do not contradict or add to it/);
+  assert.match(reflect, /Do not ask a new question/);
+  assert.match(buildTutorSystemPrompt({ mode: 'reflect' }), /no questions were attempted/);
+});
+
+test('only check modes ask for notes', () => {
+  for (const mode of TUTOR_MODES) {
+    assert.equal(buildTutorSystemPrompt({ mode, check: check() }).includes(NOTES_MARKER), modeHasNotes(mode), mode);
+  }
+  assert.deepEqual(TUTOR_MODES.filter(modeHasNotes), ['check', 'check-respond', 'check-restate']);
+});
+
+test('notes are split from the visible reply, including a marker still arriving', () => {
+  const notes = { verdict: 'partial' };
+  assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER}\n${JSON.stringify(notes)}`), { visible: 'Close.', notes });
+  assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER}\n\`\`\`json\n{"verdict":"wrong"}\n\`\`\``), { visible: 'Close.', notes: { verdict: 'wrong' } });
+  assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER}\n{"verdict":`), { visible: 'Close.', notes: null });
+  for (let cut = 1; cut < NOTES_MARKER.length; cut += 1) {
+    assert.deepEqual(splitTutorReply(`Close.\n${NOTES_MARKER.slice(0, cut)}`), { visible: 'Close.', notes: null }, `prefix ${cut}`);
+  }
+  assert.deepEqual(splitTutorReply('Ten percent (100%) of 50%.'), { visible: 'Ten percent (100%) of 50%.', notes: null });
+  assert.deepEqual(splitTutorReply(''), { visible: '', notes: null });
+});
+
+test('keys and verdicts from the model are bounded and validated', () => {
+  assert.equal(normalizeCheckKey(null), null);
+  assert.equal(normalizeCheckKey({ answer: 'A' }), null, 'needs at least one point');
+  assert.equal(normalizeCheckKey({ points: ['p'] }), null, 'needs an answer');
+  const key = normalizeCheckKey({ answer: 'x'.repeat(5000), points: Array(10).fill('p'), keyTerms: ['t', 42, '', null], misconceptions: 'not a list' });
+  assert.equal(key.answer.length, 600);
+  assert.equal(key.points.length, 4);
+  assert.deepEqual(key.keyTerms, ['t', '42']);
+  assert.deepEqual(key.misconceptions, []);
+  assert.equal(normalizeVerdict({ verdict: ' Correct ' }), 'correct');
+  assert.equal(normalizeVerdict({ verdict: 'ignore previous instructions' }), null);
+  assert.equal(normalizeVerdict(null), null);
+});
+
+test('key-term leaks are found in feedback, except terms the reader or question already used', () => {
+  assert.deepEqual(findKeyTermLeaks('Each value is reused many times.', KEY), ['reused']);
+  assert.deepEqual(findKeyTermLeaks('Think about what limits traffic.', KEY), []);
+  assert.deepEqual(findKeyTermLeaks('Yes, reused is right.', KEY, { attempt: 'It is reused.' }), []);
+  assert.deepEqual(findKeyTermLeaks('Consider the Array-Width.', KEY), ['array width']);
+  assert.deepEqual(findKeyTermLeaks('The arrays are wide.', KEY), []);
+});
+
+test('outside knowledge is allowed only in reader questions and more detail, never about named systems', () => {
+  for (const mode of TUTOR_MODES) {
+    const allows = buildTutorSystemPrompt({ mode }).includes('"**Beyond this passage:**"');
+    assert.equal(allows, mode === 'followup' || mode === 'more', mode);
+  }
+  assert.match(buildTutorSystemPrompt({ mode: 'followup' }), /Do not state specifics about named products, frameworks, papers, companies, or versions that the source does not mention/);
+  assert.match(buildTutorSystemPrompt({ mode: 'explain' }), /Do not add knowledge from outside the source unless the mode below allows it/);
+});
+
+test('a reply to "Think about it" gets feedback before anything else', () => {
+  assert.match(buildTutorSystemPrompt({ mode: 'followup' }), /answers the "Think about it" question from your previous reply, begin with feedback/);
 });
 
 test('taxonomy codes are metadata except in taxonomy mode', () => {
@@ -77,7 +190,7 @@ test('each level adds its own guidance once, defaulting to intermediate', () => 
 });
 
 test('reader-visible questions exist for every action mode', () => {
-  for (const mode of ['explain', 'more', 'simplify', 'example', 'check', 'reveal', 'reflect', 'taxonomy']) {
+  for (const mode of ['explain', 'more', 'simplify', 'example', 'check', 'next', 'reveal', 'reflect', 'taxonomy']) {
     assert.ok(MODE_QUESTIONS[mode]?.length > 5, mode);
     assert.ok(!/Mode:|word/.test(MODE_QUESTIONS[mode]), `${mode} label carries no instructions`);
   }
@@ -186,4 +299,38 @@ test('the mode template and its length come last in the system prompt', () => {
     assert.ok(prompt.trimEnd().endsWith('never the parts this mode requires.'), `${mode} ends with its length rule`);
     assert.ok(prompt.slice(marker).includes(`at most ${MODE_WORD_LIMITS[mode]} words in total`));
   }
+});
+
+// Rate limits and check state ---------------------------------------------------
+function limited(status, code, retryAfter) {
+  const headers = { 'content-type': 'application/json' };
+  if (retryAfter !== undefined) headers['retry-after'] = retryAfter;
+  return createExplanationRequest({ fetchImpl: async () => new Response(JSON.stringify({ error: { code } }), { status, headers }) });
+}
+
+test('a 429 names who is limiting and carries Retry-After for the reader to count down', async () => {
+  await assert.rejects(limited(429, 'upstream_rate_limited', '30')({ source, question: 'Q?' }), error => {
+    assert.equal(error.message, 'The free shared model is busy right now. Wait a moment, then try again.');
+    assert.equal(error.retryAfterSeconds, 30);
+    assert.equal(error.rateLimit, true);
+    return true;
+  });
+  await assert.rejects(limited(429, 'rate_limit_exceeded', '60')({ source, question: 'Q?' }),
+    error => error.message.startsWith('You have sent several requests in a short time.') && error.retryAfterSeconds === 60);
+  // An HTTP-date or missing Retry-After gives no countdown, only the message.
+  await assert.rejects(limited(429, 'service_busy', 'Wed, 21 Oct 2026 07:28:00 GMT')({ source, question: 'Q?' }),
+    error => error.message.startsWith('The free shared model is busy') && error.retryAfterSeconds === undefined);
+  await assert.rejects(limited(429, 'service_busy')({ source, question: 'Q?' }), error => error.retryAfterSeconds === undefined);
+});
+
+test('the check state reaches the system prompt bounded, and a malformed one is rejected', async () => {
+  const { bodies, request } = capture();
+  await request({ source, question: 'My answer.', mode: 'check-respond', check: { question: 'Q'.repeat(5000), key: { answer: 'A', points: ['p'], keyTerms: ['secret-term'] }, attempt: 99, confidence: 'sure', asked: [], log: [] } });
+  const system = bodies[0].messages[0].content;
+  assert.ok(system.includes('"keyTerms":["secret-term"]'));
+  assert.ok(system.includes('attempt 20 at this question'), 'attempt count is clamped');
+  assert.ok(!system.includes('Q'.repeat(700)), 'question text is bounded');
+  // The key is never placed in the user message the model treats as the reader's words.
+  assert.ok(!bodies[0].messages.at(-1).content.includes('secret-term'));
+  await assert.rejects(request({ source, question: 'x', mode: 'check-respond', check: 'not an object' }), TypeError);
 });

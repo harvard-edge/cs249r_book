@@ -37,10 +37,10 @@ $$</div>
   response.setHeader('Content-Type', 'text/html');
   response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reader test chapter</title>
   <style>body{font:18px/1.7 Georgia,serif;color:#252525;background:#fff;margin:0}main{max-width:720px;margin:64px auto;padding:24px}nav{padding:12px;background:#eee}h1{line-height:1.2}p{margin:24px 0} @media(prefers-color-scheme:dark){body{color:#eee;background:#1b1b1b}nav{background:#333}}</style>
-  <script src="/reader.js" data-volume="${volume}" defer></script></head><body><nav>Navigation must not be sent to the model.</nav>
-  <main id="quarto-document-content"><h1>Understanding memory bandwidth</h1><section id="bandwidth"><h2>Bandwidth and latency</h2>
+  <script src="/reader.js" data-volume="${volume}" defer></script></head><body><nav>Navigation must not be sent to the model. <a href="#bandwidth">Section link</a></nav>
+  <div id="quarto-content"><main id="quarto-document-content"><h1>Understanding memory bandwidth</h1><section id="bandwidth"><h2>Bandwidth and latency</h2>
   <p id="passage">Memory bandwidth measures how much data can move per unit time. Latency measures how long an individual request takes.</p>
   <p>A system can have high bandwidth and still have high latency. A wider road carries more cars without shortening the journey.</p>
   <p id="math">Transfer time is <span class="katex"><span>duplicated visual math</span><math><semantics><annotation encoding="application/x-tex">t = D / B</annotation></semantics></math></span>, where D is data volume and B is bandwidth.</p>
-  </section><section id="other"><h2>Another section</h2><p>Unrelated content should not be included in the first section's context.</p></section></main></body></html>`);
+  </section><section id="other"><h2>Another section</h2><p>Unrelated content should not be included in the first section's context.</p></section></main></div></body></html>`);
 }).listen(4176, '127.0.0.1');

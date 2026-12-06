@@ -80,8 +80,9 @@ test('follow-up streams follow only when the reader is already at the bottom', a
     await expect(status).toHaveText(/^Explanation ready\./);
     const budget = budgets.at(-1);
     expect(budget).toEqual({contextReduced: expect.any(Boolean), omittedHistoryMessages: expect.any(Number)});
-    await expect(status).toHaveText(budget.contextReduced || budget.omittedHistoryMessages
-      ? 'Explanation ready. Some surrounding text or older turns were omitted to fit this request.'
+    // Trimming the surrounding section is routine and not announced; dropped turns are.
+    await expect(status).toHaveText(budget.omittedHistoryMessages
+      ? 'Explanation ready. Older turns were left out to fit this request.'
       : 'Explanation ready.');
   };
   await page.goto('/vol1/chapter/');

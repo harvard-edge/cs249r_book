@@ -9,7 +9,8 @@ const sse = text => `data: ${JSON.stringify({choices: [{delta: {content: text}, 
 const MARKERS = {
   explain: 'Mode: first explanation.', more: 'Mode: more detail.', simplify: 'Mode: simpler explanation.',
   example: 'Mode: example.', followup: 'Mode: reader question.', check: 'Mode: check understanding, asking.',
-  'check-respond': 'Mode: check understanding, responding.', reveal: 'Mode: reveal answer.',
+  'check-respond': 'Mode: check understanding, responding.', 'check-restate': 'Mode: check understanding, restatement.',
+  reveal: 'Mode: reveal answer.',
   reflect: 'Mode: end of check.', taxonomy: 'Mode: taxonomy.',
 };
 function modeOf(system) {
@@ -27,9 +28,9 @@ async function stub(page, respond = () => ({body: sse('**Answer.**')})) {
   await page.route(endpoint, async route => {
     const entry = record(route.request());
     requests.push(entry);
-    const {body, status = 200, hold} = await respond(entry, requests.length);
+    const {body, status = 200, hold, headers} = await respond(entry, requests.length);
     if (hold) await hold;
-    await route.fulfill(status === 200 ? {contentType: 'text/event-stream', body} : {status, contentType: 'application/json', body: '{}'}).catch(() => {});
+    await route.fulfill(status === 200 ? {contentType: 'text/event-stream', body} : {status, headers, contentType: 'application/json', body: body || '{}'}).catch(() => {});
   });
   return requests;
 }
@@ -67,54 +68,168 @@ test('every action reaches the request as its own mode and shows a plain label',
   expect(requests[4].system).not.toContain('Do not print taxonomy codes');
 });
 
-test('a check moves through ask, respond, reveal, and reflect, then returns to questions', async ({page}) => {
-  const requests = await stub(page, entry => ({body: sse(entry.mode === 'check' ? 'Why does reuse reduce memory traffic?' : 'Feedback.')}));
+const NOTES = '%%socratiq-notes%%';
+const KEY = {answer: 'Each loaded value feeds many operations, so there are fewer loads per operation.', points: ['a loaded value is reused across many operations', 'so memory traffic per operation falls'], misconceptions: ['a faster clock'], keyTerms: ['reused']};
+const withNotes = (text, notes) => sse(`${text}\n${NOTES}\n${JSON.stringify(notes)}`);
+const checkReplies = (verdicts = {}) => (entry, count) => {
+  if (entry.mode === 'check') return {body: withNotes(count === 1 ? 'Why does reuse reduce memory traffic?' : 'What would happen with no reuse?', KEY)};
+  if (entry.mode === 'check-respond') return {body: withNotes('Feedback.', {verdict: verdicts[count] || 'partial'})};
+  if (entry.mode === 'check-restate') return {body: withNotes('Good restatement.', {verdict: 'correct'})};
+  return {body: sse('Feedback.')};
+};
+
+test('a check grades against a hidden key, climbs the hint ladder, and asks for a restatement', async ({page}) => {
+  const requests = await stub(page, checkReplies());
   await page.goto('/vol1/chapter/');
   await select(page, '#passage');
   await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
   await ready(page);
   expect(requests[0].mode).toBe('check');
-  expect(requests[0].question).toBe('Check my understanding.');
-
-  // During a check the composer asks for an answer and the check controls appear.
+  expect(requests[0].system).toContain(NOTES);
+  // The key is application state: never shown, never echoed back in history.
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does reuse reduce memory traffic?');
+  await expect(page.locator('#socratiq-reader')).not.toContainText(NOTES);
+  await expect(page.locator('#socratiq-reader')).not.toContainText('misconceptions');
   await expect(composer(page)).toHaveAttribute('aria-label', 'Answer the check question');
-  await expect(composer(page)).toHaveAttribute('placeholder', 'Type your answer…');
   await expect(learning(page, 'Show the answer')).toBeVisible();
-  await expect(learning(page, 'End check')).toBeVisible();
-  await expect(learning(page, 'More detail')).toBeHidden();
+  await expect(learning(page, 'Check my understanding')).toBeHidden();
+  await expect(learning(page, 'Next question')).toBeHidden();
 
-  await composer(page).fill('Because each loaded value is used many times.');
+  // Confidence is optional, one tap, and resets after each answer.
+  const confidence = page.getByRole('group', {name: 'How sure are you? Optional'});
+  await expect(confidence).toBeVisible();
+  await confidence.getByRole('button', {name: 'Sure', exact: true}).click();
+  await expect(confidence.getByRole('button', {name: 'Sure', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await composer(page).fill('Because the clock is faster.');
   await composer(page).press('Enter');
   await ready(page);
   expect(requests[1].mode).toBe('check-respond');
+  expect(requests[1].system).toContain("This is the reader's attempt 1 at this question.");
+  expect(requests[1].system).toContain('a loaded value is reused across many operations');
+  expect(requests[1].system).toContain('rated their confidence as "sure"');
   expect(requests[1].history.map(turn => turn.content)).toEqual(['Check my understanding.', 'Why does reuse reduce memory traffic?']);
+  await expect(confidence.getByRole('button', {name: 'Sure', exact: true})).toHaveAttribute('aria-pressed', 'false');
 
-  await composer(page).fill('I am not sure about the second part.');
+  // The application counts attempts and picks the hint level.
+  await composer(page).fill('Something about memory.');
   await composer(page).press('Enter');
   await ready(page);
-  expect(requests[2].mode).toBe('check-respond');
-
-  await learning(page, 'Show the answer').click();
-  await ready(page);
-  expect(requests[3].mode).toBe('reveal');
-  // Revealing keeps the check open so the reader can restate the answer.
-  await expect(learning(page, 'End check')).toBeVisible();
-  await composer(page).fill('Reuse means fewer loads per operation.');
+  expect(requests[2].system).toContain("attempt 2 at this question");
+  expect(requests[2].system).toContain('left as a blank');
+  await composer(page).fill('Still not sure.');
   await composer(page).press('Enter');
   await ready(page);
-  expect(requests[4].mode).toBe('check-respond');
-
-  await learning(page, 'End check').click();
-  await ready(page);
-  expect(requests[5].mode).toBe('reflect');
+  expect(requests[3].system).toContain("attempt 3 at this question");
+  expect(requests[3].system).toContain('give the full answer from the key');
+  // After the last rung the check asks for a restatement even if the model omitted its verdict.
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Restate the answer in your own words');
   await expect(learning(page, 'Show the answer')).toBeHidden();
-  await expect(learning(page, 'End check')).toBeHidden();
-  await expect(composer(page)).toHaveAttribute('aria-label', 'Ask a follow-up question');
+  await expect(learning(page, 'Next question')).toBeVisible();
+  await expect(confidence).toBeHidden();
 
+  await composer(page).fill('Each value is used many times, so fewer loads.');
+  await composer(page).press('Enter');
+  await ready(page);
+  expect(requests[4].mode).toBe('check-restate');
+  expect(requests[4].system).toContain('so memory traffic per operation falls');
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Ask a follow-up question');
+  await expect(composer(page)).toHaveAttribute('placeholder', 'Ask a follow-up, or choose Next question…');
   await composer(page).fill('How does this relate to bandwidth?');
   await composer(page).press('Enter');
   await ready(page);
-  expect(requests[6].mode).toBe('followup');
+  expect(requests[5].mode).toBe('followup');
+
+  await learning(page, 'Next question').click();
+  await ready(page);
+  expect(requests[6].mode).toBe('check');
+  expect(requests[6].question).toBe('Ask me another question.');
+  expect(requests[6].system).toContain('different aspect than these earlier questions');
+  expect(requests[6].system).toContain('Why does reuse reduce memory traffic?');
+
+  await learning(page, 'End check').click();
+  await ready(page);
+  expect(requests[7].mode).toBe('reflect');
+  expect(requests[7].system).toContain('answer shown after 3 attempt(s)');
+  expect(requests[7].system).toContain('confidence ratings: sure');
+  await expect(learning(page, 'End check')).toBeHidden();
+  await expect(learning(page, 'Check my understanding')).toBeVisible();
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Ask a follow-up question');
+});
+
+test('a correct answer finishes the question and offers Next question', async ({page}) => {
+  const requests = await stub(page, checkReplies({2: 'correct'}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await composer(page).fill('Each loaded value is reused, so traffic per operation falls.');
+  await composer(page).press('Enter');
+  await ready(page);
+  await expect(learning(page, 'Next question')).toBeVisible();
+  await expect(learning(page, 'Show the answer')).toBeHidden();
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Ask a follow-up question');
+  await learning(page, 'End check').click();
+  await ready(page);
+  expect(requests[2].system).toContain('answered correctly on attempt 1');
+});
+
+test('Show the answer uses the key and then asks for a restatement', async ({page}) => {
+  const requests = await stub(page, checkReplies());
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await learning(page, 'Show the answer').click();
+  await ready(page);
+  expect(requests[1].mode).toBe('reveal');
+  expect(requests[1].system).toContain(KEY.answer);
+  await expect(composer(page)).toHaveAttribute('aria-label', 'Restate the answer in your own words');
+  await composer(page).fill('Reuse means fewer loads per operation.');
+  await composer(page).press('Enter');
+  await ready(page);
+  expect(requests[2].mode).toBe('check-restate');
+});
+
+test('a check without usable notes still works, judged against the passage', async ({page}) => {
+  const requests = await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n${NOTES}\n{not json` : 'Feedback.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does reuse help?');
+  await composer(page).fill('Because values are used more than once.');
+  await composer(page).press('Enter');
+  await ready(page);
+  expect(requests[1].mode).toBe('check-respond');
+  expect(requests[1].system).toContain('No answer key is available; judge against the passage.');
+});
+
+test('a busy shared model counts down from Retry-After and retries once', async ({page}) => {
+  const busy = {status: 429, headers: {'Retry-After': '2', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'upstream_rate_limited'}})};
+  const requests = await stub(page, (entry, count) => (count === 1 ? busy : {body: sse('Answer after waiting.')}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  const error = page.locator('#socratiq-reader .reader-error-text');
+  await expect(error).toHaveText(/^The free shared model is busy right now\. Trying again in [12] s\./);
+  await ready(page);
+  expect(requests).toHaveLength(2);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Answer after waiting.');
+  await expect(page.locator('#socratiq-reader .reader-error')).toBeHidden();
+});
+
+test('the automatic retry happens once; a second busy reply waits for the reader', async ({page}) => {
+  const busy = {status: 429, headers: {'Retry-After': '1', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After'}, body: JSON.stringify({error: {code: 'rate_limit_exceeded'}})};
+  const requests = await stub(page, () => busy);
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toContainText('You have sent several requests in a short time.');
+  await expect.poll(() => requests.length).toBe(2);
+  await page.waitForTimeout(2500);
+  expect(requests).toHaveLength(2);
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toHaveText('You have sent several requests in a short time. Wait a moment, then try again.');
+  await expect(page.getByRole('button', {name: 'Retry', exact: true})).toBeVisible();
 });
 
 test('starting another explanation ends a check, and Start over clears it', async ({page}) => {
@@ -222,6 +337,27 @@ test('the first-run tour waits until the first answer has finished', async ({pag
   release();
   await ready(page);
   await expect(tour).toBeVisible();
+});
+
+test('the first-run tour does not open over an error', async ({page}) => {
+  await page.addInitScript(() => localStorage.removeItem('socratiq_reader_tour_v1'));
+  await stub(page, () => ({status: 500}));
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+  await expect(page.locator('#socratiq-reader .reader-error')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('dialog', {name: 'SocratiQ guided tour'})).toBeHidden();
+});
+
+test('the launcher comes right after the site header in tab order', async ({page}) => {
+  await stub(page);
+  await page.goto('/vol1/chapter/');
+  // The fixture header has one link; the launcher must be the next stop.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', {name: 'Section link'})).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', {name: 'Ask SocratiQ', exact: true})).toBeFocused();
 });
 
 test('keyboard users can pick a paragraph with arrow keys and Enter', async ({page}) => {

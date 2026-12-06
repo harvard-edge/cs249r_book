@@ -265,6 +265,19 @@ export const readerStyles = `
   .reader-shell[data-theme="dark"] .reader-learning button:hover,
   .reader-shell[data-theme="dark"] .reader-copy:hover { background: var(--reader-accent-dark-soft); }
 
+  .reader-learning [data-learning="next"] { border-width: 2px; font-weight: 600; }
+  .reader-confidence { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px 0; font-size: 11px; color: #5f5459; }
+  .reader-confidence[hidden] { display: none; }
+  .reader-confidence button {
+    min-height: 32px; padding: 4px 10px; border: 1px solid var(--reader-accent-border); border-radius: 999px;
+    background: transparent; color: var(--reader-accent-text); cursor: pointer; font-size: 11px;
+  }
+  .reader-confidence button[aria-pressed="true"] { background: var(--reader-accent-text); border-color: var(--reader-accent-text); color: #fff; }
+  .reader-confidence button:disabled { opacity: .5; cursor: default; }
+  .reader-shell[data-theme="dark"] .reader-confidence { color: #c0b6bd; }
+  .reader-shell[data-theme="dark"] .reader-confidence button { border-color: var(--reader-accent-dark-border); color: var(--reader-accent-dark); }
+  .reader-shell[data-theme="dark"] .reader-confidence button[aria-pressed="true"] { background: var(--reader-accent-dark); color: #1d1a1e; }
+
   .reader-instruction { padding: 4px 14px 6px; color: #70666c; font-size: 11.5px; line-height: 1.35; text-align: center; }
   .reader-instruction strong { display: block; margin-bottom: 2px; color: #3d3339; font-size: 12.5px; }
   .reader-instruction button { margin-top: 4px; min-height: 28px; padding: 3px 10px; }
