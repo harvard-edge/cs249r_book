@@ -3390,55 +3390,6 @@ To build deep networks from these dynamic projections, the transformer places se
 
 A decoder-only model such as GPT-2 keeps only the right-hand tower of this figure, without the attention that reads an encoder's output. Tokens enter as embedding vectors, pass through the stack of blocks, and leave as a probability distribution over the vocabulary for the next token. The residual paths and normalization layers in this stack are shared building blocks rather than transformer inventions; @sec-network-architectures-evolution-dense-spatial-processing-2761 and @sec-network-architectures-normalization-layers-mathematical-foundations-0fb7 explain why they make deep stacks trainable and what each costs the machine.
 
-```{python}
-#| echo: false
-#| label: token-vocabulary-cost
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TOKEN VOCABULARY COST
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Tokenization paragraph after the decoder-only transformer.
-# │
-# │ Goal: Show what the vocabulary size costs in weights.
-# │ Show: GPT-2's shared embedding/output matrix is about 5% of GPT-2 XL but
-# │       about 31% of GPT-2 Small, because the vocabulary is the same.
-# │ How: vocab_size x hidden_dim from Models.Language.GPT2 and GPT2_Small.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim import Models
-from mlsysim.fmt import fmt, fmt_percent, fmt_params, check
-
-# ┌── LEGO ───────────────────────────────────────────────
-class TokenVocabularyCost:
-    """Weights spent on the vocabulary matrix in GPT-2 XL and GPT-2 Small."""
-
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
-    xl = Models.Language.GPT2
-    small = Models.Language.GPT2_Small
-    vocab = xl.vocab_size
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
-    xl_vocab_params = vocab * xl.hidden_dim
-    small_vocab_params = small.vocab_size * small.hidden_dim
-    xl_share = xl_vocab_params / xl.parameters.to("param").magnitude
-    small_share = small_vocab_params / small.parameters.to("param").magnitude
-
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
-    check(small.vocab_size == vocab, "Prose says both models share one vocabulary.")
-    check(xl_share < 0.1, "Prose says the vocabulary is a small share of GPT-2 XL.")
-    check(0.25 < small_share < 0.35, "Prose says nearly a third of GPT-2 Small.")
-
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    vocab_str = fmt(vocab, precision=0, commas=True)
-    xl_hidden_str = fmt(xl.hidden_dim, precision=0, commas=True)
-    small_hidden_str = fmt(small.hidden_dim, precision=0, commas=False)
-    xl_vocab_params_str = fmt_params(xl_vocab_params, scale="M", precision=1, commas=False, scale_style="word")
-    xl_share_pct_str = fmt_percent(round(xl_share, 2), precision=0, commas=False, style="prose")
-    small_share_pct_str = fmt_percent(round(small_share, 2), precision=0, commas=False, style="prose")
-```
-
-Before any of this arithmetic runs, a tokenizer has already decided what counts as one token\index{Tokenization!systems cost}. GPT-2 uses **byte-pair encoding (BPE)**\index{Byte pair encoding!vocabulary construction}, which starts from single bytes and repeatedly merges the most frequent adjacent pair in a training corpus until the vocabulary reaches a chosen size, `{python} TokenVocabularyCost.vocab_str` entries for GPT-2 [@sennrich2016subword; @radford2019language]. Common words become single tokens while rare words and unfamiliar scripts split into several pieces, so the tokenizer fixes how many positions a given text occupies, and with them the attention work, the KV-cache entries, and the decode steps that text will cost. The vocabulary size also sets the size of the matrix that turns token IDs into embedding vectors and, in GPT-2, the same matrix reused at the top to score every vocabulary entry for the next token. At GPT-2 XL's hidden width of `{python} TokenVocabularyCost.xl_hidden_str`, that matrix holds `{python} TokenVocabularyCost.xl_vocab_params_str` parameters, about `{python} TokenVocabularyCost.xl_share_pct_str` of the model. GPT-2 Small keeps the same vocabulary at a hidden width of `{python} TokenVocabularyCost.small_hidden_str`, and there the matrix is `{python} TokenVocabularyCost.small_share_pct_str` of all parameters. The smaller the model, the larger the share of its weights the vocabulary claims.
-
 ::: {#fig-transformer fig-env="figure" fig-pos="htb" fig-cap="**Transformer Architecture (Encoder-Decoder)**: The encoder (left, repeated $\LayerCount$ times) consists of multi-head attention followed by feed-forward layers, each with residual connections (arrows bypassing blocks) and layer normalization. The decoder (right) adds masked attention to prevent attending to future tokens during training and autoregressive generation. Positional encodings (sine waves) inject sequence order information absent from the permutation-equivariant attention operation. This design enables training parallelism across all positions while the decoder maintains autoregressive causality during inference. Adapted from @vaswani2017." fig-alt="Encoder-decoder architecture. Encoder: multi-head attention, add-norm, feed-forward, add-norm, repeated N_L times. Decoder adds masked attention. Positional encoding sine waves at inputs. Skip connections bypass sublayers. Linear and softmax at top."}
 
 ```{.tikz}
@@ -3631,6 +3582,55 @@ Generation splits into two phases with different machine profiles, drawn in @fig
 ```
 
 :::
+
+```{python}
+#| echo: false
+#| label: token-vocabulary-cost
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOKEN VOCABULARY COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tokenization paragraph after the prefill and decode figure.
+# │
+# │ Goal: Show what the vocabulary size costs in weights.
+# │ Show: GPT-2's shared embedding/output matrix is about 5% of GPT-2 XL but
+# │       about 31% of GPT-2 Small, because the vocabulary is the same.
+# │ How: vocab_size x hidden_dim from Models.Language.GPT2 and GPT2_Small.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Models
+from mlsysim.fmt import fmt, fmt_percent, fmt_params, check
+
+# ┌── LEGO ───────────────────────────────────────────────
+class TokenVocabularyCost:
+    """Weights spent on the vocabulary matrix in GPT-2 XL and GPT-2 Small."""
+
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    xl = Models.Language.GPT2
+    small = Models.Language.GPT2_Small
+    vocab = xl.vocab_size
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    xl_vocab_params = vocab * xl.hidden_dim
+    small_vocab_params = small.vocab_size * small.hidden_dim
+    xl_share = xl_vocab_params / xl.parameters.to("param").magnitude
+    small_share = small_vocab_params / small.parameters.to("param").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(small.vocab_size == vocab, "Prose says both models share one vocabulary.")
+    check(xl_share < 0.1, "Prose says the vocabulary is a small share of GPT-2 XL.")
+    check(0.25 < small_share < 0.35, "Prose says nearly a third of GPT-2 Small.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    vocab_str = fmt(vocab, precision=0, commas=True)
+    xl_hidden_str = fmt(xl.hidden_dim, precision=0, commas=True)
+    small_hidden_str = fmt(small.hidden_dim, precision=0, commas=False)
+    xl_vocab_params_str = fmt_params(xl_vocab_params, scale="M", precision=1, commas=False, scale_style="word")
+    xl_share_pct_str = fmt_percent(round(xl_share, 2), precision=0, commas=False, style="prose")
+    small_share_pct_str = fmt_percent(round(small_share, 2), precision=0, commas=False, style="prose")
+```
+
+Before prefill or decode can run, a tokenizer has already decided what counts as one token\index{Tokenization!systems cost}. GPT-2 uses **byte-pair encoding (BPE)**\index{Byte pair encoding!definition}, which starts from single bytes and repeatedly merges the most frequent adjacent pair in a training corpus until the vocabulary reaches a chosen size, `{python} TokenVocabularyCost.vocab_str` entries for GPT-2 [@sennrich2016subword; @radford2019language]. Common words become single tokens while rare words and unfamiliar scripts split into several pieces, so the tokenizer fixes how many positions a given text occupies, and with them the attention work, the KV-cache entries, and the decode steps that text will cost. The vocabulary size also sets the size of the matrix that turns token IDs into embedding vectors and, in GPT-2, the same matrix reused at the top to score every vocabulary entry for the next token. At GPT-2 XL's hidden width of `{python} TokenVocabularyCost.xl_hidden_str`, that matrix holds `{python} TokenVocabularyCost.xl_vocab_params_str` parameters, about `{python} TokenVocabularyCost.xl_share_pct_str` of the model. GPT-2 Small keeps the same vocabulary at a hidden width of `{python} TokenVocabularyCost.small_hidden_str`, and there the matrix is `{python} TokenVocabularyCost.small_share_pct_str` of all parameters. The smaller the model, the larger the share of its weights the vocabulary claims.
 
 ### Computational mapping {#sec-network-architectures-computational-mapping-aea3}
 
