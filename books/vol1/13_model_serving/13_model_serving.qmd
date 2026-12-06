@@ -5323,15 +5323,15 @@ class CarbonCostH100Tdp:
 # │ Context: Callout "The Carbon Cost of a Chat" - energy footprint of LLM serving
 # │
 # │ Goal: Quantify the energy cost per LLM token.
-# │ Show: That poor utilization causes about 8× higher energy consumption per token.
-# │ How: Scenarios.H100ChatEnergyPerToken: J per token from TDP, host power,
+# │ Show: That poor utilization causes about 10× higher energy consumption per token.
+# │ How: Scenarios.H100ChatEnergyPerToken: J per token from measured decode power, host power,
 # │      and concurrent request volume.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import ReferenceStats, Scenarios
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_percent, fmt_rate, fmt_power, fmt_energy, fmt_multiple
 
 class CarbonCostCalc:
-    """Energy cost per LLM token: poor utilization causes about 8× higher J/token."""
+    """Energy cost per LLM token: poor utilization causes about 10× higher J/token."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
     # Energy anchors sourced from the mlsysim registry (ReferenceStats.EnergyAnchors).
@@ -5344,6 +5344,7 @@ class CarbonCostCalc:
     cc_response_tokens_value = energy.response_tokens
     cc_low_util_pct_value = energy.low_use_fraction * 100
     cc_low_use_gpu = energy.low_use_accelerator_power
+    cc_busy_gpu = energy.accelerator_power
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     cc_total_tokens_sec = energy.token_rate
@@ -5353,6 +5354,7 @@ class CarbonCostCalc:
     cc_low_util_power = energy.low_use_power
     cc_low_util_joules = energy.low_use_joules_per_token
     cc_low_util_ratio = energy.low_use_ratio
+    cc_power_drop = 1 - (cc_low_use_gpu / cc_busy_gpu).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(
@@ -5373,6 +5375,8 @@ class CarbonCostCalc:
     cc_boiling_j_str = fmt_energy(ENERGY_BOILING_WATER_J, unit=joule, precision=0)
     cc_low_util_pct_str = fmt_percent(cc_low_util_pct_value / 100, precision=0, commas=False, style='prose')
     cc_low_use_gpu_w_str = fmt_power(cc_low_use_gpu, unit=watt, precision=0, commas=False)
+    cc_busy_gpu_w_str = fmt_power(cc_busy_gpu, unit=watt, precision=0, commas=False)
+    cc_power_drop_pct_str = fmt_percent(round(cc_power_drop, 2), precision=0, commas=False, style="prose")
     cc_low_util_joules_j_str = fmt_energy(cc_low_util_joules, unit=joule, precision=1, commas=False, per='token')
     cc_low_util_ratio_mult_str = fmt_multiple(round(cc_low_util_ratio), precision=0, commas=False)
 ```
@@ -5413,10 +5417,10 @@ class ChatMeasuredAnchor:
 
 **Problem**: How much energy does an H100-backed production chat service spend per generated token and for a response with `{python} CarbonCostCalc.cc_response_tokens_str`?
 
-As LLMs scale, joules per token becomes a first-class operational metric alongside latency. Consider a larger production chat model whose per-H100 decode throughput is far lower than the smaller GPT-2 XL lighthouse in @sec-model-serving-decode-floor-7d3a. Assuming the H100 draws its `{python} CarbonCostH100Tdp.h100_tdp_w_str` thermal design power (TDP), this scenario estimate follows from throughput and power [@choquette2023]:
+As LLMs scale, joules per token becomes a first-class operational metric alongside latency. Consider a larger production chat model whose per-H100 decode throughput is far lower than the smaller GPT-2 XL lighthouse in @sec-model-serving-decode-floor-7d3a. The H100's thermal design power (TDP) is `{python} CarbonCostH100Tdp.h100_tdp_w_str` [@choquette2023], but decoding draws less, about `{python} CarbonCostCalc.cc_busy_gpu_w_str` measured while serving sixteen requests at once. Assuming power stays near that level at the larger batch, this scenario estimate follows from throughput and power:
 
 1.  **Throughput**: `{python} CarbonCostCalc.cc_concurrent_str` concurrent requests $\times$ `{python} CarbonCostCalc.cc_tokens_req_tokens_per_s_str` per request ≈ `{python} CarbonCostCalc.cc_total_tokens_per_s_str`.
-2.  **Power**: `{python} CarbonCostH100Tdp.h100_tdp_w_str` (GPU) + `{python} CarbonCostCalc.cc_host_overhead_w_str` (Host/Overhead) = `{python} CarbonCostCalc.cc_total_power_w_str`.
+2.  **Power**: `{python} CarbonCostCalc.cc_busy_gpu_w_str` (GPU decode) + `{python} CarbonCostCalc.cc_host_overhead_w_str` (Host/Overhead) = `{python} CarbonCostCalc.cc_total_power_w_str`.
 3.  **Energy per token**:
     `{python} CarbonCostCalc.cc_total_power_w_str` / `{python} CarbonCostCalc.cc_total_tokens_per_s_str` ≈ `{python} CarbonCostCalc.cc_joules_token_j_str`
 
@@ -5431,11 +5435,11 @@ As LLMs scale, joules per token becomes a first-class operational metric alongsi
 ```{=latex}
 \vspace*{-0.7ex}
 ```
-The primary way to reduce J/token is to increase hardware utilization and eliminate redundant compute. If poor batching leaves the GPU producing only `{python} CarbonCostCalc.cc_low_util_pct_str` of that token rate, its power does not fall in proportion. An H100 measured running decode one request at a time still draws about `{python} CarbonCostCalc.cc_low_use_gpu_w_str`, because every step streams the full weights from memory whether it serves one sequence or many. With the host adding `{python} CarbonCostCalc.cc_host_overhead_w_str`, energy per token rises to `{python} CarbonCostCalc.cc_low_util_joules_j_str` (approximately `{python} CarbonCostCalc.cc_low_util_ratio_mult_str` the baseline). Architectural optimizations like prefix caching also skip the energy-intensive prefill phase for shared context, directly reducing the energy footprint of retrieval-augmented generation (RAG) and chat applications. The serving lesson is that efficiency is not only a latency or cost metric; it also determines how much energy each useful token consumes.
+The primary way to reduce J/token is to increase hardware utilization and eliminate redundant compute. If poor batching leaves the GPU producing only `{python} CarbonCostCalc.cc_low_util_pct_str` of that token rate, its power does not fall in proportion. Even serving a single request, a measured H100 decode draws about `{python} CarbonCostCalc.cc_low_use_gpu_w_str`, only `{python} CarbonCostCalc.cc_power_drop_pct_str` less than at sixteen, which fits a step that streams the full weights from memory however many sequences share them. With the host adding `{python} CarbonCostCalc.cc_host_overhead_w_str`, energy per token rises to at least `{python} CarbonCostCalc.cc_low_util_joules_j_str` (approximately `{python} CarbonCostCalc.cc_low_util_ratio_mult_str` the baseline). Architectural optimizations like prefix caching also skip the energy-intensive prefill phase for shared context, directly reducing the energy footprint of retrieval-augmented generation (RAG) and chat applications. The serving lesson is that efficiency is not only a latency or cost metric; it also determines how much energy each useful token consumes.
 
 :::
 
-The chat-energy calculation shows that how many sequences share each weight stream and how much accelerator memory each sequence holds also sets the joules spent per useful token: each decode step streams the weights once for the whole active batch, so a well-filled batch divides that energy across concurrent sequences. A phone running a local assistant sits at the opposite limit. It serves one user, so its batch never grows past one and every token pays the full weight stream in both time and joules, which is why on-device generation depends on the low-bit weights of @sec-model-compression-performance-gains-0656 rather than on batching. Unlike fixed-output inference, LLM energy also grows directly with response length, a dependency that becomes even steeper when models generate internal reasoning traces before answering.
+The chat-energy calculation shows that how many sequences share each weight stream and how much accelerator memory each sequence holds also sets the joules spent per useful token: each decode step streams the weights once for the whole active batch, so a well-filled batch divides that energy across concurrent sequences. A phone running a local assistant sits at the opposite limit. It serves one user, so its batch typically stays at one and every token pays the full weight stream in both time and joules, which is why on-device generation depends on the low-bit weights of @sec-model-compression-performance-gains-0656 rather than on batching. Unlike fixed-output inference, LLM energy also grows directly with response length, a dependency that becomes even steeper when models generate internal reasoning traces before answering.
 
 ::: {#psp-model-serving-looking-ahead-rise-inference-time-compute-system-2 .callout-perspective title="Looking ahead: Spending more compute per query"}
 

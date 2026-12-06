@@ -1457,7 +1457,7 @@ def test_token_serving_scenarios():
     assert cs.request_rate.m_as('1/s') == pytest.approx(10)
     assert cs.cost_per_million_tokens.m_as('dollar') == pytest.approx(0.0884643, rel=1e-05)  # $4/h (was $3/h, 2026-11-20)
     e = Scenarios.H100ChatEnergyPerToken
-    assert e.joules_per_token.m_as('J') == pytest.approx(1.096491, rel=1e-06) and e.low_use_ratio == pytest.approx(7.85)  # low-use GPU power 485 W measured (was 300 W assumed, 2026-12-05)
+    assert e.joules_per_token.m_as('J') == pytest.approx(817 / 912, rel=1e-06) and e.low_use_ratio == pytest.approx(7850 / 817)  # measured decode power both arms (2026-12-05)
 
 def test_fairness_gates_price_and_feedback():
     """Credit service rates, price, feedback loop, evaluation budget, COMPAS identity (added 2026-10-20)."""

@@ -86,13 +86,14 @@ Llama3_8BInt4ChatServiceH100 = _st.SingleAcceleratorLlmServiceScenario(
 
 H100ChatEnergyPerToken = _st.TokenEnergyScenario(
     name="Energy per generated token of an H100 chat service, well used and poorly used",
-    description="The H100 at its TDP plus a 300 W host share, 114 requests at 8 tokens per second each; "
-    "at 10 percent of that rate the GPU still draws the 485 W measured for batch-1 decode.",
-    accelerator_power=_Hardware.Cloud.H100.tdp,
+    description="The H100 at its measured decode power plus a 300 W host share, 114 requests at 8 tokens per "
+    "second each; at 10 percent of that rate the GPU still draws at least its measured batch-1 decode power.",
+    # measured: decode board power, Llama 3 8B on H100 SXM, 128-token prompts, 20 trials on 2 boards.
+    # receipt: the gpu-energy summary table in paper/data, measured_power_w of rows h100-llama-b16-p128
+    # (517.2 W, the largest batch measured) and h100-llama-b1-p128 (484.7 W), phase decode.
+    accelerator_power=Q_(517, "watt"),  # busy decode; assumed to hold at the scenario's larger batch
     host_power=Q_(300, "watt"),  # scenario assumption: host server share
-    # measured: batch-1 decode board power, Llama 3 8B on H100 SXM, 484.7 W (20 trials, 2 boards);
-    # receipt: the gpu-energy summary table in paper/data, row h100-llama-b1-p128, decode, measured_power_w.
-    low_use_accelerator_power=Q_(485, "watt"),
+    low_use_accelerator_power=Q_(485, "watt"),  # batch-1 decode: a lower bound for the poorly used case
     concurrent_requests=114,  # scenario assumption: concurrent requests per H100
     per_request_rate=Q_(8, "1/second"),  # scenario assumption: decode tokens/s per request
     response_tokens=500,  # scenario assumption: typical response length
