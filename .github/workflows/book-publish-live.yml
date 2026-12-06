@@ -1971,6 +1971,9 @@ jobs:
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Full history and tags: the notes are a git log since the previous
+          # release tag. A depth-1 clone has neither, so the log was one commit.
+          fetch-depth: 0
 
       - name: 📄 Download release assets from previous job
         uses: actions/download-artifact@v8
@@ -2000,6 +2003,25 @@ jobs:
           echo "" >> git_changes.md
           echo "## Changes since $PREVIOUS_VERSION" >> git_changes.md
           echo "" >> git_changes.md
+
+          # For deploy_target=all, previous_version is the summary string
+          # "vol1-vX+vol2-vY", which is not a tag. Start the log at the older
+          # of the per-volume tags so it covers every change in this release.
+          if [[ "$PREVIOUS_VERSION" == *"+"* ]]; then
+            OLDEST=""; OLDEST_TS=""
+            IFS='+' read -ra PREV_TAGS <<< "$PREVIOUS_VERSION"
+            for t in "${PREV_TAGS[@]}"; do
+              if ts=$(git log -1 --format=%ct "$t" 2>/dev/null); then
+                if [ -z "$OLDEST_TS" ] || [ "$ts" -lt "$OLDEST_TS" ]; then
+                  OLDEST="$t"; OLDEST_TS="$ts"
+                fi
+              fi
+            done
+            if [ -n "$OLDEST" ]; then
+              echo "📌 Combined release: logging from the older tag, $OLDEST"
+              PREVIOUS_VERSION="$OLDEST"
+            fi
+          fi
 
           # Get commit log with details
           if git rev-parse "$PREVIOUS_VERSION" >/dev/null 2>&1; then
