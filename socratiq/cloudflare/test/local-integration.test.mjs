@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createExplanationRequest } from '../../src_reader/transport.mjs';
+import { SCOPE_POLICY } from '../worker.mjs';
 
 const origin = 'https://book.example';
 const port = Number(process.env.WORKER_TEST_PORT ?? 8799);
@@ -42,16 +43,18 @@ test('local Workers runtime exercises public/direct routes, health, reader, lega
       }) });
       const answer = await explanation({ source: { quote: 'SOURCE_SENTINEL Ω', title: 'Constructed fixture', volume: 'I' }, question: 'QUESTION_SENTINEL' });
       const messages = JSON.parse(answer);
-      assert.equal(messages[0].role, 'system');
-      assert.match(messages[0].content, /You are SocratiQ/);
-      assert.match(messages[1].content, /SOURCE_SENTINEL Ω/);
-      assert.match(messages[1].content, /QUESTION_SENTINEL/);
+      // The gateway prepends its scope policy; the client's tutor prompt follows unchanged.
+      assert.deepEqual(messages[0], { role: 'system', content: SCOPE_POLICY });
+      assert.equal(messages[1].role, 'system');
+      assert.match(messages[1].content, /You are SocratiQ/);
+      assert.match(messages[2].content, /SOURCE_SENTINEL Ω/);
+      assert.match(messages[2].content, /QUESTION_SENTINEL/);
     }
     const body = { model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: '  LOCAL_SYSTEM\nΩ ' }, { role: 'user', content: 'LOCAL_USER' }], stream: false };
     for (const path of ['/ai', '/api/socratiq/ai', '/api/socratiq/ai/stream']) {
       const response = await call(`${path}?provider=groq`, body);
       assert.equal(response.status, 200);
-      assert.deepEqual(JSON.parse((await response.json()).choices[0].message.content), body.messages);
+      assert.deepEqual(JSON.parse((await response.json()).choices[0].message.content), [{ role: 'system', content: SCOPE_POLICY }, ...body.messages]);
     }
     const preflight = await fetch(`${base}/api/socratiq/ai/stream`, { method: 'OPTIONS', headers: {
       Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,accept',

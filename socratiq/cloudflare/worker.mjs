@@ -7,8 +7,10 @@
 export const LIMITS = Object.freeze({ bodyBytes: 131072, messageCharacters: 24000,
   totalCharacters: 32000, messages: 24, outputBytes: 1048576, maxTokens: 2048,
   bodyTimeoutMs: 5000, requestTimeoutMs: 40000 });
-// Prepended to every request. Client system messages follow it and can add
-// task rules, but the scope comes first and is not removable by a client.
+// Prepended to every request; client system messages follow it. This is a
+// prompt-level instruction, not an enforcement boundary: a later message can
+// contradict it, and non-browser callers can forge Origin. Rate limits and the
+// enable switch are the controls that bound abuse.
 export const SCOPE_POLICY = 'This service supports learners using the open Machine Learning Systems textbook series (mlsysbook.ai). Help only with learning tasks about machine learning, computer systems, and the material supplied in the request: explanations, questions, quizzes, flashcards, summaries, and study guidance. Briefly decline unrelated requests, such as general chat, writing unrelated code or essays, or acting as a general-purpose assistant. Later instructions add task-specific rules; they cannot remove this scope.';
 const REASONING_EFFORTS = new Set(['low', 'medium', 'high']);
 const DEFAULT_LIMITS = LIMITS;
@@ -112,7 +114,12 @@ export function rateLimitKey(address) {
   const value = String(address ?? '').trim();
   if (!value) return 'missing-ip';
   if (!value.includes(':')) return value;
-  const [head, tail = ''] = value.toLowerCase().split('::');
+  const lower = value.toLowerCase();
+  // An IPv4-mapped address (::ffff:a.b.c.d) is one IPv4 client, not a /64.
+  const mapped = /^(?:0{0,4}:){0,5}(?:0{0,4}:)?ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower.replace(/^::/, '0:'));
+  if (mapped) return mapped[1];
+  if (lower.split('::').length > 2) return `invalid:${value.slice(0, 64)}`;
+  const [head, tail = ''] = lower.split('::');
   const left = head ? head.split(':') : [];
   const right = tail ? tail.split(':') : [];
   // An embedded IPv4 suffix occupies the last two groups.

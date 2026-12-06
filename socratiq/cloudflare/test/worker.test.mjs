@@ -301,7 +301,11 @@ test('rate-limit keys group an IPv6 /64 and keep IPv4 addresses separate', () =>
   assert.equal(rateLimitKey('2001:db8:1:2:ffff:ffff:ffff:ffff'), '2001:db8:1:2::/64');
   assert.equal(rateLimitKey('2001:0db8:0001:0002::'), '2001:db8:1:2::/64');
   assert.equal(rateLimitKey('2001:db8::1'), '2001:db8:0:0::/64');
-  assert.equal(rateLimitKey('::ffff:192.0.2.1'), '0:0:0:0::/64');
+  // IPv4-mapped addresses are keyed as the IPv4 client they carry.
+  assert.equal(rateLimitKey('::ffff:192.0.2.1'), '192.0.2.1');
+  assert.equal(rateLimitKey('0:0:0:0:0:ffff:192.0.2.9'), '192.0.2.9');
+  assert.notEqual(rateLimitKey('::ffff:192.0.2.1'), rateLimitKey('::ffff:198.51.100.7'));
+  assert.match(rateLimitKey('1::2::3'), /^invalid:/);
   assert.notEqual(rateLimitKey('2001:db8:1:2::1'), rateLimitKey('2001:db8:1:3::1'));
   assert.equal(rateLimitKey('192.0.2.1'), '192.0.2.1');
   assert.notEqual(rateLimitKey('192.0.2.1'), rateLimitKey('192.0.2.2'));
