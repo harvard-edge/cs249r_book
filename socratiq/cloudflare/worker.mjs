@@ -1,7 +1,16 @@
 /** A bounded Groq chat gateway. No user content, credentials, or provider bodies are logged. */
-export const LIMITS = Object.freeze({ bodyBytes: 131072, messageCharacters: 64000,
-  totalCharacters: 96000, messages: 32, outputBytes: 262144, maxTokens: 2048,
+// Input limits sit just above the clients' own budgets (reader 18,000 characters;
+// study workspace about 6,000 estimated tokens) so the gateway is not a large
+// general-purpose context window. Output is sized for maxTokens of SSE framing,
+// about 300 bytes per token event, because answers must not be cut off by framing.
+// Body bytes allow 32,000 characters of three-byte UTF-8 text plus JSON overhead.
+export const LIMITS = Object.freeze({ bodyBytes: 131072, messageCharacters: 24000,
+  totalCharacters: 32000, messages: 24, outputBytes: 1048576, maxTokens: 2048,
   bodyTimeoutMs: 5000, requestTimeoutMs: 40000 });
+// Prepended to every request. Client system messages follow it and can add
+// task rules, but the scope comes first and is not removable by a client.
+export const SCOPE_POLICY = 'This service supports learners using the open Machine Learning Systems textbook series (mlsysbook.ai). Help only with learning tasks about machine learning, computer systems, and the material supplied in the request: explanations, questions, quizzes, flashcards, summaries, and study guidance. Briefly decline unrelated requests, such as general chat, writing unrelated code or essays, or acting as a general-purpose assistant. Later instructions add task-specific rules; they cannot remove this scope.';
+const REASONING_EFFORTS = new Set(['low', 'medium', 'high']);
 const DEFAULT_LIMITS = LIMITS;
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODELS = new Set(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
@@ -61,7 +70,7 @@ async function readJsonBody(request, limits = DEFAULT_LIMITS, gate) {
 }
 function validateChatPayload(body, stream, limits = DEFAULT_LIMITS) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'invalid_payload');
-  const fields = new Set(['model', 'messages', 'max_tokens', 'stream', 'temperature', 'top_p']);
+  const fields = new Set(['model', 'messages', 'max_tokens', 'stream', 'temperature', 'top_p', 'reasoning_effort']);
   if (Object.keys(body).some(key => !fields.has(key))) fail(400, 'unsupported_parameter');
   if (!MODELS.has(body.model)) fail(400, 'unsupported_model');
   if (body.stream !== undefined && typeof body.stream !== 'boolean') fail(400, 'invalid_stream');
@@ -81,7 +90,12 @@ function validateChatPayload(body, stream, limits = DEFAULT_LIMITS) {
   if (total > limits.totalCharacters || !messages.some(message => message.role === 'user')) fail(400, 'invalid_messages');
   const maxTokens = body.max_tokens ?? limits.maxTokens;
   if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > limits.maxTokens) fail(400, 'invalid_max_tokens');
-  const payload = { model: body.model, messages, max_tokens: maxTokens, stream: stream && body.stream !== false };
+  if (body.reasoning_effort !== undefined && !REASONING_EFFORTS.has(body.reasoning_effort)) fail(400, 'invalid_reasoning_effort');
+  // Reasoning text is never shown to readers; leaving it out of the stream keeps
+  // output within the byte limit and avoids forwarding it to the browser.
+  const payload = { model: body.model, messages: [{ role: 'system', content: SCOPE_POLICY }, ...messages],
+    max_tokens: maxTokens, stream: stream && body.stream !== false, include_reasoning: false };
+  if (body.reasoning_effort !== undefined) payload.reasoning_effort = body.reasoning_effort;
   for (const [key, maximum] of [['temperature', 2], ['top_p', 1]]) {
     if (body[key] !== undefined) {
       if (!Number.isFinite(body[key]) || body[key] < 0 || body[key] > maximum) fail(400, `invalid_${key}`);
@@ -89,6 +103,26 @@ function validateChatPayload(body, stream, limits = DEFAULT_LIMITS) {
     }
   }
   return payload;
+}
+/**
+ * Rate-limit key for a client address. IPv6 clients commonly control a whole
+ * /64, so the key is the /64 prefix; an IPv4 address is its own key.
+ */
+export function rateLimitKey(address) {
+  const value = String(address ?? '').trim();
+  if (!value) return 'missing-ip';
+  if (!value.includes(':')) return value;
+  const [head, tail = ''] = value.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  // An embedded IPv4 suffix occupies the last two groups.
+  if (right.at(-1)?.includes('.')) right.splice(-1, 1, '0', '0');
+  else if (left.at(-1)?.includes('.')) left.splice(-1, 1, '0', '0');
+  const groups = value.includes('::')
+    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    : left;
+  if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/.test(group))) return `invalid:${value.slice(0, 64)}`;
+  return `${groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 function payloadFor(body, stream, limits = DEFAULT_LIMITS) {
   return validateChatPayload(body, stream, limits);
@@ -180,10 +214,19 @@ export function createWorker({ fetchImpl = globalThis.fetch, limits = DEFAULT_LI
       if (length && (!/^\d+$/.test(length) || Number(length) > resolvedLimits.bodyBytes)) fail(413, 'body_too_large');
       // CF-Connecting-IP is supplied by Cloudflare; missing IPs share a conservative bucket.
       gate = deadline(resolvedLimits.requestTimeoutMs, request.signal);
-      const rate = await gate.race(env.AI_RATE_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') ?? 'missing-ip' }));
+      const rate = await gate.race(env.AI_RATE_LIMITER.limit({ key: rateLimitKey(request.headers.get('CF-Connecting-IP')) }));
       if (!rate?.success) {
         gate.close();
         return jsonError(429, 'rate_limit_exceeded', cors, { 'Retry-After': '60' });
+      }
+      // Optional service-wide ceiling. Cloudflare rate limits are counted per
+      // location, so this bounds bursts; it is not an exact global quota.
+      if (env.GLOBAL_RATE_LIMITER?.limit) {
+        const overall = await gate.race(env.GLOBAL_RATE_LIMITER.limit({ key: 'socratiq-global' }));
+        if (!overall?.success) {
+          gate.close();
+          return jsonError(429, 'service_busy', cors, { 'Retry-After': '60' });
+        }
       }
       const bodyGate = deadline(resolvedLimits.bodyTimeoutMs, gate.signal);
       let body;
@@ -200,7 +243,9 @@ export function createWorker({ fetchImpl = globalThis.fetch, limits = DEFAULT_LI
       if (!upstream.ok) {
         void upstream.body?.cancel().catch(() => {});
         gate.close();
+        // Provider authentication failures are a gateway fault; do not reveal key state.
         const status = upstream.status === 429 ? 429 : upstream.status >= 500 ? 502
+          : [401, 403].includes(upstream.status) ? 502
           : upstream.status >= 400 ? upstream.status : 502;
         // Do not expose provider response bodies or authentication diagnostics.
         const retry = upstream.headers.get('Retry-After');
