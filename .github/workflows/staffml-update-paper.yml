@@ -15,7 +15,7 @@ name: '🎯 StaffML · 📑 Update Paper PDF'
 #
 # Triggers:
 #   - workflow_dispatch: manual
-#   - push to dev branch on staffml/paper/** or staffml/vault/corpus.json
+#   - push to dev branch on staffml/paper/**, the vault questions, or chains.json
 #
 # Deploys to: mlsysbook.ai/staffml/downloads/StaffML-Paper.pdf
 # =============================================================================
@@ -30,10 +30,9 @@ on:
     branches: [dev]
     paths:
       - 'staffml/paper/**'
-      - 'staffml/vault/corpus.json'
-      # Also regenerate when YAMLs change — analyze_corpus.py needs a
-      # fresh corpus.json. The vault-cli step below regenerates it from
-      # the YAMLs before calling analyze_corpus.py.
+      # corpus.json is generated, not tracked, so the questions YAMLs are the
+      # trigger: the vault-cli step below regenerates corpus.json from them
+      # before analyze_corpus.py runs.
       - 'staffml/vault/questions/**'
       - 'staffml/vault/chains.json'
 
@@ -112,6 +111,9 @@ jobs:
     timeout-minutes: 20  # longest successful run 1.2 min over 27 runs (measured 2026-12-05)
     needs: [build-paper]
     if: github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: gh-pages-deploy      # never race the publish workflows
+      cancel-in-progress: false
     steps:
       - name: 📥 Checkout gh-pages
         uses: actions/checkout@v6
@@ -139,5 +141,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add staffml/downloads/
-          git commit -m "📄 Update StaffML Paper PDF" || echo "No changes to commit"
-          git push origin gh-pages
+          if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+          git commit -m "📄 Update StaffML Paper PDF"
+          for i in 1 2 3; do
+            git push origin gh-pages && { echo "✅ Pushed on attempt $i"; exit 0; }
+            echo "🟡 Push rejected; rebasing on the latest gh-pages and retrying"
+            git pull --rebase origin gh-pages
+          done
+          echo "❌ Could not push to gh-pages after 3 attempts"; exit 1
