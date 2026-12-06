@@ -3879,7 +3879,6 @@ class NotationRegistry:
     RolloutActionSequence: NotationSymbol  # sequence of actions a policy takes in a rollout from its first step to its horizon ($\mathbf{a}_{0:T}$)
     RolloutAdmissionAge: NotationSymbol  # wall-clock time from sampling a rollout's first prompt token to its admission into the training batch ($\Delta T_{\text{rollout}}$) [s]
     RolloutAssessmentTime: NotationSymbol  # time to run the final assessment of one completed rollout inside its environment slot ($T_{v}$) [s]
-    RolloutDuration: NotationSymbol  # wall-clock time one rollout has run since its first prompt token was sampled ($T_{\text{rollout}}$) [s]
     RolloutHorizon: NotationSymbol  # number of control steps in one executed rollout, the index of its final state ($T$)
     RolloutLoss: NotationSymbol  # loss of a simulated rollout, the sum over its steps of a per-step loss on the state and parameters ($\mathcal{L}$)
     RolloutPolicyParameters: NotationSymbol  # parameters of the policy that collected the current batch of rollouts, frozen while the updated parameters are optimized ($\theta_{\text{old}}$)
@@ -4343,6 +4342,7 @@ class NotationRegistry:
     StorageFunction: NotationSymbol  # storage function of a passive system, a non-negative function of the state equal to the energy it holds internally ($V$) [J]
     StorageFunctionDerivative: NotationSymbol  # time derivative of a passive system's storage function along its trajectories ($\dot{V}$) [W]
     StorageIngestBandwidth: NotationSymbol  # aggregate rate at which a storage tier absorbs writes, such as a checkpoint burst ($\text{BW}_{\text{ingest}}$) [bytes/s]
+    StorageOverheadFraction: NotationSymbol  # fraction of nominal storage bandwidth lost to filesystem, metadata, and protocol overhead before samples reach training ($f_{\text{io}}$) [dimensionless]
     StoragePrice: NotationSymbol  # price of keeping one gigabyte in storage for one month ($c_{\text{storage}}$) [USD/GB/month]
     StorageReadTime: NotationSymbol  # time to read one batch's raw data from storage at the effective storage throughput ($T_{\text{read}}$) [s]
     StorageRetentionTime: NotationSymbol  # length of time a dataset is kept in storage ($T_{\text{months}}$) [months]

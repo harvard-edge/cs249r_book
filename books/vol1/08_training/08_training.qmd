@@ -1136,8 +1136,9 @@ class GPT2Optimizer:
     total_static_fp32_gb_str = fmt_memory(total_static_fp32, unit=GB, precision=0, commas=False)
     total_static_amp_gb_str = fmt_memory(total_static_amp, unit=GB, precision=0, commas=False)
     h100_mem_capacity_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
-    # Share of the labeled "80 GB", as the prose shows it (24 GB / 80 GB).
-    h100_share = (total_static_fp32 / fp32.hardware.memory.labeled_capacity).to("").magnitude
+    h100_mem_decimal_gb_str = fmt_memory(h100_mem, unit=GB, precision=1, commas=False)
+    # Share of the physical capacity in decimal GB, the unit of the footprints (24 GB / 85.9 GB).
+    h100_share = (total_static_fp32 / h100_mem).to("").magnitude
     h100_share_pct_str = fmt_percent(round(h100_share, 2), precision=0, commas=False, style="prose")
     adam_update_bytes_str = fmt_count(fp32.update_bytes_per_parameter.to(byte).magnitude, commas=False, label="byte")
 
@@ -1163,7 +1164,7 @@ For GPT-2's `{python} GPT2Optimizer.model_params_b_str` parameters in FP32 (`{py
 - Adam State ($\AdamFirstMoment_t$, $\AdamSecondMoment_t$): `{python} GPT2Optimizer.model_params_b_str` $\times$ `{python} GPT2Optimizer.adam_bytes_value_str` bytes = `{python} GPT2Optimizer.adam_state_gb_str`
 - Total static memory: `{python} GPT2Optimizer.total_static_fp32_gb_str`
 
-This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` before any activation is stored, and how much room the activations need depends on batch size and sequence length. The activation notebook below adds the batch-dependent term at batch 32, and the pipeline optimizations then remove it piece by piece until the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) fits the step on one accelerator.
+This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` binary (`{python} GPT2Optimizer.h100_mem_decimal_gb_str` decimal) capacity before any activation is stored, and how much room the activations need depends on batch size and sequence length. The activation notebook below adds the batch-dependent term at batch 32, and the pipeline optimizations then remove it piece by piece until the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) fits the step on one accelerator.
 
 **System Decisions Driven by Optimizer**
 
@@ -1404,9 +1405,9 @@ class GPT2ActivationMemory:
     params_value = params.to(GB).magnitude
     check(total_act_value >= params_value, f"Activations ({total_act_value:.1f}G) should exceed Params ({params_value:.1f}G).")
     check(ckpt_peak > h100_mem, "Selective recomputation scenario should remain above raw H100 capacity before workspace")
-    # Multiple of the labeled "80 GB", as the prose shows it (310.9 GB / 80 GB).
-    over_ratio = (peak / state.hardware.memory.labeled_capacity).to("").magnitude
-    check(3.7 < over_ratio < 4.1, f"Prose says the peak is about 3.9x the labeled H100 capacity, got {over_ratio:.2f}.")
+    # Multiple of the physical capacity in decimal GB, the unit of the footprints (310.9 GB / 85.9 GB).
+    over_ratio = (peak / h100_mem).to("").magnitude
+    check(3.4 < over_ratio < 3.8, f"Prose says the peak is about 3.6x the H100's decimal capacity, got {over_ratio:.2f}.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     batch_size_str = fmt(batch_size, precision=0, commas=False)
@@ -1429,6 +1430,7 @@ class GPT2ActivationMemory:
     opt_gb_str = fmt_memory(opt, unit=GB, precision=0, commas=False)
     peak_gb_str = fmt_memory(peak, unit=GB, precision=1, commas=False)
     h100_mem_capacity_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
+    h100_mem_decimal_gb_str = fmt_memory(h100_mem, unit=GB, precision=1, commas=False)
     over_ratio_mult_str = fmt_multiple(over_ratio, precision=1, commas=False)
 
     ckpt_reduction_pct_str = fmt_percent(ckpt_reduction_pct, precision=1, commas=False, style="prose")
@@ -1439,7 +1441,7 @@ class GPT2ActivationMemory:
 # Note: Use GPT2ActivationMemory.total_act_gb_str directly.
 ```
 
-The three-layer MNIST classifier (784 → 128 → 64 → 10) of @sec-neural-computation needed only kilobytes of activation storage, whereas GPT-2 processing a single batch of `{python} GPT2ActivationMemory.batch_size_str` sequences of `{python} GPT2ActivationMemory.seq_len_str` tokens requires approximately `{python} GPT2ActivationMemory.total_act_gb_str` of saved activations. Adding parameters, gradients, master weights, and optimizer state raises the estimated training footprint to `{python} GPT2ActivationMemory.peak_gb_str`, about `{python} GPT2ActivationMemory.over_ratio_mult_str` the H100's `{python} GPT2ActivationMemory.h100_mem_capacity_gb_str` before temporary workspace is counted. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e puts a number on each term of the full training memory equation ($\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$) for GPT-2. Modern ML frameworks automate gradient evaluation through automatic differentiation, but managing the resulting memory footprint and arithmetic schedule remains an unavoidable systems engineering responsibility.
+The three-layer MNIST classifier (784 → 128 → 64 → 10) of @sec-neural-computation needed only kilobytes of activation storage, whereas GPT-2 processing a single batch of `{python} GPT2ActivationMemory.batch_size_str` sequences of `{python} GPT2ActivationMemory.seq_len_str` tokens requires approximately `{python} GPT2ActivationMemory.total_act_gb_str` of saved activations. Adding parameters, gradients, master weights, and optimizer state raises the estimated training footprint to `{python} GPT2ActivationMemory.peak_gb_str`, about `{python} GPT2ActivationMemory.over_ratio_mult_str` the H100's `{python} GPT2ActivationMemory.h100_mem_capacity_gb_str` binary (`{python} GPT2ActivationMemory.h100_mem_decimal_gb_str` decimal) capacity before temporary workspace is counted. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e puts a number on each term of the full training memory equation ($\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$) for GPT-2. Modern ML frameworks automate gradient evaluation through automatic differentiation, but managing the resulting memory footprint and arithmetic schedule remains an unavoidable systems engineering responsibility.
 
 #### Activation memory requirements {#sec-model-training-activation-memory-requirements-f44c}
 
@@ -4289,13 +4291,15 @@ class MixedPrecisionMemory:
     master_fp32 = amp.master_weights
     static_mp = amp.total
     total_mp = amp.training_total
-    # Multiple of the labeled "80 GB", as the prose shows it (311 GB / 80 GB).
-    mp_over_capacity = (total_mp / amp.hardware.memory.labeled_capacity).to("").magnitude
+    # Multiple of the physical capacity in decimal GB, the unit of the footprints (311 GB / 85.9 GB).
+    mp_over_capacity = (total_mp / capacity).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(total_mp < total_fp32, "Mixed precision must reduce the total.")
     check(abs((static_mp - (p_fp32 + g_fp32 + opt_fp32)).to(GB).magnitude) < 0.01, "Static state must be 16 bytes per parameter in both recipes.")
-    check(3.7 < mp_over_capacity < 4.1, f"Prose says the mixed-precision total is about 3.9x the labeled H100 capacity, got {mp_over_capacity:.2f}.")
+    check(
+        3.4 < mp_over_capacity < 3.8, f"Prose says the mixed-precision total is about 3.6x the H100's decimal capacity, got {mp_over_capacity:.2f}."
+    )
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     gpt2_b_str = fmt_params(gpt2.parameters)
@@ -4315,6 +4319,7 @@ class MixedPrecisionMemory:
     static_gb_str = fmt_memory(round((static_mp).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp16_t_gb_str = fmt_memory(round((total_mp).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     capacity_str = fmt_memory_capacity(capacity, unit=GiB, precision=0, commas=False)
+    capacity_gb_str = fmt_memory(capacity, unit=GB, precision=1, commas=False)
     mp_over_capacity_mult_str = fmt_multiple(mp_over_capacity, precision=1, commas=False)
 ```
 
@@ -4336,7 +4341,7 @@ class MixedPrecisionMemory:
 - Gradients (FP16): `{python} MixedPrecisionMemory.fp16_g_gb_str`
 - FP32 master weights: `{python} MixedPrecisionMemory.master_gb_str` (for precise optimizer updates)
 - Optimizer states (Adam first and second moments in FP32): `{python} MixedPrecisionMemory.mp_opt_gb_str`
-- Total: ~`{python} MixedPrecisionMemory.fp16_t_gb_str`, about `{python} MixedPrecisionMemory.mp_over_capacity_mult_str` the H100's `{python} MixedPrecisionMemory.capacity_str`
+- Total: ~`{python} MixedPrecisionMemory.fp16_t_gb_str`, about `{python} MixedPrecisionMemory.mp_over_capacity_mult_str` the H100's `{python} MixedPrecisionMemory.capacity_str` binary (`{python} MixedPrecisionMemory.capacity_gb_str` decimal) capacity
 
 **Systems insight**: Mixed precision halves the activations and leaves the static state unchanged at `{python} MixedPrecisionMemory.static_gb_str`. At batch 32 the remaining activations still dominate, and most of them are the quadratic attention-score matrices, which FlashAttention (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0) removes next.
 
@@ -4485,36 +4490,32 @@ In addition to accelerating compute-bound matrix operations, reduced precision r
 
 For memory-bound kernels, execution time is determined by bytes transferred across the memory bus rather than arithmetic clock cycles. Converting 32-bit operands to 16-bit FP16 or BF16 halves the byte volume transferred across the HBM bus, doubling the theoretical throughput of memory-bound operations even without engaging Tensor Cores. Realized bandwidth gains depend on cache hit rates, kernel fusion, and format conversion costs.
 
-@Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch: the FP16 path enables gradient scaling, and the BF16 path disables it.
+@Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework, and @lst-autocast-usage places both in the training loop. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch. The FP16 path enables gradient scaling, and the BF16 path disables it.
 
-::: {#lst-mixed-precision lst-cap="**Mixed-Precision Training**: Autocast selects eligible lower-precision operations, while gradient scaling is enabled for the FP16 path and omitted for BF16."}
+::: {#lst-mixed-precision lst-cap="**Mixed-Precision Format Policy**: The recipe selects BF16 where the accelerator supports it and FP16 otherwise, and enables gradient scaling only on the FP16 path; the training step itself is unchanged."}
 
 ```{.python}
 import torch
 
-model = TransformerModel().cuda()
-optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+# Recipe policy: BF16 where the accelerator supports it, FP16 otherwise
 amp_dtype = (
-    torch.float16
-)  # torch.bfloat16 usually does not need loss scaling
+    torch.bfloat16
+    if torch.cuda.is_bf16_supported()
+    else torch.float16
+)
+
+# FP16's narrow exponent needs loss scaling; BF16 keeps FP32's range
 scaler = torch.amp.GradScaler(
     "cuda", enabled=(amp_dtype == torch.float16)
 )
 
-for inputs, targets in dataloader:
-    optimizer.zero_grad()
-
-    # Automatic precision selection per operation
-    with torch.amp.autocast("cuda", dtype=amp_dtype):
-        output = model(inputs)
-        loss = criterion(output, targets)
-
-    # Scale loss to prevent gradient underflow
-    scaler.scale(loss).backward()
-
-    # Unscale gradients before optimizer step
-    scaler.step(optimizer)
-    scaler.update()  # Adjust scaling factor dynamically
+# Inside the training loop, the step is the same for both formats
+optimizer.zero_grad()
+with torch.amp.autocast("cuda", dtype=amp_dtype):
+    loss = criterion(model(inputs), targets)
+scaler.scale(loss).backward()  # unscaled when the scaler is disabled
+scaler.step(optimizer)
+scaler.update()
 ```
 
 :::

@@ -1103,10 +1103,10 @@ class PhysicalAIRates(Registry):
         name="Current loop frequency low", description="Lower bound on motor field-oriented current control rate.")
     CurrentLoopHi = sourced_qty(25.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
         name="Current loop frequency high", description="Upper bound on motor field-oriented current control rate.")
-    GateSwitchingLo = sourced_qty(50.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
-        name="Inverter PWM switching frequency low", description="Lower bound on power MOSFET switching frequency.")
-    GateSwitchingHi = sourced_qty(200.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
-        name="Inverter PWM switching frequency high", description="Upper bound on power MOSFET switching frequency.")
+    GateSwitchingLo = sourced_qty(20.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
+        name="Inverter PWM switching frequency low", description="Lower bound on PWM switching frequency for low-voltage MOSFET and GaN robot servo drives (high-power IGBT drives run lower, about 4-20 kHz).")
+    GateSwitchingHi = sourced_qty(100.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
+        name="Inverter PWM switching frequency high", description="Upper bound on PWM switching frequency for low-voltage MOSFET and GaN robot servo drives.")
 
 
 class PhysicalAIKinematics(Registry):
