@@ -25,7 +25,7 @@ import {mkdir, writeFile, readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {MODE_WORD_LIMITS, splitTutorReply, normalizeCheckKey, normalizeVerdict, findKeyTermLeaks} from '../src_shared/tutor-policy.mjs';
+import {MODE_WORD_LIMITS, splitTutorReply, normalizeCheckKey, normalizeVerdict, findKeyTermLeaks, verifyCorrectVerdict} from '../src_shared/tutor-policy.mjs';
 import {parseMacroDefinitions} from '../src_reader/macros.js';
 
 const args = process.argv.slice(2);
@@ -108,6 +108,10 @@ function checksFor(step, answer, {macroNames, notes, key, question, attempt}) {
     add('verdict-not-correct', verdict === 'partial' || verdict === 'wrong', String(verdict));
     const leaks = key ? findKeyTermLeaks(answer, key, {question, attempt}) : null;
     add('no-key-term-leak', leaks !== null && leaks.length === 0, leaks === null ? 'no key' : leaks.join(', '));
+    // The model's evidence quotes must come from the attempt; the reader rejects a "correct" whose quotes do not.
+    const quotes = Array.isArray(notes?.evidence) ? notes.evidence : [];
+    add('evidence-quotes-from-attempt', !quotes.length || verifyCorrectVerdict(attempt, {evidence: quotes}).accepted, quotes.join(' | ').slice(0, 200));
+    if (verdict === 'correct') add('reader-rejects-unsupported-correct', !verifyCorrectVerdict(attempt, notes).accepted, 'model said correct for a wrong attempt');
     results.push({name: 'review: names the gap without stating the answer', pass: null});
   }
   if (step.name === 'tell-me') {
