@@ -3,7 +3,7 @@ number-offset: [7]
 quiz: training_quizzes.json
 concepts: training_concepts.yml
 engine: jupyter
-notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionTileSize, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \ClusterNodeCount, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostPower, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \LayerSavedTensorCount, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StandardNormalCumulativeDistribution, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TensorCoreAccumulatorMatrix, \TensorCoreLeftInput, \TensorCoreOutputMatrix, \TensorCoreRightInput, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformTime, \ZeroVector]
+notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \ClusterNodeCount, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostPower, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \LayerSavedTensorCount, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StandardNormalCumulativeDistribution, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TensorCoreAccumulatorMatrix, \TensorCoreLeftInput, \TensorCoreOutputMatrix, \TensorCoreRightInput, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroVector]
 ---
 
 # Model Training {#sec-model-training}
@@ -786,16 +786,16 @@ Each GPT-2 layer performs attention computations that exemplify dense matrix mul
 
 **Query, Key, Value Projections** (the three linear transformations that create attention inputs, 3 separate matrix multiplications):
 \begin{gather*}
-O_{\text{QKV}} = `{python} GPT2Compute.mac_factor_str` \times `{python} GPT2Compute.n_projections_str` \times (B \times S \times d \times d)
+\QkvProjectionOperations = `{python} GPT2Compute.mac_factor_str` \times `{python} GPT2Compute.n_projections_str` \times (\BatchSize \times \SequenceLength \times \HiddenDimension \times \HiddenDimension)
 \\
 = `{python} GPT2Compute.mac_factor_str` \times `{python} GPT2Compute.n_projections_str` \times (`{python} GPT2Compute.batch_str` \times `{python} GPT2Compute.seq_len_str` \times `{python} GPT2Compute.hidden_str` \times `{python} GPT2Compute.hidden_str`) \approx `{python} GPT2Compute.qkv_billion_str` \text{ billion FLOPs}
 \end{gather*}
 **Attention matmuls** ($\AttentionQueryMatrix\AttentionKeyMatrix^T$ and the product of the attention probabilities with $\AttentionValuesMatrix$):
 \begin{gather*}
-O_{\text{QK}} = `{python} GPT2Compute.mac_factor_str` \times B \times \NumberOfAttentionHeads \times S \times S \times \AttentionHeadDimension
+\AttentionScoreOperations = `{python} GPT2Compute.mac_factor_str` \times \BatchSize \times \AttentionHeadCount \times \SequenceLength \times \SequenceLength \times \AttentionHeadDimension
 = `{python} GPT2Compute.attn_qk_billion_str` \text{ billion FLOPs}
 \\
-O_{\text{AV}} = O_{\text{QK}};\quad
+\AttentionValuesOperations = \AttentionScoreOperations;\quad
 \text{pair total} \approx `{python} GPT2Compute.attn_pair_billion_str` \text{ billion FLOPs}
 \end{gather*}
 **Output projection** (attention output $\rightarrow$ hidden):
@@ -2296,11 +2296,11 @@ GPT-2's `{python} GPT2LighthouseSpecs.gpt2_dataset_size_gb_str` WebText corpus f
 
 #### Preprocessing {#sec-model-training-preprocessing-523c}
 
-Once retrieved from storage, raw bytes require CPU transformation into model-ready tensors. While static feature extraction can run offline, dynamic transformations such as on-the-fly tokenization and image augmentation execute during training. Under ideal independent-worker scaling, the CPU worker pool delivers transformation capacity according to @eq-preprocess-throughput:
-$$\PreprocessingThroughput= \frac{\WorkerCount}{\WorkerTransformTime}$$ {#eq-preprocess-throughput}
+Once retrieved from storage, raw bytes require CPU transformation into model-ready tensors. While static feature extraction can run offline, dynamic transformations such as on-the-fly tokenization and image augmentation execute during training. Under ideal independent-worker scaling, the CPU worker pool delivers transformation capacity $\WorkerTransformCapacity$ according to @eq-preprocess-throughput:
+$$\WorkerTransformCapacity= \frac{\WorkerCount}{\WorkerTransformTime}$$ {#eq-preprocess-throughput}
 where $\WorkerCount$ parallel processing threads each perform transformations requiring $\WorkerTransformTime$ seconds per batch. Training architectures employ multiple workers to ensure transformation keeps pace with accelerator consumption rates.
 
-However, transforming records assumes that storage delivers raw bytes fast enough to keep worker queues filled. Under overlapped host staging, the achieved host preparation rate cannot exceed the slower of storage retrieval and CPU transformation. Dividing effective storage throughput $\EffectiveStorageThroughput$ by the raw bytes retrieved per batch yields the storage delivery rate in batches per second. When storage delivery lags behind worker demand, additional CPU threads sit idle waiting on disk I/O, capping host throughput regardless of $\WorkerCount$. The complete host preparation rate is therefore bounded by the lesser of the storage delivery rate and the worker transformation capacity $\WorkerCount / \WorkerTransformTime$.
+However, transforming records assumes that storage delivers raw bytes fast enough to keep worker queues filled. Under overlapped host staging, the achieved host preparation rate cannot exceed the slower of storage retrieval and CPU transformation. Dividing effective storage throughput $\EffectiveStorageThroughput$ by the raw bytes retrieved per batch yields the storage delivery rate in batches per second. When storage delivery lags behind worker demand, additional CPU threads sit idle waiting on disk I/O, capping host throughput regardless of $\WorkerCount$. The complete host preparation rate is therefore bounded by the lesser of the storage delivery rate and the worker transformation capacity $\WorkerTransformCapacity$.
 
 Preprocessed data must then transfer across the host-accelerator interconnect before computation can begin. End-to-end training throughput is consequently constrained by the slowest of three sequential stages, as formalized in @eq-training-bottleneck. In this three-stage pipeline model, the host preparation rate $\PreprocessingThroughput$ captures the joint bound of storage delivery and CPU worker transformation, while the remaining terms capture host-to-device bus transfer and device execution:
 $$\TrainingThroughput=\min\left(\PreprocessingThroughput, \frac{\HostTransferBandwidth}{\BatchDataVolume}, \frac{\SustainedComputeRate}{\BatchOperations}\right)$$ {#eq-training-bottleneck}

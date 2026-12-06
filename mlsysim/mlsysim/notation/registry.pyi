@@ -264,11 +264,13 @@ class NotationRegistry:
     AttentionQueryMatrix: NotationSymbol  # matrix of query vectors, one row per token, in an attention layer ($\mathbf{Q}$)
     AttentionScoreEntry: NotationSymbol  # attention score of query i against key j, one entry of the score matrix ($S_{ij}$) [dimensionless]
     AttentionScoreMatrix: NotationSymbol  # matrix of attention scores, the scaled dot products of every query with every key before the softmax ($\mathbf{S}$)
+    AttentionScoreOperations: NotationSymbol  # floating-point operations in the query-key score matrix multiply of one attention layer ($O_{\text{QK}}$) [FLOP]
     AttentionScoreRow: NotationSymbol  # row of the attention score matrix for one query token, the logits its softmax normalizes ($\mathbf{S}_{i, \cdot}$)
     AttentionScoreSummand: NotationSymbol  # attention score of query i against key k, the term a softmax normalizing sum runs over ($S_{ik}$) [dimensionless]
     AttentionScoreTile: NotationSymbol  # block of attention scores between query tile i and key tile j, computed on chip in tiled attention ($\mathbf{S}_{ij}$)
     AttentionTileSize: NotationSymbol  # block tile size used in streaming or flash attention ($b_{\text{tile}}$)
     AttentionValuesMatrix: NotationSymbol  # matrix of value vectors, one row per token, that attention weights combine into the output ($\mathbf{V}$)
+    AttentionValuesOperations: NotationSymbol  # floating-point operations in the multiply of attention probabilities with the value matrix in one attention layer ($O_{\text{AV}}$) [FLOP]
     AttentionValuesProjectionMatrix: NotationSymbol  # learned matrix that projects token representations into values ($\mathbf{W}_{V}$)
     AttentionValuesSourceMatrix: NotationSymbol  # representations attention draws its values from, before a head-specific value projection ($\mathbf{X}_{V}$)
     AttentionValuesVector: NotationSymbol  # value vector of one token, one row of the value matrix ($\mathbf{v}$)
@@ -3403,7 +3405,7 @@ class NotationRegistry:
     PregraspPosition: NotationSymbol  # position the tool center point must reach before contact, on the approach axis short of the grasp ($\mathbf{p}_{\text{pre}}$) [m]
     PreprocessingLatency: NotationSymbol  # time spent preparing a request's input before inference ($L_{\text{lat,pre}}$) [s]
     PreprocessingServiceTime: NotationSymbol  # average time between batches the preprocessing workers deliver, across all workers ($T_{\text{preprocessing}}$) [s]
-    PreprocessingThroughput: NotationSymbol  # batches per second the host workers can transform into model-ready tensors ($R_{\text{preprocessing}}$) [batches/s]
+    PreprocessingThroughput: NotationSymbol  # batches per second the host delivers ready for transfer to the accelerator, the lesser of the storage delivery rate and the worker transformation capacity ($R_{\text{preprocessing}}$) [batches/s]
     PresaturationTorqueCommand: NotationSymbol  # joint torque vector a controller commands before actuator saturation ($\boldsymbol{\tau}_{\text{cmd}}$)
     PreviousLayerWidth: NotationSymbol  # number of units in the layer before layer l ($n_{\ell-1}$)
     PreviousPeriodCost: NotationSymbol  # observed cost of the accounting period before the current one ($C_{\text{previous}}$) [USD]
@@ -3512,6 +3514,7 @@ class NotationRegistry:
     PureNoiseActionChunk: NotationSymbol  # action chunk at the final forward diffusion step, pure Gaussian noise from which reverse denoising starts ($\mathbf{A}^N$)
     PureTransportDelay: NotationSymbol  # fixed delay in a feedback or communication channel ($T_d$) [s]
     PwmPeriod: NotationSymbol  # period of one pulse-width-modulation cycle of an inverter timer ($T_{\text{pwm}}$) [s]
+    QkvProjectionOperations: NotationSymbol  # floating-point operations in the query, key, and value projections of one attention layer ($O_{\text{QKV}}$) [FLOP]
     QuadratureAxisInductance: NotationSymbol  # stator inductance along the quadrature axis of the rotor dq frame, which sets the torque-current time constant ($L_q$) [H]
     QuadratureAxisVoltage: NotationSymbol  # quadrature-axis voltage the inverter applies in a field-oriented drive ($v_q$) [V]
     QualifiedAdmissionRate: NotationSymbol  # fraction of qualified applicants admitted, the same in every group under equal opportunity, the shared true positive rate ($r$) [dimensionless]
@@ -4534,6 +4537,7 @@ class NotationRegistry:
     TelemetryFlushTime: NotationSymbol  # time to flush onboard telemetry buffers between trials, part of the reset latency ($t_{\text{telemetry\_flush}}$) [s]
     TelemetryFreshnessBound: NotationSymbol  # largest age a measurement may reach before acting on it introduces intolerable error ($\Delta t_{\text{fresh}}$) [s]
     TelemetryRetentionDuration: NotationSymbol  # length of time stored telemetry samples are retained ($T_{\text{retention}}$) [s]
+    TelemetrySampleSize: NotationSymbol  # bytes needed to store one telemetry sample of one monitored time series ($s_{\text{tel}}$) [bytes/sample]
     TelemetrySamplingFrequency: NotationSymbol  # number of samples recorded per second for one telemetry series ($f_{\text{sample}}$) [Hz]
     TelemetrySeriesCount: NotationSymbol  # number of distinct telemetry time series after label expansion ($N_{\text{series}}$)
     TeleoperationCommandLatency: NotationSymbol  # time for a teleoperation command to cross from the leader to the follower controller ($t_{\text{cmd}}$) [s]
@@ -4595,6 +4599,7 @@ class NotationRegistry:
     TickPeriodJitterBound: NotationSymbol  # bound on how far the interval between consecutive tick starts deviates from the nominal tick period ($J_{\text{phase}}$) [s]
     TieredRequestServiceTime: NotationSymbol  # time to serve one request through a tiered storage hierarchy, a random variable that equals the hot-tier time on a hit and the miss-path time on a miss ($T$) [s]
     TightenedDiscreteSafeSet: NotationSymbol  # safe set shrunk by the worst-case inter-sample drift, so that checking the barrier at sample instants keeps the state safe between them ($\mathcal{C}_{\text{discrete}}$)
+    TileColumnIndex: NotationSymbol  # index of the tile column that an output block occupies in a tiled matrix multiply ($n$)
     TileRowIndex: NotationSymbol  # index of the tile row that an output block occupies in a tiled matrix multiply ($m$)
     TiltAngle: NotationSymbol  # angular deflection of a body from vertical ($\theta_{\text{tilt}}$) [rad]
     Time: NotationSymbol  # total wall-clock time to complete a unit of work, from start to finish ($T$) [s]
@@ -5032,6 +5037,7 @@ class NotationRegistry:
     WorkerCount: NotationSymbol  # number of equally capable workers, agents, threads, or verifier slots in one pool ($N_{\text{workers}}$)
     WorkerIndex: NotationSymbol  # position of one data-parallel worker among the devices of a job, counted from one ($k$)
     WorkerOverheadSlope: NotationSymbol  # normalized coordination overhead added by each worker beyond the first, in a linear overhead model of a fixed work partition ($\gamma$) [dimensionless]
+    WorkerTransformCapacity: NotationSymbol  # batches per second the host CPU worker pool can transform into model-ready tensors when storage keeps its queues full ($R_{\text{workers}}$) [batches/s]
     WorkerTransformTime: NotationSymbol  # time one preprocessing worker takes to transform one batch ($T_{\text{transform}}$) [s]
     WorkerWrittenFileCount: NotationSymbol  # number of distinct files each worker writes, its write-set size ($w$)
     WorkloadMeanOutputLength: NotationSymbol  # mean number of output tokens per request across a workload's output-length distribution ($\mu$) [tokens]
