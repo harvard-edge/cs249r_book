@@ -659,11 +659,11 @@ Even when a subset raises per-epoch ICR, a reduction in sample count remains a c
 
 Discarding unique, useful tokens when the model is already starved for them hurts accuracy rather than saving time, whereas collecting more data for a model that has not yet trained long enough to use the data it has wastes money on collection. Before evaluating any selection technique, a team must therefore test whether the training run is limited by data or by compute. Neural scaling-law experiments [@kaplan2020scaling; @hoffmann2022chinchilla] fit power-law relationships over particular model families, datasets, and compute ranges. Controlled sweeps can use those fitted relationships to compare model and data allocations, though no single ratio diagnoses every training run.
 
-The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-scaling-law] [@hoffmann2022chinchilla] fit a compute-optimal balance between model size and training data within its experimental regime. Allocations on either side of that fitted balance used the study's compute budget less effectively. The optimal balance defines a **compute-optimal frontier**\index{Compute-optimal frontier!Chinchilla scaling laws}: the best achievable performance at each compute budget when data and model size are properly balanced. Plotted over normalized training compute, the frontier separates the optimal operating envelope from the compute-starved and data-starved allocations in the suboptimal region below it (@fig-compute-optimal-frontier). A run is *data-starved* when it trains on too few unique, useful tokens for its parameter count, so its tokens-per-parameter ratio sits well under the fitted balance, and the same compute would yield more accuracy with more or better data. A run is *compute-starved* in the opposite case, when it holds more useful data than its compute budget lets it train on, so more training compute, not more data, moves it toward the frontier.
+The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-scaling-law] [@hoffmann2022chinchilla] fit a compute-optimal balance between model size and training data within its experimental regime. Allocations on either side of that fitted balance used the study's compute budget less effectively. The optimal balance defines a **compute-optimal frontier**\index{Compute-optimal frontier!Chinchilla scaling laws}: the best achievable performance at each compute budget when data and model size are properly balanced. Plotted over normalized training compute, the frontier separates the optimal operating envelope from the misallocated runs in the suboptimal region below it (@fig-compute-optimal-frontier). A run is *data-starved* when it trains on too few unique, useful tokens for its parameter count, so its tokens-per-parameter ratio sits well under the fitted balance, and the same compute would yield more accuracy with more or better data. A run is *compute-starved* in the opposite case, when it holds more useful data than its compute budget lets it train on. Balanced for its budget, such a run can already sit on the frontier, where more data cannot lift it; only more training compute raises its accuracy, by moving it along the frontier to a larger budget.
 
 [^fn-chinchilla-scaling-law]: **Chinchilla**\index{Chinchilla!compute-optimal scaling}: Chinchilla is a 70-billion-parameter language model trained on 1.4 trillion tokens. In the experiments reported by @hoffmann2022chinchilla, it outperformed the larger Gopher (280 billion parameters), trained with the same compute budget, as well as GPT-3, on most evaluated tasks. The fitted compute-optimal allocation scaled parameters and tokens at roughly equal rates within the study's experimental regime; it is not a universal prescription for every architecture, dataset, or training recipe.
 
-::: {#fig-compute-optimal-frontier fig-env="figure" fig-pos="H" fig-cap="**Illustrative Compute-Optimal Frontier**: The green curve is a conceptual frontier over normalized compute, not a fitted result from Chinchilla. Points below it illustrate allocations that a controlled model-size and token-count sweep might identify as data- or compute-limited." fig-alt="Semi-log plot with normalized training compute from 10^0 to 10^3 on the logarithmic x-axis and model performance from 50 to 100 on the y-axis. A green compute-optimal frontier bounds a gray-shaded suboptimal region. Orange Data-starved and red Compute-starved points below the curve have dashed arrows labeled Better data selection and More training, respectively; a violet Optimal point lies on the curve."}
+::: {#fig-compute-optimal-frontier fig-env="figure" fig-pos="H" fig-cap="**Illustrative Compute-Optimal Frontier**: The green curve is a conceptual frontier over normalized compute, not a fitted result from Chinchilla. The data-starved point below it illustrates an allocation that a controlled model-size and token-count sweep might identify as data-limited; the compute-starved point already lies on the frontier and gains accuracy only by moving along it to a larger budget." fig-alt="Semi-log plot with normalized training compute from 10^0 to 10^3 on the logarithmic x-axis and model performance from 50 to 100 on the y-axis. A green compute-optimal frontier bounds a gray-shaded suboptimal region. An orange Data-starved point below the curve has a dashed arrow up to the curve labeled Better data selection; a red Compute-starved point on the curve at low compute has a dashed arrow along the curve labeled More training compute; a violet Optimal point lies on the curve."}
 
 ```{python}
 #| echo: false
@@ -673,8 +673,9 @@ The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-s
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-compute-optimal-frontier—Measuring Data Selection section
 # │
-# │ Goal: Plot compute-optimal frontier curve; show data-starved vs compute-
-# │       starved operating points and arrows toward frontier.
+# │ Goal: Plot compute-optimal frontier curve; show a data-starved point below
+# │       it (arrow up to the frontier) and a compute-starved point on it (arrow
+# │       along the frontier to a larger budget).
 # │ Show: Semi-log axes; green frontier curve; orange/red/purple points; labels.
 # │ How: Exponential saturation curve; scatter + annotate; book_style.setup_plot().
 # │ Provenance: Constructed illustrative saturating frontier y = 95 - 45 * x^-0.8
@@ -694,6 +695,9 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 x = np.logspace(0, 3, 200)
 y = 95 - 45 * np.exp(-0.8 * np.log(x))
 
+def frontier(c):
+    return float(95 - 45 * np.exp(-0.8 * np.log(c)))
+
 # Suboptimal region fill
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
@@ -706,7 +710,9 @@ ax.plot(x, y, color=COLORS['GreenLine'], linewidth=2.5, label='Compute-optimal f
 ax.scatter([100], [72], color=COLORS['OrangeLine'], s=100, zorder=4, edgecolors='white')
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.annotate('', xy=(100, 83), xytext=(100, 73), arrowprops=dict(arrowstyle='->', color=COLORS['OrangeLine'], lw=1.5, linestyle='dashed'))
+ax.annotate(
+    '', xy=(100, frontier(100) - 1.0), xytext=(100, 73), arrowprops=dict(arrowstyle='->', color=COLORS['OrangeLine'], lw=1.5, linestyle='dashed')
+)
 ax.text(
     110,
     78,
@@ -718,7 +724,7 @@ ax.text(
 )
 ax.text(
     100,
-    70,
+    68.5,
     'Data-starved',
     fontsize=9,
     fontweight='bold',
@@ -728,22 +734,27 @@ ax.text(
     bbox=dict(facecolor='white', edgecolor='none', alpha=0.9, pad=2),
 )
 
-# Compute-starved point
-ax.scatter([10], [62], color=COLORS['RedLine'], s=100, zorder=4, edgecolors='white')
-ax.annotate('', xy=(28, 74), xytext=(11, 63), arrowprops=dict(arrowstyle='->', color=COLORS['RedLine'], lw=1.5, linestyle='dashed'))
+# Compute-starved point: on the frontier at a small budget; more compute moves it along the curve.
+cs_x, cs_to = 3.0, 25.0
+ax.scatter([cs_x], [frontier(cs_x)], color=COLORS['RedLine'], s=100, zorder=4, edgecolors='white')
+xs = np.logspace(np.log10(cs_x * 1.15), np.log10(cs_to), 40)
+ax.plot(xs, [frontier(v) - 2.2 for v in xs], color=COLORS['RedLine'], lw=1.5, linestyle='dashed', zorder=3)
+ax.annotate(
+    '', xy=(cs_to, frontier(cs_to) - 2.2), xytext=(xs[-2], frontier(xs[-2]) - 2.2), arrowprops=dict(arrowstyle='->', color=COLORS['RedLine'], lw=1.5)
+)
 ax.text(
-    12,
-    68,
-    'More\ntraining',
+    9.5,
+    frontier(9.5) - 9.0,
+    'More training\ncompute',
     fontsize=9,
     color=COLORS['RedLine'],
-    va='bottom',
+    va='center',
     ha='center',
     bbox=dict(facecolor='white', edgecolor='none', alpha=0.9, pad=2),
 )
 ax.text(
-    10,
-    60,
+    5.0,
+    frontier(cs_x) - 8.5,
     'Compute-starved',
     fontsize=9,
     fontweight='bold',

@@ -678,6 +678,8 @@ Embedded execution enables **zero-copy inference**\index{Inference!zero-copy, mo
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim import Systems
+from mlsysim import ReferenceStats
+from mlsysim.core.units import ms, mJ
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_time, fmt_rate, fmt_memory, fmt_memory_capacity, fmt_energy
 
 # ┌── LEGO ───────────────────────────────────────────────
@@ -706,8 +708,12 @@ class ResNetServingSpectrum:
     mobile_inf_npu_ms = 12.0
     mobile_inf_cpu_ms = 45.0
     mobile_throughput = 80
-    mobile_energy_npu = 0.8 * mJ  # scenario assumption: per-image mobile NPU energy
-    mobile_energy_cpu = 4.2 * mJ  # scenario assumption: per-image mobile CPU energy
+    # Energy = power x stage time. The NPU draws the registry's typical mobile
+    # inference power; the multi-core CPU fallback runs at the brief-burst floor.
+    mobile_power_npu = ReferenceStats.MobilePower.MobileNpuTypical
+    mobile_power_cpu = ReferenceStats.MobilePower.MobileMlBurstLow
+    mobile_energy_npu = (mobile_power_npu * mobile_inf_npu_ms * ms).to(mJ)
+    mobile_energy_cpu = (mobile_power_cpu * mobile_inf_cpu_ms * ms).to(mJ)
 
     # TinyML (Cortex-M7) Performance
     tiny_inf_ms = 120.0
@@ -746,8 +752,8 @@ class ResNetServingSpectrum:
     mobile_inf_npu_ms_str = fmt_time(mobile_inf_npu_ms, 'millisecond', precision=0, commas=False)
     mobile_inf_cpu_ms_str = fmt_time(mobile_inf_cpu_ms, 'millisecond', precision=0, commas=False)
     mobile_throughput_img_per_s_str = fmt_rate(mobile_throughput, 'img/s', precision=0, commas=False)
-    mobile_energy_npu_mj_str = fmt_energy(mobile_energy_npu, unit=mJ, precision=1, commas=False)
-    mobile_energy_cpu_mj_str = fmt_energy(mobile_energy_cpu, unit=mJ, precision=1, commas=False)
+    mobile_energy_npu_mj_str = fmt_energy(mobile_energy_npu, unit=mJ, precision=0, commas=False)
+    mobile_energy_cpu_mj_str = fmt_energy(mobile_energy_cpu, unit=mJ, precision=0, commas=False)
     mobile_mem_mb_str = fmt_memory(150 * MB, unit=MB, precision=0, commas=False)
 
     tiny_model_mb_str = fmt_memory(tiny_original, unit=MB, precision=1, commas=True)
@@ -3752,6 +3758,8 @@ Synchronized sensors fix batch size and deadline outside the server. At the oppo
 
 ```{python}
 #| echo: false
+from mlsysim import ReferenceStats
+from mlsysim.core.units import watt
 from mlsysim.fmt import fmt_int
 
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -3760,15 +3768,15 @@ from mlsysim.fmt import fmt_int
 # │ Context: Callout "ResNet-50: Mobile Serving"—single-user traffic pattern
 # │
 # │ Goal: Contrast latency and energy costs for mobile inference.
-# │ Show: That JPEG decode dominates the energy budget, exceeding NPU inference.
-# │ How: Model latency and J per request for a complete vision pipeline.
+# │ Show: That the stages around the model together outweigh NPU inference in energy.
+# │ How: Stage energy = stage power x stage time for a complete vision pipeline.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim.fmt import fmt, fmt_fps, fmt_int, fmt_time, fmt_memory, fmt_power, fmt_energy, fmt_count, check
 
 class MobileServingCalc:
-    """Mobile vision pipeline: JPEG decode dominates energy; NPU handles inference at 82% utilization."""
+    """Mobile vision pipeline: the stages around the model outweigh NPU inference in energy; NPU at 82% utilization."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
     m_cam_ms = 8 * ms  # scenario assumption: camera capture latency
@@ -3778,12 +3786,14 @@ class MobileServingCalc:
     m_cpu_ms = ResNetServingSpectrum.mobile_inf_cpu_ms * ms  # CPU fallback for that stage
     m_ui_ms = 5 * ms  # scenario assumption: UI/postprocess latency
     peak_memory = 150 * MB  # scenario assumption: app-shared peak memory
-    m_cam_mj = 0.08 * mJ  # scenario assumption: camera capture energy
-    m_jpeg_mj = 1.5 * mJ  # scenario assumption: JPEG decode energy
-    m_resize_mj = 0.4 * mJ  # scenario assumption: resize energy
+    p_buf = 0.5 * watt  # scenario assumption: camera buffer read through the system API
+    p_core = 1.5 * watt  # scenario assumption: one performance CPU core (decode, resize, UI)
+    m_cam_mj = (p_buf * m_cam_ms).to(mJ)
+    m_jpeg_mj = (p_core * m_jpeg_ms).to(mJ)
+    m_resize_mj = (p_core * m_resize_ms).to(mJ)
     m_npu_mj = ResNetServingSpectrum.mobile_energy_npu  # same mobile NPU stage as the serving spectrum
     m_cpu_mj = ResNetServingSpectrum.mobile_energy_cpu
-    m_ui_mj = 0.2 * mJ  # scenario assumption: UI/postprocess energy
+    m_ui_mj = (p_core * m_ui_ms).to(mJ)
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     m_total_ms = m_cam_ms + m_jpeg_ms + m_resize_ms + m_npu_ms + m_ui_ms
@@ -3791,15 +3801,15 @@ class MobileServingCalc:
     battery_wh = 10 * Wh
     sustained_power = m_total_mj / m_total_ms
     inferences_per_battery_m = (battery_wh / m_total_mj).to(count).magnitude / MILLION
-    sustained_power_display = round(sustained_power.to(mW).magnitude) * mW
     fallback_total_ms = m_total_ms - m_npu_ms + m_cpu_ms
     fallback_total_mj = m_total_mj - m_npu_mj + m_cpu_mj
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(
-        sustained_power > 50 * mW,
-        "mobile pipeline sustained power should be ~60–70 mW",
+        ReferenceStats.MobilePower.BackgroundAdaptationHigh < sustained_power < ReferenceStats.MobilePower.MobileMlSustainedLow,
+        "the inference path alone should sit between 1 W and the 2 W floor of the sustained smartphone ML envelope",
     )
+    check(m_total_mj - m_npu_mj > m_npu_mj, "the stages around the model should outweigh NPU inference in energy")
     check(
         fallback_total_ms > m_total_ms and fallback_total_mj > 2 * m_total_mj, "CPU fallback must lengthen the pipeline and roughly double its energy"
     )
@@ -3811,31 +3821,27 @@ class MobileServingCalc:
     m_npu_ms_str = fmt_time(m_npu_ms, ms, precision=0, commas=False)
     m_ui_ms_str = fmt_time(m_ui_ms, ms, precision=0, commas=False)
     m_total_ms_str = fmt_time(m_total_ms, ms, precision=0, commas=False)
-    m_cam_mj_str = fmt_energy(m_cam_mj, unit=mJ, precision=2, commas=False)
+    m_cam_mj_str = fmt_energy(m_cam_mj, unit=mJ, precision=0, commas=False)
     m_jpeg_mj_str = fmt_energy(m_jpeg_mj, unit=mJ, precision=1, commas=False)
     m_resize_mj_str = fmt_energy(m_resize_mj, unit=mJ, precision=1, commas=False)
-    m_npu_mj_str = fmt_energy(m_npu_mj, unit=mJ, precision=1, commas=False)
+    m_npu_mj_str = fmt_energy(m_npu_mj, unit=mJ, precision=0, commas=False)
     m_ui_mj_str = fmt_energy(m_ui_mj, unit=mJ, precision=1, commas=False)
-    m_total_mj_str = fmt_energy(m_total_mj, unit=mJ, precision=2, commas=False)
+    m_total_mj_str = fmt_energy(m_total_mj, unit=mJ, precision=1, commas=False)
     battery_wh_str = fmt_energy(battery_wh, unit=Wh, precision=0, commas=False)
-    sustained_mw_str = fmt_power(sustained_power_display, unit=mW, precision=0, commas=False)
+    sustained_w_str = fmt_power(sustained_power, unit=watt, precision=1, commas=False)
+    sustained_envelope_w_str = fmt_power(ReferenceStats.MobilePower.MobileMlSustainedLow, unit=watt, precision=0, commas=False)
     fps_str = fmt_fps(1000 / m_total_ms.to(ms).magnitude)
-    inferences_per_battery_m_str = fmt_count(
-        (battery_wh / m_total_mj).to(count).magnitude,
-        scale="M",
-        precision=1,
-        commas=False,
-    )
+    inferences_per_battery_k_str = fmt_count(round((battery_wh / m_total_mj).to(count).magnitude, -3), scale="K", precision=0, commas=False)
     peak_memory_mb_str = fmt_memory(peak_memory, unit=MB, precision=0, commas=False)
     m_cpu_ms_str = fmt_time(m_cpu_ms, ms, precision=0, commas=False)
-    m_cpu_mj_str = fmt_energy(m_cpu_mj, unit=mJ, precision=1, commas=False)
+    m_cpu_mj_str = fmt_energy(m_cpu_mj, unit=mJ, precision=0, commas=False)
     fallback_total_ms_str = fmt_time(fallback_total_ms, ms, precision=0, commas=False)
     fallback_total_mj_str = fmt_energy(fallback_total_mj, unit=mJ, precision=1, commas=False)
 ```
 
 #### Mobile serving constraints {#sec-model-serving-mobile-serving-constraints-eb68}
 
-Cloud services often emphasize fleet cost and latency; mobile serving adds the energy, thermal, and memory limits of @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568. Throughput alone does not capture the energy budget\index{Energy!budget, mobile inference}, because each inference consumes battery. In the modeled pipeline, `{python} MobileServingCalc.m_total_mj_str` at `{python} MobileServingCalc.fps_str` draws about `{python} MobileServingCalc.sustained_mw_str` for the inference path alone, before camera, display, ISP, and OS overhead add to that total in a full photo app. Thermal throttling\index{Thermal throttling!mobile serving} can compound this limit when sustained system power reaches a device-specific thermal boundary. Memory constraints\index{Memory!constraints, mobile RAM} close the set because the model shares RAM with the application and operating system. Reload time depends on device storage, runtime, and model state; quantization and memory-mapped loading (@sec-model-serving-loading-strategies-eb38) can reduce footprint and startup work but do not eliminate those dependencies.
+Cloud services often emphasize fleet cost and latency; mobile serving adds the energy, thermal, and memory limits of @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568. Throughput alone does not capture the energy budget\index{Energy!budget, mobile inference}, because each inference consumes battery. In the modeled pipeline, `{python} MobileServingCalc.m_total_mj_str` at `{python} MobileServingCalc.fps_str` draws about `{python} MobileServingCalc.sustained_w_str` for the inference path alone, before camera, display, ISP, and OS overhead add to that total in a full photo app. Against a sustained smartphone ML envelope that begins near `{python} MobileServingCalc.sustained_envelope_w_str`, that leaves little headroom, and thermal throttling\index{Thermal throttling!mobile serving} can compound the limit when sustained system power reaches a device-specific thermal boundary. Memory constraints\index{Memory!constraints, mobile RAM} close the set because the model shares RAM with the application and operating system. Reload time depends on device storage, runtime, and model state; quantization and memory-mapped loading (@sec-model-serving-loading-strategies-eb38) can reduce footprint and startup work but do not eliminate those dependencies.
 
 ::: {#exmp-model-serving-resnet-50-mobile-serving .callout-example title="ResNet-50: Mobile serving"}
 
@@ -3855,7 +3861,7 @@ Cloud services often emphasize fleet cost and latency; mobile serving adds the e
 | **Postprocess + UI**   |     `{python} MobileServingCalc.m_ui_ms_str`    |     `{python} MobileServingCalc.m_ui_mj_str`    | Result rendering                               |
 | **Total**              | **`{python} MobileServingCalc.m_total_ms_str`** | **`{python} MobileServingCalc.m_total_mj_str`** | `{python} MobileServingCalc.fps_str` sustained |
 
-: **Mobile ResNet-50 pipeline**: Illustrative per-phase latency and energy for a single-user mobile vision inference, showing that JPEG decode on the CPU dominates the energy budget even though the NPU inference stage carries the model's compute. Optimization targets shift from throughput to energy-per-inference at the edge. {#tbl-model-serving-mobile-pipeline-breakdown tbl-colwidths="[30,20,20,30]"}
+: **Mobile ResNet-50 pipeline**: Illustrative per-phase latency and energy for a single-user mobile vision inference, showing that the camera, decode, resize, and rendering stages around the model together cost more energy than the NPU inference stage that carries the model's compute. Optimization targets shift from throughput to energy-per-inference at the edge. {#tbl-model-serving-mobile-pipeline-breakdown tbl-colwidths="[30,20,20,30]"}
 
 ```{=latex}
 \end{minipage}
@@ -3863,8 +3869,8 @@ Cloud services often emphasize fleet cost and latency; mobile serving adds the e
 
 The mobile serving node is governed by four metrics:
 
-- **Energy per inference**: `{python} MobileServingCalc.m_total_mj_str` enables ~`{python} MobileServingCalc.inferences_per_battery_m_str` inferences per `{python} MobileServingCalc.battery_wh_str` battery (typical smartphone)
-- **Modeled inference power**: `{python} MobileServingCalc.m_total_mj_str` / `{python} MobileServingCalc.m_total_ms_str` = `{python} MobileServingCalc.sustained_mw_str`, excluding the rest of the device and therefore not a guarantee of indefinite operation
+- **Energy per inference**: `{python} MobileServingCalc.m_total_mj_str` enables ~`{python} MobileServingCalc.inferences_per_battery_k_str` inferences per `{python} MobileServingCalc.battery_wh_str` battery (typical smartphone)
+- **Modeled inference power**: `{python} MobileServingCalc.m_total_mj_str` / `{python} MobileServingCalc.m_total_ms_str` = `{python} MobileServingCalc.sustained_w_str`, excluding the rest of the device and therefore not a guarantee of indefinite operation
 - **NPU vs. CPU trade-off**: CPU fallback replaces the `{python} MobileServingCalc.m_npu_ms_str`, `{python} MobileServingCalc.m_npu_mj_str` NPU inference stage with a `{python} MobileServingCalc.m_cpu_ms_str`, `{python} MobileServingCalc.m_cpu_mj_str` CPU stage; the full pipeline would rise from `{python} MobileServingCalc.m_total_ms_str` and `{python} MobileServingCalc.m_total_mj_str` to about `{python} MobileServingCalc.fallback_total_ms_str` and `{python} MobileServingCalc.fallback_total_mj_str` before additional system overhead.
 - **Memory footprint**: `{python} MobileServingCalc.peak_memory_mb_str` peak (model + activations), competing with app memory
 
@@ -5269,15 +5275,15 @@ When the aggregate KV cache exceeds GPU VRAM, systems can use **KV cache offload
 
 ### Session affinity constraints {#sec-model-serving-session-affinity-constraints-8b1f}
 
-Prefix reuse and offloading both assume that the next turn of a conversation reaches the replica that holds its cache. Session affinity, routing successive requests from a client to the same physical replica, arises whenever serving state resides in local accelerator memory rather than being reconstructed on every invocation. In conversational models, this resident state is dominated by the KV cache\index{KV cache!session reuse}\index{KV cache!multi-turn conversations}. When turn $\ConversationTurnIndex$ executes on a replica, that replica's HBM retains the projected keys and values across all prior prompt and generation tokens. Routing turn $\ConversationTurnIndex+1$ to a different replica discards that local memory footprint, forcing the new node to recompute the entire prefix sequence from scratch. This redundant prefill consumes memory bandwidth and tensor-core cycles that would otherwise advance active decode iterations, directly inflating time-to-first-token.
+Prefix reuse and offloading both assume that the next turn of a conversation reaches the replica that holds its cache. Session affinity, routing successive requests from a client to the same replica, arises even within one machine that runs a separate model replica on each accelerator, whenever serving state resides in that accelerator's memory rather than being reconstructed on every invocation. In conversational models, this resident state is dominated by the KV cache\index{KV cache!session reuse}\index{KV cache!multi-turn conversations}. When turn $\ConversationTurnIndex$ executes on a replica, that replica's HBM retains the projected keys and values across all prior prompt and generation tokens. Routing turn $\ConversationTurnIndex+1$ to a different replica discards that resident state, forcing the other replica to recompute the entire prefix sequence from scratch. This redundant prefill consumes memory bandwidth and tensor-core cycles that would otherwise advance active decode iterations, directly inflating time-to-first-token.
 
-A parallel physical constraint governs personalized serving using fine-tuned Low-Rank Adaptation (LoRA) modules\index{Personalized model!user adapters}: small per-user adapters, each a pair of low-rank matrices whose product is added to a frozen base weight matrix. While base-model weights remain pinned in device HBM, individual user adapters must be dynamically staged into memory. If incoming requests for a user scatter across multiple replicas, each node must repeatedly transfer adapter tensors over the host-to-device PCIe bus or fetch them across the network, displacing other active working sets in memory. Stateful preprocessing pipelines, such as tokenizer vocabularies and per-session normalization state, impose the same penalty, requiring redundant CPU-side allocations and cache rebuilds whenever execution moves across node boundaries.
+A parallel physical constraint governs personalized serving using fine-tuned Low-Rank Adaptation (LoRA) modules\index{Personalized model!user adapters}: small per-user adapters, each a pair of low-rank matrices whose product is added to a frozen base weight matrix. While base-model weights remain pinned in device HBM, individual user adapters must be dynamically staged into memory. If incoming requests for a user scatter across multiple replicas, each replica must repeatedly transfer adapter tensors from host memory over the PCIe bus, displacing other active working sets in accelerator memory. Stateful preprocessing pipelines, such as tokenizer vocabularies and per-session normalization state, impose the same penalty, requiring redundant CPU-side allocations and cache rebuilds whenever execution moves to another replica.
 
 ::: {.column-margin .margin-pointer}
 ↩ Products of two low-rank matrices, and the storage and memory traffic they save relative to a full matrix, are established in @sec-model-compression-lowrank-factorization-955e.
 :::
 
-Strict affinity\index{Session affinity!sticky sessions} creates a direct conflict with dynamic batching. Continuous batch schedulers maximize accelerator throughput by packing concurrent requests into unified matrix multiplications, raising the arithmetic intensity of the weight stream in proportion to batch size ($\ArithmeticIntensity\propto \BatchSize$). When requests are pinned to designated replicas, the scheduler's pool of batchable candidates fragments across the cluster. A replica assigned to an idle or low-concurrency user session must either process underfilled batches, collapsing arithmetic intensity back into the memory-bandwidth-bound regime, or stall waiting for affinity-matched tokens. To prevent this collapse in utilization, production routers use soft affinity\index{Soft affinity!load balancing}. Under soft affinity, the ingress gateway prioritizes the cache-holding replica when capacity allows, but sheds requests to alternate nodes when local queue delays exceed the physical latency required to transfer adapter weights or recompute prefix tokens.
+Strict affinity\index{Session affinity!sticky sessions} creates a direct conflict with dynamic batching. Continuous batch schedulers maximize accelerator throughput by packing concurrent requests into unified matrix multiplications, raising the arithmetic intensity of the weight stream in proportion to batch size ($\ArithmeticIntensity\propto \BatchSize$). When requests are pinned to designated replicas, the scheduler's pool of batchable candidates fragments across the machine's replicas. A replica assigned to an idle or low-concurrency user session must either process underfilled batches, collapsing arithmetic intensity back into the memory-bandwidth-bound regime, or stall waiting for affinity-matched tokens. To prevent this collapse in utilization, production routers use soft affinity\index{Soft affinity!load balancing}. Under soft affinity, the machine's request router prioritizes the cache-holding replica when capacity allows, but sheds requests to another replica when queue delays exceed the physical latency required to transfer adapter weights or recompute prefix tokens.
 
 ::: {#psp-model-serving-llm-serving-beyond-fundamentals .callout-perspective title="LLM serving: Beyond the fundamentals"}
 

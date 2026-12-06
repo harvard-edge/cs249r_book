@@ -275,4 +275,6 @@ def test_tpu_v2_matches_jouppi_2020_table3():
     assert v2.ridge_point().m_as("flop/byte") == pytest.approx(65.71, rel=1e-3)
     assert v2.metadata.provenance.url == "https://doi.org/10.1145/3360307"
     assert v2.release_year == 2017
+    assert Hardware.Cloud.TPUv1.release_year == 2015
+    assert Hardware.Cloud.TPUv1.release_year < v2.release_year
     assert v2.compute.peak_flops < Hardware.Cloud.TPUv3.compute.peak_flops
