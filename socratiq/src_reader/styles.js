@@ -249,29 +249,34 @@ export const readerStyles = `
   .reader-caution { margin: 7px 0 0; color: #766e73; font-size: 10px; }
   .reader-shell[data-theme="dark"] .reader-caution { color: #c0b6bd; }
   .reader-learning { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
-  .reader-learning[data-check] [data-learning="hint"], .reader-learning[data-check] [data-learning="reveal"],
-  .reader-learning[data-check] [data-learning="next"], .reader-learning[data-check] [data-learning="reflect"] { order: -1; font-weight: 600; }
-  .reader-check-progress { margin: 0 14px 6px; color: #6f6469; font-size: 11.5px; }
+  .reader-check-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 13px; border-top: 1px solid #eee7e9; }
+  .reader-check-bar[hidden], .reader-check-bar [hidden] { display: none; }
+  .reader-shell[data-theme="dark"] .reader-check-bar { border-color: #3d373d; }
+  .reader-check-bar button { font-weight: 600; }
+  .reader-check-progress { flex: 1 1 100%; margin: 0; color: #6f6469; font-size: 11.5px; }
+  @media (max-height: 700px), (max-width: 520px) {
+    .reader-shell[data-checking] .reader-privacy { display: none; }
+  }
   .reader-shell[data-theme="dark"] .reader-check-progress { color: #c0b6bd; }
-  .reader-learning button, .reader-copy {
+  .reader-learning button, .reader-check-bar button, .reader-copy {
     min-height: 36px; padding: 6px 9px; border: 1px solid var(--reader-accent-border); border-radius: 8px;
     background: transparent; color: var(--reader-accent-text); cursor: pointer; font-size: 11px; line-height: 1.3;
   }
-  .reader-learning button:hover, .reader-copy:hover { background: var(--reader-accent-soft); }
+  .reader-learning button:hover, .reader-check-bar button:hover, .reader-copy:hover { background: var(--reader-accent-soft); }
   .reader-learning .reader-reset { color: #665b61; }
-  .reader-learning button:disabled { opacity: .5; cursor: default; }
+  .reader-learning button:disabled, .reader-check-bar button:disabled { opacity: .5; cursor: default; }
   .reader-copy { margin-top: 7px; min-height: 32px; }
   .reader-cutoff { margin: 8px 0 0; color: #6f6469; font-size: 11px; font-style: italic; }
   .reader-shell[data-theme="dark"] .reader-cutoff { color: #c0b6bd; }
   .reader-backup-note { margin: 8px 0 0; color: #6f6469; font-size: 11px; }
   .reader-shell[data-theme="dark"] .reader-backup-note { color: #c0b6bd; }
-  .reader-learning [data-learning="reveal"], .reader-learning [data-learning="reflect"] { border-style: dashed; }
-  .reader-shell[data-theme="dark"] .reader-learning button,
+  .reader-check-bar [data-learning="reveal"], .reader-check-bar [data-learning="reflect"] { border-style: dashed; }
+  .reader-shell[data-theme="dark"] .reader-learning button, .reader-shell[data-theme="dark"] .reader-check-bar button,
   .reader-shell[data-theme="dark"] .reader-copy { border-color: var(--reader-accent-dark-border); color: var(--reader-accent-dark); }
-  .reader-shell[data-theme="dark"] .reader-learning button:hover,
+  .reader-shell[data-theme="dark"] .reader-learning button:hover, .reader-shell[data-theme="dark"] .reader-check-bar button:hover,
   .reader-shell[data-theme="dark"] .reader-copy:hover { background: var(--reader-accent-dark-soft); }
 
-  .reader-learning [data-learning="next"] { border-width: 2px; font-weight: 600; }
+  .reader-check-bar [data-learning="next"] { border-width: 2px; font-weight: 600; }
   .reader-confidence { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px 0; font-size: 11px; color: #5f5459; }
   .reader-confidence[hidden] { display: none; }
   .reader-confidence button {

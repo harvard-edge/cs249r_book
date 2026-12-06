@@ -203,7 +203,7 @@ try {
       currentStep = step.name;
       if (step.action === 'explain') await page.getByRole('button', {name: 'Explain this', exact: true}).click();
       else if (step.action) {
-        const button = page.getByRole('group', {name: 'Learning actions'}).getByRole('button', {name: step.action, exact: true});
+        const button = page.getByRole('group', {name: /^(Learning|Check) actions$/}).getByRole('button', {name: step.action, exact: true});
         // A step whose control is absent (an earlier step failed) is recorded, not fatal.
         if (!(await button.isVisible())) {
           summary.push({passage: passage.id, step: step.name, expectedMode: step.mode, status: null, skipped: `"${step.action}" not available`, checks: []});

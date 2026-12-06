@@ -41,9 +41,9 @@ async function select(page, selector) {
     document.dispatchEvent(new Event('selectionchange'));
   });
 }
-const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/ready|Answer shown|cut off/);
+const ready = page => expect(page.locator('#socratiq-reader .reader-status')).toHaveText(/ready|Answer shown|cut off|not counted/);
 const composer = page => page.locator('#socratiq-reader .reader-composer textarea');
-const learning = (page, name) => page.getByRole('group', {name: 'Learning actions'}).getByRole('button', {name, exact: true});
+const learning = (page, name) => page.locator('#socratiq-reader').getByRole('group', {name: /^(Learning|Check) actions$/}).getByRole('button', {name, exact: true});
 
 test('every action reaches the request as its own mode and shows a plain label', async ({page}) => {
   const requests = await stub(page);
@@ -75,7 +75,8 @@ const checkReplies = (verdicts = {}) => (entry, count) => {
   if (entry.mode === 'check') return {body: withNotes(count === 1 ? 'Why does reuse reduce memory traffic?' : 'What would happen with no reuse?', KEY)};
   if (entry.mode === 'check-respond') {
     if (verdicts[count] === 'none') return {body: sse('Feedback without notes.')};
-    return {body: withNotes('Feedback.', {verdict: verdicts[count] || 'partial'})};
+    const verdict = verdicts[count] || 'partial';
+    return {body: withNotes('Feedback.', {verdict, ...(verdict === 'correct' ? {evidence: [entry.question]} : {})})};
   }
   if (entry.mode === 'check-restate') return {body: withNotes('Good restatement.', {verdict: 'correct'})};
   return {body: sse('Feedback.')};
@@ -405,7 +406,7 @@ test('a hint that uses a give-away term never reaches the page; a correct answer
     // The question must not already use the give-away word: words the question used are not leaks.
     if (entry.mode === 'check') return {body: withNotes('Why does a systolic array cut memory traffic?', KEY)};
     if (count === 2) return {body: withNotes('Partly right. **Hint:** each value is reused across the grid.\n\nTry again?', {verdict: 'partial'})};
-    return {body: withNotes('Correct: each value is reused, so traffic per operation falls.', {verdict: 'correct'})};
+    return {body: withNotes('Correct: each value is reused, so traffic per operation falls.', {verdict: 'correct', evidence: [entry.question]})};
   });
   await page.goto('/vol1/chapter/');
   await select(page, '#passage');
@@ -514,6 +515,13 @@ test('praise quoting words the reader never wrote becomes a plain "not confirmed
   await composer(page).fill('Because the array runs at a higher clock frequency.');
   await composer(page).press('Enter');
   await ready(page);
+  // The first time, the model may have paraphrased: the try is not counted.
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/could not be matched to your own words, so this try was not counted/);
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Your answer could not be checked. Answer again; that try was not counted.');
+  await expect(page.locator('#socratiq-reader .reader-check-progress')).toHaveText(/^Try 1 of 3\./);
+  await composer(page).fill('Because the array runs at a higher clock frequency.');
+  await composer(page).press('Enter');
+  await ready(page);
   await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/^Your answer could not be confirmed as covering the key idea yet\./);
   await expect(page.locator('#socratiq-reader')).not.toContainText('You captured');
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: partly right. Hint 1 of 2.');
@@ -567,7 +575,7 @@ test('a key written inline without the marker never reaches the page', async ({p
   await select(page, '#passage');
   await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
   await ready(page);
-  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does a systolic array cut memory traffic?');
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText(/^Why does a systolic array cut memory traffic\?\s*Take your time\.\s*$/);
   await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
 });
 
@@ -605,7 +613,7 @@ test('a hint request stays a hint even if the model grades or reveals it', async
     await learning(page, 'Give me a hint').click();
     await ready(page);
     await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Think about the edge of the grid. Try again?');
-    await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready. Hint 1 of 2.');
+    await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Hint 1 of 2 ready.');
     await expect(composer(page)).toHaveAttribute('aria-label', 'Answer the check question');
     expect(requests.length).toBe(2);
   }
@@ -627,6 +635,62 @@ test('help after the answer is shown is not restricted', async ({page}) => {
   expect(requests.at(-1).system).not.toContain('A check question is open');
 });
 
+async function openCheck(page) {
+  await page.goto('/vol1/chapter/');
+  await select(page, '#passage');
+  await page.getByRole('toolbar', {name: 'Selection actions'}).getByRole('button', {name: 'Check me', exact: true}).click();
+}
+
+test('a key written before the question leaves the question visible', async ({page}) => {
+  await stub(page, () => ({body: sse(`${JSON.stringify(KEY)}\nWhy does a systolic array cut memory traffic?`)}));
+  await openCheck(page);
+  await ready(page);
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toHaveText('Why does a systolic array cut memory traffic?');
+  await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
+});
+
+test('a check reply with only notes is offered again, not opened empty', async ({page}) => {
+  await stub(page, () => ({body: sse(JSON.stringify(KEY))}));
+  await openCheck(page);
+  await expect(page.locator('#socratiq-reader .reader-error-text')).toHaveText('SocratiQ did not return a usable reply. Retry to get the complete reply.');
+  await expect(page.locator('#socratiq-reader .reader-retry')).toBeVisible();
+  await expect(page.locator('#socratiq-reader')).not.toContainText(KEY.answer);
+});
+
+test('on the last try without a key, an unconfirmed "correct" never stands', async ({page}) => {
+  await stub(page, (entry, count) => {
+    if (entry.mode === 'check') return {body: sse('Why does a systolic array cut memory traffic?')};
+    if (count === 4) return {body: withNotes('Correct! You explained the reuse.', {verdict: 'correct', evidence: ['each loaded value feeds many operations']})};
+    return {body: withNotes('Not yet. Think about the edge of the array. Try again?', {verdict: 'wrong'})};
+  });
+  await openCheck(page);
+  await ready(page);
+  for (const attempt of ['First guess.', 'Second guess.', 'bigger caches maybe']) {
+    await composer(page).fill(attempt);
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  const last = page.locator('#socratiq-reader .reader-answer').last();
+  await expect(last).toHaveText('Your answer could not be confirmed as correct. Choose Show the answer to see it, then compare it with yours.');
+  await expect(page.locator('#socratiq-reader .reader-status')).not.toContainText('correct.');
+  await expect(learning(page, 'Show the answer')).toBeVisible();
+});
+
+test('a negated answer is not confirmed as correct', async ({page}) => {
+  await stub(page, entry => (entry.mode === 'check'
+    ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
+    : {body: withNotes('Correct. You explained that each loaded value is reused across the array.', {verdict: 'correct', evidence: ['a loaded value is reused across the array']})}));
+  await openCheck(page);
+  await ready(page);
+  for (let round = 0; round < 2; round += 1) {
+    await composer(page).fill('A loaded value is never reused across the array.');
+    await composer(page).press('Enter');
+    await ready(page);
+  }
+  await expect(page.locator('#socratiq-reader .reader-answer').last()).toContainText('could not be confirmed');
+  await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Feedback ready: partly right. Hint 1 of 2.');
+});
+
 test('a variant marker never shows the answer key', async ({page}) => {
   await stub(page, entry => ({body: sse(entry.mode === 'check' ? `Why does reuse help?\n%%SOCRATIQ-NOTES%%\n${JSON.stringify(KEY)}` : 'Feedback.')}));
   await page.goto('/vol1/chapter/');
@@ -641,7 +705,7 @@ test('a cut-off check reply does not move the hint ladder; Retry repeats the sam
   const requests = await stub(page, (entry, count) => {
     if (entry.mode === 'check') return {body: withNotes('Why does reuse reduce memory traffic?', KEY)};
     if (count === 2) return {body: sseCut('Correct! You named')};
-    return {body: withNotes('Correct! You named both points.', {verdict: 'correct'})};
+    return {body: withNotes('Correct! You named both points.', {verdict: 'correct', evidence: [entry.question]})};
   });
   await page.goto('/vol1/chapter/');
   await select(page, '#passage');

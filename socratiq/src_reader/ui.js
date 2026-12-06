@@ -200,10 +200,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           <button type="button" data-learning="check">Check my understanding</button>
           <button type="button" data-learning="taxonomy">Map to taxonomy</button>
           <button type="button" data-learning="more" hidden>More detail</button>
-          <button type="button" data-learning="hint" hidden>Give me a hint</button>
-          <button type="button" data-learning="reveal" hidden>Show the answer</button>
-          <button type="button" data-learning="next" hidden>Next question</button>
-          <button type="button" data-learning="reflect" hidden>End check</button>
           <button type="button" class="reader-reset">Start over</button>
           <button class="reader-choose" type="button">Choose another paragraph</button>
         </div>
@@ -214,7 +210,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         <span class="reader-retry-countdown" aria-hidden="true"></span>
         <button class="reader-retry" type="button">Retry</button>
       </div>
-      <p class="reader-check-progress" id="socratiq-reader-check-progress" hidden></p>
+      <div class="reader-check-bar" role="group" aria-label="Check actions" hidden>
+        <p class="reader-check-progress" id="socratiq-reader-check-progress" hidden></p>
+        <button type="button" data-learning="hint" hidden>Give me a hint</button>
+        <button type="button" data-learning="reveal" hidden>Show the answer</button>
+        <button type="button" data-learning="next" hidden>Next question</button>
+        <button type="button" data-learning="reflect" hidden>End check</button>
+      </div>
       <div class="reader-confidence" role="group" aria-label="How sure are you? Optional" hidden>
         <span class="reader-confidence-label" aria-hidden="true">How sure are you?</span>
         <button type="button" data-confidence="guess" aria-pressed="false">Guessing</button>
@@ -267,6 +269,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const errorText = shell.querySelector('.reader-error-text');
   const retryCountdown = shell.querySelector('.reader-retry-countdown');
   const checkProgress = shell.querySelector('.reader-check-progress');
+  const checkBar = shell.querySelector('.reader-check-bar');
   const retryButton = shell.querySelector('.reader-retry');
   const composer = shell.querySelector('.reader-composer');
   const input = shell.querySelector('.reader-composer textarea');
@@ -992,11 +995,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       button.disabled = !activeSource || Boolean(activeController);
     });
     confidenceGroup.hidden = !activeSource || check?.phase !== 'asking';
-    // During a check its own controls come first (they stay reachable above a phone keyboard).
-    learningActions.toggleAttribute('data-check', Boolean(check));
+    // A check's own controls sit in a bar outside the scrolling area, above the answer
+    // box, so they are always in view and come right before it in the tab order.
+    checkBar.hidden = !activeSource || !check;
+    shell.toggleAttribute('data-checking', Boolean(activeSource && check));
     const tries = check?.current?.attempts || 0;
     checkProgress.hidden = !activeSource || check?.phase !== 'asking';
     checkProgress.textContent = check?.phase !== 'asking' ? ''
+      : tries > HINT_LADDER_ATTEMPTS ? 'Your tries are used. Choose Show the answer to see it.'
       : tries >= HINT_LADDER_ATTEMPTS ? `Try ${tries + 1} of ${HINT_LADDER_ATTEMPTS + 1}. After this try, the answer is shown.`
         : `Try ${tries + 1} of ${HINT_LADDER_ATTEMPTS + 1}. A wrong try gets a hint, not the answer.`;
     confidenceButtons.forEach(button => { button.disabled = Boolean(activeController); });
@@ -1007,12 +1013,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const phase = check?.phase;
     input.placeholder = !activeSource ? 'Select a passage to begin'
       : phase === 'asking' ? 'Type your answer…'
-        : phase === 'restate' ? 'Restate the key step in your own words…'
+        : phase === 'restate' ? 'Restate it in your own words…'
           : phase === 'done' ? 'Ask a follow-up, or choose Next question…' : 'Ask a follow-up…';
     input.setAttribute('aria-label', phase === 'asking' ? 'Answer the check question'
       : phase === 'restate' ? 'Restate the answer in your own words' : 'Ask a follow-up question');
     sendButton.setAttribute('aria-label', phase === 'asking' || phase === 'restate' ? 'Send answer' : 'Send question');
-    const describedBy = ['socratiq-reader-footnote', ...(phase === 'asking' ? ['socratiq-reader-check-progress'] : [])];
+    const describedBy = [...(phase === 'asking' ? ['socratiq-reader-check-progress'] : []), 'socratiq-reader-footnote'];
     input.setAttribute('aria-describedby', describedBy.join(' '));
   }
 
@@ -1139,7 +1145,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // without moving the reader's place.
     scrollAnswerToStart(initial ? answerNode : userTurn);
     errorBox.hidden = true;
-    status.textContent = 'Generating an explanation…';
+    status.textContent = busyMessage(mode, hintRequest);
     input.disabled = true;
     sendButton.hidden = true;
     stopButton.hidden = false;
@@ -1170,7 +1176,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           // Trimming the surrounding section is routine; only dropped turns are worth a note.
           if (!budget?.omittedHistoryMessages) return;
           historyTrimmed = true;
-          if (activeController === controller) status.textContent = 'Generating an explanation… Older turns were left out to fit this request.';
+          if (activeController === controller) status.textContent = `${busyMessage(mode, hintRequest)} Older turns were left out to fit this request.`;
         },
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
@@ -1189,18 +1195,31 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       // the attempt and the attempt is not a request to the grader. Otherwise the
       // reader sees a neutral message, never praise for words they did not write.
       let unconfirmed = null;
+      let uncounted = false;
+      let answerWithheld = false;
       const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
-      if (mode === 'check-respond' && verdict === 'correct' && !hintRequest) {
-        const decision = verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question, key: requestCheck?.key });
+      // A hint request before the last try is never graded; on the last try it cannot be correct.
+      if (mode === 'check-respond' && verdict === 'correct' && !(hintRequest && !lastTry)) {
+        const decision = hintRequest ? { accepted: false, reason: 'evidence' } : verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question });
         if (!decision.accepted) {
           const answerKey = normalizeCheckKey(requestCheck?.key)?.answer;
-          // On the last try the answer is due: show it from the key rather than unconfirmed praise.
           if (lastTry && answerKey) {
+            // The answer is due: show it from the key rather than unconfirmed praise.
             verdict = 'revealed';
-            unconfirmed = `That could not be confirmed as correct. Here is the answer: ${answerKey}\n\nRestate the key step in your own words.`;
-          } else if (!lastTry) {
+            unconfirmed = `That could not be confirmed as correct. Here is the answer:\n\n${answerKey}\n\nRestate the key step in your own words.`;
+          } else if (!lastTry && decision.reason === 'evidence' && check?.current && !check.current.recheckUsed) {
+            // The model may have paraphrased the reader instead of quoting them. The first
+            // time on a question, the try is not counted and the reader answers again.
+            check.current.recheckUsed = true;
+            uncounted = true;
+            unconfirmed = 'The feedback on that answer could not be matched to your own words, so this try was not counted. Please answer again in a sentence or two, in your own words.';
+          } else {
+            // "Correct" never stands once rejected. Without a key, Show the answer asks for it.
             verdict = 'partial';
-            unconfirmed = UNCONFIRMED_FEEDBACK[decision.reason];
+            answerWithheld = lastTry;
+            unconfirmed = lastTry
+              ? 'Your answer could not be confirmed as correct. Choose Show the answer to see it, then compare it with yours.'
+              : UNCONFIRMED_FEEDBACK[decision.reason];
           }
         }
       }
@@ -1209,6 +1228,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
       // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
       const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
+      // A check step with nothing to show (only notes, or a key that could not be read)
+      // is offered again; it is not counted.
+      if (!completeAnswer && CHECK_STEP_MODES.has(mode)) {
+        throw new Error('SocratiQ did not return a usable reply. Retry to get the complete reply.');
+      }
       answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
       if (usedBackup) {
         const note = document.createElement('p');
@@ -1216,15 +1240,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         note.textContent = 'Answered by the smaller backup model because the main model was busy.';
         answerNode.appendChild(note);
       }
-      if (completeAnswer) addCopyButton(answerNode, completeAnswer, requestSource);
+      // Questions and hints are not worth copying; explanations and shown answers are.
+      if (completeAnswer && (!CHECK_STEP_MODES.has(mode) || verdict === 'revealed' || mode === 'reveal')) addCopyButton(answerNode, completeAnswer, requestSource);
       history.push({ role: 'user', content: question }, { role: 'assistant', content: completeAnswer });
       history = boundHistory(history);
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
-      updateCheckState(mode, completeAnswer, notes, { hintRequest });
+      updateCheckState(mode, completeAnswer, notes, { hintRequest, uncounted, answerWithheld });
       succeeded = true;
-      const ready = readyMessage(mode, verdict);
+      const ready = uncounted ? 'Your answer could not be checked. Answer again; that try was not counted.' : readyMessage(mode, verdict);
       status.textContent = historyTrimmed ? `${ready} Older turns were left out to fit this request.` : ready;
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
@@ -1283,7 +1308,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
-  function updateCheckState(mode, visibleAnswer, notes, { hintRequest = false } = {}) {
+  function updateCheckState(mode, visibleAnswer, notes, { hintRequest = false, uncounted = false, answerWithheld = false } = {}) {
+    // Feedback that could not be matched to the reader's words is not counted as a try.
+    if (uncounted) return;
     if (mode === 'check') {
       if (check?.current && check.current.attempts > 0) finishCurrentQuestion('open');
       check = {
@@ -1300,7 +1327,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (!hintRequest) pendingConfidence = null;
       syncConfidenceButtons();
       const verdict = notes?.verdict === 'asked for a hint' ? 'asked for a hint' : normalizeVerdict(notes);
-      const shown = verdict === 'revealed' || current.attempts > HINT_LADDER_ATTEMPTS;
+      // The last try shows the answer, unless the reader saw none (a rejected "correct" with no key).
+      const shown = verdict === 'revealed' || (current.attempts > HINT_LADDER_ATTEMPTS && !answerWithheld);
       current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
       if (verdict === 'correct') {
         finishCurrentQuestion('correct');
@@ -1313,7 +1341,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       finishCurrentQuestion('revealed');
       check.phase = 'restate';
     } else if (mode === 'check-restate' && check) {
-      if (check.current) check.current.restated = true;
+      if (check.current) {
+        const how = normalizeVerdict(notes);
+        check.current.restated = ['correct', 'partial', 'wrong'].includes(how) ? how : true;
+      }
       check.phase = 'done';
     } else if (CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' && check.current) {
       check.current.help = [...(check.current.help || []), HELP_LABELS[mode]].slice(-3);
@@ -1324,6 +1355,15 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
+  function busyMessage(mode, hintRequest) {
+    if (mode === 'check') return 'Writing a question…';
+    if (mode === 'check-respond') return hintRequest ? 'Getting a hint…' : 'Checking your answer…';
+    if (mode === 'check-restate') return 'Checking your restatement…';
+    if (mode === 'reveal') return 'Getting the answer…';
+    if (mode === 'reflect') return 'Summarizing your check…';
+    return 'Generating an explanation…';
+  }
+
   // Step-specific status text, announced once, so a screen-reader user hears the result.
   function readyMessage(mode, verdict) {
     if (mode === 'check') return 'Question ready. Type your answer.';
@@ -1332,7 +1372,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (check?.phase === 'restate') return 'Answer shown. Restate it in your own words.';
       const tries = check?.current?.attempts || 0;
       const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : '';
-      return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.`;
+      const last = tries >= HINT_LADDER_ATTEMPTS ? ' Your next try shows the answer.' : '';
+      if (verdict === 'asked for a hint') return `Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS} ready.${last}`;
+      return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.${last}`;
     }
     if (mode === 'reveal') return 'Answer shown. Restate it in your own words.';
     if (mode === 'check-restate') return 'Feedback on your restatement is ready.';
@@ -1403,7 +1445,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     return bounded.reverse();
   }
 
-  function scrollAnswerToStart(answerNode) {
+  function scrollAnswerToStart(node) {
+    // A long message of the reader's would push the reply out of view: show the reply's start.
+    const turn = node.closest?.('.reader-turn');
+    const answerNode = turn?.classList.contains('reader-turn-user') && turn.getBoundingClientRect().height > readerBody.clientHeight * 0.4
+      ? (turn.nextElementSibling || node) : node;
     const bodyTop = readerBody.getBoundingClientRect().top;
     const answerTop = answerNode.getBoundingClientRect().top;
     const sourceHeight = !sourceCard.hidden && getComputedStyle(sourceCard).position === 'sticky'

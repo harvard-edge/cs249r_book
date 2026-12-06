@@ -116,7 +116,7 @@ function validateCheckState(check) {
     outcome: ['correct', 'revealed', 'open'].includes(item?.outcome) ? item.outcome : 'open',
     confidences: (Array.isArray(item?.confidences) ? item.confidences : []).slice(-6).map(normalizeConfidence),
     verdicts: (Array.isArray(item?.verdicts) ? item.verdicts : []).slice(-6).map(verdict => (ATTEMPT_VERDICTS.includes(verdict) ? verdict : null)),
-    restated: item?.restated === true,
+    restated: ['correct', 'partial', 'wrong'].includes(item?.restated) ? item.restated : item?.restated === true,
     help: (Array.isArray(item?.help) ? item.help : []).filter(label => CHECK_HELP_LABELS.includes(label)).slice(0, 3),
     key: normalizeCheckKey(item?.key),
   }));
@@ -466,7 +466,7 @@ export function createExplanationRequest({
         if (gapAfterText && (parsed.content || parsed.done)) throw gapError();
         if (parsed.done) {
           sawDone = true;
-          if (parsed.finishReason) finishReason = parsed.finishReason;
+          if (parsed.finishReason && finishReason !== 'length') finishReason = parsed.finishReason; // a later stop event never hides a cut-off
           if (parsed.content) {
             sawContent = true;
             accumulated += parsed.content;
@@ -474,7 +474,7 @@ export function createExplanationRequest({
           }
           return;
         }
-        if (parsed.finishReason) finishReason = parsed.finishReason;
+        if (parsed.finishReason && finishReason !== 'length') finishReason = parsed.finishReason; // a later stop event never hides a cut-off
         if (parsed.content) {
           if (accumulated.length + parsed.content.length > LIMITS.answer) {
             throw new Error('The explanation exceeded the response limit. Please try a narrower question.');
