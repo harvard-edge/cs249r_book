@@ -949,13 +949,13 @@ test('no content check backtracks on long runs of Markdown punctuation', () => {
   }
 });
 
-test('a reply that states every point in its own wording covers the key', () => {
-  const key = { answer: 'Bandwidth is how much data moves per unit time, while latency is how long one request takes, so a wider path can still leave each request slow.', points: ['bandwidth measures data moved per unit time', 'latency measures the time for one request', 'high bandwidth does not shorten each request'] };
-  const question = 'Why can a link with high bandwidth still feel slow for a single request?';
-  const all = 'Bandwidth measures data moved per unit time; latency measures the time for one request, and high bandwidth does not shorten each request.';
-  assert.equal(coversKey(all, key, { question, attempt: 'Three.' }), true);
-  assert.equal(coversKey('Bandwidth measures data moved per unit time.', key, { question, attempt: 'Three.' }), false);
-  assert.equal(coversKey('Think about what one request waits for.', key, { question, attempt: 'Three.' }), false);
+test('coversKey counts statements, not questions', () => {
+  const key = { answer: 'Each loaded value feeds many operations, so there are fewer loads per operation.', points: ['a loaded value is reused across many operations', 'so memory traffic per operation falls'] };
+  const question = 'Why does a systolic array need less memory bandwidth per operation?';
+  const asked = 'A faster clock is a common misconception. Think about a loaded value: is it reused across many operations, or loaded once per operation? What would that do to memory traffic per operation?';
+  assert.equal(coversKey(asked, key, { question, attempt: 'It runs at a faster clock.' }), false);
+  const stated = 'A loaded value is reused across many operations, so there are fewer loads and memory traffic per operation falls.';
+  assert.equal(coversKey(stated, key, { question, attempt: 'It runs at a faster clock.' }), true);
 });
 
 test('a question kept from a cut block never brings an answer line with it; a copied proposal is cut', () => {

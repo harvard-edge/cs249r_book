@@ -54,11 +54,9 @@ const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 're
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
-// A sentence asking the reader to restate: the bare imperative "restate" ("Restate the
-// key idea.", "Now, restate it."), "try restating", or an imperative that ends "in your
-// own words". Reasoning such as "Restated, the step is…" or "Put another way, …" stays.
-const RESTATE_VERBS = String.raw`(?:re-?state|put|say|explain|write|describe|summari[sz]e|state|tell\s+me|express|rephrase)`;
-const RESTATE_REQUEST = new RegExp(String.raw`^\W*(?:(?:now|so|next|please|finally|then|okay|ok|your\s+turn)\b\W*)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|try\s+(?:to\s+)?)?(?:in\s+your\s+own\s+words\W*(?:please\s+)?${RESTATE_VERBS}\b|re-?state\b|(?<=\btry\s+)re-?stating\b|${RESTATE_VERBS}\b[^.?!]*\bin(?:to)?\s+your\s+own\s+words\b)`, 'i');
+// Text that already asks the reader to restate. The reader's own request is added only
+// when the reply has none; nothing the model wrote is removed.
+const ASKS_RESTATE = /\b(?:re-?state|re-?phrase|paraphrase|rewrite|re-?stating|re-?phrasing|paraphrasing)\b|\bin(?:to)?\s+your\s+own\s+words\b/i;
 const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**
@@ -1246,10 +1244,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
       if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct'
         && !coversKey(reply.visible, requestCheck.key, { question: requestCheck.question, attempt: question })) {
-        // Only the model's own request to restate is dropped (one is added after the answer).
-        const body = reply.visible.split(/\n/).map(line => line.split(/(?<=[.!?])[ \t]+/)
-          .filter(part => !RESTATE_REQUEST.test(part)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        reply.visible = `${body}${body ? '\n\n' : ''}**Answer:** ${keyAnswer}\n\nRestate the key step in your own words.`;
+        // The answer goes before the first paragraph that asks for a restatement, so that
+        // request follows it; with no such paragraph, the answer and a request are added.
+        const paragraphs = reply.visible.trim() ? reply.visible.trim().split(/\n[ \t]*\n\s*/) : [];
+        const asks = paragraphs.findIndex(paragraph => ASKS_RESTATE.test(paragraph));
+        if (asks >= 0) paragraphs.splice(asks, 0, `**Answer:** ${keyAnswer}`);
+        else paragraphs.push(`**Answer:** ${keyAnswer}`, 'Restate the key step in your own words.');
+        reply.visible = paragraphs.join('\n\n');
       } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
         // Without a key, an answer the model did not mark as given is not claimed as shown:
         // the question stays open and Show the answer asks for it.

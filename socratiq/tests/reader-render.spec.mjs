@@ -78,3 +78,19 @@ test('a reply of many unclosed display-math lines renders without freezing', asy
   await expect(page.getByText('Explanation ready.',{exact:true})).toBeVisible({timeout: 20000});
   expect(Date.now() - started).toBeLessThan(1500);
 });
+
+test('math inside a bracket or a link label renders instead of stalling the reply', async ({page}) => {
+  // A rule that matched without moving past its match made markdown-it throw on these.
+  const answer = 'The index runs over the interval [0, $n$). See [the formula $x$ here, and [$y$](https://mlsysbook.ai/) too.';
+  await page.route('https://mlsysbook.ai/api/socratiq/ai/stream**', route => route.fulfill({contentType:'text/event-stream',body:`data: ${JSON.stringify({choices:[{delta:{content:answer},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`}));
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/vol1/chapter/');
+  await page.locator('#passage').evaluate(element => {const range=document.createRange();range.selectNodeContents(element);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
+  await page.getByRole('button',{name:'Explain this',exact:true}).click();
+  await expect(page.getByText('Explanation ready.',{exact:true})).toBeVisible();
+  const result = page.locator('#socratiq-reader .reader-answer');
+  await expect(result.locator('.katex')).toHaveCount(3);
+  await expect(result).toContainText('the interval [0,');
+  expect(errors).toEqual([]);
+});

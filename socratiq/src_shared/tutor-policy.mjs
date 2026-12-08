@@ -358,8 +358,8 @@ const contentWords = value => wordsOf(value).filter(word => word.length > 3 && !
 /**
  * Whether a reply already states the key: it covers 60% of the content words of the
  * key's answer and points that the reader did not supply (not in the question or
- * their attempt), or 60% of each point's such words. Too few such words to judge
- * means it does not.
+ * their attempt), counting statements only: words inside questions do not count.
+ * Too few such words to judge means it does not.
  */
 export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
   const normalized = normalizeCheckKey(key);
@@ -367,13 +367,11 @@ export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
   const known = new Set(wordsOf(`${question} ${attempt}`));
   const target = [...new Set(contentWords(`${normalized.answer} ${normalized.points.join(' ')}`))].filter(word => !known.has(word));
   if (target.length < 3) return false;
-  const shown = new Set(wordsOf(reply));
-  const share = words => words.filter(word => shown.has(word)).length / words.length;
-  if (share(target) >= 0.6) return true;
-  // A reply that states every point in its own wording covers the key too, even when
-  // the answer field adds words of its own.
-  const points = normalized.points.map(point => [...new Set(contentWords(point))].filter(word => !known.has(word)));
-  return points.length > 0 && points.flat().length >= 3 && points.every(words => !words.length || share(words) >= 0.6);
+  // A question ("Is it reused across many operations?") asks; it does not state.
+  const statements = String(reply ?? '').split(/\n|(?<=[.!?]["'”’)\]*_]*)\s+/)
+    .filter(part => !/\?["'”’)\]*_]*\s*$/.test(part)).join(' ');
+  const shown = new Set(wordsOf(statements));
+  return target.filter(word => shown.has(word)).length / target.length >= 0.6;
 }
 
 /**

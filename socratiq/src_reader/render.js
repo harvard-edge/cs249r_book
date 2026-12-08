@@ -106,11 +106,13 @@ markdown.inline.ruler.before('escape', 'reader_math_inline', (state, silent) => 
   const tex = source.slice(contentStart, closeIndex);
   if (!tex.trim() || (delimiter === '$' && /^\s|\s$/.test(tex))) return false;
   if (delimiter === '$' && source.startsWith('$$', closeIndex)) return false;
-  if (silent) return true;
-
-  const token = state.push('reader_math_inline', '', 0);
-  token.content = tex;
-  token.meta = { displayMode };
+  // markdown-it requires every matching rule to move past its match, in silent mode too
+  // (link labels such as "[0, $n$)" are scanned that way), or it throws.
+  if (!silent) {
+    const token = state.push('reader_math_inline', '', 0);
+    token.content = tex;
+    token.meta = { displayMode };
+  }
   state.pos = closeIndex + closing.length;
   return true;
 });

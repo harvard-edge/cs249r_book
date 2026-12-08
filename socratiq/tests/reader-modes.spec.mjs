@@ -857,8 +857,10 @@ for (const [name, reply, added] of [
   ['paraphrases it', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nRestate the key step in your own words.', true],
   ['reasons and asks to restate in one paragraph', 'Not quite: you restated the question instead of answering it. Put another way, the edge loads are few. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops. Now restate the key step in your own words.', true],
   ['asks to restate with the words first', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nIn your own words, restate the key step.', true],
-  ['restates as reasoning, then asks bare', 'Not quite. Restated, the key step is that each value loaded into the array is passed between neighbors and used many times. Restate the key idea.', true],
-]) test(`a last-try reply that ${name} shows the answer once, with one request to restate`, async ({page}) => {
+  ['restates as reasoning, then asks bare', 'Not quite. Restated, the key step is that each value loaded into the array is passed between neighbors and used many times.\n\nNow that you have it, can you now restate the key idea?', true],
+  ['asks nothing', 'Not quite. Each value loaded into the array is passed between neighbors and used many times.', true],
+  ['hints with questions', 'Not quite. Is a loaded value reused across many operations, or loaded once per operation? What does that do to memory traffic per operation? Each value is passed between neighbors.', true],
+]) test(`a last-try reply that ${name} keeps every word and shows the answer before one request to restate`, async ({page}) => {
   await stub(page, (entry, count) => (entry.mode === 'check'
     ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
     : {body: withNotes(count === 4 ? reply : 'Not yet. Think about the edge of the array.', {verdict: 'wrong'})}));
@@ -870,17 +872,20 @@ for (const [name, reply, added] of [
     await ready(page);
   }
   const last = page.locator('#socratiq-reader .reader-answer').last();
-  if (added) await expect(last).toContainText(`Answer: ${KEY.answer}`);
-  else await expect(last).not.toContainText('Answer:');
-  // The model's own reasoning is never dropped with its request to restate.
-  await expect(last).toContainText('passed between neighbors');
-  if (name.includes('one paragraph')) await expect(last).toContainText('you restated the question instead of answering it. Put another way, the edge loads are few.');
-  if (name.includes('words first')) await expect(last).not.toContainText('In your own words, restate');
-  if (name.includes('as reasoning')) {
-    await expect(last).toContainText('Restated, the key step is that each value');
-    await expect(last).not.toContainText('Restate the key idea.');
+  const text = (await last.innerText()).replace(/\s+/g, ' ');
+  // Nothing the model wrote is removed.
+  for (const paragraph of reply.split(/\n\n/)) expect(text).toContain(paragraph);
+  if (!added) {
+    await expect(last).not.toContainText('Answer:');
+  } else {
+    await expect(last).toContainText(`Answer: ${KEY.answer}`);
+    // The answer comes before the reply's request to restate; the reader adds its own only when there is none.
+    const ownRequest = 'Restate the key step in your own words.';
+    const request = reply.split(/\n\n/).find(paragraph => /restate\b|restating|own words/i.test(paragraph));
+    expect(text.split(ownRequest).length - 1).toBe(reply.includes(ownRequest) || !request ? 1 : 0);
+    if (request) expect(text.indexOf('Answer:')).toBeLessThan(text.indexOf(request));
+    else expect(text.endsWith(ownRequest)).toBe(true);
   }
-  expect((await last.innerText()).match(/restat\w*[^.?!]*own words/gi)).toHaveLength(1);
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
 });
 
