@@ -155,14 +155,6 @@ on:
           - 'yes'
           - 'no'
         default: 'yes'
-      commit_status_timeout:
-        description: 'Number of status check attempts [180 = 3 hours at 60s intervals]'
-        required: false
-        default: '180'
-      commit_status_interval:
-        description: 'Seconds between status checks [60]'
-        required: false
-        default: '60'
       previous_version:
         description: 'Previous version override (vol1-vX.Y.Z or vol2-vX.Y.Z). Only used when deploy_target is vol1 OR vol2 (single-volume). Ignored if deploy_target=all. Leave blank to auto-detect from latest matching tag.'
         required: false
@@ -210,14 +202,6 @@ on:
         type: string
         required: false
         default: 'yes'
-      commit_status_timeout:
-        type: string
-        required: false
-        default: '180'
-      commit_status_interval:
-        type: string
-        required: false
-        default: '60'
       previous_version:
         type: string
         required: false
@@ -256,7 +240,7 @@ jobs:
   debug-log:
     name: '📋 Debug & Audit Log'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20  # longest successful run 1.8 min over 39 runs (measured 2026-12-05)
     if: always()
 
     steps:
@@ -289,8 +273,6 @@ jobs:
           echo "Dev Commit: '${{ inputs.dev_commit }}'"
           echo "Confirmation: '${{ inputs.confirm }}'"
           echo "AI Generated Notes: '${{ inputs.ai_generated_notes }}'"
-          echo "Status Check Timeout: '${{ inputs.commit_status_timeout }}' attempts"
-          echo "Status Check Interval: '${{ inputs.commit_status_interval }}' seconds"
           echo ""
 
           echo "### 📝 User Inputs:" >> $GITHUB_STEP_SUMMARY
@@ -299,8 +281,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
       - name: 🔍 Log Git & Environment Context
@@ -940,7 +920,7 @@ jobs:
   merge-to-main:
     name: '🔄 Merge to Main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30  # longest successful run 13.6 min over 23 runs (measured 2026-12-05)
     needs: [validate-inputs, pre-flight-checks, update-version]
     if: |
       always()
@@ -1077,7 +1057,7 @@ jobs:
   trigger-production-build:
     name: '🚀 Trigger Production Build'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25  # longest successful run 9.1 min over 22 runs (measured 2026-12-05)
     needs: merge-to-main
     # always() guards against the skip cascade that happens when update-version
     # is skipped (site_only=true) and merge-to-main runs under its own
@@ -1517,6 +1497,18 @@ jobs:
             bash .github/scripts/flatten-vol-urls.sh vol4-site vol4
           fi
 
+      - name: ↪️ Write redirect pages for legacy chapter URLs
+        # Retired URLs listed in shared/config/cloudflare-redirects.json (for
+        # example /vol1/ml_systems.html) get a static meta-refresh page, so they
+        # work from GitHub Pages alone, whatever the Cloudflare rules do. Never
+        # overwrites a page the build produced. Runs after flattening.
+        run: |
+          for vol in vol1 vol2 vol3 vol4; do
+            if [ -d "${vol}-site" ]; then
+              python3 .github/scripts/write-redirect-stubs.py "${vol}-site" "$vol"
+            fi
+          done
+
       - name: 🎧 Copy audio overviews next to volume pages
         # Audio files are GitHub Release assets (tag audio-overviews), not git files.
         # This copies each file listed in books/shared/media/audio-overviews.json into
@@ -1604,23 +1596,6 @@ jobs:
           fi
           if [ -d "vol4-site" ]; then
             emit_manifest "vol4-site" "vol4" "vol4-v0.0.0-draft" || true
-          fi
-
-      - name: 🔧 Setup Quarto (for landing page)
-        if: inputs.deploy_target == 'all'
-        uses: quarto-dev/quarto-actions/setup@v2
-
-      - name: 🏠 Build Landing Page
-        if: inputs.deploy_target == 'all'
-        run: |
-          if [ -d "site/landing" ] && [ -f "site/landing/index.qmd" ]; then
-            echo "🏗️ Rendering landing page with Quarto..."
-            cd site/landing
-            quarto render
-            echo "✅ Landing page rendered"
-            ls -la _build/
-          else
-            echo "⚠️ Landing page source not found — will use redirect fallback"
           fi
 
       - name: 🚀 Deploy Combined Site to GitHub Pages (Production)
@@ -1959,6 +1934,9 @@ jobs:
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Full history and tags: the notes are a git log since the previous
+          # release tag. A depth-1 clone has neither, so the log was one commit.
+          fetch-depth: 0
 
       - name: 📄 Download release assets from previous job
         uses: actions/download-artifact@v8
@@ -1988,6 +1966,25 @@ jobs:
           echo "" >> git_changes.md
           echo "## Changes since $PREVIOUS_VERSION" >> git_changes.md
           echo "" >> git_changes.md
+
+          # For deploy_target=all, previous_version is the summary string
+          # "vol1-vX+vol2-vY", which is not a tag. Start the log at the older
+          # of the per-volume tags so it covers every change in this release.
+          if [[ "$PREVIOUS_VERSION" == *"+"* ]]; then
+            OLDEST=""; OLDEST_TS=""
+            IFS='+' read -ra PREV_TAGS <<< "$PREVIOUS_VERSION"
+            for t in "${PREV_TAGS[@]}"; do
+              if ts=$(git log -1 --format=%ct "$t" 2>/dev/null); then
+                if [ -z "$OLDEST_TS" ] || [ "$ts" -lt "$OLDEST_TS" ]; then
+                  OLDEST="$t"; OLDEST_TS="$ts"
+                fi
+              fi
+            done
+            if [ -n "$OLDEST" ]; then
+              echo "📌 Combined release: logging from the older tag, $OLDEST"
+              PREVIOUS_VERSION="$OLDEST"
+            fi
+          fi
 
           # Get commit log with details
           if git rev-parse "$PREVIOUS_VERSION" >/dev/null 2>&1; then
@@ -2131,7 +2128,7 @@ jobs:
                 echo "- 📖 **Online Version**: [mlsysbook.ai](https://mlsysbook.ai)"
                 echo "- 📄 **PDF Download**: Available from release assets"
                 echo "- 📚 **EPUB Version**: Available from release assets"
-                echo "- 🧪 **Labs & Exercises**: Hands-on learning materials"
+                echo "- 📝 **Study Sheets**: [mlsysbook.ai/studysheets](https://mlsysbook.ai/studysheets/), one per chapter"
                 echo ""
                 echo "## 📞 Community & Contributions"
                 echo "This release incorporates feedback from educators, students, and practitioners. We welcome continued engagement through our [GitHub repository](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY})."
@@ -2527,8 +2524,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
@@ -2658,8 +2653,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
