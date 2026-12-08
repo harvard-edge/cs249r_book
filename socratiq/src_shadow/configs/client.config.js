@@ -179,9 +179,9 @@ INSTRUCTIONS:
 - The display-text should be a clean, readable description of what you're referencing
 - The source-url should be the URL of the page where the referenced content is located
 - Examples: {{ref:p-1757100723082-nx9p0zxmp:See paragraph 2:https://example.com/page1}}, {{ref:my-section:Go to section:https://example.com/page2}}, {{ref:conclusion:Jump to conclusion:https://example.com/page3}}
-- If the background knowledge doesn't contain relevant information, rely on your general knowledge
-- Ensure all references are accurate and properly attributed
-- You may use the BACKGROUND_KNOWLEDGE as reference. Otherwise, you can be creative and respond in a way that always ensure you MUST answer the question
+- Base the answer on the background knowledge when it is relevant. If it does not cover the question, say so, then answer from general knowledge in a final paragraph that begins with "**Beyond this page:**", stated cautiously
+- Ensure all references are accurate and properly attributed; never present general knowledge as what the book says
+- Do not invent numbers, citations, or results; if you are unsure, say what you are unsure about
 - At the end of your response, place '%%%' 3 percent signs, and then write 2 to 3 followup questions that the user might ask to expand their knowledge
 - Return as markdown`
 

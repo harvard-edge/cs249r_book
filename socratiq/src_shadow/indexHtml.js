@@ -129,9 +129,9 @@ export const htmlContent = `
             <div id="markdown-preview" class="text-sm text-zinc-800 dark:text-zinc-200 chat-message">
               SocratiQ is an AI Generative Learning Assistant, designed to make learning more efficient, engaging and
               accessible. We welcome your <a href="https://forms.gle/jmWJcdzN2TXXjHWn7" target="_blank" rel="noopener noreferrer"
-                class="text-blue-500 hover:text-blue-700" title="Provide your feedback here">Feedback</a>. Learn more
+                class="text-blue-500 hover:text-blue-700 underline" title="Provide your feedback here">Feedback</a>. Learn more
               about <a href="https://www.youtube.com/watch?v=mIT9nIsxCe0" target="_blank" rel="noopener noreferrer"
-                class="text-blue-500 hover:text-blue-700"
+                class="text-blue-500 hover:text-blue-700 underline"
                 title="Watch the SocratiQ Introduction on YouTube">SocratiQ</a>.
             </div>
 
@@ -147,7 +147,7 @@ export const htmlContent = `
                 </svg>
               </button>
 
-                   <button id='sr-send-btn' class="w-6 h-6 p-1 st-send-btn mr-2 flex items-center justify-center hover:text-blue-700"
+                   <button id='sr-send-btn' type="button" aria-label="Send to flashcards" class="w-6 h-6 p-1 st-send-btn mr-2 flex items-center justify-center hover:text-blue-700"
                >
                 
 
@@ -285,7 +285,7 @@ export const htmlContent = `
               class="w-full pl-2 pr-10 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-zinc-600 dark:border-zinc-500 dark:text-white"
               placeholder="type '@' to reference a section..." />
             <button id="enter-btn" class="absolute inset-y-0 right-0 flex items-center pr-3 hover:text-blue-500"
-              type="submit">
+              type="submit" aria-label="Send message" title="Send message">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
                 stroke="currentColor" class="w-6 h-6" style="transform: rotate(-45deg);">
                 <path stroke-linecap="round" stroke-linejoin="round"

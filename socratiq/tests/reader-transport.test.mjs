@@ -183,9 +183,9 @@ test('rejects essential input that exceeds the text budget instead of truncating
   assert.equal(fetched, false);
 });
 
-test('429 offers waiting and shorter-request guidance without exposing provider diagnostics', async () => {
+test('429 offers waiting guidance without exposing provider diagnostics', async () => {
   const request = createExplanationRequest({fetchImpl: async () => new Response('private quota diagnostics',{status:429})});
-  await assert.rejects(request({source:source(),question:'Explain.'}), error => /Wait about a minute/.test(error.message) && /shorter passage/.test(error.message) && !/private quota/.test(error.message));
+  await assert.rejects(request({source:source(),question:'Explain.'}), error => /busy right now\. Wait a moment, then try again\./.test(error.message) && !/private quota/.test(error.message) && error.rateLimit === true);
 });
 
 test('rejects a stream that finishes without answer text', async () => {

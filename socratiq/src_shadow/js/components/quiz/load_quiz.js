@@ -1,6 +1,5 @@
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
-import { submitQuizResults } from './quiz-results-api.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
 let cachedSaveChatHistory = null;
 
@@ -284,10 +283,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         // Store results in the button for reinitialization
         submitButton.setAttribute('data-quiz-results', quizForm.textContent);
         
-        // Submit results to API
-        submitQuizResults(quizForm, selectedAnswers)
-            .catch(error => console.error('Failed to submit quiz results:', error));
-
         // Update button state
         submitButton.textContent = "Explain in more detail";
         submitButton.removeEventListener('click', handleQuizSubmit);
@@ -377,10 +372,6 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
 
                 // Store results in the button
                 submitButton.setAttribute('data-quiz-results', form.textContent);
-
-                // Submit results to API
-                submitQuizResults(form, selectedAnswers)
-                    .catch(error => console.error('Failed to submit quiz results:', error));
 
                 // Update button with SVG preserved
                 const svgContent = submitButton.querySelector('svg');

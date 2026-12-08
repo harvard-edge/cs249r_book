@@ -1,3 +1,4 @@
+import {expandMacros, pageMacros} from './macros.js';
 // Capture only the reader's selection and its local section, never navigation or forms.
 const EXCLUDED = 'nav, aside, form, fieldset, script, style, button, input, textarea, select, [contenteditable]:not([contenteditable="false"]), #socratiq-reader';
 const PARAGRAPH_INTERACTIVE = 'a, button, input, textarea, select, option, label, summary, iframe, object, embed, audio[controls], video[controls], [role="button"], [role="link"], [role="textbox"], [contenteditable]:not([contenteditable="false"])';
@@ -134,7 +135,8 @@ export function readableText(element, {mathItems = [], range = null} = {}) {
       // a hidden expression, and never pair registry entries by clone indexes.
       const tex = registered.get(node) || node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
       const accessible = node.querySelector('mjx-assistive-mml')?.textContent;
-      parts.push(tex ? ` $${tex}$ ` : accessible || visibleMathText(node));
+      // Send standard TeX: the book's notation macros are page-local.
+      parts.push(tex ? ` $${expandMacros(tex, pageMacros(node.ownerDocument))}$ ` : accessible || visibleMathText(node));
       return;
     }
     if (node.matches('details:not([open])')) {

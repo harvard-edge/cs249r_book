@@ -647,7 +647,9 @@ export function parseByokEvent(rawData, format = 'openai') {
   try {
     payload = JSON.parse(rawData);
   } catch {
-    throw new Error('The custom AI provider returned an unreadable stream.');
+    const malformed = new Error('The custom AI provider returned an unreadable stream.');
+    malformed.malformed = true;
+    throw malformed;
   }
   if (payload?.error) {
     const rawMsg = typeof payload.error === 'string'

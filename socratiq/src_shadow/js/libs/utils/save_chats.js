@@ -213,8 +213,11 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
+    // Restored chats keep quiz forms, but nothing that loads remote resources
+    // on restore or submits anywhere (a saved beacon or phishing form).
     element.innerHTML = DOMPurify.sanitize(data.html_content, {
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style'],
+      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+      FORBID_ATTR: ['action', 'formaction', 'srcset', 'background'],
     });
     
     // Reinitialize quiz buttons after loading chat
