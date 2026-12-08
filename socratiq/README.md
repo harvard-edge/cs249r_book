@@ -64,7 +64,9 @@ for a hint request. Word matching cannot tell a hint from a stated answer, so
 the key's answer is always shown after the model's reply, which is left as
 written. The answer is rendered as its own block, so nothing in the reply (an
 open code fence, an image) can absorb or hide it; it may repeat what the reply
-said. The status line and the answer box ask the reader to restate it. If the key was lost and the
+said. When the model's "correct" is rejected on the last try, a fixed message
+gives the key's answer in place of the reply. The status line and the answer
+box ask the reader to restate it. If the key was lost and the
 model did not mark its reply as the answer, the question stays open: the try
 line says the tries are used, and sending anything (or **Show the answer**,
 then the main button) shows the answer. The first rejected
