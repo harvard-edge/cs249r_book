@@ -1232,18 +1232,15 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       let unconfirmed = null;
       let uncounted = false;
       let answerWithheld = false;
+      let appendedAnswer = '';
       const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
       // On the last try the answer is due. Word matching cannot tell a hint from a stated
-      // answer, so the key's answer is always added after the model's reply, unchanged,
-      // unless the reply already contains it word for word. Showing it twice is harmless;
-      // hiding it is not. The status line and the answer box ask for the restatement.
-      // A last-try hint request gets the answer too.
+      // answer, so the key's answer is always shown after the model's reply, which is left
+      // as written. Showing it twice is harmless; hiding it is not. The status line and the
+      // answer box ask for the restatement. A last-try hint request gets the answer too.
       const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
-      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct' && !reply.visible.includes(keyAnswer)) {
-        // A reply that ends inside an open code fence is closed first, so the answer is not code.
-        const fences = reply.visible.match(/^ {0,3}(?:```|~~~)/gm) || [];
-        const close = fences.length % 2 ? `\n${fences.at(-1).trim()}` : '';
-        reply.visible = `${reply.visible.trimEnd()}${close}${reply.visible.trim() ? '\n\n' : ''}**Answer:** ${keyAnswer}`;
+      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct') {
+        appendedAnswer = keyAnswer;
       } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
         // Without a key, an answer the model did not mark as given is not claimed as shown:
         // the question stays open and Show the answer asks for it.
@@ -1283,10 +1280,15 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
       // A check step with nothing to show (only notes, or a key that could not be read)
       // is offered again; it is not counted.
-      if (!completeAnswer && CHECK_STEP_MODES.has(mode)) {
+      // The key's answer is rendered on its own, so no Markdown in the reply (an open code
+      // fence, an image) can absorb or hide it.
+      const answerBlock = appendedAnswer ? `**Answer:** ${appendedAnswer}` : '';
+      const shownAnswer = [completeAnswer, answerBlock].filter(Boolean).join('\n\n');
+      if (!shownAnswer && CHECK_STEP_MODES.has(mode)) {
         throw new Error('SocratiQ did not return a usable reply. Retry to get the complete reply.');
       }
-      answerNode.innerHTML = renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.');
+      answerNode.innerHTML = (completeAnswer || !answerBlock ? renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.') : '')
+        + (answerBlock ? renderSafeMarkdown(answerBlock) : '');
       if (usedBackup) {
         const note = document.createElement('p');
         note.className = 'reader-backup-note';
@@ -1294,16 +1296,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         answerNode.appendChild(note);
       }
       // Questions and hints are not worth copying; explanations and shown answers are.
-      if (completeAnswer && (!CHECK_STEP_MODES.has(mode) || verdict === 'revealed' || mode === 'reveal')) addCopyButton(answerNode, completeAnswer, requestSource);
-      history.push({ role: 'user', content: question }, { role: 'assistant', content: completeAnswer });
+      if (shownAnswer && (!CHECK_STEP_MODES.has(mode) || verdict === 'revealed' || mode === 'reveal')) addCopyButton(answerNode, shownAnswer, requestSource);
+      history.push({ role: 'user', content: question }, { role: 'assistant', content: shownAnswer });
       history = boundHistory(history);
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
-      updateCheckState(mode, completeAnswer, notes, { hintRequest, uncounted, answerWithheld });
+      updateCheckState(mode, shownAnswer, notes, { hintRequest, uncounted, answerWithheld });
       succeeded = true;
       const ready = uncounted ? 'That answer could not be checked, so the try was not counted. Please send it again.'
-        : helpKey && completeAnswer.includes(HELP_WITHHELD) ? `${readyMessage(mode, verdict)} Part was left out to protect the check question.`
+        : helpKey && shownAnswer.includes(HELP_WITHHELD) ? `${readyMessage(mode, verdict)} Part was left out to protect the check question.`
           : readyMessage(mode, verdict);
       status.textContent = historyTrimmed ? `${ready} Older turns were left out to fit this request.` : ready;
     } catch (error) {

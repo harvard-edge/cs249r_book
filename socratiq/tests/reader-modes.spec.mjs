@@ -860,6 +860,10 @@ for (const [name, reply] of [
   ['hints with questions', 'Not quite. Is a loaded value reused across many operations, or loaded once per operation?'],
   ['shows indented code', 'Not quite. Compare these loops:\n\n```python\nfor value in loaded:\n    for op in ops:\n        use(value, op)\n```\n\n- One load\n\n  serves many operations.'],
   ['ends inside an open code fence', 'Not quite. Compare:\n\n```text\nload a\n    use a three times'],
+  ['ends inside an open four-backtick fence', 'Not quite.\n\n````text\n```\nload a'],
+  ['ends inside a tilde fence holding backticks', 'Not quite.\n\n~~~text\n```\nload a'],
+  ['ends inside a fence in a list item', 'Not quite.\n\n- Look:\n\n  ```text\n  load a'],
+  ['hides the key in an image', `Not quite. ![${KEY.answer}](x.png)`],
 ]) test(`a last-try reply that ${name} is kept as written and followed by the key's answer`, async ({page}) => {
   await stub(page, (entry, count) => (entry.mode === 'check'
     ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
@@ -872,19 +876,16 @@ for (const [name, reply] of [
     await ready(page);
   }
   const last = page.locator('#socratiq-reader .reader-answer').last();
-  // The key's answer is always shown once: added after the reply unless the reply quotes it.
-  expect((await last.innerText()).split(KEY.answer).length - 1).toBe(1);
-  if (!reply.includes(KEY.answer)) {
-    await expect(last.locator('p').last()).toHaveText(`Answer: ${KEY.answer}`);
-    expect((await last.locator('pre').allInnerTexts()).some(code => code.includes('Answer:'))).toBe(false);
-  }
+  // The key's answer is always shown, as its own last paragraph, never inside the reply's code.
+  await expect(last.locator(':scope > p').last()).toHaveText(`Answer: ${KEY.answer}`);
+  expect((await last.locator('pre').allInnerTexts()).some(code => code.includes('Answer:'))).toBe(false);
   // Nothing the model wrote is changed: code keeps its indentation, lists keep their items.
   if (name.includes('indented code')) {
     await expect(last.locator('pre code')).toHaveText('for value in loaded:\n    for op in ops:\n        use(value, op)\n');
     await expect(last.locator('li')).toContainText('serves many operations.');
   }
-  if (name.includes('open code fence')) await expect(last.locator('pre code')).toHaveText('load a\n    use a three times\n');
-  if (!name.includes('code')) await expect(last).toContainText(reply.split('\n\n')[0]);
+  if (name.includes('an open code fence')) await expect(last.locator('pre code')).toHaveText('load a\n    use a three times\n');
+  if (!/code|fence|image/.test(name)) await expect(last).toContainText(reply.split('\n\n')[0]);
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
 });
 
