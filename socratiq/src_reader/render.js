@@ -24,6 +24,12 @@ markdown.block.ruler.before('fence', 'reader_math_block', (state, startLine, end
   if (sameLineEnd >= 0 && openingLine.slice(sameLineEnd + closing.length).trim() === '') {
     math = openingLine.slice(0, sameLineEnd);
   } else {
+    // Lines with no closing delimiter are remembered per source and bound, so a run of
+    // unclosed openers costs one scan instead of one scan per opener.
+    const env = state.env || {};
+    if (env.readerMathBlock?.source !== state.src) env.readerMathBlock = { source: state.src, open: new Map() };
+    const bound = `${closing} ${endLine}`;
+    if (startLine + 1 >= (env.readerMathBlock.open.get(bound) ?? Infinity)) return false;
     const lines = [openingLine];
     let found = false;
     for (let line = startLine + 1; line < endLine; line += 1) {
@@ -38,7 +44,10 @@ markdown.block.ruler.before('fence', 'reader_math_block', (state, startLine, end
       }
       lines.push(lineText);
     }
-    if (!found) return false;
+    if (!found) {
+      env.readerMathBlock.open.set(bound, Math.min(startLine + 1, env.readerMathBlock.open.get(bound) ?? Infinity));
+      return false;
+    }
     math = lines.join('\n');
   }
 
@@ -51,6 +60,18 @@ markdown.block.ruler.before('fence', 'reader_math_block', (state, startLine, end
   state.line = nextLine + 1;
   return true;
 });
+
+// The first `closing` at or after `from`. The last search per delimiter is remembered:
+// any later start before the found index has the same answer, so many openers before
+// one closer (or with none) cost one scan, not one per opener.
+function nextClose(env, source, closing, from) {
+  const memo = env.readerMathClose ??= new Map();
+  const seen = memo.get(closing);
+  if (seen && seen.source === source && from >= seen.from && (seen.at < 0 || from <= seen.at)) return seen.at;
+  const at = source.indexOf(closing, from);
+  memo.set(closing, { source, from, at });
+  return at;
+}
 
 markdown.inline.ruler.before('escape', 'reader_math_inline', (state, silent) => {
   const start = state.pos;
@@ -80,7 +101,7 @@ markdown.inline.ruler.before('escape', 'reader_math_inline', (state, silent) => 
   }
 
   const contentStart = start + delimiter.length;
-  const closeIndex = source.indexOf(closing, contentStart);
+  const closeIndex = nextClose(state.env || {}, source, closing, contentStart);
   if (closeIndex < 0 || source.slice(contentStart, closeIndex).includes('\n')) return false;
   const tex = source.slice(contentStart, closeIndex);
   if (!tex.trim() || (delimiter === '$' && /^\s|\s$/.test(tex))) return false;

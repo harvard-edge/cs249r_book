@@ -247,7 +247,7 @@ function stripBareNotes(raw, { onlyKeys = false, key = null } = {}) {
     if (!object) { visible = visible.slice(0, cutFrom); break; }
     notes = { ...(notes || {}), ...notesOf(object.value) };
     from = cutFrom;
-    let after = visible.slice(object.end).replace(/^[ \t]*\n?[ \t]*```[ \t]*(?=\n|$)/, '');
+    let after = visible.slice(object.end).replace(/^[ \t]*(?:\n[ \t]*)?```[ \t]*(?=\n|$)/, '');
     let head = visible.slice(0, cutFrom);
     // A key in backticks leaves no empty code span behind.
     if (/`[ \t]*$/.test(head) && /^[ \t]*`/.test(after)) { head = head.replace(/`[ \t]*$/, ''); after = after.replace(/^[ \t]*`/, ''); }
@@ -358,7 +358,8 @@ const contentWords = value => wordsOf(value).filter(word => word.length > 3 && !
 /**
  * Whether a reply already states the key: it covers 60% of the content words of the
  * key's answer and points that the reader did not supply (not in the question or
- * their attempt). Too few such words to judge means it does not.
+ * their attempt), or 60% of each point's such words. Too few such words to judge
+ * means it does not.
  */
 export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
   const normalized = normalizeCheckKey(key);
@@ -367,7 +368,12 @@ export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
   const target = [...new Set(contentWords(`${normalized.answer} ${normalized.points.join(' ')}`))].filter(word => !known.has(word));
   if (target.length < 3) return false;
   const shown = new Set(wordsOf(reply));
-  return target.filter(word => shown.has(word)).length / target.length >= 0.6;
+  const share = words => words.filter(word => shown.has(word)).length / words.length;
+  if (share(target) >= 0.6) return true;
+  // A reply that states every point in its own wording covers the key too, even when
+  // the answer field adds words of its own.
+  const points = normalized.points.map(point => [...new Set(contentWords(point))].filter(word => !known.has(word)));
+  return points.length > 0 && points.flat().length >= 3 && points.every(words => !words.length || share(words) >= 0.6);
 }
 
 /**
@@ -459,7 +465,7 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
       ? block.slice(label[0].length).split(/\n|(?<=[.!?]["'”’)\]*_]*)\s+/).map(part => part.trim())
         .filter(part => /\?["'”’)\]*_]*$/.test(part) && !(PROPOSAL_QUESTION.test(part) && echoes(part))).join(' ')
       : '';
-    const head = result.slice(0, start).trimEnd().replace(/\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
+    const head = result.slice(0, start).trimEnd().replace(/(?<![ \t])\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
     const tail = `${questions}${questions ? '\n\n' : ''}${result.slice(end).replace(/^\s*```[ \t]*(?=\n|$)/, '').trim()}`.trim();
     result = `${head}${head && tail ? '\n\n' : ''}${tail}`;
     cursor = head.length + (head && tail ? 2 : 0) + questions.length;

@@ -61,7 +61,8 @@ correct", "verdict: correct") become a plain "not confirmed yet" message with a
 hint and are recorded as "not confirmed"; answers that discuss judges or
 verdicts are not requests. On the last try the answer is always shown, even
 for a hint request: unless the reply already covers most of the key's content
-words that the reader did not supply (in any simple word form), the key's
+words that the reader did not supply (in any simple word form), or most of
+each point's, the key's
 answer is added, with one request to restate it (only the model's own
 request to restate is dropped, never its reasoning). If the key was lost and the
 model did not mark its reply as the answer, the question stays open: the try
@@ -123,7 +124,8 @@ that is cut off is offered again. A new check question puts keyboard focus in
 the answer box.
 
 These checks match words, so they catch a key that is labeled, copied, or
-lightly edited, not one the model rewords: a paraphrase, an analogy, a fill-in
+edited only in word form, punctuation, or case (six words in a row must
+survive), not one the model rewords or changes a word in: a paraphrase, an analogy, a fill-in
 hint that fills its own blank, a list under a neutral label, or a sentence
 quoted from the passage (already on the reader's screen). A word-coverage rule
 for rewordings was tried and removed: across four reviewer-written sets it

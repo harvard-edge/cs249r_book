@@ -54,8 +54,11 @@ const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 're
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
-// A sentence asking the reader to restate ("Now restate the key step in your own words.").
-const RESTATE_REQUEST = /^\W*(?:now,?\s+|please\s+|so,?\s+|next,?\s+)?(?:can you\s+|could you\s+|try\s+(?:to\s+)?)?(?:re-?stat\w*\b[^.?!]*\b(?:own words|key step|answer)\b|put\b[^.?!]*\bin your own words\b)/i;
+// A sentence asking the reader to restate: the bare imperative "restate" ("Restate the
+// key idea.", "Now, restate it."), "try restating", or an imperative that ends "in your
+// own words". Reasoning such as "Restated, the step is…" or "Put another way, …" stays.
+const RESTATE_VERBS = String.raw`(?:re-?state|put|say|explain|write|describe|summari[sz]e|state|tell\s+me|express|rephrase)`;
+const RESTATE_REQUEST = new RegExp(String.raw`^\W*(?:(?:now|so|next|please|finally|then|okay|ok|your\s+turn)\b\W*)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|try\s+(?:to\s+)?)?(?:in\s+your\s+own\s+words\W*(?:please\s+)?${RESTATE_VERBS}\b|re-?state\b|(?<=\btry\s+)re-?stating\b|${RESTATE_VERBS}\b[^.?!]*\bin(?:to)?\s+your\s+own\s+words\b)`, 'i');
 const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**

@@ -939,6 +939,23 @@ test('no content check backtracks on long runs of Markdown punctuation', () => {
     scrubKeyEchoes(`Answer${run}x\n| Answer${run}x`, KEY, { question: 'Why?' });
     assert.ok(performance.now() - started < 250, `run of ${JSON.stringify(unit)} took ${performance.now() - started} ms`);
   }
+  // Space runs before a cut label's fence and after an inline notes object.
+  for (const unit of [' ', '\t']) {
+    const run = unit.repeat(32000);
+    const started = performance.now();
+    scrubKeyEchoes(`Why?${run}x\nAnswer: y`, KEY, { keepQuestions: true, keyTerms: true, question: 'passage' });
+    splitTutorReply(`Why? {"answer": "a", "points": ["b"]}${run}x`, { notesMode: true });
+    assert.ok(performance.now() - started < 250, `fence run of ${JSON.stringify(unit)} took ${performance.now() - started} ms`);
+  }
+});
+
+test('a reply that states every point in its own wording covers the key', () => {
+  const key = { answer: 'Bandwidth is how much data moves per unit time, while latency is how long one request takes, so a wider path can still leave each request slow.', points: ['bandwidth measures data moved per unit time', 'latency measures the time for one request', 'high bandwidth does not shorten each request'] };
+  const question = 'Why can a link with high bandwidth still feel slow for a single request?';
+  const all = 'Bandwidth measures data moved per unit time; latency measures the time for one request, and high bandwidth does not shorten each request.';
+  assert.equal(coversKey(all, key, { question, attempt: 'Three.' }), true);
+  assert.equal(coversKey('Bandwidth measures data moved per unit time.', key, { question, attempt: 'Three.' }), false);
+  assert.equal(coversKey('Think about what one request waits for.', key, { question, attempt: 'Three.' }), false);
 });
 
 test('a question kept from a cut block never brings an answer line with it; a copied proposal is cut', () => {
