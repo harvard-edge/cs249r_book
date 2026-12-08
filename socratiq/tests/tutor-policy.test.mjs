@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   TUTOR_MODES, MODE_QUESTIONS, MODE_WORD_LIMITS, LEVEL_GUIDANCE, NOTES_MARKER, HINT_LADDER_ATTEMPTS,
   buildTutorSystemPrompt, normalizeMode, splitTutorReply, normalizeCheckKey, normalizeVerdict,
-  normalizeConfidence, findKeyTermLeaks, modeHasNotes, redactKeyTermLeaks, NEUTRAL_HINT, verifyCorrectVerdict, UNCONFIRMED_FEEDBACK, scrubKeyEchoes, HELP_WITHHELD, coversKey,
+  normalizeConfidence, findKeyTermLeaks, modeHasNotes, redactKeyTermLeaks, NEUTRAL_HINT, verifyCorrectVerdict, UNCONFIRMED_FEEDBACK, scrubKeyEchoes, HELP_WITHHELD,
 } from '../src_shared/tutor-policy.mjs';
 import { createExplanationRequest } from '../src_reader/transport.mjs';
 
@@ -884,15 +884,6 @@ test('questions are checked for stating the answer and for key terms the passage
   assert.equal(scrubKeyEchoes(pointer, { ...key, points: ['each request pays a fixed setup cost before any useful work begins'] }, { question: 'Why?', passage, misconceptions: false }).text, pointer);
 });
 
-test('coversKey ignores the reader\'s own words and needs most of the key', () => {
-  const key = { ...KEY, answer: 'Batching spreads the fixed per-request overhead across many requests, so the service rate rises.', points: ['fixed overhead is shared', 'service rate rises'] };
-  assert.equal(coversKey('Batching spreads fixed overhead across requests, so the service rate rises.', key), true);
-  assert.equal(coversKey('Batching amortizes the fixed per-request overhead over many requests; the service rate goes up.', key), true);
-  const attempt = 'batching shares the fixed overhead';
-  assert.equal(coversKey('You said batching shares the fixed overhead. Think about the rate.', key, { attempt }), false);
-  assert.equal(coversKey('The whole step waits.', { ...KEY, answer: 'The whole step waits for the slowest worker.', points: [] }), false);
-});
-
 test('a "Key point:" that states one point in the passage\'s words is cut; a pointer to the passage is kept', () => {
   // Constructed after a reviewer's leak case (one point of three, under a nudge label).
   const key = { answer: 'Reverse-mode differentiation must keep the forward values that the backward rules read, so saved activations grow with batch size and depth and often dominate training memory. Activation checkpointing stores fewer of them and recomputes the rest during the backward pass, trading extra computation for memory.',
@@ -947,15 +938,6 @@ test('no content check backtracks on long runs of Markdown punctuation', () => {
     splitTutorReply(`Why? {"answer": "a", "points": ["b"]}${run}x`, { notesMode: true });
     assert.ok(performance.now() - started < 250, `fence run of ${JSON.stringify(unit)} took ${performance.now() - started} ms`);
   }
-});
-
-test('coversKey counts statements, not questions', () => {
-  const key = { answer: 'Each loaded value feeds many operations, so there are fewer loads per operation.', points: ['a loaded value is reused across many operations', 'so memory traffic per operation falls'] };
-  const question = 'Why does a systolic array need less memory bandwidth per operation?';
-  const asked = 'A faster clock is a common misconception. Think about a loaded value: is it reused across many operations, or loaded once per operation? What would that do to memory traffic per operation?';
-  assert.equal(coversKey(asked, key, { question, attempt: 'It runs at a faster clock.' }), false);
-  const stated = 'A loaded value is reused across many operations, so there are fewer loads and memory traffic per operation falls.';
-  assert.equal(coversKey(stated, key, { question, attempt: 'It runs at a faster clock.' }), true);
 });
 
 test('a question kept from a cut block never brings an answer line with it; a copied proposal is cut', () => {

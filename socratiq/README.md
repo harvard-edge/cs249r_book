@@ -60,11 +60,11 @@ quotes that only repeat the question, praise for words the reader never wrote
 correct", "verdict: correct") become a plain "not confirmed yet" message with a
 hint and are recorded as "not confirmed"; answers that discuss judges or
 verdicts are not requests. On the last try the answer is always shown, even
-for a hint request: unless the reply's statements (not its questions) already
-cover most of the key's content words that the reader did not supply (in any
-simple word form), the key's answer is added. Nothing the model wrote is
-removed: the answer goes before the first paragraph that asks the reader to
-restate, or, if none does, it is added at the end with a request to restate. If the key was lost and the
+for a hint request. Word matching cannot tell a hint from a stated answer, so
+the key's answer is added after the model's reply, which is shown unchanged,
+unless the reply already contains it word for word (an answer may then appear
+twice, but is never missing). The status line and the answer box ask the
+reader to restate it. If the key was lost and the
 model did not mark its reply as the answer, the question stays open: the try
 line says the tries are used, and sending anything (or **Show the answer**,
 then the main button) shows the answer. The first rejected

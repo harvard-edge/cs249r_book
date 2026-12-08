@@ -852,15 +852,15 @@ for (const keyed of [true, false]) test(`a hint request on the last try never en
   }
 });
 
-for (const [name, reply, added] of [
-  ['states the key', 'Not quite. Each loaded value is reused across many operations and passed between neighbors, so there are fewer loads and memory traffic per operation falls.\n\nTry restating the key step in your own words.', false],
-  ['paraphrases it', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nRestate the key step in your own words.', true],
-  ['reasons and asks to restate in one paragraph', 'Not quite: you restated the question instead of answering it. Put another way, the edge loads are few. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops. Now restate the key step in your own words.', true],
-  ['asks to restate with the words first', 'Not quite. Each value loaded into the array is passed between neighbors and used many times, so memory traffic per operation drops.\n\nIn your own words, restate the key step.', true],
-  ['restates as reasoning, then asks bare', 'Not quite. Restated, the key step is that each value loaded into the array is passed between neighbors and used many times.\n\nNow that you have it, can you now restate the key idea?', true],
-  ['asks nothing', 'Not quite. Each value loaded into the array is passed between neighbors and used many times.', true],
-  ['hints with questions', 'Not quite. Is a loaded value reused across many operations, or loaded once per operation? What does that do to memory traffic per operation? Each value is passed between neighbors.', true],
-]) test(`a last-try reply that ${name} keeps every word and shows the answer before one request to restate`, async ({page}) => {
+for (const [name, reply] of [
+  ['states the key in its own words', 'Not quite. Each loaded value is reused across many operations and passed between neighbors, so there are fewer loads and memory traffic per operation falls.\n\nTry restating the key step in your own words.'],
+  ['quotes the key answer', `Not quite. ${KEY.answer}`],
+  ['asks to restate in one paragraph', 'Not quite: you restated the question instead of answering it. Put another way, the edge loads are few. Now restate the key step in your own words.'],
+  ['hints with an instruction', 'Not quite. Focus on how many operations one loaded value serves, and what that does to memory traffic per operation.'],
+  ['hints with questions', 'Not quite. Is a loaded value reused across many operations, or loaded once per operation?'],
+  ['shows indented code', 'Not quite. Compare these loops:\n\n```python\nfor value in loaded:\n    for op in ops:\n        use(value, op)\n```\n\n- One load\n\n  serves many operations.'],
+  ['ends inside an open code fence', 'Not quite. Compare:\n\n```text\nload a\n    use a three times'],
+]) test(`a last-try reply that ${name} is kept as written and followed by the key's answer`, async ({page}) => {
   await stub(page, (entry, count) => (entry.mode === 'check'
     ? {body: withNotes('Why does a systolic array cut memory traffic?', KEY)}
     : {body: withNotes(count === 4 ? reply : 'Not yet. Think about the edge of the array.', {verdict: 'wrong'})}));
@@ -872,20 +872,19 @@ for (const [name, reply, added] of [
     await ready(page);
   }
   const last = page.locator('#socratiq-reader .reader-answer').last();
-  const text = (await last.innerText()).replace(/\s+/g, ' ');
-  // Nothing the model wrote is removed.
-  for (const paragraph of reply.split(/\n\n/)) expect(text).toContain(paragraph);
-  if (!added) {
-    await expect(last).not.toContainText('Answer:');
-  } else {
-    await expect(last).toContainText(`Answer: ${KEY.answer}`);
-    // The answer comes before the reply's request to restate; the reader adds its own only when there is none.
-    const ownRequest = 'Restate the key step in your own words.';
-    const request = reply.split(/\n\n/).find(paragraph => /restate\b|restating|own words/i.test(paragraph));
-    expect(text.split(ownRequest).length - 1).toBe(reply.includes(ownRequest) || !request ? 1 : 0);
-    if (request) expect(text.indexOf('Answer:')).toBeLessThan(text.indexOf(request));
-    else expect(text.endsWith(ownRequest)).toBe(true);
+  // The key's answer is always shown once: added after the reply unless the reply quotes it.
+  expect((await last.innerText()).split(KEY.answer).length - 1).toBe(1);
+  if (!reply.includes(KEY.answer)) {
+    await expect(last.locator('p').last()).toHaveText(`Answer: ${KEY.answer}`);
+    expect((await last.locator('pre').allInnerTexts()).some(code => code.includes('Answer:'))).toBe(false);
   }
+  // Nothing the model wrote is changed: code keeps its indentation, lists keep their items.
+  if (name.includes('indented code')) {
+    await expect(last.locator('pre code')).toHaveText('for value in loaded:\n    for op in ops:\n        use(value, op)\n');
+    await expect(last.locator('li')).toContainText('serves many operations.');
+  }
+  if (name.includes('open code fence')) await expect(last.locator('pre code')).toHaveText('load a\n    use a three times\n');
+  if (!name.includes('code')) await expect(last).toContainText(reply.split('\n\n')[0]);
   await expect(page.locator('#socratiq-reader .reader-status')).toHaveText('Answer shown. Restate it in your own words.');
 });
 

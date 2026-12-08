@@ -32,7 +32,6 @@ import {
   normalizeVerdict,
   redactKeyTermLeaks,
   scrubKeyEchoes,
-  coversKey,
   NEUTRAL_HINT,
   HELP_WITHHELD,
   splitTutorReply,
@@ -54,9 +53,6 @@ const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 're
 const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
 const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
 const HINT_REQUEST = 'Give me a hint.';
-// Text that already asks the reader to restate. The reader's own request is added only
-// when the reply has none; nothing the model wrote is removed.
-const ASKS_RESTATE = /\b(?:re-?state|re-?phrase|paraphrase|rewrite|re-?stating|re-?phrasing|paraphrasing)\b|\bin(?:to)?\s+your\s+own\s+words\b/i;
 const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**
@@ -1237,20 +1233,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       let uncounted = false;
       let answerWithheld = false;
       const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
-      // On the last try the answer is due. If the model's reply leaves it out, the key's
-      // answer is added, so "Answer shown" is always true.
-      // Words from the question and the reader's attempt do not count as the answer shown;
-      // a last-try hint request gets the answer too.
+      // On the last try the answer is due. Word matching cannot tell a hint from a stated
+      // answer, so the key's answer is always added after the model's reply, unchanged,
+      // unless the reply already contains it word for word. Showing it twice is harmless;
+      // hiding it is not. The status line and the answer box ask for the restatement.
+      // A last-try hint request gets the answer too.
       const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
-      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct'
-        && !coversKey(reply.visible, requestCheck.key, { question: requestCheck.question, attempt: question })) {
-        // The answer goes before the first paragraph that asks for a restatement, so that
-        // request follows it; with no such paragraph, the answer and a request are added.
-        const paragraphs = reply.visible.trim() ? reply.visible.trim().split(/\n[ \t]*\n\s*/) : [];
-        const asks = paragraphs.findIndex(paragraph => ASKS_RESTATE.test(paragraph));
-        if (asks >= 0) paragraphs.splice(asks, 0, `**Answer:** ${keyAnswer}`);
-        else paragraphs.push(`**Answer:** ${keyAnswer}`, 'Restate the key step in your own words.');
-        reply.visible = paragraphs.join('\n\n');
+      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct' && !reply.visible.includes(keyAnswer)) {
+        // A reply that ends inside an open code fence is closed first, so the answer is not code.
+        const fences = reply.visible.match(/^ {0,3}(?:```|~~~)/gm) || [];
+        const close = fences.length % 2 ? `\n${fences.at(-1).trim()}` : '';
+        reply.visible = `${reply.visible.trimEnd()}${close}${reply.visible.trim() ? '\n\n' : ''}**Answer:** ${keyAnswer}`;
       } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
         // Without a key, an answer the model did not mark as given is not claimed as shown:
         // the question stays open and Show the answer asks for it.

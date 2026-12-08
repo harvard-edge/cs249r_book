@@ -356,25 +356,6 @@ const FILLER_WORDS = new Set(wordsOf(FILLER));
 const PROPOSAL_QUESTION = /^[\s*_"'“(]*(?:is|are|was|were|does|do|did|can|could|would|will|should|isn't|aren't|doesn't|don't)\b|\bbecause\b/i;
 const contentWords = value => wordsOf(value).filter(word => word.length > 3 && !FILLER_WORDS.has(word));
 /**
- * Whether a reply already states the key: it covers 60% of the content words of the
- * key's answer and points that the reader did not supply (not in the question or
- * their attempt), counting statements only: words inside questions do not count.
- * Too few such words to judge means it does not.
- */
-export function coversKey(reply, key, { question = '', attempt = '' } = {}) {
-  const normalized = normalizeCheckKey(key);
-  if (!normalized) return false;
-  const known = new Set(wordsOf(`${question} ${attempt}`));
-  const target = [...new Set(contentWords(`${normalized.answer} ${normalized.points.join(' ')}`))].filter(word => !known.has(word));
-  if (target.length < 3) return false;
-  // A question ("Is it reused across many operations?") asks; it does not state.
-  const statements = String(reply ?? '').split(/\n|(?<=[.!?]["'”’)\]*_]*)\s+/)
-    .filter(part => !/\?["'”’)\]*_]*\s*$/.test(part)).join(' ');
-  const shown = new Set(wordsOf(statements));
-  return target.filter(word => shown.has(word)).length / target.length >= 0.6;
-}
-
-/**
  * Remove a key the model echoed into text the reader sees, whatever its format.
  * - A labeled block (see KEY_LABEL_LINE) runs to the next blank line. Answer,
  *   solution, misconception, and points labels are always cut; nudges ("Key
