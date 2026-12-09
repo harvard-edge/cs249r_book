@@ -6179,6 +6179,7 @@ class CriticFreeRLBudget:
     kv_long = kv_base * (max_tokens / base_tokens)  # KV grows linearly with tokens
     kv_extra = kv_long - kv_base
     kv_extra_ratio = (kv_extra / freed_critic).to("").magnitude
+    kv_mean = kv_base * (mean_tokens / base_tokens)  # whole-batch bound when each response's KV is freed as it finishes
     weight_shard = _r.reference_weights / tp  # FP16 policy weights per TP rank
     decode_step = (weight_shard / hbm_bw).to("millisecond")  # lower bound: weights only
     gen_phase = (decode_step * max_tokens).to("second")
@@ -6188,7 +6189,8 @@ class CriticFreeRLBudget:
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(abs((freed_critic - 234 * GB).to(GB).magnitude) < 0.5, f"freed critic state ({freed_critic})")
-    check(kv_extra > freed_critic, "Longer rollouts must reclaim more than the freed critic memory")
+    check(kv_extra > freed_critic, "Reserving KV for the response cap must exceed the freed critic memory")
+    check(kv_mean < kv_long, "Freeing KV at completion must hold less than reserving it for the cap")
     check(mean_tokens < max_tokens, "Mean trace must be shorter than the cap")
     check(sync_share < 0.02, "Weight sync must be a small share of generation in this scenario")
     check(0.3 < sync_time.to("second").magnitude < 0.4, f"sync time ({sync_time})")
@@ -6201,6 +6203,7 @@ class CriticFreeRLBudget:
     kv_long_gb_str = fmt_memory(kv_long, unit=GB, precision=1, commas=False)
     kv_extra_gb_str = fmt_memory(kv_extra, unit=GB, precision=1, commas=False)
     kv_extra_mult_str = fmt_multiple(round(kv_extra_ratio, 1), precision=1, commas=False)
+    kv_mean_gb_str = fmt_memory(kv_mean, unit=GB, precision=1, commas=False)
     base_tokens_str = fmt_count(base_tokens, commas=True, label="token")
     max_tokens_str = fmt_count(max_tokens, commas=True, label="token")
     mean_tokens_str = fmt_count(mean_tokens, commas=True, label="token")
@@ -6223,11 +6226,11 @@ class CriticFreeRLBudget:
 **Problem**: The `{python} RLHFBudget.policy_b_str` policy of notebook \ref{nbk-distributed-training-rlhf-infrastructure-budget-ppo-vs-dpo} is now trained with GRPO and a verifier. Its batch of `{python} CriticFreeRLBudget.rollout_seqs_str` runs to a cap of `{python} CriticFreeRLBudget.max_tokens_str` per response, with a mean of `{python} CriticFreeRLBudget.mean_tokens_str`. Rollout replicas use the same TP=`{python} CriticFreeRLBudget.tp_value_str` layout and receive fresh weights after every update over one `{python} CriticFreeRLBudget.link_bw_str` InfiniBand link per GPU. How much memory does dropping the critics free, how much do the longer responses take back, and which costs more time, the rollout tail or the weight synchronization?
 
 1. **Freed memory**: Removing the reward model (`{python} CriticFreeRLBudget.reward_gb_str`) and the value model's training state (`{python} CriticFreeRLBudget.value_gb_str`) frees `{python} CriticFreeRLBudget.freed_critic_gb_str` of static state.
-2. **KV growth**: The rollout KV cache grows linearly with response length, from `{python} CriticFreeRLBudget.kv_base_gb_str` at `{python} CriticFreeRLBudget.base_tokens_str` to `{python} CriticFreeRLBudget.kv_long_gb_str` at `{python} CriticFreeRLBudget.max_tokens_str`. The extra `{python} CriticFreeRLBudget.kv_extra_gb_str` of transient state at the peak is `{python} CriticFreeRLBudget.kv_extra_mult_str` the static state the critics freed.
+2. **KV growth**: The rollout KV cache grows linearly with response length, from `{python} CriticFreeRLBudget.kv_base_gb_str` at `{python} CriticFreeRLBudget.base_tokens_str` to `{python} CriticFreeRLBudget.kv_long_gb_str` at `{python} CriticFreeRLBudget.max_tokens_str`. An engine that reserves cache for every sequence at the cap sets aside an extra `{python} CriticFreeRLBudget.kv_extra_gb_str`, `{python} CriticFreeRLBudget.kv_extra_mult_str` the static state the critics freed. An engine that releases each response's cache when it finishes never holds more than `{python} CriticFreeRLBudget.kv_mean_gb_str` for the whole batch, because the mean response is only `{python} CriticFreeRLBudget.mean_tokens_str`.
 3. **Rollout tail**: Each decode step on a rollout replica streams at least its `{python} CriticFreeRLBudget.weight_shard_gb_str` weight shard from HBM at `{python} CriticFreeRLBudget.hbm_bw_str`, about `{python} CriticFreeRLBudget.decode_step_ms_str` per token before any KV reads, which only lengthen it. The longest response needs `{python} CriticFreeRLBudget.max_steps_str` decode steps, so the generation phase lasts at least `{python} CriticFreeRLBudget.gen_phase_s_str`. Because the mean response uses only `{python} CriticFreeRLBudget.slot_occupancy_pct_str` of those steps, about `{python} CriticFreeRLBudget.slot_idle_pct_str` of the batch's sequence-slot steps idle in the tail.
 4. **Weight sync**: Each GPU receives its `{python} CriticFreeRLBudget.weight_shard_gb_str` shard in parallel over its own link in about `{python} CriticFreeRLBudget.sync_time_s_str`, roughly `{python} CriticFreeRLBudget.sync_share_pct_str` of the generation-phase lower bound.
 
-**Systems insight**: Dropping the critics moves the binding constraint from static memory to the distribution of response lengths. The longer responses reclaim the freed memory as KV cache, weight synchronization is a small cost at this scale, and the tail idles most of the rollout slots. The fleet's levers for critic-free RL therefore act on length: capping response length, sampling more prompts than an update needs and discarding the slowest, or letting rollout run one update ahead of training at the cost of learning from responses of a slightly older policy.
+**Systems insight**: Dropping the critics moves the binding constraint from static memory to the distribution of response lengths. An engine that reserves KV cache for the full cap hands the freed memory straight back to that cache, weight synchronization is a small cost at this scale, and the tail idles most of the rollout slots. The fleet's levers for critic-free RL therefore act on length: capping response length, sampling more prompts than an update needs and discarding the slowest, or letting rollout run one update ahead of training at the cost of learning from responses of a slightly older policy.
 
 :::
 
