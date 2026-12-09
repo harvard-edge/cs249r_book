@@ -475,6 +475,7 @@ Thanks to these wonderful people who helped improve TinyTorch!
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/RinZ27"><img src="https://avatars.githubusercontent.com/u/222222878?v=4?v=4?s=80" width="80px;" alt="Rin"/><br /><sub><b>Rin</b></sub></a><br />🧑‍💻</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/prawalpokharel"><img src="https://avatars.githubusercontent.com/u/57414987?v=4?v=4?s=80" width="80px;" alt="Prawal Pokharel"/><br /><sub><b>Prawal Pokharel</b></sub></a><br />🔎</td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/cverrier"><img src="https://avatars.githubusercontent.com/u/17490658?v=4?v=4?s=80" width="80px;" alt="Clément Verrier"/><br /><sub><b>Clément Verrier</b></sub></a><br />🪲</td>
     </tr>
   </tbody>
 </table>
