@@ -99,7 +99,7 @@ In a GPU trace, this bottleneck appears as exposed communication intervals where
 A 1,024-GPU cluster that pauses every thirty minutes to flush a multi-terabyte checkpoint to shared storage turns expensive arithmetic capacity into idle wait time. This intersection captures the idle compute caused by orchestration and resilience mechanisms. While compute engines should remain saturated with arithmetic, coordination overhead repeatedly forces hardware into idle states. Three distinct mechanisms govern this intersection:
 
 1.  **Pipeline bubbles**: In pipeline parallelism (PP), stages idle during pipeline fill (warmup) and drain (cooldown). For $\PipelineParallelDegree$ pipeline stages and $\MicrobatchCount$ microbatches, the bubble fraction $\PipelineBubbleFraction = (\PipelineParallelDegree - 1)/(\PipelineParallelDegree - 1 + \MicrobatchCount)$ (@sec-appdx-comm-foundations-bubble-fraction) is accelerator time lost to idling; more microbatches or interleaved schedules shrink it.
-2.  **Checkpoint stalls**: Synchronous checkpoint writes that block the training loop to serialize terabytes of weights and optimizer states convert expensive compute time into storage wait time. Asynchronous checkpointing mitigates this by snapshotting host-pinned or local Non-Volatile Memory Express (NVMe) memory in milliseconds, delegating remote persistence to background I/O threads.
+2.  **Checkpoint stalls**: Synchronous checkpoint writes that block the training loop to serialize terabytes of weights and optimizer states convert expensive compute time into storage wait time. Asynchronous checkpointing mitigates this by pausing training only long enough to copy state into pinned host memory or onto local Non-Volatile Memory Express (NVMe) drives, delegating remote persistence to background I/O threads.
 3.  **Recovery rollback**: When a node fails in an $\DeviceCount$-device cluster, training halts and rolls back to the last valid checkpoint, squandering the arithmetic executed since that snapshot. Minimizing the failure blast radius through fast health heartbeats and dynamic node replacement bounds this compute loss (@sec-fault-tolerance-reliability, @sec-fleet-orchestration).
 
 ### Communication $\cap$ coordination {#sec-appdx-c3-taxonomy-comm-coord}
@@ -128,13 +128,13 @@ Just as single-node execution transforms the additive iron law into a maximum bo
 | **Hierarchical Collectives**       | $\FleetCommunicationTaxonomyAxis$ overlaps $\FleetCoordinationTaxonomyAxis$ | Partitions collective into local NVLink reduction and inter-node fabric transfer, isolating tail jitter  | Hierarchical NCCL communicators (@sec-collective-communication)                                 |
 | **Double-Buffered Data Streaming** | $\FleetComputeTaxonomyAxis$ overlaps $\FleetCommunicationTaxonomyAxis$      | Prefetches and decompresses next batch shard in pinned host memory while GPUs compute current batch      | Host pinned memory + async H2D transfer (@sec-data-storage)                                     |
 
-: **C$^3$ Overlap Techniques**: System techniques that hide communication or coordination behind useful computation, maximizing $\OverlappedTime$ in the Fleet Law. {#tbl-c3-overlap tbl-colwidths="[24,18,34,24]"}
+: **C$^3$ Overlap Techniques**: System techniques that hide one C$^3$ axis behind another. The four rows that overlap compute maximize $\OverlappedTime$ in the Fleet Law; hierarchical collectives instead shrink the exposed communication and synchronization terms by confining tail jitter to the fast intra-node domain. {#tbl-c3-overlap tbl-colwidths="[24,18,34,24]"}
 
 ### Storage as the persistent substrate {#sec-appdx-c3-taxonomy-storage-substrate}
 
 A common diagnostic question is why Storage does not appear as a fourth explicit coordinate in the C$^3$ taxonomy or as an independent $\Glyph{T_{\text{storage}}}$ term in the Fleet Law. The physical data center is procured around Compute, Network, and Storage (@sec-data-storage), yet at runtime storage devices execute no model arithmetic. Storage overhead therefore manifests dynamically through the three C$^3$ dimensions:
 
--  **In Compute ($\FleetComputeTaxonomyAxis$)**: High-throughput local NVMe drives function as the tier-3 extension of the accelerator memory hierarchy (below SRAM and HBM), serving parameter offloading (ZeRO-Offload) and activation spilling.
+-  **In Compute ($\FleetComputeTaxonomyAxis$)**: High-throughput local NVMe drives extend the accelerator memory hierarchy below HBM and host DRAM (Tier 2 of the storage hierarchy in @sec-storage-tier2-nvme), serving parameter and optimizer-state offloading (ZeRO-Infinity) and activation spilling.
 -  **In Communication ($\FleetCommunicationTaxonomyAxis$)**: Remote dataset streaming from parallel file systems (Lustre, GPFS) or object stores (S3, Ceph) shares cluster network bandwidth and network interface card (NIC) capacity with collective communication traffic.
 -  **In Coordination ($\FleetCoordinationTaxonomyAxis$)**: Durable distributed storage provides the persistent state anchor required for checkpoint serialization, node failover, and job rescheduling.
 
@@ -151,8 +151,8 @@ from mlsysim.fmt import fmt
 
 class C3TrafficLight:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────
-    mfu_low_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
-    mfu_high_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
+    mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
+    mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
 ```
 
 ## Rules of Thumb {#sec-appdx-c3-taxonomy-rules-of-thumb}
@@ -163,11 +163,11 @@ In the middle of a production incident, fast heuristics narrow the search space 
 
 Each C$^3$ axis has one headline metric, and its value against two thresholds sorts the axis into green, yellow, or red (@tbl-c3-traffic-light). Comparing observed MFU, communication fraction, and runtime goodput against these bands immediately isolates which subsystem warrants a deeper trace.
 
-| **C$^3$ axis**    | **Green (healthy)**                            | **Yellow (investigate)**                                                          | **Red (bottleneck)**                          |
-|:------------------|:-----------------------------------------------|:----------------------------------------------------------------------------------|:----------------------------------------------|
-| **Compute**       | MFU $>$ `{python} C3TrafficLight.mfu_high_str` | MFU `{python} C3TrafficLight.mfu_low_str`--`{python} C3TrafficLight.mfu_high_str` | MFU $<$ `{python} C3TrafficLight.mfu_low_str` |
-| **Communication** | Comm fraction $<$ 20%                          | Comm fraction 20--40%                                                             | Comm fraction $>$ 40%                         |
-| **Coordination**  | Runtime goodput $>$ 90%                        | Runtime goodput 75--90%                                                           | Runtime goodput $<$ 75%                       |
+| **C$^3$ axis**    | **Green (healthy)**                                | **Yellow (investigate)**                                                                  | **Red (bottleneck)**                              |
+|:------------------|:---------------------------------------------------|:------------------------------------------------------------------------------------------|:--------------------------------------------------|
+| **Compute**       | MFU $>$ `{python} C3TrafficLight.mfu_high_pct_str` | MFU `{python} C3TrafficLight.mfu_low_pct_str`--`{python} C3TrafficLight.mfu_high_pct_str` | MFU $<$ `{python} C3TrafficLight.mfu_low_pct_str` |
+| **Communication** | Comm fraction $<$ 20%                              | Comm fraction 20--40%                                                                     | Comm fraction $>$ 40%                             |
+| **Coordination**  | Runtime goodput $>$ 90%                            | Runtime goodput 75--90%                                                                   | Runtime goodput $<$ 75%                           |
 
 : **C$^3$ Traffic Light**: Quick triage thresholds for fleet-scale diagnosis. Green means the axis is healthy; yellow means it deserves investigation; red means it is the likely bottleneck. These thresholds assume well-optimized large-model training on current-generation hardware. {#tbl-c3-traffic-light}
 
@@ -246,10 +246,10 @@ class C3CaseStudies:
     case3_retained_pct_str = fmt_percent(case3_retained_share, precision=0, commas=False, style='prose')
     case3_coord_pct_str = fmt_percent(case3_coord_fraction, precision=0, commas=False, style='prose')
     case3_oh_scheduler_pct_str = fmt_percent(case3_oh_scheduler_pct, precision=0, commas=False, style='prose')
-    oh_pipeline_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
-    oh_checkpoint_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
-    oh_failure_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='prose')
-    oh_maintenance_str = fmt_percent(Ops.TrainingRunOverheads.Maintenance, precision=0, commas=False, style='prose')
+    oh_pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
+    oh_checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
+    oh_failure_pct_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='prose')
+    oh_maintenance_pct_str = fmt_percent(Ops.TrainingRunOverheads.Maintenance, precision=0, commas=False, style='prose')
     heartbeat_timeout_str = fmt_time(float(heartbeat_timeout_s), 'second', precision=0, commas=False, style='word')
     heartbeat_target_str = fmt_time(heartbeat_target_s, 'second', precision=0, commas=False, style='word')
 ```
@@ -276,7 +276,7 @@ If traces confirm inefficient local execution, target the compute axis across `{
 - **Operator fusion**: Use `torch.compile` or similar just-in-time (JIT) compilation to fuse element-wise operations and reduce kernel launch overhead.
 - **Batch size tuning**: If per-GPU batch size is too small, the matrix multiplications have insufficient arithmetic intensity to saturate the Tensor Cores.
 
-Raising MFU from `{python} C3CaseStudies.case1_mfu_pct_str` to `{python} C3CaseStudies.case1_target_mfu_pct_str` on the same hardware delivers `{python} C3CaseStudies.case1_target_mfu_pct_str`/`{python} C3CaseStudies.case1_mfu_pct_str` = `{python} C3CaseStudies.case1_target_gain_mult_str` more useful work, the equivalent of tripling the fleet without buying a single GPU. Because communication is already below 10 percent of step time, all of that per-device gain translates directly into faster step completion.
+Raising MFU from `{python} C3CaseStudies.case1_mfu_pct_str` to `{python} C3CaseStudies.case1_target_mfu_pct_str` on the same hardware delivers `{python} C3CaseStudies.case1_target_mfu_pct_str`/`{python} C3CaseStudies.case1_mfu_pct_str` = `{python} C3CaseStudies.case1_target_gain_mult_str` more useful work, the equivalent of tripling the fleet without buying a single GPU. Because communication is already below 10 percent of step time, most of that per-device gain reaches step completion, although the fixed communication time becomes a larger share of the shorter step.
 
 ### Case 2 on the communication wall {#sec-appdx-c3-taxonomy-case-2}
 
@@ -302,18 +302,18 @@ If communication were eliminated entirely, throughput would increase by `{python
 
 #### Symptom {.unnumbered}
 
-Even when both per-device compute and collective transfers are healthy, a shared-fleet `{python} C3CaseStudies.case3_n_gpus_str`-GPU training run shows `{python} C3CaseStudies.case3_mfu_pct_str` compute-phase model FLOPs utilization per device, measured only while kernels execute, and communication accounts for only `{python} C3CaseStudies.case3_comm_pct_str` of step time. Both figures look healthy. Yet only `{python} C3CaseStudies.case3_retained_pct_str` of wall time is left after the run's coordination overheads. That share is not a goodput factor, because it mixes losses that belong to different factors. Pipeline bubbles lie inside retained steps and are a program goodput loss, while checkpoints, recovery, maintenance, and preemption fall outside the steps (@sec-performance-engineering-goodput-boundaries). The remaining `{python} C3CaseStudies.case3_coord_pct_str` of wall time adds shared-fleet scheduler preemptions (`{python} C3CaseStudies.case3_oh_scheduler_pct_str` of wall time) on top of the four dedicated-cluster overhead categories in @tbl-fleet-overhead: checkpoint writes, failure recovery restarts, pipeline bubble idle time, and maintenance windows.
+Even when both per-device compute and collective transfers are healthy, a shared-fleet `{python} C3CaseStudies.case3_n_gpus_str`-GPU training run shows `{python} C3CaseStudies.case3_mfu_pct_str` compute-phase model FLOPs utilization per device, measured only while kernels execute, and communication accounts for only `{python} C3CaseStudies.case3_comm_pct_str` of step time. Neither figure falls in the red band of @tbl-c3-traffic-light. Yet only `{python} C3CaseStudies.case3_retained_pct_str` of wall time is left after the run's coordination overheads. That share is not a goodput factor, because it mixes losses that belong to different factors. Pipeline bubbles lie inside retained steps and are a program goodput loss, while checkpoints, recovery, maintenance, and preemption fall outside the steps (@sec-performance-engineering-goodput-boundaries). The remaining `{python} C3CaseStudies.case3_coord_pct_str` of wall time adds shared-fleet scheduler preemptions (`{python} C3CaseStudies.case3_oh_scheduler_pct_str` of wall time) on top of the four dedicated-cluster overhead categories in @tbl-fleet-overhead: checkpoint writes, failure recovery restarts, pipeline bubble idle time, and maintenance windows.
 
 #### Diagnosis {.unnumbered}
 
-The **Coordination**\index{C³ taxonomy!coordination} axis dominates. Although per-GPU computation and inter-node communication are both efficient, nonproductive overhead consumes `{python} C3CaseStudies.case3_coord_pct_str` of wall time. Scheduler preemptions take `{python} C3CaseStudies.case3_oh_scheduler_pct_str`, and failure recovery takes `{python} C3CaseStudies.oh_failure_str` (because at `{python} C3CaseStudies.case3_n_gpus_str` GPUs, GPU failures occur about every `{python} C3CaseStudies.case3_failure_interval_hours_str`). Pipeline bubbles take `{python} C3CaseStudies.oh_pipeline_str`, checkpoint writes take `{python} C3CaseStudies.oh_checkpoint_str`, and maintenance windows take `{python} C3CaseStudies.oh_maintenance_str`. Because faster arithmetic alone cannot recover this lost time, checkpoint bandwidth, recovery mechanisms, and scheduling must be evaluated against the specific overhead each can reduce.
+The **Coordination**\index{C³ taxonomy!coordination} axis dominates. Although per-GPU computation and inter-node communication are both efficient, nonproductive overhead consumes `{python} C3CaseStudies.case3_coord_pct_str` of wall time. Scheduler preemptions take `{python} C3CaseStudies.case3_oh_scheduler_pct_str`, and failure recovery takes `{python} C3CaseStudies.oh_failure_pct_str` (because at `{python} C3CaseStudies.case3_n_gpus_str` GPUs, GPU failures occur about every `{python} C3CaseStudies.case3_failure_interval_hours_str`). Pipeline bubbles take `{python} C3CaseStudies.oh_pipeline_pct_str`, checkpoint writes take `{python} C3CaseStudies.oh_checkpoint_pct_str`, and maintenance windows take `{python} C3CaseStudies.oh_maintenance_pct_str`. Because faster arithmetic alone cannot recover this lost time, checkpoint bandwidth, recovery mechanisms, and scheduling must be evaluated against the specific overhead each can reduce.
 
 #### The fix {.unnumbered}
 
 Target the coordination axis so that orchestration and fault-recovery events stop idling the healthy accelerators. Four operational changes attack both the in-step bubble losses and the out-of-step downtime:
 
-- **Asynchronous checkpointing**: Overlap checkpoint writes with the next training step, reducing visible checkpoint overhead from `{python} C3CaseStudies.oh_checkpoint_str` to near zero.
-- **Elastic training**: When a node fails, shrink the job and continue rather than halting all `{python} C3CaseStudies.case3_n_gpus_str` GPUs for recovery. Continuing on the surviving nodes converts the `{python} C3CaseStudies.oh_failure_str` failure recovery cost into a smaller throughput reduction.
+- **Asynchronous checkpointing**: Overlap checkpoint writes with the next training step, reducing visible checkpoint overhead from `{python} C3CaseStudies.oh_checkpoint_pct_str` to near zero.
+- **Elastic training**: When a node fails, shrink the job and continue rather than halting all `{python} C3CaseStudies.case3_n_gpus_str` GPUs for recovery. Continuing on the surviving nodes converts the `{python} C3CaseStudies.oh_failure_pct_str` failure recovery cost into a smaller throughput reduction.
 - **Pipeline schedule optimization**: Switch from GPipe to an interleaved 1F1B schedule to reduce bubble fraction, or increase microbatch count per pipeline flush.
 - **Faster failure detection**: Reduce heartbeat timeout from `{python} C3CaseStudies.heartbeat_timeout_str` to `{python} C3CaseStudies.heartbeat_target_str` with hardware-level health monitoring, cutting the idle time between failure occurrence and recovery initiation.
 
@@ -321,14 +321,14 @@ Target the coordination axis so that orchestration and fault-recovery events sto
 
 Each common fleet-scale failure mode first shows up as a user-visible symptom, and that symptom points to the C$^3$ axis most likely responsible (sometimes two), a measurement that confirms it, and an action (@tbl-c3-troubleshooting). Operators can match an observed cluster symptom to its primary C$^3$ axis, run the listed diagnostic check, and apply the corresponding engineering fix.
 
-| **Symptom**                                    |     **C$^3$ axis**    | **Diagnostic question**                                                      | **Measurement**                                                                       | **Action**                                                             |
-|:-----------------------------------------------|:---------------------:|:-----------------------------------------------------------------------------|:--------------------------------------------------------------------------------------|:-----------------------------------------------------------------------|
-| **Low MFU despite fast network**               |      **Compute**      | Are Tensor Cores engaged? Is batch size sufficient for arithmetic intensity? | Per-GPU kernel trace (Nsight/PyTorch Profiler)                                        | Enable mixed precision, increase per-GPU batch size                    |
-| **Throughput plateaus when adding GPUs**       |   **Communication**   | Does AllReduce time grow faster than computation shrinks?                    | NCCL trace, $\CommunicationComputeRatio$ ratio                                        | Gradient compression, hierarchical collectives, overlap                |
-| **Frequent job restarts**                      |    **Coordination**   | What is the cluster MTBF? Is detection fast enough?                          | Failure logs, MTBF calculation                                                        | Elastic training, faster detection, smaller blast radius               |
-| **High GPU-hours but slow progress**           |    **Coordination**   | What fraction of GPU-hours produce useful training steps?                    | Runtime goodput ($\UsefulTrainingTime/\AllocatedWallTime$)                            | Async checkpointing, reduce pipeline stages, eliminate scheduler churn |
-| **Scaling efficiency drops with cluster size** |     **Comm/Coord**    | Is the bottleneck network bandwidth or synchronization barriers?             | Separate $\CommunicationTime(\DeviceCount)$ from $\SynchronizationTime(\DeviceCount)$ | If comm: compress or overlap. If coord: async methods                  |
-| **Stragglers slow entire job**                 | **Comm $\cap$ Coord** | Is one node consistently last to reach the AllReduce barrier?                | Per-node step time histogram                                                          | Straggler detection + replacement, bounded staleness, backup workers   |
+| **Symptom**                                    |     **C$^3$ axis**    | **Diagnostic question**                                                      | **Measurement**                                                                       | **Action**                                                           |
+|:-----------------------------------------------|:---------------------:|:-----------------------------------------------------------------------------|:--------------------------------------------------------------------------------------|:---------------------------------------------------------------------|
+| **Low MFU despite fast network**               |      **Compute**      | Are Tensor Cores engaged? Is batch size sufficient for arithmetic intensity? | Per-GPU kernel trace (Nsight/PyTorch Profiler)                                        | Enable mixed precision, increase per-GPU batch size                  |
+| **Throughput plateaus when adding GPUs**       |   **Communication**   | Does AllReduce time grow faster than computation shrinks?                    | NCCL trace, $\CommunicationComputeRatio$ ratio                                        | Gradient compression, hierarchical collectives, overlap              |
+| **Frequent job restarts**                      |    **Coordination**   | What is the cluster MTBF? Is detection fast enough?                          | Failure logs, MTBF calculation                                                        | Elastic training, faster detection, smaller blast radius             |
+| **High GPU-hours but slow progress**           |    **Coordination**   | What fraction of GPU-hours produce useful training steps?                    | Runtime goodput ($\UsefulTrainingTime/\AllocatedWallTime$)                            | Async checkpointing, faster recovery, eliminate scheduler churn      |
+| **Scaling efficiency drops with cluster size** |     **Comm/Coord**    | Is the bottleneck network bandwidth or synchronization barriers?             | Separate $\CommunicationTime(\DeviceCount)$ from $\SynchronizationTime(\DeviceCount)$ | If comm: compress or overlap. If coord: async methods                |
+| **Stragglers slow entire job**                 | **Comm $\cap$ Coord** | Is one node consistently last to reach the AllReduce barrier?                | Per-node step time histogram                                                          | Straggler detection + replacement, bounded staleness, backup workers |
 
 : **C$^3$ Troubleshooting Matrix**: Root cause identification and remediation for common fleet-scale bottlenecks. Each row connects a user-visible symptom to the C$^3$ axis most likely responsible, reducing the search space before reaching for a profiler. {#tbl-c3-troubleshooting tbl-colwidths="[22,12,23,20,23]"}
 
@@ -338,7 +338,7 @@ Confirming a candidate C$^3$ bottleneck requires inspecting the layer where that
 
 | **C$^3$ axis**    |                   **Key metric**                   | **Primary tool**                               | **Secondary tool**                                         |
 |:------------------|:--------------------------------------------------:|:-----------------------------------------------|:-----------------------------------------------------------|
-| **Compute**       |              MFU, kernel utilization               | PyTorch Profiler (TensorBoard plugin)          | Nsight Compute (per-kernel roofline analysis)              |
+| **Compute**       |              MFU, kernel utilization               | PyTorch Profiler (Perfetto trace viewer)       | Nsight Compute (per-kernel roofline analysis)              |
 | **Communication** | AllReduce time, $\CommunicationComputeRatio$ ratio | NCCL debug logs (`NCCL_DEBUG=INFO`)            | Nsight Systems (timeline), `ibstat`/`perfquery` (IB)       |
 | **Coordination**  |           Runtime goodput, restart count           | Cluster scheduler logs (Slurm, K8s event logs) | Custom goodput dashboards (for example, Google ML Goodput) |
 
@@ -352,21 +352,21 @@ Confirming a candidate C$^3$ bottleneck requires inspecting the layer where that
 
 class C3Scorecard:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────
-    mfu_low_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
-    mfu_high_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
-    eff_256_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, precision=0, commas=False, style='symbol')
-    eff_8192_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=0, commas=False, style='symbol')
+    mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
+    mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
+    eff_256_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, precision=0, commas=False, style='symbol')
+    eff_8192_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=0, commas=False, style='symbol')
 ```
 
 ## C$^3$ Scorecard {#sec-appdx-c3-taxonomy-scorecard}
 
 Once profiling tools supply the raw counters, three fleet-level efficiency ratios extend the single-machine scorecard (@sec-appdx-dam-taxonomy-dam-scorecard) to grade distributed cluster health against production thresholds (@tbl-c3-scorecard).
 
-| **C$^3$ axis**    |                   **Metric**                  |                                                   **Definition**                                                  |            **Failing grade**            |            **Passing grade**            |
-|:------------------|:---------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------:|:---------------------------------------:|:---------------------------------------:|
-| **Compute**       |                    **MFU**                    |                   $\frac{\UsefulModelFlops}{\DeviceCount\PeakRate \times \DistributedStepTime}$                   |  $<$ `{python} C3Scorecard.mfu_low_str` | $>$ `{python} C3Scorecard.mfu_high_str` |
-| **Communication** | **Scaling Efficiency** ($\ScalingEfficiency$) |                       $\frac{\SingleDeviceRunTime}{\DeviceCount\times \MultiDeviceRunTime}$                       | $<$ `{python} C3Scorecard.eff_8192_str` |  $>$ `{python} C3Scorecard.eff_256_str` |
-| **Coordination**  |    **Runtime Goodput** ($\RuntimeGoodput$)    | $\frac{\UsefulTrainingTime}{\AllocatedWallTime}$, retained steps at the job's fault-free step rate over held time |                 $<$ 75%                 |                 $>$ 90%                 |
+| **C$^3$ axis**    |                   **Metric**                  |                                                   **Definition**                                                  |              **Failing grade**              |              **Passing grade**              |
+|:------------------|:---------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------:|:-------------------------------------------:|:-------------------------------------------:|
+| **Compute**       |                    **MFU**                    |                   $\frac{\UsefulModelFlops}{\DeviceCount\PeakRate \times \DistributedStepTime}$                   |  $<$ `{python} C3Scorecard.mfu_low_pct_str` | $>$ `{python} C3Scorecard.mfu_high_pct_str` |
+| **Communication** | **Scaling Efficiency** ($\ScalingEfficiency$) |                       $\frac{\SingleDeviceRunTime}{\DeviceCount\times \MultiDeviceRunTime}$                       | $<$ `{python} C3Scorecard.eff_8192_pct_str` |  $>$ `{python} C3Scorecard.eff_256_pct_str` |
+| **Coordination**  |    **Runtime Goodput** ($\RuntimeGoodput$)    | $\frac{\UsefulTrainingTime}{\AllocatedWallTime}$, retained steps at the job's fault-free step rate over held time |                   $<$ 75%                   |                   $>$ 90%                   |
 
 : **The C$^3$ Efficiency Rubric**: Use these three numbers to characterize fleet health. The MFU denominator uses aggregate fleet peak, written as $\DeviceCount\PeakRate$ when $\PeakRate$ is a per-device value. These illustrative thresholds guide investigation; passing all three does not prove that inexpensive optimizations are exhausted. {#tbl-c3-scorecard tbl-colwidths="[16,21,29,17,17]"}
 
@@ -411,11 +411,11 @@ Once the decision tree isolates the anomalous hardware or OS counter, pairing th
 
 The fleet diagnostic scorecard in @tbl-c3-dam-scorecard carries each single-node Data, Algorithm, and Machine (D·A·M) concern to the fleet telemetry that exposes it, the C$^3$ axes it affects, and a target benchmark. Each row links a single-node resource category to the cluster-level telemetry signal and target benchmark that govern distributed execution.
 
-| **D·A·M axis**             | **Fleet telemetry signal**                                                                       | **C$^3$ axis**                 | **Target efficiency benchmark**                                                                                                                             |
-|:---------------------------|:-------------------------------------------------------------------------------------------------|:-------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Data ($\text{D}$)**      | Network fabric RX/TX saturation, storage write I/O wait times                                    | **Communication/Coordination** | I/O wait time $< 2\%$ of step time; NCCL ring bandwidth $> 85\%$ of fabric peak                                                                             |
-| **Algorithm ($\text{A}$)** | Pipeline bubble idle fraction, partitioning imbalance across stages                              | **Compute/Coordination**       | Pipeline bubble fraction $< 20\%$ under the balanced-stage model                                                                                            |
-| **Machine ($\text{M}$)**   | Model FLOPs utilization (MFU), PCIe AER errors, thermal and power throttling, node health alerts | **Compute/Coordination**       | MFU $>$ `{python} C3Scorecard.mfu_high_str`; thermal throttle events $= 0$; PCIe link width held at maximum (Gen 5 x16); faulty nodes drained automatically |
+| **D·A·M axis**             | **Fleet telemetry signal**                                                                       | **C$^3$ axis**                 | **Target efficiency benchmark**                                                                                                                                 |
+|:---------------------------|:-------------------------------------------------------------------------------------------------|:-------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Data ($\text{D}$)**      | Network fabric RX/TX saturation, storage write I/O wait times                                    | **Communication/Coordination** | I/O wait time $< 2\%$ of step time; NCCL ring bandwidth $> 85\%$ of fabric peak                                                                                 |
+| **Algorithm ($\text{A}$)** | Pipeline bubble idle fraction, partitioning imbalance across stages                              | **Compute/Coordination**       | Pipeline bubble fraction $< 20\%$ under the balanced-stage model                                                                                                |
+| **Machine ($\text{M}$)**   | Model FLOPs utilization (MFU), PCIe AER errors, thermal and power throttling, node health alerts | **Compute/Coordination**       | MFU $>$ `{python} C3Scorecard.mfu_high_pct_str`; thermal throttle events $= 0$; PCIe link width held at maximum (Gen 5 x16); faulty nodes drained automatically |
 
 : **Fleet Diagnostic Scorecard**: Each single-node D·A·M concern maps to the fleet telemetry that exposes it and to the C$^3$ axes it affects. {#tbl-c3-dam-scorecard}
 
@@ -508,8 +508,8 @@ class C3SummaryRecap:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────
     case3_coord_pct_str = fmt_percent(case3_coord_fraction, precision=0, commas=False, style='prose')
     eff_fraction_pct_str = fmt_percent(eff_fraction, precision=1, commas=False, style='prose')
-    mfu_high_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
-    eff_256_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, precision=0, commas=False, style='prose')
+    mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
+    eff_256_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, precision=0, commas=False, style='prose')
     fleet_gpu_count_str = fmt(fleet_gpu_count, precision=0)
 ```
 

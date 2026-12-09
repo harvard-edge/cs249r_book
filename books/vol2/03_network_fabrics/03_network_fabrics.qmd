@@ -557,7 +557,7 @@ class SpineOpticsCost:
     dac_cost_usd_str = fmt_usd(dac_cost, precision=0, commas=False)
     aoc_cost_usd_str = fmt_usd(aoc_cost, precision=0, commas=False)
     link_power_w_str = fmt_power(link_power, unit=watt, precision=0, commas=False)
-    total_cost_musd_str = fmt_usd(total_cost, precision=0, commas=False, scale="million")
+    total_cost_musd_usd_str = fmt_usd(total_cost, precision=0, commas=False, scale="million")
     total_power_kw_str = fmt_power(total_power, unit=kW, precision=0, commas=False)
     rack_power_range_str = fmt_qty_range(rack_power_low, rack_power_high, kW, precision=0, commas=False)
 ```
@@ -578,7 +578,7 @@ The high-speed copper and optical paths considered here both include FEC\index{F
 
 ::: {#psp-network-fabrics-cost-distance .callout-perspective title="The cost of distance"}
 
-In an ML fleet, distance is money. Assuming two spine-layer optical links per accelerator, a cluster of `{python} SpineOpticsCost.cluster_gpus_str` requires ~`{python} SpineOpticsCost.n_links_str` optical links at the spine layer alone. At `{python} SpineOpticsCost.link_cost_usd_str` per complete link, that represents `{python} SpineOpticsCost.total_cost_musd_str` in cabling. For power, count one selected spine-side pluggable module per link at `{python} SpineOpticsCost.link_power_w_str` per module\index{Pluggable optics!transceiver power}, giving `{python} SpineOpticsCost.total_power_kw_str` for those endpoints alone. Each optical link also has a module at its opposite end; this subtotal excludes those modules, switch electronics, and cooling, so it is not the full fabric power budget. The cost dictates cluster geometry\index{Cluster!geometry}: architects pack accelerators as densely as possible (`{python} SpineOpticsCost.rack_power_range_str` per rack) to maximize cheap copper and minimize expensive optics.
+In an ML fleet, distance is money. Assuming two spine-layer optical links per accelerator, a cluster of `{python} SpineOpticsCost.cluster_gpus_str` requires ~`{python} SpineOpticsCost.n_links_str` optical links at the spine layer alone. At `{python} SpineOpticsCost.link_cost_usd_str` per complete link, that represents `{python} SpineOpticsCost.total_cost_musd_usd_str` in cabling. For power, count one selected spine-side pluggable module per link at `{python} SpineOpticsCost.link_power_w_str` per module\index{Pluggable optics!transceiver power}, giving `{python} SpineOpticsCost.total_power_kw_str` for those endpoints alone. Each optical link also has a module at its opposite end; this subtotal excludes those modules, switch electronics, and cooling, so it is not the full fabric power budget. The cost dictates cluster geometry\index{Cluster!geometry}: architects pack accelerators as densely as possible (`{python} SpineOpticsCost.rack_power_range_str` per rack) to maximize cheap copper and minimize expensive optics.
 
 :::
 
@@ -1220,7 +1220,7 @@ class NetworkTransportBridgeRecap:
     n_gpus_str = fmt_count(Systems.Clusters.Training_1K.total_accelerators, commas=True, label="GPU")
 ```
 
-The $\MessageStartupLatency$-$\LinkBandwidth$ model quantifies the speed of a single link, but the 175B-parameter model requires `{python} NetworkTransportBridgeRecap.n_gpus_str` to work in concert. Scaling these transport primitives from a pair of nodes to a warehouse-scale supercomputer demands a **network topology**\index{Network topology!definition}: a specific pattern of connections that maximizes $\BisectionBandwidth$ while minimizing the hop count and cabling cost for global collective operations.
+The $\MessageStartupLatency$-$\LinkBandwidth$ model quantifies the speed of a single link, but the 175B-parameter model requires `{python} NetworkTransportBridgeRecap.n_gpus_str` to work in concert. Scaling these transport primitives from a pair of nodes to a warehouse-scale supercomputer demands a **network topology**\index{Network topology!definition}: the pattern of links and switches that connects the endpoints, which fixes the $\BisectionBandwidth$, hop count, and cabling cost that global collective operations inherit.
 
 ## Level 3 Switch and Topology {#sec-network-fabrics-topology}
 
@@ -1353,7 +1353,7 @@ class BisectionDefinitionExample:
 ***Bisection bandwidth***\index{Bisection bandwidth!definition} is a network topology metric defined as the minimum aggregate link capacity crossing any partition that divides the cluster into two equal halves, representing the worst-case throughput ceiling for traffic that must cross that partition, including global collectives.
 
 1.  **Significance**: Bisection bandwidth $\BisectionBandwidth$ directly sets the cluster-scale bandwidth ceiling for global synchronization. A `{python} BisectionDefinitionExample.gpus_value_str`-GPU fat-tree with `{python} BisectionDefinitionExample.link_gbit_per_s_str` links at 1:1 subscription provides `{python} BisectionDefinitionExample.bisect_1_1_math` per direction; a `{python} BisectionDefinitionExample.oversub_ratio_str`:1 oversubscribed spine reduces this to `{python} BisectionDefinitionExample.bisect_4_1_tb_per_s_str`, increasing the transfer-time lower bound for a fixed cut-crossing payload by `{python} BisectionDefinitionExample.slowdown_mult_str`. Actual AllReduce slowdown depends on rank placement, the collective schedule, and which links are saturated.
-2.  **Distinction**: Unlike aggregate bandwidth (the sum of all edge link speeds, which can be high even in a poorly connected topology), $\BisectionBandwidth$ measures global connectivity. A star topology with 1,000 edge links all meeting at one central switch has high aggregate bandwidth but $\BisectionBandwidth$ limited by that switch's backplane capacity.
+2.  **Distinction**: Unlike aggregate bandwidth (the sum of all edge link speeds, which can be high even in a poorly connected topology), $\BisectionBandwidth$ measures global connectivity. A two-level tree in which each rack reaches a single root switch through one full-rate uplink has high aggregate bandwidth across its edge links, but a cut that splits the racks in half crosses only the uplinks of the racks on the side opposite the root, so $\BisectionBandwidth$ is a small fraction of the edge-link total.
 3.  **Common pitfall**: A frequent misconception is that adding more leaf switches always increases $\BisectionBandwidth$. In a three-tier fat-tree, oversubscribing the spine layer (giving each spine switch fewer uplinks to the core than downlinks to its leaves) reduces $\BisectionBandwidth$ below the edge-link total regardless of how many leaf switches are present.
 
 :::
@@ -1398,7 +1398,7 @@ The ToR provides non-blocking bandwidth within a single rack, but connecting the
 
 ::: {#dfn-network-fabrics-fat-tree .callout-definition title="Fat-tree"}
 
-***Fat-tree***\index{Fat-tree!definition}\index{Clos network|see{Fat-tree}} is a hierarchical ML cluster network topology in which the number of parallel paths (and therefore aggregate cross-sectional capacity) increases at each switch tier toward the spine, providing full $\BisectionBandwidth$ and multiple equal-cost routes between any two nodes [@al-fares2008].
+***Fat-tree***\index{Fat-tree!definition}\index{Clos network|see{Fat-tree}} is a hierarchical ML cluster network topology in which the number of parallel paths (and therefore aggregate cross-sectional capacity) increases at each switch tier toward the spine, so that a non-blocking (1:1) configuration provides full $\BisectionBandwidth$ and multiple equal-cost routes between any two nodes [@al-fares2008].
 
 1.  **Significance**: A $\SwitchRadix$-ary fat-tree built from radix-$\SwitchRadix$ switches supports $\SwitchRadix^2/2$ hosts in a standalone two-tier configuration and $\SwitchRadix^3/4$ hosts in a three-tier configuration with full $\BisectionBandwidth$. With `{python} NetworkTopologyRadixRecap.radix_str`-port switches, a standalone two-tier fabric supports `{python} NetworkTopologyRadixRecap.two_tier_hosts_str` GPUs and a three-tier fabric supports `{python} NetworkTopologyRadixRecap.three_tier_hosts_str` hosts. This full-bisection guarantee is a capacity bound for suitable routing and admissible traffic; it does not eliminate endpoint contention or guarantee that a particular AllReduce implementation reaches line rate.
 2.  **Distinction**: Unlike a standard tree (where bandwidth at the root is a single bottleneck shared by all leaves), a fat-tree replaces each root with multiple spine switches whose combined uplink capacity matches the total edge bandwidth, eliminating the bottleneck.
@@ -1415,7 +1415,7 @@ A three-tier radix-4 fabric ($\SwitchRadix=4$) shows the non-blocking structure 
 
 The fat-tree[^fn-fattree-clos-network]\index{Fat-tree!bisection bandwidth} is a common default for ML clusters because a non-blocking design can provide full $\BisectionBandwidth$ across arbitrary partitions. This capacity benefits global AllReduce even though implementations such as rings and trees do not require every pair of ranks to communicate at once. The number of hosts that the guarantee can cover depends on switch radix and tier count.
 
-[^fn-fattree-clos-network]: **Fat-tree (Clos network)**\index{Fat-tree!Clos origin}: The underlying multi-stage switching theory was invented by @clos1953 at Bell Labs to minimize the number of electromechanical crosspoints in telephone exchanges. @leiserson1985 at MIT generalized the concept as the "fat-tree," where the tree is "fat" because link bandwidth increases toward the root, proving it could emulate any network of equal hardware volume. The same cost-minimization logic that drove 1950s telephony now drives ML cluster design: minimize switch count while guaranteeing non-blocking connectivity for global AllReduce.
+[^fn-fattree-clos-network]: **Fat-tree (Clos network)**\index{Fat-tree!Clos origin}: The underlying multi-stage switching theory was invented by @clos1953 at Bell Labs to minimize the number of electromechanical crosspoints in telephone exchanges. @leiserson1985 at MIT generalized the concept as the "fat-tree," where the tree is "fat" because link bandwidth increases toward the root, proving it could emulate any network of equal hardware volume with at most a polylogarithmic slowdown. The same cost-minimization logic that drove 1950s telephony now drives ML cluster design: minimize switch count while guaranteeing non-blocking connectivity for global AllReduce.
 
 ```{python}
 #| echo: false
@@ -1464,10 +1464,10 @@ class FatTreeScaling:
     fat_tree_two_tier_hosts_str = fmt_int(fat_tree_two_tier_hosts_val, commas=True)
     fat_tree_pod_hosts_str = fmt_int(fat_tree_pod_hosts_val, commas=True)
     fat_tree_switches_str = fmt_int(fat_tree_switches_val, commas=True)
-    switch_cost_low_str = fmt_usd(switch_cost_low, precision=0)
-    switch_cost_high_str = fmt_usd(switch_cost_high, precision=0)
-    infra_cost_low_m_str = fmt_usd(infra_cost_low, precision=0, commas=False, scale="M")
-    infra_cost_high_m_str = fmt_usd(infra_cost_high, precision=0, commas=False, scale="M")
+    switch_cost_low_usd_str = fmt_usd(switch_cost_low, precision=0)
+    switch_cost_high_usd_str = fmt_usd(switch_cost_high, precision=0)
+    infra_cost_low_m_usd_str = fmt_usd(infra_cost_low, precision=0, commas=False, scale="M")
+    infra_cost_high_m_usd_str = fmt_usd(infra_cost_high, precision=0, commas=False, scale="M")
     scale_out_hosts_str = fmt_int(scale_out_hosts_val, commas=True)
     scale_out_pods_word_str = MarkdownStr("four")  # guarded above
 ```
@@ -1548,9 +1548,9 @@ class BisectionScaling:
     bbs_slowdown_mult_str = fmt_multiple(slowdown, commas=False, precision=0)
     bbs_time_1_1_s_str = fmt_time(time_1_1, second, precision=3, commas=False)
     bbs_time_4_1_s_str = fmt_time(time_4_1, second, precision=3, commas=False)
-    bbs_cluster_cost_m_str = fmt_usd(cluster_cost, precision=0, commas=False, scale="M")
+    bbs_cluster_cost_m_usd_str = fmt_usd(cluster_cost, precision=0, commas=False, scale="M")
     bbs_comm_fraction_pct_str = fmt_percent(comm_fraction, precision=0, commas=False, style='prose')
-    bbs_waste_m_str = fmt_usd(waste, precision=1, commas=False, scale="M")
+    bbs_waste_m_usd_str = fmt_usd(waste, precision=1, commas=False, scale="M")
 ```
 
 ```{python}
@@ -1578,7 +1578,7 @@ class BisectionThroughputStep:
 
 ::: {#nbk-network-fabrics-bisection-bandwidth-cost-oversubscription .callout-notebook title="Bisection bandwidth: The cost of oversubscription"}
 
-**Problem**: A cluster designer is choosing between a "non-blocking" (1:1) fat-tree and a "cost-optimized" (`{python} BisectionScaling.bbs_oversubscription_ratio_str`:1) spine for a `{python} BisectionScaling.bbs_cluster_cost_m_str` cluster of `{python} BisectionScaling.bbs_n_gpus_str`. This is a separate economics scenario rather than the running 175B job: each GPU contributes a `{python} BisectionScaling.bbs_gradient_gb_str` gradient payload, and the workload is assumed to spend $\CommunicationTimeFraction=$ `{python} BisectionScaling.bbs_comm_fraction_pct_str` of each step communicating. That share is a scenario input. It is larger than the 13 percent of the illustrative schedule in @fig-bandwidth-cliff-gantt, and neither is a measured share of the reference job. How much slower will the AllReduce be on the cheaper network, and what does that cost?
+**Problem**: A cluster designer is choosing between a "non-blocking" (1:1) fat-tree and a "cost-optimized" (`{python} BisectionScaling.bbs_oversubscription_ratio_str`:1) spine for a `{python} BisectionScaling.bbs_cluster_cost_m_usd_str` cluster of `{python} BisectionScaling.bbs_n_gpus_str`. This is a separate economics scenario rather than the running 175B job: each GPU contributes a `{python} BisectionScaling.bbs_gradient_gb_str` gradient payload, and the workload is assumed to spend $\CommunicationTimeFraction=$ `{python} BisectionScaling.bbs_comm_fraction_pct_str` of each step communicating. That share is a scenario input. It is larger than the 13 percent of the illustrative schedule in @fig-bandwidth-cliff-gantt, and neither is a measured share of the reference job. How much slower will the AllReduce be on the cheaper network, and what does that cost?
 
 **Math**:
 Bisection bandwidth ($\BisectionBandwidth$) is the minimum pipe diameter between halves of the cluster.
@@ -1589,9 +1589,9 @@ Assume a unidirectional ring whose ranks alternate between the two halves of the
 2. **Oversubscribed (`{python} BisectionScaling.bbs_oversubscription_ratio_str`:1)**: $\BisectionBandwidth =$ `{python} BisectionScaling.bbs_bw_1_1_gb_per_s_str` divided by `{python} BisectionScaling.bbs_oversubscription_ratio_str` = `{python} BisectionScaling.bbs_bw_4_1_gb_per_s_str` per direction.
    - Time: `{python} BisectionScaling.bbs_total_data_gb_str` / `{python} BisectionScaling.bbs_bw_4_1_gb_per_s_str` $\approx$ `{python} BisectionScaling.bbs_time_4_1_s_str`.
 3. **Throughput**: If the communication share stretches by the slowdown factor $\CommunicationSlowdownFactor$ while computation stays fixed, then `{python} BisectionThroughputStep.rel_eq_math`, a loss of about `{python} BisectionThroughputStep.loss_pct_str` of cluster throughput.
-4. **Cost**: That loss times the `{python} BisectionScaling.bbs_cluster_cost_m_str` capital cost is about `{python} BisectionScaling.bbs_waste_m_str`.
+4. **Cost**: That loss times the `{python} BisectionScaling.bbs_cluster_cost_m_usd_str` capital cost is about `{python} BisectionScaling.bbs_waste_m_usd_str`.
 
-**Systems insight**: For this cut-saturating placement, saving money on spine switches creates a `{python} BisectionScaling.bbs_slowdown_mult_str` bottleneck for global synchronization, and on a `{python} BisectionScaling.bbs_cluster_cost_m_str` cluster that bottleneck idles about `{python} BisectionScaling.bbs_waste_m_str` of compute. The same formula gives the `{python} NonBlockingOversubscription.throughput_loss_pct_str` loss of the `{python} NonBlockingOversubscription.oversub_ratio_str`:1 spine in the non-blocking definition. This is an equivalent-capacity cost under the stated workload assumptions, not a direct equipment loss. Oversubscription must be evaluated against the collective traffic actually crossing the constrained cut.
+**Systems insight**: For this cut-saturating placement, saving money on spine switches creates a `{python} BisectionScaling.bbs_slowdown_mult_str` bottleneck for global synchronization, and on a `{python} BisectionScaling.bbs_cluster_cost_m_usd_str` cluster that bottleneck idles about `{python} BisectionScaling.bbs_waste_m_usd_str` of compute. The same formula gives the `{python} NonBlockingOversubscription.throughput_loss_pct_str` loss of the `{python} NonBlockingOversubscription.oversub_ratio_str`:1 spine in the non-blocking definition. This is an equivalent-capacity cost under the stated workload assumptions, not a direct equipment loss. Oversubscription must be evaluated against the collective traffic actually crossing the constrained cut.
 
 :::
 
@@ -1599,7 +1599,7 @@ Assume a unidirectional ring whose ranks alternate between the two halves of the
 ⇄ **Contrast:** The 175B reference step in @sec-introduction-energyscale-invariant-a0d6 uses 3D parallelism and hides 85 percent of its data-parallel gradient exchange behind backward computation, leaving roughly 9 to 11 percent exposed communication rather than the `{python} BisectionScaling.bbs_comm_fraction_pct_str` share assumed here. At 8,192 GPUs, pipeline idle time becomes the larger overhead.
 :::
 
-The subscription ratio at each tier therefore determines whether a fat-tree can sustain global collectives, and the tier count determines how far it can grow. Scaling beyond the `{python} FatTreeScaling.fat_tree_two_tier_hosts_str`-host two-tier limit requires a three-tier architecture with core switches, enabling the fabric to reach `{python} FatTreeScaling.fat_tree_hosts_str` hosts, but the added scale carries both cost and latency. Each of the $\SwitchRadix$ pods contains $\SwitchRadix/2$ leaf switches and $\SwitchRadix/2$ spine switches ($\SwitchRadix^2$ switches across all pods), and their $\SwitchRadix/2$ spines each send $\SwitchRadix/2$ uplinks into $(\SwitchRadix/2)^2 = \SwitchRadix^2/4$ core switches. A non-blocking $\SwitchRadix=64$ three-tier tree therefore requires $5\SwitchRadix^2/4 =$ `{python} FatTreeScaling.fat_tree_switches_str` switches across the core, spine, and leaf layers. At `{python} FatTreeScaling.switch_cost_low_str` to `{python} FatTreeScaling.switch_cost_high_str` per switch, the switching layer alone represents `{python} FatTreeScaling.infra_cost_low_m_str` to `{python} FatTreeScaling.infra_cost_high_m_str`. Typical hop counts\index{Hop count!fat-tree tiers} also rise, from two inter-switch links and three switch traversals for intra-pod traffic (leaf-spine-leaf) to four inter-switch links and five switch traversals for inter-pod traffic (leaf-spine-core-spine-leaf), adding serialization delay and switch processing time to the $\MessageStartupLatency$ latency term across thousands of synchronization steps. Rail-optimized topologies respond to both pressures by matching the physical cabling pattern to the collective communication pattern.
+The subscription ratio at each tier therefore determines whether a fat-tree can sustain global collectives, and the tier count determines how far it can grow. Scaling beyond the `{python} FatTreeScaling.fat_tree_two_tier_hosts_str`-host two-tier limit requires a three-tier architecture with core switches, enabling the fabric to reach `{python} FatTreeScaling.fat_tree_hosts_str` hosts, but the added scale carries both cost and latency. Each of the $\SwitchRadix$ pods contains $\SwitchRadix/2$ leaf switches and $\SwitchRadix/2$ spine switches ($\SwitchRadix^2$ switches across all pods), and their $\SwitchRadix/2$ spines each send $\SwitchRadix/2$ uplinks into $(\SwitchRadix/2)^2 = \SwitchRadix^2/4$ core switches. A non-blocking $\SwitchRadix=64$ three-tier tree therefore requires $5\SwitchRadix^2/4 =$ `{python} FatTreeScaling.fat_tree_switches_str` switches across the core, spine, and leaf layers. At `{python} FatTreeScaling.switch_cost_low_usd_str` to `{python} FatTreeScaling.switch_cost_high_usd_str` per switch, the switching layer alone represents `{python} FatTreeScaling.infra_cost_low_m_usd_str` to `{python} FatTreeScaling.infra_cost_high_m_usd_str`. Typical hop counts\index{Hop count!fat-tree tiers} also rise, from two inter-switch links and three switch traversals for intra-pod traffic (leaf-spine-leaf) to four inter-switch links and five switch traversals for inter-pod traffic (leaf-spine-core-spine-leaf), adding serialization delay and switch processing time to the $\MessageStartupLatency$ latency term across thousands of synchronization steps. Rail-optimized topologies respond to both pressures by matching the physical cabling pattern to the collective communication pattern.
 
 ::: {#chk-network-fabrics-fat-tree-topologies .callout-checkpoint title="Fat-tree topologies"}
 
@@ -1846,15 +1846,15 @@ class TopologyScenario:
     dragonfly_tb_str = fmt_bandwidth(dragonfly_bisect, unit=TB / second, precision=1, commas=False)
     torus_tb_str = fmt_bandwidth(torus_bisect, unit=TB / second, precision=1, commas=False)
     rail_tb_str = fmt_bandwidth(rail_bisect, unit=TB / second, precision=1, commas=False)
-    fat_tree_cost_str = fmt_usd(cost_per_gbps["fat_tree"], precision=0 if float(cost_per_gbps["fat_tree"]).is_integer() else 1, commas=False)
-    dragonfly_cost_str = fmt_usd(cost_per_gbps["dragonfly"], precision=0 if float(cost_per_gbps["dragonfly"]).is_integer() else 1, commas=False)
-    torus_cost_str = fmt_usd(cost_per_gbps["torus"], precision=0 if float(cost_per_gbps["torus"]).is_integer() else 1, commas=False)
-    rail_cost_str = fmt_usd(cost_per_gbps["rail"], precision=0 if float(cost_per_gbps["rail"]).is_integer() else 1, commas=False)
+    fat_tree_cost_usd_str = fmt_usd(cost_per_gbps["fat_tree"], precision=0 if float(cost_per_gbps["fat_tree"]).is_integer() else 1, commas=False)
+    dragonfly_cost_usd_str = fmt_usd(cost_per_gbps["dragonfly"], precision=0 if float(cost_per_gbps["dragonfly"]).is_integer() else 1, commas=False)
+    torus_cost_usd_str = fmt_usd(cost_per_gbps["torus"], precision=0 if float(cost_per_gbps["torus"]).is_integer() else 1, commas=False)
+    rail_cost_usd_str = fmt_usd(cost_per_gbps["rail"], precision=0 if float(cost_per_gbps["rail"]).is_integer() else 1, commas=False)
 ```
 
-At the scale of the `{python} TopologyScenario.n_gpus_str`-GPU reference cluster, the four families range in cut capacity from `{python} TopologyScenario.fat_tree_tb_str` in the non-blocking fat-tree down to `{python} TopologyScenario.torus_tb_str` in a 3D torus, while an assumed interconnect cost per Gb/s of bisection bandwidth runs from `{python} TopologyScenario.torus_cost_str`/Gb/s for the switchless torus to `{python} TopologyScenario.dragonfly_cost_str`/Gb/s for the tapered dragonfly (@fig-network-topologies). The cheapest capacity is also the least capacity, which is the trade every topology decision prices. The dragonfly's assumed cost per Gb/s is the highest here because its savings come from replacing long optical runs and switch tiers at large scale, which @kim2008 reports for systems of at least 16,000 terminals; at `{python} TopologyScenario.n_gpus_str` GPUs it has few such runs to replace. The rail's `{python} TopologyScenario.rail_tb_str` applies to cross-rail traffic only, because same-rank traffic stays on its own rail. Radix, endpoint count, link speed, routing mechanisms, and equipment pricing all shift these trade-offs; the topology family alone dictates neither raw cross-sectional capacity nor total cost.
+At the scale of the `{python} TopologyScenario.n_gpus_str`-GPU reference cluster, the four families range in cut capacity from `{python} TopologyScenario.fat_tree_tb_str` in the non-blocking fat-tree down to `{python} TopologyScenario.torus_tb_str` in a 3D torus, while an assumed interconnect cost per Gb/s of bisection bandwidth runs from `{python} TopologyScenario.torus_cost_usd_str`/Gb/s for the switchless torus to `{python} TopologyScenario.dragonfly_cost_usd_str`/Gb/s for the tapered dragonfly (@fig-network-topologies). The cheapest capacity is also the least capacity, which is the trade every topology decision prices. The dragonfly's assumed cost per Gb/s is the highest here because its savings come from replacing long optical runs and switch tiers at large scale, which @kim2008 reports for systems of at least 16,000 terminals; at `{python} TopologyScenario.n_gpus_str` GPUs it has few such runs to replace. The rail's `{python} TopologyScenario.rail_tb_str` applies to cross-rail traffic only, because same-rank traffic stays on its own rail. Radix, endpoint count, link speed, routing mechanisms, and equipment pricing all shift these trade-offs; the topology family alone dictates neither raw cross-sectional capacity nor total cost.
 
-::: {#fig-network-topologies fig-env="figure" fig-pos="htb" fig-cap="**An Illustrative Bandwidth-Cost Scenario for ML Network Topologies**: $\BisectionBandwidth$ (TB/s, horizontal axis) against assumed cost per Gb/s (vertical axis) for four topology configurations on a `{python} TopologyScenario.n_gpus_str`-GPU cluster: fat-tree (`{python} TopologyScenario.fat_tree_tb_str`, `{python} TopologyScenario.fat_tree_cost_str`/Gb/s), dragonfly with tapered global links (`{python} TopologyScenario.dragonfly_tb_str`, `{python} TopologyScenario.dragonfly_cost_str`), rail-optimized with a 2:1 bridging spine (`{python} TopologyScenario.rail_tb_str`, `{python} TopologyScenario.rail_cost_str`), and a 3D torus (`{python} TopologyScenario.torus_tb_str`, `{python} TopologyScenario.torus_cost_str`). The bandwidths follow from the stated structures at one link rate; the costs are scenario inputs that illustrate the comparison method rather than universal properties of each topology family." fig-alt="Illustrative scatter plot of four topology configurations, bisection bandwidth in TB/s on the horizontal axis and assumed cost per Gb/s on the vertical axis, each point labeled with its name and both values. A dashed line labeled price rises with capacity rises from the 3D torus (lowest bandwidth, lowest cost) through rail-optimized to the fat-tree (highest bandwidth), all three drawn as light markers. The dragonfly is a larger solid marker with a bold label, the highest cost per Gb/s, and a dotted vertical riser labeled above the trend connects it down to the dashed line."}
+::: {#fig-network-topologies fig-env="figure" fig-pos="htb" fig-cap="**An Illustrative Bandwidth-Cost Scenario for ML Network Topologies**: $\BisectionBandwidth$ (TB/s, horizontal axis) against assumed cost per Gb/s (vertical axis) for four topology configurations on a `{python} TopologyScenario.n_gpus_str`-GPU cluster: fat-tree (`{python} TopologyScenario.fat_tree_tb_str`, `{python} TopologyScenario.fat_tree_cost_usd_str`/Gb/s), dragonfly with tapered global links (`{python} TopologyScenario.dragonfly_tb_str`, `{python} TopologyScenario.dragonfly_cost_usd_str`), rail-optimized with a 2:1 bridging spine (`{python} TopologyScenario.rail_tb_str`, `{python} TopologyScenario.rail_cost_usd_str`), and a 3D torus (`{python} TopologyScenario.torus_tb_str`, `{python} TopologyScenario.torus_cost_usd_str`). The bandwidths follow from the stated structures at one link rate; the costs are scenario inputs that illustrate the comparison method rather than universal properties of each topology family." fig-alt="Illustrative scatter plot of four topology configurations, bisection bandwidth in TB/s on the horizontal axis and assumed cost per Gb/s on the vertical axis, each point labeled with its name and both values. A dashed line labeled price rises with capacity rises from the 3D torus (lowest bandwidth, lowest cost) through rail-optimized to the fat-tree (highest bandwidth), all three drawn as light markers. The dragonfly is a larger solid marker with a bold label, the highest cost per Gb/s, and a dotted vertical riser labeled above the trend connects it down to the dashed line."}
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2159,7 +2159,7 @@ class TransceiverDegradationRisk:
     total_transceivers_str = fmt(n_total_transceivers, precision=0)
     no_degradation_prob_str = fmt(p_no_degradation, precision=3, commas=False)
     any_degradation_prob_decimal_str = fmt(p_any_degradation, precision=3, commas=False)
-    any_degradation_prob_str = fmt_percent(p_any_degradation, precision=1, commas=False, style='prose')
+    any_degradation_prob_pct_str = fmt_percent(p_any_degradation, precision=1, commas=False, style='prose')
     no_degradation_prob_math = fmt_math(
         f"\\Pr(\\text{{no degradation}}) = (1 - 0.00001)^{{{total_transceivers_str}}} " f"\\approx {no_degradation_prob_str}"
     )
@@ -2178,9 +2178,9 @@ Assume an all-optical three-tier non-blocking fat-tree (three optical link tiers
 
 1. **Total exposure**: `{python} TransceiverDegradationRisk.n_gpus_str` $\times$ `{python} TransceiverDegradationRisk.links_per_gpu_str` = `{python} TransceiverDegradationRisk.total_links_str` links $\times$ 2 transceivers per link = `{python} TransceiverDegradationRisk.total_transceivers_str` transceivers.
 2. **Probability of zero transceiver degradations**: `{python} TransceiverDegradationRisk.no_degradation_prob_math`.
-3. **Probability of at least one degradation**: `{python} TransceiverDegradationRisk.any_degradation_prob_math` (about `{python} TransceiverDegradationRisk.any_degradation_prob_str`).
+3. **Probability of at least one degradation**: `{python} TransceiverDegradationRisk.any_degradation_prob_math` (about `{python} TransceiverDegradationRisk.any_degradation_prob_pct_str`).
 
-**Systems insight**: Under these assumptions, a large RoCE cluster has a `{python} TransceiverDegradationRisk.any_degradation_prob_str` daily chance of at least one degraded transceiver. This result motivates hardware telemetry and automated remediation, but estimating fabric-wide freeze risk additionally requires the conditional probability that a degradation triggers and propagates a PFC storm.
+**Systems insight**: Under these assumptions, a large RoCE cluster has a `{python} TransceiverDegradationRisk.any_degradation_prob_pct_str` daily chance of at least one degraded transceiver. This result motivates hardware telemetry and automated remediation, but estimating fabric-wide freeze risk additionally requires the conditional probability that a degradation triggers and propagates a PFC storm.
 
 :::
 
@@ -2572,14 +2572,14 @@ class SilentWaste:
     run_days_str = fmt(run_days, precision=0, commas=False)
     waste_gpu_hours_range_str = fmt_range(waste_lo, waste_hi, precision=0, kind="number")
     waste_cost_range_str = fmt_range(cost_lo, cost_hi, precision=0, kind="usd")
-    gpu_hour_rate_str = fmt_usd(_rate, precision=0, commas=False, per="GPU-hour")
+    gpu_hour_rate_usd_str = fmt_usd(_rate, precision=0, commas=False, per="GPU-hour")
     n_links_str = fmt(n_links, precision=0, commas=True)
     p_link_pct_str = fmt_percent(p_link_degraded, precision=1, commas=False, style="prose")
     expected_degraded_str = fmt(expected_degraded, precision=0, commas=False)
     p_any_pct_str = fmt_percent(round(p_any_degraded, 2), precision=0, commas=False, style="prose")  # rounded to whole percent
 ```
 
-Network performance problems in ML clusters are insidious because they show up as **silent waste**\index{Silent waste!definition} rather than explicit failures. A degraded transceiver causing a `{python} SilentWaste.bw_loss_pct_str` reduction in effective bandwidth might slow each training iteration by only `{python} SilentWaste.slowdown_pct_range_str`. The slowdown is small because the lost bandwidth stretches only the exposed communication share of the step (the `{python} NonBlockingOversubscription.comm_pct_str` assumed in the oversubscription estimate, less whatever overlap hides), and stretches it by roughly the inverse of the bandwidth that remains. A drift that small is easily masked by the natural variance of checkpointing or data loading. Over a `{python} SilentWaste.run_days_str`-day training run on `{python} SilentWaste.n_gpus_str`, this invisible drag accumulates to roughly `{python} SilentWaste.waste_gpu_hours_range_str` wasted GPU-hours, burning about `{python} SilentWaste.waste_cost_range_str` at `{python} SilentWaste.gpu_hour_rate_str` without triggering a single alarm.
+Network performance problems in ML clusters are insidious because they show up as **silent waste**\index{Silent waste!definition} rather than explicit failures. A degraded transceiver causing a `{python} SilentWaste.bw_loss_pct_str` reduction in effective bandwidth might slow each training iteration by only `{python} SilentWaste.slowdown_pct_range_str`. The slowdown is small because the lost bandwidth stretches only the exposed communication share of the step (the `{python} NonBlockingOversubscription.comm_pct_str` assumed in the oversubscription estimate, less whatever overlap hides), and stretches it by roughly the inverse of the bandwidth that remains. A drift that small is easily masked by the natural variance of checkpointing or data loading. Over a `{python} SilentWaste.run_days_str`-day training run on `{python} SilentWaste.n_gpus_str`, this invisible drag accumulates to roughly `{python} SilentWaste.waste_gpu_hours_range_str` wasted GPU-hours, burning about `{python} SilentWaste.waste_cost_range_str` at `{python} SilentWaste.gpu_hour_rate_usd_str` without triggering a single alarm.
 
 Traditional IT monitoring tools like SNMP or ICMP ping measure connectivity, not the sustained throughput required by RDMA. Effective observability\index{Monitoring!network} requires a three-layer approach: **application monitoring**\index{Application monitoring!definition} (NCCL algorithmic bandwidth), **transport monitoring**\index{Transport monitoring!definition} (PFC pause frames, retransmission rates), and **physical monitoring**\index{Physical monitoring!definition} (FEC errors, signal attenuation) [@jeaugey2017nccl; @gangidi2024rdma]. The three layers retrace the five-level model from the top down. Application monitoring observes the collective that Level 5 integrates, transport monitoring observes the Level 2 recovery and Level 4 congestion machinery, and physical monitoring observes the Level 1 wire. Only by correlating signals across these layers can operators detect that a "slow training run" is caused by a single degraded cable in one rack.
 
@@ -2938,16 +2938,16 @@ class BisectionWasteRecap:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     oversub_ratio_b_value_str = fmt(oversub_ratio_b, precision=0, commas=False)
     oversub_ratio_b_mult_str = fmt_multiple(oversub_ratio_b, precision=0, commas=False)
-    cluster_cost_m_str = fmt_usd(cluster_cost, precision=0, commas=False, scale="M")
+    cluster_cost_m_usd_str = fmt_usd(cluster_cost, precision=0, commas=False, scale="M")
     comm_fraction_pct_str = fmt_percent(comm_fraction, precision=0, commas=False, style="prose")
-    waste_m_str = fmt_usd(waste_val, precision=1, commas=False, scale="M")
+    waste_m_usd_str = fmt_usd(waste_val, precision=1, commas=False, scale="M")
 ```
 
 ::: {.fallacy-pitfall}
 
 **Pitfall**: *Accepting data-center oversubscription ratios for synchronous training.*
 
-Oversubscription relies on the traffic crossing a shared boundary fitting its available capacity. Bulk-synchronous training can violate that assumption with coordinated bursts. In the cut-saturating scenario of @sec-network-fabrics-fat-tree, `{python} BisectionWasteRecap.oversub_ratio_b_value_str`:1 oversubscription increases the modeled communication bound by `{python} BisectionWasteRecap.oversub_ratio_b_mult_str`. Applied to a `{python} BisectionWasteRecap.cluster_cost_m_str` cluster with the assumed `{python} BisectionWasteRecap.comm_fraction_pct_str` communication fraction, the resulting idle-capacity estimate exceeds `{python} BisectionWasteRecap.waste_m_str`. This is an equivalent-capacity comparison under the stated schedule, not an equipment loss or a universal penalty for every collective.
+Oversubscription relies on the traffic crossing a shared boundary fitting its available capacity. Bulk-synchronous training can violate that assumption with coordinated bursts. In the cut-saturating scenario of @sec-network-fabrics-fat-tree, `{python} BisectionWasteRecap.oversub_ratio_b_value_str`:1 oversubscription increases the modeled communication bound by `{python} BisectionWasteRecap.oversub_ratio_b_mult_str`. Applied to a `{python} BisectionWasteRecap.cluster_cost_m_usd_str` cluster with the assumed `{python} BisectionWasteRecap.comm_fraction_pct_str` communication fraction, the resulting idle-capacity estimate exceeds `{python} BisectionWasteRecap.waste_m_usd_str`. This is an equivalent-capacity comparison under the stated schedule, not an equipment loss or a universal penalty for every collective.
 
 :::
 

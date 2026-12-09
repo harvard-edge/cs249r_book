@@ -238,7 +238,7 @@ class IronLawSavings:
     factor_hw_mult_str = fmt_multiple(round(factor_hw), precision=0, commas=False)
 ```
 
-Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, it would halve both the `{python} GPT2DataWall.node_days_str` on one eight-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided the training schedule does not compensate by adding optimization steps.
+Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, a cut that removes repeated and weak tokens rather than unique, useful ones would halve both the `{python} GPT2DataWall.node_days_str` on one eight-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided quality holds and the training schedule does not compensate by adding optimization steps.
 
 When data selection is combined with model compression and hardware acceleration, those reductions compound\index{Iron law of ML systems!multiplicative savings from data selection} across the multiplicative D·A·M form of the iron law (@eq-intro-dam-iron-law). Data selection reduces $\text{Samples/Task}$ before downstream stages execute it, model-level optimizations reduce $\text{FLOPs/Sample}$, and machine-level optimizations reduce $\text{Seconds/FLOP}$. A `{python} IronLawSavings.factor_data_mult_str` reduction in dataset size paired with `{python} IronLawSavings.factor_model_mult_str` fewer operations per sample and `{python} IronLawSavings.factor_hw_mult_str` higher effective machine throughput yields an `{python} IronLawSavings.combined_factor_mult_str` reduction in run time because each axis divides the work or time the next axis sees. Unpacking the machine factor into the three physical terms of @eq-intro-iron-law ($\Time = \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$) states when that full product holds: once the loader skips discarded records, each removed step drops its bytes, its arithmetic, and its launch overhead together, whereas algorithmic and hardware speedups accelerate the remaining steps only when they shrink whichever physical term dominates.
 
@@ -659,11 +659,11 @@ Even when a subset raises per-epoch ICR, a reduction in sample count remains a c
 
 Discarding unique, useful tokens when the model is already starved for them hurts accuracy rather than saving time, whereas collecting more data for a model that has not yet trained long enough to use the data it has wastes money on collection. Before evaluating any selection technique, a team must therefore test whether the training run is limited by data or by compute. Neural scaling-law experiments [@kaplan2020scaling; @hoffmann2022chinchilla] fit power-law relationships over particular model families, datasets, and compute ranges. Controlled sweeps can use those fitted relationships to compare model and data allocations, though no single ratio diagnoses every training run.
 
-The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-scaling-law] [@hoffmann2022chinchilla] fit a compute-optimal balance between model size and training data within its experimental regime. Allocations on either side of that fitted balance used the study's compute budget less effectively. The optimal balance defines a **compute-optimal frontier**\index{Compute-optimal frontier!Chinchilla scaling laws}: the best achievable performance at each compute budget when data and model size are properly balanced. Plotted over normalized training compute, the frontier separates the optimal operating envelope from the compute-starved and data-starved allocations in the suboptimal region below it (@fig-compute-optimal-frontier). A run is *data-starved* when it trains on too few unique, useful tokens for its parameter count, so its tokens-per-parameter ratio sits well under the fitted balance, and the same compute would yield more accuracy with more or better data. A run is *compute-starved* in the opposite case, when it holds more useful data than its compute budget lets it train on, so more training compute, not more data, moves it toward the frontier.
+The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-scaling-law] [@hoffmann2022chinchilla] fit a compute-optimal balance between model size and training data within its experimental regime. Allocations on either side of that fitted balance used the study's compute budget less effectively. The optimal balance defines a **compute-optimal frontier**\index{Compute-optimal frontier!Chinchilla scaling laws}: the best achievable performance at each compute budget when data and model size are properly balanced. Plotted over normalized training compute, the frontier separates the optimal operating envelope from the misallocated runs in the suboptimal region below it (@fig-compute-optimal-frontier). A run is *data-starved* when it trains on too few unique, useful tokens for its parameter count, so its tokens-per-parameter ratio sits well under the fitted balance, and the same compute would yield more accuracy with more or better data. A run is *compute-starved* in the opposite case, when it holds more useful data than its compute budget lets it train on. Balanced for its budget, such a run can already sit on the frontier, where more data cannot lift it; only more training compute raises its accuracy, by moving it along the frontier to a larger budget.
 
-[^fn-chinchilla-scaling-law]: **Chinchilla**\index{Chinchilla!compute-optimal scaling}: Chinchilla is a 70-billion-parameter language model trained on 1.4 trillion tokens. In the experiments reported by @hoffmann2022chinchilla, it outperformed the larger GPT-3 on most evaluated tasks under a similar training-compute budget. The fitted compute-optimal allocation scaled parameters and tokens at roughly equal rates within the study's experimental regime; it is not a universal prescription for every architecture, dataset, or training recipe.
+[^fn-chinchilla-scaling-law]: **Chinchilla**\index{Chinchilla!compute-optimal scaling}: Chinchilla is a 70-billion-parameter language model trained on 1.4 trillion tokens. In the experiments reported by @hoffmann2022chinchilla, it outperformed the larger Gopher (280 billion parameters), trained with the same compute budget, as well as GPT-3, on most evaluated tasks. The fitted compute-optimal allocation scaled parameters and tokens at roughly equal rates within the study's experimental regime; it is not a universal prescription for every architecture, dataset, or training recipe.
 
-::: {#fig-compute-optimal-frontier fig-env="figure" fig-pos="H" fig-cap="**Illustrative Compute-Optimal Frontier**: The green curve is a conceptual frontier over normalized compute, not a fitted result from Chinchilla. Points below it illustrate allocations that a controlled model-size and token-count sweep might identify as data- or compute-limited." fig-alt="Semi-log plot with normalized training compute from 10^0 to 10^3 on the logarithmic x-axis and model performance from 50 to 100 on the y-axis. A green compute-optimal frontier bounds a gray-shaded suboptimal region. Orange Data-starved and red Compute-starved points below the curve have dashed arrows labeled Better data selection and More training, respectively; a violet Optimal point lies on the curve."}
+::: {#fig-compute-optimal-frontier fig-env="figure" fig-pos="H" fig-cap="**Illustrative Compute-Optimal Frontier**: The green curve is a conceptual frontier over normalized compute, not a fitted result from Chinchilla. The data-starved point below it illustrates an allocation that a controlled model-size and token-count sweep might identify as data-limited; the compute-starved point already lies on the frontier and gains accuracy only by moving along it to a larger budget." fig-alt="Semi-log plot with normalized training compute from 10^0 to 10^3 on the logarithmic x-axis and model performance from 50 to 100 on the y-axis. A green compute-optimal frontier bounds a gray-shaded suboptimal region. An orange Data-starved point below the curve has a dashed arrow up to the curve labeled Better data selection; a red Compute-starved point on the curve at low compute has a dashed arrow along the curve labeled More training compute; a violet Optimal point lies on the curve."}
 
 ```{python}
 #| echo: false
@@ -673,8 +673,9 @@ The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-s
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-compute-optimal-frontier—Measuring Data Selection section
 # │
-# │ Goal: Plot compute-optimal frontier curve; show data-starved vs compute-
-# │       starved operating points and arrows toward frontier.
+# │ Goal: Plot compute-optimal frontier curve; show a data-starved point below
+# │       it (arrow up to the frontier) and a compute-starved point on it (arrow
+# │       along the frontier to a larger budget).
 # │ Show: Semi-log axes; green frontier curve; orange/red/purple points; labels.
 # │ How: Exponential saturation curve; scatter + annotate; book_style.setup_plot().
 # │ Provenance: Constructed illustrative saturating frontier y = 95 - 45 * x^-0.8
@@ -694,6 +695,9 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 x = np.logspace(0, 3, 200)
 y = 95 - 45 * np.exp(-0.8 * np.log(x))
 
+def frontier(c):
+    return float(95 - 45 * np.exp(-0.8 * np.log(c)))
+
 # Suboptimal region fill
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
@@ -706,7 +710,9 @@ ax.plot(x, y, color=COLORS['GreenLine'], linewidth=2.5, label='Compute-optimal f
 ax.scatter([100], [72], color=COLORS['OrangeLine'], s=100, zorder=4, edgecolors='white')
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.annotate('', xy=(100, 83), xytext=(100, 73), arrowprops=dict(arrowstyle='->', color=COLORS['OrangeLine'], lw=1.5, linestyle='dashed'))
+ax.annotate(
+    '', xy=(100, frontier(100) - 1.0), xytext=(100, 73), arrowprops=dict(arrowstyle='->', color=COLORS['OrangeLine'], lw=1.5, linestyle='dashed')
+)
 ax.text(
     110,
     78,
@@ -718,7 +724,7 @@ ax.text(
 )
 ax.text(
     100,
-    70,
+    68.5,
     'Data-starved',
     fontsize=9,
     fontweight='bold',
@@ -728,22 +734,27 @@ ax.text(
     bbox=dict(facecolor='white', edgecolor='none', alpha=0.9, pad=2),
 )
 
-# Compute-starved point
-ax.scatter([10], [62], color=COLORS['RedLine'], s=100, zorder=4, edgecolors='white')
-ax.annotate('', xy=(28, 74), xytext=(11, 63), arrowprops=dict(arrowstyle='->', color=COLORS['RedLine'], lw=1.5, linestyle='dashed'))
+# Compute-starved point: on the frontier at a small budget; more compute moves it along the curve.
+cs_x, cs_to = 3.0, 25.0
+ax.scatter([cs_x], [frontier(cs_x)], color=COLORS['RedLine'], s=100, zorder=4, edgecolors='white')
+xs = np.logspace(np.log10(cs_x * 1.15), np.log10(cs_to), 40)
+ax.plot(xs, [frontier(v) - 2.2 for v in xs], color=COLORS['RedLine'], lw=1.5, linestyle='dashed', zorder=3)
+ax.annotate(
+    '', xy=(cs_to, frontier(cs_to) - 2.2), xytext=(xs[-2], frontier(xs[-2]) - 2.2), arrowprops=dict(arrowstyle='->', color=COLORS['RedLine'], lw=1.5)
+)
 ax.text(
-    12,
-    68,
-    'More\ntraining',
+    9.5,
+    frontier(9.5) - 9.0,
+    'More training\ncompute',
     fontsize=9,
     color=COLORS['RedLine'],
-    va='bottom',
+    va='center',
     ha='center',
     bbox=dict(facecolor='white', edgecolor='none', alpha=0.9, pad=2),
 )
 ax.text(
-    10,
-    60,
+    5.0,
+    frontier(cs_x) - 8.5,
     'Compute-starved',
     fontsize=9,
     fontweight='bold',
@@ -1083,7 +1094,7 @@ class SelectionInequalityCalc:
 
 ::: {#exmp-data-selection-selection-inequality-practice .callout-example title="Selection inequality in practice"}
 
-**Scenario**: A computer vision team selects a `{python} SelectionInequalityCalc.n_coreset_str`-image coreset (`{python} SelectionInequalityCalc.coreset_pct_str`) from the `{python} SelectionInequalityCalc.n_images_str` ImageNet training images to shorten ResNet-50 training on one H100 sustaining `{python} SelectionInequalityCalc.mfu_pct_str` of its peak, the training chapter's compute-bound rate. This coreset is deliberately more aggressive than the half-size coreset of notebook \ref{nbk-data-selection-computing-icr-coresets}, and the selection bottleneck and the decision process later in the chapter reuse it. The times assume a host that decodes images fast enough to sustain that rate; @sec-data-selection-selection-engineering-a4eb examines the host that cannot. Pretrained checkpoints for both the target architecture and a lightweight proxy are already available from earlier exploration, so this comparison accounts only for a marginal scoring pass over the candidate pool.
+**Scenario**: A computer vision team selects a `{python} SelectionInequalityCalc.n_coreset_str`-image coreset (`{python} SelectionInequalityCalc.coreset_pct_str`) from the `{python} SelectionInequalityCalc.n_images_str` ImageNet training images to shorten ResNet-50 training on one H100 sustaining `{python} SelectionInequalityCalc.mfu_pct_str` of its peak, the training chapter's compute-bound rate. This coreset is deliberately more aggressive than the half-size coreset of notebook \ref{nbk-data-selection-computing-icr-coresets}, and the selection bottleneck and the decision process later in the chapter reuse it. The times assume a host that decodes images fast enough to sustain that rate; @sec-data-selection-selection-engineering-a4eb examines the host that cannot. Pretrained checkpoints for both the target architecture and a lightweight proxy are already available from earlier exploration, so this comparison accounts only for a marginal scoring pass over the candidate pool. The comparison also assumes, for illustration, that the coreset reaches the full-data quality target; the ImageNet pruning results of @sec-data-selection-case-smaller-datasets-215e report no loss only for a 20 percent cut, so a team must validate that assumption before it claims the saving.
 
 **Diagnosis**: Against a `{python} SelectionInequalityCalc.baseline_min_attr_str` full-data run of `{python} SelectionInequalityCalc.n_epochs_str` epochs, marginal full-model scoring (Option A: target ResNet-50) adds `{python} SelectionInequalityCalc.score_a_s_str` of selection overhead and still saves `{python} SelectionInequalityCalc.savings_a_min_str` (`{python} SelectionInequalityCalc.savings_a_pct_str`). Marginal proxy-model scoring (Option B: ResNet-18) drops selection overhead to `{python} SelectionInequalityCalc.score_b_s_str` and saves `{python} SelectionInequalityCalc.savings_b_min_str` (`{python} SelectionInequalityCalc.savings_b_pct_str`), only `{python} SelectionInequalityCalc.b_beats_a_s_str` more.
 
@@ -1430,7 +1441,7 @@ GraNd and EL2N circumvent this barrier with lightweight first-order approximatio
 
 EL2N error is not the same signal as predictive uncertainty, since a confident prediction of the wrong class produces a large EL2N error despite low predictive uncertainty. High scores identify examples the proxy finds difficult, though they can also flag mislabeled or outlying records and therefore need coverage and quality checks. The EL2N study also reports useful score transfer across several architectures, which allows a small proxy model to score candidates for a larger target model.
 
-[^fn-el2n-grand-scoring]: **EL2N (error L2-norm) and GraNd (gradient normed)**\index{EL2N!proxy transferability}: These methods score samples based on their error or gradient norm early in training, identifying samples the model finds most difficult. The practicality of this approach relies on *transferability*, where scores from a small proxy model can guide data selection for a much larger target model. For instance, a proxy trained for five epochs can generate scores to curate a dataset for a full 90-epoch production training run [@paul2021deep].
+[^fn-el2n-grand-scoring]: **EL2N (error L2-norm) and GraNd (gradient normed)**\index{EL2N!proxy transferability}: These methods score samples based on their error or gradient norm early in training, identifying samples the model finds most difficult. On CIFAR-10, scores computed early in training, a small fraction of the full schedule, sufficed to prune half the data without accuracy loss [@paul2021deep]. The practicality of this approach also relies on *transferability*, where scores from a small proxy model can guide data selection for a much larger target model.
 
 [^fn-forgetting-events-pruning]: **Forgetting events**\index{Forgetting events!pruning trade-off}: This method identifies valuable examples by tracking when the model "forgets" them, transitioning from a correct to an incorrect classification during training. The central trade-off is the high cost of this analysis, which requires a full training run. However, the resulting importance scores can transfer from small proxy models to larger target models (for example, ResNet-18 to ResNet-50), enabling inexpensive proxy-based selection when ranking quality holds for the target task [@toneva2019empirical].
 
@@ -1715,13 +1726,13 @@ class CurriculumBenchmarks:
     )
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    cifar10_speedup_str = fmt_percent(cifar10_speedup_pct / 100, precision=1, commas=False, style='symbol')
-    cifar100_speedup_str = fmt_percent(cifar100_speedup_pct / 100, precision=1, commas=False, style='symbol')
-    imagenet_speedup_str = fmt_percent(imagenet_speedup_pct / 100, precision=1, commas=False, style='symbol')
-    mentornet_speedup_str = fmt_percent(mentornet_speedup_pct / 100, precision=1, commas=False, style='symbol')
-    cifar10_speedup_prose_str = fmt_percent(cifar10_speedup_pct / 100, precision=1, commas=False, style='prose')
-    cifar100_speedup_prose_str = fmt_percent(cifar100_speedup_pct / 100, precision=1, commas=False, style='prose')
-    imagenet_speedup_prose_str = fmt_percent(imagenet_speedup_pct / 100, precision=1, commas=False, style='prose')
+    cifar10_speedup_pct_str = fmt_percent(cifar10_speedup_pct / 100, precision=1, commas=False, style='symbol')
+    cifar100_speedup_pct_str = fmt_percent(cifar100_speedup_pct / 100, precision=1, commas=False, style='symbol')
+    imagenet_speedup_pct_str = fmt_percent(imagenet_speedup_pct / 100, precision=1, commas=False, style='symbol')
+    mentornet_speedup_pct_str = fmt_percent(mentornet_speedup_pct / 100, precision=1, commas=False, style='symbol')
+    cifar10_speedup_prose_pct_str = fmt_percent(cifar10_speedup_pct / 100, precision=1, commas=False, style='prose')
+    cifar100_speedup_prose_pct_str = fmt_percent(cifar100_speedup_pct / 100, precision=1, commas=False, style='prose')
+    imagenet_speedup_prose_pct_str = fmt_percent(imagenet_speedup_pct / 100, precision=1, commas=False, style='prose')
     # Surface suffix-bearing aliases for prose; raw int attributes kept above
     # for the arithmetic at lines 1514–1517.
     cifar10_baseline_epochs_str = fmt(cifar10_baseline_epochs, precision=0, commas=False)
@@ -1734,7 +1745,7 @@ class CurriculumBenchmarks:
     mentornet_curriculum_epochs_str = fmt(mentornet_curriculum_epochs, precision=0, commas=False)
 ```
 
-To see how curriculum savings translate to systems accounting, consider an illustrative workload where a linear-warmup curriculum reaches target accuracy in `{python} CurriculumBenchmarks.cifar10_curriculum_epochs_str` epochs compared to `{python} CurriculumBenchmarks.cifar10_baseline_epochs_str` epochs for the standard shuffled baseline, an apparent `{python} CurriculumBenchmarks.cifar10_speedup_prose_str` epoch reduction. Counting epochs alone, however, obscures the actual systems cost. Because linear pacing serves fewer samples during warmup, early epochs consume fewer FLOPs than post-warmup epochs; conversely, difficulty scoring and shard reordering introduce data-loading overhead that must be offset by the training speedup.
+To see how curriculum savings translate to systems accounting, consider an illustrative workload where a linear-warmup curriculum reaches target accuracy in `{python} CurriculumBenchmarks.cifar10_curriculum_epochs_str` epochs compared to `{python} CurriculumBenchmarks.cifar10_baseline_epochs_str` epochs for the standard shuffled baseline, an apparent `{python} CurriculumBenchmarks.cifar10_speedup_prose_pct_str` epoch reduction. Counting epochs alone, however, obscures the actual systems cost. Because linear pacing serves fewer samples during warmup, early epochs consume fewer FLOPs than post-warmup epochs; conversely, difficulty scoring and shard reordering introduce data-loading overhead that must be offset by the training speedup.
 
 Alternative curriculum strategies diverge further in their computational demands. *Anti-curriculum*\index{Anti-curriculum!hard examples first} reverses the usual order, presenting the hardest examples first when boundary definition accelerates early convergence, while *self-paced learning*\index{Self-paced learning!adaptive difficulty} continuously updates sample difficulty using the current model's training loss. Because optimal sample ordering depends on the architecture, optimizer, and label noise, curriculum gains cannot be assumed from nominal epoch reductions. They must be verified by measuring end-to-end wall-clock time at the target quality metric.
 
@@ -2062,10 +2073,10 @@ class ActiveLearningRoi:
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     n_unlabeled_str = fmt_count(unlabeled_scan_count, scale="Million")
 
-    cost_per_label_value_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
+    cost_per_label_value_usd_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
 
     # For prose text: $5/label
-    cost_per_label_str = fmt_usd(
+    cost_per_label_usd_str = fmt_usd(
         cost_per_label.to(USD / count).magnitude,
         precision=0,
         commas=False,
@@ -2073,37 +2084,37 @@ class ActiveLearningRoi:
     )
 
     # For math expressions: $5/\text{label}
-    cost_per_label_math = MarkdownStr(f"{cost_per_label_value_str}/\\text{{label}}")
+    cost_per_label_math = MarkdownStr(f"{cost_per_label_value_usd_str}/\\text{{label}}")
 
-    budget_str = fmt_usd(budget, precision=0, commas=True)
-    cost_all_str = fmt_usd(cost_all, precision=0, commas=True)
+    budget_usd_str = fmt_usd(budget, precision=0, commas=True)
+    cost_all_usd_str = fmt_usd(cost_all, precision=0, commas=True)
     n_random_str = fmt_count(random_scan_count, precision=0, commas=True)
     n_active_str = fmt_count(active_scan_count, precision=0, commas=True)
-    cost_active_str = fmt_usd(cost_active, precision=0, commas=True)
+    cost_active_usd_str = fmt_usd(cost_active, precision=0, commas=True)
     cost_active_pct_str = fmt_percent(cost_active_under_budget, precision=0, commas=False, style='prose')
     speedup_mult_str = fmt_multiple(round(speedup_value), precision=0, commas=False)
-    cost_saving_str = fmt_usd(cost_saving, precision=0, commas=True)
+    cost_saving_usd_str = fmt_usd(cost_saving, precision=0, commas=True)
     over_budget_ratio_mult_str = fmt_multiple(round(over_budget_ratio_value), precision=0, commas=False)
     deadline_months_str = fmt_time(deadline, 'month', precision=0, commas=False, style='word')
 
-    baseline_calc_math = fmt_math(f"{budget_str} \\div {cost_per_label_math} = {n_random_str}")
+    baseline_calc_math = fmt_math(f"{budget_usd_str} \\div {cost_per_label_math} = {n_random_str}")
 
-    cost_active_calc_math = fmt_math(f"{n_active_str} \\times {cost_per_label_math} = {cost_active_str}")
+    cost_active_calc_math = fmt_math(f"{n_active_str} \\times {cost_per_label_math} = {cost_active_usd_str}")
 
     training_work_calc_math = fmt_math(f"{n_random_str} \\div {n_active_str} = {speedup_mult_str}")
 
-    savings_calc_math = fmt_math(f"{budget_str} - {cost_active_str} = {cost_saving_str}")
+    savings_calc_math = fmt_math(f"{budget_usd_str} - {cost_active_usd_str} = {cost_saving_usd_str}")
 
 ActiveLearningRoi.cost_per_label_math_expr = ActiveLearningRoi.cost_per_label_math
 ```
 
 ::: {#nbk-data-selection-active-learning-roi .callout-notebook title="The active learning ROI"}
 
-**Problem**: A hospital team has `{python} ActiveLearningRoi.n_unlabeled_str` unlabeled scans, a `{python} ActiveLearningRoi.cost_per_label_str` specialist-label cost, and a `{python} ActiveLearningRoi.budget_str` budget. How does uncertainty sampling change labeling cost and per-epoch training work relative to the budget-matched random baseline?
+**Problem**: A hospital team has `{python} ActiveLearningRoi.n_unlabeled_str` unlabeled scans, a `{python} ActiveLearningRoi.cost_per_label_usd_str` specialist-label cost, and a `{python} ActiveLearningRoi.budget_usd_str` budget. How does uncertainty sampling change labeling cost and per-epoch training work relative to the budget-matched random baseline?
 
 **Scenario A: Naive Labeling**
 
-- **Cost**: Labeling all `{python} ActiveLearningRoi.n_unlabeled_str` scans would cost `{python} ActiveLearningRoi.cost_all_str` (`{python} ActiveLearningRoi.over_budget_ratio_mult_str` over budget).
+- **Cost**: Labeling all `{python} ActiveLearningRoi.n_unlabeled_str` scans would cost `{python} ActiveLearningRoi.cost_all_usd_str` (`{python} ActiveLearningRoi.over_budget_ratio_mult_str` over budget).
 - **Budget-matched baseline**: `{python} ActiveLearningRoi.baseline_calc_math` random scans.
 - **Naive labeling outcome**: Random selection does not guarantee rare-pathology coverage.
 
@@ -2637,10 +2648,10 @@ class FixmatchLabelEfficiency:
     check(labels_per_class_250 == 25, f"250 CIFAR-10 labels should be 25 per class, got {labels_per_class_250}.")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    supervised_label_cost_str = fmt_usd(supervised_label_cost, precision=0, commas=True)
+    supervised_label_cost_usd_str = fmt_usd(supervised_label_cost, precision=0, commas=True)
     supervised_labels_str = fmt(supervised_labels, precision=0, commas=True)
     supervised_total_usd_str = fmt_usd(supervised_total, precision=0, commas=True)
-    fixmatch_label_cost_str = fmt_usd(fixmatch_label_cost, precision=0, commas=True)
+    fixmatch_label_cost_usd_str = fmt_usd(fixmatch_label_cost, precision=0, commas=True)
     fixmatch_total_usd_str = fmt_usd(fixmatch_total, precision=0, commas=True)
     cost_reduction_mult_str = fmt_multiple(cost_reduction, precision=1, commas=False)
     fixmatch_compute_mult_str = fmt_multiple(round(fixmatch_compute_multiplier_value), precision=0, commas=False)
@@ -2651,18 +2662,18 @@ class FixmatchLabelEfficiency:
     cifar10_fixmatch_40_labels_str = fmt(cifar10_fixmatch_40_labels, precision=0, commas=True)
     # Surface suffix-bearing aliases for prose; raw float/int attributes
     # remain above for the arithmetic at lines 2048–2060 and the check at 2064.
-    cifar10_fixmatch_4k_acc_str = fmt_percent(cifar10_fixmatch_4k_acc / 100, precision=1, commas=False, style='symbol')
-    cifar10_fixmatch_250_acc_str = fmt_percent(cifar10_fixmatch_250_acc / 100, precision=1, commas=False, style='symbol')
-    cifar10_fixmatch_250_acc_prose_str = fmt_percent(cifar10_fixmatch_250_acc / 100, precision=1, commas=False, style='prose')
-    cifar10_fixmatch_40_acc_str = fmt_percent(cifar10_fixmatch_40_acc / 100, precision=1, commas=False, style='symbol')
+    cifar10_fixmatch_4k_acc_pct_str = fmt_percent(cifar10_fixmatch_4k_acc / 100, precision=1, commas=False, style='symbol')
+    cifar10_fixmatch_250_acc_pct_str = fmt_percent(cifar10_fixmatch_250_acc / 100, precision=1, commas=False, style='symbol')
+    cifar10_fixmatch_250_acc_prose_pct_str = fmt_percent(cifar10_fixmatch_250_acc / 100, precision=1, commas=False, style='prose')
+    cifar10_fixmatch_40_acc_pct_str = fmt_percent(cifar10_fixmatch_40_acc / 100, precision=1, commas=False, style='symbol')
     cifar10_fixmatch_4k_efficiency_factor_mult_str = fmt_multiple(cifar10_fixmatch_4k_eff, precision=1, commas=False)
     cifar10_fixmatch_250_efficiency_factor_mult_str = fmt_multiple(round(cifar10_fixmatch_250_eff), precision=0, commas=False)
     cifar10_fixmatch_40_efficiency_factor_mult_str = fmt_multiple(round(cifar10_fixmatch_40_eff), precision=0, commas=False)
-    supervised_compute_cost_str = fmt_usd(supervised_compute_cost, precision=0, commas=False)
-    fixmatch_compute_cost_str = fmt_usd(fixmatch_compute_cost, precision=0, commas=False)
+    supervised_compute_cost_usd_str = fmt_usd(supervised_compute_cost, precision=0, commas=False)
+    fixmatch_compute_cost_usd_str = fmt_usd(fixmatch_compute_cost, precision=0, commas=False)
     roi_label_efficiency_mult_str = fmt_multiple(round(roi_label_efficiency), precision=0, commas=False)
-    cost_label_str = fmt_usd(cost_label, precision=0, commas=False)
-    cost_gpu_hr_str = fmt_usd(cost_gpu_hr, precision=2, commas=False)
+    cost_label_usd_str = fmt_usd(cost_label, precision=0, commas=False)
+    cost_gpu_hr_usd_str = fmt_usd(cost_gpu_hr, precision=2, commas=False)
     cifar10_full_labels_k_str = fmt_count(cifar10_full_labels, scale='K', commas=False)
     cifar10_full_frac_pct_str = fmt_percent(cifar10_full_fraction, precision=0, commas=False, style='symbol')
     cifar10_fixmatch_4k_frac_pct_str = fmt_percent(cifar10_fixmatch_4k_fraction, precision=0, commas=False, style='symbol')
@@ -2675,22 +2686,22 @@ class FixmatchLabelEfficiency:
 
 **Scenario**: A semi-supervised image classification pipeline trains on CIFAR-10 with only `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labeled samples (`{python} FixmatchLabelEfficiency.labels_per_class_250_str` per class) alongside unlabeled data [@sohn2020fixmatch].
 
-**Diagnosis**: The fully labeled CIFAR-10 training set contains `{python} FixmatchLabelEfficiency.cifar10_full_labels_k_str` labels. FixMatch generates high-confidence pseudo-labels (>0.95 threshold) on weakly augmented unlabeled images and enforces consistency on strongly augmented variants, reaching `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_str` accuracy in the cited experiment.
+**Diagnosis**: The fully labeled CIFAR-10 training set contains `{python} FixmatchLabelEfficiency.cifar10_full_labels_k_str` labels. FixMatch generates high-confidence pseudo-labels (>0.95 threshold) on weakly augmented unlabeled images and enforces consistency on strongly augmented variants, reaching `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_pct_str` accuracy in the cited experiment.
 
-**Systems lesson**: Semi-supervised learning trades additional training compute for fewer manual labels. In an illustrative cost scenario at `{python} FixmatchLabelEfficiency.cost_label_str` per label, a supervised baseline with `{python} FixmatchLabelEfficiency.supervised_labels_str` labels costs `{python} FixmatchLabelEfficiency.supervised_label_cost_str` in labels plus `{python} FixmatchLabelEfficiency.supervised_compute_cost_str` of compute, or `{python} FixmatchLabelEfficiency.supervised_total_usd_str`. FixMatch at `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labels costs `{python} FixmatchLabelEfficiency.fixmatch_label_cost_str` in labels but `{python} FixmatchLabelEfficiency.fixmatch_compute_mult_str` the compute, `{python} FixmatchLabelEfficiency.fixmatch_compute_cost_str`, for `{python} FixmatchLabelEfficiency.fixmatch_total_usd_str`. Label-plus-compute cost falls by `{python} FixmatchLabelEfficiency.cost_reduction_mult_str`; the end-to-end saving depends on the real unlabeled-data and compute costs.
+**Systems lesson**: Semi-supervised learning trades additional training compute for fewer manual labels. In an illustrative cost scenario at `{python} FixmatchLabelEfficiency.cost_label_usd_str` per label, a supervised baseline with `{python} FixmatchLabelEfficiency.supervised_labels_str` labels costs `{python} FixmatchLabelEfficiency.supervised_label_cost_usd_str` in labels plus `{python} FixmatchLabelEfficiency.supervised_compute_cost_usd_str` of compute, or `{python} FixmatchLabelEfficiency.supervised_total_usd_str`. FixMatch at `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labels costs `{python} FixmatchLabelEfficiency.fixmatch_label_cost_usd_str` in labels but `{python} FixmatchLabelEfficiency.fixmatch_compute_mult_str` the compute, `{python} FixmatchLabelEfficiency.fixmatch_compute_cost_usd_str`, for `{python} FixmatchLabelEfficiency.fixmatch_total_usd_str`. Label-plus-compute cost falls by `{python} FixmatchLabelEfficiency.cost_reduction_mult_str`, though this compares spend rather than cost at matched quality, because the scenario does not establish that the `{python} FixmatchLabelEfficiency.supervised_labels_str`-label supervised baseline reaches FixMatch's accuracy; the end-to-end saving also depends on the real unlabeled-data and compute costs.
 
 :::
 
 The objective of semi-supervised learning is lower total labeling and compute cost at matched quality, which can justify a lower ICR when annotation savings exceed the added training expense. Neither the label reduction nor the compute increase carries over unchanged from one task to another; @tbl-fixmatch-cifar10 shows how far the label count fell on one benchmark.
 
-| **Label Budget**                                                                                                                              | **Method**        |                           **Accuracy**                          |                                                  **Full-Set Labels / Labels Used** |
-|:----------------------------------------------------------------------------------------------------------------------------------------------|:------------------|:---------------------------------------------------------------:|-----------------------------------------------------------------------------------:|
-| **`{python} FixmatchLabelEfficiency.cifar10_full_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_full_frac_pct_str`)**                 | Full training set |                               ---                               |                                                              Label-count reference |
-| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_frac_pct_str`)**   | FixMatch          |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_acc_str` |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_efficiency_factor_mult_str` |
-| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_frac_pct_str`)** | FixMatch          | `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_str` | `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_efficiency_factor_mult_str` |
-| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_frac_pct_str`)**   | FixMatch          |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_acc_str` |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_efficiency_factor_mult_str` |
+| **Label Budget**                                                                                                                              | **Method**        |                             **Accuracy**                            |                                                  **Full-Set Labels / Labels Used** |
+|:----------------------------------------------------------------------------------------------------------------------------------------------|:------------------|:-------------------------------------------------------------------:|-----------------------------------------------------------------------------------:|
+| **`{python} FixmatchLabelEfficiency.cifar10_full_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_full_frac_pct_str`)**                 | Full training set |                                 ---                                 |                                                              Label-count reference |
+| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_frac_pct_str`)**   | FixMatch          |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_acc_pct_str` |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_4k_efficiency_factor_mult_str` |
+| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_frac_pct_str`)** | FixMatch          | `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_pct_str` | `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_efficiency_factor_mult_str` |
+| **`{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_labels_str` (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_frac_pct_str`)**   | FixMatch          |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_acc_pct_str` |  `{python} FixmatchLabelEfficiency.cifar10_fixmatch_40_efficiency_factor_mult_str` |
 
-: **FixMatch Label Budgets on CIFAR-10**: With `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labels (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_frac_pct_prose_str` of the dataset), FixMatch reaches `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_str` accuracy while using `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_efficiency_factor_mult_str` fewer labels than the full training set contains. {#tbl-fixmatch-cifar10 .striped .hover tbl-colwidths="[25,25,25,25]"}
+: **FixMatch Label Budgets on CIFAR-10**: With `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labels (`{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_frac_pct_prose_str` of the dataset), FixMatch reaches `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_pct_str` accuracy while using `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_efficiency_factor_mult_str` fewer labels than the full training set contains. {#tbl-fixmatch-cifar10 .striped .hover tbl-colwidths="[25,25,25,25]"}
 
 The last column divides the number of labels in the full training set by the number used in each run. To measure the labeling savings at a given accuracy, the team would also need the number of labels a fully supervised model requires to reach that accuracy. Semi-supervised learning assumes that unlabeled data comes from the same distribution as labeled data. It struggles when unlabeled data contains out-of-distribution samples (the model confidently mislabels them), when class imbalance is severe (pseudo-labels amplify majority class bias), or when the labeled set does not cover all classes (preventing label propagation for unseen classes). A held-out set with true labels is the check that catches such a mismatch.
 
@@ -2796,10 +2807,10 @@ class FoundationCostAmortization:
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     n_tasks_str = fmt(task_count, precision=0, commas=False)
-    cost_per_label_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
+    cost_per_label_usd_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
     labels_per_task_scratch_str = fmt_count(labels_per_task_scratch, precision=0, commas=True)
     # Currency prefix + M/K suffixes use fmt() prefix/suffix discipline.
-    label_cost_scratch_total_str = fmt_usd(label_cost_scratch_total, precision=0, commas=False, scale="M")
+    label_cost_scratch_total_usd_str = fmt_usd(label_cost_scratch_total, precision=0, commas=False, scale="M")
     cost_scratch_per_task_str = fmt_count(
         scratch_compute_per_task.to(hour).magnitude, precision=0, commas=True, label="GPU-hour", plural_label="GPU-hours"
     )
@@ -2808,7 +2819,7 @@ class FoundationCostAmortization:
         foundation_compute_total.to(hour).magnitude, precision=0, commas=True, label="GPU-hour", plural_label="GPU-hours"
     )
     labels_per_task_finetune_str = fmt_count(labels_per_task_finetune, precision=0, commas=True)
-    label_cost_finetune_total_str = fmt_usd(label_cost_finetune_total, precision=0, commas=False, scale="K")
+    label_cost_finetune_total_usd_str = fmt_usd(label_cost_finetune_total, precision=0, commas=False, scale="K")
     cost_finetune_value_str = fmt_count(
         finetune_compute_per_task.to(hour).magnitude, precision=0, commas=True, label="GPU-hour", plural_label="GPU-hours"
     )
@@ -2820,7 +2831,7 @@ class FoundationCostAmortization:
     label_cost_reduction_factor_mult_str = fmt_multiple(label_cost_reduction, precision=0, commas=True)
 ```
 
-Take a company building `{python} FoundationCostAmortization.n_tasks_str` specialized classifiers. Under the scenario assumptions, each task trained from scratch needs `{python} FoundationCostAmortization.labels_per_task_scratch_str` labels at `{python} FoundationCostAmortization.cost_per_label_str` per label, for `{python} FoundationCostAmortization.label_cost_scratch_total_str` across all tasks and a modeled compute burden of `{python} FoundationCostAmortization.cost_scratch_total_str`. The fine-tuning scenario instead pays `{python} FoundationCostAmortization.cost_pretrain_value_str` once, then assigns `{python} FoundationCostAmortization.labels_per_task_finetune_str` labels and `{python} FoundationCostAmortization.cost_finetune_value_str` of compute to each task, bringing the modeled fine-tuning label bill across all `{python} FoundationCostAmortization.n_tasks_str` tasks to `{python} FoundationCostAmortization.label_cost_finetune_total_str`. Assuming both approaches reach the same target quality on every downstream task, labeling cost drops by `{python} FoundationCostAmortization.label_cost_reduction_factor_mult_str` and per-task marginal compute by `{python} FoundationCostAmortization.marginal_compute_reduction_mult_str` as direct consequences of the chosen scenario values.
+Take a company building `{python} FoundationCostAmortization.n_tasks_str` specialized classifiers. Under the scenario assumptions, each task trained from scratch needs `{python} FoundationCostAmortization.labels_per_task_scratch_str` labels at `{python} FoundationCostAmortization.cost_per_label_usd_str` per label, for `{python} FoundationCostAmortization.label_cost_scratch_total_usd_str` across all tasks and a modeled compute burden of `{python} FoundationCostAmortization.cost_scratch_total_str`. The fine-tuning scenario instead pays `{python} FoundationCostAmortization.cost_pretrain_value_str` once, then assigns `{python} FoundationCostAmortization.labels_per_task_finetune_str` labels and `{python} FoundationCostAmortization.cost_finetune_value_str` of compute to each task, bringing the modeled fine-tuning label bill across all `{python} FoundationCostAmortization.n_tasks_str` tasks to `{python} FoundationCostAmortization.label_cost_finetune_total_usd_str`. Assuming both approaches reach the same target quality on every downstream task, labeling cost drops by `{python} FoundationCostAmortization.label_cost_reduction_factor_mult_str` and per-task marginal compute by `{python} FoundationCostAmortization.marginal_compute_reduction_mult_str` as direct consequences of the chosen scenario values.
 
 The compute-only crossover, where total compute starts to favor fine-tuning, occurs when enough downstream tasks share the pretraining cost, provided the representations transfer at the required quality. A dollar crossover also depends on labeling savings, compute prices, and other costs that differ between the approaches. The side-by-side bar charts in @fig-amortization-comparison contrast the cost structures across ten downstream tasks. Training from scratch expends a constant `{python} FoundationCostAmortization.cost_scratch_per_task_str` per task (totaling `{python} FoundationCostAmortization.cost_scratch_total_str`). The foundation model approach absorbs a `{python} FoundationCostAmortization.cost_pretrain_attr_str` pretraining bar upfront but collapses subsequent task fine-tuning to `{python} FoundationCostAmortization.cost_finetune_value_str` per bar.
 
@@ -3437,7 +3448,7 @@ class DataEchoingRoi:
     no_echo_hrs_str = fmt_time(no_echo_time, 'hour', precision=1, commas=False, style='word')
     # Unrounded: idle_pct_str prints the complement, and rounding utilization to a
     # whole percent can make the printed pair miss 100 percent.
-    gpu_util_str = fmt_percent(gpu_util_no_echo.to("").magnitude, precision=1, commas=False, style='prose')
+    gpu_util_pct_str = fmt_percent(gpu_util_no_echo.to("").magnitude, precision=1, commas=False, style='prose')
     echo_sec_str = fmt_time(round(echo_time.to(second).magnitude) * second, 'second', precision=0, commas=True, style='word')
     echo_hrs_str = fmt_time(echo_time, 'hour', precision=1, commas=False, style='word')
     echo_factor_str = fmt_ratio(echo_factor_value, precision=0, commas=False)
@@ -3462,7 +3473,7 @@ class DataEchoingRoi:
 
 - Effective throughput: `{python} DataEchoingRoi.pipeline_throughput_images_per_s_str` (limited by data pipeline)
 - Training time for `{python} DataEchoingRoi.epoch_count_str` epochs: `{python} DataEchoingRoi.epochs_images_math` / `{python} DataEchoingRoi.pipeline_throughput_images_per_s_str` = `{python} DataEchoingRoi.no_echo_sec_str` (`{python} DataEchoingRoi.no_echo_hrs_str`)
-- Accelerator utilization: `{python} DataEchoingRoi.gpu_util_str`
+- Accelerator utilization: `{python} DataEchoingRoi.gpu_util_pct_str`
 
 **With echo factor**: $\EchoFactor$ = `{python} DataEchoingRoi.echo_factor_str`, inserted after the measured reading, decoding, and augmentation stage.
 
@@ -3580,7 +3591,7 @@ Operational feasibility, however, does not guarantee economic viability. A dedup
 
 ## Choosing a Selection Strategy {#sec-data-selection-decision-framework-0261}
 
-The hospital team in notebook \ref{nbk-data-selection-active-learning-roi} could not label every scan, because doing so would have cost `{python} ActiveLearningRoi.cost_all_str`, `{python} ActiveLearningRoi.over_budget_ratio_mult_str` over its budget. Allocating capital between human annotation and accelerator compute is a primary systems decision, and a team under a fixed budget must determine whether the next dollar buys more downstream accuracy as specialist annotations or as additional accelerator hours. A cost model\index{Cost modeling!data selection economics} settles the question. The choice among levers follows from it in four steps: the total cost of data, the break-even point of a selection pipeline, the amortization of one-time investments across the runs that share them, and a decision process worked on the ResNet-50 vision team of @sec-data-selection-selection-inequality-3b7e.
+The hospital team in notebook \ref{nbk-data-selection-active-learning-roi} could not label every scan, because doing so would have cost `{python} ActiveLearningRoi.cost_all_usd_str`, `{python} ActiveLearningRoi.over_budget_ratio_mult_str` over its budget. Allocating capital between human annotation and accelerator compute is a primary systems decision, and a team under a fixed budget must determine whether the next dollar buys more downstream accuracy as specialist annotations or as additional accelerator hours. A cost model\index{Cost modeling!data selection economics} settles the question. The choice among levers follows from it in four steps: the total cost of data, the break-even point of a selection pipeline, the amortization of one-time investments across the runs that share them, and a decision process worked on the ResNet-50 vision team of @sec-data-selection-selection-inequality-3b7e.
 
 ### Data costs and return on investment {#sec-data-selection-quantifying-data-costs-roi-f0b4}
 
@@ -3688,15 +3699,15 @@ class CostBreakdown:
     c_train_usd_str = fmt_usd(train_compute_cost, precision=0)
     train_run_count_str = fmt_count(train_run_count, label="run")
     c_total_usd_str = fmt_usd(total_cost, precision=0)
-    p_data_str = fmt_percent(p_data, precision=1, commas=False, style='symbol')
-    p_compute_str = fmt_percent(p_compute, precision=1, commas=False, style='symbol')
+    p_data_pct_str = fmt_percent(p_data, precision=1, commas=False, style='symbol')
+    p_compute_pct_str = fmt_percent(p_compute, precision=1, commas=False, style='symbol')
     n_labels_str = fmt_count(label_count, scale='M', precision=2)
     n_labels_exact_str = fmt_count(label_count, precision=0, commas=True)
-    cb_cost_per_label_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=2, commas=False, per="label")
+    cb_cost_per_label_usd_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=2, commas=False, per="label")
     storage_size_str = fmt_memory(round(storage_size.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     storage_duration_str = fmt_time(storage_duration, month, precision=0, commas=False, style="word")
-    cb_storage_rate_str = fmt_usd(storage_rate.to(USD / GB / month).magnitude, precision=2, commas=False, per="GB/month")
-    cb_gpu_rate_str = fmt_usd(gpu_rate.to(USD / hour).magnitude, precision=0, commas=False, per="GPU-hour")
+    cb_storage_rate_usd_per_month_str = fmt_usd(storage_rate.to(USD / GB / month).magnitude, precision=2, commas=False, per="GB/month")
+    cb_gpu_rate_usd_str = fmt_usd(gpu_rate.to(USD / hour).magnitude, precision=0, commas=False, per="GPU-hour")
     train_epoch_count_str = fmt_count(train_epoch_count, label="epoch", plural_label="epochs")
     train_gpu_count_str = fmt_count(train_gpu_count, label="H100")
     train_duration_str = fmt_time(train_duration, hour, precision=1, commas=False)
@@ -3711,14 +3722,14 @@ class CostBreakdown:
 
 @Tbl-data-selection-imagenet-cost-breakdown itemizes one illustrative acquisition, labeling, storage, and compute scenario at ImageNet scale. The resulting ratio follows from the stated licensing, annotation, storage, runtime, and compute-cost assumptions; it is not a typical ratio for every supervised workload.
 
-| **Cost Component**                                                                                                                                                                                                       | **Calculation**                                                                                                                                        |                                        **Amount**                                        |
-|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------:|
-| **Raw data (`{python} CostBreakdown.n_labels_str` images)**                                                                                                                                                              | Licensed dataset, flat fee                                                                                                                             |                          `{python} CostBreakdown.c_raw_usd_str`                          |
-| **Labels (crowd annotation)**                                                                                                                                                                                            | `{python} CostBreakdown.n_labels_exact_str` $\times$ `{python} CostBreakdown.cb_cost_per_label_str`                                                    |                         `{python} CostBreakdown.c_label_usd_str`                         |
-| **Storage (cloud object store)**                                                                                                                                                                                         | `{python} CostBreakdown.storage_size_str` $\times$ `{python} CostBreakdown.cb_storage_rate_str` $\times$ `{python} CostBreakdown.storage_duration_str` |                         `{python} CostBreakdown.c_store_usd_str`                         |
-| **Training campaign (`{python} CostBreakdown.train_run_count_str`, each `{python} CostBreakdown.train_epoch_count_str` in `{python} CostBreakdown.train_duration_str` on `{python} CostBreakdown.train_gpu_count_str`)** | `{python} CostBreakdown.train_gpu_hours_str` $\times$ `{python} CostBreakdown.cb_gpu_rate_str`                                                         |                         `{python} CostBreakdown.c_train_usd_str`                         |
-| **Total**                                                                                                                                                                                                                |                                                                                                                                                        |                       **`{python} CostBreakdown.c_total_usd_str`**                       |
-| **Data vs. Compute ratio**                                                                                                                                                                                               |                                                                                                                                                        | `{python} CostBreakdown.p_data_str` data, `{python} CostBreakdown.p_compute_str` compute |
+| **Cost Component**                                                                                                                                                                                                       | **Calculation**                                                                                                                                                      |                                            **Amount**                                            |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------:|
+| **Raw data (`{python} CostBreakdown.n_labels_str` images)**                                                                                                                                                              | Licensed dataset, flat fee                                                                                                                                           |                              `{python} CostBreakdown.c_raw_usd_str`                              |
+| **Labels (crowd annotation)**                                                                                                                                                                                            | `{python} CostBreakdown.n_labels_exact_str` $\times$ `{python} CostBreakdown.cb_cost_per_label_usd_str`                                                              |                             `{python} CostBreakdown.c_label_usd_str`                             |
+| **Storage (cloud object store)**                                                                                                                                                                                         | `{python} CostBreakdown.storage_size_str` $\times$ `{python} CostBreakdown.cb_storage_rate_usd_per_month_str` $\times$ `{python} CostBreakdown.storage_duration_str` |                             `{python} CostBreakdown.c_store_usd_str`                             |
+| **Training campaign (`{python} CostBreakdown.train_run_count_str`, each `{python} CostBreakdown.train_epoch_count_str` in `{python} CostBreakdown.train_duration_str` on `{python} CostBreakdown.train_gpu_count_str`)** | `{python} CostBreakdown.train_gpu_hours_str` $\times$ `{python} CostBreakdown.cb_gpu_rate_usd_str`                                                                   |                             `{python} CostBreakdown.c_train_usd_str`                             |
+| **Total**                                                                                                                                                                                                                |                                                                                                                                                                      |                           **`{python} CostBreakdown.c_total_usd_str`**                           |
+| **Data vs. Compute ratio**                                                                                                                                                                                               |                                                                                                                                                                      | `{python} CostBreakdown.p_data_pct_str` data, `{python} CostBreakdown.p_compute_pct_str` compute |
 
 : **Illustrative ImageNet-Scale Cost Breakdown**: Itemized acquisition, labeling, storage, and compute costs under the stated scenario assumptions. Each amount follows from the rate shown beside it, using the book's published crowd-labeling, object-storage, and cloud-GPU rates. Data costs dominate this particular calculation because licensing and annotation are included while the training run itself is short. {#tbl-data-selection-imagenet-cost-breakdown tbl-colwidths="[30,38,32]"}
 
@@ -3803,32 +3814,32 @@ class BreakevenCalc:
     check(abs(roi_pct - 143.9) < 1.0, f"Expected ~144% ROI, got {roi_pct:.1f}%")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    cost_label_str = fmt_usd(cost_label, precision=0, commas=False, per="sample")
+    cost_label_usd_str = fmt_usd(cost_label, precision=0, commas=False, per="sample")
     n_initial_str = fmt(n_initial, precision=0, commas=True)
-    cost_initial_str = fmt_usd(n_initial * cost_label, precision=0, commas=True)
+    cost_initial_usd_str = fmt_usd(n_initial * cost_label, precision=0, commas=True)
     n_queries_str = fmt_count(n_queries_per_round, label="query", commas=False)
-    cost_inference_str = fmt_usd(cost_inference, precision=0, commas=False)
+    cost_inference_usd_str = fmt_usd(cost_inference, precision=0, commas=False)
     be_n_random_str = fmt(n_random, precision=0, commas=True)
     be_n_active_str = fmt(n_active, precision=0, commas=True)
     n_rounds_str = fmt(n_rounds, precision=0, commas=False)
-    cost_random_total_str = fmt_usd(cost_random_total, precision=0, commas=True)
-    cost_active_label_str = fmt_usd(cost_active_label, precision=0, commas=True)
-    cost_active_inference_str = fmt_usd(cost_active_inference, precision=0, commas=True)
-    cost_active_total_str = fmt_usd(cost_active_total, precision=0, commas=True)
+    cost_random_total_usd_str = fmt_usd(cost_random_total, precision=0, commas=True)
+    cost_active_label_usd_str = fmt_usd(cost_active_label, precision=0, commas=True)
+    cost_active_inference_usd_str = fmt_usd(cost_active_inference, precision=0, commas=True)
+    cost_active_total_usd_str = fmt_usd(cost_active_total, precision=0, commas=True)
     # "%"-glyph math form for the ROI worked-calc line (this value is only consumed inside that calculation).
     roi_pct_math = fmt_math(rf"{roi_pct:.1f}\%")
 ```
 
-If candidate scoring is computationally heavy or the unlabeled pool is massive, a selection policy can spend more money scoring candidates than it saves on omitted labels or training steps. The **break-even point**\index{Break-even point!data selection ROI} marks the operating boundary where the financial savings from omitted samples equal the computational and operational overhead of selecting them. Suppose labeling costs `{python} BreakevenCalc.cost_label_str`, active learning starts from `{python} BreakevenCalc.n_initial_str` labeled samples (`{python} BreakevenCalc.cost_initial_str`), and each round issues `{python} BreakevenCalc.n_queries_str` at `{python} BreakevenCalc.cost_inference_str` inference cost (the expense of scoring the candidate pool $\UnlabeledPool$ with the active model). If the random-labeling baseline requires `{python} BreakevenCalc.be_n_random_str` samples for target accuracy while active learning reaches the same target accuracy with `{python} BreakevenCalc.be_n_active_str` labeled samples, the labels-plus-scoring comparison reports net savings per dollar of the stated active-learning budget:
+If candidate scoring is computationally heavy or the unlabeled pool is massive, a selection policy can spend more money scoring candidates than it saves on omitted labels or training steps. The **break-even point**\index{Break-even point!data selection ROI} marks the operating boundary where the financial savings from omitted samples equal the computational and operational overhead of selecting them. Suppose labeling costs `{python} BreakevenCalc.cost_label_usd_str`, active learning starts from `{python} BreakevenCalc.n_initial_str` labeled samples (`{python} BreakevenCalc.cost_initial_usd_str`), and each round issues `{python} BreakevenCalc.n_queries_str` at `{python} BreakevenCalc.cost_inference_usd_str` inference cost (the expense of scoring the candidate pool $\UnlabeledPool$ with the active model). If the random-labeling baseline requires `{python} BreakevenCalc.be_n_random_str` samples for target accuracy while active learning reaches the same target accuracy with `{python} BreakevenCalc.be_n_active_str` labeled samples, the labels-plus-scoring comparison reports net savings per dollar of the stated active-learning budget:
 \begin{gather*}
-\text{Random labeling cost} = \text{`{python} BreakevenCalc.be_n_random_str`} \times \text{`{python} BreakevenCalc.cost_label_str`} = \text{`{python} BreakevenCalc.cost_random_total_str`}
+\text{Random labeling cost} = \text{`{python} BreakevenCalc.be_n_random_str`} \times \text{`{python} BreakevenCalc.cost_label_usd_str`} = \text{`{python} BreakevenCalc.cost_random_total_usd_str`}
 \\
-\text{Active learning cost} = \text{`{python} BreakevenCalc.be_n_active_str`} \times \text{`{python} BreakevenCalc.cost_label_str`} + \text{`{python} BreakevenCalc.n_rounds_str` rounds} \times \text{`{python} BreakevenCalc.cost_inference_str`} = \text{`{python} BreakevenCalc.cost_active_total_str`}
+\text{Active learning cost} = \text{`{python} BreakevenCalc.be_n_active_str`} \times \text{`{python} BreakevenCalc.cost_label_usd_str`} + \text{`{python} BreakevenCalc.n_rounds_str` rounds} \times \text{`{python} BreakevenCalc.cost_inference_usd_str`} = \text{`{python} BreakevenCalc.cost_active_total_usd_str`}
 \\
-\text{ROI} = \frac{\text{`{python} BreakevenCalc.cost_random_total_str`} - \text{`{python} BreakevenCalc.cost_active_total_str`}}{\text{`{python} BreakevenCalc.cost_active_total_str`}}= \text{`{python} BreakevenCalc.roi_pct_math`}
+\text{ROI} = \frac{\text{`{python} BreakevenCalc.cost_random_total_usd_str`} - \text{`{python} BreakevenCalc.cost_active_total_usd_str`}}{\text{`{python} BreakevenCalc.cost_active_total_usd_str`}}= \text{`{python} BreakevenCalc.roi_pct_math`}
 \end{gather*}
 
-The ROI divides by the active-learning budget rather than by the one-time investment of @eq-data-selection-amortized-roi, because here the money spent on labels and scoring is itself the investment being judged. Within this labels-plus-scoring boundary, break-even occurs when avoided labeling costs equal selection overhead. In this scenario, active learning would break even only if its total scoring spend grew from `{python} BreakevenCalc.cost_active_inference_str` to the full gap between `{python} BreakevenCalc.cost_random_total_str` of random labels and `{python} BreakevenCalc.cost_active_label_str` of active-learning labels. A complete dollar comparison must also deduct any additional retraining, engineering, storage, and delay-related expense relative to the random-labeling baseline.
+The ROI divides by the active-learning budget rather than by the one-time investment of @eq-data-selection-amortized-roi, because here the money spent on labels and scoring is itself the investment being judged. Within this labels-plus-scoring boundary, break-even occurs when avoided labeling costs equal selection overhead. In this scenario, active learning would break even only if its total scoring spend grew from `{python} BreakevenCalc.cost_active_inference_usd_str` to the full gap between `{python} BreakevenCalc.cost_random_total_usd_str` of random labels and `{python} BreakevenCalc.cost_active_label_usd_str` of active-learning labels. A complete dollar comparison must also deduct any additional retraining, engineering, storage, and delay-related expense relative to the random-labeling baseline.
 
 When an unlabeled candidate pool $\UnlabeledPool$ contains millions of uncurated examples, repeatedly scoring it across multiple rounds multiplies each round's scoring cost of $|\UnlabeledPool| \times \CandidateScoringCost$ (where $\CandidateScoringCost$ is the inference cost per candidate) by the number of rounds. An algorithmic reduction in labeled samples can then be erased if proxy inference costs are not carefully bounded. When one fixed budget funds both scoring and labeling, every dollar spent scoring the pool is a dollar withdrawn from labels, so practical loops narrow $\UnlabeledPool$ with metadata or a cheap heuristic before the active model scores it.
 
@@ -3878,15 +3889,15 @@ class DeduplicationAmortization:
     check(rois[3] > 5, "50-run ROI must be several times the investment.")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    cost_build_str = fmt_usd(cost_build, precision=0, commas=True)
-    cost_compute_once_str = fmt_usd(cost_compute_once, precision=0, commas=True)
-    savings_per_run_str = fmt_usd(savings_per_run, precision=0, commas=True, per="run")
+    cost_build_usd_str = fmt_usd(cost_build, precision=0, commas=True)
+    cost_compute_once_usd_str = fmt_usd(cost_compute_once, precision=0, commas=True)
+    savings_per_run_usd_str = fmt_usd(savings_per_run, precision=0, commas=True, per="run")
     # ROI is a signed rate of change (negative at 1 run, >800% at 50): opt into
     # fmt_percent's wider domain explicitly so the guard still catches blunders.
-    roi_1_str = fmt_percent(rois[0], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
-    roi_5_str = fmt_percent(rois[1], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
-    roi_10_str = fmt_percent(rois[2], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
-    roi_50_str = fmt_percent(rois[3], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
+    roi_1_pct_str = fmt_percent(rois[0], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
+    roi_5_pct_str = fmt_percent(rois[1], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
+    roi_10_pct_str = fmt_percent(rois[2], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
+    roi_50_pct_str = fmt_percent(rois[3], precision=1, commas=False, style='symbol', allow_negative=True, max_ratio=9)
 ```
 
 ```{=latex}
@@ -3894,11 +3905,11 @@ class DeduplicationAmortization:
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Component**                             |                                                               **Cost** |
-|:------------------------------------------|-----------------------------------------------------------------------:|
-| **Build deduplication pipeline**          | `{python} DeduplicationAmortization.cost_build_str` (engineering time) |
-| **Compute MinHash signatures (one-time)** |             `{python} DeduplicationAmortization.cost_compute_once_str` |
-| **Per-run savings**                       |               `{python} DeduplicationAmortization.savings_per_run_str` |
+| **Component**                             |                                                                   **Cost** |
+|:------------------------------------------|---------------------------------------------------------------------------:|
+| **Build deduplication pipeline**          | `{python} DeduplicationAmortization.cost_build_usd_str` (engineering time) |
+| **Compute MinHash signatures (one-time)** |             `{python} DeduplicationAmortization.cost_compute_once_usd_str` |
+| **Per-run savings**                       |               `{python} DeduplicationAmortization.savings_per_run_usd_str` |
 
 : **Deduplication Infrastructure Cost Components**: The one-time investment covers engineering effort and initial compute; the per-run savings accrue with every subsequent training run on the deduplicated data. {#tbl-dedup-costs .striped .hover}
 
@@ -3914,12 +3925,12 @@ Because the initial infrastructure and signature-generation costs are fixed, eac
 
 @Tbl-amortized-roi tracks how amortized return scales with campaign run count under these cost parameters. A pipeline that loses money on a one-off experiment crosses break-even within a handful of retraining cycles and compounds its savings across larger campaigns.
 
-| **Number of Runs** |                                                    **Amortized ROI** |
-|:-------------------|---------------------------------------------------------------------:|
-| **1 run**          |            `{python} DeduplicationAmortization.roi_1_str` (net loss) |
-| **5 runs**         |     `{python} DeduplicationAmortization.roi_5_str` (near break-even) |
-| **10 runs**        |          +`{python} DeduplicationAmortization.roi_10_str` (positive) |
-| **50 runs**        | +`{python} DeduplicationAmortization.roi_50_str` (highly profitable) |
+| **Number of Runs** |                                                        **Amortized ROI** |
+|:-------------------|-------------------------------------------------------------------------:|
+| **1 run**          |            `{python} DeduplicationAmortization.roi_1_pct_str` (net loss) |
+| **5 runs**         |     `{python} DeduplicationAmortization.roi_5_pct_str` (near break-even) |
+| **10 runs**        |          +`{python} DeduplicationAmortization.roi_10_pct_str` (positive) |
+| **50 runs**        | +`{python} DeduplicationAmortization.roi_50_pct_str` (highly profitable) |
 
 : **Amortized ROI over Multiple Training Runs**: Under this scenario's costs and savings, a deduplication pipeline that loses money on its first use becomes profitable when reused across enough runs. Infrastructure investments should be evaluated over their expected lifetime rather than from one use. {#tbl-amortized-roi .striped .hover}
 
@@ -4522,12 +4533,12 @@ class FpFallacyCalc:
     data_1m_str = fmt_count(data_1m_count, scale='M')
     data_10m_str = fmt_count(data_10m_count, scale='M')
     acc_gain_10x_str = fmt_pp(acc_gain_10x_pp, precision=0)
-    synthetic_gen1_acc_str = fmt_percent(synthetic_gen1_acc_pct / 100, precision=0, commas=False, style='prose')
-    synthetic_gen5_acc_str = fmt_percent(synthetic_gen5_acc_pct / 100, precision=0, commas=False, style='prose')
+    synthetic_gen1_acc_pct_str = fmt_percent(synthetic_gen1_acc_pct / 100, precision=0, commas=False, style='prose')
+    synthetic_gen5_acc_pct_str = fmt_percent(synthetic_gen5_acc_pct / 100, precision=0, commas=False, style='prose')
     synthetic_acc_drop_pp_str = fmt_pp(synthetic_acc_drop_pp, precision=0, commas=False, attributive=True)
-    training_run_cost_str = fmt_usd(training_run_cost, precision=0, commas=False, scale='M')
+    training_run_cost_usd_str = fmt_usd(training_run_cost, precision=0, commas=False, scale='M')
     efficiency_gain_pct_str = fmt_percent(efficiency_gain_pct_value / 100, precision=0, commas=False, style='prose')
-    savings_str = fmt_usd(savings, precision=0, commas=False, scale='M')
+    savings_usd_str = fmt_usd(savings, precision=0, commas=False, scale='M')
     data_scale_mult_str = fmt_multiple(data_scale_value, precision=0)
 ```
 
@@ -4543,7 +4554,7 @@ More data does not imply proportional accuracy gains because learning curves fol
 
 **Pitfall**: *Replacing real-data validation with synthetic-only training data.*
 
-Synthetic samples cost almost nothing to acquire, so generative models can look like a replacement for data collection. Synthetic-only training fails in two ways. First, synthetic data can differ from the deployment distribution (@sec-data-selection-bridging-domain-gap-100b, @fig-domain-gap), so the model learns features that fail to transfer; only real-data labels reveal the effect. Second, recursive training on model-generated data can trigger model collapse [@shumailov2024], which progressively erodes distribution tails. In this scenario, evaluation accuracy degrades from `{python} FpFallacyCalc.synthetic_gen1_acc_str` to `{python} FpFallacyCalc.synthetic_gen5_acc_str` across five recursive generations, suffering a `{python} FpFallacyCalc.synthetic_acc_drop_pp_str` collapse. Synthetic mixtures must therefore be validated against curated real data.
+Synthetic samples cost almost nothing to acquire, so generative models can look like a replacement for data collection. Synthetic-only training fails in two ways. First, synthetic data can differ from the deployment distribution (@sec-data-selection-bridging-domain-gap-100b, @fig-domain-gap), so the model learns features that fail to transfer; only real-data labels reveal the effect. Second, recursive training on model-generated data can trigger model collapse [@shumailov2024], which progressively erodes distribution tails. In this scenario, evaluation accuracy degrades from `{python} FpFallacyCalc.synthetic_gen1_acc_pct_str` to `{python} FpFallacyCalc.synthetic_gen5_acc_pct_str` across five recursive generations, suffering a `{python} FpFallacyCalc.synthetic_acc_drop_pp_str` collapse. Synthetic mixtures must therefore be validated against curated real data.
 
 :::
 
@@ -4568,7 +4579,7 @@ A dataset can be completely clean and correctly labeled yet redundant. Once the 
 
 **Pitfall**: *Treating data selection as a budget-only tactic.*
 
-Selection can look like a technique for resource-constrained teams, as if frontier foundation models could brute-force convergence by scaling the cluster. The data wall constrains every scale. At frontier scale, continued growth in training-token demand can encounter limits in the effective supply of human text (@fig-running-out-of-human-data); at GPT-2 scale, one eight-H100 machine passes over the whole WebText corpus about `{python} GPT2DataWall.corpus_passes_str` times in `{python} GPT2DataWall.node_days_str` (@sec-data-selection-data-selection-fundamentals-e839). The economic return of selection also scales with cluster expenditure, so a `{python} FpFallacyCalc.efficiency_gain_pct_str` efficiency gain on a `{python} FpFallacyCalc.training_run_cost_str` frontier training run saves `{python} FpFallacyCalc.savings_str` under these assumptions. Amortizing scores and cached embeddings across repeated runs (@sec-data-selection-amortization-across-training-runs-f6b8) strengthens the case further.
+Selection can look like a technique for resource-constrained teams, as if frontier foundation models could brute-force convergence by scaling the cluster. The data wall constrains every scale. At frontier scale, continued growth in training-token demand can encounter limits in the effective supply of human text (@fig-running-out-of-human-data); at GPT-2 scale, one eight-H100 machine passes over the whole WebText corpus about `{python} GPT2DataWall.corpus_passes_str` times in `{python} GPT2DataWall.node_days_str` (@sec-data-selection-data-selection-fundamentals-e839). The economic return of selection also scales with cluster expenditure, so a `{python} FpFallacyCalc.efficiency_gain_pct_str` efficiency gain on a `{python} FpFallacyCalc.training_run_cost_usd_str` frontier training run saves `{python} FpFallacyCalc.savings_usd_str` under these assumptions. Amortizing scores and cached embeddings across repeated runs (@sec-data-selection-amortization-across-training-runs-f6b8) strengthens the case further.
 
 :::
 
@@ -4685,7 +4696,7 @@ Textbook formulations of active learning assume an oracle that labels queries in
 
 **Fallacy**: *If a technique works on ImageNet, it will work on my dataset.*
 
-CIFAR-10 and ImageNet are highly redundant across canonical object classes, which often allows 30 to 50 percent coreset pruning without measurable accuracy loss. Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A 50 percent cut tuned on ImageNet can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
+CIFAR-10 and ImageNet are redundant across canonical object classes. EL2N pruning removed half of CIFAR-10 without accuracy loss, and a self-supervised prototype metric removed 20 percent of ImageNet without loss (@sec-data-selection-case-smaller-datasets-215e). Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A cut tuned on these benchmarks can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
 
 :::
 

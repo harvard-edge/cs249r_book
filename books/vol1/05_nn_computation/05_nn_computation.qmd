@@ -1685,13 +1685,13 @@ class DenseLayerLighthouseShare:
     check(19e6 < ffn_weights < 22e6, f"GPT-2 feed-forward weights per layer should be ~20M, got {ffn_weights:,}")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
-    ffn_share_str = fmt_percent(round(ffn_share, 2), precision=0, commas=False, style="prose")
+    ffn_share_pct_str = fmt_percent(round(ffn_share, 2), precision=0, commas=False, style="prose")
     ffn_weights_m_str = fmt_count(ffn_weights, scale="M", precision=1, commas=False)
     layer_weights_m_str = fmt_count(layer_weights, scale="M", precision=1, commas=False)
     hidden_dim_str = fmt_count(hidden_dim, precision=0, commas=True)
 ```
 
-These weight-matrix multiplications account for most of the work in a dense feed-forward network; whether they are compute bound or memory bound depends on their dimensions, batch size, precision, implementation, and target hardware. The layer looks elementary, yet it reappears inside the lighthouse models of later chapters. Every layer of a transformer, the architecture behind language models such as GPT-2, contains a feed-forward block made of dense layers, and the deep learning recommendation model (DLRM) stacks dense layers into towers, so the arithmetic counted here is the arithmetic those models spend. In a GPT-2 layer, which passes vectors of `{python} DenseLayerLighthouseShare.hidden_dim_str` values from one layer to the next, the dense feed-forward block holds about `{python} DenseLayerLighthouseShare.ffn_weights_m_str` of the layer's `{python} DenseLayerLighthouseShare.layer_weights_m_str` weights, or `{python} DenseLayerLighthouseShare.ffn_share_str`. @Sec-network-architectures develops both architectures in full.
+These weight-matrix multiplications account for most of the work in a dense feed-forward network; whether they are compute bound or memory bound depends on their dimensions, batch size, precision, implementation, and target hardware. The layer looks elementary, yet it reappears inside the lighthouse models of later chapters. Every layer of a transformer, the architecture behind language models such as GPT-2, contains a feed-forward block made of dense layers, and the deep learning recommendation model (DLRM) stacks dense layers into towers, so the arithmetic counted here is the arithmetic those models spend. In a GPT-2 layer, which passes vectors of `{python} DenseLayerLighthouseShare.hidden_dim_str` values from one layer to the next, the dense feed-forward block holds about `{python} DenseLayerLighthouseShare.ffn_weights_m_str` of the layer's `{python} DenseLayerLighthouseShare.layer_weights_m_str` weights, or `{python} DenseLayerLighthouseShare.ffn_share_pct_str`. @Sec-network-architectures develops both architectures in full.
 
 #### Bias terms {#sec-neural-computation-bias-terms-d450}
 
@@ -2010,7 +2010,7 @@ class MnistScaleComparison:
     mnist_large_width_str = fmt(mnist_large_l1, precision=0, commas=False)
 ```
 
-Widening both hidden layers from `{python} MnistScaleComparison.mnist_small_width_str` to `{python} MnistScaleComparison.mnist_large_width_str` neurons, comparing a $784 \to 100 \to 100 \to 10$ network with a $784 \to 1000 \to 1000 \to 10$ network, increases parameters from ~`{python} MnistScaleComparison.mnist_small_params_k_str` to ~`{python} MnistScaleComparison.mnist_large_params_m_str` (~`{python} MnistScaleComparison.mnist_small_mem_kb_str` vs. ~`{python} MnistScaleComparison.mnist_large_mem_mb_str` in FP32). Whether the wider network improves accuracy requires training and evaluation; the storage increase alone already matters for mobile deployment budgets.
+Widening both hidden layers from `{python} MnistScaleComparison.mnist_small_width_str` to `{python} MnistScaleComparison.mnist_large_width_str` neurons, comparing a $784 \to 100 \to 100 \to 10$ network with a $784 \to 1000 \to 1000 \to 10$ network, increases parameters from ~`{python} MnistScaleComparison.mnist_small_params_k_str` to ~`{python} MnistScaleComparison.mnist_large_params_m_str` (~`{python} MnistScaleComparison.mnist_small_mem_kb_str` vs. ~`{python} MnistScaleComparison.mnist_large_mem_mb_str` in FP32). Whether the wider network improves accuracy requires training and evaluation; the storage increase alone already matters for microcontroller deployment, where the smaller network fits in on-chip memory and the larger one does not.
 
 #### Layer connectivity design patterns {#sec-neural-computation-layer-connectivity-design-patterns-c66e}
 
@@ -2366,7 +2366,7 @@ At that starting point the network classifies digits no better than guessing amo
 
 1.  **Significance**: The batch size $\BatchSize$ is the training loop's main systems knob. It sets how many examples share each weight read from memory, it multiplies the activations that training must keep until the backward pass, and it fixes how many updates one pass over the training set produces. Doubling $\BatchSize$ therefore roughly doubles activation memory and halves the updates per pass.
 2.  **Distinction**: At one extreme, full-batch gradient descent averages gradients over the entire training set for every update; at the other, purely stochastic gradient descent updates from a single example. An inference batch, by contrast, groups incoming requests without updating anything.
-3.  **Common pitfall**: A frequent misconception is that a larger batch is free throughput. Each request waits longer, and beyond some size the optimizer needs more passes over the data to reach the same accuracy.
+3.  **Common pitfall**: A frequent misconception is that a larger batch is free throughput. That activation growth caps the batch a given device can hold, and beyond some size the optimizer needs more passes over the data to reach the same accuracy.
 
 :::
 
@@ -2595,23 +2595,23 @@ The nested expression unfolds layer by layer, each step consuming the previous l
 
 1. First layer:
 \begin{gather*}
-\mathbf{Z}^{(1)} = \mathbf{X}\mathbf{W}^{(1)} + \mathbf{b}^{(1)}
+\PreactivationMatrix^{(1)} = \LayerInputMatrix\WeightMatrix^{(1)} + \BiasVector^{(1)}
 \\[0.2ex]
-\mathbf{A}^{(1)} = f^{(1)}(\mathbf{Z}^{(1)})
+\ActivationMatrix^{(1)} = \ActivationFunction^{(1)}(\PreactivationMatrix^{(1)})
 \end{gather*}
 
 2. Hidden layers $(\LayerIndex = 2,\ldots, \LayerCount-1)$:
 \begin{gather*}
-\mathbf{Z}^{(\LayerIndex)} = \mathbf{A}^{(\LayerIndex-1)}\mathbf{W}^{(\LayerIndex)} + \mathbf{b}^{(\LayerIndex)}
+\PreactivationMatrix^{(\LayerIndex)} = \ActivationMatrix^{(\LayerIndex-1)}\WeightMatrix^{(\LayerIndex)} + \BiasVector^{(\LayerIndex)}
 \\[0.2ex]
-\mathbf{A}^{(\LayerIndex)} = f^{(\LayerIndex)}(\mathbf{Z}^{(\LayerIndex)})
+\ActivationMatrix^{(\LayerIndex)} = \ActivationFunction^{(\LayerIndex)}(\PreactivationMatrix^{(\LayerIndex)})
 \end{gather*}
 
 3. Output layer:
 \begin{gather*}
-\mathbf{Z}^{(\NumberOfLayers)} = \mathbf{A}^{(\NumberOfLayers-1)}\mathbf{W}^{(\NumberOfLayers)} + \mathbf{b}^{(\NumberOfLayers)}
+\PreactivationMatrix^{(\LayerCount)} = \ActivationMatrix^{(\LayerCount-1)}\WeightMatrix^{(\LayerCount)} + \BiasVector^{(\LayerCount)}
 \\[0.2ex]
-\mathbf{A}^{(\NumberOfLayers)} = f^{(\NumberOfLayers)}(\mathbf{Z}^{(\NumberOfLayers)})
+\ActivationMatrix^{(\LayerCount)} = \ActivationFunction^{(\LayerCount)}(\PreactivationMatrix^{(\LayerCount)})
 \end{gather*}
 For a batch of $\BatchSize$ images in the MNIST network, four tensor dimensions govern the forward pass:
 
@@ -4044,7 +4044,7 @@ The MNIST running example and the GPT-2 lighthouse show how model scale changes 
 
 -   MNIST (running example): `{python} MemoryExplosionCalc.mnist_params_count_str` parameters at `{python} MemoryExplosionCalc.bytes_fp32_str` bytes each occupy approximately `{python} MemoryExplosionCalc.mnist_mem_kb_str`. This entire model fits inside the L2 cache of a modern processor.
 -   ResNet-50 (lighthouse): `{python} MemoryExplosionCalc.resnet_params_m_str` parameters occupy approximately `{python} MemoryExplosionCalc.resnet_mem_mb_str` in FP32, far beyond any cache but comfortably inside one accelerator's device memory.
--   GPT-2 (lighthouse): `{python} MemoryExplosionCalc.gpt2_params_count_str` parameters at `{python} MemoryExplosionCalc.bytes_fp32_str` bytes each occupy approximately `{python} MemoryExplosionCalc.gpt2_mem_gb_str` before activations and runtime workspace. This exceeds cache capacity and places the model in a device-memory or multi-device regime unless precision is reduced.
+-   GPT-2 (lighthouse): `{python} MemoryExplosionCalc.gpt2_params_count_str` parameters at `{python} MemoryExplosionCalc.bytes_fp32_str` bytes each occupy approximately `{python} MemoryExplosionCalc.gpt2_mem_gb_str` before activations and runtime workspace. This exceeds cache capacity and places the model, like ResNet-50, in an accelerator's device memory, where it claims gigabytes rather than megabytes.
 
 **Systems insight**: Moving from ~`{python} MemoryExplosionCalc.mnist_params_k_str` to `{python} MemoryExplosionCalc.gpt2_params_b_str` parameters is a `{python} MemoryExplosionCalc.memory_jump_factor_mult_str` jump. The increase represents a phase change in engineering, not merely "more parameters." MNIST can keep its weights near the processor; GPT-2 serving must manage a much larger memory working set. Whether a particular layer is compute or memory bound still depends on batch size, precision, reuse, and hardware balance.
 
@@ -4334,8 +4334,8 @@ class EpochTimeEnergy:
     total_acc_sgd_ms_str = fmt_time(_ms(total_acc_sgd), unit="millisecond", precision=0, commas=False)
     total_cpu_adam_ms_str = fmt_time(_ms(total_cpu_adam), unit="millisecond", precision=0, commas=False)
     total_acc_adam_ms_str = fmt_time(_ms(total_acc_adam), unit="millisecond", precision=0, commas=False)
-    ovh_share_acc_str = fmt_percent(ovh_share_acc, precision=1, commas=False, style="prose")
-    ovh_share_acc_adam_str = fmt_percent(ovh_share_acc_adam, precision=1, commas=False, style="prose")
+    ovh_share_acc_pct_str = fmt_percent(ovh_share_acc, precision=1, commas=False, style="prose")
+    ovh_share_acc_adam_pct_str = fmt_percent(ovh_share_acc_adam, precision=1, commas=False, style="prose")
     e_dram_pj_value_str = fmt_magnitude(e_dram_byte, unit=pJ / byte, precision=0, commas=False)
     e_fp32_pj_value_str = fmt_magnitude(e_fp32_flop * flop, unit=pJ, precision=1, commas=False)
     move_b32_mult_str = fmt_multiple(move_vs_arith_b32, precision=1, commas=False)
@@ -4348,7 +4348,7 @@ class EpochTimeEnergy:
 
 **Background**: One epoch at batch `{python} MnistEpochLocal.batch_size_str` is `{python} EpochTimeEnergy.steps_str` steps of about `{python} EpochTimeEnergy.flops_step_mflop_str` and `{python} EpochTimeEnergy.step_bytes_mb_str` of memory traffic each, the forward work of @tbl-nn-computation-mnist-flops scaled by the training-step ratio derived earlier. That traffic figure and the energy ratios below model only forward and backward matrix traffic at the forward-pass arithmetic intensity, omitting uncached optimizer-update traffic (about `{python} EpochTimeEnergy.sgd_opt_mb_str` per step for plain SGD or `{python} EpochTimeEnergy.adam_opt_mb_str` for Adam). At batch `{python} MnistEpochLocal.batch_size_str` the network's arithmetic intensity sits below both machines' ridge points (@fig-mnist-roofline), so each step streams at the memory-bandwidth limit: `{python} EpochTimeEnergy.bw_cpu_str` on the desktop CPU and `{python} EpochTimeEnergy.bw_acc_str` on the H100 accelerator. Every operation a step launches also pays a fixed cost: about `{python} EpochTimeEnergy.dispatch_us_str` for the framework to dispatch it and, on the accelerator, about `{python} EpochTimeEnergy.launch_us_str` more to launch it, across `{python} EpochTimeEnergy.ops_per_step_str` operations per step.
 
-**Solution**: The arithmetic and data movement of a whole epoch take about `{python} EpochTimeEnergy.work_cpu_ms_str` on the CPU and `{python} EpochTimeEnergy.work_acc_ms_str` on the accelerator, a `{python} EpochTimeEnergy.acc_work_speedup_mult_str` advantage. The fixed per-operation costs add about `{python} EpochTimeEnergy.ovh_cpu_ms_str` on the CPU and `{python} EpochTimeEnergy.ovh_acc_ms_str` on the accelerator, so the totals come to about `{python} EpochTimeEnergy.total_cpu_ms_str` and `{python} EpochTimeEnergy.total_acc_ms_str`. On the accelerator, `{python} EpochTimeEnergy.ovh_share_acc_str` of the epoch is overhead, and the CPU finishes first. Including uncached optimizer-update traffic narrows that CPU lead under plain SGD (`{python} EpochTimeEnergy.total_cpu_sgd_ms_str` vs. `{python} EpochTimeEnergy.total_acc_sgd_ms_str`) and reverses it under Adam (`{python} EpochTimeEnergy.total_cpu_adam_ms_str` vs. `{python} EpochTimeEnergy.total_acc_adam_ms_str`), while leaving `{python} EpochTimeEnergy.ovh_share_acc_adam_str` of the accelerator epoch in fixed overhead. Energy tells a parallel story. The energy constants introduced alongside the iron law [@horowitz2014] are about `{python} EpochTimeEnergy.e_dram_pj_value_str` pJ per byte moved from dynamic random-access memory (DRAM) and `{python} EpochTimeEnergy.e_fp32_pj_value_str` pJ per FP32 operation (the average of a multiply and an add). With those constants, moving a step's bytes costs `{python} EpochTimeEnergy.move_b32_mult_str` the energy of its arithmetic at batch `{python} MnistEpochLocal.batch_size_str`, and `{python} EpochTimeEnergy.move_b1_mult_str` at batch 1, before uncached optimizer traffic pushes data movement higher still.
+**Solution**: The arithmetic and data movement of a whole epoch take about `{python} EpochTimeEnergy.work_cpu_ms_str` on the CPU and `{python} EpochTimeEnergy.work_acc_ms_str` on the accelerator, a `{python} EpochTimeEnergy.acc_work_speedup_mult_str` advantage. The fixed per-operation costs add about `{python} EpochTimeEnergy.ovh_cpu_ms_str` on the CPU and `{python} EpochTimeEnergy.ovh_acc_ms_str` on the accelerator, so the totals come to about `{python} EpochTimeEnergy.total_cpu_ms_str` and `{python} EpochTimeEnergy.total_acc_ms_str`. On the accelerator, `{python} EpochTimeEnergy.ovh_share_acc_pct_str` of the epoch is overhead, and the CPU finishes first. Including uncached optimizer-update traffic narrows that CPU lead under plain SGD (`{python} EpochTimeEnergy.total_cpu_sgd_ms_str` vs. `{python} EpochTimeEnergy.total_acc_sgd_ms_str`) and reverses it under Adam (`{python} EpochTimeEnergy.total_cpu_adam_ms_str` vs. `{python} EpochTimeEnergy.total_acc_adam_ms_str`), while leaving `{python} EpochTimeEnergy.ovh_share_acc_adam_pct_str` of the accelerator epoch in fixed overhead. Energy tells a parallel story. The energy constants introduced alongside the iron law [@horowitz2014] are about `{python} EpochTimeEnergy.e_dram_pj_value_str` pJ per byte moved from dynamic random-access memory (DRAM) and `{python} EpochTimeEnergy.e_fp32_pj_value_str` pJ per FP32 operation (the average of a multiply and an add). With those constants, moving a step's bytes costs `{python} EpochTimeEnergy.move_b32_mult_str` the energy of its arithmetic at batch `{python} MnistEpochLocal.batch_size_str`, and `{python} EpochTimeEnergy.move_b1_mult_str` at batch 1, before uncached optimizer traffic pushes data movement higher still.
 
 **Systems insight**: At this scale the third term of the iron law, fixed overhead, decides the run, and the accelerator's bandwidth advantage disappears behind it; a network this small runs in roughly the same time on a CPU (and faster when its small working set stays in CPU cache). Larger models, larger batches, and fewer, fused operations shift the balance back toward the work terms, which is how frameworks gain their speed (@sec-ml-frameworks). The energy result anticipates why reuse, batching, and narrower formats matter as much to power as to time (@sec-introduction-iron-law-ml-systems-c32a).
 
@@ -5281,11 +5281,11 @@ class DamMnistDataAxis:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     w1_str = fmt(w1, precision=0, commas=True)
     w1_doubled_str = fmt(w1_doubled, precision=0, commas=True)
-    w1_share_str = fmt_percent(w1_share, precision=1, commas=False, style='prose')
+    w1_share_pct_str = fmt_percent(w1_share, precision=1, commas=False, style='prose')
     input_dim_str = fmt(side * side, precision=0, commas=False)
 ```
 
-In the D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!alignment of components}, each axis fixes one of the running network's headline numbers, and the data axis fixed the largest weight matrix before any design choice was made. A $28{\times}28$ image flattens to `{python} DamMnistDataAxis.input_dim_str` inputs, so the first layer holds `{python} DamMnistDataAxis.w1_str` weights and performs `{python} DamMnistDataAxis.w1_share_str` of the network's arithmetic. The same digits scanned at $56{\times}56$ would quadruple that matrix to `{python} DamMnistDataAxis.w1_doubled_str` weights without changing the model's depth or the task. Data also decides whether those weights are worth learning. USPS ZIP images, MNIST digits, and check images share digit semantics but come from different scanners, thresholds, and layouts, and no preprocessing step can synthesize handwriting styles that the training set never contained.
+In the D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!alignment of components}, each axis fixes one of the running network's headline numbers, and the data axis fixed the largest weight matrix before any design choice was made. A $28{\times}28$ image flattens to `{python} DamMnistDataAxis.input_dim_str` inputs, so the first layer holds `{python} DamMnistDataAxis.w1_str` weights and performs `{python} DamMnistDataAxis.w1_share_pct_str` of the network's arithmetic. The same digits scanned at $56{\times}56$ would quadruple that matrix to `{python} DamMnistDataAxis.w1_doubled_str` weights without changing the model's depth or the task. Data also decides whether those weights are worth learning. USPS ZIP images, MNIST digits, and check images share digit semantics but come from different scanners, thresholds, and layouts, and no preprocessing step can synthesize handwriting styles that the training set never contained.
 
 The algorithm axis set how that matrix meets the machine. Batch size is an algorithmic choice, and it moved the forward pass's arithmetic intensity from about `{python} MnistFlopsCalc.single_image_arith_intensity_str` at batch 1 to about `{python} MnistFlopsCalc.batch_arith_intensity_str` at batch `{python} MnistFlopsCalc.batch_size_str`, because one read of each weight now serves `{python} MnistFlopsCalc.batch_size_str` images. The same choice multiplied the activations that training must keep, which is why training holds `{python} MnistInferenceResourceLocal.training_ratio_mult_str` the memory of inference at matched batch size.
 
@@ -5368,7 +5368,7 @@ class FallacyQuantExamples:
     pipeline_budget_ms_str = fmt_time(latency_budget, 'millisecond', precision=0, commas=False)
     pipeline_total_ms_str = fmt_time(pipeline_total, 'millisecond', precision=0, commas=False)
     imbalance_ratio_str = MarkdownStr(f"{majority_class}:{minority_class}")
-    imbalance_majority_acc_str = fmt_percent(round(imbalance_majority_acc / 100, 2), precision=0, commas=False, style='prose')
+    imbalance_majority_acc_pct_str = fmt_percent(round(imbalance_majority_acc / 100, 2), precision=0, commas=False, style='prose')
     mnist_arith_intensity_str = fmt_arithmetic_intensity(mnist_arith_intensity * flop / byte, unit=flop / byte, precision=1, commas=False)
     training_ratio_mult_str = fmt_multiple(training_ratio, commas=False)
     mnist_batch_size_str = fmt(mnist_batch_size, precision=0, commas=False)
@@ -5388,7 +5388,7 @@ Neural networks do not offer the line-by-line causal trace of traditional code, 
 
 **Pitfall**: *Designing objectives and thresholds without domain error costs and class balance.*
 
-Teams assume automatic feature learning removes the need for domain knowledge and exploratory data analysis. In practice, networks on imbalanced datasets often fail on the minority class\index{Class imbalance!minority-class performance}: a fraud detector with `{python} FallacyQuantExamples.imbalance_ratio_str` imbalance achieves `{python} FallacyQuantExamples.imbalance_majority_acc_str` accuracy by always predicting "not fraud" while catching zero fraud cases, because the unweighted batch average of @eq-batch-loss underweights rare but critical events unless sampling, loss weighting, and evaluation intervene. Likewise, the document-recognition history in @sec-neural-computation-case-study-usps-digit-recognition-97be shows that confidence thresholds must reflect operating economics and route uncertain cases to human operators. Without domain-informed objectives, thresholds, and slice metrics, teams deploy networks that look strong on aggregate accuracy yet fail in production.
+Teams assume automatic feature learning removes the need for domain knowledge and exploratory data analysis. In practice, networks on imbalanced datasets often fail on the minority class\index{Class imbalance!minority-class performance}: a fraud detector with `{python} FallacyQuantExamples.imbalance_ratio_str` imbalance achieves `{python} FallacyQuantExamples.imbalance_majority_acc_pct_str` accuracy by always predicting "not fraud" while catching zero fraud cases, because the unweighted batch average of @eq-batch-loss underweights rare but critical events unless sampling, loss weighting, and evaluation intervene. Likewise, the document-recognition history in @sec-neural-computation-case-study-usps-digit-recognition-97be shows that confidence thresholds must reflect operating economics and route uncertain cases to human operators. Without domain-informed objectives, thresholds, and slice metrics, teams deploy networks that look strong on aggregate accuracy yet fail in production.
 
 :::
 
@@ -5477,7 +5477,7 @@ class SummaryParadigmCostRecap:
 ::: {.callout-takeaways title="The math behind the model"}
 
 * **Each paradigm shift changes the systems cost of representation**: In this $28{\times}28$ digit example, the operation count rises from ~`{python} SummaryParadigmCostRecap.rb_comparisons_str` (rule-based) through ~`{python} SummaryParadigmCostRecap.hog_ops_approx_str` (classical ML) to `{python} SummaryParadigmCostRecap.dl_total_macs_str` (deep learning), a `{python} SummaryParadigmCostRecap.dl_ops_ratio_mult_str` scenario increase that reshapes hardware requirements.
-* **Layer shapes fix cost before code runs**: A network composes matrix products with element-wise activations, so widths set parameters, operations, and retained activations, and width costs quadratically while depth costs linearly but adds sequential steps. Matrix kernels exceed `{python} MatmulFlopShare.matmul_floor_pct_str` of FLOPs in the running network, so specialized matrix hardware can substantially outperform general-purpose execution.
+* **Layer shapes fix cost before code runs**: A network composes matrix products with element-wise activations, so widths set parameters, operations, and retained activations, and width costs quadratically while depth costs linearly but adds sequential steps. Matrix kernels exceed `{python} MatmulFlopShare.matmul_floor_pct_str` of FLOPs in the running network, so specialized matrix hardware pays off only when data reuse raises arithmetic intensity enough to keep its arithmetic units fed.
 * **Batching raises intensity by reusing weights**: A batched dense layer is a matrix-matrix product in which one read of each weight serves every example, raising the running network's arithmetic intensity from ~`{python} MnistFlopsCalc.single_image_arith_intensity_str` at batch 1 to ~`{python} MnistFlopsCalc.batch_arith_intensity_str` at batch `{python} MnistFlopsCalc.batch_size_str`. Memory bandwidth can still limit the workload at that higher intensity.
 * **The loss is cheap but seeds every update**: Cross-entropy costs a few operations per class score, yet its gradient, the predicted probability minus the target, is the error signal from which every gradient update descends. What the system must protect is the loss's numerical range, which is why runtimes fuse softmax with cross-entropy.
 * **Backpropagation needs the path**: Solving credit assignment requires retaining or recomputing the values used by the backward pass, so memory cost often determines whether a model can be trained on a given device and motivates techniques that reduce, recompute, or partition training state.

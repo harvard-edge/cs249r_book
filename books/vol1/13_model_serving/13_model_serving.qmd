@@ -678,6 +678,8 @@ Embedded execution enables **zero-copy inference**\index{Inference!zero-copy, mo
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim import Systems
+from mlsysim import ReferenceStats
+from mlsysim.core.units import ms, mJ
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_time, fmt_rate, fmt_memory, fmt_memory_capacity, fmt_energy
 
 # ┌── LEGO ───────────────────────────────────────────────
@@ -706,8 +708,12 @@ class ResNetServingSpectrum:
     mobile_inf_npu_ms = 12.0
     mobile_inf_cpu_ms = 45.0
     mobile_throughput = 80
-    mobile_energy_npu = 0.8 * mJ  # scenario assumption: per-image mobile NPU energy
-    mobile_energy_cpu = 4.2 * mJ  # scenario assumption: per-image mobile CPU energy
+    # Energy = power x stage time. The NPU draws the registry's typical mobile
+    # inference power; the multi-core CPU fallback runs at the brief-burst floor.
+    mobile_power_npu = ReferenceStats.MobilePower.MobileNpuTypical
+    mobile_power_cpu = ReferenceStats.MobilePower.MobileMlBurstLow
+    mobile_energy_npu = (mobile_power_npu * mobile_inf_npu_ms * ms).to(mJ)
+    mobile_energy_cpu = (mobile_power_cpu * mobile_inf_cpu_ms * ms).to(mJ)
 
     # TinyML (Cortex-M7) Performance
     tiny_inf_ms = 120.0
@@ -746,8 +752,8 @@ class ResNetServingSpectrum:
     mobile_inf_npu_ms_str = fmt_time(mobile_inf_npu_ms, 'millisecond', precision=0, commas=False)
     mobile_inf_cpu_ms_str = fmt_time(mobile_inf_cpu_ms, 'millisecond', precision=0, commas=False)
     mobile_throughput_img_per_s_str = fmt_rate(mobile_throughput, 'img/s', precision=0, commas=False)
-    mobile_energy_npu_mj_str = fmt_energy(mobile_energy_npu, unit=mJ, precision=1, commas=False)
-    mobile_energy_cpu_mj_str = fmt_energy(mobile_energy_cpu, unit=mJ, precision=1, commas=False)
+    mobile_energy_npu_mj_str = fmt_energy(mobile_energy_npu, unit=mJ, precision=0, commas=False)
+    mobile_energy_cpu_mj_str = fmt_energy(mobile_energy_cpu, unit=mJ, precision=0, commas=False)
     mobile_mem_mb_str = fmt_memory(150 * MB, unit=MB, precision=0, commas=False)
 
     tiny_model_mb_str = fmt_memory(tiny_original, unit=MB, precision=1, commas=True)
@@ -1331,13 +1337,13 @@ class LatencyTableCalc:
     l_post_ms_str = fmt_time(l_post_value, 'millisecond', precision=1, commas=False)
     l_total_ms_str = fmt_time(l_total_value, 'millisecond', precision=1, commas=False)
 
-    p_jpeg_str = fmt_percent(round(p_jpeg_value) / 100, precision=0, commas=False, style='symbol')
-    p_resize_str = fmt_percent(round(p_resize_value) / 100, precision=0, commas=False, style='symbol')
-    p_norm_str = fmt_percent(round(p_norm_value) / 100, precision=0, commas=False, style='symbol')
-    p_transfer_str = fmt_percent(round(p_transfer_value) / 100, precision=0, commas=False, style='symbol')
-    p_inf_str = fmt_percent(round(p_inf_value) / 100, precision=0, commas=False, style='symbol')
-    p_post_str = fmt_percent(round(p_post_value) / 100, precision=0, commas=False, style='symbol')
-    p_inf_prose_str = fmt_percent(round(p_inf_value) / 100, precision=0, commas=False, style='prose')
+    p_jpeg_pct_str = fmt_percent(round(p_jpeg_value) / 100, precision=0, commas=False, style='symbol')
+    p_resize_pct_str = fmt_percent(round(p_resize_value) / 100, precision=0, commas=False, style='symbol')
+    p_norm_pct_str = fmt_percent(round(p_norm_value) / 100, precision=0, commas=False, style='symbol')
+    p_transfer_pct_str = fmt_percent(round(p_transfer_value) / 100, precision=0, commas=False, style='symbol')
+    p_inf_pct_str = fmt_percent(round(p_inf_value) / 100, precision=0, commas=False, style='symbol')
+    p_post_pct_str = fmt_percent(round(p_post_value) / 100, precision=0, commas=False, style='symbol')
+    p_inf_prose_pct_str = fmt_percent(round(p_inf_value) / 100, precision=0, commas=False, style='prose')
 ```
 
 ```{python}
@@ -1401,15 +1407,15 @@ The forward pass in the breakdown below comes from the chapter's reference profi
 \renewcommand{\arraystretch}{1.22}
 ```
 
-| **Phase**          | **Operation**              |                    **Time**                    |               **Percentage**               |
-|:-------------------|:---------------------------|:----------------------------------------------:|:------------------------------------------:|
-| **Preprocessing**  | JPEG decode                |   `{python} LatencyTableCalc.l_jpeg_ms_str`    |   `{python} LatencyTableCalc.p_jpeg_str`   |
-| **Preprocessing**  | Resize to $224{\times}224$ |  `{python} LatencyTableCalc.l_resize_ms_str`   |  `{python} LatencyTableCalc.p_resize_str`  |
-| **Preprocessing**  | Normalize (mean/std)       |   `{python} LatencyTableCalc.l_norm_ms_str`    |   `{python} LatencyTableCalc.p_norm_str`   |
-| **Data Transfer**  | CPU→GPU copy               | `{python} LatencyTableCalc.l_transfer_ms_str`  | `{python} LatencyTableCalc.p_transfer_str` |
-| **Inference**      | ResNet-50 forward pass     |    `{python} LatencyTableCalc.l_inf_ms_str`    |   `{python} LatencyTableCalc.p_inf_str`    |
-| **Postprocessing** | Softmax + top-5            |   `{python} LatencyTableCalc.l_post_ms_str`    |  ~`{python} LatencyTableCalc.p_post_str`   |
-| **Total**          |                            | **`{python} LatencyTableCalc.l_total_ms_str`** |                  **100%**                  |
+| **Phase**          | **Operation**              |                    **Time**                    |                 **Percentage**                 |
+|:-------------------|:---------------------------|:----------------------------------------------:|:----------------------------------------------:|
+| **Preprocessing**  | JPEG decode                |   `{python} LatencyTableCalc.l_jpeg_ms_str`    |   `{python} LatencyTableCalc.p_jpeg_pct_str`   |
+| **Preprocessing**  | Resize to $224{\times}224$ |  `{python} LatencyTableCalc.l_resize_ms_str`   |  `{python} LatencyTableCalc.p_resize_pct_str`  |
+| **Preprocessing**  | Normalize (mean/std)       |   `{python} LatencyTableCalc.l_norm_ms_str`    |   `{python} LatencyTableCalc.p_norm_pct_str`   |
+| **Data Transfer**  | CPU→GPU copy               | `{python} LatencyTableCalc.l_transfer_ms_str`  | `{python} LatencyTableCalc.p_transfer_pct_str` |
+| **Inference**      | ResNet-50 forward pass     |    `{python} LatencyTableCalc.l_inf_ms_str`    |   `{python} LatencyTableCalc.p_inf_pct_str`    |
+| **Postprocessing** | Softmax + top-5            |   `{python} LatencyTableCalc.l_post_ms_str`    |  ~`{python} LatencyTableCalc.p_post_pct_str`   |
+| **Total**          |                            | **`{python} LatencyTableCalc.l_total_ms_str`** |                    **100%**                    |
 
 : **ResNet-50 latency budget**: Per-phase breakdown of a single serving request on the reference H100 (modeled forward pass, assumed host phases), showing that host preprocessing alone takes longer than the ResNet-50 forward pass. The percentages expose where engineering effort pays off in this scenario. Per-phase percentages are rounded to the nearest whole number and may not sum to exactly 100. {#tbl-model-serving-resnet50-latency-budget tbl-colwidths="[28,28,22,22]"}
 
@@ -1424,7 +1430,7 @@ The forward pass in the breakdown below comes from the chapter's reference profi
 
 Laid on the node's hardware, the same budget occupies three resources in turn, and the accelerator is busy for less than half of the request (@fig-model-serving-request-timeline). While a host CPU core decompresses the JPEG, resizes the image, and normalizes pixel values before copying the tensor across PCIe, the GPU waits completely idle for work to arrive.
 
-::: {#fig-model-serving-request-timeline fig-env="figure" fig-pos="htb" fig-cap="**One Request on One Node**: The reference ResNet-50 request drawn on the three resources it crosses. JPEG decode, resize, and normalization occupy a host CPU core, the input crosses PCIe, and the forward pass occupies the accelerator; softmax and top-5 selection are drawn on the host. Durations follow @tbl-model-serving-resnet50-latency-budget, so the accelerator is busy for `{python} LatencyTableCalc.p_inf_prose_str` of the `{python} LatencyTableCalc.l_total_ms_str` request and idle while the host prepares the input. Network transfer, serialization, and batching delay lie outside this budget and are not drawn." fig-alt="Three horizontal lanes labeled host CPU, PCIe, and GPU along a millisecond axis from 0 to about 9. The CPU lane holds consecutive bars for JPEG decode, resize, and normalize. A short bar on the PCIe lane follows, then a long forward-pass bar on the GPU lane, then a very short postprocessing bar back on the CPU lane. A hatched band on the GPU lane covers the time before the forward pass and is labeled accelerator idle."}
+::: {#fig-model-serving-request-timeline fig-env="figure" fig-pos="htb" fig-cap="**One Request on One Node**: The reference ResNet-50 request drawn on the three resources it crosses. JPEG decode, resize, and normalization occupy a host CPU core, the input crosses PCIe, and the forward pass occupies the accelerator; softmax and top-5 selection are drawn on the host. Durations follow @tbl-model-serving-resnet50-latency-budget, so the accelerator is busy for `{python} LatencyTableCalc.p_inf_prose_pct_str` of the `{python} LatencyTableCalc.l_total_ms_str` request and idle while the host prepares the input. Network transfer, serialization, and batching delay lie outside this budget and are not drawn." fig-alt="Three horizontal lanes labeled host CPU, PCIe, and GPU along a millisecond axis from 0 to about 9. The CPU lane holds consecutive bars for JPEG decode, resize, and normalize. A short bar on the PCIe lane follows, then a long forward-pass bar on the GPU lane, then a very short postprocessing bar back on the CPU lane. A hatched band on the GPU lane covers the time before the forward pass and is labeled accelerator idle."}
 
 ```{python}
 #| echo: false
@@ -1890,12 +1896,12 @@ class AdaptiveResolutionCalc:
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     adaptive_throughput_improvement_mult_str = fmt_multiple(adaptive_throughput_improvement_factor_value, precision=1, commas=False)
-    adaptive_accuracy_retention_str = fmt_percent(adaptive_accuracy_retention_pct_value / 100, precision=1, commas=False, style='prose')
+    adaptive_accuracy_retention_pct_str = fmt_percent(adaptive_accuracy_retention_pct_value / 100, precision=1, commas=False, style='prose')
 ```
 
 #### Adaptive resolution {#sec-model-serving-adaptive-resolution-cb4e}
 
-Adaptive resolution\index{Adaptive resolution!content-based selection} lets production systems select resolution dynamically based on content. One approach runs a lightweight classifier at $128{\times}128$ to categorize content type, then selects task-appropriate resolution with documents at $512{\times}512$, landscapes at $224{\times}224$, and faces at $384{\times}384$. In this illustrative scenario, the policy provides `{python} AdaptiveResolutionCalc.adaptive_throughput_improvement_mult_str` throughput improvement with `{python} AdaptiveResolutionCalc.adaptive_accuracy_retention_str` accuracy retention vs. fixed high resolution. This pattern trades preprocessing cost from running the lightweight classifier for inference savings on the main model.
+Adaptive resolution\index{Adaptive resolution!content-based selection} lets production systems select resolution dynamically based on content. One approach runs a lightweight classifier at $128{\times}128$ to categorize content type, then selects task-appropriate resolution with documents at $512{\times}512$, landscapes at $224{\times}224$, and faces at $384{\times}384$. In this illustrative scenario, the policy provides `{python} AdaptiveResolutionCalc.adaptive_throughput_improvement_mult_str` throughput improvement with `{python} AdaptiveResolutionCalc.adaptive_accuracy_retention_pct_str` accuracy retention vs. fixed high resolution. This pattern trades preprocessing cost from running the lightweight classifier for inference savings on the main model.
 
 ### Postprocessing {#sec-model-serving-postprocessing-3b24}
 
@@ -2027,6 +2033,7 @@ class DutyCycleCalc:
     _host = ("JPEG decode", "resize", "normalize")
     cpu_stage = _path.subtotal(*_host)
     gpu_stage = _path.stages["forward pass"]
+    request_total = _path.total
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     serial_duty = _path.share("forward pass")
@@ -2039,11 +2046,12 @@ class DutyCycleCalc:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     cpu_stage_ms_str = fmt_time(cpu_stage, "millisecond", precision=1, commas=False)
     gpu_stage_ms_str = fmt_time(gpu_stage, "millisecond", precision=1, commas=False)
+    request_total_ms_str = fmt_time(request_total, "millisecond", precision=1, commas=False)
     serial_pct_str = fmt_percent(round(serial_duty, 2), precision=0, commas=False, style="prose")
     pipelined_pct_str = fmt_percent(round(pipelined_duty, 2), precision=0, commas=False, style="prose")
 ```
 
-The reference ResNet-50 request spends `{python} DutyCycleCalc.cpu_stage_ms_str` preprocessing on a host CPU core and `{python} DutyCycleCalc.gpu_stage_ms_str` in the accelerator stage, so in a serial system the accelerator stage occupies only `{python} DutyCycleCalc.serial_pct_str` of each request. That share is an upper bound on duty cycle, because host dispatch and kernel launch fill most of the stage and its kernels run for only part of it. With at least two requests in flight in a sustained stream, the accelerator stage works on one request while the host prepares the next, and its occupancy rises to `{python} DutyCycleCalc.pipelined_pct_str` after pipeline fill. Occupancy cannot reach 100 percent with one preprocessing worker, because the host stage is the slower of the two; a second worker removes that cap. A finite pair still pays pipeline fill and drain time, and stochastic service must retain enough capacity headroom to meet its tail-latency objective.
+The reference ResNet-50 request spends `{python} DutyCycleCalc.cpu_stage_ms_str` preprocessing on a host CPU core and `{python} DutyCycleCalc.gpu_stage_ms_str` in the accelerator stage, so in a serial system the accelerator stage occupies only `{python} DutyCycleCalc.serial_pct_str` of each request's `{python} DutyCycleCalc.request_total_ms_str` path, which also includes the copy to the accelerator and postprocessing. That share is an upper bound on duty cycle, because host dispatch and kernel launch fill most of the stage and its kernels run for only part of it. With at least two requests in flight in a sustained stream, the accelerator stage works on one request while the host prepares the next, and its occupancy rises to `{python} DutyCycleCalc.pipelined_pct_str` after pipeline fill. Occupancy cannot reach 100 percent with one preprocessing worker, because the host stage is the slower of the two; a second worker removes that cap. A finite pair still pays pipeline fill and drain time, and stochastic service must retain enough capacity headroom to meet its tail-latency objective.
 
 If the CPU is too slow to feed the GPU, the system becomes CPU-bound, and further model optimization provides zero throughput gain. This is the Amdahl ceiling of @sec-model-serving-latency-distribution-analysis-b0f8 seen from the throughput side. Hardware upgrades tighten it, because accelerator compute throughput has grown far faster than CPU single-thread performance across successive generations. A system that was compute-bound on an older accelerator may become CPU-bound after a hardware upgrade, not because preprocessing got slower but because the model got dramatically faster while the CPU did not.
 
@@ -2231,7 +2239,7 @@ where $\ArrivalRate$ is the arrival rate, $\ServiceRate$ is the service rate (re
 
 [^fn-poisson-arrival-process]: **Poisson process**\index{Poisson process!serving arrivals}: Named after French mathematician Simeon Denis Poisson (1781--1840), this stochastic model describes events occurring continuously and independently at a constant average rate, so counts in disjoint intervals are independent.
 
-Because the denominator contains $1 - \ServingUtilization$, latency grows nonlinearly\index{Queuing theory!utilization divergence} as utilization approaches unity, and small incremental increases in traffic near saturation trigger severe backpressure and queuing delays. The standard M/M/1 formulation assumes exponentially distributed service times. For compiled neural networks processing fixed-size batches and static tensor dimensions, execution times are nearly constant, making an M/D/1\index{M/D/1 queue!deterministic service} queue a tighter model of mean queuing delay. The analysis here retains the M/M/1 model because it yields closed-form solutions and predicts greater mean queueing delay than M/D/1 under matched arrival rate and mean service time. In production environments, variable input lengths, dynamic batch formation, CPU preprocessing, and key-value cache lookups introduce runtime variance that quickly breaks deterministic assumptions.[^fn-kendall-notation-serving] Under this model, average time in system multiplies rapidly as utilization approaches 100 percent (@tbl-utilization-latency).
+Because the denominator contains $1 - \ServingUtilization$, latency grows nonlinearly\index{Queuing theory!utilization divergence} as utilization approaches unity, and small incremental increases in traffic near saturation trigger severe backpressure and queuing delays. The standard M/M/1 formulation assumes exponentially distributed service times. For compiled neural networks processing fixed-size batches and static tensor dimensions, execution times are nearly constant, making an M/D/1\index{M/D/1 queue!deterministic service} queue a tighter model of mean queuing delay. The analysis here retains the M/M/1 model because it gives a closed-form response-time distribution, from which the p99 follows, and predicts greater mean queueing delay than M/D/1 under matched arrival rate and mean service time. In production environments, variable input lengths, dynamic batch formation, CPU preprocessing, and key-value cache lookups introduce runtime variance that quickly breaks deterministic assumptions.[^fn-kendall-notation-serving] Under this model, average time in system multiplies rapidly as utilization approaches 100 percent (@tbl-utilization-latency).
 
 [^fn-kendall-notation-serving]: **Kendall notation**\index{Kendall notation!queuing models}: Kendall's A/S/c (arrival/service/servers) shorthand [@kendall1953stochastic] is the one already used for $\KendallMarkovianCode/\KendallMarkovianCode/1$, where "M" signifies a Markovian (memoryless) process; the "D" in M/D/1 denotes deterministic service. Neither model replaces measurement of a production workload's arrival process, service-time variance, or tail behavior.
 
@@ -2770,31 +2778,31 @@ class CostLatencyCalc:
     check(7.45 < cost_ratio_value < 7.55, f"Prose prints a 7.5x cost ratio, matching the printed dollar values; got {cost_ratio_value:.3f}.")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    gpu_cost_per_hour_str = fmt_usd(gpu_cost_per_hour_value, precision=0, commas=False, per="hour")
+    gpu_cost_per_hour_usd_per_hr_str = fmt_usd(gpu_cost_per_hour_value, precision=0, commas=False, per="hour")
     latency_a_ms_str = fmt_time(latency_a_ms_value, 'millisecond', precision=1, commas=False)
     throughput_a_rps_str = fmt_rate(round(throughput_a_rps_value.magnitude) * (count / second), 'req/s', precision=0, commas=True)
     latency_b_ms_str = fmt_time(latency_b_ms_value, 'millisecond', precision=1, commas=False)
     throughput_b_rps_str = fmt_rate(round(throughput_b_rps_value.magnitude) * (count / second), 'req/s', precision=0, commas=True)
-    cost_a_str = fmt_usd(cost_per_million_a_value, precision=2, commas=False)
-    cost_b_str = fmt_usd(cost_per_million_b_value, precision=2, commas=False)
+    cost_a_usd_str = fmt_usd(cost_per_million_a_value, precision=2, commas=False)
+    cost_b_usd_str = fmt_usd(cost_per_million_b_value, precision=2, commas=False)
     cost_ratio_mult_str = fmt_multiple(cost_ratio_value, precision=1, commas=False)
 ```
 
 ::: {#exmp-cost-latency .callout-example title="The cost of latency"}
 
-Latency constraints directly dictate infrastructure costs on the ResNet-50 reference profile swept below. Consider a GPU server renting for `{python} CostLatencyCalc.gpu_cost_per_hour_str`.
+Latency constraints directly dictate infrastructure costs on the ResNet-50 reference profile swept below. Consider a GPU server renting for `{python} CostLatencyCalc.gpu_cost_per_hour_usd_per_hr_str`.
 
 Scenario A (low latency): Batch size 1.
 
 *   Latency: `{python} CostLatencyCalc.latency_a_ms_str`.
 *   Throughput: `{python} CostLatencyCalc.throughput_a_rps_str`.
-*   Cost per million queries: `{python} CostLatencyCalc.cost_a_str`.
+*   Cost per million queries: `{python} CostLatencyCalc.cost_a_usd_str`.
 
 Scenario B (high throughput): Batch size 8.
 
 *   Latency: `{python} CostLatencyCalc.latency_b_ms_str`, barely above batch one, because the fixed launch cost dominates both.
 *   Throughput: `{python} CostLatencyCalc.throughput_b_rps_str`.
-*   Cost per million queries: `{python} CostLatencyCalc.cost_b_str`.
+*   Cost per million queries: `{python} CostLatencyCalc.cost_b_usd_str`.
 
 **Systems insight**: Serving one image at a time saves only the difference between `{python} CostLatencyCalc.latency_b_ms_str` and `{python} CostLatencyCalc.latency_a_ms_str` of latency, yet multiplies the hardware cost per million queries by `{python} CostLatencyCalc.cost_ratio_mult_str`. The batch-8 latency counts execution only; it leaves out the time the server spends waiting for eight requests to arrive, the formation delay that @sec-model-serving-batching-tax quantifies. Engineers must quantify whether that speedup generates enough business value to justify the `{python} CostLatencyCalc.cost_ratio_mult_str` cost increase.
 
@@ -3750,6 +3758,8 @@ Synchronized sensors fix batch size and deadline outside the server. At the oppo
 
 ```{python}
 #| echo: false
+from mlsysim import ReferenceStats
+from mlsysim.core.units import watt
 from mlsysim.fmt import fmt_int
 
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -3758,15 +3768,15 @@ from mlsysim.fmt import fmt_int
 # │ Context: Callout "ResNet-50: Mobile Serving"—single-user traffic pattern
 # │
 # │ Goal: Contrast latency and energy costs for mobile inference.
-# │ Show: That JPEG decode dominates the energy budget, exceeding NPU inference.
-# │ How: Model latency and J per request for a complete vision pipeline.
+# │ Show: That the stages around the model together outweigh NPU inference in energy.
+# │ How: Stage energy = stage power x stage time for a complete vision pipeline.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim.fmt import fmt, fmt_fps, fmt_int, fmt_time, fmt_memory, fmt_power, fmt_energy, fmt_count, check
 
 class MobileServingCalc:
-    """Mobile vision pipeline: JPEG decode dominates energy; NPU handles inference at 82% utilization."""
+    """Mobile vision pipeline: the stages around the model outweigh NPU inference in energy; NPU at 82% utilization."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
     m_cam_ms = 8 * ms  # scenario assumption: camera capture latency
@@ -3776,12 +3786,14 @@ class MobileServingCalc:
     m_cpu_ms = ResNetServingSpectrum.mobile_inf_cpu_ms * ms  # CPU fallback for that stage
     m_ui_ms = 5 * ms  # scenario assumption: UI/postprocess latency
     peak_memory = 150 * MB  # scenario assumption: app-shared peak memory
-    m_cam_mj = 0.08 * mJ  # scenario assumption: camera capture energy
-    m_jpeg_mj = 1.5 * mJ  # scenario assumption: JPEG decode energy
-    m_resize_mj = 0.4 * mJ  # scenario assumption: resize energy
+    p_buf = 0.5 * watt  # scenario assumption: camera buffer read through the system API
+    p_core = 1.5 * watt  # scenario assumption: one performance CPU core (decode, resize, UI)
+    m_cam_mj = (p_buf * m_cam_ms).to(mJ)
+    m_jpeg_mj = (p_core * m_jpeg_ms).to(mJ)
+    m_resize_mj = (p_core * m_resize_ms).to(mJ)
     m_npu_mj = ResNetServingSpectrum.mobile_energy_npu  # same mobile NPU stage as the serving spectrum
     m_cpu_mj = ResNetServingSpectrum.mobile_energy_cpu
-    m_ui_mj = 0.2 * mJ  # scenario assumption: UI/postprocess energy
+    m_ui_mj = (p_core * m_ui_ms).to(mJ)
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     m_total_ms = m_cam_ms + m_jpeg_ms + m_resize_ms + m_npu_ms + m_ui_ms
@@ -3789,15 +3801,15 @@ class MobileServingCalc:
     battery_wh = 10 * Wh
     sustained_power = m_total_mj / m_total_ms
     inferences_per_battery_m = (battery_wh / m_total_mj).to(count).magnitude / MILLION
-    sustained_power_display = round(sustained_power.to(mW).magnitude) * mW
     fallback_total_ms = m_total_ms - m_npu_ms + m_cpu_ms
     fallback_total_mj = m_total_mj - m_npu_mj + m_cpu_mj
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(
-        sustained_power > 50 * mW,
-        "mobile pipeline sustained power should be ~60–70 mW",
+        ReferenceStats.MobilePower.BackgroundAdaptationHigh < sustained_power < ReferenceStats.MobilePower.MobileMlSustainedLow,
+        "the inference path alone should sit between 1 W and the 2 W floor of the sustained smartphone ML envelope",
     )
+    check(m_total_mj - m_npu_mj > m_npu_mj, "the stages around the model should outweigh NPU inference in energy")
     check(
         fallback_total_ms > m_total_ms and fallback_total_mj > 2 * m_total_mj, "CPU fallback must lengthen the pipeline and roughly double its energy"
     )
@@ -3809,31 +3821,27 @@ class MobileServingCalc:
     m_npu_ms_str = fmt_time(m_npu_ms, ms, precision=0, commas=False)
     m_ui_ms_str = fmt_time(m_ui_ms, ms, precision=0, commas=False)
     m_total_ms_str = fmt_time(m_total_ms, ms, precision=0, commas=False)
-    m_cam_mj_str = fmt_energy(m_cam_mj, unit=mJ, precision=2, commas=False)
+    m_cam_mj_str = fmt_energy(m_cam_mj, unit=mJ, precision=0, commas=False)
     m_jpeg_mj_str = fmt_energy(m_jpeg_mj, unit=mJ, precision=1, commas=False)
     m_resize_mj_str = fmt_energy(m_resize_mj, unit=mJ, precision=1, commas=False)
-    m_npu_mj_str = fmt_energy(m_npu_mj, unit=mJ, precision=1, commas=False)
+    m_npu_mj_str = fmt_energy(m_npu_mj, unit=mJ, precision=0, commas=False)
     m_ui_mj_str = fmt_energy(m_ui_mj, unit=mJ, precision=1, commas=False)
-    m_total_mj_str = fmt_energy(m_total_mj, unit=mJ, precision=2, commas=False)
+    m_total_mj_str = fmt_energy(m_total_mj, unit=mJ, precision=1, commas=False)
     battery_wh_str = fmt_energy(battery_wh, unit=Wh, precision=0, commas=False)
-    sustained_mw_str = fmt_power(sustained_power_display, unit=mW, precision=0, commas=False)
+    sustained_w_str = fmt_power(sustained_power, unit=watt, precision=1, commas=False)
+    sustained_envelope_w_str = fmt_power(ReferenceStats.MobilePower.MobileMlSustainedLow, unit=watt, precision=0, commas=False)
     fps_str = fmt_fps(1000 / m_total_ms.to(ms).magnitude)
-    inferences_per_battery_m_str = fmt_count(
-        (battery_wh / m_total_mj).to(count).magnitude,
-        scale="M",
-        precision=1,
-        commas=False,
-    )
+    inferences_per_battery_k_str = fmt_count(round((battery_wh / m_total_mj).to(count).magnitude, -3), scale="K", precision=0, commas=False)
     peak_memory_mb_str = fmt_memory(peak_memory, unit=MB, precision=0, commas=False)
     m_cpu_ms_str = fmt_time(m_cpu_ms, ms, precision=0, commas=False)
-    m_cpu_mj_str = fmt_energy(m_cpu_mj, unit=mJ, precision=1, commas=False)
+    m_cpu_mj_str = fmt_energy(m_cpu_mj, unit=mJ, precision=0, commas=False)
     fallback_total_ms_str = fmt_time(fallback_total_ms, ms, precision=0, commas=False)
     fallback_total_mj_str = fmt_energy(fallback_total_mj, unit=mJ, precision=1, commas=False)
 ```
 
 #### Mobile serving constraints {#sec-model-serving-mobile-serving-constraints-eb68}
 
-Cloud services often emphasize fleet cost and latency; mobile serving adds the energy, thermal, and memory limits of @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568. Throughput alone does not capture the energy budget\index{Energy!budget, mobile inference}, because each inference consumes battery. In the modeled pipeline, `{python} MobileServingCalc.m_total_mj_str` at `{python} MobileServingCalc.fps_str` draws about `{python} MobileServingCalc.sustained_mw_str` for the inference path alone, before camera, display, ISP, and OS overhead add to that total in a full photo app. Thermal throttling\index{Thermal throttling!mobile serving} can compound this limit when sustained system power reaches a device-specific thermal boundary. Memory constraints\index{Memory!constraints, mobile RAM} close the set because the model shares RAM with the application and operating system. Reload time depends on device storage, runtime, and model state; quantization and memory-mapped loading (@sec-model-serving-loading-strategies-eb38) can reduce footprint and startup work but do not eliminate those dependencies.
+Cloud services often emphasize fleet cost and latency; mobile serving adds the energy, thermal, and memory limits of @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568. Throughput alone does not capture the energy budget\index{Energy!budget, mobile inference}, because each inference consumes battery. In the modeled pipeline, `{python} MobileServingCalc.m_total_mj_str` at `{python} MobileServingCalc.fps_str` draws about `{python} MobileServingCalc.sustained_w_str` for the modeled stages alone, before sensor capture, ISP processing, the display panel, and OS overhead add to that total in a full photo app. Against a sustained smartphone ML envelope that begins near `{python} MobileServingCalc.sustained_envelope_w_str`, that leaves little headroom, and thermal throttling\index{Thermal throttling!mobile serving} can compound the limit when sustained system power reaches a device-specific thermal boundary. Memory constraints\index{Memory!constraints, mobile RAM} close the set because the model shares RAM with the application and operating system. Reload time depends on device storage, runtime, and model state; quantization and memory-mapped loading (@sec-model-serving-loading-strategies-eb38) can reduce footprint and startup work but do not eliminate those dependencies.
 
 ::: {#exmp-model-serving-resnet-50-mobile-serving .callout-example title="ResNet-50: Mobile serving"}
 
@@ -3853,7 +3861,7 @@ Cloud services often emphasize fleet cost and latency; mobile serving adds the e
 | **Postprocess + UI**   |     `{python} MobileServingCalc.m_ui_ms_str`    |     `{python} MobileServingCalc.m_ui_mj_str`    | Result rendering                               |
 | **Total**              | **`{python} MobileServingCalc.m_total_ms_str`** | **`{python} MobileServingCalc.m_total_mj_str`** | `{python} MobileServingCalc.fps_str` sustained |
 
-: **Mobile ResNet-50 pipeline**: Illustrative per-phase latency and energy for a single-user mobile vision inference, showing that JPEG decode on the CPU dominates the energy budget even though the NPU inference stage carries the model's compute. Optimization targets shift from throughput to energy-per-inference at the edge. {#tbl-model-serving-mobile-pipeline-breakdown tbl-colwidths="[30,20,20,30]"}
+: **Mobile ResNet-50 pipeline**: Illustrative per-phase latency and energy for a single-user mobile vision inference, showing that the camera, decode, resize, and rendering stages around the model together cost more energy than the NPU inference stage that carries the model's compute. Optimization targets shift from throughput to energy-per-inference at the edge. {#tbl-model-serving-mobile-pipeline-breakdown tbl-colwidths="[30,20,20,30]"}
 
 ```{=latex}
 \end{minipage}
@@ -3861,8 +3869,8 @@ Cloud services often emphasize fleet cost and latency; mobile serving adds the e
 
 The mobile serving node is governed by four metrics:
 
-- **Energy per inference**: `{python} MobileServingCalc.m_total_mj_str` enables ~`{python} MobileServingCalc.inferences_per_battery_m_str` inferences per `{python} MobileServingCalc.battery_wh_str` battery (typical smartphone)
-- **Modeled inference power**: `{python} MobileServingCalc.m_total_mj_str` / `{python} MobileServingCalc.m_total_ms_str` = `{python} MobileServingCalc.sustained_mw_str`, excluding the rest of the device and therefore not a guarantee of indefinite operation
+- **Energy per inference**: `{python} MobileServingCalc.m_total_mj_str` enables ~`{python} MobileServingCalc.inferences_per_battery_k_str` inferences per `{python} MobileServingCalc.battery_wh_str` battery (typical smartphone)
+- **Modeled inference power**: `{python} MobileServingCalc.m_total_mj_str` / `{python} MobileServingCalc.m_total_ms_str` = `{python} MobileServingCalc.sustained_w_str`, excluding the rest of the device and therefore not a guarantee of indefinite operation
 - **NPU vs. CPU trade-off**: CPU fallback replaces the `{python} MobileServingCalc.m_npu_ms_str`, `{python} MobileServingCalc.m_npu_mj_str` NPU inference stage with a `{python} MobileServingCalc.m_cpu_ms_str`, `{python} MobileServingCalc.m_cpu_mj_str` CPU stage; the full pipeline would rise from `{python} MobileServingCalc.m_total_ms_str` and `{python} MobileServingCalc.m_total_mj_str` to about `{python} MobileServingCalc.fallback_total_ms_str` and `{python} MobileServingCalc.fallback_total_mj_str` before additional system overhead.
 - **Memory footprint**: `{python} MobileServingCalc.peak_memory_mb_str` peak (model + activations), competing with app memory
 
@@ -4217,10 +4225,10 @@ class PrecisionTradeoffCalc:
     pt_fp32_mem_mb_str = fmt_memory(pt_fp32_mem, unit=MB, precision=1, commas=False)
     pt_fp16_mem_mb_str = fmt_memory(pt_fp16_mem, unit=MB, precision=1, commas=False)
     pt_int8_mem_mb_str = fmt_memory(pt_int8_mem, unit=MB, precision=1, commas=False)
-    pt_fp32_acc_str = fmt_percent(pt_fp32_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_fp16_acc_str = fmt_percent(pt_fp16_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_int8_ptq_acc_str = fmt_percent(pt_int8_ptq_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_int8_qat_acc_str = fmt_percent(pt_int8_qat_acc_pct_value / 100, precision=2, commas=False, style='symbol')
+    pt_fp32_acc_pct_str = fmt_percent(pt_fp32_acc_pct_value / 100, precision=2, commas=False, style='symbol')
+    pt_fp16_acc_pct_str = fmt_percent(pt_fp16_acc_pct_value / 100, precision=2, commas=False, style='symbol')
+    pt_int8_ptq_acc_pct_str = fmt_percent(pt_int8_ptq_acc_pct_value / 100, precision=2, commas=False, style='symbol')
+    pt_int8_qat_acc_pct_str = fmt_percent(pt_int8_qat_acc_pct_value / 100, precision=2, commas=False, style='symbol')
     pt_int8_b1_speedup_mult_str = fmt_multiple(round(pt_int8_b1_speedup_value, 1), precision=None, commas=False)
     pt_int8_tput_gain_mult_str = fmt_multiple(round(pt_int8_tput_gain_value), precision=0, commas=False)
     pt_int8_acc_loss_str = fmt_pp(pt_int8_acc_loss_value, precision=2)
@@ -4232,12 +4240,12 @@ class PrecisionTradeoffCalc:
 
 @Tbl-model-serving-precision-tradeoffs compares FP32, FP16, and two INT8 paths for ResNet-50 on the reference H100: batch-one latency for each TensorRT engine of the chapter's profile, throughput at large batch, weight bytes, and assumed accuracy:
 
-| **Precision**  |               **Batch-1 Latency**               |             **Large-Batch Throughput**            |                     **Weights**                     |                     **Accuracy**                     | **Calibration**     |
-|:---------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:----------------------------------------------------:|:--------------------|
-| **FP32**       | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp32_acc_str`   | None                |
-| **FP16**       | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp16_acc_str`   | None                |
-| **INT8 (PTQ)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_ptq_acc_str` | 1,000 samples       |
-| **INT8 (QAT)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_qat_acc_str` | Additional training |
+| **Precision**  |               **Batch-1 Latency**               |             **Large-Batch Throughput**            |                     **Weights**                     |                       **Accuracy**                       | **Calibration**     |
+|:---------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------------:|:--------------------|
+| **FP32**       | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp32_acc_pct_str`   | None                |
+| **FP16**       | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp16_acc_pct_str`   | None                |
+| **INT8 (PTQ)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_ptq_acc_pct_str` | 1,000 samples       |
+| **INT8 (QAT)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_qat_acc_pct_str` | Additional training |
 
 : **Precision trade-offs on the H100**: Modeled batch-one latency for each TensorRT engine of the chapter's profile; large-batch throughput modeled at the sustained fraction for FP32 (on TF32 Tensor Cores) and FP16, and measured by MLPerf Inference for INT8; weight bytes from the registry; assumed top-1 accuracy. {#tbl-model-serving-precision-tradeoffs tbl-colwidths="[16,16,18,14,16,20]"}
 
@@ -4849,7 +4857,7 @@ class Gpt2DecodeFloor:
     prompt_tokens_str = fmt_count(prompt_tokens, commas=True)
     context_tokens_str = fmt_count(context_tokens, commas=True)
     prefill_tflop_str = fmt_flops(prefill_flops, unit=TFLOPs, precision=1, commas=False)
-    prefill_eff_str = fmt_percent(prefill_efficiency, precision=0, commas=False, style='prose')
+    prefill_eff_pct_str = fmt_percent(prefill_efficiency, precision=0, commas=False, style='prose')
     ttft_ms_str = fmt_time(ttft, unit="millisecond", precision=1, commas=False)
     floor_b1_ms_str = fmt_time(floor_b1, unit="millisecond", precision=1, commas=False)
     n_kernels_str = fmt_count(n_kernels, commas=False)
@@ -4867,16 +4875,16 @@ class Gpt2DecodeFloor:
     rate_b1_str = fmt_rate(round(rate_b1, -1), "tokens/s", precision=0, commas=True)
     rate_bn_str = fmt_rate(round(rate_bn, -2), "tokens/s", precision=0, commas=True)
     tpot_stretch_mult_str = fmt_multiple(tpot_stretch, precision=1, commas=False)
-    kv_share_bn_str = fmt_percent(round(kv_share_bn, 2), precision=0, commas=False, style='prose')
+    kv_share_bn_pct_str = fmt_percent(round(kv_share_bn, 2), precision=0, commas=False, style='prose')
 ```
 
-The chapter's bandwidth-bound lighthouse puts numbers on both phases. A GPT-2 XL chat request with a `{python} Gpt2DecodeFloor.prompt_tokens_str`-token prompt performs about `{python} Gpt2DecodeFloor.prefill_tflop_str` of prefill arithmetic, which an H100 sustaining `{python} Gpt2DecodeFloor.prefill_eff_str` of its FP16 peak completes in about `{python} Gpt2DecodeFloor.ttft_ms_str`, the model's share of TTFT. Each decode step then reads all `{python} Gpt2DecodeFloor.weights_gb_str` of FP16 weights to produce one token per active sequence. At batch one that read takes `{python} Gpt2DecodeFloor.floor_b1_ms_str`, so the model-side TPOT can be no shorter, however many arithmetic units the accelerator adds. The floor assumes the step is launched as one captured graph. Issued operation by operation from an eager framework, the same step spends about `{python} Gpt2DecodeFloor.host_ms_str` on the host submitting `{python} Gpt2DecodeFloor.n_kernels_str` kernels, roughly `{python} Gpt2DecodeFloor.host_mult_str` the weight read, which is why every decode floor in this chapter assumes the CUDA Graph capture that @sec-ml-frameworks-hybrid-approaches-jit-compilation-8954 developed.
+The chapter's bandwidth-bound lighthouse puts numbers on both phases. A GPT-2 XL chat request with a `{python} Gpt2DecodeFloor.prompt_tokens_str`-token prompt performs about `{python} Gpt2DecodeFloor.prefill_tflop_str` of prefill arithmetic, which an H100 sustaining `{python} Gpt2DecodeFloor.prefill_eff_pct_str` of its FP16 peak completes in about `{python} Gpt2DecodeFloor.ttft_ms_str`, the model's share of TTFT. Each decode step then reads all `{python} Gpt2DecodeFloor.weights_gb_str` of FP16 weights to produce one token per active sequence. At batch one that read takes `{python} Gpt2DecodeFloor.floor_b1_ms_str`, so the model-side TPOT can be no shorter, however many arithmetic units the accelerator adds. The floor assumes the step is launched as one captured graph. Issued operation by operation from an eager framework, the same step spends about `{python} Gpt2DecodeFloor.host_ms_str` on the host submitting `{python} Gpt2DecodeFloor.n_kernels_str` kernels, roughly `{python} Gpt2DecodeFloor.host_mult_str` the weight read, which is why every decode floor in this chapter assumes the CUDA Graph capture that @sec-ml-frameworks-hybrid-approaches-jit-compilation-8954 developed.
 
 Batch-one decode with FP16 weights runs at the weight-only arithmetic intensity of about `{python} Gpt2DecodeFloor.intensity_b1_str` that @sec-network-architectures-inference-memory-bandwidth-wall-98d1 derived. The H100's ridge point sits near `{python} Gpt2DecodeFloor.ridge_str`, so the step is memory-bandwidth bound by more than two orders of magnitude [@pope2023efficiently]. @Eq-token-generation-time gives its floor per token, where $\DataVolume$ is the bytes the step reads and $\AcceleratorMemoryBandwidth$ is the accelerator's memory bandwidth:
 $$ \DecodeTokenTimeFloor\approx \frac{\DataVolume}{\AcceleratorMemoryBandwidth} $$ {#eq-token-generation-time}
 While decode remains bandwidth bound, every step pays to move every weight, in energy as well as in time, and adding compute cores yields little latency improvement. Faster memory (Machine), fewer bytes per parameter or a smaller model (Algorithm), or better batching and cache management change the bound.
 
-Batching changes which bytes dominate. Each sequence also reads its own KV cache on every step. GPT-2 XL's attention heads each keep their own keys and values, so its cache holds `{python} Gpt2DecodeFloor.kv_per_token_kb_str` per token of context, or `{python} Gpt2DecodeFloor.kv_per_seq_mb_str` for a full `{python} Gpt2DecodeFloor.context_tokens_str`-token context. Batching shares the weight read across sequences but not the cache reads. At batch one with a full context, a step moves `{python} Gpt2DecodeFloor.step_bytes_b1_gb_str` and takes `{python} Gpt2DecodeFloor.step_b1_ms_str`. At batch `{python} Gpt2DecodeFloor.batch_large_str` it moves `{python} Gpt2DecodeFloor.step_bytes_bn_gb_str`, `{python} Gpt2DecodeFloor.kv_share_bn_str` of it cache, and takes `{python} Gpt2DecodeFloor.step_bn_ms_str`. Aggregate throughput rises from about `{python} Gpt2DecodeFloor.rate_b1_str` to `{python} Gpt2DecodeFloor.rate_bn_str`, while each sequence's TPOT stretches by `{python} Gpt2DecodeFloor.tpot_stretch_mult_str`. The same trade between per-sequence cadence and aggregate throughput governs every scheduling technique that follows.
+Batching changes which bytes dominate. Each sequence also reads its own KV cache on every step. GPT-2 XL's attention heads each keep their own keys and values, so its cache holds `{python} Gpt2DecodeFloor.kv_per_token_kb_str` per token of context, or `{python} Gpt2DecodeFloor.kv_per_seq_mb_str` for a full `{python} Gpt2DecodeFloor.context_tokens_str`-token context. Batching shares the weight read across sequences but not the cache reads. At batch one with a full context, a step moves `{python} Gpt2DecodeFloor.step_bytes_b1_gb_str` and takes `{python} Gpt2DecodeFloor.step_b1_ms_str`. At batch `{python} Gpt2DecodeFloor.batch_large_str` it moves `{python} Gpt2DecodeFloor.step_bytes_bn_gb_str`, `{python} Gpt2DecodeFloor.kv_share_bn_pct_str` of it cache, and takes `{python} Gpt2DecodeFloor.step_bn_ms_str`. Aggregate throughput rises from about `{python} Gpt2DecodeFloor.rate_b1_str` to `{python} Gpt2DecodeFloor.rate_bn_str`, while each sequence's TPOT stretches by `{python} Gpt2DecodeFloor.tpot_stretch_mult_str`. The same trade between per-sequence cadence and aggregate throughput governs every scheduling technique that follows.
 
 ### Decoding strategies {#sec-model-serving-decoding-strategies-afe8}
 
@@ -4947,7 +4955,7 @@ Chunking creates more opportunities to advance the active streams, but each chun
 
 [^fn-vllm-page-table]: **vLLM (virtual large language model (LLM))**\index{vLLM!virtual memory analogy}: An open-source serving system that enables continuous batching with PagedAttention, a paged allocator for the KV cache that @sec-model-serving-pagedattention-b8d4 develops [@kwon2023]. Keeping KV-cache waste low lets it serve larger effective batches on the same hardware.
 
-#### Speculative decoding {#sec-model-serving-speculative-decoding-b52e}
+### Speculative decoding {#sec-model-serving-speculative-decoding-b52e}
 
 ```{python}
 #| echo: false
@@ -4993,7 +5001,7 @@ class SpeculativeDecoding:
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     draft_tokens_str = fmt_count(draft_tokens, commas=False)
-    acceptance_str = fmt_percent(acceptance, precision=0, commas=False, style='prose')
+    acceptance_pct_str = fmt_percent(acceptance, precision=0, commas=False, style='prose')
     draft_weights_mb_str = fmt_memory(draft_weights, unit=MB, precision=0, commas=False)
     target_step_ms_str = fmt_time(target_step, unit="millisecond", precision=2, commas=False)
     draft_cost_ms_str = fmt_time(draft_cost, unit="millisecond", precision=2, commas=False)
@@ -5011,9 +5019,9 @@ Because the target model computes next-token probability distributions at the la
 If the draft proposes $\DraftTokenCount$ tokens and the target accepts each with probability $\DraftAcceptanceRate$, independently of the others [@leviathan2023speculative], the number of tokens emitted in one verification round is the accepted prefix of length $0$ to $\DraftTokenCount$ plus the one guaranteed token from the target model's own distribution. Summing that geometric series gives the expected tokens per target pass in @eq-speculative-tokens:
 $$\mathbb{E}[\text{tokens per target pass}] = \frac{1-\DraftAcceptanceRate^{\DraftTokenCount+1}}{1-\DraftAcceptanceRate}$$ {#eq-speculative-tokens}
 
-Verifying $\DraftTokenCount+1$ positions in parallel multiplies the target pass's arithmetic by $\DraftTokenCount+1$, but at batch one its arithmetic intensity starts two orders of magnitude below the H100's ridge point, so the verification pass remains memory-bandwidth bound and still costs about one weight stream. For the GPT-2 XL service, a GPT-2 Small draft with `{python} SpeculativeDecoding.draft_weights_mb_str` of FP16 weights proposes `{python} SpeculativeDecoding.draft_tokens_str` tokens per round, spending `{python} SpeculativeDecoding.draft_cost_ms_str` on draft reads against `{python} SpeculativeDecoding.target_step_ms_str` for the target's verification pass. At an assumed acceptance rate of `{python} SpeculativeDecoding.acceptance_str`, a round yields `{python} SpeculativeDecoding.expected_tokens_str` tokens on average, so the time per generated token falls from `{python} SpeculativeDecoding.target_step_ms_str` to `{python} SpeculativeDecoding.per_token_ms_str`, a `{python} SpeculativeDecoding.speedup_mult_str` speedup. The gain shrinks as acceptance falls or as the batch grows. A full batch already shares each weight stream across many sequences, and verifying several positions per sequence then consumes arithmetic that a batch-one step left idle but a full batch does not.
+Verifying $\DraftTokenCount+1$ positions in parallel multiplies the target pass's arithmetic by $\DraftTokenCount+1$, but at batch one its arithmetic intensity starts two orders of magnitude below the H100's ridge point, so the verification pass remains memory-bandwidth bound and still costs about one weight stream. For the GPT-2 XL service, a GPT-2 Small draft with `{python} SpeculativeDecoding.draft_weights_mb_str` of FP16 weights proposes `{python} SpeculativeDecoding.draft_tokens_str` tokens per round, spending `{python} SpeculativeDecoding.draft_cost_ms_str` on draft reads against `{python} SpeculativeDecoding.target_step_ms_str` for the target's verification pass. At an assumed acceptance rate of `{python} SpeculativeDecoding.acceptance_pct_str`, a round yields `{python} SpeculativeDecoding.expected_tokens_str` tokens on average, so the time per generated token falls from `{python} SpeculativeDecoding.target_step_ms_str` to `{python} SpeculativeDecoding.per_token_ms_str`, a `{python} SpeculativeDecoding.speedup_mult_str` speedup. The gain shrinks as acceptance falls or as the batch grows. A full batch already shares each weight stream across many sequences, and verifying several positions per sequence then consumes arithmetic that a batch-one step left idle but a full batch does not.
 
-#### PagedAttention {#sec-model-serving-pagedattention-b8d4}
+### PagedAttention {#sec-model-serving-pagedattention-b8d4}
 
 Keeping decode batches full, however, shifts the primary serving bottleneck to memory management. Because transformer generation appends attention states at every step, the KV cache for each active request grows dynamically in accelerator HBM. When sequences of varying lengths share memory, contiguous allocation produces severe external fragmentation. If a completed 100-token sequence releases its cache, an arriving 150-token request cannot occupy that freed memory because it requires a larger contiguous address range. Over time, physical memory fractures into small, noncontiguous gaps, preventing new sequences from launching even when total unallocated capacity appears sufficient. Contiguous allocators also reserve memory for the maximum sequence length up front, so much of each reservation sits unused while the sequence is short. Together with that over-reservation, this memory fragmentation\index{Memory fragmentation!KV cache} can waste 60 to 80 percent of KV-cache memory in naive implementations [@kwon2023], severely limiting the concurrent batch size that determines serving throughput. Paging recovers that waste, and @sec-model-serving-kv-budget-e81c then computes how many conversations the recovered memory can hold.
 
@@ -5267,15 +5275,15 @@ When the aggregate KV cache exceeds GPU VRAM, systems can use **KV cache offload
 
 ### Session affinity constraints {#sec-model-serving-session-affinity-constraints-8b1f}
 
-Prefix reuse and offloading both assume that the next turn of a conversation reaches the replica that holds its cache. Session affinity, routing successive requests from a client to the same physical replica, arises whenever serving state resides in local accelerator memory rather than being reconstructed on every invocation. In conversational models, this resident state is dominated by the KV cache\index{KV cache!session reuse}\index{KV cache!multi-turn conversations}. When turn $\ConversationTurnIndex$ executes on a replica, that replica's HBM retains the projected keys and values across all prior prompt and generation tokens. Routing turn $\ConversationTurnIndex+1$ to a different replica discards that local memory footprint, forcing the new node to recompute the entire prefix sequence from scratch. This redundant prefill consumes memory bandwidth and tensor-core cycles that would otherwise advance active decode iterations, directly inflating time-to-first-token.
+Prefix reuse and offloading both assume that the next turn of a conversation reaches the replica that holds its cache. Session affinity, routing successive requests from a client to the same replica, arises even within one machine that runs a separate model replica on each accelerator, whenever serving state resides in that accelerator's memory rather than being reconstructed on every invocation. In conversational models, this resident state is dominated by the KV cache\index{KV cache!session reuse}\index{KV cache!multi-turn conversations}. When turn $\ConversationTurnIndex$ executes on a replica, that replica's HBM retains the projected keys and values across all prior prompt and generation tokens. Routing turn $\ConversationTurnIndex+1$ to a different replica discards that resident state, forcing the other replica to recompute the entire prefix sequence from scratch. This redundant prefill consumes memory bandwidth and tensor-core cycles that would otherwise advance active decode iterations, directly inflating time-to-first-token.
 
-A parallel physical constraint governs personalized serving using fine-tuned Low-Rank Adaptation (LoRA) modules\index{Personalized model!user adapters}: small per-user adapters, each a pair of low-rank matrices whose product is added to a frozen base weight matrix. While base-model weights remain pinned in device HBM, individual user adapters must be dynamically staged into memory. If incoming requests for a user scatter across multiple replicas, each node must repeatedly transfer adapter tensors over the host-to-device PCIe bus or fetch them across the network, displacing other active working sets in memory. Stateful preprocessing pipelines, such as tokenizer vocabularies and per-session normalization state, impose the same penalty, requiring redundant CPU-side allocations and cache rebuilds whenever execution moves across node boundaries.
+A parallel physical constraint governs personalized serving using fine-tuned Low-Rank Adaptation (LoRA) modules\index{Personalized model!user adapters}: small per-user adapters, each a pair of low-rank matrices whose product is added to a frozen base weight matrix. While base-model weights remain pinned in device HBM, individual user adapters must be dynamically staged into memory. If incoming requests for a user scatter across multiple replicas, each replica that does not already hold that user's adapter must stage it from host memory over the PCIe bus, displacing other active working sets in accelerator memory. Stateful preprocessing pipelines, such as per-session feature caches and running normalization state, impose the same penalty, requiring redundant CPU-side allocations and cache rebuilds whenever execution moves to another replica.
 
 ::: {.column-margin .margin-pointer}
 ↩ Products of two low-rank matrices, and the storage and memory traffic they save relative to a full matrix, are established in @sec-model-compression-lowrank-factorization-955e.
 :::
 
-Strict affinity\index{Session affinity!sticky sessions} creates a direct conflict with dynamic batching. Continuous batch schedulers maximize accelerator throughput by packing concurrent requests into unified matrix multiplications, raising arithmetic intensity in proportion to batch size ($\ArithmeticIntensity\propto \BatchSize$). When requests are pinned to designated replicas, the scheduler's pool of batchable candidates fragments across the cluster. A replica assigned to an idle or low-concurrency user session must either process underfilled batches, collapsing arithmetic intensity back into the memory-bandwidth-bound regime, or stall waiting for affinity-matched tokens. To prevent this collapse in utilization, production routers use soft affinity\index{Soft affinity!load balancing}. Under soft affinity, the ingress gateway prioritizes the cache-holding replica when capacity allows, but sheds requests to alternate nodes when local queue delays exceed the physical latency required to transfer adapter weights or recompute prefix tokens.
+Strict affinity\index{Session affinity!sticky sessions} creates a direct conflict with dynamic batching. Continuous batch schedulers maximize accelerator throughput by packing concurrent requests into unified matrix multiplications, raising the arithmetic intensity of the weight stream in proportion to batch size ($\ArithmeticIntensity\propto \BatchSize$). When requests are pinned to designated replicas, the scheduler's pool of batchable candidates fragments across the machine's replicas. A replica assigned to an idle or low-concurrency user session must either process underfilled batches, collapsing arithmetic intensity back into the memory-bandwidth-bound regime, or stall waiting for affinity-matched tokens. To prevent this collapse in utilization, production routers use soft affinity\index{Soft affinity!load balancing}. Under soft affinity, the machine's request router prioritizes the cache-holding replica when capacity allows, but sheds requests to another replica when queue delays exceed the physical latency required to transfer adapter weights or recompute prefix tokens.
 
 ::: {#psp-model-serving-llm-serving-beyond-fundamentals .callout-perspective title="LLM serving: Beyond the fundamentals"}
 
@@ -5323,15 +5331,15 @@ class CarbonCostH100Tdp:
 # │ Context: Callout "The Carbon Cost of a Chat" - energy footprint of LLM serving
 # │
 # │ Goal: Quantify the energy cost per LLM token.
-# │ Show: That poor utilization causes about 6× higher energy consumption per token.
-# │ How: Scenarios.H100ChatEnergyPerToken: J per token from TDP, host power,
+# │ Show: That poor utilization causes about 10× higher energy consumption per token.
+# │ How: Scenarios.H100ChatEnergyPerToken: J per token from measured decode power, host power,
 # │      and concurrent request volume.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import ReferenceStats, Scenarios
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_percent, fmt_rate, fmt_power, fmt_energy, fmt_multiple
 
 class CarbonCostCalc:
-    """Energy cost per LLM token: poor utilization causes about 6× higher J/token."""
+    """Energy cost per LLM token: poor utilization causes about 10× higher J/token."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
     # Energy anchors sourced from the mlsysim registry (ReferenceStats.EnergyAnchors).
@@ -5343,7 +5351,8 @@ class CarbonCostCalc:
     cc_host_overhead = energy.host_power
     cc_response_tokens_value = energy.response_tokens
     cc_low_util_pct_value = energy.low_use_fraction * 100
-    cc_idle_power = energy.low_use_accelerator_power
+    cc_low_use_gpu = energy.low_use_accelerator_power
+    cc_busy_gpu = energy.accelerator_power
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     cc_total_tokens_sec = energy.token_rate
@@ -5353,6 +5362,7 @@ class CarbonCostCalc:
     cc_low_util_power = energy.low_use_power
     cc_low_util_joules = energy.low_use_joules_per_token
     cc_low_util_ratio = energy.low_use_ratio
+    cc_power_drop = 1 - (cc_low_use_gpu / cc_busy_gpu).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(
@@ -5372,7 +5382,9 @@ class CarbonCostCalc:
     cc_smartphone_j_str = fmt_energy(ENERGY_SMARTPHONE_CHARGE_J, unit=joule, precision=0)
     cc_boiling_j_str = fmt_energy(ENERGY_BOILING_WATER_J, unit=joule, precision=0)
     cc_low_util_pct_str = fmt_percent(cc_low_util_pct_value / 100, precision=0, commas=False, style='prose')
-    cc_idle_power_w_str = fmt_power(cc_idle_power, unit=watt, precision=0, commas=False)
+    cc_low_use_gpu_w_str = fmt_power(cc_low_use_gpu, unit=watt, precision=0, commas=False)
+    cc_busy_gpu_w_str = fmt_power(cc_busy_gpu, unit=watt, precision=0, commas=False)
+    cc_power_drop_pct_str = fmt_percent(round(cc_power_drop, 2), precision=0, commas=False, style="prose")
     cc_low_util_joules_j_str = fmt_energy(cc_low_util_joules, unit=joule, precision=1, commas=False, per='token')
     cc_low_util_ratio_mult_str = fmt_multiple(round(cc_low_util_ratio), precision=0, commas=False)
 ```
@@ -5413,10 +5425,10 @@ class ChatMeasuredAnchor:
 
 **Problem**: How much energy does an H100-backed production chat service spend per generated token and for a response with `{python} CarbonCostCalc.cc_response_tokens_str`?
 
-As LLMs scale, joules per token becomes a first-class operational metric alongside latency. Consider a larger production chat model whose per-H100 decode throughput is far lower than the smaller GPT-2 XL lighthouse in @sec-model-serving-decode-floor-7d3a. Assuming the H100 draws its `{python} CarbonCostH100Tdp.h100_tdp_w_str` thermal design power (TDP), this scenario estimate follows from throughput and power [@choquette2023]:
+As LLMs scale, joules per token becomes a first-class operational metric alongside latency. Consider a larger production chat model whose per-H100 decode throughput is far lower than the smaller GPT-2 XL lighthouse in @sec-model-serving-decode-floor-7d3a. The H100's thermal design power (TDP) is `{python} CarbonCostH100Tdp.h100_tdp_w_str` [@choquette2023], but decoding draws less, about `{python} CarbonCostCalc.cc_busy_gpu_w_str` measured while serving sixteen requests at once. Assuming power stays near that level at the larger batch this scenario assumes, the estimate follows from throughput and power:
 
 1.  **Throughput**: `{python} CarbonCostCalc.cc_concurrent_str` concurrent requests $\times$ `{python} CarbonCostCalc.cc_tokens_req_tokens_per_s_str` per request ≈ `{python} CarbonCostCalc.cc_total_tokens_per_s_str`.
-2.  **Power**: `{python} CarbonCostH100Tdp.h100_tdp_w_str` (GPU) + `{python} CarbonCostCalc.cc_host_overhead_w_str` (Host/Overhead) = `{python} CarbonCostCalc.cc_total_power_w_str`.
+2.  **Power**: `{python} CarbonCostCalc.cc_busy_gpu_w_str` (GPU decode) + `{python} CarbonCostCalc.cc_host_overhead_w_str` (Host/Overhead) = `{python} CarbonCostCalc.cc_total_power_w_str`.
 3.  **Energy per token**:
     `{python} CarbonCostCalc.cc_total_power_w_str` / `{python} CarbonCostCalc.cc_total_tokens_per_s_str` ≈ `{python} CarbonCostCalc.cc_joules_token_j_str`
 
@@ -5431,11 +5443,11 @@ As LLMs scale, joules per token becomes a first-class operational metric alongsi
 ```{=latex}
 \vspace*{-0.7ex}
 ```
-The primary way to reduce J/token is to increase hardware utilization and eliminate redundant compute. If the GPU sits at `{python} CarbonCostCalc.cc_low_util_pct_str` utilization due to poor batching, it still draws ~`{python} CarbonCostCalc.cc_idle_power_w_str` and the host adds `{python} CarbonCostCalc.cc_host_overhead_w_str`, causing energy per token to rise to `{python} CarbonCostCalc.cc_low_util_joules_j_str` (approximately `{python} CarbonCostCalc.cc_low_util_ratio_mult_str` the baseline). Architectural optimizations like prefix caching also skip the energy-intensive prefill phase for shared context, directly reducing the energy footprint of retrieval-augmented generation (RAG) and chat applications. The serving lesson is that efficiency is not only a latency or cost metric; it also determines how much energy each useful token consumes.
+The primary way to reduce J/token is to increase hardware utilization and eliminate redundant compute. If poor batching leaves the GPU producing only `{python} CarbonCostCalc.cc_low_util_pct_str` of that token rate, its power does not fall in proportion. Even serving a single request, a measured H100 decode draws about `{python} CarbonCostCalc.cc_low_use_gpu_w_str`, only `{python} CarbonCostCalc.cc_power_drop_pct_str` less than at sixteen, which fits a step that streams the full weights from memory however many sequences share them. With the host adding `{python} CarbonCostCalc.cc_host_overhead_w_str`, energy per token rises to at least `{python} CarbonCostCalc.cc_low_util_joules_j_str` (approximately `{python} CarbonCostCalc.cc_low_util_ratio_mult_str` the baseline). Architectural optimizations like prefix caching also skip the energy-intensive prefill phase for shared context, directly reducing the energy footprint of retrieval-augmented generation (RAG) and chat applications. The serving lesson is that efficiency is not only a latency or cost metric; it also determines how much energy each useful token consumes.
 
 :::
 
-The chat-energy calculation shows that how many sequences share each weight stream and how much accelerator memory each sequence holds also sets the joules spent per useful token: each decode step streams the weights once for the whole active batch, so a well-filled batch divides that energy across concurrent sequences. Unlike fixed-output inference, LLM energy also grows directly with response length, a dependency that becomes even steeper when models generate internal reasoning traces before answering.
+The chat-energy calculation shows that how many sequences share each weight stream and how much accelerator memory each sequence holds also sets the joules spent per useful token: each decode step streams the weights once for the whole active batch, so a well-filled batch divides that energy across concurrent sequences. A phone running a local assistant sits at the opposite limit. It serves one user, so its batch typically stays at one and every token pays the full weight stream in both time and joules, which is why on-device generation depends on the low-bit weights of @sec-model-compression-performance-gains-0656 rather than on batching. Unlike fixed-output inference, LLM energy also grows directly with response length, a dependency that becomes even steeper when models generate internal reasoning traces before answering.
 
 ::: {#psp-model-serving-looking-ahead-rise-inference-time-compute-system-2 .callout-perspective title="Looking ahead: Spending more compute per query"}
 
@@ -5692,20 +5704,20 @@ class CostAnalysisCalc:
     check(ca_breakeven_value < ca_h100_throughput_value, "Break-even traffic must sit below the H100's saturated rate.")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    ca_cpu_cost_str = fmt_usd(ca_cpu_cost_value * hour, precision=2, commas=False)
+    ca_cpu_cost_usd_str = fmt_usd(ca_cpu_cost_value * hour, precision=2, commas=False)
     ca_cpu_throughput_img_per_s_str = fmt_rate(ca_cpu_throughput_value, 'img/s', precision=0, commas=False)
     ca_cpu_cpm_usd_str = fmt_usd(ca_cpu_cpm_value, precision=2, commas=False)
-    ca_t4_cost_str = fmt_usd(ca_t4_cost_value * hour, precision=2, commas=False)
+    ca_t4_cost_usd_str = fmt_usd(ca_t4_cost_value * hour, precision=2, commas=False)
     ca_t4_throughput_img_per_s_str = fmt_rate(ca_t4_throughput_value, 'img/s', precision=0, commas=False)
     ca_t4_cpm_usd_str = fmt_usd(ca_t4_cpm_value, precision=2, commas=False)
-    ca_h100_cost_str = fmt_usd(ca_h100_cost_value * hour, precision=0, commas=False)
+    ca_h100_cost_usd_str = fmt_usd(ca_h100_cost_value * hour, precision=0, commas=False)
     ca_h100_throughput_img_per_s_str = fmt_rate(round(ca_h100_throughput_value.magnitude, -1) * (count / second), 'img/s', precision=0, commas=True)
     ca_h100_cpm_usd_str = fmt_usd(ca_h100_cpm_value, precision=2, commas=False)
     ca_h100_price_increase_mult_str = fmt_multiple(round(ca_h100_price_increase_value, 1), precision=None, commas=False)
     ca_breakeven_img_per_s_str = fmt_rate(round(ca_breakeven_value.magnitude, -2) * (count / second), 'img/s', precision=0, commas=True)
 ```
 
-Hardware selection for model serving trades hourly rental price against parallel throughput\index{GPU vs. CPU!economics}. Although GPU instances cost several times as much per hour as commodity CPU instances, their matrix units can process enough requests per second to cut the cost per completed query by an order of magnitude. Whether CPUs or dedicated accelerators win economically depends on arithmetic intensity, batchability, and the latency deadline.
+Hardware selection for model serving trades hourly rental price against parallel throughput\index{GPU vs. CPU!economics}. Although GPU instances cost several times as much per hour as commodity CPU instances, their matrix units can process enough requests per second to cut the cost per completed query several-fold at saturation. Whether CPUs or dedicated accelerators win economically depends on arithmetic intensity, batchability, and the latency deadline.
 
 Host CPU execution is cheaper for small models, services with relaxed latency deadlines (hundreds of milliseconds), and sparse or unpredictable traffic that leaves dedicated accelerators idle. Conversely, GPU acceleration wins when models perform dense matrix operations, when service-level objectives require response times of tens of milliseconds or less, and when sustained traffic lets dynamic batching amortize kernel launch and memory transfer costs.
 
@@ -5717,11 +5729,11 @@ When accelerator replicas have a long readiness delay, predictive scaling or a w
 
 @Tbl-model-serving-resnet-cloud-cost gives an illustrative scenario for hourly cost, throughput, and per-million-image cost when serving ResNet-50; the H100 row uses the batch-32 rate of the chapter's batching sweep:
 
-| **Instance Type**        |                **Cost/Hour**                 |                        **Throughput**                        |              **Cost per 1M Images**             |
-|:-------------------------|:--------------------------------------------:|:------------------------------------------------------------:|:-----------------------------------------------:|
-| **c5.xlarge (CPU)**      | `{python} CostAnalysisCalc.ca_cpu_cost_str`  | `{python} CostAnalysisCalc.ca_cpu_throughput_img_per_s_str`  |  `{python} CostAnalysisCalc.ca_cpu_cpm_usd_str` |
-| **g4dn.xlarge (T4 GPU)** |  `{python} CostAnalysisCalc.ca_t4_cost_str`  |  `{python} CostAnalysisCalc.ca_t4_throughput_img_per_s_str`  |  `{python} CostAnalysisCalc.ca_t4_cpm_usd_str`  |
-| **One H100 GPU**         | `{python} CostAnalysisCalc.ca_h100_cost_str` | `{python} CostAnalysisCalc.ca_h100_throughput_img_per_s_str` | `{python} CostAnalysisCalc.ca_h100_cpm_usd_str` |
+| **Instance Type**        |                  **Cost/Hour**                   |                        **Throughput**                        |              **Cost per 1M Images**             |
+|:-------------------------|:------------------------------------------------:|:------------------------------------------------------------:|:-----------------------------------------------:|
+| **c5.xlarge (CPU)**      | `{python} CostAnalysisCalc.ca_cpu_cost_usd_str`  | `{python} CostAnalysisCalc.ca_cpu_throughput_img_per_s_str`  |  `{python} CostAnalysisCalc.ca_cpu_cpm_usd_str` |
+| **g4dn.xlarge (T4 GPU)** |  `{python} CostAnalysisCalc.ca_t4_cost_usd_str`  |  `{python} CostAnalysisCalc.ca_t4_throughput_img_per_s_str`  |  `{python} CostAnalysisCalc.ca_t4_cpm_usd_str`  |
+| **One H100 GPU**         | `{python} CostAnalysisCalc.ca_h100_cost_usd_str` | `{python} CostAnalysisCalc.ca_h100_throughput_img_per_s_str` | `{python} CostAnalysisCalc.ca_h100_cpm_usd_str` |
 
 : **Illustrative ResNet-50 cloud inference cost comparison**: Assumed hourly cost and saturated throughput, with derived cost per one million images for CPU, T4, and H100 instances. {#tbl-model-serving-resnet-cloud-cost tbl-colwidths="[31,22,22,25]"}
 
@@ -5960,7 +5972,7 @@ class LlmServingCalc:
     kv_capacity_tokens_str = fmt_count(round(kv_capacity_tokens_value), scale="million", precision=1, commas=False, label="token")
     tokens_per_req_str = fmt_count(total_tokens, label="token")
     concurrent_batch_str = fmt_count(concurrent_batch_value, commas=False, label="request")
-    hourly_cost_str = fmt_usd(hourly_cost_value, precision=0, commas=False, per="hour")
+    hourly_cost_usd_per_hr_str = fmt_usd(hourly_cost_value, precision=0, commas=False, per="hour")
     m_tokens_per_hour_str = fmt_rate(tokens_per_hour_value, "tokens/hour", scale="million", precision=1, commas=False)
     cost_per_million_tokens_usd_str = fmt_usd(
         cost_per_m_tokens_value,
@@ -5982,7 +5994,7 @@ With 4-bit weights occupying `{python} LlmServingCalc.model_weight_gb_str`, the 
 
 #### Unit economics {#sec-model-serving-unit-economics-b685}
 
-Consider a representative H100 SXM5 rental cost of approximately `{python} LlmServingCalc.hourly_cost_str` and an assumed isolated prefill rate of `{python} LlmServingCalc.prefill_rate_str` prompt tokens/s, deliberately below the rate implied by the model-side TTFT estimate above to allow for scheduling and kernel inefficiency. Steady-state request throughput cannot exceed either the rate at which the GPU prefills incoming prompts or the rate at which resident KV-cache slots turn over completed responses. Dividing the `{python} LlmServingCalc.prefill_rate_str` prompt tokens/s prefill rate by the `{python} LlmServingCalc.prompt_tokens_str`-token prompt bounds admissions to `{python} LlmServingCalc.request_rate_str`. For this calculation, each completed request counts both its prompt and its generated output tokens, `{python} LlmServingCalc.tokens_per_req_str` in total. The result is therefore a blended cost over every token the request processes, not a price for input or output tokens alone. Multiplying a `{python} LlmServingCalc.request_rate_str` limiting rate by this token count and the 3,600 seconds in an hour gives `{python} LlmServingCalc.m_tokens_per_hour_str`, and dividing the hourly rental cost by that throughput gives `{python} LlmServingCalc.cost_per_million_tokens_usd_str`.
+Consider a representative H100 SXM5 rental cost of approximately `{python} LlmServingCalc.hourly_cost_usd_per_hr_str` and an assumed isolated prefill rate of `{python} LlmServingCalc.prefill_rate_str` prompt tokens/s, deliberately below the rate implied by the model-side TTFT estimate above to allow for scheduling and kernel inefficiency. Steady-state request throughput cannot exceed either the rate at which the GPU prefills incoming prompts or the rate at which resident KV-cache slots turn over completed responses. Dividing the `{python} LlmServingCalc.prefill_rate_str` prompt tokens/s prefill rate by the `{python} LlmServingCalc.prompt_tokens_str`-token prompt bounds admissions to `{python} LlmServingCalc.request_rate_str`. For this calculation, each completed request counts both its prompt and its generated output tokens, `{python} LlmServingCalc.tokens_per_req_str` in total. The result is therefore a blended cost over every token the request processes, not a price for input or output tokens alone. Multiplying a `{python} LlmServingCalc.request_rate_str` limiting rate by this token count and the 3,600 seconds in an hour gives `{python} LlmServingCalc.m_tokens_per_hour_str`, and dividing the hourly rental cost by that throughput gives `{python} LlmServingCalc.cost_per_million_tokens_usd_str`.
 
 KV-cache capacity sets a second ceiling on request throughput. Little's Law converts the ~`{python} LlmServingCalc.concurrent_batch_str` that the KV cache can hold at once into a maximum turnover rate by dividing that resident count by the modeled time each request needs to finish prefill and decode. That rate assumes every resident request advances at the modeled batch-one pace, which a real decode batch does not achieve, so it is an optimistic ceiling. Even so, it comes out more than ten times higher than the `{python} LlmServingCalc.request_rate_str` prefill bound. The smaller of the two ceilings sets the cost floor, so isolated prefill, not KV residency, prices this service. Neither ceiling is a measured throughput, however, because prefill and decode contend for the same accelerator, so the request rate the service sustains while meeting its SLO must come from a load test, and the checkpoint that follows lays out that experiment. Until that measurement exists, the cost computed here is a floor on what serving this workload costs, not the price of a deployment.
 
@@ -6115,7 +6127,7 @@ class FallacyUtilizationCalc:
     fu_util_mod_pct_str = fmt_percent(fu_util_mod_value, precision=0, commas=False, style='prose')
     fu_wait_high_factor_mult_str = fmt_multiple(round(fu_wait_high_factor_value), precision=0, commas=False)
     fu_total_high_factor_mult_str = fmt_multiple(round(1 / (1 - fu_util_high_value)), precision=0, commas=False)
-    fu_cost_reduction_str = fmt_percent(fu_cost_reduction_pct_value / 100, precision=1, commas=False, style='prose')
+    fu_cost_reduction_pct_str = fmt_percent(fu_cost_reduction_pct_value / 100, precision=1, commas=False, style='prose')
     fu_latency_increase_mult_str = fmt_multiple(round(fu_latency_increase_factor_value), precision=0, commas=False)
     fu_service_ms_str = fmt_time(fu_service_ms_value, 'millisecond', precision=1, commas=False)
     fu_p99_mod_ms_str = fmt_time(fu_p99_mod_value, 'millisecond', precision=1, commas=False)
@@ -6126,7 +6138,7 @@ class FallacyUtilizationCalc:
 
 **Pitfall**: *Running serving infrastructure at high utilization to maximize cost efficiency.*
 
-Teams target `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization\index{Utilization!high utilization pitfall} to minimize idle capacity. In production, latency degrades nonlinearly as utilization approaches capacity. @Eq-mm1-wait shows that at `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization, average time in system reaches `{python} FallacyUtilizationCalc.fu_total_high_factor_mult_str` service time. Moving from `{python} FallacyUtilizationCalc.fu_util_mod_pct_str` to `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization cuts modeled infrastructure cost by `{python} FallacyUtilizationCalc.fu_cost_reduction_str` but triples average latency. For a `{python} FallacyUtilizationCalc.fu_service_ms_str` inference service, modeled p99 latency rises from ~`{python} FallacyUtilizationCalc.fu_p99_mod_ms_str` to ~`{python} FallacyUtilizationCalc.fu_p99_high_ms_str` under the M/M/1 assumptions. In this scenario, operating at 60 to 70 percent utilization preserves substantially more latency headroom than `{python} FallacyUtilizationCalc.fu_util_high_pct_str`. A production target must be selected from the measured arrival process, service-time distribution, SLO, failure reserve, and cost objective.
+Teams target `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization\index{Utilization!high utilization pitfall} to minimize idle capacity. In production, latency degrades nonlinearly as utilization approaches capacity. @Eq-mm1-wait shows that at `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization, average time in system reaches `{python} FallacyUtilizationCalc.fu_total_high_factor_mult_str` service time. Moving from `{python} FallacyUtilizationCalc.fu_util_mod_pct_str` to `{python} FallacyUtilizationCalc.fu_util_high_pct_str` utilization cuts modeled infrastructure cost by `{python} FallacyUtilizationCalc.fu_cost_reduction_pct_str` but triples average latency. For a `{python} FallacyUtilizationCalc.fu_service_ms_str` inference service, modeled p99 latency rises from ~`{python} FallacyUtilizationCalc.fu_p99_mod_ms_str` to ~`{python} FallacyUtilizationCalc.fu_p99_high_ms_str` under the M/M/1 assumptions. In this scenario, operating at 60 to 70 percent utilization preserves substantially more latency headroom than `{python} FallacyUtilizationCalc.fu_util_high_pct_str`. A production target must be selected from the measured arrival process, service-time distribution, SLO, failure reserve, and cost objective.
 
 :::
 
@@ -6162,8 +6174,8 @@ class FallacySkewCalc:
     check(fs_acc_drop_value == 5.0, f"Expected 5.0pp accuracy drop, got {fs_acc_drop_value}")
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    fs_val_acc_str = fmt_percent(fs_val_acc_pct_value / 100, precision=0, commas=False, style='prose')
-    fs_prod_acc_str = fmt_percent(fs_prod_acc_pct_value / 100, precision=0, commas=False, style='prose')
+    fs_val_acc_pct_str = fmt_percent(fs_val_acc_pct_value / 100, precision=0, commas=False, style='prose')
+    fs_prod_acc_pct_str = fmt_percent(fs_prod_acc_pct_value / 100, precision=0, commas=False, style='prose')
     fs_acc_drop_str = fmt_pp(round(fs_acc_drop_value), precision=0, attributive=True)
     fs_resize_drop_str = fmt_range(fs_resize_drop_min_pct_value, fs_resize_drop_max_pct_value, precision=None, commas=False, unit="percentage points")
 ```
@@ -6172,7 +6184,7 @@ class FallacySkewCalc:
 
 **Fallacy**: *Training accuracy guarantees serving accuracy.*
 
-Engineers assume identical model weights preserve validation-set performance\index{Training-serving skew!serving accuracy fallacy}. In production, preprocessing differences can shift inputs outside the training distribution. @Sec-model-serving-trainingserving-skew-7b99 explains how resize interpolation, numerical precision, and feature timing can create skew despite identical weights. Validation accuracy holds only over the population it sampled (principle \ref{pri-verification-gap}), and a serving path that transforms inputs differently presents the model with a different population. The illustrative scenario here drops from `{python} FallacySkewCalc.fs_val_acc_str` to `{python} FallacySkewCalc.fs_prod_acc_str`, a `{python} FallacySkewCalc.fs_acc_drop_str` loss; these values are not a reported production incident. Production systems require consistent preprocessing and task-quality monitoring because latency and exception checks cannot detect this failure.
+Engineers assume identical model weights preserve validation-set performance\index{Training-serving skew!serving accuracy fallacy}. In production, preprocessing differences can shift inputs outside the training distribution. @Sec-model-serving-trainingserving-skew-7b99 explains how resize interpolation, numerical precision, and feature timing can create skew despite identical weights. Validation accuracy holds only over the population it sampled (principle \ref{pri-verification-gap}), and a serving path that transforms inputs differently presents the model with a different population. The illustrative scenario here drops from `{python} FallacySkewCalc.fs_val_acc_pct_str` to `{python} FallacySkewCalc.fs_prod_acc_pct_str`, a `{python} FallacySkewCalc.fs_acc_drop_str` loss; these values are not a reported production incident. Production systems require consistent preprocessing and task-quality monitoring because latency and exception checks cannot detect this failure.
 
 :::
 
@@ -6277,14 +6289,14 @@ class FallacyBatchingCalc:
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     fb_batch_small_str = fmt(fb_batch_small_count_value, precision=0, commas=False)
     fb_batch_large_str = fmt(fb_batch_large_count_value, precision=0, commas=False)
-    fb_throughput_gain_str = fmt_percent(round(fb_throughput_gain_pct_value) / 100, precision=0, commas=False, style='prose')
+    fb_throughput_gain_pct_str = fmt_percent(round(fb_throughput_gain_pct_value) / 100, precision=0, commas=False, style='prose')
     fb_inf_small_ms_str = fmt_time(fb_inf_small_ms_value, 'millisecond', precision=1, commas=False)
     fb_inf_large_ms_str = fmt_time(fb_inf_large_ms_value, 'millisecond', precision=1, commas=False)
     fb_wait_small_ms_str = fmt_time(round(fb_wait_small_ms_value.magnitude) * ms, 'millisecond', precision=0, commas=False)
     fb_wait_large_ms_str = fmt_time(round(fb_wait_large_ms_value.magnitude) * ms, 'millisecond', precision=0, commas=False)
     fb_qps_str = fmt_rate(fb_qps * (count / second), 'QPS', precision=0, commas=False)
-    fb_padding_waste_min_str = fmt_percent(fb_padding_waste_min_pct_value / 100, precision=0, commas=False, style='prose')
-    fb_padding_waste_max_str = fmt_percent(fb_padding_waste_max_pct_value / 100, precision=0, commas=False, style='prose')
+    fb_padding_waste_min_pct_str = fmt_percent(fb_padding_waste_min_pct_value / 100, precision=0, commas=False, style='prose')
+    fb_padding_waste_max_pct_str = fmt_percent(fb_padding_waste_max_pct_value / 100, precision=0, commas=False, style='prose')
 ```
 
 ::: {.fallacy-pitfall}
@@ -6293,7 +6305,7 @@ class FallacyBatchingCalc:
 
 Engineers maximize batch size\index{Batching!fallacy of larger batches} assuming GPU saturation improves cost efficiency under production load. In serving systems, however, batching introduces a latency-throughput trade-off\index{Latency!throughput trade-off} governed by queuing dynamics absent from offline benchmarks. Accumulating requests into larger batches increases wait time for early arrivals. An oldest-request window of 10 ms can add up to 10 ms of formation wait if the batch-size trigger does not fire first. Waiting for an available worker can add further delay; the combined distribution determines p99 latency.
 
-For the chapter's ResNet-50 profile on the H100 (@sec-model-serving-batching-helps-f1dc), increasing batch size from `{python} FallacyBatchingCalc.fb_batch_small_str` to `{python} FallacyBatchingCalc.fb_batch_large_str` raises saturated throughput by `{python} FallacyBatchingCalc.fb_throughput_gain_str` and per-batch inference time only from `{python} FallacyBatchingCalc.fb_inf_small_ms_str` to `{python} FallacyBatchingCalc.fb_inf_large_ms_str`. At `{python} FallacyBatchingCalc.fb_qps_str`, however, filling the larger batch raises mean formation wait from `{python} FallacyBatchingCalc.fb_wait_small_ms_str` to `{python} FallacyBatchingCalc.fb_wait_large_ms_str`. Variable input sizes within a batch can also create padding\index{Padding!batching overhead} overhead that wastes compute on padding tokens. @Sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d shows why, for tight p99 targets, larger batch sizes can violate SLOs when batch formation delay plus increased per-batch inference time exceeds the latency budget. Serving batch optimization requires jointly tuning batch size, batch timeout, and concurrency against latency SLOs under realistic traffic patterns, not maximizing throughput in isolation.
+For the chapter's ResNet-50 profile on the H100 (@sec-model-serving-batching-helps-f1dc), increasing batch size from `{python} FallacyBatchingCalc.fb_batch_small_str` to `{python} FallacyBatchingCalc.fb_batch_large_str` raises saturated throughput by `{python} FallacyBatchingCalc.fb_throughput_gain_pct_str` and per-batch inference time only from `{python} FallacyBatchingCalc.fb_inf_small_ms_str` to `{python} FallacyBatchingCalc.fb_inf_large_ms_str`. At `{python} FallacyBatchingCalc.fb_qps_str`, however, filling the larger batch raises mean formation wait from `{python} FallacyBatchingCalc.fb_wait_small_ms_str` to `{python} FallacyBatchingCalc.fb_wait_large_ms_str`. Variable input sizes within a batch can also create padding\index{Padding!batching overhead} overhead that wastes compute on padding tokens. @Sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d shows why, for tight p99 targets, larger batch sizes can violate SLOs when batch formation delay plus increased per-batch inference time exceeds the latency budget. Serving batch optimization requires jointly tuning batch size, batch timeout, and concurrency against latency SLOs under realistic traffic patterns, not maximizing throughput in isolation.
 
 :::
 
@@ -6329,15 +6341,15 @@ class FallacyCalibrationCalc:
 
     # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     fc_acc_loss_str = fmt_pp(fc_acc_loss_pct_value, precision=1, attributive=True)
-    fc_imagenet_acc_str = fmt_percent(fc_imagenet_acc_pct_value / 100, precision=1, commas=False, style='prose')
-    fc_ood_acc_str = fmt_percent(fc_ood_acc_pct_value / 100, precision=1, commas=False, style='prose')
+    fc_imagenet_acc_pct_str = fmt_percent(fc_imagenet_acc_pct_value / 100, precision=1, commas=False, style='prose')
+    fc_ood_acc_pct_str = fmt_percent(fc_ood_acc_pct_value / 100, precision=1, commas=False, style='prose')
 ```
 
 ::: {.fallacy-pitfall}
 
 **Pitfall**: *Calibrating quantization ranges with unrepresentative data.*
 
-Teams may calibrate with a convenient sample\index{Calibration!production traffic mismatch} even when it does not represent the supported deployment distribution. Post-training quantization determines INT8 scale factors from activation ranges in calibration data, so representative coverage matters. The illustrative scenario here drops from `{python} FallacyCalibrationCalc.fc_imagenet_acc_str` to `{python} FallacyCalibrationCalc.fc_ood_acc_str`, a `{python} FallacyCalibrationCalc.fc_acc_loss_str` loss; it is not a reported production incident. Effective quantization requires calibration and validation on data representative of the inputs the service is expected to handle.
+Teams may calibrate with a convenient sample\index{Calibration!production traffic mismatch} even when it does not represent the supported deployment distribution. Post-training quantization determines INT8 scale factors from activation ranges in calibration data, so representative coverage matters. The illustrative scenario here drops from `{python} FallacyCalibrationCalc.fc_imagenet_acc_pct_str` to `{python} FallacyCalibrationCalc.fc_ood_acc_pct_str`, a `{python} FallacyCalibrationCalc.fc_acc_loss_str` loss; it is not a reported production incident. Effective quantization requires calibration and validation on data representative of the inputs the service is expected to handle.
 
 :::
 
