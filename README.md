@@ -920,6 +920,8 @@ These people have improved the textbooks, the software, and the teaching materia
     </tr>
     <tr>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/RinZ27"><img src="https://avatars.githubusercontent.com/u/222222878?v=4?v=4?s=50" width="50px;" alt="Rin"/><br /><sub><b>Rin</b></sub></a><br />🧑‍💻</td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/prawalpokharel"><img src="https://avatars.githubusercontent.com/u/57414987?v=4?v=4?s=50" width="50px;" alt="Prawal Pokharel"/><br /><sub><b>Prawal Pokharel</b></sub></a><br />🔎</td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/cverrier"><img src="https://avatars.githubusercontent.com/u/17490658?v=4?v=4?s=50" width="50px;" alt="Clément Verrier"/><br /><sub><b>Clément Verrier</b></sub></a><br />🪲</td>
     </tr>
   </tbody>
 </table>

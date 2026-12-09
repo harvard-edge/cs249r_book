@@ -70,7 +70,8 @@ and records the SHA-256 of its `trials.jsonl`, so a copy of the records can be
 checked against it. The records are in the commits of pull request #2208 on
 GitHub. With them in place, `analyze_gpu_energy.py --check --root <folder>`
 and the two comparison scripts with `--check` replay the committed summaries;
-`make publication-check` replays `gpu-energy/` only.
+`make publication-check` replays `gpu-energy/` only. Without the records,
+these scripts stop with an error and write nothing, with or without `--check`.
 
 `serverless-gpu-energy/` has per-run GPU energy measurements from Modal
 serverless GPUs (T4 to B200): idle power with a model loaded, cold starts,
