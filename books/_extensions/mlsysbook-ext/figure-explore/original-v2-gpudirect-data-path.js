@@ -19,6 +19,10 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
   art.setAttribute('role', 'img');
   art.setAttribute('aria-label', 'Which copies disappear with GPUDirect RDMA? Original chapter diagram with live payload transfers.');
   const overlay = el('g', { 'data-v2c-overlay': '' });
+  const hostTraffic = art.querySelector('text[x="120"][y="128"]');
+  const directRoute = art.querySelector('path[stroke="#16a34a"][marker-end]');
+  const stagedRoute = art.querySelectorAll('[stroke="#64748b"][stroke-dasharray][marker-end]');
+  if (!directRoute || stagedRoute.length !== 4) throw Error('RDMA route geometry changed');
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 24, y: 24, width: 636, height: 310, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
@@ -54,7 +58,7 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
     { label: 'Staged · NIC read', description: 'The RDMA NIC DMA engine reads the n-byte staged copy back out of host memory through the CPU root complex and PCIe switch (1 × n write + 1 × n read = 2 × n bytes of total host-memory bus traffic for a single n-byte payload).' },
     { label: 'Staged · network send', description: 'The RDMA NIC transmits the n-byte payload G onto the fabric link. This unchunked example stages the whole payload before sending it. Streaming chunks could overlap transmission with staging. The host still handles one n-byte write and one n-byte read in total.' },
     { label: 'Direct · independent send', description: 'Reset to an independent send of the same n-byte payload G using GPUDirect RDMA. Payload G starts in GPU memory and the registered host-memory buffer stays empty (0 host writes, 0 host reads).' },
-    { label: 'Direct · NIC reads GPU', description: 'The RDMA NIC DMA engine reads the n-byte payload G directly from GPU memory across the solid green PCIe switch peer-to-peer path. The CPU root complex and host memory incur 0 writes and 0 reads (0 × n bytes of host bus traffic).' },
+    { label: 'Direct · NIC reads GPU', description: 'The NIC reads G directly from GPU memory along the solid green path through the PCIe switch. The payload bypasses the CPU root complex and adds no host-memory traffic.' },
     { label: 'Direct · network send', description: 'The RDMA NIC transmits the same n-byte payload G to the fabric. GPUDirect RDMA eliminates all 2 × n bytes of host-memory bounce traffic while preserving the required PCIe peer-to-peer read and fabric transmission.' }
   ];
 
@@ -80,6 +84,11 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
       moving.replaceChildren();
       root.dataset.modelState = String(index);
       const direct = index >= 4, phase = direct ? index - 4 : index;
+      directRoute.style.opacity = direct ? '1' : '.16';
+      for (const segment of stagedRoute) {
+        segment.style.opacity = direct ? '.18' : '1';
+        segment.setAttribute('stroke-width', direct ? '1.3' : '1.9');
+      }
       const writes = !direct && phase >= 1 ? 1 : 0;
       const reads = !direct && phase >= 2 ? 1 : 0;
       const sent = phase >= 3 || (direct && phase >= 2);
@@ -97,14 +106,9 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
         overlay.append(chip(178, 77, 'G', '#fef3c7', '#d97706', '#7c2d12', { 'data-location': 'host' }));
         if (phase === 1) overlay.append(hi(40, 46, 160, 62, '#d97706'), hi(300, 46, 140, 62, '#d97706', '4 3'));
       }
-      if (direct && phase >= 1) {
-        overlay.append(
-          el('rect', { x: 46, y: 108, width: 148, height: 19, rx: 3, fill: '#dcfce7', stroke: '#16a34a', 'stroke-width': 1.2 }),
-          el('text', { x: 120, y: 121, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, 'font-family': 'sans-serif', fill: '#14532d' }, '0 × n host bounce')
-        );
-      }
+      hostTraffic.textContent = `Host payload traffic: ${writes + reads} × n`;
       if ((!direct && phase >= 2) || (direct && phase >= 1)) {
-        overlay.append(chip(460, 294, 'G', '#fef3c7', '#d97706', '#7c2d12', { 'data-location': 'nic' }));
+        overlay.append(chip(510, 274, 'G', '#fef3c7', '#d97706', '#7c2d12', { 'data-location': 'nic' }));
         if ((!direct && phase === 2) || (direct && phase === 1)) {
           overlay.append(hi(390, 230, 140, 62, direct ? '#16a34a' : '#d97706'), hi(100, 146, 440, 44, direct ? '#16a34a' : '#d97706'));
         }

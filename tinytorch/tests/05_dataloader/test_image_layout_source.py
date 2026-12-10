@@ -44,3 +44,12 @@ def test_layout_validation_is_independent_of_flip_probability(source):
         source["RandomCrop"](4, layout="typo")
     with pytest.raises(ValueError, match="dimensions"):
         source["RandomCrop"](4, layout="HWC")(np.ones((8, 8)))
+
+
+@pytest.mark.parametrize("integer", [np.int64, np.uint8])
+def test_random_crop_accepts_numpy_integer_size(source, integer):
+    crop = source["RandomCrop"](integer(4), padding=0)
+
+    assert crop.size == (4, 4)
+    assert all(type(value) is int for value in crop.size)
+    assert crop(np.ones((6, 6))).shape == (4, 4)

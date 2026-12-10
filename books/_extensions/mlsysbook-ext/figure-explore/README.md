@@ -51,50 +51,39 @@ source, artwork, and runtime freshness. Independent calculation and rendered
 production reviews remain separate requirements. The arm’s generated data is
 packaged as its existing supported data bundle; shared browser code is unchanged.
 
-`original-player.js` provides shared stepping, playback, visible keyboard hints,
-and expanded inspection for the new factories. Convolution retains its reviewed
-guided-scan controller. Both read build-time timing from the single
-`books/config/shared/html/figure-explore.yml`, imported by all HTML volumes.
-`movement-ms` controls illustrative movement; `reading-pause-ms` controls the
-pause between actions during Play. Neither represents machine execution time.
-Reduced-motion navigation commits the next state immediately, without an
-intermediate animation clock that a visibility pause could interrupt.
-Invalid or missing settings leave the static figure available.
+Every registered lesson uses `original-player.js`. A lesson supplies its steps,
+explanations, artwork updates, and any controls for comparing cases. The player
+owns navigation, focus, timing, and expanded inspection. Convolution uses the
+same player for its worked windows and its accelerated scan.
 
-Readers can temporarily choose **0.5×, 1×, 1.5×, or 2×** in the visible Speed
-control, or use **− / +** while the figure has focus. The initial rate is 1×;
-the YAML durations remain the defaults. This per-figure override scales movement
-and automatic reading pauses, preserves position when changed, and does not
-resume a paused action. Restart preserves the chosen rate; reloading starts at
-1×. N/P still advances or reverses one step. Speed never changes the modeled
-quantities or the ordered endpoints.
+The four HTML volumes import `books/config/shared/html/figure-explore.yml`.
+Its `movement-ms` sets the duration of an illustrative move, and
+`reading-pause-ms` sets the pause between steps during automatic playback.
+The diagram's modeled quantities retain their own units. Reduced-motion
+navigation commits each state immediately. Invalid or missing settings leave
+the static figure available.
+
+Readers advance with **Next step** or return with **Previous**. The desktop
+buttons show the corresponding **N** and **P** shortcuts. These keys also work
+while focus is on the selected Explore tab. **Options** offers automatic
+playback, restart, and four playback rates (0.5×, 1×, 1.5×, and 2×).
+Changing the rate preserves both position and pause state. Restart preserves
+the chosen rate, and reloading restores 1×.
 
 **Expand** opens the same live component in a full-window dialog. Opening and
 closing pause playback, retain the current step and speed, and preserve the
 explanation and controls. Close remains visible while scrolling; Escape returns
 to the chapter and restores focus. Print and EPUB continue to use Diagram.
 
-The shared layout keeps the sequence menu and current explanation above the
-playback controls, with the controls and visible N/P/K/R hints beside the
-changing diagram. Only the compact toolbar and step cue remain sticky. The
-native **Example and assumptions** disclosure retains the complete case
-description without pushing the diagram below the controls. Keep essential
-case identity visible in the diagram or its live readout; for example, a
-single-query worked case must not appear to execute a complete matrix.
-Module-specific case selectors belong before the shared toolbar. Diagram-view
-selectors may remain with the artwork.
+The compact player presents the lesson title, an optional introduction, the
+collapsed **Assumptions** disclosure, any view controls, and the diagram.
+The control bar sits directly below the diagram, followed by the explanation
+of the current step and any additional readouts. Keep essential case identity
+visible in the diagram or its live readout. For example, a single-query
+worked case should identify the query being evaluated.
 
-**Consistent shared-player layout.** The shared player now defaults to the compact, diagram-first layout across volumes.
-Existing lessons retain their titles and narration; no introductory prose is generated.
-`layout: 'classic'` explicitly retains the previous layout for compatibility.
-An authored `intro` remains required when a module explicitly requests `layout: 'compact'`.
-The initial authored-intro pilots are `vol1:fig-mixed-precision`, `vol1:fig-fetching-optimized`,
-`vol1:fig-hw-acceleration-h100-roofline-lighthouses`, `vol1:fig-tiling-diagram`
-(a tall figure), and `vol1:fig-activation-checkpointing` (a wide chain).
-Omitting `layout` uses the same compact controls, without an empty introduction. Its order is:
-title; the required `intro` (creation throws without one); one collapsed
-**Assumptions** disclosure; optional view controls; the diagram; a dock
-holding the control bar; the current narration; then details and readouts.
+The compact layout is the default. Explicit `layout: 'compact'` requires an
+authored `intro`. Omitting `layout` also allows lessons without an introduction.
 Nothing else sits between the diagram and the bar, so phone node cards and
 value readouts belong in `details`. `render` also receives `assumptions`, the
 disclosure element, for interpretation notes (a second disclosure is not
@@ -103,14 +92,12 @@ array), which the player places right above the diagram (left-aligned), never
 inside Assumptions; in Expand they ride in the Close bar. Label the options
 `Follow` and `Whole`.
 
-The bar reads Play, a status word, the step menu, Back, Next, Restart, Expand,
-and **Speed**, whose face shows the current rate. Wide players (container
-> 640 px) use one style, words only (`Speed 1×`); narrow players use 44 px icon
-targets (chevrons, `1×`). The status word is truthful and sparse: *Ready* only
-at step 1 (before play, after Restart); *Moving*, *Reading* (the automatic
-pause between actions), or *Paused* (an interrupted play) while a play is
-under way; *Complete* only at the last step; and no word at all when idle
-mid-sequence (the menu counter already says where the reader is). Screen
+The main controls show **Previous**, **Next step**, a sequence menu for jumping to
+a named step, **Expand**, and **Options**. During automatic playback, **Pause**
+is directly accessible. The status reads *Ready* at the start, *Moving* during
+a transition, *Reading* during an automatic reading pause, *Paused* after an
+interruption, and *Complete* on reaching the last step. Between manual steps
+the sequence menu identifies the current position. Screen
 readers get one concise `role="status"` that follows the same rule (Ready /
 Playing / Paused / Complete, spoken only on change, cleared silently when
 idle mid-sequence) and one announcement per committed step,
@@ -127,19 +114,14 @@ box keeps its height meanwhile, so the page does not jump). The automatic readin
 narration's word count (30 words = the build-time pause, bounded to 0.6–2×);
 it paces reading and never encodes measured time.
 
-**Speed** opens a popover with the 0.5×/1×/1.5×/2× choices, Restart (on narrow
-players), and a legend of the N/P/K/R/−/+/Esc shortcuts; touch-only devices
-(`pointer: coarse` without a fine pointer) hide the legend. The popover opens
-toward the larger free space, bounds its height to it, scrolls internally,
-and repositions on scroll and resize; the clicked speed radio keeps focus (a
-Safari fix) so arrow keys keep working. Buttons carry tooltips on hover and
-keyboard focus; tips are hoverable and Escape dismisses them (WCAG 1.4.13).
-One Escape does one thing: it closes the popover, else dismisses a tooltip
-that was already showing (hovered, or on a control focused from the keyboard),
-else closes Expand. The popover's height is bounded by the free space on its
-side, with no fixed floor.
-On narrow players (container ≤ 640 px) the bar is one row of 44 px targets;
-below ~300 px it wraps to two rows instead of overflowing (320 px reflow).
+**Options** includes a keyboard shortcut legend on devices with a fine pointer.
+The menu opens toward the larger free space and scrolls when necessary.
+Selecting a playback rate keeps focus on its radio button for keyboard use.
+Escape first closes an open menu or tooltip, then returns an expanded figure
+to the chapter. On phones, the bar can use two rows to keep the step labels
+readable and retain 44 px touch targets. When readers can pan a wide diagram
+horizontally on a touch screen, a short instruction above the artwork explains
+the gesture. A diagram that fits needs no cue.
 
 **Protection contract.** Modules mark two kinds of stage elements:
 `data-mlsys-focus` on the step's highlighted region (every committed state
@@ -154,8 +136,7 @@ compact module whose states lack a visible focus region or clip one.
 
 The dock pins to the viewport bottom only together with its one-line step
 title (attached above the bar), and only while bar plus title cover at most 15%
-of the visible diagram and no protected region; when pinned, the status word
-hides and Speed shrinks to its rate so the menu keeps room. A bar that cannot
+of the visible diagram and leave all protected regions visible. A bar that cannot
 show its title does not pin: it flows, and a pill (`9/16 · title ↓`; a
 diagram-wide strip when the compact pill would truncate the title on narrow
 players; `9/16 ↓` as the last resort) rides the bottom edge under the same cap,

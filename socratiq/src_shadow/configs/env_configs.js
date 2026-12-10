@@ -19,15 +19,16 @@ export const SERVELESSURLJSON = "https://tinymljson.azurewebsites.net/api/GroqJs
 // Updated to use our new Cloudflare proxy
 export const SERVELESSURLGROQ = URL_SERVER_QUIZ_PROD + "/ai?url=https://api.groq.com/openai/v1/chat/completions&provider=groq"
 export const SERVERLESSGEMINI = URL_SERVER_QUIZ_PROD + "/ai?url=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent&provider=gemini"
-export const SERVERLESSRRESULTS = "https://proxy-worker.mlsysbook.workers.dev/results" // Existing results service, outside the AI gateway
-export const SERVERLESSSCORE = "https://proxy-worker.mlsysbook.workers.dev/score"
 
 // Updated DuckAI to use our new streaming proxy
 export const SERVELESSURLDuckAI = URL_SERVER_QUIZ_STREAMING + "/ai/stream?url=https://api.groq.com/openai/v1/chat/completions&provider=groq";
 export const SIZE_LIMIT_LLM_CALL = 6000; // Adjust this value as needed
 export const STORAGE_KEY_CHAPTERS = 'chapter_progress_data';
-// Public client-side checksum salt used for PDF progress report verification (not a private server secret).
-export const APP_SECRET = 'MyS1SML_v!_' + new Date().getFullYear();
+// Public checksum salt for PDF progress reports. It is visible in this source,
+// so the checksum detects accidental edits; it cannot prove who made a report.
+export const APP_SECRET = 'MyS1SML_v!_report';
+// Reports made before this fix salted with the generating browser's local year.
+export const LEGACY_APP_SECRET_PREFIX = 'MyS1SML_v!_';
 
 // ─── Site Identity ────────────────────────────────────────────────────────────
 // Change this to match the textbook/site this widget is embedded in

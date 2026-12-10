@@ -406,7 +406,7 @@ Finally, latency requirements can motivate distribution even when memory is suff
 | **Throughput** |                ~10K QPS (vision)                 |                            100K QPS RecSys                            |    Horizontal replication   |
 | **Latency**    |           Forward pass $> \text{SLO}$            |         `{python} InferenceSetup.llm_ttft_slo_ms_str` LLM TTFT        |        Model sharding       |
 
-: **Triggers for Distributed Inference**: Each constraint type indicates different distribution strategies. Memory constraints require model sharding; throughput constraints require replication; latency constraints may require either depending on whether the bottleneck is compute or memory bandwidth. {#tbl-distribution-triggers}
+: **Triggers for Distributed Inference**: Each constraint type indicates different distribution strategies. Memory constraints call for model sharding unless precision or offloading shrinks the footprint; throughput constraints call for replication; a latency constraint calls for sharding when execution time exceeds the target and for replication when queueing delay does. {#tbl-distribution-triggers}
 
 Memory, throughput, and latency triggers all become user-visible once an interactive endpoint starts streaming. TTFT\index{Time to first token}\index{TTFT!time to first token SLO} determines when the user sees a response begin, while TPOT\index{Time per output token}\index{TPOT!time per output token SLO} determines whether the rest of the response arrives at a readable pace. TPOT is the average of the time between tokens (TBT)\index{Time between tokens!definition}\index{TBT!time between tokens}, the gap between successive streamed tokens, which many serving systems report as inter-token latency (ITL). A stream can meet its TPOT target while a single long TBT gap still stalls the reader, so average cadence is stated here as TPOT and per-gap tail targets as TBT. Protecting both first-token delay and stream cadence is why inference reverses many of the optimization priorities from training.
 
@@ -571,10 +571,10 @@ class ServingCostSimple:
         rf"10^{{{dau_exp}}}\,\text{{users}} \times {reqs_per_day}\,\text{{reqs}} " rf"\times {days_per_year}\,\text{{days}} \approx"
     )
     annual_reqs_b_str = fmt_count(annual_reqs, scale="B", precision=2, commas=False)
-    annual_serving_cost_str = fmt_usd(annual_serving_cost)
+    annual_serving_cost_usd_str = fmt_usd(annual_serving_cost)
     serving_training_ratio_mult_str = fmt_multiple(serving_training_ratio, precision=1, commas=False)
-    efficiency_savings_str = fmt_usd(efficiency_savings, precision=1, commas=False, scale="M")
-    training_cost_str = fmt_usd(training_cost)
+    efficiency_savings_usd_str = fmt_usd(efficiency_savings, precision=1, commas=False, scale="M")
+    training_cost_usd_str = fmt_usd(training_cost)
     dau_str = fmt_int(dau)
     reqs_per_day_str = fmt_int(reqs_per_day, commas=False)
     cost_per_request_usd_str = fmt_usd(
@@ -588,16 +588,16 @@ class ServingCostSimple:
 
 ::: {#nbk-inference-serving-cost-multiplier .callout-notebook title="The serving cost multiplier"}
 
-**Problem**: A team has spent `{python} ServingCostSimple.training_cost_str` training a 70B parameter model and now serves it to `{python} ServingCostSimple.dau_str` daily active users, each making `{python} ServingCostSimple.reqs_per_day_str` requests/day. Is training or serving the dominant cost over 1 year?
+**Problem**: A team has spent `{python} ServingCostSimple.training_cost_usd_str` training a 70B parameter model and now serves it to `{python} ServingCostSimple.dau_str` daily active users, each making `{python} ServingCostSimple.reqs_per_day_str` requests/day. Is training or serving the dominant cost over 1 year?
 
 **Math**:
 
-1.  **Training cost**\index{Training cost}: `{python} ServingCostSimple.training_cost_str` (one-time).
+1.  **Training cost**\index{Training cost}: `{python} ServingCostSimple.training_cost_usd_str` (one-time).
 2.  **Metric**: Annual inference volume is `{python} ServingCostSimple.annual_reqs_calc_math` `{python} ServingCostSimple.annual_reqs_b_str` requests/year.
 3.  **Cost per request**\index{Serving cost!cost per request}: Assume a 70B model on H100 costs $\approx$ `{python} ServingCostSimple.cost_per_request_usd_str` (input + output).
-4.  **Annual serving cost**\index{Serving cost!annual serving cost}: `{python} ServingCostSimple.annual_reqs_b_str` requests $\times$ `{python} ServingCostSimple.cost_per_request_usd_str` = `{python} ServingCostSimple.annual_serving_cost_str`.
+4.  **Annual serving cost**\index{Serving cost!annual serving cost}: `{python} ServingCostSimple.annual_reqs_b_str` requests $\times$ `{python} ServingCostSimple.cost_per_request_usd_str` = `{python} ServingCostSimple.annual_serving_cost_usd_str`.
 
-**Systems insight**: Serving costs `{python} ServingCostSimple.serving_training_ratio_mult_str` more than training in the first year alone. A `{python} ServingCostSimple.efficiency_gain_pct_str` reduction in cost per request, at unchanged request volume and service quality, saves about `{python} ServingCostSimple.efficiency_savings_str` in the first year, nearly paying for the original training run.
+**Systems insight**: Serving costs `{python} ServingCostSimple.serving_training_ratio_mult_str` more than training in the first year alone. A `{python} ServingCostSimple.efficiency_gain_pct_str` reduction in cost per request, at unchanged request volume and service quality, saves about `{python} ServingCostSimple.efficiency_savings_usd_str` in the first year, nearly paying for the original training run.
 
 :::
 
@@ -663,9 +663,9 @@ class InferenceEconomics:
         lifetime_queries_latex_math = fmt_math(f"{mantissa:.2f} \\times 10^{{{exp}}}")
     else:
         lifetime_queries_latex_math = fmt_math(f"{lifetime_queries_val:,.0f}")
-    training_hardware_cost_str = fmt_usd(training_hardware_cost)
-    serving_cost_total_str = fmt_usd(serving_total_cost_val)
-    training_cost_total_str = fmt_usd(training_total_cost)
+    training_hardware_cost_usd_str = fmt_usd(training_hardware_cost)
+    serving_cost_total_usd_str = fmt_usd(serving_total_cost_val)
+    training_cost_total_usd_str = fmt_usd(training_total_cost)
     leverage_ratio_mult_str = fmt_multiple(leverage_ratio, precision=1, commas=False)
     qps_str = fmt_rate(qps, "QPS")
     serve_duration_days_str = fmt_int(serve_duration_days, commas=False)
@@ -683,7 +683,7 @@ class InferenceEconomics:
     engineering_mult_str = fmt_multiple(engineering_multiplier, commas=False, precision=0)
 ```
 
-The same leverage can hold across application categories with different cost structures. In the chapter's illustrative recommendation scenario, a DLRM trained for `{python} InferenceEconomics.training_cost_total_str` (`{python} InferenceEconomics.training_hardware_cost_str` hardware for `{python} InferenceEconomics.n_gpu_hours_str` at `{python} InferenceEconomics.cost_per_gpu_hour_usd_str`, plus `{python} InferenceEconomics.engineering_mult_str` additional engineering cost for data and experimentation) and served at `{python} InferenceEconomics.qps_str` for `{python} InferenceEconomics.serve_duration_days_str` days accumulates `{python} InferenceEconomics.lifetime_queries_latex_math` lifetime queries. At the assumed `{python} InferenceEconomics.cost_per_million_queries_usd_str`, those queries cost `{python} InferenceEconomics.serving_cost_total_str` to serve, producing a `{python} InferenceEconomics.leverage_ratio_mult_str` ratio in this scenario. Other workload envelopes span orders of magnitude in both terms, and the sensitivity ranges in @tbl-cost-ratios are illustrative envelopes rather than market-price estimates.
+The same leverage can hold across application categories with different cost structures. In the chapter's illustrative recommendation scenario, a DLRM trained for `{python} InferenceEconomics.training_cost_total_usd_str` (`{python} InferenceEconomics.training_hardware_cost_usd_str` hardware for `{python} InferenceEconomics.n_gpu_hours_str` at `{python} InferenceEconomics.cost_per_gpu_hour_usd_str`, plus `{python} InferenceEconomics.engineering_mult_str` additional engineering cost for data and experimentation) and served at `{python} InferenceEconomics.qps_str` for `{python} InferenceEconomics.serve_duration_days_str` days accumulates `{python} InferenceEconomics.lifetime_queries_latex_math` lifetime queries. At the assumed `{python} InferenceEconomics.cost_per_million_queries_usd_str`, those queries cost `{python} InferenceEconomics.serving_cost_total_usd_str` to serve, producing a `{python} InferenceEconomics.leverage_ratio_mult_str` ratio in this scenario. Other workload envelopes span orders of magnitude in both terms, and the sensitivity ranges in @tbl-cost-ratios are illustrative envelopes rather than market-price estimates.
 
 | **Application**               | **Training cost** | **Annual serving cost** |
 |:------------------------------|:------------------|:------------------------|
@@ -730,12 +730,12 @@ class ServingCostCurve:
     check(1e3 < optimized_cross and single_cross < 1e8, "Crossings must fall inside the plotted volume range")
 
     # ┌── 4. OUTPUT ────────────────────────────────────────
-    price_per_k_tokens_str = fmt_usd(price_per_k_tokens, precision=2, commas=False)
+    price_per_k_tokens_usd_str = fmt_usd(price_per_k_tokens, precision=2, commas=False)
     optimized_cross_math = fmt_math(sci_latex(optimized_cross, precision=0))
     single_cross_math = fmt_math(sci_latex(single_cross, precision=0))
 ```
 
-A reduction in cost per completed request yields recurring savings only if workload volume and service quality stay fixed; lower latency alone does not reduce billed capacity. Unit cost also changes with daily request volume, as the constructed cost curves of @fig-serving-cost-curve illustrate. Against its assumed price of `{python} ServingCostCurve.price_per_k_tokens_str` per 1,000 tokens, the optimized curve crosses near `{python} ServingCostCurve.optimized_cross_math` requests per day and the unbatched single-GPU curve near `{python} ServingCostCurve.single_cross_math` requests. These crossings follow from the assumed curves, not measured profitability, so a deployment needs its own token mix, occupied capacity, and cost boundary to locate its break-even point.
+A reduction in cost per completed request yields recurring savings only if workload volume and service quality stay fixed; lower latency alone does not reduce billed capacity. Unit cost also changes with daily request volume, as the constructed cost curves of @fig-serving-cost-curve illustrate. Against its assumed price of `{python} ServingCostCurve.price_per_k_tokens_usd_str` per 1,000 tokens, the optimized curve crosses near `{python} ServingCostCurve.optimized_cross_math` requests per day and the unbatched single-GPU curve near `{python} ServingCostCurve.single_cross_math` requests. These crossings follow from the assumed curves, not measured profitability, so a deployment needs its own token mix, occupied capacity, and cost boundary to locate its break-even point.
 
 ::: {#fig-serving-cost-curve fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Curve**: Constructed unit-cost curves cross an assumed price line at different request volumes. The optimized curve crosses earlier under these assumptions; the crossings do not establish measured profitability or guaranteed savings from quantization and batching." fig-alt="Log-log plot of cost per 1000 tokens vs. daily request volume for single-GPU, multi-GPU, and optimized serving, drawn as three gray lines that grow heavier with optimization, the optimized line darkest, each labeled at its right end. A dashed horizontal line at the assumed price divides a shaded region above it, where cost exceeds price, from a shaded region below it, and an open circle marks where each of the three curves crosses the line."}
 
@@ -1033,7 +1033,7 @@ At scale, batching must also account for workload structure. A policy suited to 
 
 ### Batching across model architectures {#sec-inference-scale-batching-differs-across-model-types-2026}
 
-Holding arriving requests until a fixed batch fills forces early arrivals to wait and pads shorter inputs with wasted work, whereas running every request immediately leaves later arrivals queued behind one-request passes that underuse the GPU. Batching efficiency depends on how computation scales with batch size relative to memory and communication constraints, and the execution timeline in @fig-batching-strategies separates waiting to form a batch from waiting for the accelerator to become available. Unbatched serving adds no batch-formation delay, but later requests can still queue behind earlier forward passes. Static batching consolidates all four illustrated requests into one pass, adding formation delay and padding to accommodate different input lengths. Dynamic batching closes formation windows at fixed time intervals ($\FiniteChange \TimeInstant$), producing two passes with two requests each in this example. The window limits intentional formation delay; it does not bound total queueing when ready batches arrive faster than the server can execute them.
+Holding arriving requests until a fixed batch fills forces early arrivals to wait and pads shorter inputs with wasted work, whereas running every request immediately leaves later arrivals queued behind one-request passes that underuse the GPU. Batching efficiency depends on how computation scales with batch size relative to memory and communication constraints, and the execution timeline in @fig-batching-strategies separates waiting to form a batch from waiting for the accelerator to become available. Unbatched serving adds no batch-formation delay, but later requests can still queue behind earlier forward passes. Static batching consolidates all four illustrated requests into one pass, adding formation delay and padding to accommodate different input lengths. Dynamic batching closes each formation window a fixed timeout ($\FiniteChange \TimeInstant$) after its first request arrives, or earlier if the batch fills, producing two passes with two requests each in this example. The window limits intentional formation delay; it does not bound total queueing when ready batches arrive faster than the server can execute them.
 
 ::: {#fig-batching-strategies fig-env="figure" fig-pos="htb" fig-cap="**Batching Strategies Compared**: Four requests of different lengths arrive one time unit apart under three policies; the timings are illustrative. (a) Without batching, each request receives its own forward pass, so later arrivals queue behind earlier ones and the GPU runs four passes. (b) Static batching holds every request until the batch of four is full, then runs one pass padded to the longest request; early arrivals pay the longest wait. (c) Dynamic batching dispatches whatever has arrived when a short window closes, limiting intentional formation delay in this timeline while sharing each pass between two requests. Waiting for an occupied worker remains a separate source of delay." fig-alt="Three stacked timelines labeled (a) no batching, (b) static batching, and (c) dynamic batching. Each shows four request rows R1 to R4 with arrival ticks, gray wait segments, blue forward-pass segments, and hatched padding, above a GPU row. The GPU row shows four single-request passes in (a), one four-request pass in (b), and two two-request passes in (c). Dashed violet lines mark when each batch is dispatched."}
 ![](images/svg/batching-strategies.svg){width="100%"}
@@ -2243,7 +2243,7 @@ where $\BatchMeanOutputLength$ is the mean output sequence length. Waste therefo
 
 #### Serving variable-length outputs in LLMs {#sec-inference-scale-worked-example-llm-serving-variablelength-outputs-5e38}
 
-Consider a GPT-class model serving four concurrent requests whose prompt and output lengths vary fourfold across the batch. @Tbl-batching-request-lengths lists the token counts for each request:
+Consider a GPT-class model serving four concurrent requests whose prompt lengths differ and whose output lengths vary fourfold across the batch. @Tbl-batching-request-lengths lists the token counts for each request:
 
 ```{python}
 #| echo: false
@@ -2379,7 +2379,7 @@ class BatchingWorkedExample:
     r4_lat_str = fmt_time(round(r4_latency_ms), 'millisecond', precision=0, commas=True)
     trad_lat_ms_str = fmt_time(round(trad_latency_ms), 'millisecond', precision=0, commas=True)
     cont_avg_lat_str = fmt_time(round(cont_avg_latency_ms), 'millisecond', precision=0, commas=True)
-    latency_red_str = fmt_percent(latency_reduction_pct / 100, precision=1, commas=False, style='prose')
+    latency_red_pct_str = fmt_percent(latency_reduction_pct / 100, precision=1, commas=False, style='prose')
     r1_imp_mult_str = fmt_multiple(r1_improvement, precision=0, commas=False)
     r3_imp_mult_str = fmt_multiple(r3_improvement, precision=0, commas=False)
     r4_imp_mult_str = fmt_multiple(r4_improvement, precision=2, commas=False)
@@ -2433,7 +2433,7 @@ Average latency comparison
 - Traditional: `{python} BatchingWorkedExample.trad_lat_ms_str` (all requests)
 - Continuous: (`{python} BatchingWorkedExample.r1_lat_ms_str` + `{python} BatchingWorkedExample.r3_lat_str` + `{python} BatchingWorkedExample.r4_lat_str` + `{python} BatchingWorkedExample.r2_lat_str`) / 4 = `{python} BatchingWorkedExample.cont_avg_lat_str`
 
-**Result**: Under fixed membership, only `{python} BatchingWorkedExample.useful_seq_iters_str` of the `{python} BatchingWorkedExample.total_seq_iters_str` sequence-iterations do useful work. Continuous admission hands the rest to R5, R6, and R7, which start generating at iterations 50, 100, and 150 instead of waiting for a new batch, so the same 200 iterations now advance seven requests rather than four. Releasing each response on completion separately reduces the original requests' average latency by `{python} BatchingWorkedExample.latency_red_str`, numerically matching the unused-slot ratio, and static batching that released responses on completion would obtain the same original-request latencies.
+**Result**: Under fixed membership, only `{python} BatchingWorkedExample.useful_seq_iters_str` of the `{python} BatchingWorkedExample.total_seq_iters_str` sequence-iterations do useful work. Continuous admission hands the rest to R5, R6, and R7, which start generating at iterations 50, 100, and 150 instead of waiting for a new batch, so the same 200 iterations now advance seven requests rather than four. Releasing each response on completion separately reduces the original requests' average latency by `{python} BatchingWorkedExample.latency_red_pct_str`, numerically matching the unused-slot ratio, and static batching that released responses on completion would obtain the same original-request latencies.
 
 **Systems insight**: Response release and slot reuse are separate decisions. Removing a response barrier helps the requests already in the batch; only continuous admission recovers the stranded iteration capacity shown in @fig-continuous-batching-comparison, and that recovered capacity is what raises a replica's throughput.
 
@@ -4973,16 +4973,16 @@ class QuantizationServingCost:
     check(abs(cost_awq_4 - 1.20) < 1e-9, "AWQ 4-bit (4 GPU) cost should be \\$1.20")
     check(abs(cost_awq_2 - 0.60) < 1e-9, "AWQ 4-bit (2 GPU) cost should be \\$0.60")
     # ┌── 4. OUTPUT ────────────────────────────────────────
-    cost_fp16_8_str = fmt_usd(cost_fp16_8, precision=2, commas=False)
-    cost_awq_4_str = fmt_usd(cost_awq_4, precision=2, commas=False)
-    cost_awq_2_str = fmt_usd(cost_awq_2, precision=2, commas=False)
+    cost_fp16_8_usd_str = fmt_usd(cost_fp16_8, precision=2, commas=False)
+    cost_awq_4_usd_str = fmt_usd(cost_awq_4, precision=2, commas=False)
+    cost_awq_2_usd_str = fmt_usd(cost_awq_2, precision=2, commas=False)
 ```
 
-| **Configuration**               |         **Cost per 1M tokens (estimated)**         |
-|:--------------------------------|:--------------------------------------------------:|
-| **FP16 on 8$\times$ A100**      | `{python} QuantizationServingCost.cost_fp16_8_str` |
-| **AWQ 4-bit on 4$\times$ A100** | `{python} QuantizationServingCost.cost_awq_4_str`  |
-| **AWQ 4-bit on 2$\times$ A100** | `{python} QuantizationServingCost.cost_awq_2_str`  |
+| **Configuration**               |           **Cost per 1M tokens (estimated)**           |
+|:--------------------------------|:------------------------------------------------------:|
+| **FP16 on 8$\times$ A100**      | `{python} QuantizationServingCost.cost_fp16_8_usd_str` |
+| **AWQ 4-bit on 4$\times$ A100** | `{python} QuantizationServingCost.cost_awq_4_usd_str`  |
+| **AWQ 4-bit on 2$\times$ A100** | `{python} QuantizationServingCost.cost_awq_2_usd_str`  |
 
 : **Quantization Impact on Serving Cost**: Estimated cost per million tokens at three configurations. At equal unit prices and unchanged useful token throughput, halving the GPU count halves the cost; halving it again brings the per-million-token cost to one quarter of the FP16 baseline. The cost savings come almost entirely from fewer GPUs rather than from per-GPU throughput gains. {#tbl-quantization-serving-cost tbl-colwidths="[58,42]"}
 
@@ -5434,7 +5434,7 @@ Pipeline parallelism therefore suits inference when memory forces sharding but l
 |:---------------------------|:--------------------------------------------------------:|:-------------------------------------------------:|
 | **Single-request latency** | Compute term reduced up to $\TensorParallelDegree\times$ |  No reduction from overlapping this request alone |
 | **Throughput**             |   Below $\TensorParallelDegree\times$ (AllReduce cost)   | Up to $\PipelineParallelDegree\times$ (pipelined) |
-| **Communication pattern**  |             AllReduce (bandwidth-intensive)              |         Point-to-point (latency-sensitive)        |
+| **Communication pattern**  |  AllReduce per layer (latency-bound at decode payloads)  |         Point-to-point (latency-sensitive)        |
 | **Memory efficiency**      |                  Activations replicated                  |              Activations passed along             |
 | **Complexity**             |             Higher (requires custom kernels)             |          Lower (layer-level partitioning)         |
 
@@ -5837,7 +5837,7 @@ Communication overhead depends heavily on the interconnect technology, because e
 
 : **Data-Center Interconnect Specifications**: Per-direction bandwidth, latency, and intended scope for NVLink (`{python} InterconnectSpecs.nvlink_bidir_bw_str` bidirectional aggregate on H100), PCIe Gen5, InfiniBand HDR, and 100G Ethernet, establishing the physical limits that bound achievable sharding speedups. {#tbl-inference-interconnect-specs}
 
-For tensor parallelism the latency column, not the bandwidth column, decides placement. Decode divides a small per-layer compute time across the group while still paying two collectives per layer for every generated token, so the fixed per-collective latency in @tbl-inference-interconnect-specs sets the overhead share. The `{python} TpSpeedupCalc.allreduce_tp_ms_str` per collective assumed in example \ref{exmp-inference-tensor-parallelism-llama-70b} already lies an order of magnitude above the bandwidth-only transfer time on NVLink, so startup, synchronization, and launch costs dominate it. An inter-node link with higher per-message latency would multiply that cost on every token. That decode regime is why tensor-parallel groups are normally kept inside one NVLink domain.
+For tensor parallelism the latency column, not the bandwidth column, decides placement. Decode divides a small per-layer compute time across the group while still paying two collectives per layer for every generated token, so the fixed per-collective latency in @tbl-inference-interconnect-specs sets the overhead share. A decode collective carries only the step's new tokens across the hidden width, so its bandwidth-only transfer time on NVLink is far smaller than its startup, synchronization, and launch costs, as the constructed decode budget for the reference replica in @sec-inference-scale-replica-decode-budget works through. An inter-node link with higher per-message latency would multiply that cost on every token. That decode regime is why tensor-parallel groups are normally kept inside one NVLink domain.
 
 ### Selecting a sharding strategy {#sec-inference-scale-sharding-strategy-selection-f69c}
 
@@ -6610,11 +6610,11 @@ First-come, first-served scheduling treats a paid interactive query and a backgr
 
 | **Class**       |    **Use case**    |      **Preemption**     | **Resource guarantee** |
 |:----------------|:------------------:|:-----------------------:|:----------------------:|
-| **Critical**    | Revenue-generating |    Can preempt lower    |     100% reserved      |
+| **Critical**    | Revenue-generating |    Can preempt lower    |  Peak demand reserved  |
 | **Standard**    |  General traffic   | Can preempt best-effort |     Weighted share     |
 | **Best-effort** | Background, batch  |      Cannot preempt     |      No guarantee      |
 
-: **Priority Scheduling Classes**: Three-tier priority hierarchy for multi-tenant inference. Critical traffic gets 100 percent reserved capacity and can preempt any lower class; standard traffic shares capacity proportionally and can preempt best-effort; best-effort runs on leftover capacity with no guarantees. {#tbl-priority-scheduling-classes}
+: **Priority Scheduling Classes**: Three-tier priority hierarchy for multi-tenant inference. Critical traffic gets capacity reserved for its provisioned peak demand and can preempt any lower class; standard traffic shares capacity proportionally and can preempt best-effort; best-effort runs on leftover capacity with no guarantees. {#tbl-priority-scheduling-classes}
 
 Preemption extends priority to requests already in flight, but priority does not make state movement free. The retain, swap, recompute, or reject choice of @sec-inference-scale-vllm-architecture-9b84 still decides how a displaced request's KV state is handled; priority adds an input to that choice rather than replacing it. A priority class determines who may be displaced, while remaining service time, state size, and deadline slack determine which victim is cheapest. Ignoring those costs lets aggressive preemption consume more capacity than it releases.
 
@@ -6890,7 +6890,7 @@ When a traffic spike hits, the controller routes work to ready replicas, activat
 
 ### Spot and preemptible instances {#sec-inference-scale-spot-preemptible-instances-c969}
 
-Revoking a spot GPU replica mid-generation destroys every in-flight sequence's KV cache unless the worker can drain or migrate its active requests inside the cloud provider's two-minute warning window. Discounted interruptible capacity\index{Spot instances!inference}\index{Spot instance economics} enters serving through the same purchasing tiers that fleet capacity planning uses (@tbl-cloud-capacity-reservation-tiers): reserved capacity for the steady baseline, on-demand capacity for bursts, and spot capacity for work that tolerates revocation. @Eq-fleet-orchestration-spot-cost derives the effective cost of preemptible capacity from its productive fraction. Serving adds a loss that training checkpoints do not cover, because the productive fraction must also pay for draining, rerouting, and rebuilding in-flight KV state without violating the affected requests' SLO. @Lst-spot-termination orders the shutdown path so new work stops first, in-flight work drains while time remains, recoverable state is persisted, and the load balancer stops sending traffic before the instance disappears.
+Revoking a spot GPU replica mid-generation destroys every in-flight sequence's KV cache unless the worker can drain or migrate its active requests inside the provider's interruption notice, which is two minutes on some clouds and far shorter on others. Discounted interruptible capacity\index{Spot instances!inference}\index{Spot instance economics} enters serving through the same purchasing tiers that fleet capacity planning uses (@tbl-cloud-capacity-reservation-tiers): reserved capacity for the steady baseline, on-demand capacity for bursts, and spot capacity for work that tolerates revocation. @Eq-fleet-orchestration-spot-cost derives the effective cost of preemptible capacity from its productive fraction. Serving adds a loss that training checkpoints do not cover, because the productive fraction must also pay for draining, rerouting, and rebuilding in-flight KV state without violating the affected requests' SLO. @Lst-spot-termination orders the shutdown path so new work stops first, in-flight work drains while time remains, recoverable state is persisted, and the load balancer stops sending traffic before the instance disappears.
 
 ::: {.column-margin .margin-pointer}
 ↩ Capacity purchasing tiers and the effective cost of interruptible capacity are established in @sec-fleet-orchestration-cost-optimization.
@@ -6900,7 +6900,7 @@ Revoking a spot GPU replica mid-generation destroys every in-flight sequence's K
 
 ```{.python}
 async def handle_spot_termination():
-    # Received 2-minute warning
+    # Received interruption notice (assumed 2 minutes here)
     # 1. Stop admission and remove the replica from routing
     stop_accepting_requests()
     deregister_from_loadbalancer()

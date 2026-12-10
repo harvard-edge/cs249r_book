@@ -22,7 +22,7 @@ When a GPT-3 serving replica receives a burst of 100 queries per second, an aggr
 
 ### Queuing theory for batched inference {#sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0}
 
-Processing requests one at a time leaves GPU tensor cores starved for work, yet waiting to accumulate a batch of 64 requests adds tens of milliseconds of collection delay before the first kernel even launches. Batching trades waiting time for throughput, and production systems require quantitative analysis to choose batch sizes under stochastic arrival patterns. Queuing theory provides the mathematical framework to derive these operating points and to explain why certain batch sizes outperform others under specific load conditions.
+Processing requests one at a time leaves GPU tensor cores starved for work, yet waiting to accumulate a batch of 64 requests can add tens to hundreds of milliseconds of collection delay, depending on the arrival rate, before the first kernel even launches. Batching trades waiting time for throughput, and production systems require quantitative analysis to choose batch sizes under stochastic arrival patterns. Queuing theory provides the mathematical framework to derive these operating points and to explain why certain batch sizes outperform others under specific load conditions.
 
 #### Queuing notation and the M/G/1 batch surrogate {#sec-appdx-inference-scale-mgck-queue-model-gpu-serving-c4c4}
 
@@ -271,7 +271,7 @@ Consider a hypothetical prefill-stage sizing exercise for a GPT-3 class model (`
 - Marginal prefill-stage service time: $\MarginalRequestServiceTime=$ `{python} PrefillServing.t_req_ms_value_str` ms per request
 - Target utilization: $\TargetServingUtilization=$ `{python} PrefillServing.rho_target_str`
 
-For the prefill phase (processing the input prompt), service time follows the linear batch model of @eq-service-time-batch. Substituting the fixed 50 ms overhead and 0.5 ms marginal cost gives the per-batch execution time:
+For the prefill phase (processing the input prompt), service time follows the linear batch model of @eq-service-time-batch. Substituting the fixed `{python} PrefillServing.t_fixed_ms_value_str` ms overhead and `{python} PrefillServing.t_req_ms_value_str` ms marginal cost gives the per-batch execution time:
 
 `{python} PrefillServing.t_svc_eq_math`
 
@@ -330,7 +330,7 @@ class GPT3ServingResults:
 Four operational regimes emerge across these batch sizes:
 
 1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. The stability boundary of @eq-stability-threshold, $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, falls inside this range.
-2. **Utilization-target threshold (batch size `{python} PrefillServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} GPT3ServingResults.b8_util_pct_str` utilization, the system meets the `{python} PrefillServing.rho_target_pct_str` target, but queuing delay still contributes substantially to latency (`{python} GPT3ServingResults.b8_wait_ms_str`). The steep occupancy trajectory charted in @fig-queuing-hockey-stick isolates why. Batch sizes between the stability boundary and this threshold push utilization past the $\ServingUtilization \approx 0.80$ hockey-stick knee into the caution band, where queuing delay surges nonlinearly as the curve approaches saturation.
+2. **Utilization-target threshold (batch size `{python} PrefillServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} GPT3ServingResults.b8_util_pct_str` utilization, the system meets the `{python} PrefillServing.rho_target_pct_str` target, but queuing delay still contributes substantially to latency (`{python} GPT3ServingResults.b8_wait_ms_str`). The steep occupancy trajectory charted in @fig-queuing-hockey-stick isolates why. Batch sizes between the stability boundary and this threshold run above the utilization target, near or past the $\ServingUtilization \approx 0.80$ hockey-stick knee and into the caution or danger band, where queuing delay surges nonlinearly as the curve approaches saturation.
 3. **Latency knee (batch sizes `{python} PrefillServing.b_lo_str` to `{python} PrefillServing.b_hi_str`)**\index{Batching!latency knee}: Mean latency is lowest in this range, with the model's minimum near $\BatchSize=$ `{python} PrefillServing.b_best_str`. Batch size `{python} PrefillServing.b_hi_str` trades a few milliseconds of additional total latency for lower utilization and queue wait time (`{python} GPT3ServingResults.b16_wait_ms_str` vs. `{python} GPT3ServingResults.b8_wait_ms_str`), while $\BatchSize=$ `{python} PrefillServing.b_top_str` leaves still more utilization headroom but pays too much batch-accumulation delay.
 4. **Diminishing returns (batch sizes beyond `{python} PrefillServing.b_top_str`)**\index{Batching!diminishing returns}: Further batch size increases reduce utilization in this surrogate but increase accumulation delay. The separate KV-cache example below supplies a decode-memory bound; it is not part of this prefill-time calculation.
 
@@ -476,7 +476,7 @@ plt.rcParams.update(_math_rc_saved)
 ```
 :::
 
-Applying Little's Law provides an internal consistency check for these results. Because $\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$ holds regardless of the arrival or service distribution, multiplying the arrival rate by the decomposed latency must recover the sum of requests in service and waiting in the queue.
+Applying Little's Law converts the latency terms of @tbl-batch-size-comparison into request counts. Because $\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$ holds regardless of the arrival or service distribution, multiplying the arrival rate by the decomposed latency gives the mean number of requests in service plus those waiting or accumulating into batches.
 
 ```{python}
 #| echo: false
@@ -516,11 +516,11 @@ class LittlesLawVerify:
     in_queue_round_str = fmt_int(round(in_queue))
 ```
 
-::: {#nbk-inference-applying-littles-law-verify .callout-notebook title="Applying Little's Law to verify"}
+::: {#nbk-inference-applying-littles-law-verify .callout-notebook title="Applying Little's Law to count requests"}
 
-**Verification**: By Little's Law\index{Little's law} [@little1961], $\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$:
+**Accounting**: By Little's Law\index{Little's law} [@little1961], $\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$:
 
-At $\BatchSize=$ `{python} LittlesLawVerify.batch_size_str` with $\ArrivalRate =$ `{python} LittlesLawVerify.lam_str` req/s and $\mathbb{E}[\RequestResponseTime] =$ `{python} LittlesLawVerify.expected_total_ms_str`:
+At $\BatchSize=$ `{python} LittlesLawVerify.batch_size_str` with $\ArrivalRate =$ `{python} LittlesLawVerify.lam_str` req/s and mean time in system $\RequestTimeInSystem = \mathbb{E}[\RequestResponseTime] =$ `{python} LittlesLawVerify.expected_total_ms_str`:
 
 $\RequestConcurrency =$ `{python} LittlesLawVerify.lam_str` $\times$ `{python} LittlesLawVerify.expected_total_s_str` = `{python} LittlesLawVerify.n_req_str` requests in system
 
@@ -529,7 +529,7 @@ With batch size `{python} LittlesLawVerify.batch_size_str` and utilization `{pyt
 - Expected requests in service: `{python} LittlesLawVerify.batch_size_str` $\times$ `{python} LittlesLawVerify.utilization_str` = `{python} LittlesLawVerify.in_service_str`
 - Expected requests in queue: `{python} LittlesLawVerify.n_req_str` - `{python} LittlesLawVerify.in_service_str` = `{python} LittlesLawVerify.in_queue_str`
 
-This concurrency total matches the response-time decomposition: roughly `{python} LittlesLawVerify.in_service_round_str` requests are in service and roughly `{python} LittlesLawVerify.in_queue_round_str` are waiting or accumulating into batches on average.
+Because $\BatchSize \cdot \ServingUtilization = \ArrivalRate \cdot \BatchServiceTime(\BatchSize)$, the roughly `{python} LittlesLawVerify.in_service_round_str` requests in service are the arrival rate times the service time, and the roughly `{python} LittlesLawVerify.in_queue_round_str` remaining requests are the arrival rate times the queue-wait and batch-accumulation delays. Within the surrogate this accounting closes by construction. On a live server, comparing measured occupancy against the arrival rate times measured latency turns the same identity into an independent check.
 
 :::
 
@@ -551,7 +551,7 @@ Choose an integer batch size strictly above this boundary, assuming $\ArrivalRat
 
 ##### Step 3 compute latency at candidate batch sizes {.unnumbered}
 
-Under the same Poisson-super-request surrogate and full-batch assumption, evaluate the expected response time across the candidate grid $\BatchSize\in \{\MinimumStableBatchSize, 2\MinimumStableBatchSize, ..., \MaxBatchSize\}$. Summing the queuing, batch-accumulation, and execution terms gives the total expected latency:
+Under the same Poisson-super-request surrogate and full-batch assumption, evaluate the expected response time across the integer candidate grid $\BatchSize\in \{\lfloor \MinimumStableBatchSize \rfloor + 1, \ldots, \MaxBatchSize\}$. Summing the queuing, batch-accumulation, and execution terms gives the total expected latency:
 
 $$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \frac{\ArrivalRate \cdot \BatchServiceTime(\BatchSize)^2}{2\BatchSize(1 - \ArrivalRate \BatchServiceTime(\BatchSize)/\BatchSize)} + \frac{\BatchSize-1}{2\ArrivalRate} + \BatchServiceTime(\BatchSize)$$
 
@@ -700,7 +700,7 @@ class AppdxKVCacheSizing:
     num_gpus_str = fmt_int(num_gpus)
 ```
 
-During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. A batch of 32 concurrent requests therefore exhausts the remaining memory of an eight-GPU A100 node before compute ever saturates. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023].
+During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. A batch of 32 concurrent requests therefore exhausts the remaining memory of an eight-GPU A100 node before compute ever saturates. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
 
 For a standard attention implementation at fixed model width, autoregressive generation without caching requires $\mathcal{O}(\SequenceLength^2)$ computation per token because each transformer layer recomputes the full prefix, including attention among its tokens. The KV cache stores previously computed key and value vectors, allowing each new token to attend to the prefix in $\mathcal{O}(\SequenceLength)$ computation. For serving at scale, this compute saving creates a memory-management challenge, because KV cache memory can exceed model weights for long contexts. The cache size grows linearly with both sequence length and batch size as calculated by @eq-kv-cache-size:
 

@@ -16,6 +16,8 @@ concept_map:
     - Sequence and context parallelism
     - Expert parallelism
     - Alignment training co-location
+    - Critic-free online RL
+    - PPO versus DPO resource cost
     - FP8 training precision contract
   claims:
     Data-parallel update equivalence: Replicated data parallelism reproduces the single-device global-batch update
@@ -56,6 +58,14 @@ concept_map:
     Alignment training co-location: PPO-style alignment training holds trainable and forward-only models with asymmetric
       state plus a rollout KV cache, so the fleet alternates inference-shaped and training-shaped phases and chooses
       co-location or dedicated pools by phase utilization and transfer cost.
+    Critic-free online RL: GRPO with a verifier drops the reward and value models, so accelerator state matches DPO's
+      policy and reference, but the online generation phase remains and lengthens, so the longest response sets
+      the synchronous rollout phase, the freed critic memory returns as KV cache when slots are reserved for the response cap, and per-update weight synchronization
+      to separate rollout replicas stays a small share of generation time.
+    PPO versus DPO resource cost: Offline DPO removes the reward and value models and the online rollout phase, leaving
+      a trainable policy and a frozen reference whose log-probabilities can be precomputed, while PPO-style training
+      pays for generation, reward and value models, and their memory to get feedback on new responses, so the choice
+      is settled by achieved quality per unit of total resource cost.
     FP8 training precision contract: FP8 GEMMs use E4M3 for scaled weights and activations and E5M2 for scaled gradients
       under dynamic scaling with higher-precision master state, and they shrink a collective's payload only when the
       wire dtype itself is FP8.
@@ -164,6 +174,8 @@ concept_map:
     - Grouped-Query Attention
     - Proximal Policy Optimization
     - Direct Preference Optimization
+    - Group Relative Policy Optimization
+    - Weight synchronization
     - KL-Divergence Penalty
     - Value Model
     - Reward Model
@@ -188,12 +200,9 @@ concept_map:
     - M_{\text{ZeRO3}} = \frac{112 \text{ GB}}{64} \approx \mathbf{1.75 \text{ GB}}
     - \eta_{\text{scaling}} = \frac{T_{\text{compute}}}{N \times T_{\text{step}}(N)} = \frac{1}{1 + \frac{N(T_{\text{comm}}(N)
       + T_{\text{sync}}(N) - T_{\text{overlap}})}{T_{\text{compute}}}}
-    - \mathbb{E}[\mathcal{L}(\theta_T)] - \mathcal{L}^{\star} \leq \underbrace{\frac{L_s \|\theta_0 - \theta^{\star}\|^2}{2T}}_{\text{optimization
-      error}} + \underbrace{\frac{\eta L_s \sigma^2}{2Nb}}_{\text{variance floor}}
-    - \mathbb{E}[\mathcal{L}(\theta_T)] - \mathcal{L}^{\star} \leq O\left(\frac{1}{\sqrt{NbT}}\right) + O\left(\frac{s^2
-      \eta^2 L_s^2}{Nb}\right)
-    - \mathbb{E}[\mathcal{L}(\theta_T)] - \mathcal{L}^{\star} \leq O\left(\frac{1}{\sqrt{T}}\right) + O\left(\bar{\tau}^2
-      \eta^2 L_s^2\right)
+    - \frac{1}{T}\sum_{t=0}^{T-1}\mathbb{E}[\|\nabla\mathcal{L}(\theta_t)\|^2] \leq \frac{2(\mathcal{L}(\theta_0)-\mathcal{L}_{\inf})}{\eta
+      T} + \frac{\eta L_s \sigma^2}{N b}
+    - O\left(\sqrt{(s+1)N/T}\right)
     - \eta_{\text{large}} = k \cdot \eta_{\text{base}}
     - \eta_{\text{large}} = \sqrt{k} \cdot \eta_{\text{base}}
     - B^{*} \approx \frac{\text{tr}(\Sigma)}{\|\nabla \mathcal{L}(\theta)\|^2}
@@ -333,6 +342,32 @@ concept_map:
       summary: A workload-dependent scale beyond which larger batches yield diminishing optimization progress
         per additional sample.
       section: sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961
+    - id: vol2.training.expert-parallelism
+      label: Expert parallelism
+      teaches: Expert parallelism
+      summary: Placing the experts of mixture-of-experts layers on different devices and exchanging routed tokens
+        among them.
+      section: sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45
+    - id: vol2.training.alignment-colocation
+      label: Alignment training co-location
+      teaches: Alignment training co-location
+      summary: Placing the trainable and forward-only models of preference alignment, and their rollout phase,
+        on shared or dedicated accelerator pools.
+      section: sec-distributed-training-rlhf-asymmetry
+    - id: vol2.training.critic-free-rl
+      label: Critic-free online RL
+      teaches: Critic-free online RL
+      summary: Online reinforcement learning, such as GRPO with a verifier, that drops the reward and value models
+        but keeps an online rollout phase, whose longest response sets the step in synchronous training, and needs
+        a weight synchronization after each update when rollout replicas run apart from the trainer.
+      section: sec-distributed-training-rlhf-critic-free
+    - id: vol2.training.ppo-vs-dpo
+      label: PPO versus DPO resource cost
+      teaches: PPO versus DPO resource cost
+      summary: The accelerator state and execution phases of preference alignment, where PPO-style training holds
+        reward and value models and an online generation phase while offline DPO holds a trainable policy and a
+        frozen reference, or precomputed reference log-probabilities, and no rollout.
+      section: sec-distributed-training-rlhf-quantitative
     relationships:
     - id: vol2.field.03
       source: vol2.hardware.memory-capacity

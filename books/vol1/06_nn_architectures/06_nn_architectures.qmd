@@ -811,7 +811,7 @@ $$
 
 **Preactivation** $\PreactivationVector^{(1)}$ (the weighted sums before the activation function is applied):
 \begin{gather*}
-\mathbf{z}^{(1)T} = (\mathbf{h}^{(0)}\mathbf{W}^{(1)})^T = \begin{bmatrix} 0.5{\times}0.8 + (-0.3)\times 0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 \\ 0.1{\times}0.8 + 0.8{\times}0.2 + (-0.4)\times 0.9 + 0.3{\times}0.1 \\ (-0.2)\times 0.8 + 0.4{\times}0.2 + 0.6{\times}0.9 + (-0.1)\times 0.1 \end{bmatrix}
+\PreactivationVector^{(1)T} = (\HiddenActivation^{(0)}\WeightMatrix^{(1)})^T = \begin{bmatrix} 0.5{\times}0.8 + (-0.3)\times 0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 \\ 0.1{\times}0.8 + 0.8{\times}0.2 + (-0.4)\times 0.9 + 0.3{\times}0.1 \\ (-0.2)\times 0.8 + 0.4{\times}0.2 + 0.6{\times}0.9 + (-0.1)\times 0.1 \end{bmatrix}
 = \begin{bmatrix} 0.59 \\ -0.09 \\ 0.45 \end{bmatrix}
 \end{gather*}
 **After ReLU**: $\HiddenActivation^{(1)} = [0.59, 0, 0.45]$ (negative values zeroed)
@@ -1644,7 +1644,7 @@ def conv_layer_spatial(input, kernel, bias):
 
 To expose the mechanics that the framework abstraction conceals, @lst-conv_layer_compute details the canonical seven-deep loop nest required to evaluate a direct 2D convolution. These loops partition into three structural tiers: batch iteration across samples, spatial traversal over feature map coordinates $(\FeatureMapRowCoordinate, \FeatureMapColumnCoordinate)$, and channel accumulation over input and output dimensions $(\InputChannelCount, \OutputChannelCount)$ coupled with kernel offsets $(\KernelVerticalLoopOffset, \KernelHorizontalLoopOffset)$. Traversing spatial coordinates and output channels defines the grid of independent output activations. The listing uses unit stride and no padding, with channels stored contiguously at each spatial position (NHWC: batch, height, width, channels). Each output window stays within the input, so the output height and width are the corresponding input dimensions minus the kernel dimensions plus one.
 
-::: {#lst-conv_layer_compute lst-cap="**Logical Convolution Computation**: Seven nested loops expose $\mathcal{O}(\BatchSize \times \FeatureMapHeight \times \FeatureMapWidth \times \OutputChannelCount \times \KernelSize \times \KernelSize \times \InputChannelCount)$ complexity. The spatial dimensions here count output positions. The scalar order exposes overlapping input reads; tiled implementations exploit this reuse directly or through matrix multiplication."}
+::: {#lst-conv_layer_compute lst-cap="**Logical Convolution Computation**: Seven nested loops expose $\mathcal{O}(\BatchSize \times \OutputFeatureMapHeight \times \OutputFeatureMapWidth \times \OutputChannelCount \times \KernelSize \times \KernelSize \times \InputChannelCount)$ complexity. The spatial dimensions here count output positions. The scalar order exposes overlapping input reads; tiled implementations exploit this reuse directly or through matrix multiplication."}
 
 ```{.python}
 def conv_layer_compute(input, kernel, bias):
@@ -1878,7 +1878,7 @@ Accelerators exploit this footprint disparity by holding the compact filter weig
 
 #### Compute requirements {#sec-network-architectures-computation-needs-85cd}
 
-Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with $3{\times}3$ filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\FeatureMapHeight{\times}\FeatureMapWidth$ output positions performs $\FeatureMapHeight \FeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
+Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with $3{\times}3$ filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\OutputFeatureMapHeight{\times}\OutputFeatureMapWidth$ output positions performs $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
 
 This computational regularity provides rich opportunities for hardware parallelization. Because each spatial coordinate is independent, processors parallelize work along multiple axes simultaneously: across the batch dimension, across spatial coordinates $(\FeatureMapColumnCoordinate, \FeatureMapRowCoordinate)$, and across output channels. CPUs execute vectorized SIMD instructions[^fn-simd-vector-instructions] to evaluate multiple spatial outputs per clock cycle, while GPUs run thousands of concurrent execution lanes.
 
@@ -3583,6 +3583,60 @@ Generation splits into two phases with different machine profiles, drawn in @fig
 
 :::
 
+```{python}
+#| echo: false
+#| label: token-vocabulary-cost
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOKEN VOCABULARY COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tokenization paragraph after the prefill and decode figure.
+# │
+# │ Goal: Show what the vocabulary size costs in weights.
+# │ Show: GPT-2's shared embedding/output matrix is about 5% of GPT-2 XL but
+# │       about 31% of GPT-2 Small, because the vocabulary is the same.
+# │ How: vocab_size x hidden_dim from Models.Language.GPT2 and GPT2_Small.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Models
+from mlsysim.fmt import fmt, fmt_percent, fmt_params, check
+
+# ┌── LEGO ───────────────────────────────────────────────
+class TokenVocabularyCost:
+    """Weights spent on the vocabulary matrix in GPT-2 XL and GPT-2 Small."""
+
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    xl = Models.Language.GPT2
+    small = Models.Language.GPT2_Small
+    vocab = xl.vocab_size
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    xl_vocab_params = vocab * xl.hidden_dim
+    small_vocab_params = small.vocab_size * small.hidden_dim
+    xl_share = xl_vocab_params / xl.parameters.to("param").magnitude
+    small_share = small_vocab_params / small.parameters.to("param").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(small.vocab_size == vocab, "Prose says both models share one vocabulary.")
+    check(xl_share < 0.1, "Prose says the vocabulary is a small share of GPT-2 XL.")
+    check(0.25 < small_share < 0.35, "Prose says nearly a third of GPT-2 Small.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    vocab_str = fmt(vocab, precision=0, commas=True)
+    xl_hidden_str = fmt(xl.hidden_dim, precision=0, commas=True)
+    small_hidden_str = fmt(small.hidden_dim, precision=0, commas=False)
+    xl_vocab_params_str = fmt_params(xl_vocab_params, scale="M", precision=1, commas=False, scale_style="word")
+    xl_share_pct_str = fmt_percent(round(xl_share, 2), precision=0, commas=False, style="prose")
+    small_share_pct_str = fmt_percent(round(small_share, 2), precision=0, commas=False, style="prose")
+```
+
+Before prefill or decode can run, a tokenizer has already decided what counts as one token\index{Tokenization!systems cost}. GPT-2 uses **byte-pair encoding (BPE)**\index{Byte pair encoding!definition}, which starts from single bytes and repeatedly merges the most frequent adjacent pair in a training corpus until the vocabulary reaches a chosen size, `{python} TokenVocabularyCost.vocab_str` entries for GPT-2 [@sennrich2016subword; @radford2019language]. Common words become single tokens while rare words and unfamiliar scripts split into several pieces (@fig-bpe-vocab-cost), so the tokenizer fixes how many positions a given text occupies, and with them the attention work, the KV-cache entries, and the decode steps that text will cost. The vocabulary size also sets the size of the matrix that turns token IDs into embedding vectors and, in GPT-2, the same matrix reused at the top to score every vocabulary entry for the next token. At GPT-2 XL's hidden width of `{python} TokenVocabularyCost.xl_hidden_str`, that matrix holds `{python} TokenVocabularyCost.xl_vocab_params_str` parameters, about `{python} TokenVocabularyCost.xl_share_pct_str` of the model. GPT-2 Small keeps the same vocabulary at a hidden width of `{python} TokenVocabularyCost.small_hidden_str`, and there the matrix is `{python} TokenVocabularyCost.small_share_pct_str` of all parameters. The smaller the model, the larger the share of its weights the vocabulary claims.
+
+::: {#fig-bpe-vocab-cost fig-env="figure" fig-pos="htb" fig-cap="**Tokenization Sets Sequence Length and Vocabulary Weights**: A. Each byte-pair merge fuses the most frequent adjacent pair into one vocabulary entry, so a frequent word such as *lowest* shrinks from six positions to two; the merges shown are illustrative. B. The embedding matrix, vocabulary size times hidden width, is drawn to scale against all parameters: about `{python} TokenVocabularyCost.small_share_pct_str` of GPT-2 Small but about `{python} TokenVocabularyCost.xl_share_pct_str` of GPT-2 XL, which shares the same vocabulary." fig-alt="Two panels. Panel A, byte-pair merges: five rows show the word lowest as monospace token chips. The start row has six chips l, o, w, e, s, t. Successive merges l plus o, lo plus w, e plus s, and es plus t reduce it to five, four, three, and finally two chips, low and est, with a token count beside each row. Panel B, embedding matrix share of weights: two horizontal bars of equal length represent all parameters of GPT-2 Small and GPT-2 XL; a shaded blue segment for the embedding matrix fills about a third of the Small bar and about a twentieth of the XL bar. A legend distinguishes embedding matrix from rest of the model."}
+![](images/svg/nn_architectures_bpe_vocab.svg)
+
+:::
+
 ### Computational mapping {#sec-network-architectures-computational-mapping-aea3}
 
 In code, self-attention is three projections of the same input followed by the attention operator, and multi-head attention runs several smaller copies side by side before a final projection (@lst-self_attention_layer). Writing both layers side by side shows how the multi-head variant partitions the hidden dimension across heads without changing the per-head attention kernel.
@@ -4062,13 +4116,92 @@ class AutoregressiveInferenceCost:
 ```
 :::
 
-Across training and inference, transformers expose different opportunities for reuse. Full-sequence processing parallelizes across token positions while dense attention adds pairwise score cost, whereas small-batch autoregressive decoding stresses memory bandwidth when weights stream from off-chip memory.
+#### Mixture of experts {#sec-network-architectures-mixture-of-experts}
+
+```{python}
+#| echo: false
+#| label: moe-total-vs-active
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MIXTURE OF EXPERTS: TOTAL VS. ACTIVE WEIGHTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Mixture-of-experts subsection after the GPT-2 XL lighthouse.
+# │
+# │ Goal: Separate the memory an MoE model must hold from the bytes one
+# │       batch-one decode step streams.
+# │ Show: Mixtral 8x7B holds 93.4 GB of BF16 weights (more than one H100) but
+# │       streams about 25.8 GB per token, the traffic of a 3.6x smaller dense
+# │       model; at batch 8 with uniform routing about 90% of experts are touched.
+# │ How: Models.Language.Mixtral_8x7B total/active parameters at 2 bytes;
+# │      untouched share of experts = (1 - k/E)^B under uniform, independent routing.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Hardware, Models
+from mlsysim.core.units import GB, byte
+from mlsysim.fmt import fmt, fmt_memory, fmt_multiple, fmt_params, fmt_percent, check
+
+# ┌── LEGO ───────────────────────────────────────────────
+class MoeTotalVsActive:
+    """Mixtral 8x7B: resident weights, streamed weights, and the batch union."""
+
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    m = Models.Language.Mixtral_8x7B
+    h100_mem = Hardware.Cloud.H100.memory.capacity
+    bytes_per_param = 2  # BF16 weights
+    batch = 8  # small decode batch for the union estimate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    total_p = m.parameters.to("param").magnitude
+    active_p = m.active_parameters.to("param").magnitude
+    total_bytes = (total_p * bytes_per_param * byte).to(GB)
+    active_bytes = (active_p * bytes_per_param * byte).to(GB)
+    traffic_ratio = total_p / active_p
+    untouched = (1 - m.active_experts_per_token / m.experts) ** batch
+    touched = 1 - untouched
+    tokens_per_expert = batch * m.active_experts_per_token / m.experts
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(total_bytes > h100_mem, "Prose says the BF16 weights exceed one H100's memory.")
+    check(3 < traffic_ratio < 4, "Prose says the streamed traffic is that of a model about 3.6x smaller.")
+    check(0.85 < touched < 0.95, "Prose says about 90 percent of experts are touched at batch 8.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    experts_str = fmt(m.experts, precision=0, commas=False)
+    k_str = fmt(m.active_experts_per_token, precision=0, commas=False)
+    total_params_str = fmt_params(m.parameters, scale="B", precision=1, commas=False)
+    active_params_str = fmt_params(m.active_parameters, scale="B", precision=1, commas=False)
+    total_gb_str = fmt_memory(total_bytes, precision=1)
+    active_gb_str = fmt_memory(active_bytes, precision=1)
+    h100_mem_str = fmt_memory(h100_mem, binary=True, precision=0)
+    traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=1, commas=False)
+    batch_str = fmt(batch, precision=0, commas=False)
+    touched_pct_str = fmt_percent(round(touched, 2), precision=0, commas=False, style="prose")
+    tokens_per_expert_str = fmt(tokens_per_expert, precision=0, commas=False)
+```
+
+Batch-one decoding streams every weight for every token, so a dense transformer's capacity and its per-token cost grow together. A **mixture-of-experts (MoE)**\index{MoE!definition}\index{Mixture of experts|see{MoE}} transformer separates them. It replaces the feed-forward network in each block with several parallel feed-forward networks, called experts, and adds a small router that sends each token to only a few of them [@shazeer2017outrageously]. Attention stays dense, and only the feed-forward work becomes conditional on the token.
+
+Mixtral 8x7B shows what the split buys and what it costs [@jiang2024mixtral]. Each block holds `{python} MoeTotalVsActive.experts_str` experts and routes every token to `{python} MoeTotalVsActive.k_str` of them. All `{python} MoeTotalVsActive.total_params_str` parameters must stay resident, `{python} MoeTotalVsActive.total_gb_str` in BF16, more than one H100's `{python} MoeTotalVsActive.h100_mem_str` of memory. A single token, however, touches only the `{python} MoeTotalVsActive.active_params_str` active parameters, so a batch-one decoding step streams about `{python} MoeTotalVsActive.active_gb_str` of weights, the traffic of a dense model `{python} MoeTotalVsActive.traffic_ratio_mult_str` smaller. Memory capacity follows the total parameter count, while per-token bandwidth and arithmetic follow the active count.
+
+Batching erodes that advantage in a way it does not for a dense model. Different tokens choose different experts, so a batch streams the union of the experts its tokens select (@fig-moe-batch-union). If routing were uniform and independent, a batch of `{python} MoeTotalVsActive.batch_str` tokens would touch about `{python} MoeTotalVsActive.touched_pct_str` of the experts in every block, and the weight traffic per step would approach the full footprint. Each expert would also receive only about `{python} MoeTotalVsActive.tokens_per_expert_str` of those tokens, so its matrix products keep the low arithmetic intensity of batch-one decoding. When the total weights exceed accelerator memory, inactive experts can live in host memory and be fetched as tokens select them, which trades capacity for transfers over a far slower link. An MoE model therefore suits a machine whose memory capacity is plentiful relative to its bandwidth, and its routing is a runtime decision that static shapes and schedules cannot anticipate.
+
+::: {.column-margin .margin-pointer}
+↪ Routing as conditional computation, including load imbalance among experts and the Switch Transformer's single-expert routing, is developed in @sec-model-compression-adaptive-computation-methods-d164.
+:::
+
+::: {#fig-moe-batch-union fig-env="figure" fig-pos="htb" fig-cap="**Expert Weights Streamed per Step**: One MoE block with eight experts and top-2 routing. Every expert stays resident in memory, but a single token reads only its two chosen experts (shaded). A batch of eight tokens reads the union of their choices, here seven of the eight experts, so the expert weights streamed per step approach the full footprint. The routing shown is one illustrative draw." fig-alt="Two panels side by side. Left, a batch of one token: one token chip feeds a router labeled top 2, which points into a memory container holding eight expert tiles E1 to E8; only E1 and E6 are shaded, and a bar beneath reads weights streamed this step, filled two eighths, labeled 2 of 8 experts. Right, a batch of eight tokens: eight token chips feed the same router; seven tiles are shaded and only E5 is unshaded, and the bar is filled seven eighths, labeled 7 of 8 experts."}
+![](images/svg/nn_architectures_moe_batch_union.svg)
+
+:::
+
+Across training and inference, transformers expose different opportunities for reuse. Full-sequence processing parallelizes across token positions while dense attention adds pairwise score cost, whereas small-batch autoregressive decoding stresses memory bandwidth when weights stream from off-chip memory, and mixture-of-experts routing lowers that per-token traffic at the cost of holding every expert in memory.
 
 ::: {#chk-nn-architectures-prefill-decode .callout-checkpoint title="Prefill and decode"}
 
 - [ ] **Two regimes**: why is the same transformer limited by arithmetic during prefill but by memory bandwidth during batch-one decoding?
 - [ ] **KV cache**: what does serving keep for every earlier token, why can it discard earlier queries, and how does the cache grow with context length and concurrency?
 - [ ] **Long context**: in the memory-against-context figure, which of the three curves sets the limit first, and what does tiled attention change?
+- [ ] **Mixture of experts**: why must memory hold every expert while a batch-one token streams only the active ones, and what does batching do to that advantage?
 
 :::
 
@@ -4405,15 +4538,15 @@ The silicon is identical in all three cases, but the demands differ. Convolution
 
 Each of those costs is part of a family's cost signature, and each comes from a counting rule derived in that family's section. @Tbl-nn-architectures-cost-formulas collects the rules in exact form, so that a new model can be estimated on paper in the same order: count the weights, count the multiply-accumulates, count the bytes that must move or stay resident, then compare those counts with the machine.
 
-| **Building block**                  | **Weights**                                                                 | **Multiply-accumulates per example**                                                                                                                       | **Bytes that move or stay resident**                                                                                                               |
-|:------------------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Dense layer**                     | $\LayerInputWidth \LayerOutputWidth$                                        | $\LayerInputWidth \LayerOutputWidth$                                                                                                                       | Every weight read once per batch, so weight-only intensity grows with batch size                                                                   |
-| **Convolution layer**               | $\KernelSize^2 \InputChannelCount \OutputChannelCount$                      | $\FeatureMapHeight \FeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$                                                                  | Output activations, $\FeatureMapHeight \FeatureMapWidth \OutputChannelCount$ values per example                                                    |
-| **Depthwise separable convolution** | $\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount$ | $\FeatureMapHeight \FeatureMapWidth (\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount)$                                           | Same output activations, plus an intermediate $\FeatureMapHeight \FeatureMapWidth \InputChannelCount$ feature map written and re-read unless fused |
-| **Recurrent step**                  | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$                    | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step, $\SequenceLength$ steps in order (four times for an LSTM)                               | State of $\HiddenDimension$ values at inference; $\SequenceLength \HiddenDimension$ kept for training                                              |
-| **Transformer block**               | $4\HiddenDimension^2 + 2\HiddenDimension \FeedForwardWidth$                 | $4\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension + 2\SequenceLength\HiddenDimension\FeedForwardWidth$ for $\SequenceLength$ tokens | $\SequenceLength^2$ scores per head if materialized                                                                                                |
-| **Decoding one token**              | All of the model's weights                                                  | About one per weight                                                                                                                                       | Every weight read per step, plus a KV cache of $2\LayerCount\HiddenDimension$ values per token                                                     |
-| **Embedding lookup**                | Rows $\times$ vector width                                                  | Almost none (rows are copied)                                                                                                                              | Whole table resident: rows $\times$ width $\times$ bytes per value                                                                                 |
+| **Building block**                  | **Weights**                                                                 | **Multiply-accumulates per example**                                                                                                                       | **Bytes that move or stay resident**                                                                                                                           |
+|:------------------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Dense layer**                     | $\LayerInputWidth \LayerOutputWidth$                                        | $\LayerInputWidth \LayerOutputWidth$                                                                                                                       | Every weight read once per batch, so weight-only intensity grows with batch size                                                                               |
+| **Convolution layer**               | $\KernelSize^2 \InputChannelCount \OutputChannelCount$                      | $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$                                                      | Output activations, $\OutputFeatureMapHeight \OutputFeatureMapWidth \OutputChannelCount$ values per example                                                    |
+| **Depthwise separable convolution** | $\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount$ | $\OutputFeatureMapHeight \OutputFeatureMapWidth (\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount)$                               | Same output activations, plus an intermediate $\OutputFeatureMapHeight \OutputFeatureMapWidth \InputChannelCount$ feature map written and re-read unless fused |
+| **Recurrent step**                  | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$                    | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step, $\SequenceLength$ steps in order (four times for an LSTM)                               | State of $\HiddenDimension$ values at inference; $\SequenceLength \HiddenDimension$ kept for training                                                          |
+| **Transformer block**               | $4\HiddenDimension^2 + 2\HiddenDimension \FeedForwardWidth$                 | $4\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension + 2\SequenceLength\HiddenDimension\FeedForwardWidth$ for $\SequenceLength$ tokens | $\SequenceLength^2$ scores per head if materialized                                                                                                            |
+| **Decoding one token**              | All of the model's weights                                                  | About one per weight                                                                                                                                       | Every weight read per step, plus a KV cache of $2\LayerCount\HiddenDimension$ values per token                                                                 |
+| **Embedding lookup**                | Rows $\times$ vector width                                                  | Almost none (rows are copied)                                                                                                                              | Whole table resident: rows $\times$ width $\times$ bytes per value                                                                                             |
 
 : **Cost Formulas by Building Block**: Counting rules for inference, one per building block, in the notation of the family sections. A FLOP count is twice the multiply-accumulate count; arithmetic intensity divides FLOPs by bytes moved; and a step can finish no faster than the larger of its FLOPs divided by the peak rate and its bytes divided by the bandwidth. For GPT-2 XL, the KV-cache rule gives `{python} GPT2ModernContext.kv_kb_per_token_str` per token in FP16, the figure quoted in the transformer section. {#tbl-nn-architectures-cost-formulas tbl-colwidths="[18,22,32,28]"}
 
@@ -4497,7 +4630,7 @@ The intensity proxy is one input to architecture selection. Deployment constrain
 
 : **Lighthouse Model Comparison**: Quantitative characteristics and analytical roles of the five canonical workloads. Memory is FP32 weight storage, and FLOPs are per inference except for GPT-2 XL, which is quoted per generated token; the DLRM row reports embedding-table entries rather than dense parameters. Intensity is the weight-only FP32 proxy (FLOPs per weight byte), which omits activation and KV-cache traffic; it is not defined for DLRM's embedding lookups. The bottleneck column indicates the primary system constraint each model reveals: compute-bound models like ResNet stress arithmetic throughput, while bandwidth-bound models like GPT-2 stress memory transfer rates. {#tbl-lighthouse-comparison tbl-colwidths="[15,11,8,12,9,11,14,20]"}
 
-Architecture selection is ultimately an engineering trade-off between math $(\Operations)$ and memory movement $(\DataVolume)$\index{Architecture!compute vs. memory trade-off}. The mechanisms behind the intensities in @tbl-lighthouse-comparison explain why each lighthouse sits where it does on the intensity spectrum. ResNet-50\index{ResNet-50!arithmetic intensity} earns its high intensity because convolutional layers reuse each weight many times across the spatial dimensions of an image (individual deeper ResNet layers reach 100--200+ FLOP/byte). Arithmetic throughput becomes the limit when effective intensity exceeds the target machine's compute-to-bandwidth balance. GPT-2\index{GPT-2!arithmetic intensity} sits at the opposite extreme during batch-one decoding with streamed weights, because each projection loads weights for one token's matrix-vector product, making bandwidth a likely limit.
+Architecture selection is ultimately an engineering trade-off between math $(\Operations)$ and memory movement $(\DataVolume)$\index{Architecture!compute vs. memory trade-off}. The mechanisms behind the intensities in @tbl-lighthouse-comparison explain why each lighthouse sits where it does on the intensity spectrum. ResNet-50\index{ResNet-50!arithmetic intensity} earns its high intensity because convolutional layers reuse each weight many times across the spatial dimensions of an image (individual early ResNet layers, whose large feature maps reuse each filter thousands of times, reach 100--200+ FLOP/byte). Arithmetic throughput becomes the limit when effective intensity exceeds the target machine's compute-to-bandwidth balance. GPT-2\index{GPT-2!arithmetic intensity} sits at the opposite extreme during batch-one decoding with streamed weights, because each projection loads weights for one token's matrix-vector product, making bandwidth a likely limit.
 
 MobileNet lands between those two extremes at the whole-model level, with individual depthwise layers falling lower once activation traffic is included. The comparison table's compute entry describes that whole-model average; MobileNetV2's own profile (@tbl-nn-architectures-mobilenet-profile) names memory access and dispatch overhead instead, because single-image latency is paid layer by layer and its depthwise layers sit below the machine's balance. Depthwise separable convolutions reduce total $\Operations$ but move more data relative to that work, which fits mobile hardware well yet often leaves the matrix units of high-end GPUs idle.
 
@@ -4525,13 +4658,13 @@ An architecture's bottleneck depends on how a request exercises its state and pa
 | **Family**                | **Parameters**                                                                                           | **Activations**                                                                                                                    | **Intensity**                                               | **Parallel Axis**                                    | **Limiting Term**                                                                    | **Lighthouse**                 |
 |:--------------------------|:---------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------|:-----------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------|
 | **MLP**                   | $\mathcal{O}(\LayerInputWidth \LayerOutputWidth)$ per layer                                              | $\mathcal{O}(\BatchSize\, \LayerOutputWidth)$                                                                                      | Low at batch one (GEMV); high when batched (GEMM)           | Batch                                                | $\DataVolume/\Bandwidth$ at small batch                                              | None (DLRM's dense MLPs)       |
-| **CNN**                   | $\mathcal{O}(\KernelSize^2 \InputChannelCount \OutputChannelCount)$ per layer, independent of image size | $\mathcal{O}(\BatchSize\, \FeatureMapHeight \FeatureMapWidth \OutputChannelCount)$                                                 | High (filters reused across positions); lower for depthwise | Batch and spatial positions                          | $\Operations/(\PeakRate\,\EfficiencyHw)$                                             | ResNet-50; MobileNetV2 and KWS |
+| **CNN**                   | $\mathcal{O}(\KernelSize^2 \InputChannelCount \OutputChannelCount)$ per layer, independent of image size | $\mathcal{O}(\BatchSize\, \OutputFeatureMapHeight \OutputFeatureMapWidth \OutputChannelCount)$                                     | High (filters reused across positions); lower for depthwise | Batch and spatial positions                          | $\Operations/(\PeakRate\,\EfficiencyHw)$                                             | ResNet-50; MobileNetV2 and KWS |
 | **RNN**                   | $\mathcal{O}(\HiddenDimension^2 + \HiddenDimension \LayerInputWidth)$, shared across steps               | $\mathcal{O}(\BatchSize\, \HiddenDimension)$ state; $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$ in training         | Low at batch one; higher with batching                      | Batch and within-step work; recurrent time is serial | Serial step cost; dispatch adds $\Latency$ unless fused                              | None                           |
 | **Transformer (prefill)** | $\mathcal{O}(\HiddenDimension^2 + \HiddenDimension \FeedForwardWidth)$ per block                         | $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$; $\mathcal{O}(\BatchSize \SequenceLength^2)$ if scores are materialized | High (GEMM over all $\SequenceLength$ tokens)               | Batch and sequence positions                         | $\Operations/(\PeakRate\,\EfficiencyHw)$, with an $\SequenceLength^2$ attention term | GPT-2 (prompt)                 |
 | **Transformer (decode)**  | Same weights, reread for every token                                                                     | KV cache, $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$ per layer                                                     | Low (GEMV per token at small batch)                         | Batch only; tokens are serial                        | $\DataVolume/\Bandwidth$ (weights and KV cache)                                      | GPT-2 (generation)             |
 | **DLRM**                  | Embedding tables, one row per category, dominate; dense MLPs are small                                   | Pooled embedding vectors per feature                                                                                               | Very low (gathers with little arithmetic)                   | Batch; tables sharded across devices                 | Capacity first, then $\DataVolume/\Bandwidth$                                        | DLRM                           |
 
-: **Architecture Workload Profiles**: State, per-request activations, intensity regime, parallel axis, and limiting iron-law term for each family in its common execution regime. Symbols follow the family sections: $\BatchSize$ is batch size, $\SequenceLength$ sequence length, $\HiddenDimension$ the hidden dimension, $\LayerInputWidth$ and $\LayerOutputWidth$ a layer's input and output widths, $\FeedForwardWidth$ the feed-forward width, $\KernelSize$ kernel size, $\InputChannelCount$ and $\OutputChannelCount$ input and output channels, and $\FeatureMapHeight\times \FeatureMapWidth$ the feature-map size. Intensity regimes are qualitative; @tbl-lighthouse-comparison gives weight-only proxies for the lighthouses. The $\mathcal{O}(\BatchSize \SequenceLength^2)$ prefill term assumes materialized attention scores (@sec-network-architectures-memory-requirements-72c3). {#tbl-nn-architectures-machine-demands tbl-colwidths="[12,17,17,16,13,15,10]"}
+: **Architecture Workload Profiles**: State, per-request activations, intensity regime, parallel axis, and limiting iron-law term for each family in its common execution regime. Symbols follow the family sections: $\BatchSize$ is batch size, $\SequenceLength$ sequence length, $\HiddenDimension$ the hidden dimension, $\LayerInputWidth$ and $\LayerOutputWidth$ a layer's input and output widths, $\FeedForwardWidth$ the feed-forward width, $\KernelSize$ kernel size, $\InputChannelCount$ and $\OutputChannelCount$ input and output channels, and $\OutputFeatureMapHeight\times \OutputFeatureMapWidth$ the output feature-map size. Intensity regimes are qualitative; @tbl-lighthouse-comparison gives weight-only proxies for the lighthouses. The $\mathcal{O}(\BatchSize \SequenceLength^2)$ prefill term assumes materialized attention scores (@sec-network-architectures-memory-requirements-72c3). {#tbl-nn-architectures-machine-demands tbl-colwidths="[12,17,17,16,13,15,10]"}
 
 ```{python}
 #| echo: false
@@ -4859,7 +4992,7 @@ Dense connectivity supplies a common cost baseline, but each family changes a di
 
 #### Gating, routing, and the transformer block {#sec-network-architectures-routing-transformer-block}
 
-Alongside those static projections, gating generalizes beyond recurrence as the basic mechanism for data-dependent routing. Highway Networks [@srivastava2015highway] used gates to choose how much of each input passes through a transformation and how much bypasses it, an early form of the residual shortcut. Encoder-decoder\index{Encoder-decoder!attention as routing} attention\index{Architecture!encoder-decoder} [@bahdanau2015neural] computes a dynamic routing distribution over input representations, and in transformers the softmax attention weights act as data-dependent routing coefficients that decide how features aggregate across tokens. Mixture-of-experts architectures extend the idea by sending each token to a few of many feedforward subnetworks, called experts [@jacobs1991adaptive; @shazeer2017outrageously]. The hardware cost of gating is irregularity. Dense attention keeps static tensor shapes even though its weights vary per token, but sparse attention, expert routing, and dynamic graph execution\index{Dynamic computation} introduce data-dependent control flow and runtime tensor sizes that defeat static memory allocation and balanced work dispatch.
+Alongside those static projections, gating generalizes beyond recurrence as the basic mechanism for data-dependent routing. Highway Networks [@srivastava2015highway] used gates to choose how much of each input passes through a transformation and how much bypasses it, an early form of the residual shortcut. Encoder-decoder\index{Encoder-decoder!attention as routing} attention\index{Architecture!encoder-decoder} [@bahdanau2015neural] computes a dynamic routing distribution over input representations, and in transformers the softmax attention weights act as data-dependent routing coefficients that decide how features aggregate across tokens. Mixture-of-experts architectures (@sec-network-architectures-mixture-of-experts) extend the idea by sending each token to a few of many feedforward experts [@jacobs1991adaptive; @shazeer2017outrageously]. The hardware cost of gating is irregularity. Dense attention keeps static tensor shapes even though its weights vary per token, but sparse attention, expert routing, and dynamic graph execution\index{Dynamic computation} introduce data-dependent control flow and runtime tensor sizes that defeat static memory allocation and balanced work dispatch.
 
 ::: {.column-margin .margin-pointer}
 ↪ The irregular memory access that unstructured sparsity, embedding lookups, and dynamic routing impose on hardware is developed in @sec-hardware-acceleration-irregular-memory-access-c6ec.

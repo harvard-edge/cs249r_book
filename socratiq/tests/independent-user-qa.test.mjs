@@ -140,20 +140,21 @@ test('independent production-bundle browser and viewport matrix', {timeout: 2400
                 assert.ok(outgoing.includes('Constructed QA Python background'));
                 assert.ok(outgoing.includes('Constructed QA request: define symbols'));
                 assert.ok(!outgoing.includes('Constructed navigation'));
-                for (const action of ['Simplify', 'Show an example', 'Check my understanding']) {
+                for (const [action, ready] of [['Simplify', 'Explanation ready.'], ['Show an example', 'Explanation ready.'], ['Check my understanding', 'Question ready. Type your answer.']]) {
                   await page.getByRole('button', {name: action, exact: true}).click();
-                  await expect(page.getByText('Explanation ready.', {exact: true})).toBeVisible();
+                  await expect(page.getByText(ready, {exact: true})).toBeVisible();
                 }
                 await page.getByRole('button', {name: 'Copy answer as Markdown'}).last().click();
                 assert.ok((await page.evaluate(() => window.constructedClipboard.at(-1))).includes('Source:'));
                 responseKind = 'error';
-                await page.getByRole('textbox', {name: 'Ask a follow-up question'}).fill('Constructed retry question');
-                await page.getByRole('button', {name: 'Send question', exact: true}).click();
+                // After "Check my understanding" the composer collects the reader's answer.
+                await page.getByRole('textbox', {name: 'Answer the check question'}).fill('Constructed retry answer');
+                await page.getByRole('button', {name: 'Send answer', exact: true}).click();
                 await expect(page.getByRole('button', {name: 'Retry', exact: true})).toBeVisible();
                 await expect(page.locator('#socratiq-reader')).not.toContainText('Constructed provider diagnostic');
                 responseKind = 'explanation';
                 await page.getByRole('button', {name: 'Retry', exact: true}).click();
-                await expect(page.getByText('Explanation ready.', {exact: true})).toBeVisible();
+                await expect(page.getByText(/^Feedback ready\./)).toBeVisible();
                 await page.getByRole('button', {name: 'Study tools', exact: true}).click();
                 const study = page.locator('#widget-chat-container');
                 await expect(study.getByRole('button', {name: 'Close study tools', exact: true})).toBeVisible({timeout: 60000});

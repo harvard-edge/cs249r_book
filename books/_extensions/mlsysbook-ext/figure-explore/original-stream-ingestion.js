@@ -49,7 +49,8 @@
       const value = textAt(586 + 17 * Math.cos(angle), 172 + 17 * Math.sin(angle) + 3.3, '·', {class: 'osi-ring-byte', 'data-ring-slot': i});
       overlay.append(value); return value;
     });
-    const ringPointer = node('circle', {r: 4, fill: 'none', stroke: '#b45309', 'stroke-width': 1.5, 'data-ring-pointer': ''});
+    // Point to the next write slot from inside the ring so its byte stays readable.
+    const ringPointer = node('path', {d: 'M -3,-1 L 0,-8 L 3,-1 Z', fill: '#b45309', 'data-ring-pointer': ''});
     overlay.append(ringPointer);
     const focus = node('rect', {class: 'osi-focus', fill: 'none', rx: 3, 'stroke-width': 2}); overlay.append(focus);
     const packet = node('g', {class: 'osi-packet', visibility: 'hidden'});
@@ -87,7 +88,7 @@
     }
     const readout = document.createElement('div'); readout.className = 'osi-readout';
     readout.setAttribute('aria-label', 'Exact capture state');
-    const labels = ['Ready byte', 'Head · fixed after filling', 'Tail · oldest to newest', 'Omitted middle', 'Capture occupancy', 'Outlined ring slot'];
+    const labels = ['Ready byte', 'Head · fixed after filling', 'Tail · oldest to newest', 'Omitted middle', 'Capture occupancy', 'Tail ring positions'];
     const values = labels.map(label => {
       const item = document.createElement('div'), name = document.createElement('span'), value = document.createElement('strong');
       name.textContent = label; item.append(name, value); readout.append(item); return value;
@@ -100,19 +101,23 @@
       headRects.forEach((r, j) => r.setAttribute('fill', !s.staged && i >= 1 && i <= HEAD && j === i - 1 ? '#bbf7d0' : j < s.head.length ? '#dcfce7' : '#ffffff'));
       pipeRects.forEach((r, idx) => {if (!r) return; const active = i >= 1 && !s.staged && (i % 2 === (idx === 0 ? 1 : 0)); r.setAttribute('fill', active ? '#fef3c7' : '#ffffff'); r.setAttribute('stroke', active ? '#d97706' : '#0f172a'); r.setAttribute('stroke-width', active ? '2.5' : '1.5');});
       ringValues.forEach((n, j) => {n.textContent = s.ring[j] || '·'; n.dataset.byte = s.ring[j] || '';});
-      const pointer = ringValues[s.write];
-      ringPointer.setAttribute('cx', pointer.getAttribute('x')); ringPointer.setAttribute('cy', Number(pointer.getAttribute('y')) - 3.3);
+      const pointerAngle = (s.write + 0.5) * 360 / TAIL;
+      ringPointer.setAttribute('transform', `translate(586 172) rotate(${pointerAngle})`);
       ringPointer.setAttribute('visibility', s.seen.length >= HEAD && !s.staged ? 'visible' : 'hidden');
       countLabel.textContent = byteCount(s.omitted);
       const fieldText = s.staged ? ['status: exited 0', s.head.join(''), notice, s.tail.join(''), 'handle: none'] : ['status', 'head', 'notice: bytes omitted', 'tail', 'handle'];
       stageFields.forEach((n, j) => {n.textContent = fieldText[j]; n.setAttribute('font-size', j === 3 && s.staged ? '11' : '14');});
-      const rv = i > HEAD && !s.staged ? ringValues[(i - HEAD - 1) % TAIL] : null;
-      const box = s.staged ? [673, 88, 162, 90] : i === 0 ? [215, 137, 432, 134] : i <= HEAD ? [Number(headRects[i - 1].getAttribute('x')) + 25, 159, 19.5, 26] : [Number(rv.getAttribute('x')) - 10, Number(rv.getAttribute('y')) - 3.3 - 10, 20, 20];
+      const ringByteBounds = i > HEAD && !s.staged ? ringValues[(i - HEAD - 1) % TAIL].getBBox() : null;
+      const box = s.staged ? [673, 88, 162, 90] : i === 0 ? [215, 137, 432, 134] : i <= HEAD ? [Number(headRects[i - 1].getAttribute('x')) + 25, 159, 19.5, 26] : [ringByteBounds.x - 1, ringByteBounds.y - 1, ringByteBounds.width + 2, ringByteBounds.height + 2];
       ['x', 'y', 'width', 'height'].forEach((a, j) => focus.setAttribute(a, box[j]));
       values[0].textContent = current ? `${i % 2 ? 'stdout' : 'stderr'}: ${current}` : s.staged ? 'Capture complete' : 'Waiting';
       values[1].textContent = s.head.join(' ') || 'Empty'; values[2].textContent = s.tail.join(' ') || 'Empty';
       values[3].textContent = byteCount(s.omitted); values[4].textContent = `${s.head.length + s.tail.length} / ${HEAD + TAIL} byte slots`;
-      values[5].textContent = s.staged ? 'Capture complete' : s.seen.length >= HEAD ? `${s.write}: next write` : 'Waiting for the head to fill';
+      let ringPosition = 'Waiting for the head to fill';
+      if (s.staged) ringPosition = 'Capture complete';
+      else if (i === HEAD) ringPosition = `Pointer: next write at slot ${s.write}`;
+      else if (i > HEAD) ringPosition = `Outline: ${current} in slot ${(i - HEAD - 1) % TAIL}. Pointer: next write at slot ${s.write}.`;
+      values[5].textContent = ringPosition;
       root.dataset.streamStep = String(i); root.dataset.streamOmitted = String(s.omitted); root.dataset.streamTail = s.tail.join('');
       root.dataset.streamSeen = String(s.seen.length); root.dataset.streamStaged = String(s.staged);
       follow(s.staged ? 754 : i === 0 ? 105 : i <= HEAD ? 261 : 586);

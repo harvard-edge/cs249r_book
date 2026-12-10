@@ -68,9 +68,9 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
     { label: 'L4 reduced / L3 ready', description: 'AllReduce L4 completes beneath Backward L3, delivering globally reduced gradient Σg4 (green) while Backward L3 produces local gradient g3. The GPU now pays amber overhead slice o3 on the Compute lane before launching L3’s collective.' },
     { label: 'AllReduce L3 / backward L2', description: 'After o3 completes, AllReduce L3 communicates g3 on the Network lane concurrently with Backward L2 on the Compute lane (2 of 3 overlapped transfers). Reduced Σg4 remains stored in GPU memory awaiting the end-of-step optimizer update.' },
     { label: 'L3 reduced / L2 ready', description: 'AllReduce L3 finishes during Backward L2, so the GPU now holds 2 globally reduced gradients (Σg4 and Σg3) plus newly computed local gradient g2. Amber overhead slice o2 occupies the GPU before AllReduce L2 can launch.' },
-    { label: 'AllReduce L2 / backward L1', description: 'AllReduce L2 runs g2 on the Network lane beneath Backward L1 on the Compute lane, completing the 3 transfers that fit behind later backward computation (AllReduce L4, L3, and L2).' },
+    { label: 'AllReduce L2 / backward L1', description: 'AllReduce L2 is in flight while the GPU computes Backward L1. The gradient ledger shows Σg4 and Σg3 ready. The optimizer still needs the reduced gradients for L2 and L1.' },
     { label: 'L2 reduced / L1 ready', description: 'AllReduce L2 delivers Σg2 and Backward L1 finishes local gradient g1. All 4 backward compute blocks are now done, leaving 0 remaining backward layers to hide amber overhead slice o1 or AllReduce L1.' },
-    { label: 'Exposed AllReduce L1', description: 'After exposed overhead slice o1, AllReduce L1 runs g1 on the Network lane while the Compute lane sits in the GPU idle box. This 1 final transfer (o1 + AllReduce L1) forms the exposed tail before the optimizer step.' },
+    { label: 'Exposed AllReduce L1', description: 'The GPU has finished launching AllReduce L1 and now sits idle while the network reduces g1. The amber o1 slice and the following network transfer both delay the optimizer.' },
     { label: 'All reductions complete', description: 'AllReduce L1 completes and delivers Σg1. All 4 globally reduced gradients (Σg4, Σg3, Σg2, Σg1) are now resident on the GPU, unblocking the Optimizer.' },
     { label: 'Optimizer step', description: 'The Optimizer block on the Compute lane consumes all 4 reduced gradients (Σg4, Σg3, Σg2, Σg1) and updates the model weights. Pipelining hid 3 of the 4 network transfers behind backward compute, leaving the 4 processor overhead slices (o) and 1 final transfer (AllReduce L1) exposed.' }
   ];
@@ -98,7 +98,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
       root.dataset.modelState = String(index);
       root.dataset.gradients = JSON.stringify(layers.map((_, i) => gradientState(index, i)));
       root.dataset.optimizer = index === 10 ? 'updated' : index >= 9 ? 'ready' : 'blocked';
-      root.dataset.compute = index === 0 ? 'backward L4' : index === 8 ? 'idle' : index >= 9 ? 'optimizer' : index % 2 === 0 ? `backward L${4 - index / 2}` : `overhead o${4 - (index - 1) / 2}`;
+      root.dataset.compute = index === 0 ? 'backward L4' : index === 8 ? 'idle' : index === 9 ? 'ready for optimizer' : index === 10 ? 'optimizer' : index % 2 === 0 ? `backward L${4 - index / 2}` : `overhead o${4 - (index - 1) / 2}`;
 
       const px = playheadX[index];
       // Dim future timeline region lightly so completed + active work stands out while full artwork stays legible

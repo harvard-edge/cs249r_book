@@ -33,7 +33,7 @@ from mlsysim.core.units import *
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_params
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_params, fmt_percent
 from mlsysim.physics import (
     calc_mtbf_cluster,
     calc_mtbf_node,
@@ -92,6 +92,7 @@ class ReliabilityFoundations:
 
     avail_replicas = [1, 2, 3, 4, 5]
     avail_single = 0.99
+    device_daily_survival = 0.9999  # illustrative per-device daily survival (probability-tools opener)
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     # Step 1: Level 4: Ratios & Rework (MTBF Cascade)
@@ -129,6 +130,10 @@ class ReliabilityFoundations:
     overhead_ckpt = (ckpt_write_time_s / tau_opt_s).to_base_units().magnitude
     overhead_failure = (t_recovery_total_s / cluster_mtbf_10k_s).to_base_units().magnitude
 
+    # Step 6: Probability-tools opener (every GPU and NIC of the 10K job must survive the day)
+    devices_10k = Systems.Clusters.Training_10K.total_accelerators + nodes_10k * n_nics_per_node
+    p_day_uninterrupted = device_daily_survival**devices_10k
+
     n_clocks_per_node = n_gpus_per_node + n_nics_per_node + n_series_psus
     mtbf_256_days = (node_mtbf / (Systems.Clusters.Research_256.total_accelerators // n_gpus_per_node)).to(day)
     ckpt_bpp_value = ckpt_bpp.to(byte / param).magnitude
@@ -143,6 +148,7 @@ class ReliabilityFoundations:
         "Checkpoint bytes/param must equal the itemized BF16 + FP32 master + two FP32 moments (eq-checkpoint-size prints it)",
     )
     check(mtbf_256_days > 1 * day, "Prose says more than a day passes between failures at 256 GPUs")
+    check(p_day_uninterrupted < 0.5, "Prose says the 10K job is unlikely to finish a day uninterrupted")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     canonical_cluster_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators, precision=0, commas=True)
@@ -158,6 +164,9 @@ class ReliabilityFoundations:
     clocks_per_node_str = fmt(n_clocks_per_node, precision=0, commas=False)
     mtbf_256_days_str = fmt(mtbf_256_days.magnitude, precision=1, commas=False)
     ckpt_bpp_str = fmt(ckpt_bpp_value, precision=0, commas=False)
+    device_daily_survival_pct_str = fmt_percent(device_daily_survival, precision=2, commas=False, style='prose')
+    devices_10k_str = fmt(devices_10k, precision=0, commas=True)
+    p_day_uninterrupted_pct_str = fmt_percent(p_day_uninterrupted, precision=1, commas=False, style='prose')
     gpt3_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
     _model_labels = [fmt_params(p, scale=("T" if p.to(param).magnitude >= 1e12 else "B"), precision=0, commas=False) for p in model_sizes_params]
 
@@ -203,7 +212,7 @@ Individual hardware components are reliable. A data center-grade GPU operates fo
 
 ### Probability tools for failure analysis {#sec-appdx-reliability-foundations-probability-tools}
 
-A 10,000-GPU training job requires every accelerator and network card to stay healthy at the same time. At a 99.99 percent per-device daily survival rate, the job still has less than a 40 percent chance of finishing a single day uninterrupted. Four results from elementary probability carry that failure arithmetic throughout this book. Each assumes that components fail independently; correlated failures, such as a shared power feed or a common software bug, violate that assumption and must be modeled separately.
+A 10,000-GPU training job requires every accelerator and network card to stay healthy at the same time. At a `{python} ReliabilityFoundations.device_daily_survival_pct_str` per-device daily survival rate across all `{python} ReliabilityFoundations.devices_10k_str` of those devices, the job has only a `{python} ReliabilityFoundations.p_day_uninterrupted_pct_str` chance of finishing a single day uninterrupted. Four results from elementary probability carry that failure arithmetic throughout this book. Each assumes that components fail independently; correlated failures, such as a shared power feed or a common software bug, violate that assumption and must be modeled separately.
 
 The first is the product rule for independent events. If a job needs all $\RequiredComponentCount$ of its components and each is available with probability $\ComponentAvailability$, the job's components are all available with probability
 
@@ -441,9 +450,9 @@ for n_gpus in R.cluster_sizes:
 
 : **Probability of at Least One Failure**: For large clusters and multi-day jobs, failure is a near-certainty. Any system operating in the bottom-right region of this table must treat fault tolerance as a core design requirement, not an optimization. {#tbl-failure-prob}
 
-For any cluster above a few thousand GPUs running jobs longer than a day, the probability of experiencing at least one failure is effectively 100 percent. That near-certainty is why @sec-fault-tolerance-reliability treats fault tolerance as an architectural requirement rather than a defensive measure.
+For a cluster of `{python} fp_rows[3]["gpus"]` or more GPUs running a day or longer, or of `{python} fp_rows[2]["gpus"]` or more GPUs running a week or longer, the probability of experiencing at least one failure exceeds 99 percent. That near-certainty is why @sec-fault-tolerance-reliability treats fault tolerance as an architectural requirement rather than a defensive measure.
 
-The exponential failure model assumes a constant failure rate, which holds during the steady-state useful-life phase. During burn-in (first few hundred hours) and wear-out (approaching end-of-life), failure rates are higher. Across production fleets, operators observe that newly deployed nodes show 2--3$\times$ higher failure rates in their first week, making burn-in testing essential before admitting nodes to production clusters. Because failures will interrupt long training jobs, the practical question is how to minimize the lost progress.
+The exponential failure model assumes a constant failure rate, which holds during the steady-state useful-life phase. During burn-in (first few hundred hours) and wear-out (approaching end-of-life), failure rates are higher. Because newly deployed nodes sit in that elevated-rate phase, burn-in testing is essential before admitting nodes to production clusters. Because failures will interrupt long training jobs, the practical question is how to minimize the lost progress.
 
 ---
 
@@ -515,7 +524,7 @@ for i, n_params in enumerate(R.model_sizes_params):
     ckpt_data.append({"label": R.model_labels[i], "ckpt_gb": fmt_memory(ckpt_gb, unit=GB, precision=0, commas=True), "write_time": write_s_str})
 ```
 
-Mixed-precision Adam checkpoint sizing (@tbl-checkpoint-size) demonstrates how state scales from manageable gigabytes to frontier-scale terabytes. Even with high-bandwidth parallel storage, serializing these footprints requires tens of seconds to several minutes per snapshot:
+Mixed-precision Adam checkpoint sizing (@tbl-checkpoint-size) demonstrates how state scales from manageable gigabytes to frontier-scale terabytes. With high-bandwidth parallel storage, serializing these footprints takes from `{python} ckpt_data[0]["write_time"]` for the smallest model to `{python} ckpt_data[4]["write_time"]` for the largest:
 
 | **Model size**                       |        **Checkpoint size**         | **Write time at `{python} ReliabilityStringsCkptRecap.ckpt_write_bw_gb_per_s_str`** |
 |:-------------------------------------|:----------------------------------:|:-----------------------------------------------------------------------------------:|
@@ -579,7 +588,7 @@ class WorkedExampleYoungDaly:
     _yd_t_write_s_value_str = fmt(yd_t_write_s.to(second).magnitude, precision=1, commas=False)
     _yd_mtbf_h_value_str = fmt(yd_mtbf_h.to(hour).magnitude, precision=2, commas=False)
     _yd_tau_min_value_str = fmt(yd_tau_min.to(minute).magnitude, precision=1, commas=False)
-    yd_overhead_str = fmt_percent(yd_ckpt_overhead / 100, precision=1, style='prose')
+    yd_overhead_pct_str = fmt_percent(yd_ckpt_overhead / 100, precision=1, style='prose')
     tau_20k_min_str = fmt_time(tau_20k_min, minute, precision=1, commas=True, style='word')
     n_gpus_str = fmt(n_gpus, precision=0)
     n_gpus_20k_str = fmt(n_gpus_20k, precision=0)
@@ -614,7 +623,7 @@ class WorkedExampleYoungDaly:
 **Step 2**: Apply the Young-Daly formula (@eq-young-daly).
 `{python} WorkedExampleYoungDaly.tau_opt_eq_math`
 
-**Interpretation**: The optimal checkpoint interval is approximately `{python} WorkedExampleYoungDaly.yd_tau_min_str` (`{python} ReliabilityStringsMtbfRecap.tau_opt_1dp_min_str` unrounded; under the `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str` shared-network-path cascade in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255, the same formula yields `{python} ReliabilityStringsMtbfRecap.ch7_tau_opt_min_str`). The overhead from checkpointing alone is $\CheckpointWriteTime/\OptimalCheckpointInterval \approx$ `{python} WorkedExampleYoungDaly.yd_overhead_str` of training time.
+**Interpretation**: The optimal checkpoint interval is approximately `{python} WorkedExampleYoungDaly.yd_tau_min_str` (`{python} ReliabilityStringsMtbfRecap.tau_opt_1dp_min_str` unrounded; under the `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str` shared-network-path cascade in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255, the same formula yields `{python} ReliabilityStringsMtbfRecap.ch7_tau_opt_min_str`). The overhead from checkpointing alone is $\CheckpointWriteTime/\OptimalCheckpointInterval \approx$ `{python} WorkedExampleYoungDaly.yd_overhead_pct_str` of training time.
 
 **Systems insight**: If the cluster were doubled to `{python} WorkedExampleYoungDaly.n_gpus_20k_str` GPUs, the MTBF would halve and the optimal interval would shrink to `{python} WorkedExampleYoungDaly.tau_20k_min_str`. The system therefore checkpoints more frequently because failures happen more often. Larger clusters are faster but must interrupt themselves more often to protect progress, which is the tension at scale.
 
@@ -810,7 +819,7 @@ The result, however, depends on the independence assumption. Correlated failures
 
 ## Checkpoint Intervals Beyond the First-Order Approximation {#sec-appdx-reliability-daly-2nd-order}
 
-When a multi-terabyte checkpoint takes several minutes to flush to shared storage and a 100,000-GPU cluster fails every half hour, the checkpoint write is no longer negligible next to the failure interval. The cluster can then suffer a second crash while still writing the snapshot. Young's first-order approximation is most accurate when checkpoint time is small relative to the failure interval; Daly's analysis develops higher-order checkpoint models for regimes where write time is a substantial fraction of MTBF [@daly2006]. The simplified renewal model that follows shows why finite checkpoint time changes the optimum without claiming to reproduce Daly's full recovery model.
+When a multi-terabyte checkpoint takes `{python} ckpt_data[4]["write_time"]` to flush to shared storage and a `{python} ReliabilityFoundations.mega_cluster_gpus_str`-GPU cluster fails every `{python} mtbf_data[5]["mtbf"]`, the checkpoint write is no longer negligible next to the failure interval. The cluster can then suffer a second crash while still writing the snapshot. Young's first-order approximation is most accurate when checkpoint time is small relative to the failure interval; Daly's analysis develops higher-order checkpoint models for regimes where write time is a substantial fraction of MTBF [@daly2006]. The simplified renewal model that follows shows why finite checkpoint time changes the optimum without claiming to reproduce Daly's full recovery model.
 
 ### Renewal model and small-cost expansion {#sec-appdx-reliability-daly-proof}
 
@@ -840,7 +849,7 @@ The first-order formula is a useful planning estimate when writes are short comp
 
 ## Silent Data Corruption in Attention {#sec-appdx-reliability-sdc-perturbation}
 
-Not all hardware faults manifest as explicit system crashes, ECC double-bit errors, or kernel traps. **Silent data corruption (SDC)**\index{Silent data corruption!appendix refresher} occurs when single-bit errors or arithmetic logic unit (ALU) faults slip past parity checks, corrupting tensor values in SRAM, high-bandwidth memory (HBM), or register files without triggering an exception. In deep learning workloads, SDC is particularly dangerous because single corrupted floating-point values propagate through non-linear operations, destabilizing fleet-wide training [@dixit2021silent].
+Not all hardware faults manifest as explicit system crashes, error-correcting code (ECC) double-bit errors, or kernel traps. **Silent data corruption (SDC)**\index{Silent data corruption!appendix refresher} occurs when a fault corrupts tensor values in SRAM, high-bandwidth memory (HBM), or register files without triggering an exception. ECC corrects single-bit flips in the memory it protects, so silent corruption enters through arithmetic logic unit (ALU) defects that no storage code covers, bit upsets in unprotected registers and buffers, and multi-bit patterns that escape the code. In deep learning workloads, SDC is particularly dangerous because single corrupted floating-point values propagate through non-linear operations, destabilizing fleet-wide training [@dixit2021silent].
 
 ### Exponent bit flip model in FP16 {#sec-appdx-reliability-sdc-fp16-model}
 

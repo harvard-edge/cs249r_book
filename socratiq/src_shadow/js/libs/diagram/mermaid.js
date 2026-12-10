@@ -4,13 +4,16 @@
 import mermaid from "mermaid";
 import DOMPurify from "dompurify";
 
-// Initialize mermaid with default config
+// Diagram source comes from model output: strict mode encodes labels and
+// disables click handlers, and SVG text labels need no HTML foreignObject.
+// This matches the streamdown renderer so initialization order cannot matter.
 mermaid.initialize({
   startOnLoad: false,
   theme: "default",
-  securityLevel: "loose",
+  securityLevel: "strict",
+  htmlLabels: false,
   flowchart: {
-    htmlLabels: true,
+    htmlLabels: false,
     curve: "basis",
   },
   xyChart: {
@@ -217,7 +220,6 @@ export const renderMermaidDiagram = async (text) => {
     diagramContainer.className = "mermaid-diagram zoomable-image";
     const safeSvg = DOMPurify.sanitize(svg, {
       USE_PROFILES: { svg: true, svgFilters: true },
-      ADD_TAGS: ["foreignObject"],
     });
     diagramContainer.innerHTML = safeSvg;
     figure.appendChild(diagramContainer);
