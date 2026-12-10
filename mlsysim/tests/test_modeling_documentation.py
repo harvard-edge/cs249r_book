@@ -12,10 +12,12 @@ CHECKER = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "check_mode
 CONFIG = CHECKER["configuration"]()
 
 
-@pytest.mark.parametrize("name", CONFIG["objects"])
-def test_modeling_contract(name):
-    errors = CHECKER["check_object"](name, CONFIG["numpydoc_ignore"], CHECKER["bibliography_keys"]())
-    assert not errors, "\n".join(errors)
+# The contract itself is enforced over every discovered calculation by
+# scripts/check_modeling_docs.py, which runs in the mlsysim-modeling-docs
+# pre-commit hook and in the MLSysIM validate and publish workflows. These
+# tests exercise the checker: that it catches broken contracts and discovers
+# new calculations. (2026-12-10: per-object parametrized copies of the
+# script's loop, about 1,400 cases, were removed as a second run of it.)
 
 
 @pytest.mark.parametrize(
@@ -43,12 +45,6 @@ def test_checker_detects_broken_contract(monkeypatch, old, new, expected):
 def test_stale_target_fails():
     with pytest.raises(AttributeError):
         CHECKER["resolve"]("mlsysim.physics.transformer.nonexistent_equation")
-
-
-@pytest.mark.parametrize("name,methods", CONFIG["scenarios"].items())
-def test_scenario_calculation_contract(name, methods):
-    errors = CHECKER["check_scenario"](name, methods, CHECKER["bibliography_keys"]())
-    assert not errors, "\n".join(errors)
 
 
 def test_new_calculations_are_discovered_without_allowlist(tmp_path):

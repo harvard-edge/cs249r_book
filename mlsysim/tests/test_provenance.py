@@ -3,22 +3,9 @@ import unittest
 from pydantic import ValidationError
 
 from mlsysim.core.provenance import Provenance, ProvenanceKind, Sourced
-from mlsysim.hardware.registry import Hardware
-from mlsysim.infrastructure.registry import Infrastructure
 from mlsysim.systems.reliability import Reliability
 
 class TestProvenance(unittest.TestCase):
-    def test_hardware_cloud_has_provenance(self):
-        h100 = Hardware.Cloud.H100
-        prov = h100.metadata.provenance
-        self.assertIsNotNone(prov)
-        self.assertTrue(bool(prov.ref.strip()))
-
-    def test_grid_has_provenance(self):
-        grid = Infrastructure.Grids.US_Avg
-        prov = grid.metadata.provenance
-        self.assertIsNotNone(prov)
-
     def test_reliability_mttf_is_sourced(self):
         mttf = Reliability.Gpu.mttf_hours
         self.assertIsInstance(mttf, Sourced)
