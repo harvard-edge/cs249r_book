@@ -80,9 +80,10 @@ def main() -> int:
 
         a3 = ps.anchor_three()
         gated_row("B3", "Llama 3 405B 16K H100 MFU", f"{a3['mfu']:.1%}", f"{a3['reported']:.1%}", a3["rel_error"])
-        if not a3["feasible"]:
-            notes.append(f"B3: Meta's layout needs {a3['memory_gb']:.1f} GB per H100 under mlsysim's activation "
-                         "accounting (no interleaved schedule or tensor deallocation); reported, not gated.")
+        capacity_gb = ps.Hardware.Cloud.H100.memory.capacity.m_as("GB")
+        fit = "fits" if a3["feasible"] else "exceeds"
+        notes.append(f"B3: modeled footprint {a3['memory_gb']:.1f} GB {fit} the {capacity_gb:.1f} GB "
+                     "registry capacity; observed peak memory is unavailable.")
 
         a4 = ps.anchor_four()
         reported_row("B4", "PaLM-540B 6,144 TPU v4 MFU", f"{a4['mfu']:.1%}", f"{a4['reported']:.1%}", a4["rel_error"])

@@ -1,133 +1,13 @@
 ---
 title: "Tutorials"
-subtitle: "Learn ML systems reasoning through the 22 Systems Walls."
+subtitle: "Worked examples in workload latency, memory, distributed training, and cost."
 ---
 
-```{python}
-#| echo: false
-#| output: false
-import mlsysim
-from mlsysim import Hardware, Models, Systems, Infrastructure
-from mlsysim.core.units import Q_
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
-from mlsysim.solvers import (
-    ServingModel, SingleNodeModel, TransformationModel,
-    DistributedModel, ReliabilityModel, CheckpointModel,
-    SustainabilityModel, InferenceScalingModel, EconomicsModel,
-    SensitivitySolver, SynthesisSolver,
-)
-
-# Tutorial 1: A100 vs H100
-_a100 = Hardware.Cloud.A100
-_h100 = Hardware.Cloud.H100
-_t1_flops_ratio = (_h100.compute.peak_flops / _a100.compute.peak_flops).to("dimensionless").magnitude
-_t1_bw_ratio = (_h100.memory.bandwidth / _a100.memory.bandwidth).to("dimensionless").magnitude
-
-# Tutorial 3: KV-Cache at 128K context
-_m8b = Models.Language.Llama3_8B
-_h100_cap_gib = _h100.memory.capacity.to("GiB").magnitude
-_h100_cap_gb = _h100.memory.capacity.to("GB").magnitude
-_t3_r128k = ServingModel().solve(model=_m8b, hardware=_h100, seq_len=131072, batch_size=1, precision="fp16")
-_t3_kv_128k_gb = _t3_r128k.kv_cache_size.to("GB").magnitude
-_t3_kv_128k_gib = _t3_r128k.kv_cache_size.to("GiB").magnitude
-_t3_bpt = 2 * 2 * _m8b.layers * _m8b.kv_heads * (_m8b.hidden_dim // _m8b.heads)
-_t3_max_users_128k = int((_h100.memory.capacity - _m8b.size_in_bytes("fp16")).to("byte").magnitude // (_t3_bpt * 131072))
-
-# Tutorial 4: Starving the GPU
-_t4_prof = SingleNodeModel().solve(model=Models.Vision.ResNet50, hardware=_a100, batch_size=256, precision="fp16")
-_t4_trans = TransformationModel().solve(
-    batch_size=256, sample_size_bytes=Q_("500 KB"),
-    cpu_throughput=Q_("2 GB/s"), accelerator_step_time=_t4_prof.latency,
-)
-_t4_gpu_ms = _t4_prof.latency.to("ms").magnitude
-_t4_cpu_ms = _t4_trans.transform_time.to("ms").magnitude
-_t4_gpu_util = _t4_trans.accelerator_utilization
-
-# Tutorial 6: Scaling to 1000 GPUs
-_m70b = Models.Language.Llama3_70B
-_dgx = Systems.Nodes.DGX_H100
-_ib = Systems.Fabrics.InfiniBand_NDR
-_fl1024 = Fleet(name="1024-GPU", node=_dgx, count=128, fabric=_ib)
-_t6_dist = DistributedModel().solve(model=_m70b, fleet=_fl1024, batch_size=1024, precision="fp16", tp_size=8, pp_size=1)
-_t6_ckpt0 = CheckpointModel().solve(model=_m70b, hardware=_dgx.accelerator, optimizer="adam", checkpoint_interval_hours=1.0)
-_t6_write_s = _t6_ckpt0.write_time_seconds.to("second").magnitude
-_t6_rel = ReliabilityModel().solve(fleet=_fl1024, job_duration_hours=30 * 24, checkpoint_time_s=_t6_write_s)
-_t6_mtbf_h = _t6_rel.fleet_mtbf.to("hour").magnitude
-_t6_ckpt = CheckpointModel().solve(
-    model=_m70b, hardware=_dgx.accelerator, optimizer="adam",
-    checkpoint_interval_hours=_t6_rel.optimal_checkpoint_interval.to("hour").magnitude,
-)
-_t6_comm_loss_h = (1.0 - _t6_dist.scaling_efficiency) * (30 * 24)
-_t6_ckpt_int_h = _t6_rel.optimal_checkpoint_interval.to("hour").magnitude
-_t6_ckpt_loss_h = (1.0 - _t6_rel.goodput_ratio) * (30 * 24)
-
-# Tutorial 7: Geography
-_fl256 = Fleet(name="256-GPU", node=_dgx, count=32, fabric=_ib)
-_sust = SustainabilityModel()
-_t7_q = _sust.solve(fleet=_fl256, duration_days=30, datacenter=Infrastructure.Grids.Quebec)
-_t7_p = _sust.solve(fleet=_fl256, duration_days=30, datacenter=Infrastructure.Grids.Poland)
-_t7_us = _sust.solve(fleet=_fl256, duration_days=30, datacenter=Infrastructure.Grids.US_Avg)
-_t7_carbon_quebec = _t7_q.carbon_footprint.to("metric_ton").magnitude
-_t7_carbon_poland = _t7_p.carbon_footprint.to("metric_ton").magnitude
-_t7_carbon_us = _t7_us.carbon_footprint.to("metric_ton").magnitude
-_t7_ci_ratio = Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Quebec.carbon_intensity_g_kwh
-_t7_carbon_ratio = _t7_carbon_poland / _t7_carbon_quebec
-
-# Tutorial 8: The $9M Question
-_cot = InferenceScalingModel()
-_econ = EconomicsModel()
-_t8_gpt4 = Models.Language.GPT4
-_t8_r1 = _cot.solve(model=_t8_gpt4, hardware=_h100, reasoning_steps=1, context_length=2048, precision="fp16")
-_t8_r8 = _cot.solve(model=_t8_gpt4, hardware=_h100, reasoning_steps=8, context_length=2048, precision="fp16")
-_t8_mult_k8 = (_t8_r8.total_reasoning_time / _t8_r1.total_reasoning_time).to("dimensionless").magnitude
-
-def _annual_tco_for(cot_res):
-    qt_s = cot_res.total_reasoning_time.to("s").magnitude
-    gpus = int(100 / (1.0 / qt_s)) + 1
-    fl = Fleet(
-        name="Serving",
-        node=Node(name="H100 Node", accelerator=_h100, accelerators_per_node=8, intra_node_bw=Q_("900 GB/s")),
-        count=max((gpus + 7) // 8, 1),
-        fabric=NetworkFabric(name="IB NDR", bandwidth=Q_("400 Gbps").to("GB/s")),
-    )
-    return _econ.solve(fleet=fl, duration_days=365).tco_usd
-
-_t8_tco_k1 = _annual_tco_for(_t8_r1)
-_t8_tco_k8 = _annual_tco_for(_t8_r8)
-_t8_70b_r1 = _cot.solve(model=_m70b, hardware=_h100, reasoning_steps=1, context_length=2048, precision="fp16")
-_t8_70b_r8 = _cot.solve(model=_m70b, hardware=_h100, reasoning_steps=8, context_length=2048, precision="fp16")
-_t8_tco_70b_k1 = _annual_tco_for(_t8_70b_r1)
-_t8_tco_70b_k8 = _annual_tco_for(_t8_70b_r8)
-
-# Tutorial 9: Sensitivity
-_t9_sens = SensitivitySolver().solve(model=_m8b, hardware=_a100, precision="fp16")
-_t9_bw_elast = _t9_sens.sensitivities["memory_bandwidth"] / (_t9_sens.perturbation_pct / 100.0)
-_t9_fl_elast = _t9_sens.sensitivities["peak_flops"] / (_t9_sens.perturbation_pct / 100.0)
-_t9_synth = SynthesisSolver().solve(model=_m70b, target_latency=Q_("50 ms"), precision="fp16")
-```
-
-These tutorials teach quantitative reasoning about ML infrastructure using
-**MLSys·im**, the first-principles analytical modeling framework behind the
-*Machine Learning Systems* textbook. They are organized by the six domains of the
-[22 Systems Walls taxonomy](../architecture.qmd).
-
-**Each tutorial answers one question.** Start at the beginning for a guided path, jump to any domain of interest, or open the [Textbook & Chapter Map](../curriculum-map.qmd) to browse tutorials by textbook chapter, study sheet, and lecture deck.
-
-::: {.callout-tip}
-## How to Use These Tutorials
-
-- **Every tutorial runs on a laptop in under 30 seconds.** No GPU required.
-- **Code cells are executable.** Clone the repo and run them, or follow along on the website.
-- **Every walkthrough pairs first-principles formulas with live solver output.** Compare analytical bounds directly against evaluated system profiles.
-- **Tutorials within a cluster build on each other**, but clusters are largely independent.
-- **Time estimates** cover reading the walkthrough and running the code cells.
-:::
-
----
+Choose a question below and run the example with the [local installation](../getting-started.qmd). Change an input such as batch size, precision, or device and predict which term of the equation will change. Each tutorial includes its code. The [curriculum map](../curriculum-map.qmd) lists companion chapters and readings.
 
 ## Start Here {#sec-start}
 
-Before starting any domain, complete this introduction to the roofline model.
+Start here if you are new to the roofline model.
 
 ::: {.sim-grid .sim-grid-2}
 
@@ -138,7 +18,7 @@ Before starting any domain, complete this introduction to the roofline model.
 
 **Question:** *How do I predict whether my model is memory-bound or compute-bound?*
 
-Five lines of code give one answer. Every later tutorial builds on it.
+Compare estimated compute and memory time for one batch, then change the batch size.
 ⏱ ~10 min
 
 [Start Tutorial →](00_hello_roofline.qmd)
@@ -152,7 +32,7 @@ Five lines of code give one answer. Every later tutorial builds on it.
 
 *One accelerator, one model. Where is the ceiling?*
 
-These tutorials explore the walls that constrain a single accelerator: **compute throughput** (Wall 1), **memory bandwidth** (Wall 2), **software efficiency** (Wall 3), **two-phase serving** (Wall 4), **KV-cache batching** (Wall 5), **weight streaming** (Wall 6), and **tail-latency queueing** (Wall 7). Understanding which wall binds, and why, is the most fundamental skill in ML systems reasoning.
+Start with the compute and memory times of one batch. Then examine how prompt processing, token generation, and KV-cache allocation change the constraints on a serving replica.
 
 ::: {.sim-grid .sim-grid-2}
 
@@ -161,9 +41,9 @@ These tutorials explore the walls that constrain a single accelerator: **compute
 
 ### 1 · The Memory Wall
 
-**Question:** *Why does `{python} f"{_t1_flops_ratio:.1f}×"` more FLOP/s not give a `{python} f"{_t1_flops_ratio:.1f}×"` speedup?*
+**Question:** *How much of an increase in peak FLOP/s can a workload use?*
 
-Compare A100 → H100 and discover that for LLM inference, bandwidth (`{python} f"{_t1_bw_ratio:.1f}×"`), not compute (`{python} f"{_t1_flops_ratio:.1f}×"`), is the binding constraint. The most important fallacy in ML systems.
+Move the same workload from an A100 to an H100. Their compute rates and memory bandwidths increase by different factors. Which factor limits the modeled speedup?
 ⏱ ~15 min
 
 [Start Tutorial →](01_memory_wall.qmd)
@@ -174,9 +54,9 @@ Compare A100 → H100 and discover that for LLM inference, bandwidth (`{python} 
 
 ### 2 · Two Phases, One Request
 
-**Question:** *Why is LLM serving fundamentally different from CNN inference?*
+**Question:** *Which resource limits prompt processing and token generation?*
 
-The same model on the same GPU hits two different ceilings: prefill is compute-bound, decode is memory-bound. This is why LLM serving requires its own analysis.
+Vary prompt length and batch size on the same GPU. Compare compute and memory time in prefill and decode, and distinguish time to first token from the interval between output tokens.
 ⏱ ~15 min
 
 [Start Tutorial →](02_two_phases.qmd)
@@ -189,7 +69,7 @@ The same model on the same GPU hits two different ceilings: prefill is compute-b
 
 **Question:** *What actually limits how many users I can serve concurrently?*
 
-At 128K context length, a single user's GQA KV-cache takes `{python} f"{_t3_kv_128k_gb:.1f} GB"` (`{python} f"{_t3_kv_128k_gib:.0f} GiB"`), exceeding the model weights and capping an `{python} f"{_h100_cap_gib:.0f} GiB"` GPU at `{python} f"{_t3_max_users_128k}"` concurrent users. Explore how sequence length, batch size, and paged attention interact to constrain serving capacity.
+Count the bytes for one request’s keys and values at a specified context length. Compare the resulting concurrency under static reservation and paged allocation.
 ⏱ ~20 min
 
 [Start Tutorial →](03_kv_cache.qmd)
@@ -212,9 +92,9 @@ Even the fastest accelerator sits idle if the data pipeline cannot keep up. Thes
 
 ### 4 · Starving the GPU
 
-**Question:** *Why is my GPU utilization only `{python} f"{_t4_gpu_util:.0%}"`?*
+**Question:** *Can the input pipeline prepare a batch before the accelerator needs it?*
 
-A100 compute takes `{python} f"{_t4_gpu_ms:.1f} ms"` per step, but the CPU augmentation pipeline requires `{python} f"{_t4_cpu_ms:.0f} ms"`. The binding constraint is JPEG decoding, not silicon.
+Compare the assumed CPU preprocessing time with the modeled accelerator step time and find the input rate needed to keep the GPU busy.
 ⏱ ~15 min
 
 [Start Tutorial →](04_starving_the_gpu.qmd)
@@ -239,7 +119,7 @@ These walls govern **scaling laws** (Wall 11), **inference-time reasoning** (Wal
 
 **Question:** *Does INT4 always give 4× speedup?*
 
-For memory-bound decode: up to 4× (3.88× with group-128 scales). For compute-bound weight-only GEMMs: 1.0× (no speedup). The *regime* determines whether quantization accelerates execution, and the roofline identifies which regime applies.
+Compare FP16 with group-quantized weights. Count both the packed weights and their scales, then check whether weight traffic limits the modeled latency.
 ⏱ ~20 min
 
 [Start Tutorial →](05_quantization.qmd)
@@ -264,7 +144,7 @@ Distributed training introduces three fleet-level walls: **collective communicat
 
 **Question:** *How do data, tensor, and pipeline parallelism divide memory and communication?*
 
-Compare DP, TP, and PP side by side on a multi-node cluster, diagnose pipeline bubbles, and let `ParallelismOptimizer` find the optimal 3D split.
+Compare data, tensor, and pipeline parallelism on the same cluster. Inspect the estimated pipeline idle time and the layouts considered by `ParallelismOptimizer`.
 ⏱ ~20 min
 
 [Start Tutorial →](distributed.qmd)
@@ -277,7 +157,7 @@ Compare DP, TP, and PP side by side on a multi-node cluster, diagnose pipeline b
 
 **Question:** *Where does my training efficiency disappear at scale?*
 
-At 1024 GPUs over a 30-day run, AllReduce communication consumes `{python} f"{_t6_comm_loss_h:.0f} hours"` of wall-clock capacity while cluster MTBF drops to `{python} f"{_t6_mtbf_h:.1f} hours"`, costing another `{python} f"{_t6_ckpt_loss_h:.0f} hours"` in Young-Daly checkpoint writes and rollback recovery.
+Estimate the time spent on collective communication in a training step. Separately, use a failure-rate assumption and a checkpoint write time to estimate lost work over the run.
 ⏱ ~20 min
 
 [Start Tutorial →](06_scaling_1000_gpus.qmd)
@@ -302,7 +182,7 @@ Operational walls cover **capital TCO** (Wall 17), **sustainability** (Wall 18),
 
 **Question:** *Does it matter where I train?*
 
-Same 256-GPU cluster, same model, same duration: `{python} f"{_t7_carbon_poland:.1f} tonnes"` CO₂ in Poland vs. `{python} f"{_t7_carbon_quebec:.1f} tonnes"` in Québec (`{python} f"{_t7_carbon_us:.1f} tonnes"` US average). A `{python} f"{_t7_ci_ratio:.0f}×"` grid carbon-intensity gap (`{python} f"{_t7_carbon_ratio:.0f}×"` with PUE) from geography alone.
+Hold the cluster and run duration fixed. Change the grid profile, then examine how regional carbon intensity and facility overhead enter the operational emissions estimate.
 ⏱ ~15 min
 
 [Start Tutorial →](07_geography.qmd)
@@ -311,11 +191,11 @@ Same 256-GPU cluster, same model, same duration: `{python} f"{_t7_carbon_poland:
 ::: {.sim-card .sim-card-link}
 [Intermediate]{.sim-level .sim-level-intermediate}
 
-### 8 · The $9M Question
+### 8 · The Cost of Longer Answers
 
 **Question:** *How much does chain-of-thought reasoning actually cost?*
 
-K=8 reasoning steps multiply per-query latency and fleet cost by `{python} f"{_t8_mult_k8:.1f}×"`, scaling annual 100-QPS serving TCO from `{python} f"${_t8_tco_70b_k1/1e6:.1f}M"` to `{python} f"${_t8_tco_70b_k8/1e6:.1f}M"` for `{python} _m70b.name` (and from `{python} f"${_t8_tco_k1/1e6:.0f}M"` to `{python} f"${_t8_tco_k8/1e6:.0f}M"` for unsharded `{python} _t8_gpt4.name`). A seemingly simple algorithmic choice becomes a capital expenditure decision.
+Change the number of modeled reasoning steps and follow the effect on service time and the number of replicas needed at a stated arrival rate. Check device memory and the pricing assumptions before interpreting an annual cost.
 ⏱ ~20 min
 
 [Start Tutorial →](08_nine_million_dollar.qmd)
@@ -340,7 +220,7 @@ These walls provide the tools for **sensitivity analysis** (Wall 21) and **synth
 
 **Question:** *Should I buy more FLOPS or more bandwidth?*
 
-$\partial \ln T / \partial \ln \text{BW} = `{python} f"{_t9_bw_elast:.2f}"`$ vs. $\partial \ln T / \partial \ln \text{FLOPS} = `{python} f"{_t9_fl_elast:.2f}"`$. For `{python} _m8b.name` decode on `{python} _a100.name`, a `{python} f"{_t9_sens.perturbation_pct:.0f}%"` bandwidth increase cuts latency by `{python} f"{abs(_t9_sens.sensitivities['memory_bandwidth']):.1%}"`, while more compute yields `{python} f"{abs(_t9_sens.sensitivities['peak_flops']):.1%}"`. Then use inverse Roofline to derive the `{python} f"{_t9_synth.required_bw.to('TB/s'):~.1f}"` bandwidth floor from a 50 ms SLA.
+Change peak compute rate and bandwidth separately and compare their effects on model latency. Then work backward from a latency target to find the bandwidth requirement.
 ⏱ ~20 min
 
 [Start Tutorial →](09_sensitivity.qmd)
@@ -353,7 +233,7 @@ $\partial \ln T / \partial \ln \text{BW} = `{python} f"{_t9_bw_elast:.2f}"`$ vs.
 
 **Question:** *Can a fundamentally different architecture change which wall binds?*
 
-Cerebras eliminates the HBM memory wall entirely, but the binding constraint shifts to injection bandwidth. The result is a qualitative regime change, not only a speedup.
+Compare the GPU memory traffic model with a wafer-scale model that streams weights. Identify the transfer that sets the estimated step time in each case.
 ⏱ ~20 min
 
 [Start Tutorial →](10_gpu_vs_wafer.qmd)
@@ -391,7 +271,7 @@ Learn to use the declarative DSE Engine to navigate complex ML trade-offs and fi
 
 ## Cluster 7: Capstone {#sec-capstone}
 
-*Compose everything. All 22 walls, one analysis.*
+*How do assumptions about a training run propagate from the device to the fleet?*
 
 ::: {.sim-grid .sim-grid-2}
 
@@ -402,7 +282,7 @@ Learn to use the declarative DSE Engine to navigate complex ML trade-offs and fi
 
 **Question:** *What does a complete systems analysis look like?*
 
-Trace LLaMA-70B training through all six domains: Node → Data → Algorithm → Fleet → Ops → Analysis. Twelve of the 22 walls exercised in one coherent analysis.
+Follow a Llama training example from single-device estimates to communication, reliability, and cost.
 ⏱ ~30 min
 
 [Start Tutorial →](12_full_stack_audit.qmd)
@@ -460,7 +340,6 @@ Learn how to add custom analytical solvers to the MLSys·im Pipeline and use mid
 Choose a path by role:
 
 ### Path A: First-Time Learner (~ 2 hours)
-> *"I'm new to ML systems and want to build intuition from scratch."*
 
 0 → 1 → 2 → 3 → 4 → 5 → 7 → 13
 
@@ -470,40 +349,31 @@ bottleneck, understand quantization regimes, learn that geography matters, then 
 all in the Full-Stack Audit capstone (13). Distributed parallelism and Tutorial 6 (reliability) can be explored next.
 
 ### Path B: ML Engineer (~ 2.5 hours)
-> *"I deploy models in production and need to make hardware decisions."*
 
 0 → 1 → 2 → 3 → 8 → 9 → 12 → 13
 
 ### Path C: Researcher (~ 2.5 hours)
-> *"I evaluate hardware architectures and need quantitative tools."*
 
 0 → 1 → 5 → 9 → 10 → Distributed → 6 → 11 → 12 → 13
 
 ### Path D: Conference Tutorial (90 min)
-> *"I'm attending a live tutorial at ISCA / MLSys / ASPLOS."*
 
 | Time | Tutorial | Core Message | Format |
 |------|----------|-------------|--------|
 | 0–15 min | **0. Hello, Roofline** | The equation, the tool, the regime | Live coding, audience predicts |
-| 15–35 min | **1. The Memory Wall** | Why `{python} f"{_t1_flops_ratio:.1f}×"` FLOPS ≠ `{python} f"{_t1_flops_ratio:.1f}×"` speedup | Live coding, audience verifies |
+| 15–35 min | **1. The Memory Wall** | Peak compute rate and memory-limited speedup | Live coding, audience verifies |
 | 35–45 min | **Break + Q&A** | | |
 | 45–60 min | **9. Sensitivity** | Bandwidth dominates compute in decode | Live coding + derivation |
 | 60–75 min | **6. Scaling to 1000 GPUs** | Communication and Young-Daly reliability compound | Pre-computed results, discussion |
 | 75–85 min | **13. Full-Stack Audit** | Composing all six domains | Summary table walkthrough |
 | 85–90 min | **Where to learn more** | Follow-up walkthroughs and resources | |
 
-*Why 5 tutorials, not 8:* Each tutorial needs enough time for the
-predict-compute-reflect cycle to land. Tutorials 2, 5, and 7 provide
-self-paced follow-up walkthroughs after the session.
+Tutorials 2, 5, and 7 provide self-paced exercises after the session.
 
 ### Path D+: Half-Day Workshop (3 hours)
-> *"I'm attending a half-day conference tutorial."*
 
 The full numbered tutorial sequence with live code walkthroughs, combining the
 conference path with Tutorials 2, 3 (KV-Cache), 5, 7, 10 (Wafer-Scale), and 12 (DSE), with
 15-minute breaks between clusters.
 
 ---
-
-> **All tutorials are Quarto-compatible.** Run them locally after `pip install mlsysim`,
-> or browse the rendered versions on this website.

@@ -43,7 +43,14 @@ __all__ = [
 
 
 class DistributedResult(SolverResult):
-    """Result from DistributedModel: fleet-wide training performance."""
+    """Training time and useful throughput for the submitted global batch.
+
+    ``node_profile`` describes one model-parallel replica running the largest
+    local batch. ``effective_throughput`` is global samples per elapsed second.
+    ``scaling_efficiency`` divides it by the aggregate rate all DP replicas
+    would sustain at that local rate. Multiplying it by ``node_profile.mfu``
+    gives fleet-wide useful FLOPs utilization.
+    """
 
     __module__ = "mlsysim.engine.results"
 

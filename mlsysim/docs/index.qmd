@@ -2,15 +2,13 @@
 # No `title`: the hero below is the page heading. `pagetitle` sets the
 # browser tab and search-result title without rendering a title block.
 pagetitle: "MLSys·im: First-Principles Modeling for ML Systems"
-description: "Analytical models of ML system performance, cost, and carbon, built from first principles before any hardware is benchmarked or provisioned."
+description-meta: "Estimate ML workload performance, memory use, and cost from a model and a hardware specification."
 toc: true
 toc-title: "On this page"
 ---
 
 ```{python}
 #| echo: false
-# Every number on this page is computed by mlsysim when the site builds.
-# Nothing here is typed by hand, so the page cannot drift from the engine.
 import sys
 from pathlib import Path
 
@@ -22,70 +20,19 @@ for candidate in [Path.cwd(), *Path.cwd().parents]:
         break
 
 import mlsysim
-from mlsysim import Engine, Hardware, Models
-from mlsysim.solvers import ServingModel
-
 VERSION = mlsysim.__version__
-
-# Single-node roofline: ResNet-50 at batch 1 on an A100 (theoretical ceiling).
-resnet = Engine.solve(
-    model=Models.Vision.ResNet50, hardware=Hardware.Cloud.A100,
-    batch_size=1, precision="fp16", efficiency=1.0,
-)
-r_lat = resnet.latency.to("ms").magnitude
-r_tput = resnet.throughput.to("1/s").magnitude
-r_compute = resnet.latency_compute.to("ms").magnitude
-r_memory = resnet.latency_memory.to("ms").magnitude
-r_overhead = resnet.latency_overhead.to("ms").magnitude
-r_ai = resnet.arithmetic_intensity.magnitude
-a100 = Hardware.Cloud.A100
-ridge = (a100.compute.peak_flops / a100.memory.bandwidth).to("flop/byte").magnitude
-
-# LLM serving: Llama 3 8B on an H100 with a 2,048-token prompt.
-SEQ = 2048
-llama = ServingModel().solve(
-    model=Models.Language.Llama3_8B, hardware=Hardware.Cloud.H100, seq_len=SEQ,
-)
-ttft = llama.ttft.to("ms").magnitude
-itl = llama.itl.to("ms").magnitude
-# GiB throughout: the H100's capacity is specified as 80 GiB.
-weights_gib = llama.model_weights_size.to("GiB").magnitude
-kv_gib = llama.kv_cache_size.to("GiB").magnitude
-h100_gib = Hardware.Cloud.H100.memory.capacity.to("GiB").magnitude
-
-# Registry sizes, counted from the live registries.
-def count(registry):
-    seen, stack = set(), [registry]
-    while stack:
-        node = stack.pop()
-        for name in dir(node):
-            if name.startswith("_"):
-                continue
-            item = getattr(node, name)
-            if isinstance(item, type):
-                stack.append(item)
-            elif hasattr(item, "name") and hasattr(item, "metadata"):
-                seen.add(id(item))
-    return len(seen)
-
-n_hardware = count(Hardware)
-n_models = count(Models)
-n_physics = sum(1 for n in mlsysim.physics.__all__ if n.startswith("calc_"))
-n_solvers = sum(1 for n in mlsysim.solvers.__all__ if not n.startswith("Base") and n != "ForwardModel")
 ```
 
 ::: {.sim-hero}
 
-[Analytical models of ML systems]{.sim-hero-title}
+<h1 class="sim-hero-title text-center" id="first-principles-models-for-ml-systems">Analytical models of ML systems</h1>
 
-[Performance, cost, and carbon, estimated from first principles before any hardware is provisioned.]{.sim-hero-subtitle}
+[Estimate performance, memory use, and cost from first principles.]{.sim-hero-subtitle}
 
-[Open source · v`{python} VERSION` · Companion to the [Machine Learning Systems](https://mlsysbook.ai) textbook]{.sim-hero-badge}
-
-MLSys·im is an analytical modeling framework for the stage before hardware is benchmarked or provisioned. It makes the first-order constraints explicit (memory, compute, network, data, reliability, cost, and carbon), which narrows the design space and shows which experiments are worth running.
+MLSys·im is an open-source Python library. Use it to estimate whether a model fits on a GPU or how much faster that GPU could process images in batches.
 
 ::: {.sim-hero-actions}
-[Get Started →](getting-started.qmd){.btn .btn-primary .sim-cta}
+[Get started](getting-started.qmd){.btn .btn-primary .sim-cta}
 
 ```{=html}
 <div class="sim-install" role="group" aria-label="Install command">
@@ -95,68 +42,48 @@ MLSys·im is an analytical modeling framework for the stage before hardware is b
 ```
 :::
 
-::: {.sim-hero-links}
-[Tutorials](tutorials/index.qmd) · [Textbook Map](curriculum-map.qmd) · [The Zoo](zoo/index.qmd) · [API Reference](api/index.qmd) · [Tutorial slides](slides.qmd) · [Paper (PDF)](mlsysim-paper.pdf){target="_blank"}
+::: {#documentation .sim-hero-links}
+[Tutorials](tutorials/index.qmd) · [API reference](api/index.qmd) · [Paper (PDF)](mlsysim-paper.pdf)
 :::
 
-:::
-
-::: {.sim-stats}
-::: {.sim-stat}
-[`{python} f"{n_physics}"`]{.sim-stat-value}
-[physics formulas]{.sim-stat-label}
-:::
-::: {.sim-stat}
-[`{python} f"{n_solvers}"`]{.sim-stat-value}
-[solvers and optimizers]{.sim-stat-label}
-:::
-::: {.sim-stat}
-[`{python} f"{n_hardware}"`]{.sim-stat-value}
-[sourced hardware specs]{.sim-stat-label}
-:::
-::: {.sim-stat}
-[`{python} f"{n_models}"`]{.sim-stat-value}
-[reference workloads]{.sim-stat-label}
-:::
 :::
 
 ## Start from the system question
 
-Each of the four questions below maps to a solver. The analytical answer comes first; the sensitive parameters are then validated on the real stack once hardware is available.
+:::: {#worked-examples .sim-grid .sim-grid-2}
 
-::: {.sim-grid .sim-grid-2}
+::: {.sim-card .sim-card-link}
+**[Memory fit](tutorials/03_kv_cache.qmd)**
 
-::: {.sim-card}
-**Memory fit**
-
-Estimate weights, activations, optimizer state, KV cache, and communication buffers before a job fails at runtime.
+How much room is left for a longer context after the model’s weights are in GPU memory?
 :::
 
-::: {.sim-card}
-**The binding constraint**
+::: {#how-batch-size-changes-inference .sim-card .sim-card-link}
+**[The binding constraint](tutorials/00_hello_roofline.qmd)**
 
-Separate compute, memory bandwidth, network communication, data input, reliability, cost, and carbon constraints.
+Does the GPU spend more time moving data or doing arithmetic? Changing the batch size can change the answer.
 :::
 
-::: {.sim-card}
-**Serving capacity**
+::: {.sim-card .sim-card-link}
+**[Serving capacity](tutorials/08_nine_million_dollar.qmd)**
 
-Size serving replicas for a QPS and p99 target, including batching and queueing assumptions.
+How many replicas does a service need if each request generates a longer answer?
 :::
 
-::: {.sim-card}
-**Design-space sweeps**
+::: {.sim-card .sim-card-link}
+**[Design-space sweeps](tutorials/09_sensitivity.qmd)**
 
-Sweep batch size, precision, parallelism, efficiency, geography, and hardware without needing cluster access.
+Would faster memory or more compute make a larger difference for a given workload?
 :::
 
-:::
+::::
 
-## A first analysis in five lines
+## A first analysis {#a-first-analysis-in-five-lines}
 
 ```{python}
 #| echo: true
-#| code-fold: false
+#| code-fold: true
+#| code-summary: Show the Python example
 from mlsysim import Engine, Models, Hardware
 
 profile = Engine.solve(
@@ -172,15 +99,15 @@ print(f"Latency:    {profile.latency.to('ms'):~.2f}")
 print(f"Throughput: {profile.throughput.to('1/s'):~.0f}")
 ```
 
-The engine applies the roofline model [@williams2009]: a step takes at least as long as its compute time or its memory-transfer time, whichever is larger.
+The roofline model [@williams2009] compares arithmetic time with memory-transfer time. MLSys·im takes the larger of the two and adds launch overhead.
 
 $$T = \max\!\left(\frac{\text{FLOPs}}{\text{Peak} \times \eta},\ \frac{\text{Bytes}}{\text{BW}}\right) + T_{\text{overhead}}$$
 
-At batch 1 on the theoretical ceiling ($\eta = 1.0$), ResNet-50's arithmetic intensity is `{python} f"{r_ai:.0f}"` FLOP/byte, below the A100's ridge point of `{python} f"{ridge:.0f}"` FLOP/byte. The memory-transfer term (`{python} f"{r_memory:.3f}"` ms) exceeds the compute term (`{python} f"{r_compute:.3f}"` ms), and adding the A100's `{python} f"{r_overhead:.3f}"` ms kernel-launch overhead brings total latency to `{python} f"{r_lat:.2f}"` ms. Batching amortizes both weight reads and launch overhead, shifting the workload onto the compute ceiling. Start from the [Model Zoo](zoo/models.qmd) and [Silicon Zoo](zoo/hardware.qmd), or define a custom workload and hardware target.
+This calculation uses the A100’s peak compute rate and memory bandwidth. The [roofline tutorial](tutorials/00_hello_roofline.qmd#sweep-batch-size-watch-the-regime-shift) repeats it at larger batch sizes to find where arithmetic overtakes memory transfers.
 
 ## What MLSys·im models
 
-Every solver takes typed registry objects and returns an analytical estimate with units attached.
+The models use hardware and workload specifications from the [Zoo](zoo/index.qmd). A calculation can also use a custom specification.
 
 ::: {.sim-grid .sim-grid-3}
 
@@ -195,7 +122,7 @@ Compute versus memory bottlenecks, single-node latency and throughput.
 ::: {.sim-card .sim-card-link}
 **LLM serving**
 
-Time to first token, inter-token latency, and KV-cache pressure. Llama 3 8B on an H100 with a `{python} f"{SEQ:,}"`-token prompt: `{python} f"{ttft:.0f}"` ms to first token, `{python} f"{itl:.1f}"` ms per token after that.
+Estimate the time to process a prompt and the interval between generated tokens.
 
 [Two Phases of Inference →](tutorials/02_two_phases.qmd)
 :::
@@ -203,7 +130,7 @@ Time to first token, inter-token latency, and KV-cache pressure. Llama 3 8B on a
 ::: {.sim-card .sim-card-link}
 **Memory and capacity**
 
-Training memory breakdowns, serving replicas, and MoE routing imbalance. The same Llama 3 8B needs `{python} f"{weights_gib:.0f}"` GiB of weights plus `{python} f"{kv_gib:.2f}"` GiB of KV cache, out of `{python} f"{h100_gib:.0f}"` GiB on the H100.
+Account for weights, activations, and optimizer state during training and the key-value cache during serving.
 
 [Memory, Capacity, and MoE →](tutorials/11_training_memory_capacity_moe.qmd)
 :::
@@ -219,9 +146,9 @@ Data, tensor, and pipeline parallel scaling, ring all-reduce, and pipeline bubbl
 ::: {.sim-card .sim-card-link}
 **Total cost of ownership**
 
-Capital and operating cost, electricity, and per-query economics over any horizon.
+Estimate how replica count and hourly price contribute to the cost of serving a request.
 
-[The $9M Question →](tutorials/08_nine_million_dollar.qmd)
+[The Cost of Longer Answers →](tutorials/08_nine_million_dollar.qmd)
 :::
 
 ::: {.sim-card .sim-card-link}
@@ -237,7 +164,7 @@ Energy, carbon footprint, and water use across datacenter regions.
 
 Fleet MTBF, failure probability, and the Young-Daly checkpoint interval.
 
-[Sensitivity Analysis →](tutorials/09_sensitivity.qmd)
+[Reliability model →](api/solvers.ReliabilityModel.qmd)
 :::
 
 ::: {.sim-card .sim-card-link}
@@ -260,14 +187,7 @@ Stopping distances, information age, actuator limits, and fieldbus budgets for r
 
 ## Validate the approximation
 
-The outputs are analytical estimates, not measurements. Use them to narrow the design space, expose assumptions, and choose the next experiment.
-
-- **Check feasibility first.** If memory, network, or data movement is infeasible analytically, benchmarking will not rescue the design.
-- **Calibrate efficiency.** Compute-heavy solvers expose an `efficiency` parameter. The defaults are literature-informed starting points; replace them with measured MFU or sustained throughput once those measurements exist.
-- **Compare regimes.** The most reliable conclusions are binding constraints, crossover points, and sensitivity rankings.
-- **Escalate fidelity deliberately.** Pick the few configurations worth validating with profiling, traces, or production load tests.
-
-See the [accuracy and validation guide](accuracy.qmd) for how the solvers compare with published measurements.
+A hardware specification gives peak throughput. A workload may sustain only a fraction of it. The [accuracy and validation guide](accuracy.qmd) compares estimates with published runs and shows how a measured rate changes the calculation.
 
 ## Learn by doing
 
@@ -294,7 +214,7 @@ Why most LLM inference is limited by memory bandwidth rather than peak FLOP/s.
 
 **[Two Phases of Inference](tutorials/02_two_phases.qmd)**
 
-Prefill is compute-bound and decode is memory-bound. Model both and diagnose KV-cache pressure.
+Compare the work of processing a prompt with the cost of generating the next token.
 :::
 
 ::: {.sim-card .sim-card-link}
@@ -323,7 +243,7 @@ Perturb hardware parameters and find which constraint is actually worth improvin
 
 :::
 
-[All tutorials →](tutorials/index.qmd)
+[All tutorials](tutorials/index.qmd)
 
 ## Built for
 
@@ -380,11 +300,23 @@ print(f"""```bibtex
 document.addEventListener('click', function (event) {
   const button = event.target.closest('.sim-copy');
   if (!button) return;
+  const selectCommand = () => {
+    const range = document.createRange();
+    range.selectNodeContents(button.previousElementSibling);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    button.textContent = 'Selected';
+  };
+  if (!navigator.clipboard) {
+    selectCommand();
+    return;
+  }
   navigator.clipboard.writeText(button.dataset.copy).then(function () {
     const label = button.textContent;
     button.textContent = 'Copied';
     setTimeout(function () { button.textContent = label; }, 1500);
-  });
+  }, selectCommand);
 });
 </script>
 ```

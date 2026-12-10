@@ -12,7 +12,9 @@ import json
 import hashlib
 from importlib.resources import files
 
+from mlsysim.core.units import ureg
 from mlsysim.embodied.registry import Embodied
+from mlsysim.physics.robotics.estimation import calc_scalar_kalman_update
 
 VERSION = 'warehouse-sensing-estimation.v1'
 BOUNDARY = ('Constructed analytical trace only. This browser study does not command hardware, '
@@ -53,12 +55,10 @@ def scalar_update(mean, variance, observation, observation_variance):
     """Independent scalar Gaussian measurement update, with identity observation."""
     if not all(math.isfinite(v) for v in (mean, variance, observation, observation_variance)):
         raise ValueError('Scalar update inputs must be finite')
-    if variance <= 0 or observation_variance <= 0:
-        raise ValueError('Variances must be positive')
     innovation = observation - mean
     innovation_variance = variance + observation_variance
-    gain = variance / innovation_variance
-    return {'mean': mean + gain * innovation, 'variance': (1 - gain) * variance,
+    gain, posterior = calc_scalar_kalman_update(variance * ureg.meter**2, observation_variance * ureg.meter**2)
+    return {'mean': mean + gain * innovation, 'variance': posterior.magnitude,
             'gain': gain, 'innovation': innovation, 'innovation_variance': innovation_variance,
             'NIS': innovation ** 2 / innovation_variance}
 

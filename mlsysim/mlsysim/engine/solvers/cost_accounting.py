@@ -16,6 +16,7 @@ across concurrency. None models a particular provider's billing system.
 from __future__ import annotations
 
 import math
+from numbers import Integral
 from typing import Dict, Mapping, Optional, Sequence
 
 
@@ -38,6 +39,7 @@ from ..results import (
     WorkloadLeverRow,
 )
 from .base import ForwardModel
+from ...core._validation import validate_nonnegative
 from ...core.types import Quantity
 from ...core.units import USD as _USD, ureg
 from ...physics.agents import calc_independent_success
@@ -485,11 +487,17 @@ class RetryPolicyModel(ForwardModel):
         >>> r.expected_attempts == 1.5
         True
         """
+        for name, probability in (("pass_probability", pass_probability), ("strong_pass_probability", strong_pass_probability)):
+            if not 0 < probability <= 1:
+                raise ValueError(f"{name} must be in (0, 1]")
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, Integral) or max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        validate_nonnegative(attempt_cost, "attempt_cost")
+        validate_nonnegative(strong_attempt_cost, "strong_attempt_cost")
         p, c, k = pass_probability, attempt_cost.to(_USD), max_attempts
         coverage = calc_independent_success(p, k)
-        attempts = 0.0
-        for j in range(k):
-            attempts += (1 - p) ** j
+        # Each reached attempt succeeds with probability p; at most one succeeds.
+        attempts = coverage / p
         seq_cost, par_cost = c * attempts, k * c
         return RetryPolicyResult(
             coverage=coverage,

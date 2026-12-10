@@ -145,6 +145,20 @@ def test_roofline_crossover_respects_independent_resource_budgets(scale):
     assert changed_units["intensity"] == pytest.approx(result["intensity"])
 
 
+def test_queue_uses_spare_service_rate_near_saturation():
+    service = 10.0
+    arrival = math.nextafter(service, 0.0)
+    # In M/M/1 the unconditional wait tail is rho * exp(-(mu-lambda)*t).
+    _, _, tail = calc_queue_latency_mmc(arrival, service, 1)
+    expected = math.log((arrival / service) / 0.01) / (service - arrival)
+    assert tail.m_as("s") == pytest.approx(expected, rel=1e-14)
+
+
+def test_queue_rejects_a_fractional_server():
+    with pytest.raises(ValueError, match="integer"):
+        calc_queue_latency_mmc(1.0, 2.0, 1.5)
+
+
 @pytest.mark.parametrize("servers,utilization", [(1, 0.2), (1, 0.8), (3, 0.7)])
 def test_queue_wait_quantiles_match_birth_death_stationary_probabilities(servers, utilization):
     # Independent birth/death balance: p(n+1)/p(n)=lambda/(min(n+1,c)*mu).

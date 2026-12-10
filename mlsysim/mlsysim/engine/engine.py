@@ -1,11 +1,14 @@
-from pydantic import BaseModel, ConfigDict, Field
+import math
+
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
 from typing import Optional, List
 from ..core.units import ureg, Q_, resolve_precision
 from . import calibration as cal
 from ..physics import calc_bottleneck
+from ..physics.memory import _storage_bytes
 from ..core.exceptions import OOMError
 from ..core._validation import validate_range, validate_at_least, validate_nonnegative
-from ..core.types import require_unit_family
+from ..core.types import require_unit_family, serialize_quantity
 from ..models.types import Workload, TransformerWorkload
 from ..hardware.types import HardwareNode, Quantity
 
@@ -21,7 +24,7 @@ class PerformanceProfile(BaseModel):
     throughput: Quantity
     bottleneck: str
     arithmetic_intensity: Quantity
-    energy: Quantity
+    energy: Quantity = Field(description="Modeled batch joules, or a NaN joule quantity when unestimated.")
     memory_footprint: Quantity
     peak_flops_actual: Quantity
     peak_bw_actual: Quantity
@@ -40,6 +43,44 @@ class PerformanceProfile(BaseModel):
     # ceiling, so small models at low batch can be overhead-bound in practice.
     overhead_dominated: bool = False
 
+    @computed_field
+    @property
+    def energy_available(self) -> bool:
+        """Indicate whether this model estimated batch energy.
+
+        Returns
+        -------
+        bool
+            True for finite joules, including a modeled zero.
+
+        Notes
+        -----
+        Equation: ``isfinite(energy_in_joules)``.
+        Assumptions: unavailable estimates carry a NaN joule quantity.
+        Excludes: energy uncertainty, validation against power traces, and
+        distinguishing different reasons for a missing estimate.
+
+        References
+        ----------
+        Derivation: inspect whether the reported energy magnitude is finite.
+
+        Examples
+        --------
+        >>> from mlsysim import Engine, Hardware, Models
+        >>> Engine.solve(Models.Vision.ResNet50, Hardware.Cloud.T4).energy_available
+        True
+        """
+        return math.isfinite(self.energy.m_as("joule"))
+
+    @field_serializer("energy")
+    def _serialize_energy(self, energy: Quantity) -> Optional[str]:
+        return serialize_quantity(energy) if self.energy_available else None
+
+    @field_validator("energy", mode="before")
+    @classmethod
+    def _restore_unavailable_energy(cls, value):
+        return Q_(math.nan, "joule") if value is None else value
+
     @property
     def energy_per_inference(self) -> Quantity:
         """Return energy for the batch-latency window.
@@ -48,7 +89,8 @@ class PerformanceProfile(BaseModel):
         -------
         Quantity
             Stored batch energy in joules. Despite this legacy property name,
-            the value is not divided by batch size.
+            the value is not divided by batch size. An unavailable energy
+            estimate carries a NaN magnitude and energy_available is false.
 
         Notes
         -----
@@ -135,8 +177,8 @@ class Engine:
         model : Workload
             Workload whose lower method supplies FLOPs and weight bytes. A dense
             autoregressive Transformer graph represents one token; a vision
-            graph represents one input. Training multiplies Transformer work
-            by seq_len before forming a batch.
+            graph represents one input. Transformer training resolves the
+            declared FLOP reference to one training sequence before batching.
         hardware : HardwareNode
             Device specification with FLOP/s, byte/s, byte capacity, dispatch
             time, and optional TDP in watts and alternate memory tiers.
@@ -175,11 +217,13 @@ class Engine:
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
             Nonnegative per-layer host launch overhead in milliseconds (0.0 by
-            default for graph-captured/compiled execution).
+            default for graph-captured/compiled execution). The solver charges
+            this once per layer per forward-equivalent pass, including recomputation.
         include_attention_flops : bool, default: False
-            When true during Transformer training, add the quadratic causal
-            self-attention FLOPs ``2 * L * H_q * d_head * S^2`` per sequence
-            forward pass on top of the linear ``2 * P * S`` term.
+            During Transformer training, model quadratic attention explicitly.
+            Decoder-only models use causal attention. For an encoder with
+            a complete-sequence reference, replace its included attention
+            contribution at the requested length.
 
         Returns
         -------
@@ -197,7 +241,7 @@ class Engine:
 
         Notes
         -----
-        Equation: ``T = max(F_batch / (eta * F_peak), T_mem) + T_dispatch + L * T_layer * launch_multiplier``.
+        Equation: ``T = max(F_batch / (eta * F_peak), T_mem) + T_dispatch + L * T_layer * ops_multiplier``.
         Total traffic is ``M_traffic = W + B * A_sample``, where ``A_sample`` comes
         from ``model.activation_traffic_bytes`` (or ``activation_bytes_per_sample``).
         When ``M_footprint <= M_cap``, ``T_mem = M_traffic / BW``. When ``M_footprint > M_cap``,
@@ -209,7 +253,8 @@ class Engine:
         ``Workload.activation_traffic_bytes`` (feature-map read+write for CNNs,
         residual-stream sublayer traffic for Transformers/SSMs). Compute and memory
         bounds overlap ideally. Power is TDP times an idle-plus-HFU model with
-        fractions in ``engine.calibration``; missing TDP yields zero energy.
+        fractions in ``engine.calibration``. Missing TDP yields a NaN joule
+        quantity in Python and null in the serialized energy field.
 
         Excludes: KV-cache capacity, attention-context work in generic inference,
         allocator reserve, kernel workspaces, queueing, serving concurrency,
@@ -237,6 +282,8 @@ class Engine:
         validate_at_least(batch_size, 1, "batch_size")
         validate_at_least(seq_len, 1, "seq_len")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
+        validate_nonnegative(hardware.memory.capacity, "memory capacity")
+        validate_nonnegative(hardware.dispatch_tax, "dispatch_tax")
         if activation_bytes_per_sample is not None:
             require_unit_family(
                 activation_bytes_per_sample, ureg.byte, "activation_bytes_per_sample", "data"
@@ -248,33 +295,19 @@ class Engine:
         precision, bpp = resolve_precision(precision)
 
         # 2. Resolve peak FLOPS for the requested precision
-        if precision in hardware.compute.precision_flops:
-            peak_flops = hardware.compute.precision_flops[precision]
-        else:
-            peak_flops = hardware.compute.peak_flops
-            if precision not in ("fp16", "bf16") and hardware.compute.precision_flops:
-                import warnings
-                warnings.warn(
-                    f"Precision '{precision}' not in {hardware.name} precision_flops "
-                    f"(available: {list(hardware.compute.precision_flops.keys())}); "
-                    f"using default peak_flops (FP16). Results may be inaccurate.",
-                    stacklevel=2,
-                )
+        peak_flops = hardware.peak_for_precision(
+            precision, warn_on_fallback=precision not in ("fp16", "bf16") and bool(hardware.compute.precision_flops)
+        )
 
         # 3. Lower the workload to a ComputationGraph
         graph = model.lower(bpp)
         # Transformer lowering is per token; training batches contain sequences.
         # CNN and other workload graphs already describe one complete sample.
-        tokens_per_sample = seq_len if is_training and isinstance(model, TransformerWorkload) else 1
-        sample_ops = graph.total_ops * tokens_per_sample
-        if is_training and include_attention_flops and isinstance(model, TransformerWorkload):
-            from ..physics.transformer import calc_attention_matmul_flops
-            n_heads = model.heads or 32
-            head_dim = model.head_dim or (model.hidden_dim or 4096) // n_heads
-            attn_fwd_ops = calc_attention_matmul_flops(
-                model.layers, n_heads * head_dim, seq_len, seq_len, 1
-            ) / 2
-            sample_ops = sample_ops + attn_fwd_ops
+        sample_ops = graph.total_ops
+        if is_training and isinstance(model, TransformerWorkload):
+            sample_ops = model.training_forward_ops(
+                seq_len, reference_ops=graph.total_ops, include_attention_flops=include_attention_flops
+            )
 
         # 4. Resolve memory footprint and FLOPs based on training vs inference
         if is_training:
@@ -314,7 +347,9 @@ class Engine:
             memory_footprint = graph.weight_bytes
 
         # 5. Feasibility check — does the model fit in memory?
-        feasible = memory_footprint <= hardware.memory.capacity
+        footprint_bytes = _storage_bytes(memory_footprint)
+        capacity_bytes = _storage_bytes(hardware.memory.capacity)
+        feasible = footprint_bytes <= capacity_bytes
         offload_spill = None
         offload_bw = None
         constraint_trace = []
@@ -347,17 +382,24 @@ class Engine:
         # while architecture-derived activation read/write traffic scales with batch_size.
         if activation_bytes_per_sample is not None:
             per_sample_activation_bytes = activation_bytes_per_sample.to(ureg.byte) * ops_multiplier
-        else:
+        elif isinstance(model, TransformerWorkload) and is_training:
             per_sample_activation_bytes = model.activation_traffic_bytes(
-                bpp, tokens_per_sample=tokens_per_sample, ops_multiplier=ops_multiplier
+                bpp, tokens_per_sample=seq_len, ops_multiplier=ops_multiplier
             )
+        else:
+            per_sample_activation_bytes = model.activation_traffic_bytes(bpp, ops_multiplier=ops_multiplier)
+            if isinstance(model, TransformerWorkload) and model.inference_flops_tokens is None:
+                constraint_trace.append(
+                    "Activation I/O omitted: the forward FLOP reference has no recorded token count. "
+                    "Supply activation_bytes_per_sample to include this traffic."
+                )
         activation_bytes = per_sample_activation_bytes * batch_size
         actual_memory_traffic = graph.weight_bytes + activation_bytes
 
         if not feasible:
             # Spilled-bytes offload path: resident capacity fraction streams at HBM
             # bandwidth while the spilled fraction streams across PCIe/host link.
-            offload_spill = memory_footprint - hardware.memory.capacity
+            offload_spill = Q_(footprint_bytes - capacity_bytes, "byte")
             pcie_fallback = Q_(cal.FALLBACK_PCIE_BANDWIDTH_GB_S, "GB/s")
             pcie_bw = (
                 getattr(
@@ -369,10 +411,8 @@ class Engine:
             )
             hbm_bw = hardware.memory.bandwidth
             offload_bw = min(hbm_bw, pcie_bw)
-            cap_b = hardware.memory.capacity.to("byte").magnitude
-            foot_b = memory_footprint.to("byte").magnitude
-            resident_frac = max(0.0, min(1.0, cap_b / foot_b)) if foot_b > 0 else 0.0
-            spilled_frac = 1.0 - resident_frac
+            resident_frac = capacity_bytes / footprint_bytes
+            spilled_frac = (footprint_bytes - capacity_bytes) / footprint_bytes
             if actual_memory_traffic.magnitude == 0 or hbm_bw.magnitude == 0 or offload_bw.magnitude == 0:
                 memory_time = Q_("0 ms")
                 effective_bw = offload_bw
@@ -389,7 +429,7 @@ class Engine:
         else:
             if (hardware.memory.sram_capacity is not None
                     and hardware.memory.sram_bandwidth is not None
-                    and graph.weight_bytes <= hardware.memory.sram_capacity):
+                    and _storage_bytes(graph.weight_bytes) <= _storage_bytes(hardware.memory.sram_capacity)):
                 effective_bw = hardware.memory.sram_bandwidth
             elif hardware.memory.flash_bandwidth is not None:
                 effective_bw = hardware.memory.flash_bandwidth
@@ -408,8 +448,7 @@ class Engine:
         # 6. Latency = max(compute, memory) + dispatch overhead + layer tax
         dispatch_tax = hardware.dispatch_tax
         num_layers = getattr(model, 'layers', 1) or 1
-        launch_multiplier = 3 if is_training else 1
-        layer_tax = Q_(num_layers * layer_overhead_ms * launch_multiplier, "ms")
+        layer_tax = Q_(num_layers * layer_overhead_ms * ops_multiplier, "ms")
         
         latency = max(compute_time.to("ms").magnitude, memory_time.to("ms").magnitude) * ureg.ms + dispatch_tax + layer_tax
 
@@ -447,10 +486,11 @@ class Engine:
         # recompute work); identical to MFU when recomputation is off.
         # Source: Barroso & Hölzle (2007), "The Case for Energy-Proportional Computing"
         if hardware.tdp is not None:
+            validate_nonnegative(hardware.tdp, "tdp")
             avg_power = hardware.tdp * (cal.ENERGY_IDLE_FRACTION + cal.ENERGY_DYNAMIC_FRACTION * hfu)
             energy = (avg_power * latency.to("s")).to("J")
         else:
-            energy = Q_("0 J")
+            energy = Q_(math.nan, "joule")
 
         return PerformanceProfile(
             latency=latency,

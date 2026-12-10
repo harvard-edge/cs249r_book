@@ -3,25 +3,14 @@ title: "For Engineers & Researchers"
 subtitle: "Back-of-envelope estimates before provisioning hardware."
 ---
 
-MLSys·im produces quick, type-safe analytical estimates for capacity planning, hardware selection, cost modeling, and sustainability analysis, in seconds and from specifications alone. Equations are documented and tied to the relevant literature; hardware registry specs come from datasheets where available.
+Start with a workload and a candidate system. The examples below estimate which resource limits a single batch, how much memory each training component occupies, and how much work a serving replica can accept under a stated request mix.
 
----
+## Choosing what to measure
 
-## Why Use Analytical Models
-
-Before running expensive benchmarks or provisioning cloud instances, an engineer needs directional answers:
-
-- **Will this model fit in GPU memory?** Check before renting the GPU
-- **Why does training fail when inference fits?** Separate weights, gradients, optimizer state, and activations
-- **What is the expected TTFT for my LLM?** Estimate before building the serving stack
-- **How many replicas do I need for a P99 target?** Size serving capacity before benchmarking
-- **What is the MoE routing tax?** Sweep expert imbalance before choosing EP topology
-- **How many H100s do I actually need?** Model scaling efficiency before buying the cluster
-- **What will this cost per year?** TCO analysis before signing the contract
-- **How often will my training job crash?** Reliability modeling before committing to a 30-day run
-- **What is the carbon footprint of this deployment?** Quantify before the sustainability review
-
-MLSys·im answers these in microseconds using first-order equations. It does not replace profiling, but it shows *where to start profiling*.
+- **Memory.** Count weights, gradients, and optimizer state. Identify which activation or workspace allocation you still need to measure on the target runtime.
+- **Serving.** Specify prompt length, output length, batch size, and arrival rate. Compare the modeled first-token and inter-token times with separate observations from your engine.
+- **Distributed training.** Vary the parallel layout while holding the model and machine fixed. Compare modeled communication and computation with a step trace.
+- **Cost and emissions.** Carry the estimated duration into a fleet model. State the utilization, power, price, and grid assumptions used for the conversion.
 
 ::: {.callout-tip}
 ## Theory Behind the Tools
@@ -150,21 +139,25 @@ cap = ServingCapacityModel().solve(
     precision="int4",
 )
 
-# Step 2: Pack replicas onto 8-GPU DGX H100 nodes and compute annual TCO
-nodes_needed = math.ceil(cap.required_replicas / mlsysim.Systems.Nodes.DGX_H100.accelerators_per_node)
-serving_fleet = Fleet(
-    name="Serving Pod",
-    node=mlsysim.Systems.Nodes.DGX_H100,
-    count=nodes_needed,
-    fabric=mlsysim.Systems.Fabrics.InfiniBand_NDR,
-)
-cost = EconomicsModel().solve(
-    fleet=serving_fleet,
-    duration_days=365,
-    kwh_price=0.08,
-)
-print(f"Replicas needed: {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
-print(f"Annual TCO:      ${cost.tco_usd:,.0f} (CapEx ${cost.capex_usd:,.0f} + OpEx ${cost.total_opex_usd:,.0f})")
+# Price a deployment only if the planner found one that meets the SLA.
+if not cap.feasible:
+    print(f"No feasible replica count for this configuration. Bottleneck: {cap.bottleneck}.")
+    print(f"Request latency before queueing: {cap.base_request_latency:~.0f}, target: {cap.target_p99_latency:~.0f}")
+else:
+    nodes_needed = math.ceil(cap.required_replicas / mlsysim.Systems.Nodes.DGX_H100.accelerators_per_node)
+    serving_fleet = Fleet(
+        name="Serving Pod",
+        node=mlsysim.Systems.Nodes.DGX_H100,
+        count=nodes_needed,
+        fabric=mlsysim.Systems.Fabrics.InfiniBand_NDR,
+    )
+    cost = EconomicsModel().solve(
+        fleet=serving_fleet,
+        duration_days=365,
+        kwh_price=0.08,
+    )
+    print(f"Replicas needed: {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
+    print(f"Annual TCO:      ${cost.tco_usd:,.0f} (CapEx ${cost.capex_usd:,.0f} + OpEx ${cost.total_opex_usd:,.0f})")
 ```
 
 ### Choosing a training region to minimize carbon
@@ -237,7 +230,7 @@ See [Writing a Custom Solver](solver-guide.qmd#writing-a-custom-solver) for the 
 
 ## Type Safety
 
-All quantities are `pint.Quantity` objects. Unit conversions are explicit, and dimensional errors are caught at runtime:
+Times, bandwidths, and compute rates use `pint.Quantity`. The following example converts two hardware rates and attempts an incompatible conversion.
 
 ```{python}
 #| echo: true
@@ -270,7 +263,7 @@ for label, attempt in [
 ```
 
 Bytes, counts, parameters, and dollars remain dimensionless aliases, so MLSys·im
-additionally enforces **unit-family checks** at every schema boundary
+additionally enforces **unit-family checks** on typed schema fields
 (`require_unit_family` in `mlsysim.core.types`) to keep those distinct. A
 field declared as memory bandwidth rejects a count rate, and vice versa.
 

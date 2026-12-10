@@ -326,6 +326,36 @@ class TestTrainingMemoryModel:
 
         assert result.activations.to("GB").magnitude == pytest.approx(expected.magnitude)
 
+    @pytest.mark.parametrize("samples, microbatches, largest, live", [
+        (12, 3, 4, 8),  # two stages can retain two of three equal microbatches
+        (11, 4, 3, 6),  # microbatches of 3, 3, 3, 2 samples
+        (5, 1, 5, 5),   # a single microbatch holds the entire local batch
+    ])
+    def test_pipeline_buffers_and_live_activations(self, samples, microbatches, largest, live):
+        model = Models.Language.GPT2_Small
+        seq_len = 128
+        memory = TrainingMemoryModel().solve(
+            model, Hardware.Cloud.H100, batch_size=samples, seq_len=seq_len,
+            pp_size=2, pipeline_microbatches=microbatches, communication_buffer_fraction=0,
+            activation_checkpointing="full",
+        )
+        # One FP16 hidden tensor crosses the boundary in each direction.
+        boundary_bytes = 2 * largest * seq_len * model.hidden_dim * 2
+        assert memory.communication_buffers.m_as("byte") == pytest.approx(boundary_bytes)
+        # Full recomputation retains one FP16 hidden tensor per layer per live sample.
+        assert memory.activations.m_as("byte") == pytest.approx(
+            math.ceil(model.layers / 2) * live * seq_len * model.hidden_dim * 2
+        )
+        fleet = Systems.Clusters.Research_256
+        result = DistributedModel().solve(
+            model, fleet, batch_size=samples * (fleet.total_accelerators // 2),
+            seq_len=seq_len, pp_size=2, microbatch_count=microbatches,
+            activation_recomputation=True,
+        )
+        # DistributedModel includes the default gradient staging buffer.
+        expected_total = memory.total_memory + 0.05 * memory.gradients
+        assert result.node_profile.memory_footprint.m_as("byte") == pytest.approx(expected_total.m_as("byte"))
+
     def test_zero_stage_reduces_model_state_memory(self):
         llama = Models.Language.Llama3_8B
         h100 = Hardware.Cloud.H100
@@ -967,31 +997,79 @@ class TestDistributedModel:
             result = solver.solve(gpt3, cluster, batch_size=32)
         assert result.scaling_efficiency > 0
 
-    def test_tp_training_step_pays_four_allreduces_per_layer(self):
-        """Megatron-LM TP: 2 forward + 2 backward AllReduces per layer of one pipeline stage."""
-        import math
+    @pytest.mark.parametrize("batch_size", [32, 257, 512])
+    def test_data_parallel_step_conserves_global_samples(self, batch_size):
+        from contextlib import nullcontext
 
-        from mlsysim.engine.solvers.distributed import TP_ALLREDUCES_PER_LAYER_TRAINING
+        model = Models.Language.GPT2_Small
+        fleet = Systems.Clusters.Research_256
+        dp = fleet.total_accelerators
+        step = DistributedModel()
+        warning = pytest.warns(UserWarning, match="idle") if batch_size < dp else nullcontext()
+        with warning:
+            result = step.solve(model, fleet, batch_size=batch_size)
+        full = step.solve(model, fleet, batch_size=math.ceil(batch_size / dp) * dp)
+
+        # Synchronous replicas wait for the rank with the longest local batch.
+        assert result.node_profile.latency == full.node_profile.latency
+        assert result.step_latency_total == full.step_latency_total
+        counted = (result.effective_throughput * result.step_latency_total).to_base_units()
+        assert counted.magnitude == pytest.approx(batch_size)
+        ideal_rate = dp * full.node_profile.throughput
+        assert result.scaling_efficiency == pytest.approx((result.effective_throughput / ideal_rate).magnitude)
+
+    def test_optimizer_mfu_counts_useful_global_flops(self):
+        from mlsysim.solvers import ParallelismOptimizer
+
+        model = Models.Language.GPT2_Small
+        fleet = Systems.Clusters.Research_256
+        batch_size = fleet.total_accelerators * 2
+        seq_len = 128
+        result = ParallelismOptimizer().solve(
+            model, fleet, batch_size=batch_size, seq_len=seq_len,
+            max_tp=2, max_pp=2, activation_recomputation=True,
+        )
+        useful_work = 3 * model.inference_flops * seq_len * batch_size
+        cluster_peak = fleet.node.accelerator.compute.peak_flops * fleet.total_accelerators
+        for candidate in result.top_candidates:
+            expected = (useful_work / (cluster_peak * candidate["step_time"])).to_base_units()
+            assert candidate["mfu"] == pytest.approx(expected.magnitude)
+        assert result.best_step_time == min(c["step_time"] for c in result.top_candidates)
+
+    def test_pipeline_layout_requires_one_transformer_layer_per_stage(self):
+        with pytest.raises(ValueError, match="layer"):
+            DistributedModel().solve(
+                Models.Language.GPT2_Small, Systems.Clusters.Research_256, batch_size=256, pp_size=32,
+            )
+
+    @pytest.mark.parametrize("recompute, collectives, passes", [(False, 4, 3), (True, 6, 4)])
+    def test_tp_collectives_and_launches_per_microbatch(self, recompute, collectives, passes):
+        """Each stage repeats its local layer operations for each microbatch."""
         from mlsysim.engine.solvers.utils import _intra_node_latency
-        from mlsysim.physics import calc_ring_allreduce_time
 
         model = Models.Language.Llama3_8B
         cluster = Systems.Clusters.Research_256
         result = DistributedModel().solve(
             model, cluster, batch_size=1024, seq_len=2048, precision="fp16",
             tp_size=8, pp_size=4, microbatch_count=16,
+            activation_recomputation=recompute, layer_overhead_ms=0.01,
         )
         local_batch = 1024 // result.parallelism["dp"]
         activation = local_batch * 2048 * model.hidden_dim * BYTES_FP16
-        one_allreduce = calc_ring_allreduce_time(
-            activation, 8, cluster.node.intra_node_bw, _intra_node_latency(cluster.node)
-        )
-        assert TP_ALLREDUCES_PER_LAYER_TRAINING == 4
+        # Each microbatch pays startup; the sum of its payloads is unchanged.
+        ring_rounds = 2 * (8 - 1)
+        startups = 16 * _intra_node_latency(cluster.node)
+        wire_time = activation / (8 * cluster.node.intra_node_bw)
+        collective_time_across_microbatches = ring_rounds * (startups + wire_time)
         # Stages run concurrently, so a step's wall-clock TP communication
         # covers one stage's layers, not the whole model's.
         layers_per_stage = math.ceil(model.layers / 4)
-        expected = (one_allreduce * 4 * layers_per_stage).m_as("ms")
+        expected = (collective_time_across_microbatches * collectives * layers_per_stage).m_as("ms")
         assert result.tp_communication_latency.m_as("ms") == pytest.approx(expected)
+        expected_launch_ms = 16 * layers_per_stage * passes * 0.01
+        assert result.node_profile.latency_overhead.m_as("ms") == pytest.approx(
+            expected_launch_ms + cluster.node.accelerator.dispatch_tax.m_as("ms")
+        )
 
     def test_replica_step_shares_compute_across_model_parallel_group(self):
         """A sharded 70B step is priced as compute on the TP x PP group, not offload on one GPU."""

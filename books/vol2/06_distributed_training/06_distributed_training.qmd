@@ -2405,12 +2405,12 @@ class CommScalingMath:
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     gradient_gb_str = fmt_memory(_gradient_size, unit=GB, precision=0, commas=False)
-    exposed_step_s_str = fmt_time(exposed_step, unit=second, precision=0, commas=False)
+    exposed_step_s_str = fmt_time(exposed_step, unit=second, precision=1, commas=False)
     t_compute_s_str = fmt_time(t_compute_s, unit=second, precision=1, commas=False)
     batch_tokens_m_str = fmt_tokens(batch_tokens_m * MILLION, scale="M", precision=0, commas=False)
     n_gpus_str = fmt_count(n_gpus, label="GPU")
     local_efficiency_pct_str = fmt_percent(local_efficiency_pct / 100, precision=0, commas=False, style='prose')
-    raw_comm_s_str = fmt_time(raw_comm_s, second, precision=0, commas=False, style='word')
+    raw_comm_s_str = fmt_time(raw_comm_s, second, precision=1, commas=False, style='word')
     overlap_pct_str = fmt_percent(round(overlap_pct) / 100, precision=0, commas=False, style='prose')
     assumed_overlap_pct_str = fmt_percent(_overlap_fraction, precision=0, commas=False, style='prose')
     scaling_efficiency_pct_str = fmt_percent(round(scaling_efficiency * 100) / 100, precision=0, commas=False, style='prose')
@@ -2446,7 +2446,7 @@ These factors interact, so efficiency cannot be inferred from model size or GPU 
 - **AllReduce time**\index{AllReduce}\index{AllReduce!ring algorithm} (for `{python} CommScalingMath.gradient_gb_str` of gradients using ring-AllReduce with overlap):
   `{python} CommScalingMath.t_comm_math` seconds (raw ring transfer takes `{python} CommScalingMath.comm_time_formula_math`, about `{python} CommScalingMath.raw_comm_s_str`; the schedule could hide `{python} CommScalingMath.assumed_overlap_pct_str` of that transfer, but the available compute window caps hidden communication at `{python} CommScalingMath.overlap_pct_str` of raw transfer time)
 
-- **Scaling efficiency**: $\ScalingEfficiency = \PerDeviceComputeTime/(\PerDeviceComputeTime+ \ExposedCommunicationTime)$, which is @eq-distributed-training-scaling-efficiency-fleet with the per-device compute window $\PerDeviceComputeTime= \IronLawComputeTime/\DeviceCount$ and the exposed term standing for $\CommunicationTime(\DeviceCount) + \SynchronizationTime(\DeviceCount) - \OverlappedTime$. Here the numerator is `{python} CommScalingMath.t_compute_s_str` and the complete denominator is `{python} CommScalingMath.exposed_step_s_str`, giving `{python} CommScalingMath.scaling_efficiency_pct_str`. The exposed communication term already subtracts the hidden portion from the raw transfer time and includes collective synchronization; subtracting overlap again would double-count the same saving.
+- **Scaling efficiency**: $\ScalingEfficiency = \PerDeviceComputeTime/(\PerDeviceComputeTime+ \ExposedCommunicationTime)$, which is @eq-distributed-training-scaling-efficiency-fleet with the per-device compute window $\PerDeviceComputeTime= \IronLawComputeTime/\DeviceCount$ and the exposed term standing for $\CommunicationTime(\DeviceCount) + \SynchronizationTime(\DeviceCount) - \OverlappedTime$. Here the numerator is `{python} CommScalingMath.t_compute_s_str` and the complete denominator is `{python} CommScalingMath.exposed_step_s_str`, giving `{python} CommScalingMath.scaling_efficiency_pct_str`. The exposed term already subtracts the overlap from the ring transfer. This bandwidth-only estimate omits collective startup and any extra wait for a slow rank.
 
 **Systems insight**: The low efficiency (`{python} CommScalingMath.scaling_efficiency_pct_str`) shows why naive data parallelism at this scale is insufficient. It is one operating point, fixed by `{python} CommScalingMath.batch_tokens_m_str` per update, `{python} CommScalingMath.n_gpus_str`, and `{python} CommScalingMath.overlap_pct_str` overlap, not a universal threshold. Another cluster size requires recomputing per-device compute time, collective cost, overlap, and topology. A hierarchical reduction, which first reduces inside each node over NVLink so that each InfiniBand port carries only a fraction of the gradient, shrinks the exposed term, and so does a longer compute window per step. @Sec-distributed-training-systems-systems-hybrid-parallelism-12a0 prices both on the reference training step, where memory rather than communication rules out pure data parallelism.
 
@@ -3468,12 +3468,12 @@ class ModelParallelMemoryFacts:
 # │ Goal: Price the "ZeRO-3 regathers every layer" objection for the 175B model
 # │       on the reference fabric (2026-10-07: the opener asserted it without
 # │       a number, so ZeRO-3 looked sufficient).
-# │ Show: ~3 x 350 GB ~ 1.1 TB per worker per step; ~21 s on one NDR port (flat
+# │ Show: three collective phases move 1.03 TB per worker; about 20.7 s on one NDR port (flat
 # │       non-hierarchical ring, ~3x the ~7.3 s per-GPU compute of the shared
 # │       reference step), or ~4.6 s (~64% of compute, 1.5x hierarchical DDP) on
 # │       the 128 x 8 DGX H100 cluster hierarchically before multi-microbatch
 # │       regathers.
-# │ How: per-worker FSDP volume -> 3 x parameter bytes at large N, against the
+# │ How: per-worker FSDP volume = three phases x the nonlocal fraction of the parameter bytes, against the
 # │      local compute time of Scenarios.DenseLLMPretrainingStep, alongside the
 # │      1.5x hierarchical collective bound on the same DGX H100 fleet.
 # │
@@ -3495,7 +3495,7 @@ class Zero3GatherCost:
     hier_ddp_factor = 1.5  # three phases (fwd AG + bwd AG + grad RS) vs DDP's two
 
     # ┌── 2. EXECUTE ──────────────────────────────────────
-    # Forward gather, backward regather, gradient ReduceScatter: about 3x the parameter bytes.
+    # Each of two parameter gathers and one gradient ReduceScatter moves only the nonlocal fraction.
     traffic = scenario.result.gather_traffic
     transfer_time = scenario.result.gather_time
     ratio = (transfer_time / t_compute).to_base_units().magnitude
@@ -3511,13 +3511,15 @@ class Zero3GatherCost:
     hier_share = (hier_time / t_compute).to_base_units().magnitude
 
     # ┌── 3. GUARD ────────────────────────────────────────
+    nonlocal_bytes = _weights * (scenario.n_devices - 1) / scenario.n_devices
+    check(abs((traffic - 3 * nonlocal_bytes).to("byte").magnitude) < 1, "Two gathers and one ReduceScatter each transfer the nonlocal shard bytes")
     check(2.5 < ratio < 3.5, f"Prose says the flat single-port regather takes about 3x the step's computation, got {ratio:.2f}")
     check(4.5 * second < hier_time < 4.8 * second, f"Hierarchical ZeRO-3 pass should be about 4.6 s, got {hier_time.to(second)}")
     check(0.60 < hier_share < 0.70, f"Hierarchical ZeRO-3 pass should be about 64% of compute, got {hier_share:.2f}")
 
     # ┌── 4. OUTPUT ───────────────────────────────────────
-    traffic_tb_str = fmt_memory(traffic, unit=TB, precision=1, commas=False)
-    transfer_time_s_str = fmt_time(transfer_time, 'second', precision=0, commas=False, style='word')
+    traffic_tb_str = fmt_memory(traffic, unit=TB, precision=2, commas=False)
+    transfer_time_s_str = fmt_time(transfer_time, 'second', precision=1, commas=False, style='word')
     ratio_mult_str = fmt_multiple(round(ratio), precision=0, commas=False)
     hier_time_s_str = fmt_time(hier_time, 'second', precision=1, commas=False, style='word')
     hier_share_pct_str = fmt_percent(round(hier_share * 100) / 100, precision=0, commas=False, style='prose')
@@ -3640,7 +3642,7 @@ class MemoryWallAnalysis:
 
 :::
 
-In this example, sharding and checkpointing make the modeled state fit, leaving two distinct reasons to partition the model itself. One is regather traffic. On the `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference cluster, ZeRO-3 moves about `{python} Zero3GatherCost.traffic_tb_str` per worker per step for this model. Priced as a flat, non-hierarchical transfer over one NDR InfiniBand port, that volume takes `{python} Zero3GatherCost.transfer_time_s_str`, about `{python} Zero3GatherCost.ratio_mult_str` as long as each GPU's computation for one training step. Even a hierarchical collective that exploits intra-node NVLink before crossing InfiniBand still takes about `{python} Zero3GatherCost.hier_time_s_str` per pass (roughly `{python} Zero3GatherCost.hier_share_pct_str` of the compute window, or `{python} Zero3GatherCost.hier_ddp_mult_str` the hierarchical DDP exchange priced in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0), and longer still when gradient accumulation cannot hold gathered parameters in memory and regathers them for every microbatch. The other is layer execution, since full sharding gathers parameters on demand without ever splitting a single layer's computation or activations across devices.
+In this example, sharding and checkpointing make the modeled state fit, leaving two distinct reasons to partition the model itself. One is regather traffic. Within the `{python} ModelParallelMemoryFacts.n_gpus_str`-GPU sharding group, each worker keeps its local slice. Two parameter gathers and one gradient ReduceScatter move a total of `{python} Zero3GatherCost.traffic_tb_str` per worker per step. Priced as a flat, non-hierarchical transfer over one NDR InfiniBand port, that volume takes `{python} Zero3GatherCost.transfer_time_s_str`, about `{python} Zero3GatherCost.ratio_mult_str` as long as each GPU's computation for one training step. On the full `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference fleet, the hierarchical estimate uses intra-node NVLink before crossing InfiniBand and takes about `{python} Zero3GatherCost.hier_time_s_str` per pass (roughly `{python} Zero3GatherCost.hier_share_pct_str` of the compute window, or `{python} Zero3GatherCost.hier_ddp_mult_str` the hierarchical DDP exchange priced in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0), and longer still when gradient accumulation cannot hold gathered parameters in memory and regathers them for every microbatch. The other is layer execution, since full sharding gathers parameters on demand without ever splitting a single layer's computation or activations across devices.
 
 Model parallelism instead cuts the computation graph directly, either between sequential layer groups (such as layers 1--4 and layers 5--8) or inside a layer across channels and attention heads. Layer cuts introduce pipeline dependencies that leave downstream devices idle while an upstream stage computes, creating the pipeline bubble that governs utilization for this partition (@sec-distributed-training-systems-systems-pipeline-parallelism-8748). Channel and head cuts, the tensor parallelism of @sec-distributed-training-systems-systems-tensor-parallelism-d76e, address both regather traffic and layer execution by partitioning individual weight matrices across devices. They expose concurrent work within a layer at the price of intra-layer exchanges, which the paired matrix splits developed in that section confine to block boundaries.
 
@@ -5242,9 +5244,9 @@ To see why the combination matters, consider four parallelism configurations for
 # │ Goal: Show which layout makes the 175B job fit on 1,024 H100s and what each
 # │       added axis costs per step, every layout on one step model.
 # │ Show: A (DP 1,024) 2,800 GB/GPU and a 3.1 s raw gradient reduction;
-# │       B (TP 8, DP 128) 350 GB/GPU, 8.42 s, 86 percent; C (TP 8, PP 4, DP 32)
-# │       87.5 GB/GPU, 8.67 s, 84 percent, 24 GB with ZeRO-1; D, the reference
-# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.71 s, 83 percent.
+# │       B (TP 8, DP 128) 350 GB/GPU, 8.44 s, 86 percent; C (TP 8, PP 4, DP 32)
+# │       87.5 GB/GPU, 8.70 s, 83 percent, 24 GB with ZeRO-1; D, the reference
+# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.74 s, 83 percent.
 # │ How: every layout is DistributedModel.solve with the inputs of
 # │      Scenarios.DenseLLMPretrainingStep (NDR fleet, 1,536-sequence batch,
 # │      16-bit, local efficiency, DP overlap, one sequence per microbatch),
@@ -5356,9 +5358,9 @@ class HybridConfigFeasibility:
     check(0.84 < overlap < 0.86, f"Prose quotes 85 percent DP overlap, got {overlap:.3f}")
     check(3.0 < config_a_comm.to(second).magnitude < 3.2 and 0.4 < config_a_exposed.to(second).magnitude < 0.5, "A: ~3.1 s raw, ~0.47 s exposed")
     check(
-        abs((_rb.tp_communication_latency - tp_comm).to(second).magnitude) < 0.01
-        and abs((_rc.tp_communication_latency - tp_comm).to(second).magnitude) < 0.01,
-        "TP time should be ~0.90 s in B, C, and D",
+        abs((_rb.tp_communication_latency - tp_comm).to(second).magnitude) < 1e-9
+        and abs((_rc.tp_communication_latency - tp_comm).to(second).magnitude) < 1e-9,
+        "Layouts B, C and D have identical TP work and startup over an optimizer step",
     )
     check(step_c > step_b, "Prose: C's bubble costs more than its smaller transfer saves")
     check(config_b_efficiency > config_c_efficiency > config_d_efficiency, "Prose: each added axis lowers modeled efficiency slightly")
@@ -5368,8 +5370,8 @@ class HybridConfigFeasibility:
         global_batch % dp_b == 0 and global_batch % dp_c == 0 and global_batch % dp_d == 0, "Prose: B, C, and D receive whole sequences per replica"
     )
     check(
-        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (86, 84, 83),
-        "Prose quotes 86, 84, and 83 percent",
+        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (86, 83, 83),
+        "The displayed efficiencies should round to 86, 83, and 83 percent",
     )
     check(0.03 < step_gap_cd.to(second).magnitude < 0.05, "Prose: D costs about 0.04 s per step more than C with ZeRO-1")
 

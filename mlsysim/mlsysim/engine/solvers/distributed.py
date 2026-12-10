@@ -67,20 +67,15 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         )
 
     precision, bpp = resolve_precision(precision)
-    peak_flops = accelerator.compute.precision_flops.get(precision, accelerator.compute.peak_flops)
+    peak_flops = accelerator.peak_for_precision(precision)
     graph = model.lower(bpp)
 
     # 1. Step compute shared across the replica's accelerators.
     tokens_per_sample = seq_len if is_transformer else 1
-    sample_ops = graph.total_ops * tokens_per_sample
-    if include_attention_flops and is_transformer:
-        from ...physics.transformer import calc_attention_matmul_flops
-        n_heads = model.heads or 32
-        head_dim = model.head_dim or (model.hidden_dim or 4096) // n_heads
-        attn_fwd_ops = calc_attention_matmul_flops(
-            model.layers, n_heads * head_dim, seq_len, seq_len, 1
-        ) / 2
-        sample_ops = sample_ops + attn_fwd_ops
+    sample_ops = (
+        model.training_forward_ops(seq_len, include_attention_flops=include_attention_flops)
+        if is_transformer else graph.total_ops
+    )
     ops_multiplier = 4 if activation_recomputation else 3
     model_ops = sample_ops * 3 * local_batch
     hardware_ops = sample_ops * ops_multiplier * local_batch
@@ -98,16 +93,14 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         if is_lora:
             lora_params = 2 * _LORA_RANK * (model.hidden_dim or 4096) * 4 * model.layers
             trainable_fraction = min(lora_params / model.parameters.m_as("count"), 1.0)
-        # Under 1F1B the first stage holds activations for up to pp_size
-        # microbatches at once, each local_batch / microbatch_count samples.
-        in_flight_divisor = max(1, microbatch_count // pp_size) if pp_size > 1 else 1
         memory = TrainingMemoryModel().solve(
-            model, accelerator, batch_size=local_batch * dp_size, seq_len=seq_len,
+            model, accelerator, batch_size=batch_size, seq_len=seq_len,
             precision=precision,
             activation_checkpointing="full" if activation_recomputation else "selective",
             tp_size=tp_size, pp_size=pp_size, dp_size=dp_size, ep_size=ep_size,
             zero_stage=zero_stage,
-            gradient_accumulation_steps=gradient_accumulation_steps * in_flight_divisor,
+            gradient_accumulation_steps=gradient_accumulation_steps,
+            pipeline_microbatches=microbatch_count,
             trainable_fraction=trainable_fraction,
         )
         memory_footprint = memory.total_memory
@@ -175,7 +168,9 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
 
     # 4. Latency, utilization, and energy for the replica step.
     dispatch_tax = accelerator.dispatch_tax
-    layer_tax = Q_((getattr(model, "layers", 1) or 1) * layer_overhead_ms * 3, "ms")
+    layers_per_stage = math.ceil((getattr(model, "layers", None) or 1) / pp_size)
+    launches_per_layer = gradient_accumulation_steps * microbatch_count * ops_multiplier
+    layer_tax = Q_(layers_per_stage * launches_per_layer * layer_overhead_ms, "ms")
     latency = max(compute_time.magnitude, memory_time.magnitude) * ureg.ms + dispatch_tax + layer_tax
     latency_s = latency.to("s")
     replica_peak = peak_flops * replica_accelerators
@@ -185,7 +180,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         power = accelerator.tdp * (cal.ENERGY_IDLE_FRACTION + cal.ENERGY_DYNAMIC_FRACTION * hfu)
         energy = (power * replica_accelerators * latency_s).to("J")
     else:
-        energy = Q_("0 J")
+        energy = Q_(float("nan"), "J")
 
     fits = "fits" if feasible else "exceeds"
     trace = [
@@ -244,8 +239,9 @@ class DistributedModel(ForwardModel):
       replica's TP * PP * EP accelerators, with per-accelerator sharded
       training state deciding feasibility.
     - exposed communication = DP gradient collective + TP activation
-      collectives (4 AllReduces per layer per training step: 2 forward,
-      2 backward) + EP token all-to-all, optionally reduced by overlap.
+      collectives (2 forward and 2 backward AllReduces per layer per
+      microbatch, plus 2 for full forward recomputation) + EP token
+      all-to-all, optionally reduced by overlap.
     - total step latency = local compute + exposed communication + pipeline
       bubble, adjusted by explicit congestion and straggler multipliers.
     """
@@ -253,7 +249,7 @@ class DistributedModel(ForwardModel):
     produces = DistributedResult
     _fallacies = {
         "Doubling GPUs halves training time": "Reality: communication overhead grows with N. Amdahl's Law always applies — there is a serial fraction (AllReduce, pipeline bubble) that limits speedup.",
-        "Tensor parallelism is free within a node": "Reality: a training step with TP requires 4 AllReduce operations per layer on activations and their gradients (2 forward, 2 backward) over NVLink. At TP=8 on H100, this can consume 10-20% of step time.",
+        "Tensor parallelism is free within a node": "Each microbatch runs two forward and two backward AllReduces per layer. Full recomputation repeats the two forward collectives. Each collective incurs link startup and transfer time.",
         "More data parallelism is always better": "Reality: beyond the critical batch size (McCandlish et al. 2018), additional DP provides diminishing returns in convergence per step.",
     }
 
@@ -290,7 +286,9 @@ class DistributedModel(ForwardModel):
         fleet : Fleet
             The hardware cluster and network topology.
         batch_size : int
-            Global batch size.
+            Total samples across data-parallel replicas. With an uneven split,
+            the largest local batch determines step time. Fleet throughput counts
+            the submitted samples once.
         precision : str
             Numerical precision (fp16, fp32, int8).
         efficiency : float
@@ -307,12 +305,16 @@ class DistributedModel(ForwardModel):
         v_stages : int
             Number of virtual stages for interleaved pipeline schedules.
         microbatch_count : int
-            Number of microbatches (M). Increasing M reduces the pipeline
-            bubble but increases synchronization overhead.
+            Pipeline schedule slots per replica. More slots reduce the modeled
+            pipeline bubble. Each slot incurs tensor-parallel collective startup,
+            including slots beyond the number of local samples.
         topology_override : str, optional
-            Force a specific topology (ring, tree).
+            Reserved for topology selection. Supplying this parameter currently
+            leaves the collective calculation unchanged.
         zero_stage : int
-            ZeRO optimization stage (0, 1, 2, 3) for sharding memory and altering DP comms.
+            ZeRO stage (0, 1, 2, 3) for sharding resident training state.
+            Step timing uses a gradient AllReduce proxy at every stage and
+            excludes explicit ZeRO-3 parameter gathers.
         is_lora : bool
             Whether using Low-Rank Adaptation (PEFT).
         activation_recomputation : bool
@@ -320,19 +322,21 @@ class DistributedModel(ForwardModel):
         overlap_comm : bool
             Whether to overlap DP communication with backward pass compute.
         overlap_efficiency : float
-            Fraction of communication hidden behind compute (0.0-1.0).
+            Maximum fraction of DP communication eligible for overlap (0.0-1.0).
+            The final accumulation microstep's backward compute bounds the actual overlap.
             Default 0.85 is an assumed modeling input, not a measured guarantee.
         congestion_factor : float
             Multiplicative factor on communication time to account for
             network congestion (1.0 = ideal, 1.5-2.0 = shared fabric,
             2.0-3.0 = oversubscribed multi-tenant).
         straggler_factor : float
-            Multiplier on final step latency; positive, with one meaning no stretch.
+            Multiplier of at least one on final step latency.
         moe_routing_imbalance_factor : float
             Multiplier on routed MoE token traffic. A value of 1.0 is perfectly
             balanced routing; values above 1.0 approximate hot experts.
         gradient_accumulation_steps : int
-            Positive count of microsteps per DP synchronization.
+            Sequential accumulation microsteps in the supplied global batch.
+            Each repeats the pipeline schedule; the optimizer update synchronizes gradients once.
         seq_len : int
             Sequence length for memory calculation.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
@@ -376,6 +380,9 @@ class DistributedModel(ForwardModel):
         ...     Systems.Clusters.Research_256, batch_size=256)
         >>> result.step_latency_total.m_as("second") > 0
         True
+        >>> from math import isclose
+        >>> isclose((result.effective_throughput * result.step_latency_total).m_as(""), 256)
+        True
         """
         # 0. Input validation
         from ...core._validation import validate_at_least, validate_range, validate_nonnegative
@@ -383,9 +390,12 @@ class DistributedModel(ForwardModel):
         validate_at_least(pp_size, 1, "pp_size")
         validate_at_least(ep_size, 1, "ep_size")
         validate_at_least(batch_size, 1, "batch_size")
+        validate_at_least(microbatch_count, 1, "microbatch_count")
         validate_at_least(gradient_accumulation_steps, 1, "gradient_accumulation_steps")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_range(overlap_efficiency, 0.0, 1.0, "overlap_efficiency")
+        validate_at_least(congestion_factor, 1.0, "congestion_factor")
+        validate_at_least(straggler_factor, 1.0, "straggler_factor")
         validate_at_least(moe_routing_imbalance_factor, 1.0, "moe_routing_imbalance_factor")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
 
@@ -402,11 +412,16 @@ class DistributedModel(ForwardModel):
                 f"Infeasible 4D Parallelism: TP({tp_size}) * PP({pp_size}) * EP({ep_size}) "
                 f"must divide total accelerators ({n_accelerators}) exactly."
             )
+        if isinstance(model, TransformerWorkload) and pp_size > model.layers:
+            raise ValueError(
+                f"Pipeline parallelism ({pp_size} stages) exceeds the transformer's {model.layers} layers."
+            )
         dp_size = n_accelerators // parallel_group_size
 
         # 2. Replica Performance (Computation)
         # Global batch is divided by DP size (TP/PP/EP split the model, not the batch).
-        local_batch = max(1, batch_size // dp_size)
+        # Synchronous DP is gated by the largest local batch when the split is uneven.
+        local_batch = math.ceil(batch_size / dp_size)
         if batch_size < dp_size:
             import warnings
             warnings.warn(
@@ -482,26 +497,17 @@ class DistributedModel(ForwardModel):
                     n_nodes=nodes_spanned,
                     gpus_per_node=ranks_per_node,
                     intra_node_bw=fleet.node.intra_node_bw,
+                    intra_node_lat=_intra_node_latency(fleet.node),
                     inter_node_bw=inter_node_bw,
                     inter_node_lat=_inter_node_latency(fleet.fabric)
                 )
         else:
             t_comm_dp = Q_("0 ms")
 
-        # TP Communication (activation AllReduce, intra-node NVLink)
-        # Megatron-LM places one AllReduce after the attention block and one
-        # after the MLP block in the forward pass, and their conjugates (the
-        # f operators) all-reduce the activation gradients in the backward
-        # pass: "two all-reduces in the forward path and two in the backward
-        # path" per layer (Shoeybi et al. 2019, arXiv 1909.08053, p.4).
-        # DistributedModel prices a training step (Engine.solve is_training=True),
-        # so every layer pays 4 AllReduces. (Fixed 2026-09-15: the model counted
-        # only the 2 forward-path AllReduces, halving TP communication.)
-        # Each AllReduce is a separate collective with its own ring latency
-        # (alpha) term, over batch_size * seq_len * hidden_dim * precision_bytes.
-        # NOTE: This analytical model evaluates TP AllReduces as sequential to establish
-        # a conservative upper bound. In practice, modern frameworks overlap this
-        # communication with the next layer's computation to reduce exposed latency.
+        # Each layer runs Megatron's forward and backward collectives for every
+        # microbatch. Full recomputation repeats the forward collectives too.
+        # Split the payload across microbatches but charge ring startup on each
+        # call. The model serializes these collectives within a pipeline stage.
         if tp_size > 1:
             _, bpp = resolve_precision(precision)
             hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
@@ -510,7 +516,7 @@ class DistributedModel(ForwardModel):
             # communication covers one stage's layers (fixed 2026-09-15; it
             # charged every layer of the model to every stage).
             n_layers = math.ceil((getattr(model, 'layers', 1) or 1) / pp_size)
-            activation_bytes_per_allreduce = local_batch * seq_len * hidden_dim * bpp.magnitude * ureg.byte
+            activation_bytes = local_batch * seq_len * hidden_dim * bpp
             # Select bandwidth: NVLink if TP fits within a node, IB if it spans nodes
             if tp_size <= fleet.node.accelerators_per_node:
                 tp_bw = fleet.node.intra_node_bw
@@ -518,12 +524,16 @@ class DistributedModel(ForwardModel):
             else:
                 tp_bw = fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio
                 tp_lat = _inter_node_latency(fleet.fabric)
+            collectives_per_layer = TP_ALLREDUCES_PER_LAYER_TRAINING
+            if activation_recomputation:
+                collectives_per_layer += TP_ALLREDUCES_PER_LAYER_FORWARD
+            launches = microbatch_count * gradient_accumulation_steps
             t_comm_tp = calc_ring_allreduce_time(
-                activation_bytes_per_allreduce,
+                activation_bytes / launches,
                 tp_size,
                 tp_bw,
                 tp_lat
-            ) * TP_ALLREDUCES_PER_LAYER_TRAINING * n_layers  # sequential, conservative upper bound
+            ) * launches * collectives_per_layer * n_layers
         else:
             t_comm_tp = Q_("0 ms")
 
@@ -575,28 +585,25 @@ class DistributedModel(ForwardModel):
         t_comm_ep = t_comm_ep * congestion_factor
         total_comm_latency = t_comm_dp + t_comm_tp + t_comm_ep
 
-        # Gradient accumulation: communication happens once per N micro-steps,
-        # so amortize DP communication cost across accumulation steps.
-        if gradient_accumulation_steps > 1:
-            t_comm_dp = t_comm_dp / gradient_accumulation_steps
-            # Update total_comm_latency to reflect the amortized DP cost
-            total_comm_latency = t_comm_dp + t_comm_tp + t_comm_ep
-
         if overlap_comm:
-            # Overlap DP communication with backward pass compute.
-            # overlap_efficiency=1.0 means perfect overlap (theoretical best).
-            # Default 0.85 reflects real framework behavior (Megatron-LM).
-            exposed_dp_latency = t_comm_dp * (1 - overlap_efficiency)
+            # Gradients synchronize once per optimizer update. Only backward
+            # compute in its last accumulation microstep can hide that exchange.
+            passes = 4 if activation_recomputation else 3
+            backward_window = node_perf.latency_compute * (passes - 1) / passes / gradient_accumulation_steps
+            exposed_dp_latency = t_comm_dp - min(t_comm_dp * overlap_efficiency, backward_window)
             step_latency_total = node_perf.latency + exposed_dp_latency + t_comm_tp + t_comm_ep + t_bubble
         else:
             step_latency_total = node_perf.latency + total_comm_latency + t_bubble
 
         # Straggler effect: BSP training is gated by the slowest worker.
         # Source: Dean & Barroso (2013), "The Tail at Scale"
-        if straggler_factor > 1.0:
-            step_latency_total = step_latency_total * straggler_factor
+        step_latency_total = step_latency_total * straggler_factor
 
-        scaling_efficiency = (node_perf.latency / step_latency_total).to_base_units().magnitude
+        # The largest local batch sets the step time. Use the submitted global
+        # batch in the numerator so idle ranks and uneven splits add no samples.
+        effective_throughput = (batch_size / step_latency_total).to("1/s")
+        ideal_throughput = dp_size * node_perf.throughput
+        scaling_efficiency = (effective_throughput / ideal_throughput).to_base_units().magnitude
 
         constraint_trace = [
             (
@@ -620,8 +627,7 @@ class DistributedModel(ForwardModel):
             bubble_fraction=bubble_fraction,
             step_latency_total=step_latency_total,
             scaling_efficiency=scaling_efficiency,
-            # node_perf.throughput is one replica's samples/s; DP replicas add up.
-            effective_throughput=(dp_size * node_perf.throughput * scaling_efficiency),
+            effective_throughput=effective_throughput,
             parallelism={"dp": dp_size, "tp": tp_size, "pp": pp_size, "ep": ep_size},
         )
 
@@ -907,14 +913,14 @@ class ParallelismOptimizer(BaseOptimizer):
         Exhaustive sweep over power-of-two TP and PP degrees with
         ``TP * PP * DP = total_accelerators``. TP is capped at the node size
         by default (tensor parallelism needs NVLink-class bandwidth).
-        Candidates are pre-screened for memory feasibility — per-GPU weights
-        plus same-size gradients must fit in 90% of HBM capacity, with
-        weights sharded by TP*PP — then each survivor is priced with
-        ``DistributedModel``, dropped if its replica's training state
-        (activations included) does not fit, and ranked by
-        ``MFU = scaling_efficiency * efficiency``. Pipelined candidates use
-        one-sample microbatches (``microbatch_count`` = per-replica batch),
-        the schedule that minimizes both the bubble and in-flight activations.
+        A first screen requires per-device weights, gradients, and Adam state
+        to fit within 90% of HBM under ZeRO stage 0. For each survivor,
+        ``DistributedModel`` checks total modeled memory, including activations
+        and communication buffers, against the full device capacity. Pipelined
+        candidates use one-sample microbatches. The search ranks feasible
+        layouts by useful model FLOPs divided by elapsed step time and aggregate
+        peak FLOP/s. Repeating the forward pass adds elapsed time while the useful
+        FLOP count stays fixed.
 
         Parameters
         ----------
@@ -927,8 +933,7 @@ class ParallelismOptimizer(BaseOptimizer):
         precision : str
             Numerical precision.
         efficiency : float
-            Single-node software efficiency in (0, 1]; multiplied by the
-            distributed scaling efficiency to form the MFU objective.
+            Single-node software efficiency in (0, 1] applied to the compute roof.
         max_tp : int, optional
             Cap on tensor-parallel degree (default: accelerators per node).
         max_pp : int, optional
@@ -957,7 +962,8 @@ class ParallelismOptimizer(BaseOptimizer):
 
         Notes
         -----
-        Equation: maximize ``efficiency * scaling_efficiency`` over power-of-two
+        Equation: maximize useful model FLOPs per step divided by fleet peak
+        FLOP/s and elapsed step time, searching over power-of-two
         TP/PP layouts with integer ``DP = N/(TP*PP)`` and EP fixed to one.
         Assumptions: homogeneous fleet, one-sample pipeline microbatches, and the
         underlying distributed solver's communication and memory approximations.
@@ -981,80 +987,63 @@ class ParallelismOptimizer(BaseOptimizer):
         n_gpus = fleet.total_accelerators
         gpus_per_node = fleet.node.accelerators_per_node
 
-        # 1. Generate search space (all valid factorizations of n_gpus)
-        # We simplify to: TP * PP * DP = total_gpus (EP=1 for now)
+        from ...core._validation import validate_at_least, validate_range
+
+        precision, bpp = resolve_precision(precision)
+        validate_at_least(batch_size, 1, "batch_size")
+        validate_at_least(seq_len, 1, "seq_len")
+        validate_range(efficiency, 1e-9, 1.0, "efficiency")
+        limit_tp = gpus_per_node if max_tp is None else max_tp
+        limit_pp = n_gpus if max_pp is None else max_pp
+        for name, limit in (("max_tp", limit_tp), ("max_pp", limit_pp)):
+            if not isinstance(limit, int) or limit < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if isinstance(model, TransformerWorkload):
+            limit_pp = min(limit_pp, model.layers)
+
+        # The 90% policy applies to static state at the requested precision.
+        # With no parameter count, use the model's FP16-equivalent footprint
+        # to infer the number of parameters for the Adam-state approximation.
+        weights = model.size_in_bytes(bpp)
+        if model.parameters is None:
+            n_params = model.size_in_bytes().m_as("byte") / 2
+        else:
+            n_params = model.parameters.m_as("count")
+        optimizer_state = Q_(n_params * cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
+        static_state = 2 * weights + optimizer_state
+        static_budget = fleet.node.accelerator.memory.capacity * 0.9
+
+        tp_options = [2**i for i in range(min(limit_tp, n_gpus).bit_length())]
+        pp_options = [2**i for i in range(min(limit_pp, n_gpus).bit_length())]
         candidates = []
-
-        # Heuristic constraints
-        limit_tp = max_tp or gpus_per_node
-        limit_pp = max_pp or n_gpus
-
         dist_model = DistributedModel()
-
-        # Discrete search
-        tp_options = [2**i for i in range(10) if 2**i <= limit_tp]
-        pp_options = [2**i for i in range(10) if 2**i <= limit_pp]
-
         for tp in tp_options:
             for pp in pp_options:
-                if (tp * pp) > n_gpus: continue
-                if n_gpus % (tp * pp) != 0: continue
-
-                dp = n_gpus // (tp * pp)
-
-                try:
-                    # Memory feasibility: per-GPU training state must fit in HBM.
-                    # TP shards weights across tp GPUs; PP shards layers across pp
-                    # stages. The state is weights + gradients (same width) + Adam
-                    # optimizer state (FP32 master + moments, ~12 B/param =
-                    # ~6x the FP16 weight bytes), sharded by model parallelism to
-                    # match the zero_stage=0 convention DistributedModel.solve uses
-                    # below. Activations are intentionally EXCLUDED: this optimizer
-                    # searches the parallelism split, not the microbatch /
-                    # gradient-accumulation that sizes activations, so it cannot
-                    # bound that term without exploding at the full global batch.
-                    # (The previous gate counted only weights+gradients and so
-                    # admitted configs that OOM the instant optimizer state is
-                    # allocated — the dominant training-memory term for Adam.)
-                    per_gpu_weights = model.size_in_bytes() / tp / pp
-                    per_gpu_grads = per_gpu_weights  # gradients same width as weights
-                    try:
-                        from .. import calibration as cal
-                        n_params = model.parameters.to(ureg.count).magnitude
-                        per_gpu_opt = (n_params * cal.TRAINING_OPTIMIZER_BYTES_ADAM / (tp * pp)) * ureg.byte
-                    except Exception:
-                        per_gpu_opt = per_gpu_weights * 6.0  # Adam ~6x FP16 weight bytes
-                    per_gpu_mem = per_gpu_weights + per_gpu_grads + per_gpu_opt
-                    gpu_capacity = fleet.node.accelerator.memory.capacity
-                    if per_gpu_mem > gpu_capacity * 0.9:
-                        continue  # Infeasible: training state does not fit in GPU memory
-
-                    # Evaluate this config
-                    res = dist_model.solve(
-                        model, fleet, batch_size=batch_size,
-                        precision=precision, efficiency=efficiency,
-                        tp_size=tp, pp_size=pp, overlap_comm=overlap_comm,
-                        seq_len=seq_len,
-                        activation_recomputation=activation_recomputation,
-                        microbatch_count=max(1, batch_size // dp) if pp > 1 else 1,
-                    )
-                    if not res.node_profile.feasible:
-                        continue  # Infeasible once activations are counted
-
-                    # Store candidate
-                    candidates.append({
-                        "config": {"tp": tp, "pp": pp, "dp": dp},
-                        "mfu": (res.scaling_efficiency * efficiency),
-                        "throughput": res.effective_throughput,
-                        "step_time": res.step_latency_total
-                    })
-                except Exception:
+                model_ranks = tp * pp
+                if n_gpus % model_ranks or static_state / model_ranks > static_budget:
                     continue
+                dp = n_gpus // model_ranks
+                res = dist_model.solve(
+                    model, fleet, batch_size=batch_size,
+                    precision=precision, efficiency=efficiency,
+                    tp_size=tp, pp_size=pp, overlap_comm=overlap_comm,
+                    seq_len=seq_len,
+                    activation_recomputation=activation_recomputation,
+                    microbatch_count=math.ceil(batch_size / dp) if pp > 1 else 1,
+                )
+                if not res.node_profile.feasible:
+                    continue
+                candidates.append({
+                    "config": {"tp": tp, "pp": pp, "dp": dp},
+                    "mfu": res.scaling_efficiency * res.node_profile.mfu,
+                    "throughput": res.effective_throughput,
+                    "step_time": res.step_latency_total,
+                })
 
         if not candidates:
             raise ValueError(
                 "No valid parallelism configuration: no TP x PP x DP split of this cluster "
-                "fits its training state (activations included) in accelerator memory. "
+                "meets the 90% static-state budget and fits its activations and buffers in accelerator memory. "
                 "Enable activation_recomputation, lower batch_size or seq_len, or add accelerators."
             )
 

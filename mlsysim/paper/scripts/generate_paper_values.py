@@ -590,7 +590,7 @@ def section_anchors(V: Values) -> None:
     V.pct("AnchorThreeMfuAtHighEtaPct", d_high.scaling_efficiency * d_high.node_profile.mfu, "A3 MFU with eta=0.55")
 
     h100_cap_gb = Hardware.Cloud.H100.memory.capacity.m_as("GB")
-    V.pct("AnchorThreeMemoryOverCapPct", (a3["memory_gb"] - h100_cap_gb) / h100_cap_gb, "(A3 memory - H100 cap) / H100 cap", nd=1)
+    V.num("AnchorThreeHbmMarginGB", h100_cap_gb - a3["memory_gb"], "registry H100 capacity minus A3 modeled footprint (decimal GB)", nd=1)
     V.num("AnchorThreeLayers", Models.Language.Llama3_405B.layers, "Models.Language.Llama3_405B.layers")
     V.num("AnchorThreeEtaLow", 0.45, "low eta sweep", nd=2)
     V.num("AnchorThreeEtaHigh", 0.55, "high eta sweep", nd=2)
@@ -709,6 +709,8 @@ def section_energy(V: Values) -> None:
     pair("EnergyMoeTdpModeled", "moe_b1_rated_modeled", ratio(), f"TDP x ServingModel ITL / measured decode energy, Mixtral-8x7B batch 1 ({src})")
     pair("EnergyIdle", "idle_over_tdp", pct(0), "idle_power_w / registry TDP, every row of the four tests")
     pair("EnergyDecodeLead", "h200_decode_lead", pct(0), "1 - H200 / next-lowest mean measured decode energy, tests with the H200")
+    V.num("EnergyPrefillRanked", e["prefill_ranked"], "prefill comparisons where both modeled-time estimates favor the H200 over the H100")
+    V.num("EnergyPrefillPairs", e["prefill_pairs"], "prefill comparisons with both H100 and H200, counting each seed separately")
     V.num("EnergyOtherClear", e["other_clear"], "prefill and training comparisons won on every pairing of boards, tests with the H200 (seed test per seed)")
     V.num("EnergyOtherTotal", e["other_total"], "prefill and training comparisons, tests with the H200 (seed test per seed)")
     pair("EnergyOtherLead", "other_h200_lead", pct(0),"1 - H200 / next-lowest mean measured energy where the H200 wins on every pairing")
@@ -732,20 +734,19 @@ def section_walls(V: Values) -> None:
     V.section("Walls")
     llama70, llama8 = Models.Language.Llama3_70B, Models.Language.Llama3_8B
 
-    # Wall 4: attention share of prefill FLOPs, recovered from ServingModel's TTFT.
-    peak16 = H100.compute.precision_flops.get("fp16", H100.compute.peak_flops)
+    # Count operations directly. A bandwidth-limited TTFT cannot be inverted
+    # to recover a FLOP count, even when the compute efficiency is known.
     for m_obj, m_id, m_tag, seq, word, nd in (
         (llama70, "Llama3_70B", "SeventyB", 1024, "OneK", 1),
         (llama8, "Llama3_8B", "EightB", 1024, "OneK", 1),
         (llama70, "Llama3_70B", "", 8192, "EightK", 0),
         (llama70, "Llama3_70B", "", 32768, "ThirtyTwoK", 0),
     ):
-        eta = 0.5
-        sv = ServingModel().solve(m_obj, H100, seq_len=seq, batch_size=1, precision="fp16", efficiency=eta)
-        ops = ((sv.ttft - H100.dispatch_tax) * peak16 * eta).m_as("flop")
-        share = 1.0 - 2 * m_obj.parameters.m_as("count") * seq / ops
+        linear = physics_pkg.calc_transformer_decode_flops(m_obj.effective_compute_parameters, seq)
+        attention = physics_pkg.calc_attention_matmul_flops(m_obj.layers, m_obj.heads * m_obj.head_width, seq, seq / 2)
+        share = (attention / (linear + attention)).m_as("")
         V.pct(f"WallFourAttnShare{word}{m_tag}Pct", share,
-              f"1 - 2PS / prefill_ops, prefill_ops = (ServingModel().solve({m_id}, H100, seq_len={seq}).ttft - dispatch_tax) x FP16 peak x 0.5", nd=nd)
+              f"{m_id}: causal attention FLOPs / (linear + attention FLOPs), one prompt of {seq} tokens", nd=nd)
     V.num("WallFourAttnSeqShort", 8192, "scenario input")
     V.num("WallFourAttnSeqLong", 32768, "scenario input")
 
@@ -1207,11 +1208,13 @@ def section_listings(V: Values) -> None:
         V.num(f"ScenarioAMfuBatch{w}", p.mfu, src + ".mfu", nd=3)
 
     fleet = Systems.Clusters.Research_256  # Scenario B
-    d = DistributedModel().solve(llama70, fleet, batch_size=1024, seq_len=2048, tp_size=8, pp_size=1, activation_recomputation=True)
+    d = DistributedModel().solve(llama70, fleet, batch_size=1024, seq_len=2048, tp_size=8, pp_size=2,
+                                 microbatch_count=8, activation_recomputation=True)
+    require(d.node_profile.feasible, "Scenario B: each stage must fit before computing job emissions")
     days = (d.step_latency_total * (1e12 / (1024 * 2048))).m_as("day")
     mfu_est = d.scaling_efficiency * d.node_profile.mfu
     s = SustainabilityModel().solve(fleet, duration_days=days, datacenter=Infrastructure.Datacenters.Iowa_Reference, mfu=mfu_est)
-    V.num("ScenarioBDays", days, "DistributedModel().solve(Llama3_70B, Research_256, batch_size=1024, seq_len=2048, tp_size=8, activation_recomputation=True).step_latency_total x 1e12/(1024 x 2048)")
+    V.num("ScenarioBDays", days, "DistributedModel().solve(Llama3_70B, Research_256, batch_size=1024, seq_len=2048, tp_size=8, pp_size=2, microbatch_count=8, activation_recomputation=True).step_latency_total x 1e12/(1024 x 2048)")
     V.num("ScenarioBCarbonTonnes", s.carbon_footprint_kg / 1e3, "SustainabilityModel().solve(Research_256, ScenarioBDays, Iowa_Reference, mfu=d.scaling_efficiency * d.node_profile.mfu).carbon_footprint_kg / 1e3", nd=1)
 
     demand = Q_(SC_DEMAND_IMG_PER_S, "1/s") * S2_SAMPLE_SIZE  # Scenario C
@@ -1271,11 +1274,12 @@ def section_listings(V: Values) -> None:
     # One-sequence microbatches: 4,096 sequences over DP = 8,192 / (8 x 4) = 256 leaves 16 per replica.
     compose_microbatches = 4096 // (f8k.total_accelerators // (8 * 4))
     perf = DistributedModel().solve(frontier, f8k, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096,
-                                    microbatch_count=compose_microbatches)
+                                    microbatch_count=compose_microbatches, zero_stage=1)
+    require(perf.node_profile.feasible, "Solver composition: each stage must fit before computing job cost")
     duration = (perf.step_latency_total * (opt.optimal_tokens.m_as("count") / (4096 * 4096))).m_as("day")
     tco = EconomicsModel().solve(f8k, duration_days=duration)
     V.num("ListingComposePstarB", opt.optimal_parameters.m_as("count") / 1e9, "ScalingModel().solve(Q_('4e24 flop')).optimal_parameters / 1e9")
-    V.pct("ListingComposeScalingEffPct", perf.scaling_efficiency, "DistributedModel().solve(Frontier-Model, Frontier_8K, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096, microbatch_count=16).scaling_efficiency")
+    V.pct("ListingComposeScalingEffPct", perf.scaling_efficiency, "DistributedModel().solve(Frontier-Model, Frontier_8K, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096, microbatch_count=16, zero_stage=1).scaling_efficiency")
     V.num("ListingComposeMicrobatches", compose_microbatches, "4096 // (Frontier_8K.total_accelerators // 32)")
     V.num("ListingComposeDays", duration, "step_latency_total x optimal_tokens / (4096 x 4096)", nd=1)
     V.num("ListingComposeTcoUSD", tco.tco_usd, "EconomicsModel().solve(Frontier_8K, duration_days=ListingComposeDays).tco_usd")

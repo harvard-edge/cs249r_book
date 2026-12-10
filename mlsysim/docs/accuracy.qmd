@@ -1,313 +1,59 @@
 ---
 title: "Accuracy & Validation"
-subtitle: "How Closely MLSys·im Predictions Match Real Hardware"
+subtitle: "What the published comparisons establish, and how to check a new workload."
 ---
-MLSys·im is a **first-order analytical model**. It predicts performance from closed-form equations, not from cycle-accurate simulation or empirical measurement. This page documents where those predictions are accurate, where they diverge, and what drives the gap.
+
+A roofline calculation can tell you how long a specified number of operations would take at a given compute rate. To check that estimate against a GPU run, the operation count, sustained rate, and timed portion of the run must describe the same work.
 
 ```{python}
 #| echo: false
 #| output: false
-import mlsysim
-from mlsysim import Hardware, Models, Infrastructure, Literature
-from mlsysim.solvers import SingleNodeModel, ServingModel
 from mlsysim.engine.empirical import (
     RESNET50_A100_TRAIN_BS256,
     RESNET50_H100_TRAIN_BS256,
     LLAMA3_8B_H100_BS1_ITL,
     GPT3_175B_TRAINING_FLOPS,
 )
-from mlsysim.engine.calibration import DEFAULT_COMPUTE_EFFICIENCY, REFERENCE_MFU_SUSTAINED
 from mlsysim.physics import calc_transformer_training_flops
+from mlsysim.solvers import SingleNodeModel, ServingModel
 
-_a100 = Hardware.Cloud.A100
-_h100 = Hardware.Cloud.H100
-_rn50 = Models.Vision.ResNet50
-_l8 = Models.Language.Llama3_8B
-_gpt3 = Models.Language.GPT3
+_a100 = RESNET50_A100_TRAIN_BS256
+_h100 = RESNET50_H100_TRAIN_BS256
+_decode = LLAMA3_8B_H100_BS1_ITL
+_gpt3 = GPT3_175B_TRAINING_FLOPS
 
-_r_a100_tr = SingleNodeModel().solve(
-    RESNET50_A100_TRAIN_BS256.workload,
-    RESNET50_A100_TRAIN_BS256.hardware,
-    **RESNET50_A100_TRAIN_BS256.solver_kwargs,
-)
-_pred_a100_tr = _r_a100_tr.throughput.to("1/s").magnitude
-_meas_a100_tr = float(RESNET50_A100_TRAIN_BS256.target)
-_err_a100_tr = (_pred_a100_tr - _meas_a100_tr) / _meas_a100_tr * 100
+def training_rate(anchor):
+    profile = SingleNodeModel().solve(anchor.workload, anchor.hardware, **anchor.solver_kwargs)
+    return profile.throughput.to("1/s").magnitude
 
-_r_h100_tr = SingleNodeModel().solve(
-    RESNET50_H100_TRAIN_BS256.workload,
-    RESNET50_H100_TRAIN_BS256.hardware,
-    **RESNET50_H100_TRAIN_BS256.solver_kwargs,
-)
-_pred_h100_tr = _r_h100_tr.throughput.to("1/s").magnitude
-_meas_h100_tr = float(RESNET50_H100_TRAIN_BS256.target)
-_err_h100_tr = (_pred_h100_tr - _meas_h100_tr) / _meas_h100_tr * 100
-
-_r_h100_inf = SingleNodeModel().solve(_rn50, _h100, batch_size=256, precision="int8", efficiency=0.5)
-_pred_h100_inf = _r_h100_inf.throughput.to("1/s").magnitude
-_meas_h100_inf = float(Literature.Benchmarks.ResNet50H100InferenceOfflinePerGpu)
-_err_h100_inf = (_pred_h100_inf - _meas_h100_inf) / _meas_h100_inf * 100
-
-_r_l8_b1 = ServingModel().solve(
-    LLAMA3_8B_H100_BS1_ITL.workload,
-    LLAMA3_8B_H100_BS1_ITL.hardware,
-    **LLAMA3_8B_H100_BS1_ITL.solver_kwargs,
-)
-_pred_l8_b1_itl = _r_l8_b1.itl.to("ms").magnitude
-_pred_l8_b1_ttft = _r_l8_b1.ttft.to("ms").magnitude
-_itl_lo = float(LLAMA3_8B_H100_BS1_ITL.lower)
-_itl_hi = float(LLAMA3_8B_H100_BS1_ITL.upper)
-
-_r_l8_b32 = ServingModel().solve(_l8, _h100, seq_len=2048, batch_size=32, precision="fp16", efficiency=0.5)
-_pred_l8_b32_itl = _r_l8_b32.itl.to("ms").magnitude
-
-_pred_gpt3_flops = calc_transformer_training_flops(_gpt3.parameters, _gpt3.training_tokens).to("flop").magnitude
-_meas_gpt3_flops = float(GPT3_175B_TRAINING_FLOPS.target)
-_err_gpt3_flops = (_pred_gpt3_flops - _meas_gpt3_flops) / _meas_gpt3_flops * 100
-
-_pue_lo = Infrastructure.Datacenters.US_Hyperscale.pue
-_pue_hi = Infrastructure.Datacenters.Poland_Coal.pue
-_def_eff = float(DEFAULT_COMPUTE_EFFICIENCY)
-_mfu_lo = float(Literature.Training.MfuLow)
-_mfu_hi = float(Literature.Training.MfuHigh)
-_mfu_inf_batched = float(Literature.Training.MfuInferenceBatched)
-_ref_mfu_sust = REFERENCE_MFU_SUSTAINED
+_itl = ServingModel().solve(_decode.workload, _decode.hardware, **_decode.solver_kwargs).itl.to("ms").magnitude
+_flops = calc_transformer_training_flops(_gpt3.workload.parameters, _gpt3.workload.training_tokens).to("flop").magnitude
 ```
 
-::: {.callout-note}
-## What "first-order" means
+## Comparisons with published results {#validation-against-published-benchmarks}
 
-A first-order model captures the **dominant** system behavior without modeling second-order effects such as cache hierarchy dynamics, memory fragmentation, NIC DMA contention, or driver overhead. Trust MLSys·im for bottleneck classification and relative comparisons. Absolute latency scales linearly with the caller-supplied efficiency $\eta$ (see the calibrated benchmark anchors below), while production serving adds scheduler and paging overhead above idealized roofline bounds. Use MLSys·im to reason about bottlenecks and compare configurations, not to sign production SLA contracts.
+| Case | MLSys·im | Reference | What the comparison tests |
+|:--|:--|:--|:--|
+| ResNet-50 training, A100, batch 256 | `{python} f"{training_rate(_a100):,.0f} images/s"` | `{python} f"{float(_a100.target):,.0f} images/s"` | The compute efficiency was fitted to this reference. Rerunning the case checks that the calibration still holds. |
+| ResNet-50 training, H100, batch 256 | `{python} f"{training_rate(_h100):,.0f} images/s"` | `{python} f"{float(_h100.target):,.0f} images/s per GPU"` | The model uses a separate fitted efficiency. The reference is a multi-GPU result normalized by GPU count. |
+| Llama 3 8B decode, H100, batch one | `{python} f"{_itl:.1f} ms/token"` | `{python} f"{float(_decode.lower):.0f}–{float(_decode.upper):.0f} ms/token"` | The interval covers related serving configurations. It provides a scale check. An error estimate needs a measurement for the same configuration. |
+| GPT-3 training work | `{python} f"{_flops:.2e} FLOPs"` | `{python} f"{float(_gpt3.target):.2e} FLOPs"` | The comparison checks the operation-count approximation against published training-work accounting. It contains no timing observation. |
 
-For the formal treatment of roofline modeling and arithmetic intensity, see [Vol I · Ch 11: Hardware Acceleration](https://mlsysbook.ai/vol1/11_hw_acceleration/11_hw_acceleration.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_hw_acceleration_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-11)).
-:::
+: {tbl-colwidths="[24,17,20,39]"}
 
----
+The [empirical calibration report](empirical-calibration.md) lists the sources and solver arguments. For an independent performance test, choose the efficiency on a calibration case and keep it fixed when predicting a different run. Record both cases so a reader can tell which data informed the prediction.
 
-## Design Philosophy
+## Which quantity are you comparing? {#sec-divergence}
 
-MLSys·im follows the same trade-off that Hennessy & Patterson's MIPS simulator made for computer architecture: give up cycle accuracy to cover more kinds of system and to run faster. A gem5 simulation of a single LLaMA-70B inference step can take hours; MLSys·im solves it in milliseconds. The goal is not to replace empirical benchmarks but to enable rapid, principled reasoning about system design trade-offs before committing to expensive experiments.
+| Model output | What to match when checking it |
+|:--|:--|
+| **Latency and throughput** | Match the device variant, precision, batch size, execution phase, and unit of work. In a single-device roofline, the compute time varies inversely with the assumed compute efficiency. The modeled memory time depends on bytes moved and bandwidth. Either term can dominate. |
+| **Time to first token and inter-token latency** | Time to first token includes processing the prompt. Decode-only inter-token latency measures the interval between successive output tokens. Averaging an entire request over its output tokens includes prefill. Match prompt length, output length, concurrency, cache state, and parallelism before comparing latencies. |
+| **Memory capacity** | Weight and KV tensor sizes follow from tensor shapes and storage precision. A runtime also allocates activations, workspaces, and allocator pages. A fit result applies to the components counted by the selected model. |
+| **Distributed scaling** | Match the local batch size, tensor and pipeline partitioning, topology, schedule, and overlap assumptions. Communication or memory pressure can change which configuration has the shortest step time. |
+| **Energy, cost, and carbon** | Compare board energy with board energy over the same interval. To estimate facility energy or operational emissions, specify the power and duration assumptions, facility overhead, and electricity mix. A purchase or rental price needs its own source. |
 
-This philosophy maps directly to the core analytical models in the [Math Foundations](math.qmd) page. Each model implements a specific approximation grounded in published research, with a characterized accuracy envelope documented below.
-
----
-
-## Validation Hardening Checklist
-
-The implementation now enforces strict precision names, explicit unit-family
-validation, and exact distributed topology divisibility before solver math runs.
-The remaining validation work is about evidence quality rather than basic input
-safety:
-
-1. **Golden textbook examples.** Preserve representative chapter calculations as
-   small, named regression tests with expected values and tolerances. This
-   catches drift when formulas or registry specs change.
-2. **Formula-by-formula solver review.** For each solver, document the source
-   equation, assumptions, units, and calibration constants next to a focused
-   test fixture. Start with `DistributedModel`, `ServingModel`, `TrainingMemoryModel`,
-   `EconomicsModel`, and `SustainabilityModel`.
-3. **Registry provenance audit.** Check every hardware, model, system, and
-   infrastructure entry for source URL, SKU/variant specificity, verified date,
-   and whether the value is measured, estimated, illustrative, or conventional.
-4. **Empirical calibration refresh.** Re-run the benchmark comparisons in
-   `empirical-calibration.md` against current registry values and current
-   published benchmark reports. Published benchmark scalar values live in
-   `Literature.Benchmarks`; the code contract for reviewed sanity ranges lives
-   in `mlsysim.engine.empirical`.
-5. **Property and edge-case tests.** Add invariants such as monotonic memory
-   growth with sequence length, non-increasing feasible batch size with model
-   size, non-negative latency components, and stable unit conversions across
-   SI/binary byte units.
-6. **CLI plan semantics cleanup.** `hardware.accelerators` is the total
-   accelerator count. Use `node_count` plus `accelerators_per_node` when the
-   physical topology matters.
-7. **Solver module decomposition.** Solver implementations now live in
-   `engine/solvers/` by domain, while `mlsysim.solvers` is the stable public
-   import path; the export list derives mechanically from `engine/solvers/__init__.py`, so the two cannot drift.
-
----
-
-## The Accuracy Hierarchy
-
-MLSys·im predictions differ in how far they can be trusted. The table below ranks prediction types from most to least accurate.
-
-| Prediction Type | Fidelity Scope | Why |
-|:---|:---:|:---|
-| **KV-cache sizing** | Exact (definitional) | Definitional tensor byte formula, not approximated |
-| **Checkpoint sizing** | Exact (definitional) | Direct calculation: $N \times \text{bytes\_per\_param}$ |
-| **Training memory components** | Exact for state tensors; analytical for activations | Weights, gradients, and optimizer states are direct byte counts; activation memory follows checkpointing coefficients |
-| **Bottleneck classification** (compute vs. memory) | Structural (away from $I^*_{\text{eff}}$) | Determined by workload arithmetic intensity vs. the effective hardware ridge point $\eta \cdot \text{Peak} / \text{BW}$ |
-| **Relative configuration ranking** (which config is faster?) | Order-preserving on shared hardware | Shared constant-factor overheads cancel when comparing configurations on the same device |
-| **Scaling efficiency direction** (how does MFU change with DP/TP/PP?) | Analytical lower-bound cost | Collective and pipeline models bound communication/bubble time; overlap and congestion shift absolute MFU |
-| **Single-node throughput** (absolute latency) | Linear in supplied $\eta$ (see calibrated anchors below) | Directly proportional to the caller-supplied efficiency parameter $\eta$ |
-| **Serving replica count** | Analytical capacity + M/M/c bound | Composes roofline, paged KV capacity, and M/M/c queueing; validate production SLAs empirically |
-| **TCO and carbon estimates** | Linear in supplied PUE, grid CI, and tariff | Dominated by facility PUE, regional carbon intensity, and hardware depreciation inputs |
-| **ITL in production serving** | Optimistic roofline floor | Omits KV-cache page-table indirection, scheduler jitter, and dequantization kernel overhead |
-
-: {tbl-colwidths="[28,22,50]"}
-
-::: {.callout-tip}
-## The golden rule
-Trust MLSys·im for **direction** and **classification**. Be cautious with **absolute numbers**. The model identifies *which* resource is the bottleneck and *which* configuration is better. It does not promise the exact millisecond.
-:::
-
----
-
-## Validation Against Published Benchmarks
-
-The table below compares MLSys·im solver predictions against the published benchmark anchors in `Literature.Benchmarks` and `mlsysim.engine.empirical`.
-
-| Workload | Hardware | Predicted | Measured | Error | Source |
-|:---|:---|:---:|:---:|:---:|:---|
-| ResNet-50 Train (BS=256) | `{python} f"{_a100.name}"` | `{python} f"{_pred_a100_tr:,.0f} img/s"` | `{python} f"{_meas_a100_tr:,.0f} img/s"` | `{python} f"{_err_a100_tr:+.1f}%"` | NVIDIA DeepLearningExamples |
-| ResNet-50 Train (BS=256) | `{python} f"{_h100.name}"` | `{python} f"{_pred_h100_tr:,.0f} img/s"` | `{python} f"{_meas_h100_tr:,.0f} img/s"` | `{python} f"{_err_h100_tr:+.1f}%"` | MLPerf Training v3.1 |
-| ResNet-50 Inf (INT8, BS=256) | `{python} f"{_h100.name}"` | `{python} f"{_pred_h100_inf:,.0f} img/s"` | `{python} f"{_meas_h100_inf:,.0f} img/s"` | `{python} f"{_err_h100_inf:+.1f}%"` | MLPerf Inference v5.0 |
-| Llama-3 8B ITL (BS=1, 2K ctx) | `{python} f"{_h100.name}"` | `{python} f"{_pred_l8_b1_itl:.1f} ms/tok"` | `{python} f"{_itl_lo:.0f}--{_itl_hi:.0f} ms/tok"` | within band | NVIDIA NIM / TensorRT-LLM |
-| GPT-3 175B Training FLOPs | 6PD rule | `{python} f"{_pred_gpt3_flops:.2e}"` | `{python} f"{_meas_gpt3_flops:.2e}"` | `{python} f"{_err_gpt3_flops:+.1f}%"` | Brown et al. (2020) |
-
-: {tbl-colwidths="[22,14,14,14,10,26]"}
-
-::: {.callout-warning}
-## ITL underprediction is expected
-
-MLSys·im predicts the **roofline lower bound** for inter-token latency (for example `{python} f"{_pred_l8_b1_itl:.1f} ms/tok"` at batch 1 and `{python} f"{_pred_l8_b32_itl:.1f} ms/tok"` at batch 32 on H100). It does not model quantization kernel overhead, KV-cache paging latency (PagedAttention), or batch scheduling overhead in production serving systems. Real ITL is typically 1.5--2× the roofline bound. Use ITL predictions as the theoretical floor, not as a production estimate.
-
-For the full treatment of serving-system overheads (continuous batching, PagedAttention, SLO compliance), see [Vol II · Ch 10: Serving at Scale](https://mlsysbook.ai/vol2/10_inference/10_inference.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_inference_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-10)).
-:::
-
-### Interpreting the error column
-
-All errors are relative to the measured value: $\text{Error} = (\text{Predicted} - \text{Measured}) / \text{Measured}$. For latency, a positive error means MLSys·im **overpredicts** latency (conservative), and a negative error means it **underpredicts** (optimistic). Overprediction on latency is safer for capacity planning; underprediction is dangerous for SLA commitments.
-
----
-
-## Where MLSys·im is Most Accurate
-
-### Bottleneck classification (roofline)
-
-The model is most reliable for determining *which resource* limits performance. When a workload sits well away from the effective crossover intensity $I^*_{\text{eff}}(\eta) = \eta \cdot \text{Peak} / \text{BW}$, classifying it as memory-bound vs. compute-bound is structurally robust even if exact latency differs.
-
-The underlying roofline model is documented in the [Hardware Acceleration slides (Vol I, Ch 11)]({{< var slides_latest >}}/vol1_11_hw_acceleration.pdf){target="_blank"} and applied to H100 workloads in the [Compute Infrastructure slides (Vol II, Ch 2)]({{< var slides_latest >}}/vol2_02_compute_infrastructure.pdf){target="_blank"}.
-
-### Scaling efficiency direction (distributed training)
-
-The model predicts how scaling efficiency shifts as the DP/TP/PP configuration varies. Relative configuration rankings remain informative even when overlap or congestion shifts absolute MFU, because Ring AllReduce implements the bandwidth-optimal collective lower bound of Patarasuk & Yuan (2009) while Tree AllReduce captures the logarithmic-startup regime for small messages.
-
-See the [Distributed Training slides (Vol II, Ch 6)]({{< var slides_latest >}}/vol2_06_distributed_training.pdf){target="_blank"} for the 3D parallelism framework and scaling efficiency analysis.
-
-### KV-cache and checkpoint sizing
-
-The KV-cache formula ($\text{KV} = 2 \times L \times H_{\text{kv}} \times d_{\text{head}} \times S \times B \times \text{bpe}$) is **definitional**, not approximated. It computes the exact number of bytes the K and V tensors occupy. Similarly, checkpoint sizing ($N \times \text{bytes\_per\_param}$) is a direct count. Memory feasibility checks (`feasible: True/False`) are accurate because they compare against the same HBM capacity reported in manufacturer datasheets.
-
-### Training memory breakdown
-
-`TrainingMemoryModel` separates weights, gradients, optimizer state, activations, and communication buffers. The first three terms are direct byte counts from the model size, precision, optimizer, and ZeRO stage. Activations are the approximate term: they depend on the selected checkpointing strategy and use coefficients from transformer activation-recomputation analysis [@korthikanti2023]. Treat the model as a memory feasibility and attribution tool: it identifies which term is responsible for pressure, and empirical framework profiling can then refine the activation term for a specific implementation.
-
-### Serving capacity planning
-
-`ServingCapacityModel` is a composition model. It uses `ServingModel` for TTFT/ITL, `ContinuousBatchingModel` for per-replica token capacity, and `TailLatencyModel` for queueing pressure. This is useful for first-pass sizing and sensitivity sweeps: if QPS doubles, or generated length doubles, the model shows how many replicas are implied. Capacity depends on the request-length assumption. By default every request fills `max_seq_len`, the conservative case; passing `mean_request_tokens` sizes paged allocation for a workload of shorter, exponentially distributed requests ([KV Allocation and Batch Capacity](math.qmd#sec-batching)). Do not use the result as a production SLA guarantee. Production serving must still be validated with the target scheduler, traffic mix, batching policy, and percentile measurement.
-
-### MoE routing imbalance
-
-`MoERoutingModel` captures a single effect: hot experts make a top-k MoE behave as though more experts are active, increasing effective active parameters and expert-parallel all-to-all traffic. The `routing_imbalance_factor` is intentionally exposed. Use `1.0` for balanced routing, then sweep higher values to understand sensitivity. A real router's load distribution should be measured from token counts per expert and fed back into this parameter.
-
-### Carbon and TCO estimates
-
-Sustainability and economics estimates are usually dominated by a few explicit assumptions: PUE, energy price, regional carbon intensity, cluster occupancy, and amortization period. The main source of error is often the assumed PUE (power usage effectiveness), which varies from ~`{python} f"{_pue_lo:.2f}"` (hyperscaler) to ~`{python} f"{_pue_hi:.2f}"` (coal-region enterprise). The carbon accounting methodology aligns with the lifecycle framework in the [Sustainable AI slides (Vol II, Ch 15)]({{< var slides_latest >}}/vol2_15_sustainable_ai.pdf){target="_blank"}.
-
----
-
-## Where MLSys·im Diverges From Measurement {#sec-divergence}
-
-| Source of Divergence | Direction / Mechanism | When It Matters |
-|:---|:---|:---|
-| `efficiency=0.5` default | Scales compute time as $1/\eta$ | Any compute-bound roofline prediction |
-| No general L1/L2 cache model | Absorbed into $\eta$ (except FlashAttention SRAM IO) | Small batches (`1`--`4`) and cache-resident models |
-| No NVLink contention model | Optimistic collective bandwidth | Cross-switch tensor parallelism (`TP > 4`) |
-| Standard GPipe / 1F1B bubble | Conservative vs. zero-bubble schedules | Interleaved or zero-bubble pipeline runtimes |
-| No dequantization kernel tax | Optimistic W4A16 / INT8 latency floor | Weight-only quantized serving |
-| Contiguous vs. paged KV waste | 61.8--79.6% unused reservation in contiguous pre-allocation [@kwon2023] | Comparing static reservation against PagedAttention |
-
-: {tbl-colwidths="[28,32,40]"}
-
-### The efficiency parameter (η)
-
-MLSys·im uses `efficiency` (η, default `{python} f"{_def_eff:.1f}"`) as a single scalar representing the sustained fraction of peak hardware throughput. This is the primary caller-controlled input for absolute latency. The table below summarizes starting-point bands used in modeling examples.
-
-| Workload Type | Starting-Point η Band | Provenance / Scope |
-|:---|:---:|:---|
-| Training (fp16/bf16, Megatron-LM / PaLM) | `{python} f"{_mfu_lo:.2f}--{_mfu_hi:.2f}"` | Cited in `Literature.Training` (`MfuLow`--`MfuHigh`): Shoeybi et al. (2019), Chowdhery et al. (2022) |
-| Inference (fp16, batched serving) | `{python} f"0.25--{_mfu_inf_batched:.2f}"` | Upper bound from `Literature.Training.MfuInferenceBatched` (Pope et al., 2023) |
-| Inference (int8, quantized) | 0.20--0.40 | Illustrative modeling range (measure on target kernel) |
-| Edge inference (TFLite, ONNX RT) | 0.15--0.30 | Illustrative MCU/edge modeling range (measure on target runtime) |
-
-: {tbl-colwidths="[33,18,49]"}
-
-The default `efficiency=0.5` (`{python} f"{_def_eff:.1f}"`) models a well-optimized training job on datacenter hardware (sustained reference MFU is `{python} f"{_ref_mfu_sust:.2f}"`). For inference, pass `efficiency=0.35` for more conservative estimates. For edge devices, use `efficiency=0.2`. All solvers whose compute term depends on η expose it as a parameter; defaults are starting points from the literature and benchmarks, not hidden constants.
-
-Cross-check η against cited bands in the [Literature Zoo](zoo/literature.qmd) (`Literature.Training.MfuHigh`, `Literature.Training.MfuInferenceBatched`) and engine knobs in `mlsysim.engine.calibration.REFERENCE_MFU_SUSTAINED`.
-
-For a rigorous treatment of precision engineering and its impact on performance, see the [Performance Engineering slides (Vol II, Ch 9)]({{< var slides_latest >}}/vol2_09_performance_engineering.pdf){target="_blank"}.
-
-### What is *not* modeled
-
-MLSys·im deliberately omits the following effects. Each omission is a design decision, not an oversight:
-
-1. **General L1/L2 cache hierarchy behavior.** While `EfficiencyModel` explicitly computes the Dao et al. (2022) SRAM tiling IO-complexity ceiling for FlashAttention, general L1/L2 cache hit dynamics across arbitrary non-attention kernels can materially shift small-batch latency and remain absorbed into $\eta$.
-
-2. **NVLink contention under tensor parallelism.** Within a single NVSwitch domain, point-to-point bandwidth is symmetric; across multi-switch or inter-node boundaries, fabric contention adds overhead that idealized link bandwidth does not capture.
-
-3. **Pipeline schedule variants.** MLSys·im implements the standard GPipe / 1F1B bubble formula: $\text{bubble} = (P - 1) / (V \cdot M + P - 1)$. Zero-bubble schedules can reduce pipeline stalls beyond what the standard formula predicts.
-
-4. **Weight-only dequantization kernel overhead.** `HardwareNode.compute.precision_flops` models distinct Tensor Core peak throughput per precision (FP32, TF32, FP16, FP8, INT8) and `CompressionModel` accounts for group-quantization scale metadata (e.g., 4.125 bits/weight at `group_size=128`). However, software dequantization overhead in weight-only W4A16 kernels (where weights load in INT4 but matmuls run in FP16) remains absorbed into $\eta$.
-
-5. **KV allocation dynamics.** `ServingModel` sizes the KV cache densely for a known sequence length. `ContinuousBatchingModel` compares max-length reservation with paged allocation under an assumed exponential request-length distribution, sized at peak occupancy. It does not model how reserved slots fill over a request's lifetime, external fragmentation in exact-size or power-of-two contiguous allocators, preemption and swapping, or paged-attention kernel latency. Kwon et al. measure 96.3% of vLLM's KV memory holding token states, against 20.4% to 38.2% for contiguous pre-allocation [@kwon2023].
-
----
-
-## Comparison to Related Tools
-
-| Tool | Type | Fidelity Profile | Solve Time | Best For |
-|:---|:---|:---:|:---:|:---|
-| **MLSys·im** | First-order analytical | Closed-form bounds (calibrated anchors above) | Milliseconds | Bottleneck analysis, HW comparison, education |
-| **MLPerf** | Empirical benchmark | Measured end-to-end | Days--weeks | Published industry comparisons |
-| **vLLM benchmark_serving.py** | Empirical profiling | Measured (that config) | Hours | Production serving tuning |
-| **PyTorch Profiler** | Empirical profiling | Measured (that run) | Minutes | Kernel-level optimization |
-| **Megatron estimator** | Framework analytical model | Megatron-specific cost model | Seconds | Megatron-specific training configs |
-| **gem5** | Cycle-level microarchitectural sim | Instruction/cycle timing | Days | Hardware architecture research |
-
-: {tbl-colwidths="[18,19,21,11,31]"}
-
-MLSys·im covers the full stack (single-node roofline through fleet-scale TCO) in one composable framework. Use it to **compare options before running experiments**: "Will the H100 or MI300X be better for this serving workload?" or "Does PP=4 or PP=8 give better scaling efficiency?" For production SLAs, validate with empirical benchmarks.
-
-For the full benchmarking methodology taxonomy (system, model, and data benchmarks), statistical rigor requirements (percentiles, confidence intervals), and MLPerf submission anatomy, see the [Benchmarking slides (Vol I, Ch 12)]({{< var slides_latest >}}/vol1_12_benchmarking.pdf){target="_blank"}.
-
----
-
-## When to Use MLSys·im (and When Not To)
-
-::: {.panel-tabset}
-
-### Use MLSys·im when...
-
-- **Comparing hardware** for a known workload ("H100 vs. MI300X for Llama-3 70B?")
-- **Choosing parallelism strategy** ("DP=8 or TP=4×PP=2?")
-- **Estimating memory feasibility** ("Does Llama-3 405B fit in 8×H100 HBM at FP16?")
-- **Budgeting TCO and carbon** before procurement decisions
-- **Teaching** the Iron Law, roofline model, and systems reasoning
-- **Rapid prototyping** system designs before committing to cluster time
-
-### Do not use MLSys·im for...
-
-- **Production SLA guarantees** (use empirical benchmarks instead)
-- **Kernel-level optimization** (use PyTorch Profiler or NSight Compute)
-- **Quantized model accuracy** (MLSys·im models throughput, not model quality)
-- **Exact millisecond SLA contracts** without empirical validation on target hardware
-- **Novel hardware** with no published specs in the [Silicon Zoo](zoo/hardware.qmd)
-
-:::
-
----
+A workload near the roofline crossover can change classification when bandwidth or compute efficiency changes. Sweep plausible values and see whether the same component still dominates. The [model equations](math.qmd) specify the terms, and the [two-phase serving example](tutorials/02_two_phases.qmd) shows how to examine prefill and decode separately.
 
 ## Curriculum Reference
 
@@ -327,12 +73,8 @@ The theory behind MLSys·im's analytical models is covered across canonical text
 
 ---
 
-## Citing Sources
+## Sources and discrepancies
 
-The hardware specifications in the [Silicon Zoo](zoo/hardware.qmd) are sourced from official manufacturer datasheets. See `metadata.provenance` on each YAML entry under `mlsysim/hardware/data/*/*.yaml` (and shared citations in `mlsysim/core/provenance_catalog.py`) for the primary source document and verification date.
+Hardware entries record available source information in `metadata.provenance`. The [hardware registry](zoo/hardware.qmd) lists the device variants. The [empirical calibration report](empirical-calibration.md) identifies the benchmark references and assumptions used for each comparison.
 
-For the MLPerf comparison data on this page, see `Literature.Benchmarks` (`mlsysim/literature/data/benchmarks.yaml`), citing MLPerf Training v3.1 and [MLPerf Inference v5.0 Datacenter Results](https://mlcommons.org/benchmarks/inference-datacenter/) (MLCommons).
-
----
-
-*To report a significant discrepancy between MLSys·im predictions and measured hardware results, [open an issue]({{< var github_issues >}}) with the workload, hardware, and measured numbers. Discrepancies often reveal bugs or missing constants in the model.*
+When [reporting a discrepancy]({{< var github_issues >}}), include the package version, solver arguments, runtime configuration, and the source and units of the measurement.

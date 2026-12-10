@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from numbers import Integral
+from sys import float_info
 
 
 def calc_partition_elapsed(workers: int, parallel_fraction: float, overhead_per_extra_worker: float) -> float:
@@ -315,8 +316,8 @@ def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
     Assumptions: independent Bernoulli trials with a common fixed probability.
     Valid input ranges are caller preconditions.
 
-    Excludes: correlated or unequal-probability trials. Direct summation is
-    not a numerically stabilized large-n survival-function implementation.
+    Excludes: correlated or unequal-probability trials. Small masses are
+    evaluated in log space when a power could underflow before multiplication.
 
     References
     ----------
@@ -340,21 +341,28 @@ def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
         return 0.0
     if probability == 1.0:
         return 1.0
-    if trials <= 1020:
+    log_p = math.log(probability)
+    log_q = math.log1p(-probability)
+    if trials <= 1020 and trials * min(log_p, log_q) >= math.log(float_info.min):
         q = 1.0 - probability
         total = math.fsum(
             math.comb(trials, k) * (probability ** k) * (q ** (trials - k))
             for k in range(at_least, trials + 1)
         )
     else:
-        log_p = math.log(probability)
-        log_q = math.log1p(-probability)
         log_n = math.lgamma(trials + 1)
         total = math.fsum(
             math.exp(log_n - math.lgamma(k + 1) - math.lgamma(trials - k + 1) + k * log_p + (trials - k) * log_q)
             for k in range(at_least, trials + 1)
         )
     return min(1.0, total)
+
+
+def _validate_beta_mixture(mean: float, correlation: float):
+    if not 0.0 < mean < 1.0:
+        raise ValueError(f"mean must be in (0, 1), got {mean}")
+    if not 0.0 < correlation < 1.0:
+        raise ValueError(f"correlation must be in (0, 1), got {correlation}")
 
 
 def calc_beta_mixture_shape(mean: float, correlation: float):
@@ -395,12 +403,8 @@ def calc_beta_mixture_shape(mean: float, correlation: float):
     >>> calc_beta_mixture_shape(0.5, 0.5)
     (0.5, 0.5)
     """
-    if not 0.0 < mean < 1.0:
-        raise ValueError(f"mean must be in (0, 1), got {mean}")
-    if not 0.0 < correlation < 1.0:
-        raise ValueError(f"correlation must be in (0, 1), got {correlation}")
-    scale = 1 / correlation - 1
-    return mean * scale, (1 - mean) * scale
+    _validate_beta_mixture(mean, correlation)
+    return mean * (1 - correlation) / correlation, (1 - mean) * (1 - correlation) / correlation
 
 
 def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list:
@@ -423,14 +427,14 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
     Notes
     -----
     Equation: P(X=k) = C(n,k) B(k+a,n-k+b)/B(a,b), where a and b come from
-    calc_beta_mixture_shape. Beta-function ratios are evaluated with log gamma.
+    calc_beta_mixture_shape. Neighboring masses are evaluated by their ratio.
 
     Assumptions: draw one propensity per panel from the beta law, then sample
     conditionally independent outcomes using that same propensity. Input
     ranges are caller preconditions.
 
     Excludes: arbitrary dependence structures and uncertainty in fitted mixture
-    parameters. Large binomial coefficients can still limit numerical range.
+    parameters.
 
     References
     ----------
@@ -444,24 +448,24 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
     """
     if trials < 0:
         raise ValueError(f"trials must be nonnegative, got {trials}")
-    a, b = calc_beta_mixture_shape(mean, correlation)
-    log_norm = (
-        math.lgamma(trials + 1)
-        + math.lgamma(a + b)
-        - math.lgamma(a)
-        - math.lgamma(b)
-        - math.lgamma(trials + a + b)
-    )
-    return [
-        math.exp(
-            math.lgamma(k + a)
-            + math.lgamma(trials - k + b)
-            - math.lgamma(k + 1)
-            - math.lgamma(trials - k + 1)
-            + log_norm
-        )
-        for k in range(trials + 1)
-    ]
+    _validate_beta_mixture(mean, correlation)
+
+    def log_shape_term(fraction, count):
+        # log(rho * (shape + count)); rho cancels between adjacent masses.
+        if count == 0:
+            return math.log(fraction) + math.log1p(-correlation)
+        return math.log(fraction * (1 - correlation) + count * correlation)
+
+    # P(k+1)/P(k) = (n-k)/(k+1) * (a+k)/(b+n-k-1).
+    log_weights = [0.0]
+    for k in range(trials):
+        log_ratio = (math.log((trials - k) / (k + 1))
+                     + log_shape_term(mean, k) - log_shape_term(1 - mean, trials - k - 1))
+        log_weights.append(log_weights[-1] + log_ratio)
+    peak = max(log_weights)
+    weights = [math.exp(value - peak) for value in log_weights]
+    total = math.fsum(weights)
+    return [weight / total for weight in weights]
 
 
 def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
@@ -481,6 +485,12 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
     float
         Dimensionless beta probability mass above the threshold.
 
+    Raises
+    ------
+    ArithmeticError
+        If the beta evaluation exceeds floating-point range and neither the tail
+        bound nor the centered approximation establishes the stated accuracy.
+
     Notes
     -----
     Equation: P(theta > t) = 1 - I_t(a,b), where I is the regularized
@@ -492,21 +502,55 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
     returned mass is the limiting majority-error probability.
 
     Excludes: finite-panel voting corrections, arbitrary correlations, and
-    parameter-estimation uncertainty. Subtracting from one can lose precision
-    in very small upper tails. SciPy is required at call time.
+    parameter-estimation uncertainty. SciPy is required at call time.
+
+    For an out-of-range beta evaluation, a centered normal approximation is
+    used only if both shapes are at least 1e24. Its absolute probability
+    error is below 2e-12. An exact endpoint is also returned when a Chernoff
+    bound proves the smaller tail rounds to zero.
 
     References
     ----------
     Derivation: integrate the beta density above t, or subtract its cumulative
     mass I_t(a,b) from one. The conditional law of large numbers gives the
-    infinite-panel interpretation.
+    infinite-panel interpretation. For the normal limit, write the beta
+    variate as G_a/(G_a+G_b) for independent unit-scale gamma variates. Its
+    upper tail is the chance that (1-t)G_a - t G_b is positive. Split each
+    gamma into independent gammas of shape at most one. Their third absolute
+    centered moments are at most three times their variances by Cauchy-Schwarz
+    and the gamma fourth moment. The independent-sum Berry–Esseen bound with
+    constant 0.56 is therefore at most 1.68/sqrt(min(a,b)).
+
+    Shevtsova (2013), general independent-summand constant:
+    https://www.mathnet.ru/eng/ia252
 
     Examples
     --------
     >>> round(calc_beta_tail(0.5, 0.5, 0.5), 6)
     0.5
     """
-    from scipy.special import betainc
+    from scipy.special import betaincc
 
     a, b = calc_beta_mixture_shape(mean, correlation)
-    return 1 - float(betainc(a, b, threshold))
+    if not 0 <= threshold <= 1:
+        raise ValueError("threshold must be in [0, 1]")
+    if threshold == 0 or threshold == 1:
+        return 1.0 - threshold
+    if mean == threshold == 0.5:
+        return 0.5
+    if math.isfinite(a + b):
+        result = float(betaincc(a, b, threshold))
+        if math.isfinite(result):
+            return result
+
+    # Chernoff's bound for the gamma difference is exp(-s D(mean || t)),
+    # where s=a+b. Pinsker gives D >= 2*(mean-t)**2; exp(-800) rounds to 0.
+    inv_sqrt_shape_sum = math.sqrt(correlation) / math.sqrt(1 - correlation)
+    delta = mean - threshold
+    if abs(delta) / inv_sqrt_shape_sum >= 20:
+        return float(delta > 0)
+    if min(a, b) < 1e24:
+        raise ArithmeticError("Beta tail exceeds numerical range at the requested threshold and shape asymmetry")
+    sigma = math.hypot((1 - threshold) * math.sqrt(mean), threshold * math.sqrt(1 - mean))
+    z = (delta / sigma) / inv_sqrt_shape_sum
+    return 0.5 * math.erfc(-z / math.sqrt(2))

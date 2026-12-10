@@ -72,9 +72,11 @@ class SustainabilityModel(ForwardModel):
         ----------
         fleet : Fleet
             The cluster; supplies accelerator count, per-device TDP, and the
-            default datacenter/region when ``datacenter`` is not given.
+            default datacenter/region when ``datacenter`` is not given. The
+            accelerator profile must specify its TDP to estimate energy.
         duration_days : float
-            Operation duration in days.
+            Nonnegative duration in days. Zero days accrues zero operational
+            energy. Any supplied embodied carbon is still charged.
         datacenter : Datacenter, optional
             Override for the fleet's datacenter (or a bare GridProfile);
             supplies PUE, carbon intensity, and WUE. Falls back to the fleet
@@ -90,6 +92,13 @@ class SustainabilityModel(ForwardModel):
         SustainabilityResult
             IT and facility energy (kWh), total carbon (kg CO2e, operational
             plus embodied), water usage (liters), and the PUE applied.
+
+        Raises
+        ------
+        ValueError
+            If the accelerator has no TDP, or if duration, power, utilization,
+            embodied carbon, or PUE is outside its physical range. An explicit
+            zero-watt rating yields zero operational energy.
 
         Notes
         -----
@@ -128,21 +137,18 @@ class SustainabilityModel(ForwardModel):
 
             region = Grids.US_Avg
 
-        from ...core._validation import validate_range, validate_nonnegative
+        from ...core._validation import validate_at_least, validate_nonnegative, validate_range
 
+        validate_nonnegative(duration_days, "duration_days")
         validate_range(mfu, 0.0, 1.0, "mfu")
         validate_nonnegative(embodied_carbon_per_device, "embodied_carbon_per_device")
 
         duration_hours = duration_days * 24
 
-        # 2. Power — fallback TDP comes from the registry (H100 reference
-        # accelerator), not a magic literal (SSOT, audit fix 2026-06-06).
-        if fleet.node.accelerator.tdp:
-            base_tdp = fleet.node.accelerator.tdp
-        else:
-            from ...hardware.registry import Hardware
-
-            base_tdp = Hardware.Cloud.H100.tdp
+        base_tdp = fleet.node.accelerator.tdp
+        if base_tdp is None:
+            raise ValueError(f"Energy estimation requires a TDP for {fleet.node.accelerator.name}")
+        validate_nonnegative(base_tdp, "tdp")
         # Energy proportionality: Idle power is ~30% of TDP. Dynamic power scales with compute utilization (MFU).
         idle_power = base_tdp * cal.ENERGY_IDLE_FRACTION
         dynamic_power = base_tdp * cal.ENERGY_DYNAMIC_FRACTION * mfu
@@ -154,6 +160,7 @@ class SustainabilityModel(ForwardModel):
 
         # Apply PUE
         pue = getattr(dc, "pue", fleet.effective_pue)
+        validate_at_least(pue, 1.0, "pue")
         total_energy_kwh = it_energy_kwh * pue
 
         # 4. Carbon Footprint (use total facility energy, PUE already applied)
@@ -286,6 +293,10 @@ class EconomicsModel(ForwardModel):
         >>> result.tco_usd >= result.opex_energy_usd
         True
         """
+        from ...core._validation import validate_nonnegative, validate_positive
+
+        validate_positive(amortization_years, "amortization_years")
+        validate_nonnegative(infrastructure_multiplier, "infrastructure_multiplier")
         sust_model = SustainabilityModel()
         energy_result = sust_model.solve(fleet, duration_days, datacenter=datacenter or grid, mfu=mfu)
 

@@ -86,7 +86,7 @@ The plan declared four questions. The answers:
    decode for the six configurations of each dense model on three GPUs, plus
    ResNet-50 training. Over all 37, TDP over the measured time picks the
    meter's device 35 times, the proportional rule over the measured time 36
-   times, and each modeled-time estimate 20 times. In 30 of the 37 the same
+   times, and each modeled-time estimate 23 times. In 30 of the 37 the same
    device wins on every pairing of one board per GPU, and in all 30 it is the
    H200. The other seven are prefill comparisons where the H100 and the H200
    are within 0.17–1.8% of each other. On the 30:
@@ -94,19 +94,17 @@ The plan declared four questions. The answers:
      exception is Llama-2-7B prefill at batch 1 with a 128-token prompt,
      where it picks the A100.
    - The proportional rule over the measured time picks it all 30 times.
-   - Each modeled-time estimate picks another device 12 times. For the
-     proportional rule, all 12 are exact ties between the H100 and the H200,
-     which the analysis breaks toward the H100, listed first in the plan. For
-     TDP, 11 are such ties. The twelfth is ResNet-50 training, where it picks
-     the A100, as it did in `../gpu-energy/`. The ties come from the model. Both
-     modeled-time estimates give the H100 and the H200 the same energy in all 18
-     prefill configurations and in training. `ServingModel`'s prefill time has
-     no memory term: it is the FLOPs divided by the product of peak FLOP/s and
-     the efficiency, plus a dispatch overhead. `SingleNodeModel` rates ResNet-50
-     training compute-bound on both GPUs. The registry gives the two GPUs the
-     same peak FLOP/s, dispatch overhead and TDP, and the plan gives them the
-     same efficiencies. In the 12 comparisons that the modeled-time estimates
-     miss, the meter shows the H200 using 1.6–12% less energy than the H100.
+   - Both modeled-time estimates favor the H200 for a single 128-token prompt
+     on each dense model. Reading the weights takes longer on the H100.
+     At the other prompt lengths and batches, compute limits the modeled
+     prefill time on both boards. They share the same FP16 compute peak,
+     dispatch cost, power rating, and assumed efficiency, so the energy
+     estimates tie. The analysis selects the first device in the plan on a tie.
+     Among the 30 comparisons where every board pairing favors the H200,
+     this tie rule accounts for all nine misses by the proportional model
+     and eight by the rated-power model. The latter favors the A100 on
+     ResNet-50 training. In these nine comparisons, the H200 draws 1.6–6.8%
+     less energy per unit of work than the H100.
 4. **Mixtral-8x7B** (H200 only). The pattern depends on the batch size:
    - At batch 1, the modeled decode step is 1.68 of the measured one.
      `decode_step` reads all resident weights for a mixture-of-experts model

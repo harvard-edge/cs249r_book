@@ -35,7 +35,7 @@ app.command(name="zoo", help="Explore the built-in registries (The MLSys Zoo).")
 app.command(name="schema", help="Export the JSON Schema for the mlsys.yaml configuration file.")(schema_main)
 app.command(name="eval", help="[Tier 1] Evaluate the analytical physics of an ML system (via YAML or CLI flags).")(evaluate_main)
 app.command(name="serve", help="Evaluate LLM serving performance (prefill + decode).")(serve_main)
-app.command(name="audit", help="[Audit] Profile your local hardware against the Iron Law.")(audit_main)
+app.command(name="audit", help="Compare a registered reference device with the H100 for one workload.")(audit_main)
 app.add_typer(optimize_app, name="optimize")
 
 if __name__ == "__main__":

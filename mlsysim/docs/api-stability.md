@@ -1,38 +1,22 @@
 ---
-title: "API Stability Promise"
-subtitle: "Semantic versioning, stable entry points, and experimental surfaces in pre-1.0 MLSys·im."
+title: "API stability"
+subtitle: "Public interfaces and numerical reproducibility in the 0.3 series."
 ---
 
-> **Applies to:** `mlsysim` v0.3.x (current release: `0.3.2`)
+A calculation that must reproduce a published result needs an exact package
+version and the original inputs. A patch release preserves the public
+interfaces below, but a correction to a hardware specification or equation
+can change an estimate.
 
-This document defines which parts of the `mlsysim` API are stable within a minor
-release series, which are experimental, and what guarantees code built on top of
-the framework can rely on.
+## Versioning policy
 
----
+| Series | Scope |
+| --- | --- |
+| `0.3.x` | Compatible interfaces, registry additions, and corrections to models and data. |
+| `0.4.0` and later minor releases before 1.0 | Public interfaces may change. Each release documents changes in its changelog. |
+| `1.0.0` and later | Breaking changes to stable interfaces require a major version change under [Semantic Versioning](https://semver.org/). |
 
-## Versioning Policy
-
-`mlsysim` follows [Semantic Versioning](https://semver.org/) with one important
-caveat: **we are pre-1.0.** Under semver, this means:
-
-| Version bump | What it means |
-|-------------|---------------|
-| `0.3.x` -> `0.3.y` (patch) | Bug fixes, provenance updates, and additive registry entries only. No breaking API changes. Safe to upgrade. |
-| `0.3.x` -> `0.4.0` (minor) | Breaking changes allowed. Read the changelog before upgrading. |
-| `1.0.0` | Full stability guarantee begins. Breaking changes require a major bump. |
-
-**In practice:** code pinned to `mlsysim ~= 0.3.0` (any `0.3.x` release) will not
-break. Upgrading to `0.4.0` may require updating imports or adjusting solver call
-signatures.
-
----
-
-## Stable API (will not break in v0.3.x)
-
-These interfaces are locked for the entire `0.3.x` series. Bug fixes or first-principles
-physics corrections may refine return *values*, but signatures and field names
-will not change.
+## Stable interfaces in the 0.3 series
 
 ### Core Engine
 
@@ -44,15 +28,14 @@ result = Engine.solve(
     hardware=Hardware.Cloud.H100,      # Validated HardwareNode instance from Hardware.*
     batch_size=32,                     # int
     precision="fp16",                  # str: "fp32", "tf32", "fp16", "bf16", "fp8", "int8", "int4"
-    efficiency=0.45,                   # float: 0.0-1.0
+    efficiency=0.45,                   # float: (0, 1]
 )
 ```
 
-All five core parameters to `Engine.solve()` are stable (`Engine.solve()` accepts typed
-`Workload` and `HardwareNode` instances rather than raw string names; use the CLI for
-short-name resolution).
+The arguments shown above are stable. The Python API takes typed workload and
+hardware objects. The CLI also accepts their short names.
 
-### Curated Registries (The 12 Zoos)
+### Curated registries
 
 ```python
 from mlsysim import (
@@ -77,7 +60,7 @@ model = Models.Language.Llama3_70B
 model = Models.Language.GPT2
 ```
 
-New entries may be *added* in patch releases across all 12 curated registries
+New entries may be *added* in patch releases across these registries
 (plus `Literature` and `ReferenceStats`), but existing canonical entries will not be
 removed or renamed within `0.3.x`.
 
@@ -120,12 +103,17 @@ stable:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `latency` | `pint.Quantity` | Wall-clock time for one forward pass |
+| `latency` | `pint.Quantity` | Modeled elapsed time for one batch |
 | `throughput` | `pint.Quantity` | Tokens/sec or samples/sec |
 | `bottleneck` | `str` | `"Compute"` or `"Memory"` |
-| `mfu` | `float` | Model FLOPs Utilization (0.0-1.0) |
+| `mfu` | `float` | Fraction of peak compute throughput spent on useful model work |
 | `feasible` | `bool` | Whether the workload fits in memory |
-| `energy` | `pint.Quantity` | Energy consumption per forward pass |
+| `energy` | `pint.Quantity` | Modeled device energy for the whole batch |
+
+When the device has no registered power rating, `energy_available` is
+false. The Python quantity then has units of joules and a NaN magnitude.
+JSON output uses `null` for the missing estimate. An explicit zero-watt
+rating produces zero joules.
 
 ### Unit Registry
 
@@ -141,7 +129,7 @@ engine use this registry.
 ## Experimental API (may change in v0.4.0)
 
 These interfaces work today and are covered by the test suite, but may evolve in
-minor releases (`0.4.0`). Pin to `mlsysim ~= 0.3.0` (or `== 0.3.2` for exact value
+minor releases (`0.4.0`). Pin to `mlsysim ~= 0.3.0` (or `== 0.3.3` for exact value
 reproducibility) when building automated grading or CI pipelines against them.
 
 ### Individual Solver Classes
@@ -180,7 +168,7 @@ actively expanding; parameter names and result schemas may evolve in `0.4.0`.
 ### CLI Commands and Flags
 
 `mlsysim` CLI command names, subcommands, and flags may gain options or refine output
-tables across minor releases. Shell scripts that parse CLI output should pass `--json`
+tables across minor releases. Shell scripts that parse CLI output should pass `--output json`
 and pin to `~= 0.3.0`.
 
 ### Solver-Specific Result Fields
@@ -196,14 +184,14 @@ reorganized in `0.4.0`.
 Interfaces listed here still work in `0.3.x` with deprecation warnings and are
 scheduled for removal in the next minor release.
 
-No public import path is deprecated in `0.3.2`. Deprecations will be listed here
+No public import path is deprecated in `0.3.3`. Deprecations will be listed here
 and in the changelog before `0.4.0`.
 
 ---
 
 ## How to Protect Downstream Code
 
-1. **Pin the dependency:** `mlsysim ~= 0.3.0` (allows `0.3.x` patches, blocks `0.4.0`), or `mlsysim == 0.3.2` in course autograders that assert exact numerical outputs.
+1. **Pin the dependency:** `mlsysim ~= 0.3.0` (allows `0.3.x` patches, blocks `0.4.0`), or `mlsysim == 0.3.3` in course autograders that assert exact numerical outputs.
 2. **Use `Engine.solve()` as the primary single-node interface.** It is the most stable entry point.
 3. **Import domain solvers from `mlsysim.solvers`.** Keep solver imports explicit.
 4. **Run with warnings enabled** (`python3 -W default`) to catch deprecation notices early.

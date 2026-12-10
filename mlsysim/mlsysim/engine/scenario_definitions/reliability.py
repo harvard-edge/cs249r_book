@@ -547,22 +547,31 @@ class SdcExposureScenario(BaseScenario):
     @property
     def steps_between(self) -> float:
         """Geometric mean number of steps until an event-bearing step. Equation: ``1 / p_step``.
-        Units: steps; requires positive probability and independent repeated step trials.
+        Units: steps; zero event probability gives an infinite wait.
         """
-        return 1 / self.p_step
+        probability = self.p_step
+        return 1 / probability if probability else _math.inf
 
     @property
     def interval(self) -> Quantity:
         """Mean duration until an event-bearing step. Equation: ``steps_between * step_time``.
         Units: hours; this uses the step-level geometric model.
         """
+        from ...core._validation import validate_positive
+
+        validate_positive(self.step_time, "step_time")
         return (self.steps_between * self.step_time).to("hour")
 
     @property
-    def run_events(self) -> float:
+    def run_events(self) -> Optional[float]:
         """Expected event-bearing steps over the run. Equation: ``run_duration / interval``. Units:
-        dimensionless count; multiple events in one step are counted together.
+        dimensionless count, or None without a run duration. Multiple events in one step are counted together.
         """
+        from ...core._validation import validate_nonnegative
+
+        if self.run_duration is None:
+            return None
+        validate_nonnegative(self.run_duration, "run_duration")
         return (self.run_duration / self.interval).to("").magnitude
 
 
@@ -657,13 +666,14 @@ class AvailabilityScenario(BaseScenario):
     @property
     def replicated_downtime_per_year(self) -> Quantity:
         """Expected outage of the any-replica-up service over the modeled year. Equation:
-        ``calc_downtime(any_up, DAYS_PER_YEAR days)``. Units: minutes; assumes successful
+        ``(1 - availability)**replicas * DAYS_PER_YEAR days``. Units: minutes; assumes successful
         failover and independent replica states.
         """
-        from ...physics.reliability import calc_downtime
+        from ...physics.reliability import calc_all_up_availability
         from ...core.units import DAYS_PER_YEAR, Q_
 
-        return calc_downtime(self.any_up, Q_(DAYS_PER_YEAR, "day")).to("minute")
+        all_down = calc_all_up_availability(1 - self.availability, self.replicas)
+        return (all_down * Q_(DAYS_PER_YEAR, "day")).to("minute")
 
 
 class QueryExtractionBudgetScenario(BaseScenario):

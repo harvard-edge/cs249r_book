@@ -1,25 +1,21 @@
 ---
-title: "The MLSys·im Philosophy"
-subtitle: "First-Principles Analytical Modeling with Sourced Numbers"
+title: "Modeling Principles"
+subtitle: "How workload descriptions, system specifications, and assumptions enter a calculation."
 ---
 
-MLSys·im was built to solve a specific problem in machine learning systems education and engineering: **the gap between abstract intuition and cycle-accurate simulation.**
+MLSys·im began as an executable companion to the [Machine Learning Systems textbook](https://mlsysbook.ai). A student can start with the same hardware specifications as the chapter, change the workload, and trace the resulting estimate back to an equation.
 
 ```{python}
 #| echo: false
 #| output: false
-import mlsysim
 from mlsysim import Hardware, Models, Systems
 
 _a100 = Hardware.Cloud.A100
 _h100 = Hardware.Cloud.H100
 _l2_70 = Models.Language.Llama2_70B
 
-_a100_peak = _a100.compute.peak_flops.to("TFLOPs/s").magnitude
-_a100_bw = _a100.memory.bandwidth.to("TB/s").magnitude
 _a100_ridge = (_a100.compute.peak_flops / _a100.memory.bandwidth).to("flop/byte").magnitude
 
-_h100_peak = _h100.compute.peak_flops.to("TFLOPs/s").magnitude
 _h100_bw = _h100.memory.bandwidth.to("TB/s").magnitude
 _h100_ridge = (_h100.compute.peak_flops / _h100.memory.bandwidth).to("flop/byte").magnitude
 
@@ -28,71 +24,25 @@ _bw_ratio = (_h100.memory.bandwidth / _a100.memory.bandwidth).to("dimensionless"
 
 _l2_70_wt_gb = _l2_70.size_in_bytes("fp16").to("GB").magnitude
 _ib_ndr_gbps = Systems.Fabrics.InfiniBand_NDR.bandwidth.to("Gbps").magnitude
-_mega_gpus = Systems.Clusters.Mega_100K.total_accelerators
-_train_10k_gpus = Systems.Clusters.Training_10K.total_accelerators
 ```
 
-When reasoning about ML infrastructure, whether sizing a serving fleet for LLaMA-3 or estimating the carbon footprint of a `{python} f"{_train_10k_gpus:,}"`-GPU training run, engineers often rely on spreadsheets filled with hidden assumptions, unit-conversion errors, and unexplained constants. Conversely, cycle-accurate simulators require weeks of setup, deep proprietary knowledge, and hours to run a single workload.
+## Trace the input to its source
 
-MLSys·im provides a third path: **First-Principles Analytical Modeling**.
+The H100 registry entry gives a nominal memory bandwidth of `{python} f"{_h100_bw:.2f} TB/s"`. That specification limits how fast the model can move data. A measured rate from an application can be lower. Hardware records include provenance metadata where available. Check the device variant and whether each input is a specification, measurement, or modeling assumption.
 
-The framework follows four design principles.
+## Carry units through the calculation
 
----
+An FP16 copy of the Llama 2 70B weights occupies `{python} f"{_l2_70_wt_gb:.0f} GB"` in the model. The registry rates an InfiniBand NDR link at `{python} f"{_ib_ndr_gbps:.0f} Gbit/s"`. Dividing the weight size by the link rate yields a transfer time. Pint handles the conversion from bytes to bits and rejects incompatible operations, such as adding a time to a bandwidth.
 
-## 1. Every Number Has a Source
+## Compare the terms of an equation
 
-A language model asked to "estimate the latency of ResNet-50 on an A100" will return a number, but it has no source for it and the number is often wrong.
+From A100 to H100, the registered peak compute rate grows by a factor of `{python} f"{_flops_ratio:.1f}"`, while memory bandwidth grows by a factor of `{python} f"{_bw_ratio:.1f}"`. At peak rates, the workload intensity at which compute and memory take equal time moves from `{python} f"{_a100_ridge:.0f}"` to `{python} f"{_h100_ridge:.0f} FLOP/byte"`. The hardware specifications alone therefore give different speedup estimates for a workload that moves many bytes and one that performs many operations per byte.
 
-MLSys·im computes every estimate from stated equations and sourced inputs.
+The single-device roofline exposes a compute efficiency, $\eta$. Reducing the fraction of peak compute available to the workload shifts that crossover. The [accuracy guide](accuracy.qmd) describes how to use measured throughput to choose a value and where the resulting estimate applies.
 
-```{mermaid}
-%%{init: {'theme': 'neutral'}}%%
-flowchart LR
-    A[<b>Primary Source</b><br/><i>Datasheet / Paper</i>] -->|provenance| B(<b>Registry</b><br/><i>e.g., Hardware.Cloud.H100</i>)
-    B -->|Sourced Value<br/>+ SI Units| C{<b>Solver Engine</b>}
-    C --> D[<b>Trusted Estimate</b><br/><i>No Unexplained Constants</i>]
+## Keep the workload separate from the machine
 
-    style A fill:#f8fafc,stroke:#cbd5e1
-    style B fill:#f1f5f9,stroke:#94a3b8
-    style C fill:#e0f2fe,stroke:#0284c7,stroke-width:2px
-    style D fill:#ecfdf5,stroke:#10b981
-```
-
-Every number in the MLSys·im ecosystem is mathematically derived from explicit, vetted constants. If a solver needs the memory bandwidth of an H100 GPU, it does not use a hardcoded float `3000.0`. It queries the `Hardware` registry, which returns a `Sourced` object containing `{python} f"{_h100_bw:.2f} TB/s"`, complete with a `Provenance` struct linking directly to the NVIDIA H100 datasheet.
-
-If a student or engineer asks, *"Where did this number come from?"*, the framework provides the exact URL, the academic paper, or the empirical methodology used to derive it. No unexplained constants are hidden in the source code.
-
-## 2. Dimensional Strictness (SI Units Everywhere)
-
-The most common source of error in back-of-the-envelope systems analysis is unit mismatch (e.g., dividing gigabytes by gigabits per second without a factor of 8).
-
-To physically prevent these errors, MLSys·im enforces **strict dimensional analysis at runtime** using the `pint` unit library.
-
-*   A workload of `{python} f"{_l2_70_wt_gb:.0f} GB"` (Llama-2 70B in FP16) is represented with explicit units (`ureg.GB`), not as a bare number.
-*   A network link of `{python} f"{_ib_ndr_gbps:.0f} Gbps"` (InfiniBand NDR) is represented with explicit units (`ureg.Gbps`), not as a bare number.
-*   If a user accidentally attempts to add a latency (`ms`) to a throughput (`1/s`), the Python interpreter will instantly raise a `DimensionalityError`.
-
-By forcing every input, intermediate variable, and output to carry physical SI units, the framework rejects any calculation whose units do not match.
-
-## 3. Analytical Speed over Cycle-Accurate Simulation
-
-MLSys·im is an **analytical engine**, not a discrete-event simulator.
-
-We do not track individual packets across a network switch, nor do we simulate warp-scheduler occupancies inside a GPU streaming multiprocessor. Instead, we use closed-form equations (like the Roofline model, the $\alpha$-$\beta$ communication model, and Erlang-C queueing theory) to establish the **hard physical bounds** of a system.
-
-By relying on analytical math ($Y = f(X)$):
-*   **Evaluation is instantaneous:** A full-stack analysis of a `{python} f"{_mega_gpus:,}"`-GPU cluster takes less than 0.3 seconds on a standard laptop.
-*   **Bottlenecks are explicit:** Closed-form equations make it easy to take gradients (Sensitivity Analysis) or invert an equation to find the required hardware (Synthesis Analysis).
-*   **Intuition is preserved:** Analytical models expose *why* a system behaves as it does (e.g., comparing the H100 to the A100 shows that FP16 peak compute rises `{python} f"{_flops_ratio:.1f}"`× from `{python} f"{_a100_peak:.0f}"` to `{python} f"{_h100_peak:.0f} TFLOP/s"` while HBM bandwidth rises `{python} f"{_bw_ratio:.1f}"`× from `{python} f"{_a100_bw:.2f}"` to `{python} f"{_h100_bw:.2f} TB/s"`, shifting the ridge point from `{python} f"{_a100_ridge:.0f}"` to `{python} f"{_h100_ridge:.0f} FLOP/byte"`), whereas detailed simulations only show *that* a workload is slow.
-
-To bridge the gap between theoretical peaks and realized performance, MLSys·im introduces a single, explicit **Efficiency Coefficient ($\eta$)** into compute-bound solvers (such as MFU). This clearly separates the raw physics of the hardware from the software friction of the framework.
-
-## 4. Separation of Demand and Supply
-
-A recurring anti-pattern in systems modeling is tightly coupling a model to the hardware it runs on (e.g., writing a script specifically for "GPT-3 on A100").
-
-MLSys·im enforces a strict **Demand vs. Supply abstraction**:
+A workload specifies operations and tensor shapes. A device or fleet specifies the available compute rate, memory, and network. A solver combines the two.
 
 ```{mermaid}
 %%{init: {'theme': 'neutral'}}%%
@@ -107,7 +57,7 @@ flowchart TB
         H["<i>Compute & Memory</i><br/>TFLOP/s & Bandwidth"]
     end
 
-    Demand -->|Lower to graph| S["<b>Solvers (Layer E)</b>"]
+    Demand -->|Work and bytes| S["<b>Solver</b>"]
     Supply -->|Physical Constraints| S
     S --> R["<b>Analytical Prediction</b><br/><i>Latency, Bottleneck, Cost</i>"]
 
@@ -116,17 +66,4 @@ flowchart TB
     style S fill:#e0f2fe,stroke:#0284c7,stroke-width:2px
 ```
 
-*   **Demand (Workloads):** A `TransformerWorkload` only knows about its parameters, sequence length, and arithmetic intensity. It has no concept of what a GPU is.
-*   **Supply (Hardware/Systems):** A `HardwareNode` only knows about its peak TFLOP/s, memory hierarchy, and power draw. It has no concept of what a Transformer is.
-
-Demand and supply meet in the **Solvers** (Layer E). A solver takes the abstract Demand, maps it onto the physical Supply, and applies the governing equations to predict the outcome.
-
-Because of this decoupling, a workload defined once can be swept instantly across every hardware device in the `Silicon Zoo`, from a 1-Watt microcontroller to a 100-MegaWatt supercomputer.
-
----
-
-## Conclusion
-
-MLSys·im is the executable companion to the [Machine Learning Systems](https://mlsysbook.ai) textbook. It replaces informal estimates and ad hoc spreadsheets with a composable tool that checks units and states its equations.
-
-When MLSys·im reports that a system will bottleneck on memory bandwidth, an engineer can trust the math, check the units, and audit the datasheets.
+To compare two devices, hold the workload, precision, and batch size fixed and substitute a different hardware entry. Inspect the new limiting term and the modeled memory footprint. The [hardware comparison tutorial](tutorials/01_memory_wall.qmd) works through an example.

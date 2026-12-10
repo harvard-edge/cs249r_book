@@ -1,3 +1,4 @@
+from html import escape
 import json
 from typing import Any
 from rich.console import Console
@@ -44,23 +45,27 @@ def print_warning(message: str):
     """Warnings ALWAYS go to stderr so they don't break JSON pipes."""
     console_err.print(f"[bold yellow]WARNING:[/bold yellow] {message}")
 
+def zoo_rows(items: list) -> list[dict]:
+    """Return registry metadata in the CLI's machine-readable format."""
+    rows = []
+    for item in items:
+        row = {"name": item.name}
+        if hasattr(item, "compute"):
+            row["flops"] = str(item.compute.peak_flops)
+            row["bandwidth"] = str(item.memory.bandwidth)
+        elif hasattr(item, "parameters"):
+            params = item.parameters
+            row["architecture"] = getattr(item, "architecture", None)
+            row["parameters"] = str(params) if params is not None else None
+            row["layers"] = getattr(item, "layers", None)
+        rows.append(row)
+    return rows
+
+
 def render_zoo_table(registry_name: str, items: list, output_format: str):
-    """Renders a registry listing (Zoo) as a table or JSON."""
+    """Render a registry listing as a table or a single JSON object."""
     if output_format == "json":
-        # Extract primitive data for JSON dump
-        data = []
-        for item in items:
-            row = {"name": item.name}
-            if hasattr(item, "compute"):
-                row["flops"] = str(item.compute.peak_flops)
-                row["bandwidth"] = str(item.memory.bandwidth)
-            elif hasattr(item, "parameters"):
-                params = getattr(item, "parameters", None)
-                row["architecture"] = getattr(item, "architecture", None)
-                row["parameters"] = str(params) if params is not None else None
-                row["layers"] = getattr(item, "layers", None)
-            data.append(row)
-        print_json({registry_name: data})
+        print_json({registry_name: zoo_rows(items)})
         return
     elif output_format == "markdown":
         print(f"## The MLSys {registry_name.title()} Zoo\n")
@@ -107,31 +112,19 @@ def render_scorecard(eval_obj, output_format: str):
     """Renders the unified 3-lens SystemEvaluation scorecard."""
 
     def _format_metric(k: str, v: Any) -> str:
-        """Format a scalar metric for CLI rendering, with a unit chosen by key.
-
-        Units are matched on exact word/suffix boundaries of the snake_case
-        key (e.g. ``step_latency`` -> " ms") rather than substring containment,
-        so a key like ``memory_utilization`` can never pick up a " GB" suffix.
-        Keys whose unit is not recognized render as a bare number — matching
-        the metric dicts built in ``engine/evaluation.py``, where e.g.
-        ``scaling_efficiency`` and ``memory_utilization`` are dimensionless.
-        """
-        def _word_match(key: str, word: str) -> bool:
-            parts = key.lower().split("_")
-            return word in parts
-
-        if isinstance(v, float):
-            if _word_match(k, "mfu"):
-                return f"{v:.1%}"
-            val = f"{v:,.2f}"
-            if _word_match(k, "latency"):
-                val += " ms"
-            elif _word_match(k, "throughput"):
-                val += " / s"
-            elif _word_match(k, "memory") and _word_match(k, "gb"):
-                val += " GB"
-            return val
-        return f"{v}"
+        """Attach the units used by SystemEvaluator to human-readable results."""
+        if not isinstance(v, (float, int)):
+            return str(v)
+        if k in {"mfu", "node_mfu", "scaling_efficiency", "memory_utilization"}:
+            return f"{v:.1%}"
+        units = {
+            "latency": " ms", "step_latency": " ms", "comm_overhead": " ms",
+            "throughput": " samples/s", "fleet_throughput": " samples/s",
+            "memory_used_gb": " GB", "memory_capacity_gb": " GB",
+            "capex": " USD", "energy_cost": " USD", "tco_usd": " USD",
+            "carbon_footprint": " t CO₂e",
+        }
+        return f"{v:,.2f}{units.get(k, '')}"
 
     if output_format == "json":
         # Machine Mode: stdout gets strict JSON
@@ -140,8 +133,7 @@ def render_scorecard(eval_obj, output_format: str):
     elif output_format == "markdown":
         print(f"## MLSys·im Plan: {eval_obj.scenario_name}")
 
-        f_icon = "🟢" if eval_obj.feasibility.status == "PASS" else "🔴"
-        print(f"\n### {f_icon} Feasibility: {eval_obj.feasibility.status}")
+        print(f"\n### Feasibility: {eval_obj.feasibility.status}")
         print(f"{eval_obj.feasibility.summary}")
 
         print(f"\n### Performance: {eval_obj.performance.status}")
@@ -157,18 +149,17 @@ def render_scorecard(eval_obj, output_format: str):
         return
     elif output_format == "html":
         # Generate a standalone HTML dashboard.
-        f_icon = "🟢" if eval_obj.feasibility.status == "PASS" else "🔴"
-        f_color = "#10b981" if eval_obj.feasibility.status == "PASS" else "#ef4444"
+        f_color = {"PASS": "#10b981", "FAIL": "#ef4444"}.get(eval_obj.feasibility.status, "#6b7280")
 
-        perf_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{_format_metric(k, v)}</td></tr>" for k, v in eval_obj.performance.metrics.items()])
+        perf_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(_format_metric(k, v))}</td></tr>" for k, v in eval_obj.performance.metrics.items()])
 
         macro_html = ""
         if eval_obj.macro.status != "SKIPPED":
-            macro_rows = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{_format_metric(k, v)}</td></tr>" for k, v in eval_obj.macro.metrics.items()])
+            macro_rows = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(_format_metric(k, v))}</td></tr>" for k, v in eval_obj.macro.metrics.items()])
             macro_html = f"""
             <div class="card" style="border-left: 4px solid #8b5cf6;">
                 <h3 style="color:#8b5cf6;">Ops & Macro: {eval_obj.macro.status}</h3>
-                <p>{eval_obj.macro.summary}</p>
+                <p>{escape(eval_obj.macro.summary)}</p>
                 <table style="width:100%; border-collapse:collapse; font-size:14px; margin-top:15px;">{macro_rows}</table>
             </div>
             """
@@ -177,7 +168,7 @@ def render_scorecard(eval_obj, output_format: str):
 <html>
 <head>
     <meta charset="utf-8">
-    <title>MLSys·im Plan: {eval_obj.scenario_name}</title>
+    <title>MLSys·im Plan: {escape(eval_obj.scenario_name)}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; color: #111827; padding: 40px; line-height: 1.5; }}
         .container {{ max-width: 600px; margin: 0 auto; }}
@@ -189,16 +180,16 @@ def render_scorecard(eval_obj, output_format: str):
 </head>
 <body>
     <div class="container">
-        <h2>MLSys·im Plan<br><span style="color:#6b7280; font-size:18px; font-weight:normal;">{eval_obj.scenario_name}</span></h2>
+        <h2>MLSys·im Plan<br><span style="color:#6b7280; font-size:18px; font-weight:normal;">{escape(eval_obj.scenario_name)}</span></h2>
 
         <div class="card" style="border-left: 4px solid {f_color};">
-            <h3 style="color:{f_color};">{f_icon} Feasibility: {eval_obj.feasibility.status}</h3>
-            <p>{eval_obj.feasibility.summary}</p>
+            <h3 style="color:{f_color};">Feasibility: {eval_obj.feasibility.status}</h3>
+            <p>{escape(eval_obj.feasibility.summary)}</p>
         </div>
 
         <div class="card" style="border-left: 4px solid #3b82f6;">
             <h3 style="color:#3b82f6;">Performance: {eval_obj.performance.status}</h3>
-            <p>{eval_obj.performance.summary}</p>
+            <p>{escape(eval_obj.performance.summary)}</p>
             <table style="width:100%; border-collapse:collapse; font-size:14px; margin-top:15px;">
                 {perf_html}
             </table>
@@ -244,13 +235,13 @@ def render_optimization(opt_name: str, opt_result, output_format: str):
         print(f"\n*Searched {searched} configurations.*")
         return
     elif output_format == "html":
-        config_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{v}</td></tr>" for k, v in best_cfg.items()])
+        config_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(str(v))}</td></tr>" for k, v in best_cfg.items()])
 
         html_content = f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>MLSys·im Optimize: {opt_name}</title>
+    <title>MLSys·im Optimize: {escape(opt_name)}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; color: #111827; padding: 40px; line-height: 1.5; }}
         .container {{ max-width: 600px; margin: 0 auto; }}
@@ -261,7 +252,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str):
 </head>
 <body>
     <div class="container">
-        <h2>🔍 MLSys·im Optimize<br><span style="color:#6b7280; font-size:18px; font-weight:normal;">{opt_name}</span></h2>
+        <h2>MLSys·im Optimize<br><span style="color:#6b7280; font-size:18px; font-weight:normal;">{escape(opt_name)}</span></h2>
 
         <div class="card" style="border-left: 4px solid #06b6d4; text-align: center;">
             <h3 style="color:#06b6d4; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Objective Value</h3>

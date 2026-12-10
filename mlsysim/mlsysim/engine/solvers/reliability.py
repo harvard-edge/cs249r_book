@@ -20,6 +20,7 @@ from ...physics import (
     calc_young_daly_interval,
     calc_failure_probability,
 )
+from ...core._validation import validate_nonnegative, validate_positive
 from ...core.units import ureg, Q_
 from ...core.types import Quantity
 from ...systems.reliability import Reliability
@@ -104,6 +105,7 @@ class ReliabilityModel(ForwardModel):
         # whole synchronous job, so failure rates ADD — first across a node's
         # GPUs, NICs, and non-redundant PSUs, then across all nodes. Fleet MTBF therefore shrinks
         # roughly as 1/N with cluster size.
+        validate_nonnegative(avg_recovery_time_s, "avg_recovery_time_s")
         node_mtbf = calc_mtbf_node(
             gpu_mtbf_h=Reliability.Gpu.mttf_hours, n_gpus=fleet.node.accelerators_per_node,
             nic_mtbf_h=Reliability.Nic.mttf_hours, n_nics=fleet.node.nics_per_node,
@@ -195,6 +197,7 @@ class FailureIntervalModel(ForwardModel):
         True
         """
         from ..results import FailureIntervalResult
+        validate_nonnegative(run_duration, "run_duration")
         interval = calc_mtbf_cluster(component_mtbf, n_components)
         run = run_duration.to("hour")
         expected = (run / interval).to("").magnitude
@@ -263,9 +266,18 @@ class SeriesFailureModel(ForwardModel):
         True
         """
         from ..results import SeriesFailureResult
-        rates = {k: per_node[k] / devices_per_node / mttf.m_as(ureg.hour)
-                 for k, mttf in component_mttf.items()}
+        validate_positive(n_devices, "n_devices")
+        validate_positive(devices_per_node, "devices_per_node")
+        if component_mttf.keys() != per_node.keys():
+            raise ValueError("component_mttf and per_node must specify the same component classes")
+        rates = {}
+        for name, mttf in component_mttf.items():
+            validate_positive(mttf, f"component_mttf[{name!r}]")
+            validate_nonnegative(per_node[name], f"per_node[{name!r}]")
+            rates[name] = per_node[name] / devices_per_node / mttf.m_as(ureg.hour)
         device_rate = sum(rates.values())
+        if not device_rate:
+            raise ValueError("at least one failure-critical component is required")
         system_rate = n_devices * device_rate
         return SeriesFailureResult(
             component_rates=rates,
@@ -400,9 +412,11 @@ class RecoveryBudgetModel(ForwardModel):
         True
         """
         from ..results import RecoveryBudgetResult
+        validate_positive(failure_interval, "failure_interval")
+        validate_nonnegative(n_devices, "n_devices")
+        total = recovery.cold_restart_time(checkpoint_bytes)
         bw = float(recovery.checkpoint_write_bw_gbs) * ureg.GB / ureg.second
         reload = (checkpoint_bytes / bw).to(ureg.second)
-        total = recovery.cold_restart_time(checkpoint_bytes)
         per_day = (Q_(1, "day") / failure_interval).to("").magnitude
         loss = (per_day * total).to(ureg.minute)
         return RecoveryBudgetResult(

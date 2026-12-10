@@ -107,3 +107,16 @@ def test_scorecard_plot_accepts_scenario_evaluation_quantities():
         assert all(patch.get_width() > 0 for patch in ax.patches)
     finally:
         fig.clf()
+
+
+@pytest.mark.parametrize("days", [0.0, 1.0])
+def test_distributed_economics_uses_requested_period_and_reported_fleet_mfu(days):
+    from mlsysim.solvers import EconomicsModel
+
+    fleet = Systems.Clusters.Research_256
+    score = SystemEvaluator.evaluate("fleet", Models.Language.Llama3_8B, fleet.node.accelerator,
+                                     512, "fp16", 0.4, fleet, fleet.total_accelerators, days)
+    assert score.macro.status == "PASS"
+    expected = EconomicsModel().solve(fleet, days, mfu=score.performance.metrics["mfu"])
+    assert score.macro.metrics["energy_cost"] == pytest.approx(expected.opex_energy_usd)
+    assert score.macro.metrics["tco_usd"] == pytest.approx(expected.tco_usd)

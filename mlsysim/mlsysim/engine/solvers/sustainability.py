@@ -36,6 +36,7 @@ from ..results import (
     TemporalShiftResult,
     WaterUseResult,
 )
+from ...core._validation import validate_at_least, validate_nonnegative, validate_positive
 from ...core.types import Quantity
 from ...core.units import Q_ as _Q
 from ...physics.quantities import carbon_from_energy
@@ -112,6 +113,10 @@ class FacilityPowerModel(ForwardModel):
         >>> result.facility_power > result.it_power
         True
         """
+        validate_positive(devices, "devices")
+        validate_nonnegative(device_power, "device_power")
+        validate_at_least(it_ratio, 1.0, "it_ratio")
+        validate_at_least(pue, 1.0, "pue")
         acc = (devices * device_power).to("MW")
         it = (acc * it_ratio).to("MW")
         fac = (it * pue).to("MW")
@@ -199,7 +204,7 @@ class RunFootprintModel(ForwardModel):
         Parameters
         ----------
         device_hours : Quantity
-            Aggregate accelerator operating time in hours; count is dimensionless.
+            Nonnegative aggregate accelerator operating time in hours.
         devices : float
             Accelerator count, positive and dimensionless.
         device_power : Quantity
@@ -222,6 +227,8 @@ class RunFootprintModel(ForwardModel):
         RunFootprintResult
             Power breakdown, duration in hours, energy in MWh, operational and embodied
             carbon in metric tons, embodied fractions, and optional water in liters.
+            The embodied fraction is None where total allocated and operational
+            carbon are both zero.
 
         Notes
         -----
@@ -247,6 +254,9 @@ class RunFootprintModel(ForwardModel):
         >>> result.facility_energy > result.it_energy
         True
         """
+        validate_nonnegative(device_hours, "device_hours")
+        validate_positive(service_life, "service_life")
+        validate_nonnegative(embodied_per_device, "embodied_per_device")
         power = FacilityPowerModel().solve(devices, device_power, it_ratio, pue)
         acc_e = (device_hours * device_power).to("MWh")
         it_e = (acc_e * it_ratio).to("MWh")
@@ -254,7 +264,7 @@ class RunFootprintModel(ForwardModel):
         carbon = {k: carbon_from_energy(fac_e, g).to("metric_ton") for k, g in intensities.items()}
         made = (devices * embodied_per_device).to("metric_ton")
         allocated = (device_hours * embodied_per_device / service_life).to("metric_ton")
-        share = {k: _ratio(allocated, c + allocated) for k, c in carbon.items()}
+        share = {k: _ratio(allocated, c + allocated) if c + allocated else None for k, c in carbon.items()}
         water = WaterUseModel().solve(it_e, wue).water if wue else {}
         return RunFootprintResult(
             power=power,
@@ -962,8 +972,11 @@ class CarbonPricedPlacementModel(ForwardModel):
         """
         from .economics import EconomicsModel, PlacementOptimizer
 
+        validate_nonnegative(it_energy, "it_energy")
         per_day = EconomicsModel().solve(fleet, duration_days=1, grid=reference_grid, mfu=mfu).it_energy_kwh.to("MWh")
-        days = _ratio(it_energy, per_day)
+        if not per_day and it_energy:
+            raise ValueError("A positive IT energy budget requires positive fleet power")
+        days = _ratio(it_energy, per_day) if per_day else 0.0
         opt = PlacementOptimizer()
         taxed = opt.solve(fleet, duration_days=days, regions=regions, carbon_tax_per_ton=carbon_price_per_ton, mfu=mfu)
         untaxed = opt.solve(fleet, duration_days=days, regions=regions, carbon_tax_per_ton=0.0, mfu=mfu)

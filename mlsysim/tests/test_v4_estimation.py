@@ -17,6 +17,32 @@ def quantity(value, unit):
     return ureg.Quantity(value).to(unit).magnitude
 
 
+def test_scalar_fusion_retains_uncertainty_with_an_uninformative_prior():
+    from mlsysim.physics.robotics.estimation import calc_scalar_kalman_update
+
+    prior = 1e12 * ureg.meter**2
+    measurement = 1 * ureg.millimeter**2
+    # Independent Gaussian measurements add precision (inverse variance).
+    expected = 1 / (1 / prior + 1 / measurement)
+    for first, second in ((prior, measurement), (measurement, prior)):
+        gain, posterior = calc_scalar_kalman_update(first, second)
+        assert 0 < gain <= 1
+        assert posterior.units == first.units
+        assert posterior.m_as("mm**2") == pytest.approx(expected.m_as("mm**2"))
+    assert studies.scalar_update(0, 1e18, 0, 1)["variance"] == pytest.approx(expected.m_as("mm**2"))
+
+
+def test_belief_expiry_reaches_tolerance_with_nearly_constant_error_growth():
+    from mlsysim.solvers import BeliefExpiryModel
+
+    result = BeliefExpiryModel().solve(
+        initial_error=0 * ureg.mm, growth_rate=1 * ureg.m / ureg.s,
+        growth_acceleration=1e-15 * ureg.mm / ureg.s**2, tolerance=100 * ureg.cm,
+    )
+    seconds = result.horizon.m_as("s")
+    assert seconds + 0.5e-18 * seconds**2 == pytest.approx(1)
+
+
 @pytest.mark.parametrize('chapter,part', [(8, 'B'), (8, 'C'), (9, 'A')])
 def test_all_evidence_is_serializable_explicitly_constructed_and_bounded(chapter, part):
     for choice in studies.choices(chapter, part):

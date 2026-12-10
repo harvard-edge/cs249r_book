@@ -2,6 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from ..core._validation import validate_nonnegative, validate_positive
 from ..core.provenance import Sourced, sourced, fleet_mttf_hours
 from ..core.registry import Registry
 from ..core import provenance_catalog as pc
@@ -87,9 +88,14 @@ class RecoveryProfile(BaseModel):
         >>> profile.cold_restart_time(Q_('4 GB'), include_detection=False).m_as('s')
         11.0
         """
+        validate_nonnegative(checkpoint_bytes, "checkpoint_bytes")
+        validate_positive(self.checkpoint_write_bw_gbs, "checkpoint_write_bw_gbs")
+        validate_nonnegative(self.restart_time_s, "restart_time_s")
+        validate_nonnegative(self.warmup_time_s, "warmup_time_s")
         load = (checkpoint_bytes / (float(self.checkpoint_write_bw_gbs) * GB / second)).to(second)
         total = float(self.restart_time_s) * second + load + float(self.warmup_time_s) * second
         if include_detection:
+            validate_nonnegative(self.detection_time_s, "detection_time_s")
             total = total + float(self.detection_time_s) * second
         return total.to(second)
 

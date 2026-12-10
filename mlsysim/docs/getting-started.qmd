@@ -1,6 +1,6 @@
 ---
 title: "Getting Started"
-subtitle: "Install MLSys·im and run a first analysis in under 5 minutes."
+subtitle: "Install MLSys·im and estimate the latency of ResNet-50 on an A100."
 ---
 
 ::: {.callout-note}
@@ -32,7 +32,7 @@ python -c "import mlsysim; print(mlsysim.__version__)"
 
 ::: {.callout-tip}
 ## Local install recommended
-Tutorials are pure Python and run in any Python 3.10+ environment. The local workflow is the supported path for the current release and matches the commands used throughout the documentation.
+The examples use Python 3.10 or later. A local installation lets you edit a workload or hardware setting and rerun the calculation.
 :::
 
 ---
@@ -43,14 +43,14 @@ For a map of `Engine`, specialized solvers, and scenarios, see
 [Choosing a Python API](choosing-an-api.qmd). The example below uses the generic
 single-device Roofline model.
 
-Once MLSys·im is installed, a complete roofline analysis takes five lines. The roofline model is the foundation of ML systems performance reasoning. It determines whether a workload is limited by compute (arithmetic units) or memory (data movement). For a visual and interactive walkthrough, see [Vol I · Ch 11: Hardware Acceleration](https://mlsysbook.ai/vol1/11_hw_acceleration/11_hw_acceleration.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_hw_acceleration_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-11)).
+The roofline compares two times for the same batch. One follows from the operations the workload requires and the compute rate. The other follows from bytes transferred and memory bandwidth. The larger time identifies the limiting resource in this model. The [hardware acceleration chapter](https://mlsysbook.ai/vol1/11_hw_acceleration/11_hw_acceleration.html) develops the calculation.
 
 ```{python}
 #| echo: true
 import mlsysim
 from mlsysim import Engine
 
-# 1. Load a model and hardware from the vetted Zoo
+# 1. Select a workload and a device
 model    = mlsysim.Models.Vision.ResNet50
 hardware = mlsysim.Hardware.Cloud.A100
 
@@ -63,18 +63,18 @@ print(f"Latency:    {profile.latency.to('ms'):~.2f}")
 print(f"Throughput: {profile.throughput.to('1/s'):~.0f}")
 ```
 
-The output above is produced by running the code when this page is built, so it always matches the installed version of MLSys·im.
+This site runs the example when it builds. The assumption `efficiency=1.0` gives the model the full peak compute rate.
 
 ::: {.callout-note}
 ## Working with units
-MLSys·im uses the [Pint](https://pint.readthedocs.io/) library for physical units. All quantities carry attached units (ms, GB, TFLOP/s, etc.). Use `.to('ms')` to convert between units. Use `.magnitude` to extract the raw number for calculations or plotting.
+Times, byte counts, and rates carry [Pint](https://pint.readthedocs.io/) units. Use `.to('ms')` to convert a time to milliseconds and `.magnitude` to extract the number for plotting.
 :::
 
 ---
 
 ## Understanding the Output
 
-`Engine.solve()` returns a `PerformanceProfile`, a structured result containing everything the roofline model can determine about the workload.
+`Engine.solve()` returns a `PerformanceProfile`, a record of the model inputs’ effects on time, memory, and energy.
 
 ### Core fields
 
@@ -92,16 +92,14 @@ MLSys·im uses the [Pint](https://pint.readthedocs.io/) library for physical uni
 
 | Field | What it means |
 |:------|:--------------|
-| `energy` | Estimated energy consumption (Joules) |
-| `memory_footprint` | Total memory required for the workload |
-| `mfu` | `Model FLOPs Utilization`, the fraction of peak compute achieved |
-| `feasible` | Whether the workload fits in device memory |
+| `energy` | Estimated device energy for the modeled batch, in joules |
+| `memory_footprint` | Memory counted by this workload model |
+| `mfu` | `Model FLOPs Utilization`, the modeled work rate divided by the peak compute rate |
+| `feasible` | Whether the modeled footprint fits in the device capacity |
 
 ::: {.callout-tip}
-## The key insight
-If `latency_memory > latency_compute`, the workload is **memory-bound**, and faster arithmetic units will not help.
-The remedies are to increase batch size, use a more compute-dense operation (e.g., fused attention), or reduce
-data movement. When the workload is **compute-bound**, parallelism and quantization pay off.
+## Try changing the batch size
+When `latency_memory` exceeds `latency_compute`, increasing only the modeled compute rate leaves the longer term unchanged. Rerun the case with a larger batch. Check whether reuse of the weights changes the bottleneck, then inspect the memory footprint.
 
 This is the same insight taught in [Vol I · Ch 5: Neural Computation](https://mlsysbook.ai/vol1/05_nn_computation/05_nn_computation.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_nn_computation_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-05)) and [Vol II · Ch 9: Fleet Efficiency](https://mlsysbook.ai/vol2/09_performance_engineering/09_performance_engineering.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_performance_engineering_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-09)).
 :::
@@ -110,7 +108,7 @@ This is the same insight taught in [Vol I · Ch 5: Neural Computation](https://m
 
 ## Exploring the Zoo
 
-MLSys·im ships with 12 typed registries (plus `Literature` and `ReferenceStats`) covering hardware, models, infrastructure, systems, agentic harnesses, and cyber-physical robotics, each carrying provenance metadata. Use tab-completion to explore.
+The registries contain hardware, workloads, networks, infrastructure, and other model inputs. Use tab completion to browse entries and inspect their source metadata where available.
 
 ### Hardware
 
@@ -242,9 +240,7 @@ Complete registry listings are available in the [Zoo reference pages](zoo/index.
 
 ## Adjusting the Efficiency Parameter
 
-The `efficiency` parameter ($\eta$) is the parameter that most affects MLSys·im
-results. It represents the fraction of theoretical peak hardware performance
-that is actually achieved in practice. Unoptimized single-request inference often runs near `{python} f"{mlsysim.Literature.Training.MfuInferenceBatch1:.0%}"` of peak, whereas well-tuned training and batched serving workloads reach `{python} f"{mlsysim.Literature.Training.MfuLow:.0%}–{mlsysim.Literature.Training.MfuHigh:.0%}"`.
+The `efficiency` parameter ($\eta$) sets the fraction of peak compute throughput available to the model. Lowering it increases the compute time for the same work. The total latency can stay unchanged if the memory term still dominates. The next example varies the assumed rate for a single batch and then switches to training.
 
 ```{python}
 #| echo: true
@@ -272,16 +268,10 @@ print(f"Conservative inference (η=0.35): {profile_conservative.latency.to('ms')
 print(f"Full training step (is_training=True): {profile_training.latency.to('ms'):~.2f}")
 ```
 
-Typical efficiency ranges:
-
-| Scenario | $\eta$ range | Notes |
-|:---------|:-------------|:------|
-| Well-optimized training (fp16) | `{python} f"{mlsysim.Literature.Training.MfuLow:.2f}–{mlsysim.Literature.Training.MfuHigh:.2f}"` | Megatron-LM, DeepSpeed |
-| Inference (fp16) | `{python} f"0.25–{mlsysim.Literature.Training.MfuInferenceBatched:.2f}"` | vLLM, TensorRT-LLM |
-| Inference (int8) | `{python} f"0.20–{mlsysim.Literature.Training.MfuInferenceBatched:.2f}"` | Quantized serving |
+An end-to-end utilization number may include data loading or collective communication. Before using it as a compute efficiency, check which stages it covers. If you fit efficiency from a benchmark, report that benchmark alongside the value and use another run to test the prediction.
 
 See the [Accuracy & Validation](accuracy.qmd) page for guidance on choosing η
-for different scenarios. The gap between theoretical peak and achieved throughput is covered in detail in [Vol II · Ch 9: Fleet Efficiency](https://mlsysbook.ai/vol2/09_performance_engineering/09_performance_engineering.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_performance_engineering_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-09)).
+and interpreting reference comparisons. The gap between theoretical peak and achieved throughput is covered in detail in [Vol II · Ch 9: Fleet Efficiency](https://mlsysbook.ai/vol2/09_performance_engineering/09_performance_engineering.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_performance_engineering_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-09)).
 
 ---
 

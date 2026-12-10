@@ -204,7 +204,7 @@ _CHAPTER_TOOLS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     # Volume I
     "vol1.01_introduction": ("SingleNodeModel", [("0 · Hello, Roofline", "tutorials/00_hello_roofline.qmd")]),
     "vol1.02_system_paradigms": ("SynthesisSolver", [("12 · Design Space Exploration", "tutorials/12_design_space_exploration.qmd")]),
-    "vol1.03_ml_lifecycle": ("EconomicsModel", [("8 · The $9M Question", "tutorials/08_nine_million_dollar.qmd")]),
+    "vol1.03_ml_lifecycle": ("EconomicsModel", [("8 · The Cost of Longer Answers", "tutorials/08_nine_million_dollar.qmd")]),
     "vol1.04_data_engineering": ("DataModel, TransformationModel", [("4 · Starving the GPU", "tutorials/04_starving_the_gpu.qmd")]),
     "vol1.05_nn_computation": ("DenseNetworkModel, SingleNodeModel", [("0 · Hello, Roofline", "tutorials/00_hello_roofline.qmd")]),
     "vol1.06_nn_architectures": ("KvAttentionDesignModel, ServingModel", [("2 · Two Phases", "tutorials/02_two_phases.qmd")]),
@@ -220,7 +220,7 @@ _CHAPTER_TOOLS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "vol1.16_conclusion": ("SingleNodeModel, EconomicsModel", [("13 · Full-Stack Audit", "tutorials/12_full_stack_audit.qmd")]),
     # Volume II
     "vol2.01_introduction": ("DistributedModel, EconomicsModel", [("13 · Full-Stack Audit", "tutorials/12_full_stack_audit.qmd")]),
-    "vol2.02_compute_infrastructure": ("EconomicsModel, FacilityPowerModel", [("8 · The $9M Question", "tutorials/08_nine_million_dollar.qmd"), ("Silicon Zoo", "zoo/hardware.qmd")]),
+    "vol2.02_compute_infrastructure": ("EconomicsModel, FacilityPowerModel", [("8 · The Cost of Longer Answers", "tutorials/08_nine_million_dollar.qmd"), ("Silicon Zoo", "zoo/hardware.qmd")]),
     "vol2.03_network_fabrics": ("TopologyModel, TransferLadderModel", [("Distributed Training", "tutorials/distributed.qmd")]),
     "vol2.04_data_storage": ("StorageFootprintModel, TieredCheckpointModel", [("4 · Starving the GPU", "tutorials/04_starving_the_gpu.qmd")]),
     "vol2.05_collective_communication": ("AllReduceAlgorithmModel, HierarchicalAllReduceModel", [("Distributed Training", "tutorials/distributed.qmd")]),
@@ -239,7 +239,7 @@ _CHAPTER_TOOLS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     # Volume III
     "vol3.01_introduction": ("HorizonCompoundingModel, AcceptedTaskCostModel", [("Agent Zoo", "zoo/agents.qmd")]),
     "vol3.02_foundation_model": ("ModelCallModel, ContextAdmissionModel", [("2 · Two Phases", "tutorials/02_two_phases.qmd")]),
-    "vol3.03_test_time_compute": ("InferenceScalingModel, BestOfNPoolModel", [("8 · The $9M Question", "tutorials/08_nine_million_dollar.qmd")]),
+    "vol3.03_test_time_compute": ("InferenceScalingModel, BestOfNPoolModel", [("8 · The Cost of Longer Answers", "tutorials/08_nine_million_dollar.qmd")]),
     "vol3.04_context_engineering": ("ContextBudgetModel, CompactionCadenceModel", [("3 · KV-Cache Tax", "tutorials/03_kv_cache.qmd")]),
     "vol3.05_kv_cache": ("PagedAllocationModel, PrefixRebuildModel", [("3 · KV-Cache Tax", "tutorials/03_kv_cache.qmd")]),
     "vol3.06_long_term_memory": ("RetrievalPayloadModel, AnnFootprintModel", [("Agent Scenarios", "api/scenario-domain-agents.qmd")]),
@@ -255,7 +255,7 @@ _CHAPTER_TOOLS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "vol3.16_fine_tuning": ("TargetMaskModel, SequencePackingModel", [("Training Scenarios", "api/scenario-domain-training.qmd")]),
     "vol3.17_rlvr": ("RewardCompositionModel, ContinuationForkCostModel", [("Agent Scenarios", "api/scenario-domain-agents.qmd")]),
     "vol3.18_multi_agent": ("DeficitRoundRobinModel, CohortAttemptCostModel", [("Agent Zoo", "zoo/agents.qmd")]),
-    "vol3.19_agent_economics": ("AcceptedTaskCostModel, PrefixCacheBillModel", [("8 · The $9M Question", "tutorials/08_nine_million_dollar.qmd")]),
+    "vol3.19_agent_economics": ("AcceptedTaskCostModel, PrefixCacheBillModel", [("8 · The Cost of Longer Answers", "tutorials/08_nine_million_dollar.qmd")]),
     "vol3.20_conclusion": ("AcceptedTaskCostModel, HorizonCompoundingModel", [("Agent Zoo", "zoo/agents.qmd")]),
     # Volume IV
     "vol4.01_boundary": ("StoppingBudgetModel, PhaseLagBudgetModel", [("Embodied Zoo", "zoo/embodied.qmd")]),

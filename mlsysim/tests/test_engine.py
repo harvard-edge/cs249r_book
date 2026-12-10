@@ -88,6 +88,20 @@ def test_engine_overhead_dominated_flag():
     assert perf_eager.overhead_dominated is True
 
 
+@pytest.mark.parametrize("training,recompute,passes", [
+    (False, False, 1),
+    (True, False, 3),
+    (True, True, 4),
+])
+def test_per_layer_launch_cost_counts_executed_passes(training, recompute, passes):
+    model, hw = Models.Language.Llama3_8B, Hardware.Cloud.H100
+    per_layer_ms = 0.01
+    result = Engine.solve(model, hw, is_training=training,
+                          activation_recomputation=recompute, layer_overhead_ms=per_layer_ms)
+    expected_ms = hw.dispatch_tax.m_as("ms") + passes * model.layers * per_layer_ms
+    assert result.latency_overhead.m_as("ms") == pytest.approx(expected_ms)
+
+
 def test_engine_energy_per_inference_property():
     """PerformanceProfile should expose energy_per_inference."""
     resnet = Models.Vision.ResNet50
@@ -127,3 +141,98 @@ def test_nvl72_fp16_does_not_use_fp8_peak_silently():
     perf_fp16 = Engine.solve(Models.Vision.ResNet50, Hardware.Cloud.GB200_NVL72, precision="fp16")
     perf_fp8 = Engine.solve(Models.Vision.ResNet50, Hardware.Cloud.GB200_NVL72, precision="fp8")
     assert perf_fp16.peak_flops_actual < perf_fp8.peak_flops_actual
+
+
+def test_registered_encoder_training_scales_complete_sequences_once():
+    from mlsysim import Q_
+    from mlsysim.solvers import SingleNodeModel
+
+    bert, chip = Models.Language.BERT_Base, Hardware.Cloud.T4
+    length = 128
+    # The declared work unit for BERT-Base includes one complete length-128 sequence.
+    reference = Q_("22 GFLOP")
+    for requested in (length, 2 * length):
+        att_reference = Q_(4 * bert.layers * bert.hidden_dim * length**2, "flop")
+        for attention in (False, True):
+            forward = reference * requested / length
+            if attention:
+                forward += att_reference * ((requested / length) ** 2 - requested / length)
+            result = SingleNodeModel().solve(
+                bert, chip, batch_size=3, seq_len=requested, is_training=True,
+                include_attention_flops=attention, efficiency=0.5,
+            )
+            counted = (result.latency_compute * result.peak_flops_actual).m_as("flop")
+            assert counted == pytest.approx((3 * 3 * forward).m_as("flop"))
+
+    inference = SingleNodeModel().solve(bert, chip, batch_size=7)
+    width = Q_("2 byte")
+    residual = 4 * bert.layers * bert.hidden_dim * length * width
+    transferred = inference.latency_memory * inference.peak_bw_actual
+    assert transferred.m_as("byte") == pytest.approx((bert.size_in_bytes(width) + 7 * residual).m_as("byte"))
+
+    # BERT-Large's sequence reference omits length; use parameter-dominated
+    # work with a known token count rather than repeating the sequence estimate.
+    large = Models.Language.BERT_Large
+    assert large.training_forward_ops(length).m_as("flop") == 2 * large.parameters.m_as("count") * length
+
+
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+def test_capacity_and_sram_thresholds_count_physical_bytes(delta):
+    from mlsysim import Q_
+    from mlsysim.models.types import Workload
+
+    model = Workload(name="vector", architecture="dense", parameters=Q_(15, "count"), inference_flops=Q_(30, "flop"))
+    chip = Hardware.Cloud.T4
+    capacity = Q_(30 + delta, "byte").to("megabyte")
+    for tier in ("capacity", "sram_capacity"):
+        memory = chip.memory.model_copy(update={tier: capacity, "sram_bandwidth": Q_("9 TB/s")})
+        result = Engine.solve(model, chip.model_copy(update={"memory": memory}))
+        if tier == "capacity":
+            assert result.feasible == (delta >= 0)
+            assert result.offload_spill_bytes == (Q_("1 byte") if delta < 0 else None)
+        else:
+            expected = memory.sram_bandwidth if delta >= 0 else memory.bandwidth
+            assert result.peak_bw_actual == expected
+
+
+def test_all_node_rooflines_select_declared_dense_rate_for_equivalent_formats():
+    from mlsysim.solvers import EfficiencyModel, SingleNodeModel
+
+    chip, model = Hardware.Cloud.Untether_speedAI240, Models.Vision.ResNet50
+    peak = chip.compute.precision_flops["bf16"]
+    for precision in ("FP16", "bf16"):
+        profile = SingleNodeModel().solve(model, chip, precision=precision, efficiency=1)
+        efficiency = EfficiencyModel().solve(model, chip, precision=precision, workload_type="conv")
+        assert profile.peak_flops_actual == efficiency.peak_flops == peak
+        assert (chip.ridge_point(precision) * chip.memory.bandwidth).m_as("flop/s") == pytest.approx(peak.m_as("flop/s"))
+
+
+@pytest.mark.parametrize("target,eta", [("-1 ms", .5), ("0 ms", .5), ("1 ms", 0), ("1 ms", 1.01)])
+def test_inverse_roofline_rejects_invalid_latency_and_efficiency(target, eta):
+    from mlsysim import Q_
+    from mlsysim.solvers import SynthesisSolver
+
+    with pytest.raises(ValueError, match="target_latency|efficiency"):
+        SynthesisSolver().solve(Models.Vision.ResNet50, Q_(target), efficiency=eta)
+
+
+def test_missing_profile_energy_round_trips_as_null_and_preserves_joule_api():
+    import json
+    import math
+
+    from mlsysim import Q_, Systems
+    from mlsysim.solvers import NetworkRooflineModel
+
+    model = Models.Language.GPT2
+    unpowered = Hardware.Cloud.T4.model_copy(update={"tdp": Q_("0 W")})
+    off = Engine.solve(model, unpowered)
+    assert off.energy_available and off.energy == Q_("0 J")
+    for unavailable in (
+        Engine.solve(model, Hardware.Tiny.STM32F4),
+        NetworkRooflineModel().solve(model, Systems.Clusters.Research_256),
+    ):
+        assert not unavailable.energy_available
+        assert math.isnan(unavailable.energy_per_inference.m_as("joule"))
+        serialized = unavailable.model_dump_json()
+        assert json.loads(serialized)["energy"] is None
+        assert not type(unavailable).model_validate_json(serialized).energy_available

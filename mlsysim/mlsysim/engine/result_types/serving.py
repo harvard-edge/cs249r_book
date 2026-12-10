@@ -46,7 +46,13 @@ class ServingResult(SolverResult):
 
 
 class ServingCapacityResult(SolverResult):
-    """Result from ServingCapacityModel: replica count for an inference SLA."""
+    """Replica count and latency for a request-rate and P99 target.
+
+    When ``feasible`` is true, ``required_replicas`` is the smallest count
+    meeting both targets. Otherwise it carries the search limit. Check this
+    flag before using the count to price a deployment. ``base_request_latency``
+    spans prefill through the last output token and excludes queueing.
+    """
 
     __module__ = "mlsysim.engine.results"
 

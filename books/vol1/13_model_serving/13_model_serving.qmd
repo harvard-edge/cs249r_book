@@ -4733,7 +4733,7 @@ The chapter's second service carries the section. GPT-2 XL, the bandwidth-bound 
 *Prefill and low-batch decode often face different resource limits.*
 :::
 
-A single end-to-end latency number cannot distinguish a chat response that begins streaming in 100 ms and flows at reading speed from one that leaves the user staring at a blank screen for two and a half seconds before dumping the entire paragraph at once. Because generative models emit a stream of tokens rather than a single output tensor, serving systems split latency into time to first token (TTFT) and time per output token (TPOT). TPOT is the average of a request's inter-token latencies (ITL), as defined in @sec-benchmarking-token-latency-ttft-tpot-4e1a. In serving, each metric belongs to one phase. *Prefill* (processing the prompt and populating its KV cache) sets TTFT\index{Time to first token!prefill phase} and is often compute-bound, while *decode* (generating output) sets TPOT\index{Time per output token!decode phase} and is often bandwidth-bound at small batches.
+A single end-to-end latency number cannot distinguish a chat response that begins streaming in 100 ms and flows at reading speed from one that leaves the user staring at a blank screen for two and a half seconds before dumping the entire paragraph at once. Because generative models emit a stream of tokens rather than a single output tensor, serving systems split latency into time to first token (TTFT) and time per output token (TPOT). TPOT is the average of a request's inter-token latencies (ITL), as defined in @sec-benchmarking-token-latency-ttft-tpot-4e1a. On the accelerator, *prefill* processes the uncached prompt tokens and produces the first output. For a long prompt, these tokens share each weight read and arithmetic can dominate. If a short prompt or a prefix-cache hit leaves few tokens to process, reading the weights can take longer than the arithmetic. Client TTFT\index{Time to first token!prefill phase} also includes queueing and delivery. During *decode*, the model produces subsequent tokens one at a time, and TPOT\index{Time per output token!decode phase} is often bandwidth-bound at small batches.
 
 A low TTFT therefore does not mean a fast model. A model can have a fast TTFT but a sluggish TPOT (if the memory wall $(\Bandwidth)$ is the bottleneck), leading to a frustrating user experience where the answer starts quickly but "stutters" thereafter. Because these metrics capture distinct aspects of the user experience, interactive services set separate targets for TTFT, TPOT or ITL, and aggregate throughput.
 
@@ -5897,7 +5897,7 @@ The model processes the `{python} LlmCaseStudyHwSpecs.prompt_tokens_str`-token p
 
 ##### Decode phase (time per output token) {.unnumbered}
 
-The model generates `{python} LlmCaseStudyHwSpecs.decode_tokens_str` tokens sequentially. At batch one, this phase is memory-bandwidth bound\index{Decode phase!memory-bandwidth bound}\index{Memory bandwidth!LLM bottleneck}\index{Decode phase!sequential generation}: each step streams the `{python} LlmCaseStudyHwSpecs.case_study_model_weight_gb_str` weight tensor from VRAM. A batched step amortizes that stream across its active sequences.
+Prefill produces the first of the `{python} LlmCaseStudyHwSpecs.decode_tokens_str` output tokens. Each subsequent token requires a decode step. At batch one, this phase is memory-bandwidth bound\index{Decode phase!memory-bandwidth bound}\index{Memory bandwidth!LLM bottleneck}\index{Decode phase!sequential generation}: each step streams the `{python} LlmCaseStudyHwSpecs.case_study_model_weight_gb_str` weight tensor from VRAM. A batched step amortizes that stream across its active sequences.
 
 ```{python}
 #| echo: false
@@ -5938,6 +5938,7 @@ class LlmServingCalc:
     kv_per_token = service.kv_per_token
     realized_tpot = service.tpot
     token_time_theoretical = service.weight_floor
+    decode_intervals = max(0, decode_tokens_value - 1)
     total_decode_s = service.decode_time
     kv_capacity_tokens_value = service.kv_capacity_tokens
     concurrent_batch_value = service.resident_requests
@@ -5948,8 +5949,12 @@ class LlmServingCalc:
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
     check(
-        abs((decode_tokens_value * count * realized_tpot - total_decode_s).to(second).magnitude) < 1e-6,
-        "Decode latency must equal tokens × TPOT",
+        abs((decode_intervals * count * realized_tpot - total_decode_s).to(second).magnitude) < 1e-6,
+        "Time after the first output token must equal the number of inter-token intervals times TPOT.",
+    )
+    check(
+        abs((service.request_time - service.ttft - total_decode_s).to(second).magnitude) < 1e-6,
+        "Request time must include prompt-only TTFT once and every subsequent decode interval.",
     )
     check(
         kv_capacity_tokens_value == 589_824,
@@ -5965,7 +5970,7 @@ class LlmServingCalc:
     model_weight_gb_str = fmt_memory(model_weight, unit=GB, commas=False)
     token_time_theoretical_ms_str = fmt_time(token_time_theoretical, 'millisecond', precision=1, commas=False)
     realized_tpot_ms_str = fmt_time(realized_tpot, ms, precision=2, commas=False)
-    decode_tokens_str = fmt_count(decode_tokens_value, commas=False, label="token")
+    decode_intervals_str = fmt_count(decode_intervals, commas=False, label="interval")
     total_decode_s_str = fmt_time(total_decode_s, second, precision=2, commas=False)
     kv_cache_gb_str = fmt_memory(kv_cache_reserved, unit=GB, precision=1, commas=False)  # decimal, so reserve / per-token KV reproduces
     kv_per_token_mb_str = fmt_memory(kv_per_token, unit=MB, precision=3, commas=False)
@@ -5986,7 +5991,7 @@ class LlmServingCalc:
     request_rate_str = fmt_rate(request_rate_value, 'requests/s', precision=0, commas=False)
 ```
 
-Dividing the `{python} LlmServingCalc.model_weight_gb_str` weight tensor by the `{python} LlmCaseStudyH100BwRecap.h100_bw_tb_per_s_str` bandwidth yields the theoretical floor: $\DecodeTokenTimeFloor\approx$ `{python} LlmServingCalc.token_time_theoretical_ms_str`. The modeled TPOT of `{python} LlmServingCalc.realized_tpot_ms_str` adds streaming of the request's 16-bit KV cache across the same HBM bus and assumes that the serving engine captures the decode step into a single CUDA Graph so per-layer host launch overhead is eliminated. Without graph capture, each token would launch 8–10 discrete GPU kernels (normalization, positional encoding, projections, attention, multilayer perceptron (MLP)) in each of the model's 32 layers. At batch size one, those roughly 250–320 small kernels would add several milliseconds of CPU-GPU submission and driver overhead on top of the modeled TPOT. Generating all `{python} LlmServingCalc.decode_tokens_str` therefore takes `{python} LlmServingCalc.decode_tokens_str` $\times$ `{python} LlmServingCalc.realized_tpot_ms_str` = `{python} LlmServingCalc.total_decode_s_str`.
+Dividing the `{python} LlmServingCalc.model_weight_gb_str` weight tensor by the `{python} LlmCaseStudyH100BwRecap.h100_bw_tb_per_s_str` bandwidth yields the theoretical floor: $\DecodeTokenTimeFloor\approx$ `{python} LlmServingCalc.token_time_theoretical_ms_str`. The modeled TPOT of `{python} LlmServingCalc.realized_tpot_ms_str` adds streaming of the request's 16-bit KV cache across the same HBM bus and assumes that the serving engine captures the decode step into a single CUDA Graph so per-layer host launch overhead is eliminated. Without graph capture, each token would launch 8–10 discrete GPU kernels (normalization, positional encoding, projections, attention, multilayer perceptron (MLP)) in each of the model's 32 layers. At batch size one, those roughly 250–320 small kernels would add several milliseconds of CPU-GPU submission and driver overhead on top of the modeled TPOT. At the modeled TPOT, the `{python} LlmServingCalc.decode_intervals_str` between the first and last output tokens span `{python} LlmServingCalc.total_decode_s_str`. Full request time adds the prompt's TTFT once.
 
 #### Memory and throughput {#sec-model-serving-memory-throughput-63dd}
 
