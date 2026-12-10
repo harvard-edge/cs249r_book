@@ -441,7 +441,7 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
     // In the question step, a question inside a cut block (a "Note:" line right above
     // it) is kept unless it proposes and states the answer.
     const questions = keepQuestions
-      ? block.slice(label[0].length).split(/\n|(?<=[.!?]["'”’)\]*_]*)\s+/).map(part => part.trim())
+      ? block.slice(label[0].length).split(/\n|(?<=[.!?]["'”’)\]*_]{0,8})\s+/).map(part => part.trim())
         .filter(part => /\?["'”’)\]*_]*$/.test(part) && !(PROPOSAL_QUESTION.test(part) && echoes(part))).join(' ')
       : '';
     const head = result.slice(0, start).trimEnd().replace(/(?<![ \t])\n?[ \t]*```[\w-]*[ \t]*$/, '').trimEnd();
@@ -455,7 +455,7 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
     // A bullet or line that is just a short key item ("- operand reuse").
     const bare = wordsOf(line).join(' ');
     if (bare && shortItems.has(bare) && !asked.includes(` ${bare} `)) { removed = true; return ''; }
-    const sentences = line.split(/(?<=[.!?]["'”’)\]*_]*)\s+/);
+    const sentences = line.split(/(?<=[.!?]["'”’)\]*_]{0,8})\s+/);
     // A question is kept even if it echoes the key's wording ("Why does X fall?" asks),
     // unless it proposes the answer ("Is it because ...?", "Does X ...?") in that wording.
     const kept = sentences.filter(sentence => {
