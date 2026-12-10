@@ -74,8 +74,8 @@ def numbers() -> dict:
     assert batch < ridge                                           # batch 32 is still below the ridge
 
     # ---- Mistake 1: scaling efficiency tiers (chapter: InfraFrontierStragglerRecap23)
-    e1k = round(Scenarios.DenseLLMPretrainingStep.result.scaling_efficiency, 2)
-    e8k = round(Scenarios.DenseLLMPretrainingStep8K.result.scaling_efficiency, 2)  # as the chapter: the NDR 8,192-GPU step
+    e1k = Scenarios.DenseLLMPretrainingStep.result.scaling_efficiency
+    e8k = Scenarios.DenseLLMPretrainingStep8K.result.scaling_efficiency  # as the chapter: the NDR 8,192-GPU step
     hw = Systems.Clusters.Frontier_8K.total_accelerators / Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators
     n.update(effone=f"{e1k:.2f}", effeight=f"{e8k:.2f}", hwratio=c(hw), speedup=f"{hw * e8k / e1k:.1f}",
              lost=c((1 - e8k) * 100), gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
@@ -93,7 +93,7 @@ def numbers() -> dict:
     days = total / rate / 86400
     n.update(qparams=c(P / 1e9), qtokens=c(D / 1e9), qgpus=c(N), qeta=c(eta * 100), qtotal=f"{total / 1e23:.2f}", qtotalsci=f"{total / 1e23:.2f}\\times 10^{{23}}",
              qrate=f"{rate / 1e17:.2f}", qratesci=f"{rate / 1e17:.2f}\\times 10^{{17}}", qhours=c(total / rate / 3600), qdays=f"{days:.1f}",
-             qdaysscaled=f"{days / e1k:.1f}")
+             qdaysscaled=f"{days / float(n['effone']):.1f}")
 
     # ---- Q2: ASSUMED 70B model, mixed-precision Adam, TP-8, H100 80 GiB
     p70, tp = 70e9, 8

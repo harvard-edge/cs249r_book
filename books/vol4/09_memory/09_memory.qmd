@@ -933,7 +933,8 @@ class LatchTransformStaleness:
     omega = STALE.angular_rate  # category: illustrative (wrist rate while aligning the finger)
 
     # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────────
-    R = STALE.result
+    # This first-order example holds the lateral drift rate constant.
+    R = STALE.variant(belief=STALE.belief.variant(growth_acceleration=None)).result
     dt = R.interval
     e_trans = R.drift_term
     e_rot = R.lever_term
@@ -2343,7 +2344,8 @@ class LatchSlotBelief:
     overshoot = R.overshoot
     t_extra = R.overrun
     dt_frame = LatchTransformStaleness.dt
-    e_one_frame = Scenarios.LatchSlotStaleWristTransform.result.same_epoch_error
+    transform = Scenarios.LatchSlotStaleWristTransform.result
+    e_one_frame = transform.same_epoch_error
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_exp.magnitude - 65.9) < 0.05, f"Latch-slot expiry should be 65.9 ms, got {t_exp}.")
@@ -2352,7 +2354,8 @@ class LatchSlotBelief:
     check(abs(t_linear.magnitude - 75.0) < 1e-9, f"Constant-velocity horizon should be 75 ms, got {t_linear}.")
     check(abs(e_linear.magnitude - 1.1406) < 1e-3, f"Bound at the constant-velocity horizon should be 1.141 mm, got {e_linear}.")
     check(t_extra.magnitude > 0, "The constant-velocity rule must admit the belief past its bounded deadline.")
-    check(e_one_frame < e_max < LatchTransformStaleness.e_tool, "Consistent-epoch composition must fit the slot where the chimeric chain did not.")
+    check(e_one_frame < e_max < transform.total, "Consistent-epoch composition must fit the slot where the chimeric chain did not.")
+    check(abs((transform.total - e_one_frame - transform.lever_term).m_as("mm")) < 1e-9, "Both compositions must use the same belief-growth law.")
     check(
         abs(eps_sync.to(millisecond).magnitude - 0.2) < 1e-9, f"Clock-conversion bound should match the perception contract's 0.2 ms, got {eps_sync}."
     )
@@ -2375,6 +2378,7 @@ class LatchSlotBelief:
     t_extra_str = fmt_qty_int(t_extra, millisecond)
     eps_sync_str = fmt_latency(eps_sync, unit=millisecond, precision=1)
     e_one_frame_str = fmt_length(e_one_frame, unit=millimeter, precision=2)
+    e_stale_str = fmt_length(transform.total, unit=millimeter, precision=2)
 
     _e0 = fmt_magnitude(e0, millimeter, precision=1)
     _v = fmt_magnitude(v_drift, millimeter / second, precision=0)
@@ -2396,7 +2400,7 @@ class LatchSlotBelief:
 
 Throughout that blind insertion, the finger must remain aligned within `{python} LatchSlotBelief.e_max_str` of the slot centerline, defining the mechanical task clearance $\PositionalTaskTolerance$. The other bounds carry over from the missed-frame scenario in @sec-memory-reference-frames: an initial position error $\InitialTrackingError \le$ `{python} LatchSlotBelief.e0_str` and an unobserved velocity drift $\DriftVelocityBound \le$ `{python} LatchSlotBelief.v_drift_str`. During occlusion, dynamic disturbances add an unmodeled acceleration bounded by $\DisturbanceAccelerationBound \le$ `{python} LatchSlotBelief.a_dist_str`. Under these bounds the error grows quadratically from $\InitialTrackingError$ and meets $\PositionalTaskTolerance$ at the invalidation horizon $\BeliefInvalidationHorizon =$ `{python} LatchSlotBelief.t_exp_str` (@fig-uncertainty-growth). A constant-velocity estimate rises more slowly. It continues to admit motion after the bounded model expires, until its own error estimate reaches the clearance at `{python} LatchSlotBelief.t_linear_str`.
 
-Because the belief representation transforms the slot relative to the wrist pose at its exact capture epoch, which resolves the coordinate staleness analyzed in @sec-memory-reference-frames, the growth law in @eq-mem-occlusion-expansion is freed from lever-arm rotational compounding. Position error expands solely through drift velocity and disturbance acceleration. Over a single `{python} LatchTransformStaleness.dt_str` frame interval, this formulation limits position error to `{python} LatchSlotBelief.e_one_frame_str`, compared to `{python} LatchTransformStaleness.e_tool_str` under an uncoordinated coordinate transform chain. Eliminating lever-arm extrapolation error allows the manipulation system to bridge brief sensor dropouts reliably where an unaligned pipeline would fail immediately.
+Transforming the slot relative to the wrist at its capture epoch removes the lever-arm error analyzed in @sec-memory-reference-frames. Both compositions still accumulate drift and disturbance acceleration under @eq-mem-occlusion-expansion. Over one `{python} LatchTransformStaleness.dt_str` frame interval, those terms bring the same-epoch error bound to `{python} LatchSlotBelief.e_one_frame_str`. Pairing the stale camera edge with the current wrist pose adds the lever-arm displacement and raises the bound to `{python} LatchSlotBelief.e_stale_str`, beyond the slot tolerance.
 
 Evaluating this bounded growth model with the scenario parameters yields `{python} LatchSlotBelief.growth_math`, where elapsed time $\FiniteChange \TimeInstant$ is in seconds and error $\BeliefErrorBound(\FiniteChange \TimeInstant)$ is in millimeters. Setting $\BeliefErrorBound(\FiniteChange \TimeInstant) = \PositionalTaskTolerance$ produces the quadratic characteristic equation `{python} LatchSlotBelief.quad_math`. The positive real root establishes an invalidation horizon of $\BeliefInvalidationHorizon =$ `{python} LatchSlotBelief.t_exp_str`. Motion plans relying on this visual estimate must complete or transition to a qualified fallback before this deadline, with deceleration commands dispatched in advance.
 

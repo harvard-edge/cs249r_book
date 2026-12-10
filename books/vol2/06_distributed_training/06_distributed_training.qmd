@@ -5245,8 +5245,8 @@ To see why the combination matters, consider four parallelism configurations for
 # │       added axis costs per step, every layout on one step model.
 # │ Show: A (DP 1,024) 2,800 GB/GPU and a 3.1 s raw gradient reduction;
 # │       B (TP 8, DP 128) 350 GB/GPU, 8.44 s, 86 percent; C (TP 8, PP 4, DP 32)
-# │       87.5 GB/GPU, 8.70 s, 83 percent, 24 GB with ZeRO-1; D, the reference
-# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.74 s, 83 percent.
+# │       87.5 GB/GPU, 8.76 s, 83 percent, 24 GB with ZeRO-1; D, the reference
+# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.81 s, 82 percent.
 # │ How: every layout is DistributedModel.solve with the inputs of
 # │      Scenarios.DenseLLMPretrainingStep (NDR fleet, 1,536-sequence batch,
 # │      16-bit, local efficiency, DP overlap, one sequence per microbatch),
@@ -5364,16 +5364,16 @@ class HybridConfigFeasibility:
     )
     check(step_c > step_b, "Prose: C's bubble costs more than its smaller transfer saves")
     check(config_b_efficiency > config_c_efficiency > config_d_efficiency, "Prose: each added axis lowers modeled efficiency slightly")
-    check(spread_pts == 3, f"Prose: B, C, and D within 3 percentage points, got {spread_pts}")
+    check(spread_pts == 4, f"Prose: B, C, and D within 4 percentage points, got {spread_pts}")
     check(seq_per_replica_a == 1.5 and global_batch % n_gpus != 0, "Prose: A gets 1.5 sequences per replica, not a whole number")
     check(
         global_batch % dp_b == 0 and global_batch % dp_c == 0 and global_batch % dp_d == 0, "Prose: B, C, and D receive whole sequences per replica"
     )
     check(
-        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (86, 83, 83),
-        "The displayed efficiencies should round to 86, 83, and 83 percent",
+        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (86, 83, 82),
+        "The displayed efficiencies should round to 86, 83, and 82 percent",
     )
-    check(0.03 < step_gap_cd.to(second).magnitude < 0.05, "Prose: D costs about 0.04 s per step more than C with ZeRO-1")
+    check(round(step_gap_cd.to(second).magnitude, 2) == 0.05, "Prose: D costs about 0.05 s per step more than C with ZeRO-1")
 
     # ┌── 4. OUTPUT ───────────────────────────────────────
     hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
@@ -6568,8 +6568,8 @@ Amdahl's Law limits speedup when a fixed serial component remains exposed. Synch
 # │ Context: the "Optimizing MFU without considering scaling efficiency" pitfall.
 # │ Goal: Show the correct composition and the double-counting error with the
 # │       chapter's own numbers (2026-09-29: restores the worked example).
-# │ Show: 45 percent local MFU x 83% scaling efficiency ~ 37% fleet MFU; applying the
-# │       83% again to the measured 37% understates it as ~31%.
+# │ Show: 45 percent local MFU x 82% scaling efficiency ~ 37% fleet MFU; applying the
+# │       82% again to the fleet MFU of 37% understates it as ~30%.
 # │ How: Scenarios.DenseLLMPretrainingStep, the shared reference job: its local
 # │      efficiency and its modeled scaling efficiency, which charges tensor-
 # │      parallel and data-parallel communication and the pipeline bubble
@@ -6600,9 +6600,9 @@ class MfuScalingPitfall:
         "The reference step must charge tensor-parallel time and the pipeline bubble",
     )
     check(round(local_mfu * 100) == 45, "Prose says 45 percent local MFU")
-    check(round(eta * 100) == 83, "Prose says 83 percent scaling efficiency")
+    check(round(eta * 100) == 82, "Prose says 82 percent scaling efficiency")
     check(round(fleet_mfu * 100) == 37, "Prose says about 37 percent fleet MFU")
-    check(round(double_counted * 100) == 31, "Prose says about 31 percent when eta is applied twice")
+    check(round(double_counted * 100) == 30, "Prose says about 30 percent when eta is applied twice")
     check(double_counted < fleet_mfu < local_mfu, "Each multiplication by eta must lower the estimate")
 
     # ┌── 4. OUTPUT ───────────────────────────────────────

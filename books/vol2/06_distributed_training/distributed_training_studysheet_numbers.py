@@ -71,7 +71,7 @@ def numbers() -> dict:
     t_step = r.step_latency_total.to("s").magnitude
     t_dp_exposed = t_step - t_comp - t_tp - t_bub
     overlap = 1 - t_dp_exposed / t_dp
-    assert abs(t_bub - t_comp * (pp - 1) / m_d) < 1e-6                       # idle = busy x (p-1)/m
+    assert abs(t_bub - (t_comp + t_tp) * (pp - 1) / m_d) < 1e-6                       # idle = busy x (p-1)/m
     assert abs(r.bubble_fraction - (pp - 1) / (m_d + pp - 1)) < 1e-12
     n.update(refparams=f"{P / 1e9:.0f}", refgpus=c(step.fleet.total_accelerators),
              refnodes=c(step.fleet.total_accelerators // step.fleet.node.accelerators_per_node),
@@ -92,7 +92,7 @@ def numbers() -> dict:
     fleet_mfu = local_mfu * eta
     n.update(mfulocal=f"{local_mfu * 100:.0f}", mfufleet=f"{fleet_mfu * 100:.0f}",
              mfutwice=f"{fleet_mfu * eta * 100:.0f}")
-    assert round(local_mfu * 100) == 45 and round(fleet_mfu * 100) == 37 and round(fleet_mfu * eta * 100) == 31
+    assert round(local_mfu * 100) == 45 and round(fleet_mfu * 100) == 37 and round(fleet_mfu * eta * 100) == 30
     # printed fleet MFU reproduces from the printed local MFU and printed eta
     assert abs(round(local_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * 100) < 0.5
     assert abs(round(fleet_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * eta * 100) < 0.5
@@ -114,7 +114,7 @@ def numbers() -> dict:
     c_bub = (pp_c - 1) / (m_c + pp_c - 1)
     n.update(cpp=c(pp_c), cdp=c(dp_c), cmicro=c(m_c), cstate=f"{c_per:.1f}", cmodel=c(tp * pp_c),
              cwg=f"{wg:.2f}", copt=f"{opt:.2f}", czero=f"{wg + opt:.2f}", cbubble=f"{c_bub * 100:.1f}",
-             cppminus=c(pp_c - 1), cbubbleden=c(m_c + pp_c - 1), cbub=f"{t_comp * (pp_c - 1) / m_c:.2f}",
+             cppminus=c(pp_c - 1), cbubbleden=c(m_c + pp_c - 1), cbub=f"{(t_comp + t_tp) * (pp_c - 1) / m_c:.2f}",
              cgroup=c(tp * pp_c * dp_c))
     assert c_per > hbm_label and wg + opt < hbm_label and per_gpu < hbm_label and st['DDP'] > hbm_label
 

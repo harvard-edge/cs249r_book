@@ -59,7 +59,7 @@ def numbers() -> dict:
     lc_, ltp_, ldp_, lbub_ = r(lc, 3), r(ltp, 3), r(ldp, 3), r(lbub, 3)
     sstep_, lstep_ = sc_ + stp_ + sdp_ + sbub_, lc_ + ltp_ + ldp_ + lbub_
     near(sstep_, sstep, 0.006)
-    near(lstep_, lstep, 0.0006)
+    near(lstep_, lstep, 4 * 0.0005)  # four independently rounded components
     speedup = sstep_ / lstep_
     sfrac, lfrac = sc_ / sstep_, lc_ / lstep_
     near(sfrac, rs.scaling_efficiency, 0.005)          # chapter: compute-time fraction = scaling efficiency
@@ -80,15 +80,17 @@ def numbers() -> dict:
     # ---- Problem to finish: accelerators twice as fast on 1,024 GPUs (chapter: FasterAcceleratorFallacy)
     accel = 2                                                     # chapter's scenario assumption
     comm_ = r(stp_ + sdp_, 2)                                      # exposed TP + DP exchange
-    halved = r((sc_ + sbub_) / accel, 2)
-    after = halved + comm_
     newcompute = r(sc_ / accel, 3)
-    near(after, (sc + sbub) / accel + (stp + sdp), 0.01)
-    smallgpusec = small.fleet.total_accelerators * sstep_
-    largegpusec = large.fleet.total_accelerators * lstep_
+    bubble_ratio = (small.pipeline_depth - 1) / small.microbatches_per_replica
+    newbubble = r((newcompute + stp_) * bubble_ratio, 3)
+    stage_and_idle = r(newcompute + newbubble, 2)
+    after = stage_and_idle + comm_
+    near(after, sc / accel + (sc / accel + stp) * bubble_ratio + stp + sdp, 0.01)
+    smallgpusec = small.fleet.total_accelerators * sstep
+    largegpusec = large.fleet.total_accelerators * lstep
     n.update(smallgpuseconds=f"{smallgpusec:,.0f}", largegpuseconds=f"{largegpusec:,.0f}",
              gpusecondsratio=f"{largegpusec / smallgpusec:.2f}")
-    n.update(accel=f"{accel}", commexposed=fx(comm_, 2), halfbubble=fx(sbub_ / accel, 3), halved=fx(halved, 2), afterstep=fx(after, 2),
+    n.update(accel=f"{accel}", commexposed=fx(comm_, 2), newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
              afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
              afterfraction=pct(newcompute / after))
 

@@ -2928,11 +2928,11 @@ where $\UsefulModelFlops$ is useful work in FLOPs. The three energy terms cover 
 # │
 # │ Goal: Show the coordination cost of the 175B reference job appearing as
 # │       the same global batch spreads from 1,024 to 8,192 GPUs.
-# │ Show: modeled step 8.7 s -> 1.6 s (5.5x for 8x the GPUs); compute 7.25 s
+# │ Show: modeled step 8.8 s -> 1.7 s (5.3x for 8x the GPUs); compute 7.25 s
 # │       -> 0.91 s; TP 0.93 -> 0.12 s; DP exchange 0.21 -> 0.22 s, 85 percent
-# │       hidden; bubble 0.53 s at both; compute-time fraction (= scaling
-# │       efficiency) 83 -> 57 percent; DP fabric energy ~2.9 kJ -> ~25 kJ per
-# │       step; 8,951 -> 12,976 GPU-seconds per step. All modeled.
+# │       hidden; bubble 0.60 s at both; compute-time fraction (= scaling
+# │       efficiency) 82 -> 55 percent; DP fabric energy ~2.9 kJ -> ~25 kJ per
+# │       step; 9,021 -> 13,534 GPU-seconds per step. All modeled.
 # │ How: Scenarios.DenseLLMPretrainingStep / ...8K result breakdown
 # │      (DistributedModel); exposed DP = step - compute - TP - bubble;
 # │      energy = ring bits per GPU x GPUs x
@@ -2991,31 +2991,31 @@ class ReferenceStepAtScale:
         "Prose states 85 percent of the exchange is hidden at both scales",
     )
     check(
-        8.65 < small_step.to(second).magnitude < 8.75 and 1.55 < large_step.to(second).magnitude < 1.62,
-        f"Prose states steps of 8.7 s and 1.6 s, got {small_step}, {large_step}",
+        round(small_step.to(second).magnitude, 2) == 8.81 and round(large_step.to(second).magnitude, 2) == 1.65,
+        f"Prose states steps of 8.81 s and 1.65 s, got {small_step}, {large_step}",
     )
     check(
         abs(small_fraction - _rs.scaling_efficiency) < 1e-9 and abs(large_fraction - _rl.scaling_efficiency) < 1e-9,
         "Prose equates the compute-time fraction with MLSysIM's scaling efficiency",
     )
     check(
-        0.82 < small_fraction < 0.84 and 0.56 < large_fraction < 0.58,
-        f"Prose states 83 and 57 percent, got {small_fraction:.3f}, {large_fraction:.3f}",
+        (round(small_fraction * 100), round(large_fraction * 100)) == (82, 55),
+        f"Prose states 82 and 55 percent, got {small_fraction:.3f}, {large_fraction:.3f}",
     )
-    check(abs(small_bubble - large_bubble).to(second).magnitude < 0.01, "Prose says the bubble is the same 0.53 s at both scales")
+    check(abs(small_bubble - large_bubble).to(second).magnitude < 0.01, "Prose says the bubble is the same 0.60 s at both scales")
     check(abs(large_dp - small_dp).to(second).magnitude < 0.02, "Prose says the gradient exchange barely changes")
     check(
         large_bubble_share > large_comm_share and small_comm_share > small_bubble_share,
         "Margin figure and prose: bubble overtakes communication at 8,192 GPUs",
     )
-    check(gpu_growth == 8 and 5.4 < step_speedup < 5.6, f"Prose states a 5.5x speedup for 8x the GPUs, got {step_speedup:.2f}")
-    check(1.4 < large_gpu_seconds / small_gpu_seconds < 1.5, "Prose says GPU-seconds per update rise by nearly half")
+    check(gpu_growth == 8 and round(step_speedup, 1) == 5.3, f"Prose states a 5.3x speedup for 8x the GPUs, got {step_speedup:.2f}")
+    check(1.49 < large_gpu_seconds / small_gpu_seconds < 1.51, "Prose says GPU-seconds per update rise by about half")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     small_gpus_str = fmt_count(small.fleet.total_accelerators)
     large_gpus_str = fmt_count(large.fleet.total_accelerators)
     # Step times to two decimals and compute times to three significant figures, so the
-    # printed ratios reproduce: 8.74 / 1.58 = 5.5x, 7.25 / 8.74 = 83%, 0.906 / 1.58 = 57%.
+    # printed ratios reproduce: 8.81 / 1.65 rounds to 5.3x, 7.25 / 8.81 to 82%, and 0.906 / 1.65 to 55%.
     small_step_str = fmt_time(small_step, second, precision=2)
     large_step_str = fmt_time(large_step, second, precision=2)
     small_compute_str = fmt_time(small_compute, second, precision=2)
@@ -3052,7 +3052,7 @@ class ReferenceStepAtScale:
 The 175B reference job connects the time and energy accounts, because every second of exposed communication or pipeline idle time both delays the step and keeps accelerators and links drawing power. Example \ref{exmp-introduction-coordination-energy-tax} computes both costs for that job on `{python} ReferenceStepAtScale.small_gpus_str` and on `{python} ReferenceStepAtScale.large_gpus_str` GPUs.
 
 ::: {.column-margin}
-![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The 1,024-GPU bar, labeled 8.7 s, is 83 percent blue compute with thin amber communication and violet pipeline-bubble segments at the right. The 8,192-GPU bar, labeled 1.6 s, is 57 percent compute, with a thin amber communication segment and a violet bubble segment filling a third of the bar. A key names the amber and violet segments."}
+![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The 1,024-GPU bar, labeled 8.8 s, is 82 percent blue compute with thin amber communication and violet pipeline-bubble segments at the right. The 8,192-GPU bar, labeled 1.7 s, is 55 percent compute, with a thin amber communication segment and a violet bubble segment filling 36 percent of the bar. A key names the amber and violet segments."}
 
 *Spreading the same batch over `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs cuts compute to `{python} ReferenceStepAtScale.large_fraction_pct_str` of the modeled step, from `{python} ReferenceStepAtScale.small_fraction_pct_str`.*
 :::
@@ -3106,7 +3106,7 @@ The first archetype begins where the training state of a dense language model wi
 # │       as 128 nodes of 8; one data-parallel worker = one 64-GPU replica
 # │       (TP8 x PP8), 16 replicas; 43.8 GB unsharded state per GPU; one
 # │       step = one optimizer update over 1,536 sequences (3,145,728
-# │       tokens); modeled step ~8.7 s.
+# │       tokens); modeled step ~8.8 s.
 # │ How: Scenarios.DenseLLMPretrainingStep, the one shared definition of the
 # │      175B reference job (layout, precision, step, modeled step time),
 # │      × ReferenceStats.MixedPrecisionAdam bytes per parameter.
@@ -3163,7 +3163,7 @@ class ArchetypeAReference:
     check((batch_seqs, batch_tokens) == (1536, 3_145_728), f"Prose states 1,536 sequences (3,145,728 tokens), got {batch_seqs}, {batch_tokens}")
     check(abs(state_per_gpu_q.magnitude - 43.75) < 0.01, f"Prose states 43.8 GB per GPU, got {state_per_gpu_q}")
     check(state_per_gpu_q < hbm_capacity, "Prose says the unsharded state fits one H100's memory")
-    check(8.65 < step_time_q.magnitude < 8.75, f"Prose states a modeled step of about 8.7 s, got {step_time_q}")
+    check(round(step_time_q.magnitude, 1) == 8.8, f"Prose states a modeled step of about 8.8 s, got {step_time_q}")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -3320,11 +3320,11 @@ Because those four bands depend on one another, optimizing a single device metri
 # │
 # │ Goal: Show that a 2x faster accelerator gives less than 2x on the step,
 # │       because the communication terms do not speed up.
-# │ Show: modeled 8.74 s step = 7.25 s compute + 0.53 s bubble + 0.96 s exposed
+# │ Show: modeled 8.81 s step = 7.25 s compute + 0.60 s bubble + 0.96 s exposed
 # │       communication; 2x faster -> ~4.9 s, a ~1.8x speedup.
-# │ How: Scenarios.DenseLLMPretrainingStep breakdown. Compute and the bubble
-# │      halve (MLSysIM sets the bubble as compute x (p-1)/m, idle stage
-# │      time); TP and exposed DP exchange unchanged. Modeled, not measured.
+# │ How: Scenarios.DenseLLMPretrainingStep breakdown. Stage busy time includes compute
+# │      and TP exchanges. Halving compute shortens fill and drain while
+# │      TP and exposed DP exchange keep their original durations. Modeled, not measured.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_multiple, fmt_time
 
@@ -3338,10 +3338,14 @@ class FasterAcceleratorFallacy:
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
     t_compute = _r.node_profile.latency.to(second)
-    t_bubble = _r.pipeline_bubble_latency.to(second)  # stage idle time, proportional to compute
+    t_bubble = _r.pipeline_bubble_latency.to(second)
+    t_tp = _r.tp_communication_latency.to(second)
+    bubble_ratio = (_s.pipeline_depth - 1) / _s.microbatches_per_replica
     step_before = _r.step_latency_total.to(second)
     t_comm_exposed = step_before - t_compute - t_bubble  # TP exchange + exposed DP exchange
-    step_after = (t_compute + t_bubble) / accel_speedup + t_comm_exposed
+    compute_after = t_compute / accel_speedup
+    bubble_after = (compute_after + t_tp) * bubble_ratio
+    step_after = compute_after + bubble_after + t_comm_exposed
     step_speedup = (step_before / step_after).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
@@ -3349,10 +3353,9 @@ class FasterAcceleratorFallacy:
         _r.tp_communication_latency < t_comm_exposed < _r.tp_communication_latency + _r.dp_communication_latency,
         "Exposed communication must be TP plus part of the DP exchange",
     )
-    _bubble_ratio = (_s.pipeline_depth - 1) / _s.microbatches_per_replica
     check(
-        abs(t_bubble.to(second).magnitude / t_compute.to(second).magnitude - _bubble_ratio) < 1e-3,
-        "Bubble must scale with compute ((p-1)/m), so it halves too",
+        abs((t_bubble - (t_compute + t_tp) * bubble_ratio).to(second).magnitude) < 1e-6,
+        "Balanced stage busy time includes both computation and tensor-parallel exchanges",
     )
     check(1.75 < step_speedup < 1.85, f"Prose states about a 1.8x speedup, got {step_speedup:.3f}")
     check(round(step_after.to(second).magnitude, 1) == 4.9, f"Prose states about 4.9 s, got {step_after}")
@@ -3360,6 +3363,7 @@ class FasterAcceleratorFallacy:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
     t_compute_str = fmt_time(t_compute, second, precision=2)
     t_bubble_str = fmt_time(t_bubble, second, precision=2)
+    bubble_after_str = fmt_time(bubble_after, second, precision=2)
     t_comm_str = fmt_time(t_comm_exposed, second, precision=2)
     step_before_str = fmt_time(step_before, second, precision=1)
     step_after_str = fmt_time(step_after, second, precision=1)
@@ -3367,7 +3371,7 @@ class FasterAcceleratorFallacy:
     step_speedup_mult_str = fmt_multiple(step_speedup, precision=1)
 ```
 
-An accelerator upgrade that changes only arithmetic throughput shrinks the $\IronLawComputeTime/\DeviceCount$ term of the Fleet Law while leaving the communication terms unchanged. On the `{python} ReferenceStepAtScale.small_gpus_str`-GPU reference job of example \ref{exmp-introduction-coordination-energy-tax}, local computation takes `{python} FasterAcceleratorFallacy.t_compute_str` of the `{python} FasterAcceleratorFallacy.step_before_str` modeled step, and the pipeline bubble, idle time measured in stage computation, adds `{python} FasterAcceleratorFallacy.t_bubble_str`. Accelerators `{python} FasterAcceleratorFallacy.accel_speedup_mult_str` faster halve both, but the `{python} FasterAcceleratorFallacy.t_comm_str` of exposed tensor-parallel and gradient exchange does not speed up, so the step falls only to about `{python} FasterAcceleratorFallacy.step_after_str`, a `{python} FasterAcceleratorFallacy.step_speedup_mult_str` speedup rather than `{python} FasterAcceleratorFallacy.accel_speedup_mult_str`. The larger the share of the step that communication occupies, the further the gain falls short. The direction of the effect is general: relieving the Compute axis tends to expose Communication or Coordination as the binding cost, the displacement of overhead described with the Fleet Law. A real upgrade may also change memory capacity, transfer rates, or available overlap. An accelerator purchase must therefore be judged against the fleet's measured step decomposition, not against the datasheet ratio.
+An accelerator upgrade that changes only arithmetic throughput shrinks the $\IronLawComputeTime/\DeviceCount$ term of the Fleet Law while leaving the communication terms unchanged. On the `{python} ReferenceStepAtScale.small_gpus_str`-GPU reference job of example \ref{exmp-introduction-coordination-energy-tax}, local computation takes `{python} FasterAcceleratorFallacy.t_compute_str` of the `{python} FasterAcceleratorFallacy.step_before_str` modeled step, and the pipeline bubble adds `{python} FasterAcceleratorFallacy.t_bubble_str`. Accelerators `{python} FasterAcceleratorFallacy.accel_speedup_mult_str` faster halve the computation. Each pipeline stage still performs its tensor-parallel exchange, so the bubble falls to `{python} FasterAcceleratorFallacy.bubble_after_str`. The `{python} FasterAcceleratorFallacy.t_comm_str` of exposed tensor-parallel and gradient exchange stays fixed, so the step falls only to about `{python} FasterAcceleratorFallacy.step_after_str`, a `{python} FasterAcceleratorFallacy.step_speedup_mult_str` speedup rather than `{python} FasterAcceleratorFallacy.accel_speedup_mult_str`. The larger the share of the step that communication occupies, the further the gain falls short. The direction of the effect is general: relieving the Compute axis tends to expose Communication or Coordination as the binding cost, the displacement of overhead described with the Fleet Law. A real upgrade may also change memory capacity, transfer rates, or available overlap. An accelerator purchase must therefore be judged against the fleet's measured step decomposition, not against the datasheet ratio.
 
 :::
 
