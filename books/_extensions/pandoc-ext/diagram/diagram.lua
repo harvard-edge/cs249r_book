@@ -217,13 +217,27 @@ local tikz = {
         )
         write_file(tikz_file, tex_code)
 
+        -- MLSysBook: the compiler runs in a temporary directory, so put the
+        -- shared TikZ library (books/assets/tikz, loaded by the diagram
+        -- preamble) on TEXINPUTS. This works for plain `quarto render` in CI
+        -- as well as for binder builds.
+        local env = system.environment()
+        local project_dir = quarto and quarto.project and quarto.project.directory
+        if project_dir then
+          local sep = pandoc.system.os == 'mingw32' and ';' or ':'
+          local tikz_dir = pandoc.path.join{project_dir, 'assets', 'tikz'}
+          env.TEXINPUTS = tikz_dir .. '//' .. sep .. (env.TEXINPUTS or '')
+        end
+
         -- Execute the LaTeX compiler:
-        local success, result = pcall(
-          pipe,
-          self.execpath or 'pdflatex',
-          { '-interaction=nonstopmode', '-output-directory', tmpdir, tikz_file },
-          ''
-        )
+        local success, result = system.with_environment(env, function ()
+          return pcall(
+            pipe,
+            self.execpath or 'pdflatex',
+            { '-interaction=nonstopmode', '-output-directory', tmpdir, tikz_file },
+            ''
+          )
+        end)
         if not success then
           warn(string.format(
                  "The call\n%s\nfailed with error code %s. Output:\n%s",
