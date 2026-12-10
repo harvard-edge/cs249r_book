@@ -96,7 +96,7 @@ def numbers() -> dict:
     # printed fleet MFU reproduces from the printed local MFU and printed eta
     assert abs(round(local_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * 100) < 0.5
     assert abs(round(fleet_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * eta * 100) < 0.5
-    # step bar on the back, to scale: 8.71 s -> 160 pt
+    # step bar on the back, scaled to 160 pt for the modeled step
     sc = 160.0 / t_step
     xa = t_comp * sc
     xb = xa + t_tp * sc
@@ -136,7 +136,7 @@ def numbers() -> dict:
     gt = z3.result.gather_time.to("s").magnitude
     n.update(fsgpus=c(z3.n_devices), fsstate=f"{z3.result.stage_state['ZeRO-3'].to(GB).magnitude:.2f}",
              fsweights=c(z3.result.weights.to(GB).magnitude), fstraffic=c(z3.result.gather_traffic.to(GB).magnitude),
-             fstime=f"{gt:.0f}", fsratio=f"{gt / t_comp:.1f}")
+             fstime=f"{gt:.1f}", fsratio=f"{gt / t_comp:.1f}")
 
     # ---- Mistake 3: SSP vs BSP at 64 workers (chapter's illustrative ScalingWorkers scenario)
     bsp, ssp = Scenarios.TransformerBsp64Workers, Scenarios.TransformerSsp64Workers

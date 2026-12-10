@@ -114,7 +114,7 @@ check(
 # │          3 TB compressed corpus, 6 TB tokenized corpus, ~10.6 PB total
 # │          checkpoint writes; the 175B step on the running cluster (TP8 x PP8
 # │          replica of 64 GPUs, 32 replicas, global batch of 1,536 sequences /
-# │          3,145,728 tokens, modeled step of ~4.64 s, one epoch in ~25.6 days
+# │          3,145,728 tokens, modeled step of ~4.65 s, one epoch in ~25.7 days
 # │          inside the 30-day window).
 # │ How:     Read H100 HBM BW and NVMe BW from constants; compute checkpoint
 # │          size from GPT-3 params × bytes per param; compute corpus variants
@@ -202,9 +202,9 @@ class StorageFuelLineContext:
         global_batch_sequences == ref_step.global_batch_sequences and global_batch_tokens == ref_step.global_batch_tokens,
         "Same global batch as the reference step",
     )
-    check(4.6 * second < step_time < 4.7 * second, "Prose quotes a modeled step of about 4.64 s on the running cluster")
+    check(round(step_time.to(second).magnitude, 2) == 4.65, "Prose quotes a modeled step of about 4.65 s on the running cluster")
     check(step_time < ref_step.step_time, "Twice the replicas shortens the reference step")
-    check(25.5 * day < run_time < 25.7 * day, "Prose quotes a modeled epoch of about 25.6 days")
+    check(round(run_time.to(day).magnitude, 1) == 25.7, "Prose quotes a modeled epoch of about 25.7 days")
     check(run_time < training_window, "The modeled run must fit inside the 30-day training window")
 
     # ┌── 4. OUTPUT ───────────────────────────────────────
@@ -911,7 +911,7 @@ class RunningJobFeed:
     avg_feed = (tokenized_text / run_time).to(MB / second)
     generic_ratio = (generic_text_bw / avg_feed).to("").magnitude
     # ┌── 3. GUARD ────────────────────────────────────────
-    check(2.5 < avg_feed.magnitude < 3, "6 TB over the modeled 25.6-day epoch should average about 2.7 MB/s")
+    check(2.5 < avg_feed.magnitude < 3, "6 TB over the modeled 25.7-day epoch should average about 2.7 MB/s")
     check(50 < generic_ratio < 100, "Generic text job should read tens of times faster than the 175B job")
     # ┌── 4. OUTPUT ───────────────────────────────────────
     avg_feed_mb_per_s_str = fmt_bandwidth(avg_feed, unit=MB / second, precision=1, commas=False)
@@ -2904,7 +2904,7 @@ Prefetching and the storage hierarchy together form a layered defense against st
 # │
 # │ Goal: Show that the image job's 3-to-1 staging contrast does not carry over
 # │       to the 175B running job, whose modeled step is seconds long.
-# │ Show: ceil(p99 / step) = 1 ready batch on every tier at the ~4.64 s step;
+# │ Show: ceil(p99 / step) = 1 ready batch on every tier at the ~4.65 s step;
 # │       the 500 ms object-store p99 is ~11 percent of one step.
 # │ How:  Same PrefetchDepthModel and tier p99s as Scenarios.PrefetchDepthByTier,
 # │       with the compute window set to the modeled step of
@@ -3732,7 +3732,7 @@ The exposed pause and the durability boundary therefore fall at different moment
 # │ Context: chk-data-storage-checkpoint-storage-design; pause-cost paragraph of
 # │          @sec-storage-distributed-checkpoint
 # │ Goal: Prompt parameters for the checkpoint storage design exercise, and the
-# │       cost of a synchronous pause at the modeled 175B step (~4.64 s).
+# │       cost of a synchronous pause at the modeled 175B step (~4.65 s).
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
 class CheckpointStorageDesignPrompt:
@@ -3742,7 +3742,7 @@ class CheckpointStorageDesignPrompt:
     pause = 1 * second  # scenario assumption: checkpoint pause budget
     pause_step_fraction = (pause / step_time).to("").magnitude
     pause_interval_fraction = (pause / checkpoint_interval).to("").magnitude
-    check(0.2 < pause_step_fraction < 0.25, "Prose says a one-second pause costs about a fifth (22 percent) of one step")
+    check(round(100 * pause_step_fraction) == 21, "Prose says a one-second pause costs about a fifth (21 percent) of one step")
     check(0.0015 < pause_interval_fraction < 0.0018, "Prose says the pause is about 0.17 percent of the save interval")
 
     # Fresh model/cluster scale for Checkpoint 4 (distinct from the solved 175B/256-node notebook)
