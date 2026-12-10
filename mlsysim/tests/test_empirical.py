@@ -25,9 +25,10 @@ def test_resnet50_h100_throughput():
 
     External target: Literature.Benchmarks.ResNet50H100TrainThroughput.
 
-    The analytical model over-predicts because it does not account for
-    data pipeline overhead (Wall 9) or framework kernel launch tax (Wall 3).
-    We accept a 50% tolerance to validate the model is in the right ballpark.
+    The efficiency below is hand-set, not fitted, and at that setting the
+    model predicts about 64% of the MLPerf result (3,216 vs 5,000 samples/s
+    on 2026-12-10). The 50% tolerance therefore checks order of magnitude
+    only; it is not evidence of a close match.
     """
     h100_anchor = anchor_by_id("resnet50_h100_train_bs256")
     model = h100_anchor.workload
@@ -40,8 +41,7 @@ def test_resnet50_h100_throughput():
     throughput = profile.throughput.m_as("1/s")
     mlperf_target = float(h100_anchor.target)
 
-    # Analytical model yields higher than MLPerf due to missing overhead.
-    # Accept 50% tolerance — we're validating order of magnitude, not exact match.
+    # Order-of-magnitude check: see the docstring for how far off the model is.
     assert throughput == pytest.approx(mlperf_target, rel=0.50), \
         f"ResNet-50 H100 throughput {throughput:.0f} vs MLPerf target {mlperf_target:.0f}"
 
@@ -62,9 +62,15 @@ def test_llama3_8b_h100_itl():
     res = ServingModel().solve(model, hardware, seq_len=1024, batch_size=1, efficiency=0.60)
 
     itl_ms = res.itl.m_as("ms")
-    lower = float(llama_anchor.lower) / 3
-    upper = float(llama_anchor.upper) * 2
-    assert lower < itl_ms < upper, f"Llama-3-8B ITL {itl_ms:.1f}ms outside plausible range"
+    # Decode at batch 1 reads every weight once per token, so the analytical
+    # ITL must land inside the published band itself. (The band was widened
+    # to [lower / 3, upper * 2] before 2026-12-10, which accepted a model
+    # 4.8x too fast or 4.1x too slow.)
+    lower = float(llama_anchor.lower)
+    upper = float(llama_anchor.upper)
+    assert lower <= itl_ms <= upper, (
+        f"Llama-3-8B ITL {itl_ms:.2f} ms outside the published {lower}-{upper} ms band"
+    )
 
 # ─── 3. DISTRIBUTED EFFICIENCY (8x H100 CLUSTER) ───────────────────────────
 @pytest.mark.empirical
