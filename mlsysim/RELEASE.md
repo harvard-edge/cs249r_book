@@ -86,8 +86,8 @@ been given, tag the reviewed commit and push only that tag. For example, for
 the candidate prepared here:
 
 ```bash
-git tag -a mlsysim-v0.3.1 <reviewed-dev-commit> -m "MLSys·im 0.3.1"
-git push origin mlsysim-v0.3.1
+git tag -a mlsysim-v0.3.3 <reviewed-dev-commit> -m "MLSys·im 0.3.3"
+git push origin mlsysim-v0.3.3
 ```
 
 Pushing the tag publishes externally. Do not use it as a packaging test.

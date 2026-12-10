@@ -603,7 +603,7 @@ class TrainingRunModel(ForwardModel):
 
         Notes
         -----
-        Equation: F = 6 P D; T_peak = F / (N peak); T_compute = T_peak / eta;
+        Equation: F = 6 P_active D (P_active = P for dense workloads); T_peak = F / (N peak); T_compute = T_peak / eta;
         T_scaled = T_compute / scaling_efficiency. Each overhead f multiplies
         its preceding subtotal by (1 + f).
 
@@ -641,7 +641,7 @@ class TrainingRunModel(ForwardModel):
         validate_positive(scaling_efficiency, "scaling_efficiency")
         validate_range(scaling_efficiency, 0.0, 1.0, "scaling_efficiency")
         n_tokens = tokens if tokens is not None else model.training_tokens
-        flops = calc_transformer_training_flops(model.parameters, n_tokens)
+        flops = calc_transformer_training_flops(model.effective_compute_parameters, n_tokens)
         n = fleet.total_accelerators
         t_peak = dTime(flops, n, peak, 1.0).to("hour")
         t_compute = dTime(flops, n, peak, local_efficiency).to("hour")

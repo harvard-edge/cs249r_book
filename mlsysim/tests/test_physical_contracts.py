@@ -76,6 +76,79 @@ def test_mla_storage_is_one_latent_plus_one_rope_vector_per_token(precision, bit
     assert model.get_kv_cache_size(5, 3, precision).m_as("byte") == stored * bits / 8
 
 
+def test_registered_deepseek_attention_and_wafer_fit_match_published_geometry():
+    from mlsysim.solvers import WeightStreamingModel
+
+    model, chip = Models.Language.DeepSeek_V3, Hardware.Cloud.Cerebras_CS3
+    # deepseek-ai/DeepSeek-V3 config.json, revision e815299b. QK has 128
+    # non-rotary + 64 rotary features; the probability-times-V product uses 128.
+    layers, heads, qk, value = 61, 128, 128 + 64, 128
+    length = 32768
+    assert (model.layers, model.heads, model.qk_head_dim, model.head_width) == (layers, heads, qk, value)
+    attention = 2 * layers * heads * (qk + value) * length**2 / 2
+    forward = model.training_forward_ops(length, include_attention_flops=True)
+    linear = length * model.inference_flops
+    assert (forward - linear).m_as("flop") == pytest.approx(attention)
+    served = ServingModel().solve(model, chip, seq_len=length, efficiency=1.0)
+    expected_prefill = ((linear + Q_(attention, "flop")) / chip.compute.peak_flops) + chip.dispatch_tax
+    assert served.ttft.m_as("ms") == pytest.approx(expected_prefill.m_as("ms"))
+
+    # Compressed MLA stores the latent and rotary vectors once per layer/token.
+    expected_kv = layers * length * (512 + 64) * 2
+    wafer = WeightStreamingModel().solve(model, chip, seq_len=length, phase="prefill", efficiency=1.0)
+    assert wafer.feasible
+    assert wafer.wafer_memory_utilization == pytest.approx(1.1 * expected_kv / chip.memory.capacity.m_as("byte"))
+    expected_layer = (expected_prefill - chip.dispatch_tax) / layers + chip.dispatch_tax
+    assert wafer.layer_compute_time.m_as("ms") == pytest.approx(expected_layer.m_as("ms"))
+
+
+def test_unsupported_mla_geometry_fails_before_emitting_an_estimate(monkeypatch):
+    from mlsysim.models import importer
+    from mlsysim.solvers import PrecisionDividendModel, VlaEvaluationModel
+
+    model = Models.Language.DeepSeek_V3
+    with pytest.raises(ValueError, match="qk_head_dim"):
+        model.model_copy(update={"qk_head_dim": None}).attention_matmul_flops(1, 16)
+    with pytest.raises(ValueError, match="expanded KV"):
+        PrecisionDividendModel().solve(model, 8, Q_("80 GB"), 32, 128, *(Q_("1 byte"),) * 4)
+    with pytest.raises(ValueError, match="dense backbone"):
+        VlaEvaluationModel().solve(model, Hardware.Cloud.H100, Q_("2 byte/param"), 64, 1, 1.0, 1.0)
+    monkeypatch.setattr(importer, "fetch_hf_config", lambda _: {"kv_lora_rank": 512})
+    with pytest.raises(ValueError, match="multi-head latent attention"):
+        importer.import_hf_model("deepseek-ai/DeepSeek-V3")
+
+
+@pytest.mark.parametrize("options", [
+    {"phase": "prefil"}, {"efficiency": -1}, {"efficiency": 0}, {"efficiency": 1.1}, {"efficiency": float("nan")},
+])
+def test_weight_streaming_rejects_unknown_phase_and_invalid_efficiency(options):
+    from mlsysim.solvers import WeightStreamingModel
+
+    with pytest.raises(ValueError, match="phase|efficiency"):
+        WeightStreamingModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.Cerebras_CS3, 256, **options)
+
+
+@pytest.mark.parametrize("model", [Models.Language.GPT2, Models.Language.Llama3_8B])
+def test_expanded_attention_uses_query_heads_for_work_and_kv_heads_for_cache(model):
+    from mlsysim.solvers import EfficiencyModel
+
+    length, batch = 128, 4
+    width = model.hidden_dim // model.heads
+    kv_heads = model.kv_heads or model.heads
+    for key_width in (width, width + 8):
+        projected = model.model_copy(update={"qk_head_dim": key_width})
+        expected_flops = 2 * model.layers * model.heads * (key_width + width) * length * batch
+        expected_cache = model.layers * kv_heads * (key_width + width) * length * batch * 2
+        assert projected.attention_matmul_flops(1, length, batch).m_as("flop") == expected_flops
+        assert projected.get_kv_cache_size(length, batch).m_as("byte") == expected_cache
+        chip = Hardware.Cloud.H100
+        unfused = EfficiencyModel().solve(projected, chip, workload_type="attention", seq_len=length)
+        work = length**2 * (key_width + width)
+        traffic = 2 * (2 * length * (key_width + width) + 4 * length**2)
+        ridge = chip.compute.precision_flops["fp16_dense"].m_as("flop/s") / chip.memory.bandwidth.m_as("byte/s")
+        assert unfused.mfu == pytest.approx(min(0.5, work / traffic / ridge))
+
+
 @pytest.mark.parametrize("layers,sequence,batch,width", [(2, 5, 3, 7), (3, 11, 2, 13)])
 def test_full_recomputation_keeps_only_layer_inputs(layers, sequence, batch, width):
     # Full recomputation retains one input activation per layer/token/request.

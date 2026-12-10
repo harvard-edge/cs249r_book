@@ -8,6 +8,20 @@ class EvaluationLevel(BaseModel):
     summary: str
     metrics: Dict[str, Any] = {}
 
+
+def _distributed_memory_level(profile, capacity) -> EvaluationLevel:
+    footprint = profile.memory_footprint
+    usage = f"{footprint.to('GB'):~.1f} / {capacity.to('GB'):~.1f} per accelerator"
+    if profile.feasible:
+        summary = f"Modeled training state fits ({usage}). Full distributed memory feasibility is unassessed."
+    else:
+        summary = f"OOM: modeled training state exceeds capacity ({usage})."
+    return EvaluationLevel(
+        level_name="Feasibility", status="SKIPPED" if profile.feasible else "FAIL", summary=summary,
+        metrics={"memory_used_gb": footprint.m_as("GB"), "memory_capacity_gb": capacity.m_as("GB"),
+                 "memory_utilization": (footprint / capacity).m_as("")},
+    )
+
 class SystemEvaluation(BaseModel):
     """
     The multi-level scorecard for an analytical system evaluation.
@@ -151,7 +165,9 @@ class SystemEvaluator:
         SystemEvaluation
             Feasibility and performance levels plus optional macro costs. Memory uses GB,
             latency ms, throughput 1/s, TCO USD, and carbon metric tons. Distributed memory
-            feasibility is SKIPPED; performance PASS is not an SLA comparison.
+            feasibility and performance fail if the modeled per-accelerator
+            footprint exceeds capacity. Otherwise full distributed feasibility
+            is SKIPPED; performance PASS is not an SLA comparison.
 
         See Also
         --------
@@ -234,25 +250,14 @@ class SystemEvaluator:
             # Fleet-level MFU compounds two losses: per-node software efficiency
             # (node MFU) and the distributed tax (communication + bubbles).
             effective_mfu = dist_res.node_profile.mfu * dist_res.scaling_efficiency
-            # The distributed path does not run a memory-feasibility check here:
-            # correctly sizing per-accelerator training memory needs the ZeRO
-            # stage and gradient-accumulation (microbatch) assumptions this entry
-            # point does not thread through to the model. Report SKIPPED rather
-            # than a no-op PASS, so the scorecard never claims "will run" without
-            # having checked. To evaluate it, thread zero_stage +
-            # gradient_accumulation_steps into evaluate() and call
-            # TrainingMemoryModel for the distributed feasibility lens.
-            feasibility = EvaluationLevel(
-                level_name="Feasibility",
-                status="SKIPPED",
-                summary="Memory feasibility not evaluated for the distributed path "
-                        "(requires ZeRO/accumulation assumptions; size it with TrainingMemoryModel)",
-                metrics={}
-            )
+            feasibility = _distributed_memory_level(dist_res.node_profile, fleet_obj.node.accelerator.memory.capacity)
+            performance_summary = f"Scaling Efficiency: {dist_res.scaling_efficiency:.1%}"
+            if not dist_res.node_profile.feasible:
+                performance_summary += " (offload estimate; modeled training state exceeds accelerator capacity)"
             performance = EvaluationLevel(
                 level_name="Fleet Performance",
-                status="PASS",
-                summary=f"Scaling Efficiency: {dist_res.scaling_efficiency:.1%}",
+                status="PASS" if dist_res.node_profile.feasible else "FAIL",
+                summary=performance_summary,
                 metrics={
                     "step_latency": dist_res.step_latency_total.m_as("ms"),
                     "comm_overhead": dist_res.communication_latency.m_as("ms"),

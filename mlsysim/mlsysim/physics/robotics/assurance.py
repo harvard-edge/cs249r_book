@@ -126,6 +126,24 @@ def calc_clopper_pearson_zero_failure_bound(n_trials: int, confidence: float = 0
     return float(alpha ** (1.0 / n_trials))
 
 
+def _zero_failure_trials_for_rate(failure_rate: float, confidence: float) -> int:
+    """Invert the all-success probability for the supplied per-trial failure rate."""
+    if not 0 < failure_rate < 1 or not 0 < confidence < 1:
+        raise ValueError("failure rate and confidence must be in (0, 1)")
+    # Both forming 1-p and rounding the final, potentially large, trial
+    # count need digits at the scale of p. Preserve the supplied float.
+    p = Decimal.from_float(float(failure_rate))
+    c = Decimal.from_float(float(confidence))
+    with localcontext() as context:
+        context.prec = 64 + 2 * max(0, -p.adjusted(), -c.adjusted())
+        survival = 1 - p
+        alpha = 1 - c
+        count = max(1, math.ceil(alpha.ln() / survival.ln()))
+        if count > 1 and survival ** (count - 1) <= alpha:
+            return count - 1
+        return count + int(survival ** count > alpha)
+
+
 def calc_zero_failure_sample_size(target_lower_bound: float, confidence: float = 0.95) -> int:
     """Size an all-success sample for a binomial lower confidence limit.
 
@@ -285,7 +303,7 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
     validate_at_least(n_trials, 1, "n_trials")
     if not (0.0 < confidence < 1.0):
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    return -math.log(1.0 - confidence) / n_trials
+    return -math.log1p(-confidence) / n_trials
 
 
 # --- Closed-loop evaluation: exact bounds with failures, mission counts (added 2026-10-20) ---

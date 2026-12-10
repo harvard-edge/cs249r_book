@@ -270,14 +270,14 @@ class PrefixRebuildResult(SolverResult):
 
     __module__ = "mlsysim.engine.results"
 
-    n_params: float
+    n_params: float  # total stored parameter count
     state: Quantity  # KV bytes of the prefix
-    linear_ops: Quantity  # 2 P S
-    attention_ops: Quantity  # 2 L d S^2 (causal)
+    linear_ops: Quantity  # 2 x active parameters x prefix tokens
+    attention_ops: Quantity  # causal QK and probability-times-value products
     sustained_rate: Quantity  # accelerators x peak x utilization
     rebuild_time: Quantity  # (linear + attention) / rate
     weight_read_time: Quantity  # weights / node bandwidth
-    suffix_ops_time: Quantity  # 2 P S_suffix / rate
+    suffix_ops_time: Quantity  # 2 x active parameters x suffix tokens / rate
     rebuild_over_hit: float  # rebuild time / max(weight read, suffix ops)
 
 
@@ -290,8 +290,8 @@ class ChunkedPrefillResult(SolverResult):
     monolithic_prefill: Quantity  # the whole prompt in one iteration
     monolithic_gap: Quantity  # decode step + monolithic prefill
     chunks: int
-    chunked_iteration: Quantity  # one chunk beside the decodes
-    chunked_done: Quantity  # chunks x iteration
+    chunked_iteration: Quantity  # longest actual chunk beside the decodes
+    chunked_done: Quantity  # summed time across all actual chunks
     gap_ratio: float  # monolithic gap / chunked iteration
 
 

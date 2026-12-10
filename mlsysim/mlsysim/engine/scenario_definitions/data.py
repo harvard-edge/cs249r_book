@@ -1795,7 +1795,7 @@ class CorpusRepetitionScenario(BaseScenario):
     workload's own corpus.
 
     The corpus holds ``training_dataset_size / bytes_per_token`` unique tokens. The
-    run processes ``training_ops / (flops_per_param_token x parameters)`` tokens,
+    run processes ``training_ops / (flops_per_param_token x active parameters)`` tokens,
     so it passes over the corpus that many times. A compute-optimal fit asks for
     ``tokens_per_param`` training tokens per parameter.
 
@@ -1924,9 +1924,10 @@ class CorpusRepetitionScenario(BaseScenario):
     def tokens_processed(self) -> Quantity:
         """Processed training tokens inferred from total FLOPs and per-parameter token work.
 
-        Equation:
-            return Q_(self.training_flops.to('flop').magnitude / (self.flops_per_param_token * self.parameters), 'count')"""
-        return Q_(self.training_flops.to("flop").magnitude / (self.flops_per_param_token * self.parameters), "count")
+        Equation: divide training FLOPs by FLOPs per active parameter per token and
+        by the number of active parameters."""
+        active = self.workload.effective_compute_parameters.m_as("param")
+        return Q_(self.training_flops.m_as("flop") / (self.flops_per_param_token * active), "count")
 
     @property
     def trained_tokens_per_param(self) -> float:
@@ -3531,7 +3532,7 @@ class FailureTriageScenario(BaseScenario):
             self.runs,
             self.failure_rate,
             self.probe_shares,
-            self.workload.parameters,
+            self.workload.effective_compute_parameters,
             self.sequence_tokens,
             self.epochs,
             self.devices,

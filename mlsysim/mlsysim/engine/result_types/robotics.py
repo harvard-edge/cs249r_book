@@ -1215,7 +1215,7 @@ class TwoLinkJointRateResult(SolverResult):
     sigma_min: Quantity
     joint_rate_norm: Quantity  # exact inverse in the weakest direction, v / sigma_min
     joint_rate_one_joint: Quantity  # some joint reaches at least the norm / sqrt(2)
-    exceeds_joint_limit: bool  # joint_rate_one_joint > the joint velocity limit
+    exceeds_joint_limit: bool  # largest exact joint component exceeds the per-joint velocity limit
     damped_joint_rate: Quantity  # damped least squares in the weakest direction
     realized_fraction: float  # share of the requested tool motion damping delivers
     damped_ceiling: Quantity  # v / (2 lambda), at any configuration

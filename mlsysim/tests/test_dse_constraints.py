@@ -102,3 +102,23 @@ def test_evaluator_failures_and_known_infeasibility_are_still_skipped():
 
     result = DSE({"x": [1, 2, 3]}, "minimize: cost", ["cost >= 0"]).search(evaluate)
     assert result["best_params"] == {"x": 3}
+
+
+@pytest.mark.parametrize("representation", ["object", "nested", "flat"])
+@pytest.mark.parametrize("direction", ["minimize", "maximize"])
+def test_feasibility_survives_scorecard_serialization_and_ties(representation, direction):
+    from mlsysim.engine.evaluation import EvaluationLevel, SystemEvaluation
+
+    def evaluate(params):
+        candidate = params["candidate"]
+        status = {0: "FAIL", 1: "WARNING", 2: "SKIPPED"}.get(candidate, "PASS")
+        score = 1 if status in {"PASS", "SKIPPED"} else (0 if direction == "minimize" else 2)
+        level = EvaluationLevel(level_name="capacity", status=status, summary="", metrics={"score": score})
+        card = SystemEvaluation(scenario_name=str(candidate), feasibility=level, performance=level, macro=level)
+        if representation == "flat":
+            return card.to_dict()
+        return card.model_dump() if representation == "nested" else card
+
+    metric = "p_score" if representation == "flat" else "performance.metrics.score"
+    result = DSE({"candidate": list(range(10))}, f"{direction}: {metric}").search(evaluate)
+    assert [row["params"]["candidate"] for row in result["top_candidates"]] == [2, 3, 4, 5, 6]

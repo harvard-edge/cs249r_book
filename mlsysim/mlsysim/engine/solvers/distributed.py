@@ -10,7 +10,7 @@ import math
 from typing import Optional
 
 from .. import calibration as cal
-from ..engine import Engine, PerformanceProfile
+from ..engine import Engine, PerformanceProfile, _training_work_per_sample
 from ..results import (
     DistributedResult,
     MoERoutingResult,
@@ -46,7 +46,7 @@ _LORA_RANK = 16
 def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
                      local_batch: int, precision: str, efficiency: float,
                      seq_len: int, tp_size: int, pp_size: int, ep_size: int,
-                     dp_size: int, zero_stage: int, is_lora: bool,
+                     dp_size: int, zero_stage: int, is_lora: bool, trainable_fraction: float,
                      activation_recomputation: bool, microbatch_count: int,
                      gradient_accumulation_steps: int,
                      layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
@@ -71,10 +71,8 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
     graph = model.lower(bpp)
 
     # 1. Step compute shared across the replica's accelerators.
-    tokens_per_sample = seq_len if is_transformer else 1
-    sample_ops = (
-        model.training_forward_ops(seq_len, include_attention_flops=include_attention_flops)
-        if is_transformer else graph.total_ops
+    sample_ops, tokens_per_sample = _training_work_per_sample(
+        model, graph.total_ops, seq_len, include_attention_flops
     )
     ops_multiplier = 4 if activation_recomputation else 3
     model_ops = sample_ops * 3 * local_batch
@@ -89,10 +87,6 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         else None
     )
     if is_transformer:
-        trainable_fraction = 1.0
-        if is_lora:
-            lora_params = 2 * _LORA_RANK * (model.hidden_dim or 4096) * 4 * model.layers
-            trainable_fraction = min(lora_params / model.parameters.m_as("count"), 1.0)
         memory = TrainingMemoryModel().solve(
             model, accelerator, batch_size=batch_size, seq_len=seq_len,
             precision=precision,
@@ -358,11 +352,15 @@ class DistributedModel(ForwardModel):
         Notes
         -----
         Equation: step time adds replica Roofline latency, pipeline idle time
-        ``T_replica * bubble / (1 - bubble)``, and exposed DP/TP/EP communication.
+        and exposed DP/TP/EP communication. For balanced pipeline stages,
+        idle time is ``(T_replica + T_stage_TP) * bubble / (1 - bubble)``.
+        With uneven layer counts, TP fill/drain counts the actual remaining layers.
         Data parallelism is ``N / (TP * PP * EP)``; transformer work counts tokens.
         Assumptions: homogeneous accelerators, ideal model partitioning, analytic
-        collective traffic, and declared overlap/congestion factors. LoRA traffic
-        uses a fixed fraction independently of the rank-based memory approximation.
+        collective traffic, and declared overlap/congestion factors. Transformer LoRA
+        synchronizes rank-16 adapters on four square projections per layer, as in
+        the gradient-memory model. Attention adapters replicate across EP and
+        partition across TP and PP. DP synchronization is outside the pipeline schedule.
         Excludes: measured kernel scheduling, interleaved activation deallocation,
         and network contention traces. ``topology_override`` is currently accepted
         but does not alter the calculation. Inspect ``node_profile.feasible``;
@@ -429,11 +427,19 @@ class DistributedModel(ForwardModel):
                 f"some ranks will be idle. Using local_batch=1.",
                 stacklevel=2,
             )
+        trainable_fraction = 1.0
+        if is_lora:
+            # The FP16/FP32 adapter payload and resident gradient state count
+            # the same parameters before ZeRO state partitioning.
+            trainable_fraction = (
+                model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size)
+                if isinstance(model, TransformerWorkload) else 0.01
+            )
         node_perf = _replica_profile(
             model, fleet, batch_size=batch_size, local_batch=local_batch,
             precision=precision, efficiency=efficiency, seq_len=seq_len,
             tp_size=tp_size, pp_size=pp_size, ep_size=ep_size, dp_size=dp_size,
-            zero_stage=zero_stage, is_lora=is_lora,
+            zero_stage=zero_stage, is_lora=is_lora, trainable_fraction=trainable_fraction,
             activation_recomputation=activation_recomputation,
             microbatch_count=microbatch_count,
             gradient_accumulation_steps=gradient_accumulation_steps,
@@ -455,8 +461,7 @@ class DistributedModel(ForwardModel):
             )
         else:
             gradient_size = model.size_in_bytes(precision_bytes) / (tp_size * pp_size)
-        if is_lora:
-            gradient_size = gradient_size * 0.01
+        gradient_size = gradient_size * trainable_fraction
 
         # DP Communication
         # The ranks of one DP group sit in different replicas. A replica of
@@ -508,6 +513,8 @@ class DistributedModel(ForwardModel):
         # microbatch. Full recomputation repeats the forward collectives too.
         # Split the payload across microbatches but charge ring startup on each
         # call. The model serializes these collectives within a pipeline stage.
+        bubble_fraction = calc_pipeline_bubble(pp_size, microbatch_count, v_stages=v_stages)
+        tp_fill_drain = Q_("0 ms")
         if tp_size > 1:
             _, bpp = resolve_precision(precision)
             hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
@@ -515,7 +522,8 @@ class DistributedModel(ForwardModel):
             # and the stages run concurrently, so a step's wall-clock TP
             # communication covers one stage's layers (fixed 2026-09-15; it
             # charged every layer of the model to every stage).
-            n_layers = math.ceil((getattr(model, 'layers', 1) or 1) / pp_size)
+            total_layers = getattr(model, 'layers', None) or pp_size
+            n_layers = math.ceil(total_layers / pp_size)
             activation_bytes = local_batch * seq_len * hidden_dim * bpp
             # Select bandwidth: NVLink if TP fits within a node, IB if it spans nodes
             if tp_size <= fleet.node.accelerators_per_node:
@@ -534,6 +542,11 @@ class DistributedModel(ForwardModel):
                 tp_bw,
                 tp_lat
             ) * launches * collectives_per_layer * n_layers
+            # The bottleneck stage processes every microbatch. Filling and
+            # draining the pipeline adds the other stages' layer collectives
+            # once per accumulation schedule, even when stages differ by a layer.
+            other_stage_layers = total_layers - n_layers
+            tp_fill_drain = t_comm_tp * other_stage_layers / (n_layers * microbatch_count * v_stages)
         else:
             t_comm_tp = Q_("0 ms")
 
@@ -567,16 +580,10 @@ class DistributedModel(ForwardModel):
 
         # 4. Pipeline Parallelism (PP) Bubble
         # Source: Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism"
-        # Supports interleaved 1F1B schedules via v_stages
-        bubble_fraction = calc_pipeline_bubble(pp_size, microbatch_count, v_stages=v_stages)
-        # bubble_fraction is the idle share of the WHOLE pipelined step, so the
-        # idle time added to the busy compute time is compute * b / (1 - b)
-        # = compute * (p - 1) / (v * m). (Fixed 2026-09-15: compute * b
-        # understated the bubble, badly so for few microbatches.)
-        t_bubble = (
-            node_perf.latency * bubble_fraction / (1 - bubble_fraction)
-            if pp_size > 1 else Q_("0 ms")
-        )
+        # At each fill/drain slot a stage performs both local work and its TP
+        # collectives. DP gradients synchronize once after the pipeline schedule.
+        t_bubble = node_perf.latency * bubble_fraction / (1 - bubble_fraction)
+        t_bubble += tp_fill_drain * congestion_factor
 
         # 5. Total Latency and Scaling Efficiency
         # Apply congestion factor to all communication
@@ -658,10 +665,10 @@ class MoERoutingModel(ForwardModel):
         Single-factor imbalance model: a router that overloads hot experts
         behaves as if each token activated
         ``top_k * routing_imbalance_factor`` experts (capped at the model's
-        expert count), inflating active parameters and routed traffic by the
-        same multiplier. The routed payload per step is
-        ``batch * seq_len * hidden_dim * bytes_per_param * top_k *
-        multiplier`` bytes, of which the fraction ``(ep_size - 1) / ep_size``
+        expert count). Each additional expert contributes its share of
+        the normally inactive weights. Shared parameters execute once.
+        The routed payload per step is
+        ``batch * seq_len * hidden_dim * bytes_per_element * effective_experts`` bytes, of which the fraction ``(ep_size - 1) / ep_size``
         crosses ranks (a token's target expert is local with probability
         1/ep_size under uniform placement).
 
@@ -696,8 +703,11 @@ class MoERoutingModel(ForwardModel):
         -----
         Equation: effective experts are ``min(experts, top_k * imbalance)``;
         routed bytes are ``B * S * H * bytes * effective_experts * (EP-1)/EP``.
-        Assumptions: uniform expert placement and one scalar imbalance multiplier
-        applied to both active work and dispatch traffic.
+        For k nominal active experts out of E, each additional expert contributes
+        ``(total_parameters - active_parameters) / (E - k)``. When k = E,
+        the declared active count already covers every expert. The parameter
+        multiplier is effective active parameters divided by nominal active parameters.
+        Assumptions: equal-size routed experts and uniform placement.
         Excludes: per-expert queues, token dropping, capacity-factor admission,
         and measured routing distributions. No fleet means latency is unset,
         not a zero-cost exchange.
@@ -717,7 +727,7 @@ class MoERoutingModel(ForwardModel):
         >>> result.token_dispatch_bytes.m_as("byte") == 0
         True
         """
-        from ...core._validation import validate_at_least, validate_range
+        from ...core._validation import validate_at_least, validate_positive, validate_range
 
         precision, precision_bytes = resolve_precision(precision)
         validate_at_least(batch_size, 1, "batch_size")
@@ -725,15 +735,22 @@ class MoERoutingModel(ForwardModel):
         validate_at_least(ep_size, 1, "ep_size")
         validate_range(routing_imbalance_factor, 1.0, float("inf"), "routing_imbalance_factor")
 
-        top_k = max(1, model.active_experts_per_token)
+        top_k = model.active_experts_per_token
+        validate_range(top_k, 1, model.experts, "active_experts_per_token")
+        validate_positive(model.active_parameters, "active_parameters")
         effective_active_experts = min(float(model.experts), top_k * routing_imbalance_factor)
-        active_parameter_multiplier = effective_active_experts / top_k
-        effective_active_parameters = model.active_parameters * active_parameter_multiplier
+        effective_active_parameters = model.active_parameters
+        if top_k < model.experts:
+            # The E-k normally idle experts account for all T-A inactive weights.
+            added_fraction = (effective_active_experts - top_k) / (model.experts - top_k)
+            inactive_parameters = model.parameters - model.active_parameters
+            effective_active_parameters = model.active_parameters + inactive_parameters * added_fraction
+        active_parameter_multiplier = (effective_active_parameters / model.active_parameters).m_as("")
 
         bpp = precision_bytes.to(ureg.byte).magnitude
         hidden_dim = model.hidden_dim or 4096
         routed_fraction = (ep_size - 1) / ep_size if ep_size > 1 else 0.0
-        routing_payload_bytes = batch_size * seq_len * hidden_dim * bpp * top_k * active_parameter_multiplier * ureg.byte
+        routing_payload_bytes = batch_size * seq_len * hidden_dim * bpp * effective_active_experts * ureg.byte
         token_dispatch_bytes = routing_payload_bytes * routed_fraction
 
         all_to_all_latency = None

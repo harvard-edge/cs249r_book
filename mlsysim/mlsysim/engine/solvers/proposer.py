@@ -59,8 +59,9 @@ class VlaEvaluationModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Decoder geometry with parameter count in param, layer count, and hidden
-            width. The supplied model represents the language/action backbone.
+            Dense decoder geometry with parameter count in param, layer count,
+            and a shared projected width for keys and values. The supplied
+            model represents the language/action backbone.
         processor : HardwareNode
             Processor with positive FP16 compute throughput and memory bandwidth.
             The hardware registry resolves the FP16 rate, including dense 16-bit
@@ -125,6 +126,13 @@ class VlaEvaluationModel(ForwardModel):
         >>> result.decode_steps == 0 and result.t_total == result.t_prefill
         True
         """
+        if getattr(model, "kv_lora_rank", None) is not None or model.effective_compute_parameters != model.parameters:
+            raise ValueError("VlaEvaluationModel requires a dense backbone with expanded key/value heads.")
+        projected_width = model.hidden_dim
+        if getattr(model, "heads", None) is not None:
+            if getattr(model, "qk_head_dim", None) not in (None, model.head_width):
+                raise ValueError("VlaEvaluationModel requires equal query/key and value head widths.")
+            projected_width = model.heads * model.head_width
         n = model.parameters
         weights = (n * weight_bytes_per_param).to(ureg.GB)
         peak = processor.peak_for_precision("fp16")
@@ -132,7 +140,7 @@ class VlaEvaluationModel(ForwardModel):
         r = calc_vla_inference_latency(
             n, weights, input_tokens, action_tokens, peak, bw,
             bus_efficiency=bus_efficiency, compute_utilization=compute_utilization,
-            parallel_decode=parallel_decode, n_layers=model.layers, hidden_dim=model.hidden_dim,
+            parallel_decode=parallel_decode, n_layers=model.layers, hidden_dim=projected_width,
         )
         linear = calc_transformer_prefill_flops(n, r["prefill_tokens"]).to(ureg.flop)
         decode_flops = (2 * n.to(ureg.count).magnitude) * ureg.flop

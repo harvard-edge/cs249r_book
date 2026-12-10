@@ -2205,12 +2205,13 @@ SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
         "GPT-3 175B on DGX H100 + NDR InfiniBand (moved from HDR 2026-11-20 so the tiers match the 8,192-GPU "
         "Frontier_8K step the chapters model); TP8 x PP8 (64-GPU replica); fixed global batch "
         "1,536 sequences (Brown et al. 2020 Table 2.1), one sequence per micro-batch, overlap_comm=True, "
-        "efficiency=LocalComputeEfficiency 0.45, fp16. Raw 0.8738 (256), 0.8318 (1,024), 0.5733 (8,192), "
+        "efficiency=LocalComputeEfficiency 0.45, fp16. Including per-microbatch TP startup and TP fill/drain, "
+        "the raw tiers are 0.8693 (256), 0.8227 (1,024), 0.5484 (8,192), "
         "rounded to 2 dp. Same sweep as vol2 fig-fleet-orchestration-scaling-efficiency-curve. Published "
         "strong-scaling retention is higher with larger batch and interleaved pipelines: MegaScale Table 2 "
         "is 0.90 from 256 to 1,024 and 0.93 from 3,072 to 12,288 GPUs."
     ),
-    verified="2026-11-20",
+    verified="2026-12-10",
 )
 
 # --- Accelerator life cycle (2026-10-13) ---

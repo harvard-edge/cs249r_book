@@ -96,7 +96,7 @@ def test_dense_llm_pretraining_step_is_the_decided_definition():
     assert "NDR" in s.fleet.fabric.name  # the reference cluster as Volume II describes it
     # NDR reference job, with a distinct TP startup for each microbatch.
     # The HDR sweep uses a different inter-node DP exchange time.
-    assert s.result.scaling_efficiency == pytest.approx(0.8291465477446351, abs=0.0005)
+    assert s.result.scaling_efficiency == pytest.approx(0.8227351120428285, abs=0.0005)
     assert s.result.dp_communication_latency.to("s").magnitude == pytest.approx(0.205, abs=0.002)
 
 

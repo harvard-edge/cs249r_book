@@ -107,7 +107,10 @@ def test_fixed_split_costs_extra_partial_sums_at_large_batches():
     assert extra_reduction_adds(32, "invariant") > 0
     snapshot = contract_snapshot(16, "float", "invariant")
     assert snapshot["changed"] == 0
-    assert snapshot["extra_reduction_adds"] == extra_reduction_adds(16, "invariant")
+    model = same_bits_experiments.TinyLM()
+    expected_per_projection = (snapshot["splits_batched"] - 1) * 16 * model.out.shape[1]
+    assert snapshot["extra_reduction_adds"] == expected_per_projection
+    assert extra_reduction_adds(16, "invariant", outputs=8) == (snapshot["splits_batched"] - 1) * 16 * 8
 
 
 def test_integer_contract_trades_agreement_for_determinism():

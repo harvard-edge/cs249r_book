@@ -286,8 +286,10 @@ def test_fleet_plan_length_reaches_evaluation_and_layout_search(tmp_path):
                   seq_len=schema.workload.seq_len, efficiency=schema.hardware.efficiency,
                   precision=schema.hardware.precision)
     evaluation = runner.invoke(app, ["eval", str(target), "-o", "json"])
-    assert evaluation.exit_code == 0
-    assert json.loads(evaluation.stdout)["p_step_latency"] == pytest.approx(
+    assert evaluation.exit_code == 2  # Llama 3 8B's replicated training state exceeds one H100.
+    report = json.loads(evaluation.stdout)
+    assert report["f_status"] == report["p_status"] == "FAIL"
+    assert report["p_step_latency"] == pytest.approx(
         DistributedModel().solve(**kwargs).step_latency_total.m_as("ms")
     )
     optimized = runner.invoke(app, ["optimize", "parallelism", str(target), "-o", "json"])
@@ -344,6 +346,7 @@ def test_html_scorecard_escapes_plan_label_and_displays_skipped_capacity(tmp_pat
 
     plan = yaml.safe_load((ROOT / "examples/yaml/test_fleet_plan.yaml").read_text())
     plan["name"] = "Training < budget & capacity"
+    plan["workload"].update(name="GPT2_Small", batch_size=64)
     target = tmp_path / "report.yaml"
     target.write_text(yaml.safe_dump(plan))
     result = runner.invoke(app, ["eval", str(target), "-o", "html"])

@@ -13,7 +13,6 @@ from ...core.units import Q_
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
 from ...models.types import TransformerWorkload
-from ...physics.transformer import calc_attention_matmul_flops
 from ..calibration import FRAMEWORK_LAYER_TAX_MS
 
 
@@ -69,9 +68,7 @@ def decode_step(
     validate_positive(peak, "decode peak FLOP/s")
     validate_positive(hardware.memory.bandwidth, "decode memory bandwidth")
     linear = model.lower(bytes_per_element).total_ops * batch_size * query_tokens
-    attention = calc_attention_matmul_flops(
-        model.layers, model.heads * model.head_width, query_tokens, context_tokens, batch_size
-    )
+    attention = model.attention_matmul_flops(query_tokens, context_tokens, batch_size)
     compute = ((linear + attention) / (peak * efficiency)).to("ms")
     memory = ((model.size_in_bytes(bytes_per_element) + kv_bytes) / hardware.memory.bandwidth).to("ms")
     return DecodeStep(compute, memory, Q_(model.layers * layer_overhead_ms, "ms"))

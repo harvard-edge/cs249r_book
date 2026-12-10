@@ -317,6 +317,8 @@ def calc_kv_cache_size(
     batch_size,
     bytes_per_elem=2,
     kv_precision_bytes=None,
+    *,
+    key_head_dim=None,
 ):
     """Calculate resident key/value cache storage.
 
@@ -327,7 +329,7 @@ def calc_kv_cache_size(
     n_heads : int
         Positive key/value-head count, not query-head count; use the GQA/MQA count.
     head_dim : int
-        Positive elements per key/value head.
+        Positive elements per value head.
     seq_len : int
         Nonnegative resident token count per request, including prompt and generated
         tokens.
@@ -337,6 +339,8 @@ def calc_kv_cache_size(
         Bytes per cache element; default 2 for FP16/BF16.
     kv_precision_bytes : Quantity or float, optional
         Cache-specific byte width overriding bytes_per_elem when supplied.
+    key_head_dim : int, optional
+        Elements per key head. Defaults to the value head width.
 
     Returns
     -------
@@ -345,7 +349,7 @@ def calc_kv_cache_size(
 
     Notes
     -----
-    Equation: M_KV = 2 * L * H_KV * d_head * S * B * b.
+    Equation: M_KV = L * H_KV * (d_key + d_value) * S * B * b.
 
     Assumptions: Each layer stores separate K and V vectors for every resident token and
     KV head. Both vectors use the effective byte width.
@@ -355,8 +359,8 @@ def calc_kv_cache_size(
 
     References
     ----------
-    Derivation: multiply the tensor dimensions for K and V and add their equal
-    footprints. The leading two counts tensors, not bytes of precision.
+    Derivation: multiply the tensor dimensions for K and V and add their
+    footprints. Equal head widths give the familiar factor of two.
 
     Examples
     --------
@@ -367,6 +371,8 @@ def calc_kv_cache_size(
     validate_at_least(n_layers, 1, "n_layers")
     validate_at_least(n_heads, 1, "n_heads")
     validate_at_least(head_dim, 1, "head_dim")
+    key_head_dim = head_dim if key_head_dim is None else key_head_dim
+    validate_at_least(key_head_dim, 1, "key_head_dim")
     validate_nonnegative(seq_len, "seq_len")
     validate_at_least(batch_size, 1, "batch_size")
     effective_bpe = kv_precision_bytes if kv_precision_bytes is not None else bytes_per_elem
@@ -375,8 +381,7 @@ def calc_kv_cache_size(
         ureg.byte,
         "kv_precision_bytes" if kv_precision_bytes is not None else "bytes_per_elem",
     )
-    # Leading 2 = the separate K and V tensors cached per layer per head.
-    return (2 * n_layers * n_heads * head_dim * seq_len * batch_size * bpe).to(ureg.byte)
+    return (n_layers * n_heads * (key_head_dim + head_dim) * seq_len * batch_size * bpe).to(ureg.byte)
 
 
 def calc_mla_cache_size(

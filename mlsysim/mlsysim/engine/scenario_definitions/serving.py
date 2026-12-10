@@ -49,7 +49,7 @@ class DecodeScenario(BaseScenario):
     batch_size: int = 1
     # Optional (added 2026-10-20): the precision whose peak rate prices the
     # compute side, when it differs from the weight precision (8-bit weights
-    # on an FP8 tensor-core peak). None uses hardware.compute.peak_flops.
+    # on an FP8 tensor-core peak). None selects the device rate for precision.
     peak_precision: Optional[str] = None
     # Optional (added 2026-10-20): tensor-parallel width; each device streams
     # and multiplies only its 1/tp_size shard of the weights.
@@ -428,7 +428,7 @@ class FleetMfuScenario(BaseScenario):
     """Program goodput (MFU) of a training step on one node and on a fleet of ``fleet_devices``.
 
     Useful work per step is the model's training arithmetic for the tokens in
-    the step (6 x parameters x tokens); MFU divides it by every device's peak
+    the step (6 x active parameters x tokens); MFU divides it by every device's peak
     over the measured step time. Their ratio is the scaling efficiency measured
     from the node.
 
@@ -473,7 +473,7 @@ class FleetMfuScenario(BaseScenario):
     def _useful(self, tokens: int) -> Quantity:
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(self.workload.parameters, tokens)
+        return calc_transformer_training_flops(self.workload.effective_compute_parameters, tokens)
 
     @property
     def node_useful_work(self) -> Quantity:
@@ -1471,7 +1471,7 @@ class ChunkedPrefillScenario(BaseScenario):
 
         p = self.prefill.result
         return ChunkedPrefillModel().solve(
-            self.prefill.workload.parameters,
+            self.prefill.workload.effective_compute_parameters,
             p.sustained_rate,
             p.weight_read_time,
             self.decodes,
@@ -2316,7 +2316,7 @@ class PausedKvStateScenario(BaseScenario):
 
         return PausedKvStateModel().solve(
             self.pool.result.kv_per_token,
-            self.prefill.workload.parameters,
+            self.prefill.workload.effective_compute_parameters,
             self.prefill.result.sustained_rate,
             self.link,
             self.context_tokens,
@@ -2435,7 +2435,7 @@ class KvResidencyArchetypeScenario(BaseScenario):
         return KvResidencyArchetypeModel().solve(
             pool.kv_per_token,
             pool.kv_budget,
-            p.prefill.workload.parameters,
+            p.prefill.workload.effective_compute_parameters,
             p.prefill.result.sustained_rate,
             p.link,
             self.context_tokens,
@@ -2744,11 +2744,11 @@ class TransformerBlockScenario(BaseScenario):
     def training_to_forward(self) -> float:
         """A training step in forward passes: 6P over 2P per token.
 
-        Equation: ``p = workload.parameters; (calc_transformer_training_flops(p, 1) /
+        Equation: ``p = workload.effective_compute_parameters; (calc_transformer_training_flops(p, 1) /
         calc_transformer_decode_flops(p, 1)).to('').magnitude``."""
         from ...physics.transformer import calc_transformer_training_flops, calc_transformer_decode_flops
 
-        p = self.workload.parameters
+        p = self.workload.effective_compute_parameters
         return (calc_transformer_training_flops(p, 1) / calc_transformer_decode_flops(p, 1)).to("").magnitude
 
     @property
@@ -2770,13 +2770,12 @@ class TransformerBlockScenario(BaseScenario):
     def six_p_step_flops(self) -> Quantity:
         """The same step by the 6P-per-token rule, which omits the attention products.
 
-        Equation: ``calc_transformer_training_flops(workload.parameters, batch_size *
+        Equation: ``calc_transformer_training_flops(workload.effective_compute_parameters, batch_size *
         context_tokens).to('TFLOP')``."""
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(self.workload.parameters, self.batch_size * self.context_tokens).to(
-            "TFLOP"
-        )
+        tokens = self.batch_size * self.context_tokens
+        return calc_transformer_training_flops(self.workload.effective_compute_parameters, tokens).to("TFLOP")
 
     @property
     def attention_step_flops(self) -> Quantity:

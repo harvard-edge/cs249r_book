@@ -5,7 +5,7 @@ from pathlib import Path
 from mlsysim.engine.evaluation import SystemEvaluator
 from mlsysim.hardware.registry import Hardware
 from mlsysim.models.registry import Models
-from mlsysim import Q_, Scenarios, plot_evaluation_scorecard
+from mlsysim import Q_, Scenario, Scenarios, plot_evaluation_scorecard
 from mlsysim.systems.registry import Systems
 
 
@@ -95,6 +95,28 @@ def test_infeasible_single_node_marks_performance_failed():
     )
     assert evaluation.feasibility.status == "FAIL"
     assert evaluation.performance.status == "FAIL"
+
+
+@pytest.mark.parametrize("workload,expected", [(Models.Language.Llama3_8B, "FAIL"), (Models.Language.GPT2_Small, "SKIPPED")])
+def test_distributed_scorecards_use_the_resident_training_state(workload, expected):
+    from mlsysim.core.exceptions import OOMError
+    from mlsysim.solvers import DistributedModel
+
+    fleet = Systems.Clusters.Research_256
+    hardware = fleet.node.accelerator
+    batch = fleet.total_accelerators
+    case = Scenario(name="Distributed memory", description="Replicated training", workload=workload, system=fleet)
+    profile = DistributedModel().solve(workload, fleet, batch_size=batch).node_profile
+    assert workload.size_in_bytes("fp16") <= hardware.memory.capacity
+    for card in (case.evaluate(batch_size=batch),
+                 SystemEvaluator.evaluate(case.name, workload, hardware, batch, "fp16", 0.5, fleet, batch)):
+        assert card.feasibility.status == expected
+        assert card.performance.status == ("PASS" if profile.feasible else "FAIL")
+        assert card.feasibility.metrics["memory_used_gb"] == pytest.approx(profile.memory_footprint.m_as("GB"))
+        assert card.passed_all == profile.feasible
+    if expected == "FAIL":
+        with pytest.raises(OOMError, match="training state exceeds capacity"):
+            case.validate(batch_size=batch)
 
 
 def test_scorecard_plot_accepts_scenario_evaluation_quantities():

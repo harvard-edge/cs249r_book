@@ -487,6 +487,29 @@ class TestMoERoutingModel:
         assert imbalanced.effective_active_parameters > balanced.effective_active_parameters
         assert imbalanced.token_dispatch_bytes.to("MB").magnitude == pytest.approx(0.0)
 
+    @pytest.mark.parametrize("shared", [0, 149])
+    @pytest.mark.parametrize("top_k,gamma", [(1, 1), (2, 1.25), (2, 2), (2, 7), (4, 7)])
+    def test_routing_counts_shared_weights_once(self, shared, top_k, gamma):
+        expert_size, experts = 53, 4
+        active = shared + top_k * expert_size
+        total = shared + experts * expert_size
+        model = SparseTransformerWorkload(
+            name="Four equal experts", architecture="Sparse Transformer",
+            parameters=total * ureg.count, active_parameters=active * ureg.count,
+            experts=experts, active_experts_per_token=top_k, layers=1, heads=1, hidden_dim=16,
+        )
+        batch, length, ranks = 3, 5, 2
+        result = MoERoutingModel().solve(
+            model, batch, length, ep_size=ranks, routing_imbalance_factor=gamma,
+        )
+        effective = min(top_k * gamma, experts)
+        expected = shared + effective * expert_size
+        assert result.effective_active_experts == effective
+        assert result.effective_active_parameters.m_as("count") == pytest.approx(expected)
+        assert result.active_parameter_multiplier == pytest.approx(expected / active)
+        remote_bytes = batch * length * model.hidden_dim * 2 * effective * (ranks - 1) / ranks
+        assert result.token_dispatch_bytes.m_as("byte") == pytest.approx(remote_bytes)
+
     def test_moe_routing_reports_ep_all_to_all_latency(self):
         moe = self._toy_moe()
         result = MoERoutingModel().solve(
@@ -1112,14 +1135,14 @@ class TestDistributedModel:
         assert result.dp_communication_latency.m_as("ms") == pytest.approx(expected.m_as("ms"))
 
     def test_pipeline_bubble_is_additive_idle_time(self):
-        """bubble_fraction is the idle share of the whole step, so idle time = compute * b / (1 - b)."""
+        """A balanced stage stays busy during its local work and in-layer collectives."""
         result = DistributedModel().solve(
             Models.Language.Llama3_8B, Systems.Clusters.Research_256,
             batch_size=1024, seq_len=2048, tp_size=8, pp_size=4, microbatch_count=16,
         )
         b = result.bubble_fraction
         assert b == pytest.approx(3 / (16 + 3))
-        expected = result.node_profile.latency * b / (1 - b)
+        expected = (result.node_profile.latency + result.tp_communication_latency) * b / (1 - b)
         assert result.pipeline_bubble_latency.m_as("ms") == pytest.approx(expected.m_as("ms"))
 
     def test_pipeline_parallelism_creates_bubble(self):

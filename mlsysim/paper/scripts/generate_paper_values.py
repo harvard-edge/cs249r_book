@@ -546,6 +546,7 @@ def section_anchors(V: Values) -> None:
     V.num("DefaultLayerTaxUs", FRAMEWORK_LAYER_TAX_MS * 1000, "FRAMEWORK_LAYER_TAX_MS converted to microseconds")
 
     a3 = ps.anchor_three()
+    require(a3["feasible"], "B3: the modeled Llama 3 layout must fit in H100 memory")
     d, fleet = a3["result"], a3["fleet"]
     src = a3["source"]
     V.num("AnchorThreeGpus", fleet.total_accelerators, "Fleet.total_accelerators")

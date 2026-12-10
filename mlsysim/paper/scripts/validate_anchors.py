@@ -53,18 +53,19 @@ def main() -> int:
     def reported_row(key, label, pred_txt, rep_txt, rel_error):
         rows.append((key, label, pred_txt, rep_txt, f"{rel_error:.1%}", "REPORT"))
 
-    def gated_row(key, label, pred_txt, rep_txt, rel_error):
+    def gated_row(key, label, pred_txt, rep_txt, rel_error, *, memory_failure=None):
         _, tol = GATES[key]
-        ok = rel_error <= tol
+        ok = rel_error <= tol and memory_failure is None
         rows.append((key, label, pred_txt, rep_txt, f"{rel_error:.1%} (gate {tol:.1%})", "PASS" if ok else "FAIL"))
-        if not ok:
+        if memory_failure is not None:
+            failures.append(memory_failure)
+        if rel_error > tol:
             failures.append(f"{key}: relative error {rel_error:.1%} exceeds {tol:.1%}")
 
     try:
         a1 = ps.anchor_one()
-        if not a1["feasible"]:
-            failures.append("A1: ResNet-50 training at batch 256 does not fit on one A100")
-        gated_row("B1", "ResNet-50 8x A100 (img/s)", f"{a1['node']:,.0f}", f"{a1['reported']:,}", a1["rel_error"])
+        gated_row("B1", "ResNet-50 8x A100 (img/s)", f"{a1['node']:,.0f}", f"{a1['reported']:,}", a1["rel_error"],
+                  memory_failure=None if a1["feasible"] else "B1: ResNet-50 training at batch 256 does not fit on one A100")
 
         a2 = ps.anchor_two()
         rows.append(("B2", f"Llama-2 70B TP={a2['tp']} weight floor", f"{a2['floor_ms']:.2f} ms", "request average only", "metric mismatch; no ITL error", "INFO"))
@@ -79,7 +80,8 @@ def main() -> int:
                      f"gap below ITL in NIM {a2i['later']['version']} at 1000/1000 tokens: {sweep}.")
 
         a3 = ps.anchor_three()
-        gated_row("B3", "Llama 3 405B 16K H100 MFU", f"{a3['mfu']:.1%}", f"{a3['reported']:.1%}", a3["rel_error"])
+        gated_row("B3", "Llama 3 405B 16K H100 MFU", f"{a3['mfu']:.1%}", f"{a3['reported']:.1%}", a3["rel_error"],
+                  memory_failure=None if a3["feasible"] else "B3: the modeled Llama 3 layout does not fit in H100 memory")
         capacity_gb = ps.Hardware.Cloud.H100.memory.capacity.m_as("GB")
         fit = "fits" if a3["feasible"] else "exceeds"
         notes.append(f"B3: modeled footprint {a3['memory_gb']:.1f} GB {fit} the {capacity_gb:.1f} GB "
