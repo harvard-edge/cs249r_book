@@ -133,14 +133,15 @@ def test_golden_distributed_llama3_8b_research_cluster():
     # fabric instead of mostly riding NVLink: DP comm 7.8 -> 71.0 ms.
     # 2026-11-14 audit: re-pinned after removing default 0.01 ms/layer tax (B3;
     # 12 microbatches * 8 layers/stage * 0.01 ms = 0.96 ms removed from node step).
+    # Each of the 16 microbatches launches its own TP collectives on each stage.
     assert result.node_profile.feasible is True
-    assert result.step_latency_total.m_as("ms") == pytest.approx(1391.5697363320571)
-    assert result.communication_latency.m_as("ms") == pytest.approx(338.42890952888894)
+    assert result.step_latency_total.m_as("ms") == pytest.approx(1394.929736332057)
+    assert result.communication_latency.m_as("ms") == pytest.approx(341.78890952888884)
     assert result.dp_communication_latency.m_as("ms") == pytest.approx(70.9625)
-    assert result.tp_communication_latency.m_as("ms") == pytest.approx(267.4664095288889)
+    assert result.tp_communication_latency.m_as("ms") == pytest.approx(270.82640952888886)
     assert result.pipeline_bubble_latency.m_as("ms") == pytest.approx(166.2853937057634)
-    assert result.effective_throughput.m_as("1/s") == pytest.approx(735.8596362544439)
-    assert result.scaling_efficiency == pytest.approx(0.6373057777434898)
+    assert result.effective_throughput.m_as("1/s") == pytest.approx(734.0871538752839)
+    assert result.scaling_efficiency == pytest.approx(0.6357706843567443)
     assert result.bubble_fraction == pytest.approx(0.15789473684210525)
 
 

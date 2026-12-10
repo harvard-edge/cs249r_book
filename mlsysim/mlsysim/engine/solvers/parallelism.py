@@ -28,12 +28,6 @@ def _adam_bytes():
     return adam.TrainingStateBytesPerParameter, adam.OptimizerStateBytesPerParameter
 
 
-def _ring_factor() -> float:
-    """The large-N ring AllReduce volume, about 2x the payload per device."""
-    from ...literature.registry import Literature
-    return float(Literature.Communication.RingAllreduceFactor)
-
-
 def _round_to(t: Quantity, resolution: Optional[Quantity]) -> Quantity:
     """``t`` carried at ``resolution`` (a power of ten), the napkin-math convention."""
     if resolution is None:
@@ -53,7 +47,7 @@ class ParallelLayoutModel(ForwardModel):
     parameter per token, ``D`` tokens per update) spread over every device at
     a local share of peak. Communication: each data-parallel rank reduces its
     gradient shard (the full gradient over TP x PP) with a ring AllReduce of
-    about twice the shard; up to ``overlap_fraction`` of that transfer hides
+    ``2 * (DP - 1) / DP`` times the shard; up to ``overlap_fraction`` of that transfer hides
     under the compute window, never more than the window itself. Pipeline
     stages idle ``(p-1)/(m+p-1)`` of the step, which stretches the compute
     window by ``1/(1 - bubble)``. State: 16 B per parameter of mixed-precision
@@ -116,7 +110,7 @@ class ParallelLayoutModel(ForwardModel):
         -----
         Equation: T = compute/(1-bubble) + communication - min(overlap_fraction communication, compute); bubble=(PP-1)/(microbatches+PP-1).
 
-        Assumptions: Large-group ring communication approximation, equal partitions, mixed-precision Adam.
+        Assumptions: a bandwidth-only ring with equal partitions and mixed-precision Adam.
 
         Excludes: Activation memory, runtime workspaces, and detailed pipeline schedules.
 
@@ -133,18 +127,35 @@ class ParallelLayoutModel(ForwardModel):
         >>> r.step_time >= r.compute_time
         True
         """
+        from ...core._validation import validate_at_least, validate_positive, validate_range
+
+        validate_at_least(tp_size, 1, "tp_size")
+        validate_at_least(dp_size, 1, "dp_size")
+        validate_positive(batch_tokens, "batch_tokens")
+        validate_positive(flops_per_param_token, "flops_per_param_token")
+        validate_positive(peak_flops, "peak_flops")
+        validate_positive(link_bandwidth, "link_bandwidth")
+        validate_positive(local_efficiency, "local_efficiency")
+        validate_range(local_efficiency, 0, 1, "local_efficiency")
+        validate_range(overlap_fraction, 0, 1, "overlap_fraction")
+        if window_resolution is not None:
+            validate_positive(window_resolution, "window_resolution")
+        if device_memory is not None:
+            validate_positive(device_memory, "device_memory")
+        bubble = calc_pipeline_bubble(pp_size, microbatches)
         n = tp_size * pp_size * dp_size
         p = model.parameters.to(param).magnitude
         step_flops = Q_(flops_per_param_token * p * batch_tokens, "flop")
         compute = _round_to((step_flops / (n * peak_flops * local_efficiency)).to("second"),
                             window_resolution)
+        if compute.magnitude == 0:
+            raise ValueError("window_resolution rounds the positive compute time to zero")
         grad = model.size_in_bytes(gradient_precision).to("GB")
         shard = grad / (tp_size * pp_size)
         ring = (calc_ring_allreduce_data_factor(dp_size) * shard).to("GB")
-        comm = (_ring_factor() * shard / link_bandwidth).to("second")
+        comm = (ring / link_bandwidth).to("second")
         hidden = min(comm * overlap_fraction, compute)
         exposed = comm - hidden
-        bubble = calc_pipeline_bubble(pp_size, microbatches)
         stretched = compute / (1 - bubble)
         step = stretched + exposed
         eff = (compute / step).to("").magnitude
@@ -161,7 +172,8 @@ class ParallelLayoutModel(ForwardModel):
             n_devices=n, step_flops=step_flops, compute_time=compute, gradient_bytes=grad,
             dp_shard=shard, ring_bytes=ring, allreduce_time=comm, hidden_time=hidden,
             exposed_time=exposed, bubble=bubble, efficiency=eff, efficiency_no_overlap=eff_raw,
-            overlap_share=(hidden / comm).to("").magnitude, step_time=step.to("second"),
+            overlap_share=(hidden / comm).m_as("") if comm.magnitude > 0 else 0.0,
+            step_time=step.to("second"),
             state_total=state, state_per_device=state / (tp_size * pp_size),
             zero1_state_per_device=zero1, fleet_mfu=local_efficiency * eff,
             double_counted_mfu=local_efficiency * eff * eff, min_devices_for_state=min_dev,
@@ -210,6 +222,8 @@ class ZeroShardingModel(ForwardModel):
         Equation: State is W+G+O, W+G+O/N, W+(G+O)/N, or (W+G+O)/N for DDP through ZeRO-3.
 
         Assumptions: FP16 weights/gradients and registry mixed-precision Adam state; supplied activations remain unsharded.
+        Each ZeRO-3 AllGather or ReduceScatter moves (N-1)/N of the full tensor per rank.
+        At N=1 all peer traffic and its reported multiples are zero.
 
         Excludes: Allocator reserve, temporary gather buffers, and communication startup.
 
@@ -226,6 +240,13 @@ class ZeroShardingModel(ForwardModel):
         >>> r.stage_state['ZeRO-3'] < r.stage_state['DDP']
         True
         """
+        from ...core._validation import validate_at_least, validate_nonnegative, validate_positive
+
+        validate_at_least(n_devices, 1, "n_devices")
+        if activations is not None:
+            validate_nonnegative(activations, "activations")
+        if link_bandwidth is not None:
+            validate_positive(link_bandwidth, "link_bandwidth")
         _, opt_bpp = _adam_bytes()
         w = model.size_in_bytes(BYTES_FP16).to("GB")
         g = w
@@ -237,13 +258,14 @@ class ZeroShardingModel(ForwardModel):
             "ZeRO-2": w + (g + o) / n,
             "ZeRO-3": (w + g + o) / n,
         }
-        ddp_bytes = _ring_factor() * w
-        gather = 3 * w  # forward gather, backward regather, gradient ReduceScatter
-        multiple = (gather / ddp_bytes).to("").magnitude
+        phase_bytes = w * ((n - 1) / n)
+        gather = 3 * phase_bytes  # two weight AllGathers and one gradient ReduceScatter
+        ddp_multiple = 1.0 if n > 1 else 0.0
         act = (activations if activations is not None else Q_(0, "GB")).to("GB")
         return ZeroShardingResult(
             weights=w, gradients=g, optimizer_state=o, stage_state=stages,
-            traffic_multiple={"DDP": 1.0, "ZeRO-1": 1.0, "ZeRO-2": 1.0, "ZeRO-3": multiple},
+            traffic_multiple={"DDP": ddp_multiple, "ZeRO-1": ddp_multiple, "ZeRO-2": ddp_multiple,
+                              "ZeRO-3": 1.5 * ddp_multiple},
             activations=act, zero3_total_per_device=stages["ZeRO-3"] + act, gather_traffic=gather,
             gather_time=None if link_bandwidth is None else transfer_time(gather, link_bandwidth).to("second"),
         )

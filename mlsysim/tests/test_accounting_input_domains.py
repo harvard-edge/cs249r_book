@@ -115,20 +115,20 @@ def test_weight_streaming_gqa_reduces_cache_not_query_attention_work():
     assert gqa.wafer_memory_utilization < mha.wafer_memory_utilization
 
 
-@pytest.mark.parametrize("explicit_override", [False, True])
-def test_vla_solvers_resolve_canonical_fp16_peak(explicit_override):
+@pytest.mark.parametrize("rate_key", [None, "fp16", "FP16_DENSE", "bf16"])
+def test_vla_solvers_resolve_canonical_fp16_peak(rate_key):
     from mlsysim import Hardware, Models
     from mlsysim.solvers import DecoderFamiliesModel, VlaEvaluationModel
 
     processor = Hardware.Cloud.H100
     expected_peak = processor.compute.peak_flops
-    if explicit_override:
+    if rate_key is not None:
         expected_peak /= 2
         processor = processor.model_copy(
             update={
                 "compute": processor.compute.model_copy(
                     update={
-                        "precision_flops": {"fp16": expected_peak},
+                        "precision_flops": {rate_key: expected_peak},
                     }
                 )
             }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, localcontext
+
 import pytest
 from mlsysim import Agents
 from mlsysim.agents.types import AgentArchitecture
@@ -83,6 +85,90 @@ def test_calc_kv_cache_bytes_per_token():
     # Explicit parameters
     expl_token = calc_kv_cache_bytes_per_token(n_layers=80, n_kv_heads=8, head_dim=128, bytes_per_elem=2)
     assert expl_token.to("KiB").magnitude == pytest.approx(320.0)
+
+
+def test_catalog_cache_geometry_reaches_agent_and_admission_models():
+    from mlsysim import Models, Q_
+    from mlsysim.physics import calc_kv_cache_bytes_per_token
+    from mlsysim.solvers import KvAdmissionModel, PrecisionDividendModel
+
+    palm = Models.Language.PaLM_540B
+    # Count stored elements from the registered tensor shapes, independently
+    # of the model methods: MQA, full MHA and compressed MLA respectively.
+    for model, elements in (
+        (palm, 118 * 2 * 1 * 256),
+        (Models.Language.OPT_13B, 40 * 2 * 40 * 128),
+        (Models.Language.DeepSeek_V3, 61 * (512 + 64)),
+    ):
+        expected = elements * Q_("2 byte")
+        assert calc_kv_cache_bytes_per_token(model) == expected
+        admission = KvAdmissionModel().solve(model, 1, Q_("2 TB"), Q_("2 byte"), Q_("0 GB"), 128, Q_("2 byte"))
+        assert admission.kv_per_token == expected
+        assert admission.kv_per_request.to("byte").magnitude == pytest.approx(128 * expected.magnitude)
+
+    assert calc_kv_cache_bytes_per_token(palm, n_layers=1) == 2 * 256 * Q_("2 byte")
+    assert calc_kv_cache_bytes_per_token(palm, head_dim=64) == 118 * 2 * 64 * Q_("2 byte")
+    dividend = PrecisionDividendModel().solve(
+        palm, 1, Q_("2 TB"), 128, 1, Q_("2 byte"), Q_("1 byte"), Q_("2 byte"), Q_("1 byte")
+    )
+    assert dividend.kv_per_request == 128 * 118 * 2 * 256 * Q_("2 byte")
+
+
+def test_small_independent_probabilities_survive_accumulation_and_inversion():
+    from mlsysim import Scenarios
+    from mlsysim.physics.agents import calc_independent_miss, calc_independent_success, calc_step_error_for_target
+
+    with localcontext() as ctx:
+        ctx.prec = 80
+        p = Decimal("1e-20")
+        n = 10**20
+        miss = (1 - p) ** n
+        assert calc_independent_success(float(p), n) == pytest.approx(float(1 - miss))
+        assert calc_independent_miss(float(p), n) == pytest.approx(float(miss))
+        target, horizon = Decimal("0.9"), 10**16
+        expected_error = 1 - target ** (1 / Decimal(horizon))
+        assert calc_step_error_for_target(float(target), horizon) == pytest.approx(float(expected_error), rel=1e-14, abs=0)
+        sampled = Scenarios.RareFailureUnderHeadSampling.variant(retention_probability=0.5, occurrences=60)
+        assert sampled.miss == pytest.approx(float(Decimal("0.5") ** 60), rel=1e-14, abs=0)
+
+    for p, n, success, miss in [(0, 5, 0, 1), (1, 5, 1, 0), (1, 0, 0, 1)]:
+        assert calc_independent_success(p, n) == success
+        assert calc_independent_miss(p, n) == miss
+    assert calc_step_error_for_target(0, 1) == 1
+    assert calc_step_error_for_target(1, 1) == 0
+
+
+@pytest.mark.parametrize("unit", ["byte", "GB", "GiB"])
+@pytest.mark.parametrize("per_device_delta", [-1, -0.5, 0, 0.5, 1])
+def test_catalog_admission_counts_at_the_last_byte(unit, per_device_delta):
+    from mlsysim import Models, Q_
+    from mlsysim.solvers import KvAdmissionModel, PrecisionDividendModel
+
+    for model, devices, cache_elements in (
+        (Models.Language.Llama3_8B, 1, 2 * 32 * 8 * 128),
+        (Models.Language.PaLM_540B, 3, 2 * 118 * 1 * 256),
+    ):
+        params = int(model.parameters.m_as("count"))
+        context = 80
+        kv_elements = context * cache_elements
+        reserve = 9 * devices
+        for bytes_per_weight, bytes_per_element in ((2, 2), (0.5, 1)):
+            exact_bytes = params * bytes_per_weight + 3 * kv_elements * bytes_per_element
+            assert exact_bytes % devices == 0
+            per_device = exact_bytes // devices + per_device_delta
+            capacity = Q_(per_device + reserve // devices, "byte").to(unit)
+            result = KvAdmissionModel().solve(
+                model, devices, capacity, Q_(bytes_per_weight, "byte"), Q_(reserve, "byte").to("GiB"),
+                context, Q_(bytes_per_element, "byte"),
+            )
+            assert result.max_requests == (2 if per_device_delta < 0 else 3)
+            dividend = PrecisionDividendModel().solve(
+                model, devices, Q_(per_device, "byte").to(unit), context, model.kv_heads,
+                Q_("2 byte"), Q_("0.5 byte"), Q_("2 byte"), Q_("1 byte"),
+            )
+            total_bytes = per_device * devices
+            assert dividend.max_batch == max(0, (total_bytes - 2 * params) // (kv_elements * 2))
+            assert dividend.max_batch_low == max(0, (total_bytes - 0.5 * params) // kv_elements)
 
 
 def test_lighthouse_workload_profiles():

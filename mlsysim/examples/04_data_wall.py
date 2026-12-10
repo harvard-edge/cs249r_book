@@ -31,7 +31,7 @@ def main():
     print(f"Storage Bandwidth: {storage_bw}")
     print(f"Batch Data Size: {batch_bytes.to('MB'):.2f~P}\n")
     
-    print(f"{'GPU':<10} | {'Compute Time':<15} | {'I/O Time':<15} | {'GPU Utilization':<15}")
+    print(f"{'GPU':<10} | {'Device Step':<15} | {'I/O Time':<15} | {'Busy Fraction':<15}")
     print("-" * 65)
     
     for hw in [v100, a100, h100]:
@@ -44,38 +44,18 @@ def main():
             precision="fp16",
             is_training=True
         )
-        t_compute = prof.latency
+        t_device = prof.latency
         
         # Calculate I/O Time
         t_io = (batch_bytes / storage_bw).to("ms")
         
-        # Calculate Utilization (assuming no perfect overlap for simplicity, or just taking the ratio)
-        # If I/O takes longer than compute, GPU is idle waiting for data.
-        # Utilization = T_compute / (T_compute + T_io)  (if purely sequential)
-        # Or if pipelined: T_compute / max(T_compute, T_io)
-        utilization = t_compute / max(t_compute, t_io)
+        # Loading the next batch overlaps the current device step. In steady
+        # state, the slower stage sets the interval between completed batches.
+        utilization = t_device / max(t_device, t_io)
         
-        print(f"{hw.name:<10} | {t_compute.m_as('ms'):.1f} ms        | {t_io.m_as('ms'):.1f} ms        | {utilization.m_as('dimensionless') * 100:.1f}%")
+        print(f"{hw.name:<10} | {t_device.m_as('ms'):.1f} ms        | {t_io.m_as('ms'):.1f} ms        | {utilization.m_as('dimensionless') * 100:.1f}%")
 
-    print("\nConclusion: As GPUs get faster (V100 -> H100), the compute time drops.")
-    print("But because storage bandwidth is fixed, the GPU spends more time waiting for data,")
-    print("causing utilization to plummet. This is the Data Wall.")
+    print("\nWhen the device step is shorter than the input time, the GPU waits for the next batch.")
 
 if __name__ == "__main__":
     main()
-
-# Expected output (mlsysim v0.1.1):
-# Evaluating ResNet-50 Training Data Pipeline...
-#
-# Storage Bandwidth: 3.0 GB/s
-# Batch Data Size: 77.07 MB
-#
-# GPU        | Compute Time    | I/O Time        | GPU Utilization
-# -----------------------------------------------------------------
-# NVIDIA V100 | 51.9 ms        | 25.7 ms        | 100.0%
-# NVIDIA A100 | 41.9 ms        | 25.7 ms        | 100.0%
-# NVIDIA H100 | 7.9 ms        | 25.7 ms        | 30.7%
-#
-# Conclusion: As GPUs get faster (V100 -> H100), the compute time drops.
-# But because storage bandwidth is fixed, the GPU spends more time waiting for data,
-# causing utilization to plummet. This is the Data Wall.

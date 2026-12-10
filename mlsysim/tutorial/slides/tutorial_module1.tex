@@ -28,8 +28,8 @@
   language=Python,
   basicstyle=\ttfamily\scriptsize,
   keywordstyle=\color{crimson}\bfseries,
-  stringstyle=\color{datastroke},
-  commentstyle=\color{midgray}\itshape,
+  stringstyle=\color{green!35!black},
+  commentstyle=\color{black!75}\itshape,
   backgroundcolor=\color{computeblue!20},
   frame=single,
   rulecolor=\color{computestroke},
@@ -76,39 +76,33 @@ Module 4 & Design Space Exploration \& Synthesis & \\
 
 \section{The Problem: Why Analytical Modeling?}
 
-\begin{frame}{The ML Systems Complexity Explosion}
+\begin{frame}{Estimating the time for one inference}
+A language model generates a token by applying its weights to the current input.
+Two quantities limit how quickly a device can finish the step.
 \begin{itemize}
-  \item \textbf{Scale:} Models are growing 10x per year. Clusters span 100,000+ GPUs.
-  \item \textbf{Heterogeneity:} GPUs, TPUs, LPU, custom ASIC architectures.
-  \item \textbf{Metrics:} Performance is no longer just "latency". It's Throughput, TTFT, ITL, TCO (\$ / token), and Carbon Footprint (tonnes CO$_2$e).
+  \item The number of operations and the sustained compute rate bound computation time.
+  \item The bytes transferred and the memory bandwidth bound transfer time.
 \end{itemize}
-\vfill
-\begin{alertblock}{The Cycle-Accurate Simulator Trap}
-Detailed cycle-level simulators (e.g., gem5) are too slow to sweep 10,000 distributed cluster configurations. We need tools that provide \textbf{first-principles, analytical insights} instantly.
-\end{alertblock}
+\begin{block}{Choosing what to measure}
+If the transfer takes longer, a higher arithmetic peak alone cannot shorten the step. A bandwidth measurement tests the assumption behind the estimate.
+\end{block}
 \end{frame}
 
 \section{Architecture \& Registries}
 
-\begin{frame}{The \mlsysim{} Philosophy: Demand vs. Supply}
-\textbf{Strict Separation of Concerns:}
-\begin{itemize}
-  \item \textbf{Demand (Workloads):} How many FLOPs? How many bytes of weights? (Abstract mathematical operations).
-  \item \textbf{Supply (Hardware):} What is the peak TFLOP/s? What is the HBM bandwidth? (Physical silicon constraints).
-\end{itemize}
-\vfill
-\begin{center}
-\textbf{Solvers} sit in the middle, evaluating the intersection to find the \emph{binding constraint}.
-\end{center}
+\begin{frame}{Workload demand and hardware capacity}
+The workload describes the operations and the bytes a step requires. The hardware description supplies a compute rate, a memory bandwidth, and a memory capacity.
+\vspace{1em}
+
+The same workload can run on two candidate devices in the model. Comparing the resulting times isolates the effect of the hardware assumptions.
 \end{frame}
 
 \begin{frame}[fragile]{The Type System \& Registries}
-\mlsysim{} uses a strict, typed registry system powered by Pydantic. No magic dictionaries.
+This example defines a hypothetical accelerator with a compute rate, a memory capacity, a bandwidth, and a power rating.
 \begin{lstlisting}[language=Python]
 from mlsysim.hardware.types import HardwareNode, ComputeCore, MemoryHierarchy
 from mlsysim.core.units import TFLOPs, GB, TB, second, watt
 
-# Defining an accelerator using strict physical quantities
 speculative_gpu = HardwareNode(
     name="Speculative GPU",
     release_year=2027,
@@ -119,95 +113,70 @@ speculative_gpu = HardwareNode(
 \end{lstlisting}
 \end{frame}
 
-\begin{frame}{Zero Hallucinations: The Provenance Audit}
-Academic tools must be reproducible. Every vetted number in \mlsysim{} is bound to a \textbf{Provenance Record}.
-\begin{itemize}
-  \item \textbf{Provenance is metadata:} It records how we know a number, not where the number lives.
-  \item \textbf{Semantic homes:} Hardware specs live in \texttt{Hardware}; nodes/racks/fleets in \texttt{Systems}; grids/prices in \texttt{Infrastructure}.
-  \item \textbf{Narrative anchors:} Cited scalar results live in \texttt{Literature}; reusable teaching scenarios live in \texttt{Scenarios}.
-\end{itemize}
-\vfill
-\begin{center}
-\texttt{audit\_provenance} verifies every registry value has traceable lineage.
-\end{center}
+\begin{frame}{Tracing a specification}
+A peak compute rate is meaningful only for a particular device, precision, and operating mode. The registry records the source of a specification so a reader can check those conditions.
+\vspace{1em}
+
+\texttt{Hardware} holds device specifications, \texttt{Systems} groups devices into fleets, and \texttt{Infrastructure} describes facilities and electrical grids.
 \end{frame}
 
-\begin{frame}[fragile]{Dimensional Strictness (\texttt{pint})}
-\begin{columns}[T]
-\column{0.5\textwidth}
-\textbf{The Problem:}
+\begin{frame}[fragile]{Comparing network and memory bandwidth}
+Network specifications often use bits per second. Memory specifications usually use bytes per second. Convert both to the same unit before comparing them.
 \begin{lstlisting}[language=Python]
-# Is this MB/s or GB/s? 
-# Wait, bits or bytes?
-bandwidth = 400 
-\end{lstlisting}
+from mlsysim import Q_
 
-\column{0.5\textwidth}
-\textbf{The \mlsysim{} Solution:}
-\begin{lstlisting}[language=Python]
-# Will throw runtime error if 
-# divided by seconds instead of bits
-bw = Q_("400 Gbps") 
-speed = bw.to("GB/s") # 50 GB/s
+link = Q_("400 Gbit/s")
+print(link.to("GB/s"))
 \end{lstlisting}
-\end{columns}
-\vspace{1em}
-Every API boundary strictly enforces SI units at runtime. This prevents silent mismatches when mixing networking (bits) and memory (bytes).
+The conversion counts eight bits per byte. Protocol traffic can reduce the bandwidth available to the application.
 \end{frame}
 
 \section{Iron Law \& Roofline (Tier 1)}
 
-\begin{frame}{The ML Iron Law}
-\begin{center}
-\Large
+\begin{frame}{Compute time}
+For work that takes $F$ floating-point operations on a device with peak rate $P$, a sustained fraction $\eta$ of peak gives
 \[
-\text{Time} = \frac{\text{Operations}}{\text{Peak Performance} \times \text{Utilization}}
+T_{\rm compute}=\frac{F}{P\,\eta}.
 \]
-\end{center}
-\vspace{1em}
-\begin{itemize}
-  \item \textbf{Operations:} From the Model Registry (e.g., Llama 3 8B).
-  \item \textbf{Peak Performance:} From the Hardware Registry (e.g., H100 dense TFLOP/s).
-  \item \textbf{Utilization (MFU):} The fraction of peak actually achieved.
-\end{itemize}
+Kernel efficiency describes the compute portion of a step. A utilization measured across the entire training run can also include idle time and communication.
 \end{frame}
 
-\begin{frame}{The Roofline Model}
+\begin{frame}{The roofline model}
 \centering
-\includegraphics[height=0.48\textheight]{images/pdf/roofline-model.pdf}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \draw[->] (0,0) -- (9,0) node[below left] {Operations per byte};
+  \draw[->] (0,0) -- (0,3) node[above right] {Attainable operations per second};
+  \draw[very thick,computestroke] (0,0) -- node[midway,above,sloped,font=\small] {Memory bandwidth} (4,2.2) -- (8.7,2.2);
+  \draw[dashed,midgray] (4,2.2) -- (4,0);
+  \node[below] at (4,0) {Ridge point};
+  \node[above] at (6.4,2.2) {Peak compute rate};
+\end{tikzpicture}
 
 \vspace{0.5em}
-Arithmetic Intensity determines if you are \textbf{Memory Bound} (sloped roof) or \textbf{Compute Bound} (flat roof).
+The ridge point is the ratio of peak compute rate to memory bandwidth. Below it, data movement limits the attainable rate.
 \end{frame}
 
 \begin{frame}[fragile]{Live Demo: Tier 1 Execution}
 \begin{lstlisting}[language=Python]
-from mlsysim.engine.engine import Engine
-from mlsysim.hardware.registry import Hardware
-from mlsysim.models.registry import Models
+from mlsysim import Engine, Hardware, Models
 
 model = Models.Language.Llama3_8B
 hardware = Hardware.Cloud.H100
 
-# Run the Tier 1 SingleNodeModel solver
 perf = Engine.solve(model, hardware, batch_size=1, precision="fp16")
 
-print(f"Latency: {perf.latency.to('ms'):.1f}")
+assert perf.feasible
+print(f"Latency: {perf.latency.to('ms'):~.1f}")
 print(f"Bottleneck: {perf.bottleneck}")
 \end{lstlisting}
 \end{frame}
 
-\begin{frame}{Summary: Module 1}
+\begin{frame}{Interpreting a single-device estimate}
 \begin{enumerate}
-  \item \mlsysim{} provides \textbf{first-principles, analytical reasoning}.
-  \item \textbf{Strict Separation:} Demand (Workloads) vs Supply (Hardware).
-  \item \textbf{Reproducibility:} Driven by Registries, Provenance, and Dimensional Strictness (\texttt{pint}).
-  \item \textbf{Tier 1 Execution:} Powered by the Iron Law and Roofline Model.
+  \item Check that the workload fits in device memory at the chosen precision.
+  \item Compare the modeled time for arithmetic with the time for data movement.
+  \item Measure the sustained rate of the resource that sets the longer time.
 \end{enumerate}
-\vspace{1em}
-\begin{center}
-\textit{Next up: Module 2 - Advanced Single-Node Analysis!}
-\end{center}
 \end{frame}
 
 \end{document}

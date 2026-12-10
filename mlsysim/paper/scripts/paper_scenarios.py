@@ -95,8 +95,8 @@ A4_DCN_PER_CHIP = Q_(A4_DCN_BURST_GBS / A4_CHIPS, "GB/s")
 A4_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A4_ETA, tp_size=12, pp_size=1,
                  zero_stage=3, activation_recomputation=True, overlap_comm=True,
                  overlap_efficiency=0.85, seq_len=2048)
-# At Meta's 8,192 tokens no split fits mlsysim's activation accounting without recomputation
-# (see A3), so the search runs with full recomputation.
+# This optimizer scenario uses full recomputation, unsharded optimizer states and
+# a non-interleaved pipeline. A3 specifies the separately modeled training-run policy.
 A7_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A3_ETA, overlap_comm=True, seq_len=8192,
                  activation_recomputation=True)
 A7_WIDE_MAX_TP = 64
@@ -425,10 +425,17 @@ def measured_energy() -> dict:
     clear = [c for c in others if c["every_pair"]]
     require(clear and all(c["winner"] == "H200" for c in clear),
             "every prefill or training winner on every pairing is the H200")
-    tied = [c for c in choices if c["phase"] != "decode" and {"H100", "H200"} <= c["measured"].keys()]
-    require(tied and all(math.isclose(c["estimates"][name]["H100"], c["estimates"][name]["H200"], rel_tol=1e-12)
-                         for c in tied for name in ("rated_modeled", "proportional_modeled")),
-            "modeled-time estimates give the H100 and H200 the same prefill and training energy")
+    prefill_ranked = []
+    prefill_pairs = [c for c in others if c["phase"] == "prefill"]
+    for c in others:
+        estimates = [c["estimates"][name] for name in ("rated_modeled", "proportional_modeled")]
+        if all(math.isclose(e["H100"], e["H200"], rel_tol=1e-12) for e in estimates):
+            continue
+        require(c["phase"] == "prefill" and c["batch"] == 1 and c["winner"] == "H200"
+                and all(e["H200"] < e["H100"] for e in estimates),
+                "both estimates rank the H200 below the H100 in energy only for single-request prefill")
+        prefill_ranked.append(c)
+    require(0 < len(prefill_ranked) < len(prefill_pairs), "some prefill comparisons still tie")
     train = [c for c in choices if c["phase"] == "train"]
     require(len(train) == len(ENERGY_TESTS) and all(
         c["picks"]["rated_modeled"] == "A100" and max(c["measured"], key=c["measured"].get) == "A100"
@@ -514,6 +521,7 @@ def measured_energy() -> dict:
         "moe_b1_rated_modeled": span(r["rated_modeled_over_measured"] for r in moe_b1),
         "idle_over_tdp": idle,
         "h200_decode_lead": span(c["lead"] for c in new_decode),
+        "prefill_ranked": len(prefill_ranked), "prefill_pairs": len(prefill_pairs),
         "other_clear": len(clear), "other_total": len(others),
         "other_h200_lead": span(c["lead"] for c in clear),
         "train_a100_over_h200": span(c["measured"]["A100"] / c["measured"]["H200"] - 1 for c in later),

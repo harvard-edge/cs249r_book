@@ -4126,20 +4126,19 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     as framework overhead. The KV reserve over cache bytes per token sets
     resident requests. Request rate is the smaller of prefill admission and
     residency turnover (Little's law at the batch-one request time). The
-    request-time calculation uses full-context TTFT; the separate ``ttft``
-    property uses prompt-only TTFT. Token billing counts prompt and output tokens.
+    request-time calculation uses prompt-only TTFT and one interval between
+    each pair of generated tokens. Token billing counts prompt and output tokens.
 
     Notes
     -----
-    Equation: ServingModel supplies prompt/full-context timing; request rate is
+    Equation: ServingModel supplies prompt TTFT and fixed-context ITL. Request rate is
     min(prefill_rate/prompt_tokens, resident_requests/request_time).
 
     Assumptions: Full-context cache size remains fixed throughout modeled decode; cache
     reserve and external admission rate are supplied assumptions.
 
     Excludes: Queueing and dynamic batching. The ITL-minus-memory-floor residual may include
-    compute cost, and request_time uses full-context TTFT rather than the prompt-only ttft
-    property.
+    compute cost.
 
     References
     ----------
@@ -4270,36 +4269,37 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def decode_time(self) -> Quantity:
-        """Generated token count times fixed-context TPOT, in seconds.
+        """Time from the first output to the last at fixed-context TPOT.
 
-        Equation: ``(decode_tokens * tpot).to('second')``.
+        Equation: ``(max(0, decode_tokens - 1) * tpot).to('second')``.
         """
-        return (self.decode_tokens * self.tpot).to("second")
+        return (max(0, self.decode_tokens - 1) * self.tpot).to("second")
 
     @property
     def kv_capacity_tokens(self) -> int:
-        """Rounded cache-token slots within the declared KV reserve, not total device memory.
+        """Whole cache-token slots within the declared KV reserve.
 
-        Equation: ``int(round((kv_reserve / kv_per_token).to('').magnitude))``.
+        Equation: ``floor(kv_reserve / kv_per_token)``.
         """
-        return int(round((self.kv_reserve / self.kv_per_token).to("").magnitude))
+        from ...physics.memory import calc_kv_resident_fit
+
+        return calc_kv_resident_fit(self.kv_reserve, self.kv_per_token)
 
     @property
     def resident_requests(self) -> int:
-        """Whole full-context requests fitting the rounded KV-token budget.
+        """Whole full-context requests fitting the KV-token budget.
 
-        Equation: ``int(kv_capacity_tokens / total_tokens)``.
+        Equation: ``kv_capacity_tokens // total_tokens``.
         """
-        return int(self.kv_capacity_tokens / self.total_tokens)
+        return self.kv_capacity_tokens // self.total_tokens
 
     @property
     def request_time(self) -> Quantity:
-        """Seconds using full-context serving TTFT plus generated-token decode time; differs from
-        prompt-only ``ttft``.
+        """Seconds through prompt prefill and delivery of the last generated token.
 
-        Equation: ``(_serve(total_tokens).ttft + decode_time).to('second')``.
+        Equation: ``(ttft + decode_time).to('second')``.
         """
-        return (self._serve(self.total_tokens).ttft + self.decode_time).to("second")
+        return (self.ttft + self.decode_time).to("second")
 
     @property
     def prefill_request_rate(self) -> Quantity:

@@ -39,10 +39,10 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     Excludes: Service duration in the returned waits, batching, admission limits,
     heterogeneous replicas, and burst correlations.
 
-    The Erlang C sum is evaluated in the log domain to limit overflow. Numerical
-    breakdown falls back to rho as a proxy waiting probability, which is an
-    approximation. At saturation or zero service rate the function returns
-    utilization one and infinite waits; these are not finite latency estimates.
+    The Erlang B recurrence gives the blocking probability for a loss system
+    with the same offered load. Converting it to Erlang C gives the probability
+    that an arrival waits in this queue. At saturation the waits are infinite.
+    A zero service rate is outside the input domain.
 
     References
     ----------
@@ -63,50 +63,44 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     validate_positive(mu, "service_rate_hz")
     validate_at_least(num_servers, 1, "num_servers")
     c = int(num_servers)
+    if isinstance(num_servers, bool) or c != num_servers:
+        raise ValueError("num_servers must be a positive integer")
 
     if lam == 0.0:
         return 0.0, 0.0 * ureg.second, 0.0 * ureg.second
 
     # Unstable regime: arrivals meet or exceed total service capacity, so the
     # queue grows without bound — report saturation and infinite waits.
-    if lam >= c * mu:
+    capacity = c * mu
+    if lam >= capacity:
         return 1.0, float("inf") * ureg.second, float("inf") * ureg.second
 
-    rho = lam / (c * mu)
-    a = c * rho  # offered load in Erlangs (mean number of busy servers)
-    try:
-        # Erlang C, computed in the log domain. The probability an arrival must
-        # wait is  P_wait = T_c / (sum_{i<c} a^i/i! + T_c)  with the "all servers
-        # busy" term  T_c = a^c / (c! * (1 - rho)).  At cluster scale (c > ~100)
-        # a^c and c! overflow doubles, so each term is carried as its logarithm
-        # (lgamma(i+1) = log i!) and combined via log-sum-exp.
-        log_last = c * math.log(a) - math.lgamma(c + 1) - math.log(1 - rho)
-        # Series terms a^i/i! for i < c: the Poisson-shaped "i servers busy,
-        # no queue" states. a == 0 means no load: only the i=0 term survives.
-        log_terms = [i * math.log(a) - math.lgamma(i + 1) if a > 0 else (-math.inf if i > 0 else 0.0) for i in range(c)]
-        # Log-sum-exp: factor out the largest exponent so every exp() argument
-        # is <= 0 and nothing overflows; the common factor cancels in the ratio.
-        max_log = max(max(log_terms) if log_terms else -math.inf, log_last)
-        sum_exp = sum(math.exp(t - max_log) for t in log_terms) + math.exp(log_last - max_log)
-        p_wait = math.exp(log_last - max_log) / sum_exp
-    except (OverflowError, ValueError, ZeroDivisionError):
-        # Numerical breakdown despite the log-domain guard: fall back to rho,
-        # a crude but monotone proxy for the waiting probability.
-        p_wait = rho
+    offered = lam / mu
+    rho = offered / c if math.isinf(capacity) else lam / capacity
+    # Subtract the two rates directly. Near saturation, reconstructing their
+    # difference from a rounded utilization can materially change a tail wait.
+    if math.isinf(capacity):
+        spare_fraction = 1 - rho
+    else:
+        spare_fraction = (capacity - lam) / capacity
 
-    if math.isnan(p_wait) or math.isinf(p_wait):
-        p_wait = rho
-    p_wait = max(0.0, min(1.0, p_wait))  # clamp: it is a probability
+    blocking = 1.0  # With no servers a loss system blocks every arrival.
+    for servers in range(1, c + 1):
+        busy = offered * blocking
+        blocking = busy / (servers + busy)
+    p_wait = blocking / (spare_fraction + rho * blocking)
 
-    # Conditional on waiting, M/M/c wait time is exponential with rate
-    # c*mu*(1-rho), so the unconditional tail is P(W > t) = p_wait * e^(-rate*t).
-    # Inverting at quantile q gives t_q = -ln(q / p_wait) / rate; when p_wait is
-    # already below the tail mass q, that percentile of requests never queues.
-    rate_param = c * mu * (1 - rho)
-    # max(0.0, ...) also normalizes the -0.0 produced at the exact
-    # p_wait == quantile boundary (e.g. M/M/1 at rho = 0.5).
-    p50_wait = 0.0 if p_wait < 0.5 else max(0.0, -math.log(0.5 / p_wait) / rate_param)
-    p99_wait = 0.0 if p_wait < 0.01 else max(0.0, -math.log(0.01 / p_wait) / rate_param)
+    def wait_for_tail(tail_mass):
+        if p_wait <= tail_mass:
+            return 0.0
+        log_ratio = math.log(p_wait / tail_mass)
+        if math.isinf(capacity):
+            # Dividing by the per-server rate first preserves subnormal waits.
+            return (log_ratio / c) / (mu - lam / c)
+        return log_ratio / (capacity - lam)
+
+    p50_wait = wait_for_tail(0.5)
+    p99_wait = wait_for_tail(0.01)
     return rho, p50_wait * ureg.second, p99_wait * ureg.second
 
 

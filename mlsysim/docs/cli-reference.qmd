@@ -1,17 +1,9 @@
 ---
 title: "CLI Reference"
-subtitle: "Every command, every flag, with real examples."
+subtitle: "Evaluate a workload, inspect registry entries, and test a configuration against a resource budget."
 ---
 
-MLSys·im ships an automation-friendly CLI built on [Typer](https://typer.tiangolo.com/) and [Rich](https://rich.readthedocs.io/). It follows the [3-Tier Command Mapping](architecture.qmd): `eval` maps to Models, `optimize` maps to Optimizers, and `zoo` maps to the registries.
-
-::: {.callout-tip}
-## Output Formats
-Commands support `-o json` for machine-parseable output; report-oriented commands also support `-o markdown`. The default is `text` (human-readable Rich tables). Use `-o json` in scripts and CI jobs.
-The output flag can go before the command (`mlsysim -o json eval ...`) or on the command itself (`mlsysim eval ... -o json`).
-:::
-
----
+The `mlsysim` command evaluates models from the registry or a YAML file. By default it prints a table. The `-o json` flag writes one JSON document for use in a script. It can precede the command (`mlsysim -o json eval ...`) or follow its arguments (`mlsysim eval ... -o json`).
 
 ## Quick Examples
 
@@ -40,14 +32,14 @@ mlsysim schema --type hardware > hardware.schema.json
 
 ## Exit Codes
 
-The CLI uses semantic exit codes so scripts and CI pipelines can react programmatically:
+The process exit code records the outcome of an evaluation.
 
 | Code | Meaning | Example |
 |:-----|:--------|:--------|
 | `0` | Success | Analysis completed, all assertions passed |
-| `1` | Bad input | Unknown model name, malformed YAML, missing required flag |
-| `2` | Physics violation | A hard `OOMError` raised during evaluation |
-| `3` | SLA violation | A `constraints.assert` check in the YAML failed |
+| `1` | Invalid input | Unknown model name, malformed YAML, or invalid assertion bounds |
+| `2` | Insufficient capacity or command syntax error | The workload exceeds device memory, or a required flag is missing |
+| `3` | Unmet constraint | A YAML assertion failed or the batching search found no batch that meets the memory and latency conditions |
 
 ```bash
 mlsysim eval NoSuchModel H100
@@ -57,14 +49,7 @@ mlsysim eval cluster.yaml   # with a constraints.assert block that fails
 echo $?  # → 3
 ```
 
-::: {.callout-note}
-## Feasibility failures exit 0
-A quick evaluation of an infeasible configuration (e.g. `mlsysim eval Llama3_70B T4`)
-renders the scorecard with `Feasibility [FAIL]` and exits `0`, because the analysis itself
-succeeded. Exit code `2` is reserved for hard out-of-memory errors raised inside the
-engine. To gate CI on feasibility, use a YAML plan with a `constraints.assert` block
-(exit code `3` on violation) or parse the `-o json` output.
-:::
+For an infeasible device, `eval` and `serve` return the modeled scorecard with exit code `2`. A distributed `eval` reports memory feasibility as `SKIPPED`. The distributed scorecard uses data parallelism and the plan’s sequence length to estimate training performance. Use `TrainingMemoryModel` with the intended sharding and accumulation settings to check memory.
 
 ---
 
@@ -114,7 +99,7 @@ mlsysim zoo hardware -o json
 
 ## `mlsysim eval`
 
-Evaluate the analytical physics of an ML system. This is the primary command. It runs the roofline analysis and returns bottleneck, latency, throughput, and memory usage.
+For a model and a single accelerator, `eval` estimates forward-step latency, throughput, and memory use. The scorecard identifies the resource that limits the modeled step.
 
 ```
 mlsysim eval [OPTIONS] TARGET [HARDWARE]
@@ -133,7 +118,7 @@ mlsysim eval [OPTIONS] TARGET [HARDWARE]
 |:-----|:-----------|:--------|
 | `-b, --batch-size` | Batch size | `1` |
 | `-p, --precision` | Numerical precision: `fp32`, `fp16`, `fp8`, `int8`, `int4` | `fp16` |
-| `-e, --efficiency` | Model FLOPs Utilization (0.0–1.0) | `0.5` |
+| `-e, --efficiency` | Fraction of peak compute available, greater than zero and at most one | `0.5` |
 | `-o, --output` | Output format: `text`, `json`, `markdown`, or `html` | `text` |
 
 **Examples:**
@@ -157,7 +142,7 @@ mlsysim eval cluster.yaml -o json
 
 ### YAML Cluster Evaluation
 
-When `TARGET` is a YAML file, `eval` runs the full 3-lens scorecard (Feasibility, Performance, Macro) including distributed training, economics, and sustainability analysis.
+A plan supplies a workload and a hardware configuration. For a fleet, `workload.batch_size` is the global sequence count per training step and `workload.seq_len` is the number of tokens per sequence. An optional `ops` block supplies the region and operating period for cost and emissions.
 
 ```yaml
 version: "1.0"
@@ -177,11 +162,7 @@ constraints:
       max: 50.0
 ```
 
-Both `version` and `name` are required top-level fields. Assertion metrics are
-addressed as `<lens>.<metric>`; the available keys are `performance.step_latency`,
-`performance.comm_overhead`, `performance.fleet_throughput`, `performance.mfu`,
-`performance.node_mfu`, `performance.scaling_efficiency`, `macro.tco_usd`,
-`macro.carbon_footprint`, `macro.energy_cost`, and `macro.capex`.
+Both `version` and `name` are required. An assertion names a metric and supplies a finite minimum, maximum, or both. The bounds use the metric’s output units. For example, `performance.step_latency` and `performance.comm_overhead` are in milliseconds, `performance.fleet_throughput` is in sequences per second, and `performance.mfu` is a fraction of peak FLOP/s. With an `ops` block, `macro.tco_usd`, `macro.energy_cost`, and `macro.capex` are in dollars, and `macro.carbon_footprint` is in metric tons of CO₂ equivalent. An assertion on an unavailable metric fails.
 
 ---
 
@@ -207,7 +188,7 @@ mlsysim serve [OPTIONS] MODEL HARDWARE
 | `-s, --seq-len` | Sequence length / context window | `2048` |
 | `-b, --batch-size` | Batch size | `1` |
 | `-p, --precision` | Numerical precision: `fp32`, `fp16`, `fp8`, `int8`, `int4` | `fp16` |
-| `-e, --efficiency` | Compute efficiency (0.0-1.0) | `0.5` |
+| `-e, --efficiency` | Fraction of peak compute available, greater than zero and at most one | `0.5` |
 | `--prefill-chunk-tokens` | Chunk prefill by this token budget to estimate a max decode-stall proxy | none |
 | `-o, --output` | Output format: `text`, `json`, or `markdown` | `text` |
 
@@ -255,7 +236,7 @@ mlsysim schema --type plan > plan.schema.json
 
 ## `mlsysim optimize`
 
-Search the design space for optimal configurations. Each subcommand maps to an Optimizer in the 3-Tier architecture.
+Each search compares candidate configurations under the assumptions in the plan.
 
 ```
 mlsysim optimize COMMAND [ARGS]...
@@ -282,7 +263,7 @@ mlsysim optimize parallelism cluster.yaml
 
 ### `mlsysim optimize batching`
 
-Find the maximum safe batch size that satisfies a P99 latency SLA.
+Find the largest tested batch that fits memory and meets the modeled p99 latency target. The batching model uses `workload.seq_len` for both the prompt length and generated token count. A search with no admissible batch returns `is_feasible: false` in JSON and exits with code `3`.
 
 ```
 mlsysim optimize batching [OPTIONS] CONFIG_FILE
@@ -323,7 +304,7 @@ mlsysim optimize placement cluster.yaml --carbon-tax 150
 
 ## `mlsysim audit`
 
-Profile a workload against the Iron Law and report which wall binds.
+The command detects the local accelerator family and compares a registered reference device with the H100 at FP16. An unrecognized host uses the Jetson Orin NX as the reference. Both latencies come from the model. A ratio is available only when both devices have enough memory.
 
 ```
 mlsysim audit [OPTIONS]
@@ -337,7 +318,7 @@ mlsysim audit [OPTIONS]
 
 ## Custom YAML Files
 
-Instead of registry names, `eval` also accepts custom hardware or workload YAML files directly:
+`eval` also accepts paths to custom hardware and workload YAML files.
 
 ```bash
 # Custom chip spec against a Zoo model

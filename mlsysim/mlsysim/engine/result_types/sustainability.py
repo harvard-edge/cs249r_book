@@ -297,7 +297,7 @@ class RunFootprintResult(SolverResult):
     carbon: Dict[str, Quantity]  # operational, per named grid
     embodied_manufactured: Quantity  # every device, at manufacture
     embodied_allocated: Quantity  # the run's time share of a service life
-    embodied_share: Dict[str, float]  # allocated / (operational + allocated), per grid
+    embodied_share: Dict[str, Optional[float]]  # undefined when total attributed carbon is zero
     water: Dict[str, Quantity]  # per named WUE
 
 

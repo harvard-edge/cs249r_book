@@ -9,14 +9,13 @@ request concurrency and precision dividends on one stated replica (added
 
 from __future__ import annotations
 
-import math
-
 from ..results import (
     KvAdmissionResult,
     PrecisionDividendResult,
 )
 from ...core.types import Quantity
-from ...physics.memory import calc_kv_cache_size
+from ...core.units import Q_
+from ...physics.memory import _storage_bytes, calc_kv_cache_size, calc_kv_resident_fit
 from .base import ForwardModel
 
 
@@ -25,9 +24,8 @@ class KvAdmissionModel(ForwardModel):
     How many requests of one context length a replica's KV budget admits.
 
     The budget is the replica's HBM minus its weights and a runtime reserve;
-    each request holds ``2 L H_kv d_head b`` bytes per token for its whole
-    context (``calc_kv_cache_size``). Paging changes none of these bytes, only
-    the waste around them.
+    each request holds the registered model's per-token cache for its whole
+    context. Paging changes none of these bytes, only the waste around them.
     """
     requires = ("workload",)
     produces = KvAdmissionResult
@@ -40,8 +38,7 @@ class KvAdmissionModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Transformer dimensions and parameter count; hidden width must be
-            divisible by attention heads for the integer head width used here.
+            Transformer dimensions, cache geometry, and parameter count.
         accelerators : int
             Positive number of devices whose HBM is pooled into the replica.
         hbm_per_accelerator : Quantity
@@ -64,25 +61,26 @@ class KvAdmissionModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.memory.calc_kv_cache_size : Key/value tensor footprint.
+        TransformerWorkload.get_kv_cache_size : Model-specific resident cache footprint.
 
         Notes
         -----
-        Equation: KV_request = ``2*layers*kv_heads*head_dim*context_tokens*element_bytes``;
+        Equation: KV_request = model cache bytes per token times context_tokens;
         budget = ``accelerators*HBM`` - weights - reserve;
-        max_requests = int(budget/KV_request).
+        max_requests = max(0, floor(budget / KV_request)).
 
         Assumptions: uniform request lengths and a perfectly pooled replica budget.
-        For a nonnegative budget, integer truncation implements floor division.
-        Missing kv_heads falls back to the query-head count.
+        The registered model supplies its cache layout. Expanded attention
+        stores keys and values for each KV head. Latent attention stores the
+        shared latent and rotary-key elements declared by the model.
 
         Excludes: per-device imbalance, communication, block fragmentation, and
         workspace beyond the explicitly supplied reserve.
 
         References
         ----------
-        Derivation: count both key and value tensors for every layer and resident
-        token, subtract static allocation, and divide remaining bytes by request bytes.
+        Derivation: subtract weights and the shared reserve from replica HBM
+        in bytes. Count whole request footprints in the remaining space.
 
         Examples
         --------
@@ -92,14 +90,14 @@ class KvAdmissionModel(ForwardModel):
         >>> result.max_requests > 0
         True
         """
-        head_dim = model.hidden_dim // model.heads
-        kv_heads = model.kv_heads or model.heads
-        per_token = calc_kv_cache_size(model.layers, kv_heads, head_dim, 1, 1, kv_bytes_per_elem)
-        per_request = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes_per_elem)
+        head_dim = model.head_width
+        per_token = model.get_kv_cache_size(1, 1, kv_bytes_per_elem)
+        per_request = model.get_kv_cache_size(context_tokens, 1, kv_bytes_per_elem)
         weights = model.size_in_bytes(weight_bytes_per_param)
+        total_bytes = accelerators * _storage_bytes(hbm_per_accelerator)
+        budget = Q_(total_bytes - _storage_bytes(weights) - _storage_bytes(reserve), "byte")
         total = accelerators * hbm_per_accelerator
-        budget = total - weights - reserve
-        max_req = max(0, math.floor((budget / per_request).to("").magnitude)) if budget.to("byte").magnitude > 0 else 0
+        max_req = calc_kv_resident_fit(budget, per_request) if budget.magnitude > 0 else 0
         return KvAdmissionResult(
             head_dim=head_dim, weights=weights.to("GB"), hbm_total=total, kv_budget=budget.to("GB"),
             kv_per_token=per_token, kv_per_request=per_request.to("GB"),
@@ -127,7 +125,8 @@ class PrecisionDividendModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Transformer dimensions and weight count; hidden width must divide by heads.
+            Transformer dimensions and weight count. The expanded KV layout uses
+            the model's head width and the supplied key/value head count.
         tp_size : int
             Positive tensor-parallel degree for even weight and KV sharding.
         hbm_per_accelerator : Quantity
@@ -149,8 +148,8 @@ class PrecisionDividendModel(ForwardModel):
         -------
         PrecisionDividendResult
             Weight and KV byte budgets per device, whole-request capacities, and
-            dimensionless capacity dividend. Baseline capacity must be positive
-            because the dividend divides by it; no feasibility flag is returned.
+            the ratio of the alternative batch capacity to the baseline. Both
+            integer capacities remain available when the baseline fits zero requests.
 
         See Also
         --------
@@ -158,9 +157,11 @@ class PrecisionDividendModel(ForwardModel):
 
         Notes
         -----
-        Equation: budget = HBM - weights/tp_size;
-        batch = int(budget / (KV_request/tp_size)); dividend = batch_low/batch.
-        Both branches use the same context and head count, varying only element sizes.
+        Equation: for each precision, replica_budget = tp_size * HBM - weights
+        and batch = max(0, floor(replica_budget / KV_request)). With even
+        sharding this gives the same count as dividing per-device quantities.
+        The dividend is batch_low / batch. If the baseline fits zero requests,
+        the dividend is infinite when the alternative fits and zero otherwise.
 
         Assumptions: even sharding and identical devices; usable HBM is devoted only
         to weights and KV. Integer truncation is a floor only for nonnegative budgets.
@@ -181,25 +182,27 @@ class PrecisionDividendModel(ForwardModel):
         >>> result.max_batch_low >= result.max_batch
         True
         """
-        head_dim = model.hidden_dim // model.heads
-        w = model.size_in_bytes(weight_bytes) / tp_size
-        w_low = model.size_in_bytes(weight_bytes_low) / tp_size
+        head_dim = model.head_width
+        weights = model.size_in_bytes(weight_bytes)
+        weights_low = model.size_in_bytes(weight_bytes_low)
         kv = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes)
         kv_low = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes_low)
-        budget, budget_low = hbm_per_accelerator - w, hbm_per_accelerator - w_low
-        b = max(0, math.floor((budget / (kv / tp_size)).to("").magnitude)) if budget.to("byte").magnitude > 0 else 0
-        b_low = (
-            max(0, math.floor((budget_low / (kv_low / tp_size)).to("").magnitude))
-            if budget_low.to("byte").magnitude > 0
-            else 0
-        )
+        # Compare whole-replica counts before dividing into equal TP shards.
+        # An individual shard can contain a fractional modeled byte.
+        total_bytes = tp_size * _storage_bytes(hbm_per_accelerator)
+        pool = Q_(total_bytes - _storage_bytes(weights), "byte")
+        pool_low = Q_(total_bytes - _storage_bytes(weights_low), "byte")
+        b = calc_kv_resident_fit(pool, kv) if pool.magnitude > 0 else 0
+        b_low = calc_kv_resident_fit(pool_low, kv_low) if pool_low.magnitude > 0 else 0
         dividend = (b_low / b) if b > 0 else (float("inf") if b_low > 0 else 0.0)
-        b_bytes = budget.to("byte").magnitude
-        bl_bytes = budget_low.to("byte").magnitude
-        budget_gain = (budget_low / budget).to("").magnitude if b_bytes > 0 else (float("inf") if bl_bytes > 0 else 0.0)
+        if pool.magnitude > 0:
+            budget_gain = pool_low.magnitude / pool.magnitude
+        else:
+            budget_gain = float("inf") if pool_low.magnitude > 0 else 0.0
         return PrecisionDividendResult(
-            weights_per_device=w, weights_per_device_low=w_low,
-            kv_budget_per_device=budget, kv_budget_per_device_low=budget_low,
+            weights_per_device=weights / tp_size, weights_per_device_low=weights_low / tp_size,
+            kv_budget_per_device=(pool / tp_size).to(hbm_per_accelerator.units),
+            kv_budget_per_device_low=(pool_low / tp_size).to(hbm_per_accelerator.units),
             kv_per_request=kv, kv_per_request_low=kv_low,
             kv_per_request_per_device=kv / tp_size, kv_per_request_per_device_low=kv_low / tp_size,
             max_batch=b, max_batch_low=b_low, dividend=dividend,

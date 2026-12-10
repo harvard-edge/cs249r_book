@@ -14,6 +14,22 @@ def test_hardware_registry():
     assert "flop/B" in str(ridge.units) or "flop / byte" in str(ridge.units)
     assert 100 < ridge.magnitude < 200  # ~153 flop/byte (312 TFLOPS / 2.039 TB/s)
 
+@pytest.mark.parametrize("precision", ["fp8", "int4", "unlisted"])
+def test_ridge_point_missing_rate_falls_back_to_peak(precision):
+    hw = Hardware.Cloud.A100
+    with pytest.warns(UserWarning, match="using default peak_flops"):
+        ridge = hw.ridge_point(precision)
+    assert ridge == (hw.compute.peak_flops / hw.memory.bandwidth).to("flop/byte")
+
+
+def test_ridge_point_alias_prefers_requested_rate():
+    hw = Hardware.Cloud.H100
+    rates = {"FP16": Q_(80, "TFLOPs/s"), "BF16": Q_(60, "TFLOPs/s")}
+    hw = hw.model_copy(update={"compute": hw.compute.model_copy(update={"precision_flops": rates})})
+    assert hw.ridge_point("Float16") == (rates["FP16"] / hw.memory.bandwidth).to("flop/byte")
+    assert hw.ridge_point("BFloat16") == (rates["BF16"] / hw.memory.bandwidth).to("flop/byte")
+
+
 def test_hardware_validation():
     # Should raise error on invalid quantity string
     with pytest.raises(ValidationError):

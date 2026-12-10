@@ -19,15 +19,16 @@ def calc_kv_cache_bytes_per_token(
     Parameters
     ----------
     model : TransformerWorkload or AgentArchitecture, optional
-        Architecture supplying layers, KV heads, and head width; explicit counts
-        override it. Agent architectures are unwrapped through reference_model.
+        Architecture supplying the resident cache geometry. Agent architectures
+        are unwrapped through reference_model. Explicit geometry overrides request
+        an expanded cache with separate key and value tensors.
     n_layers : int, optional
         Positive layer count; required when model is absent.
     n_kv_heads : int, optional
         Positive key/value head count; required when model is absent.
     head_dim : int, optional
-        Positive elements per head; by default hidden_dim // heads, or head_dim when
-        available, otherwise 128.
+        Positive elements per head. A declared head_dim takes precedence over
+        hidden_dim // heads.
     bytes_per_elem : Quantity or int, optional
         Bytes per stored cache element; default 2 represents FP16/BF16 storage.
 
@@ -38,18 +39,18 @@ def calc_kv_cache_bytes_per_token(
 
     Notes
     -----
-    Equation: m_token = 2 L H_kv d_head b, where b is bytes per element.
+    Equation: m_token = 2 L H_kv d_head b for expanded K/V, or
+    L (kv_lora_rank + qk_rope_head_dim) b for latent attention.
 
-    Assumptions: One key tensor and one value tensor share the stated shape and
-    precision.
+    Assumptions: Every layer uses the same cache layout and element precision.
 
-    Excludes: Allocator metadata, padding, fragmentation, and compressed
-    latent-attention caches.
+    Excludes: Allocator metadata, padding and fragmentation.
 
     References
     ----------
     Derivation: Count L H_kv d_head elements separately in keys and values, then
-    multiply by element width.
+    multiply by element width. For latent attention count the shared latent
+    vector and rotary key per layer.
 
     Examples
     --------
@@ -61,14 +62,20 @@ def calc_kv_cache_bytes_per_token(
     if model is not None:
         if hasattr(model, "reference_model"):
             model = model.reference_model
+        if n_layers is None and n_kv_heads is None and head_dim is None and hasattr(model, "get_kv_cache_size"):
+            return model.get_kv_cache_size(1, 1, bytes_per_elem)
         layers = model.layers if n_layers is None else n_layers
-        kv_heads = getattr(model, "kv_heads", model.heads) if n_kv_heads is None else n_kv_heads
+        kv_heads = n_kv_heads if n_kv_heads is not None else getattr(model, "kv_heads", None)
+        if kv_heads is None:
+            kv_heads = model.heads
         if head_dim is not None:
             d_head = head_dim
+        elif getattr(model, "head_dim", None) is not None:
+            d_head = model.head_dim
         elif hasattr(model, "hidden_dim") and hasattr(model, "heads") and model.heads > 0:
             d_head = model.hidden_dim // model.heads
         else:
-            d_head = getattr(model, "head_dim", 128)
+            d_head = 128
     else:
         layers = n_layers
         kv_heads = n_kv_heads
@@ -150,12 +157,12 @@ def calc_step_error_for_target(target_success: float, horizon: float) -> float:
 
     Assumptions: Each step has an identical, independent error probability.
 
-    Excludes: Error dependence, checking, recovery, and finite-precision root error.
+    Excludes: Error dependence, checking, and recovery.
 
     References
     ----------
-    Derivation: Invert target = (1 - epsilon) ** H; for small epsilon, H epsilon
-    approximates -ln(target).
+    Derivation: invert target = (1 - epsilon) ** H. Evaluating the difference
+    with expm1 preserves small per-step error budgets over long horizons.
 
     Examples
     --------
@@ -163,7 +170,9 @@ def calc_step_error_for_target(target_success: float, horizon: float) -> float:
     >>> error == 0.5
     True
     """
-    return 1 - target_success ** (1 / horizon)
+    if target_success in (0, 1):
+        return 1.0 - target_success
+    return -math.expm1(math.log(target_success) / horizon)
 
 
 def calc_first_horizon_below(step_success: float, threshold: float) -> int:
@@ -292,6 +301,53 @@ def calc_break_even_acceptance(acceptance_probability: float, cut: float, share:
     return acceptance_probability / (1 - cut * share)
 
 
+def _log_independent_miss(acceptance_probability: float, attempts: int) -> float:
+    """Return the log probability of zero successes in independent attempts."""
+    # With zero attempts the miss probability is one, even for a certain success
+    # on each attempt. Handle that case before computing log(1 - p).
+    if attempts == 0 or acceptance_probability == 0:
+        return -0.0
+    if acceptance_probability == 1:
+        return -math.inf
+    return attempts * math.log1p(-acceptance_probability)
+
+
+def calc_independent_miss(acceptance_probability: float, attempts: int) -> float:
+    """Calculate the probability that every independent attempt misses.
+
+    Parameters
+    ----------
+    acceptance_probability : float
+        Acceptance probability of each attempt in [0, 1].
+    attempts : int
+        Nonnegative count of independent attempts.
+
+    Returns
+    -------
+    float
+        Probability of observing zero acceptances.
+
+    Notes
+    -----
+    Equation: P_none = (1 - acceptance_probability) ** attempts.
+
+    Assumptions: Identical, independent attempts.
+
+    Excludes: Correlated outcomes and changes in acceptance probability.
+
+    References
+    ----------
+    Derivation: Multiply the per-attempt miss probabilities. Evaluate the
+    logarithm of this product directly to retain small, representable tails.
+
+    Examples
+    --------
+    >>> calc_independent_miss(0.5, 2)
+    0.25
+    """
+    return math.exp(_log_independent_miss(acceptance_probability, attempts))
+
+
 def calc_independent_success(acceptance_probability: float, attempts: int) -> float:
     """Calculate the chance that at least one independent attempt passes.
 
@@ -324,7 +380,7 @@ def calc_independent_success(acceptance_probability: float, attempts: int) -> fl
     >>> calc_independent_success(0.5, 2) == 1 - 0.5 ** 2
     True
     """
-    return 1 - (1 - acceptance_probability) ** attempts
+    return -math.expm1(_log_independent_miss(acceptance_probability, attempts))
 
 
 def calc_append_only_context(initial_tokens, tokens_per_turn, turns: int):

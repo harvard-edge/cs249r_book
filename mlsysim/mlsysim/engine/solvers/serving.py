@@ -7,6 +7,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 from __future__ import annotations
 
 import math
+from numbers import Integral
 from typing import Optional
 
 from ..results import (
@@ -23,7 +24,7 @@ from .. import calibration as cal
 from ...core.types import Quantity
 from ...models.types import TransformerWorkload
 from ...physics.transformer import calc_attention_matmul_flops, calc_transformer_decode_flops
-from ...physics.memory import calc_kv_cache_size
+from ...physics.memory import _storage_bytes, calc_kv_cache_size
 from ...hardware.types import HardwareNode
 from .base import BaseOptimizer, ForwardModel
 from ._decode import decode_step as _decode_step
@@ -35,14 +36,69 @@ from ...core._validation import (
 )
 
 
+def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
+    """Return elapsed request time at a fixed inter-token latency.
+
+    TTFT includes the first output. A one-token response ends at TTFT. The
+    zero-output reasoning case charges prefill alone.
+    """
+    return ttft + max(0, output_tokens - 1) * itl
+
+
+def _prefill_time(
+    model: TransformerWorkload,
+    hardware: HardwareNode,
+    *,
+    weights: Quantity,
+    precision: str,
+    efficiency: float,
+    seq_len: int,
+    batch_size: int,
+    causal: bool,
+    cached_prefix_len: int = 0,
+    chunk_size: Optional[int] = None,
+) -> tuple[Quantity, Quantity]:
+    """Sum serial chunk times and return the longest chunk for the stall estimate."""
+    peak = hardware.peak_for_precision(precision)
+    validate_positive(peak, "prefill peak FLOP/s")
+    validate_positive(hardware.memory.bandwidth, "prefill memory bandwidth")
+    active = model.effective_compute_parameters
+    # Across tokens, an MoE may use more distinct experts than a single token.
+    # Its active share of the resident bytes is a lower bound under uniform storage.
+    if active < model.parameters:
+        weights = weights * (active / model.parameters).m_as("")
+    weight_read = (weights / hardware.memory.bandwidth).to("ms")
+    new_tokens = seq_len - cached_prefix_len
+    chunk_size = new_tokens if chunk_size is None else chunk_size
+    total = Q_(0, "ms")
+    longest = Q_(0, "ms")
+    offset = cached_prefix_len
+    while offset < seq_len:
+        queries = min(chunk_size, seq_len - offset)
+        keys = offset + queries / 2 if causal else seq_len
+        linear = calc_transformer_decode_flops(active, queries) * batch_size
+        attention = calc_attention_matmul_flops(
+            model.layers,
+            model.heads * model.head_width,
+            queries,
+            keys,
+            batch_size,
+        )
+        compute = ((linear + attention) / (peak * efficiency)).to("ms")
+        duration = max(compute, weight_read) + hardware.dispatch_tax
+        total += duration
+        longest = max(longest, duration)
+        offset += queries
+    return total, longest
+
+
 class ServingModel(ForwardModel):
     """
     Analyzes the two-phase LLM serving lifecycle: Pre-fill vs. Decoding.
 
     LLM inference is not a single mathematical operation; it is a stateful
-    process with two phases. Prefill is modeled with a compute bound; decode
-    compares compute and memory bounds because the limiting resource depends
-    on batch size and context length.
+    process with two phases. Prefill compares compute time with the time to
+    read active weights. Decode additionally accounts for KV-cache reads.
 
     Literature Source:
     1. Pope et al. (2023), "Efficiently Scaling Transformer Inference."
@@ -51,8 +107,8 @@ class ServingModel(ForwardModel):
        "DistServe" (prefill/decode disaggregation).
 
     Formula contract:
-    - TTFT is prefill compute over new prompt tokens plus dispatch overhead and,
-      for disaggregated serving, KV-transfer time.
+    - Each prefill pass costs the larger of compute time and one active-weight
+      read, plus dispatch. TTFT sums the passes and any disaggregated KV transfer.
     - ITL is max(decode compute time, weight/KV memory time), plus the
       configured framework layer tax. Efficiency derates compute only.
     - KV memory always covers the full sequence, even when prompt caching skips
@@ -106,13 +162,13 @@ class ServingModel(ForwardModel):
             Expected acceptance rate (0.0 to 1.0) of draft tokens per step.
         cached_prefix_len : int
             Nonnegative count of tokens with precomputed KV cache (prefix caching).
-            When > 0, the prefill phase only processes (seq_len - cached_prefix_len) new
-            tokens, reducing TTFT proportionally. The full KV-cache (including cached prefix)
-            still occupies memory. Must be < seq_len.
+            Must be smaller than seq_len. Only new prompt tokens incur projection
+            work. Their queries still attend to the cached prefix, which remains
+            resident in KV memory.
         prefill_chunk_tokens : int, optional
             If provided, split new prefill tokens into chunks of at most this size. This estimates
             a Sarathi-Serve-style chunked-prefill stall proxy: total TTFT keeps the same compute
-            work plus one dispatch tax per chunk, while decode_stall_bound reports the slowest
+            work, with one weight read and dispatch per chunk. decode_stall_bound reports the slowest
             single chunk that can interfere with ongoing decode iterations. It is not a full
             scheduler simulation.
         causal : bool, default: True
@@ -146,8 +202,11 @@ class ServingModel(ForwardModel):
         prefill and decode capacities independently. For K draft proposals,
         target verification evaluates K+1 query positions, including the
         bonus-token distribution, before amortizing by expected output tokens.
-        Prefill remains a
-        compute-time approximation, not a kernel schedule.
+        Prefill reads the dense weight footprint once per chunk at peak
+        bandwidth, shared across the batch. For MoE, one token's active share
+        of resident weight bytes bounds the traffic from below; distinct
+        routes can read more experts. The model assumes no on-chip retention
+        across chunks and omits activation and KV-cache traffic during prefill.
 
         References
         ----------
@@ -188,59 +247,25 @@ class ServingModel(ForwardModel):
         validate_positive((decode_hardware or hardware).memory.capacity, "decode memory capacity")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
 
-        # 1. Pre-fill Phase (with optional prompt caching)
-        # Prefer the precision-specific FLOP rate (e.g. FP16 tensor cores); fall back
-        # to the generic peak when the registry has no entry for this dtype.
-        peak_flops_prefill = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops)
-        # Prompt caching: only new tokens need prefill computation. The max(1, ...)
-        # floor keeps the model well-defined even when nearly the whole prompt is
-        # cached — at least one token must pass through prefill to produce output.
-        new_tokens = max(1, seq_len - cached_prefix_len)
-        active_params = model.effective_compute_parameters
-        # Linear layer FLOPs: 2 * P_active * tokens * batch
-        linear_flops = calc_transformer_decode_flops(active_params, new_tokens) * batch_size
-        # Attention matrix products over the attended context (causal masking
-        # halves uncached self-attention work to 2 * L * d_attn * B * S^2).
-        n_layers = getattr(model, "layers", 1) or 1
-        n_heads = getattr(model, "heads", 32) or 32
-        head_dim = getattr(model, "head_dim", None) or (getattr(model, "hidden_dim", 4096) or 4096) // n_heads
-        effective_kv_len = (cached_prefix_len + new_tokens / 2.0) if causal else float(seq_len)
-        attention_flops = calc_attention_matmul_flops(
-            n_layers, n_heads * head_dim, new_tokens, effective_kv_len, batch_size
+        # Prefill reads the active weights on the prefill node once per chunk.
+        model_weights_bytes = model.size_in_bytes(bpp)
+        t_prefill, longest_chunk = _prefill_time(
+            model,
+            hardware,
+            weights=model_weights_bytes,
+            precision=precision,
+            efficiency=efficiency,
+            seq_len=seq_len,
+            batch_size=batch_size,
+            causal=causal,
+            cached_prefix_len=cached_prefix_len,
+            chunk_size=prefill_chunk_tokens,
         )
-        prefill_ops = linear_flops + attention_flops
-        t_prefill_compute = (prefill_ops / (peak_flops_prefill * efficiency)).to("ms")
         prefill_chunks = 1
-        prefill_chunk_time: Optional[Quantity] = None
-        decode_stall_bound: Optional[Quantity] = None
+        prefill_chunk_time = decode_stall_bound = None
         if prefill_chunk_tokens is not None:
-            # Chunked prefill (Sarathi-Serve): split the prompt into bounded chunks
-            # so prefill work can interleave with ongoing decode iterations. Under
-            # causal masking, chunk j attends to cached_prefix_len + prior chunk
-            # tokens + chunk_tokens / 2, conserving total prefill FLOPs identically
-            # while the final full chunk sets the worst-case decode stall bound.
-            prefill_chunks = max(1, math.ceil(new_tokens / prefill_chunk_tokens))
-            chunk_times = []
-            tokens_remaining = new_tokens
-            chunk_offset = cached_prefix_len
-            while tokens_remaining > 0:
-                chunk_tokens = min(prefill_chunk_tokens, tokens_remaining)
-                chunk_linear = calc_transformer_decode_flops(active_params, chunk_tokens) * batch_size
-                chunk_kv_len = (chunk_offset + chunk_tokens / 2.0) if causal else float(seq_len)
-                chunk_attention = calc_attention_matmul_flops(
-                    n_layers, n_heads * head_dim, chunk_tokens, chunk_kv_len, batch_size
-                )
-                chunk_ops = chunk_linear + chunk_attention
-                chunk_time = (chunk_ops / (peak_flops_prefill * efficiency)).to("ms") + hardware.dispatch_tax
-                chunk_times.append(chunk_time)
-                chunk_offset += chunk_tokens
-                tokens_remaining -= chunk_tokens
-            # The slowest chunk is the worst-case decode interference window.
-            prefill_chunk_time = max(chunk_times, key=lambda t: t.to("ms").magnitude)
-            decode_stall_bound = prefill_chunk_time
-        # One kernel-dispatch tax per chunk: chunking trades extra launch overhead
-        # for bounded decode stalls (prefill_chunks == 1 when chunking is off).
-        t_prefill = t_prefill_compute + (hardware.dispatch_tax * prefill_chunks)
+            prefill_chunks = math.ceil((seq_len - cached_prefix_len) / prefill_chunk_tokens)
+            prefill_chunk_time = decode_stall_bound = longest_chunk
 
         # KV-cache covers the full sequence (cached prefix + new tokens)
         kv_cache_bytes = model.get_kv_cache_size(seq_len=seq_len, batch_size=batch_size, precision=bpp)
@@ -261,7 +286,6 @@ class ServingModel(ForwardModel):
         # Per decode step: load weights once (W) + load KV cache for all B requests.
         # kv_cache_bytes already includes batch_size from get_kv_cache_size().
         # Per-token ITL = step_time (each step produces 1 token per request).
-        model_weights_bytes = model.size_in_bytes(bpp)
         step = _decode_step(
             model,
             decode_hw,
@@ -331,9 +355,9 @@ class ServingModel(ForwardModel):
         total_memory_required = model_weights_bytes + kv_cache_bytes
         if draft_model:
             total_memory_required += draft_model.size_in_bytes(bpp) + draft_kv_cache
-        decode_feasible = total_memory_required <= decode_hw.memory.capacity
+        decode_feasible = _storage_bytes(total_memory_required) <= _storage_bytes(decode_hw.memory.capacity)
         prefill_memory_required = model_weights_bytes + kv_cache_bytes
-        prefill_feasible = prefill_memory_required <= hardware.memory.capacity
+        prefill_feasible = _storage_bytes(prefill_memory_required) <= _storage_bytes(hardware.memory.capacity)
         feasible = decode_feasible and prefill_feasible
 
         constraint_trace = [
@@ -386,10 +410,10 @@ class ServingCapacityModel(ForwardModel):
     """
     Sizes an LLM serving deployment from a QPS and tail-latency target.
 
-    The model deliberately composes existing first-order pieces: ``ServingModel``
-    for TTFT/ITL, ``ContinuousBatchingModel`` for per-replica token capacity,
-    and ``TailLatencyModel`` for queueing pressure. It is a capacity planner,
-    not a request-level scheduler.
+    ``ContinuousBatchingModel`` sets the active batch from the KV budget.
+    ``ServingModel`` estimates how long the batch occupies a replica through
+    prefill and decode. ``TailLatencyModel`` uses the resulting request rate
+    to estimate queue wait at each candidate replica count.
     """
 
     requires = ("workload", "hardware")
@@ -415,16 +439,16 @@ class ServingCapacityModel(ForwardModel):
         Composes three first-order models and then scans replica counts
         upward (1, 2, ...) until the estimated request P99 meets the target:
 
-        1. ``ContinuousBatchingModel`` sizes the per-replica active batch and
-           token throughput under the memory wall, using paged allocation over
-           the request-length distribution;
+        1. ``ContinuousBatchingModel`` determines how many requests fit on each
+           replica using paged KV allocation over the request-length distribution.
         2. ``ServingModel`` (at that batch and the mean request length) gives
-           TTFT/ITL, so the base request latency is ``TTFT + ITL * output_tokens``;
+           TTFT/ITL. The batch emits its first tokens at TTFT and its last after
+           another ``output_tokens - 1`` intervals.
         3. ``TailLatencyModel`` (M/M/c) adds the P99 queue wait at each
            candidate replica count.
 
         Estimated P99 = base request latency + P99 queue wait. Per-replica
-        QPS capacity = token throughput / output_tokens.
+        QPS capacity = active batch size / batch completion time in seconds.
 
         Parameters
         ----------
@@ -437,13 +461,13 @@ class ServingCapacityModel(ForwardModel):
         target_p99_latency_ms : float
             End-to-end P99 latency target in milliseconds.
         max_seq_len : int
-            Longest context a request may reach, prompt plus generated tokens.
+            Upper bound on resident context tokens per request for KV admission.
         mean_request_tokens : float, optional
             Mean KV tokens a request fills, in ``(0, max_seq_len]``. ``None``
             means every request fills ``max_seq_len``. Shorter requests raise
             paged concurrency in ``ContinuousBatchingModel``.
         output_tokens : int
-            Generated tokens per request; converts token throughput to QPS.
+            Total generated tokens per request, including the token emitted at TTFT.
         max_batch_size : int
             Cap on concurrent requests per replica.
         precision : str
@@ -451,7 +475,8 @@ class ServingCapacityModel(ForwardModel):
         efficiency : float
             Software efficiency factor in (0, 1].
         max_replicas : int
-            Search cap; reported as the requirement when infeasible.
+            Largest replica count to try. When feasible is False, required_replicas
+            records this search limit.
         service_time_cv : float
             Coefficient of variation of service time (1.0 = M/M/c).
 
@@ -470,21 +495,24 @@ class ServingCapacityModel(ForwardModel):
 
         Notes
         -----
-        Equation: request_time = TTFT + ``output_tokens*ITL``; replica capacity
-        is paged token throughput/output_tokens. Candidate P99 adds the queue
-        wait to request_time and accepts the first replica count meeting the SLA.
+        Equation: T = TTFT + (output_tokens - 1) * ITL. A replica completes
+        one active batch of requests in T seconds, giving capacity B/T.
+        Candidate P99 adds the queue wait to T and accepts the first replica
+        count meeting the SLA.
 
         Assumptions: identical replicas, capped exponential request lengths,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
-        Mean request length sets fixed-context decode cost.
-        Excludes: routing overhead, growing decode contexts, admission transients,
+        Prefill and decode occupy the same replica in sequence. The mean length
+        sets the prompt and fixed decode context used to price this batch.
+        Excludes: phase overlap, routing overhead, growing contexts, admission transients,
         and runtime workspace. Feasibility is conditional on these assumptions;
         reaching max_replicas without meeting the SLA returns feasible=False.
 
         References
         ----------
-        Derivation: divide a token budget by tokens per request to obtain QPS,
-        then compose independent request service and queue-wait estimates.
+        Derivation: a batch completes B requests in T seconds, including prefill.
+        The queue uses T/B seconds of service per request. Each request in that
+        batch experiences the full T seconds plus its estimated queue wait.
 
         Examples
         --------
@@ -493,6 +521,10 @@ class ServingCapacityModel(ForwardModel):
         >>> r = ServingCapacityModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100,
         ...     qps=1, target_p99_latency_ms=100000, max_replicas=2)
         >>> bool(r.feasible and r.required_replicas >= 1)
+        True
+        >>> one = ServingCapacityModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100,
+        ...     qps=1, target_p99_latency_ms=100000, max_batch_size=1, output_tokens=1)
+        >>> one.base_request_latency == one.ttft
         True
         """
         from ...core._validation import validate_at_least, validate_nonnegative, validate_positive, validate_range
@@ -528,15 +560,9 @@ class ServingCapacityModel(ForwardModel):
             precision=precision,
             efficiency=efficiency,
         )
-        # A request "costs" output_tokens decode steps, so replica QPS capacity is
-        # token throughput spread over the per-request token budget.
-        per_replica_qps = batching.throughput_tokens_per_sec / output_tokens if output_tokens > 0 else 0.0
-        # Queue-free request latency: one prefill plus output_tokens decode steps.
-        # Queue wait is layered on top of this per candidate replica count below.
-        base_request_latency = (serving.ttft + serving.itl * output_tokens).to("ms")
+        base_request_latency = _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
 
-        if not serving.feasible or not batching.feasible or per_replica_qps <= 0:
-            bottleneck = "Memory" if not serving.feasible or not batching.feasible else "Capacity"
+        if not serving.feasible or not batching.feasible:
             return ServingCapacityResult(
                 feasible=False,
                 constraint_trace=[
@@ -551,16 +577,17 @@ class ServingCapacityModel(ForwardModel):
                 estimated_p99_latency=Q_(float("inf"), "ms"),
                 base_request_latency=base_request_latency,
                 queue_wait_p99=Q_(float("inf"), "ms"),
-                active_batch_size=active_batch,
+                active_batch_size=0,
                 ttft=serving.ttft,
                 itl=serving.itl,
-                bottleneck=bottleneck,
+                bottleneck="Memory",
             )
 
         # The queueing model's "service time" is the replica's capacity interval
         # (1/QPS-capacity in ms): how long a replica is occupied per request from
         # the scheduler's point of view, not the request's wall-clock latency.
-        capacity_service_ms = 1000.0 / per_replica_qps
+        per_replica_qps = active_batch / base_request_latency.m_as("s")
+        capacity_service_ms = base_request_latency.m_as("ms") / active_batch
         best_tail: Optional[TailLatencyResult] = None
         best_queue_wait = Q_(float("inf"), "ms")
         best_p99 = Q_(float("inf"), "ms")
@@ -596,12 +623,12 @@ class ServingCapacityModel(ForwardModel):
         # short; a stable queue that still misses P99 means tail latency binds; a
         # base latency already over target means no replica count can ever help
         # (the fix is a faster model/hardware, not more replicas).
-        if not feasible:
-            bottleneck = "Tail Latency" if best_tail and best_tail.is_stable else "Capacity"
+        if feasible:
+            bottleneck = "Feasible"
         elif base_request_latency.magnitude > target_p99_latency_ms:
             bottleneck = "Base Latency"
         else:
-            bottleneck = "Feasible"
+            bottleneck = "Tail Latency" if best_tail and best_tail.is_stable else "Capacity"
 
         return ServingCapacityResult(
             feasible=feasible,
@@ -711,7 +738,8 @@ class ContinuousBatchingModel(ForwardModel):
         - **TTFT** is the worst-case prefill of a full scheduler batch
           (``max_batch_size`` prompts of ``max_seq_len`` tokens): linear
           ``2*P_active*S`` plus causal attention ``2*L*H*d*S^2`` FLOPs (or
-          ``4*L*H*d*S^2`` when ``causal=False``), plus the dispatch tax.
+          ``4*L*H*d*S^2`` when ``causal=False``). Time is the larger of
+          the compute time and one active-weight read, plus dispatch.
 
         Parameters
         ----------
@@ -798,24 +826,22 @@ class ContinuousBatchingModel(ForwardModel):
         mean_request_tokens = float(mean_request_tokens)
 
         precision, bpp = resolve_precision(precision)
-        peak_flops = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops)
-
-        # Worst-case TTFT: a full scheduler batch of max-length prompts (active
-        # linear term plus the causal O(S^2) attention term).
-        n_layers = getattr(model, "layers", 1) or 1
-        n_heads = getattr(model, "heads", 32) or 32
-        head_dim = getattr(model, "head_dim", None) or (getattr(model, "hidden_dim", 4096) or 4096) // n_heads
-        linear_flops = calc_transformer_decode_flops(model.effective_compute_parameters, max_seq_len) * max_batch_size
-        effective_kv_len = max_seq_len / 2.0 if causal else float(max_seq_len)
-        attention_flops = calc_attention_matmul_flops(
-            n_layers, n_heads * head_dim, max_seq_len, effective_kv_len, max_batch_size
-        )
-        prefill_ops = linear_flops + attention_flops
-        t_prefill = (prefill_ops / (peak_flops * efficiency)).to("ms") + hardware.dispatch_tax
-
-        # KV budget is whatever HBM remains after the weights are pinned resident.
         model_weights_bytes = model.size_in_bytes(bpp)
-        max_memory_for_kv = hardware.memory.capacity - model_weights_bytes
+        # The configured largest batch and context define this prefill scenario.
+        t_prefill, _ = _prefill_time(
+            model,
+            hardware,
+            weights=model_weights_bytes,
+            precision=precision,
+            efficiency=efficiency,
+            seq_len=max_seq_len,
+            batch_size=max_batch_size,
+            causal=causal,
+        )
+
+        # Subtract in bytes before dividing into pages. Subtracting GB first
+        # can turn an exact whole-page remainder into a fraction of a page.
+        max_memory_for_kv = Q_(_storage_bytes(hardware.memory.capacity) - _storage_bytes(model_weights_bytes), "byte")
 
         if max_memory_for_kv.magnitude <= 0:
             return ContinuousBatchingResult(
@@ -833,7 +859,7 @@ class ContinuousBatchingModel(ForwardModel):
                 paged_kv_cache_size=Q_("0 GB"),
                 static_kv_cache_size=Q_("0 GB"),
                 ttft=t_prefill,
-                itl=Q_("1000000 ms"),
+                itl=Q_(math.inf, "ms"),
                 speedup_vs_static=1.0,
             )
 
@@ -855,9 +881,7 @@ class ContinuousBatchingModel(ForwardModel):
             mean_request_tokens, max_seq_len, page_size_tokens=page_size
         )
         pool_blocks = int(budget_tokens // page_size)
-        # The epsilon keeps an exact fit (fixed-length requests) from flooring one
-        # request short on floating-point round-off.
-        paged_capacity = int(math.floor(pool_blocks * page_size / paged_tokens_per_request + 1e-9))
+        paged_capacity = math.floor(pool_blocks * page_size / paged_tokens_per_request)
         active_requests = min(paged_capacity, max_batch_size)
 
         def decode_step(n_requests: int) -> Quantity:
@@ -878,7 +902,7 @@ class ContinuousBatchingModel(ForwardModel):
 
         # One step emits one token per active request, so tokens/s is the batch
         # size over the step time.
-        t_decode_per_token = decode_step(active_requests)
+        t_decode_per_token = decode_step(active_requests) if active_requests else Q_(math.inf, "ms")
         throughput = (active_requests / t_decode_per_token).to("1/s").magnitude if active_requests > 0 else 0.0
         static_throughput = (
             (static_requests / decode_step(static_requests)).to("1/s").magnitude if static_requests > 0 else 0.0
@@ -1023,7 +1047,7 @@ class WeightStreamingModel(ForwardModel):
         True
         """
         precision, bpp = resolve_precision(precision)
-        peak_flops = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops)
+        peak_flops = hardware.peak_for_precision(precision)
 
         # 1. SRAM Capacity Constraint
         # Entire batch's KV Cache must fit in the 44GB on-wafer SRAM
@@ -1238,8 +1262,7 @@ class TailLatencyModel(ForwardModel):
 
         # SLO headroom: ratio of P99 wait to SLO threshold.
         # Values > 1.0 indicate SLO violation. This is a ratio, not a probability.
-        slo_headroom_ratio = 1.0 if not is_stable else (p99_w_ms / slo_threshold if slo_threshold > 0 else 0)
-        slo_headroom_ratio = max(0.0, slo_headroom_ratio)  # No upper clamp: values > 1.0 indicate SLO violation
+        slo_headroom_ratio = p99_w_ms / slo_threshold
 
         return TailLatencyResult(
             p50_latency=Q_(p50_w_ms + service_latency_ms, "ms"),
@@ -1307,7 +1330,7 @@ class InferenceScalingModel(ForwardModel):
 
         Notes
         -----
-        Equation: generated_tokens = ``K*N_step``; T = TTFT + ``K*N_step*ITL``;
+        Equation: generated_tokens = ``K*N_step``; T = TTFT + ``max(0, K*N_step - 1)*ITL``;
         energy = ``TDP*T`` when TDP is available, otherwise zero is returned.
         N_step is the declared TOKENS_PER_REASONING_STEP calibration default.
 
@@ -1333,6 +1356,7 @@ class InferenceScalingModel(ForwardModel):
         >>> bool(b.tokens_generated == 2*a.tokens_generated and b.total_reasoning_time > a.total_reasoning_time)
         True
         """
+        validate_at_least(reasoning_steps, 0, "reasoning_steps")
         # Use ServingModel internally to get per-step latency
         serving = ServingModel()
         serving_result = serving.solve(
@@ -1351,10 +1375,10 @@ class InferenceScalingModel(ForwardModel):
         tokens_per_step = cal.TOKENS_PER_REASONING_STEP
         total_tokens = reasoning_steps * tokens_per_step
 
-        # T_reason = K × tokens_per_step × ITL + TTFT (initial prefill)
+        # At zero reasoning steps, retain the prompt-only prefill cost.
         ttft = serving_result.ttft
         t_step = tokens_per_step * itl
-        total_reasoning_time = ttft + reasoning_steps * t_step
+        total_reasoning_time = _request_latency(ttft, itl, total_tokens)
 
         # Cost estimate (based on hardware TDP and time)
         if hardware.tdp is not None:
@@ -1402,7 +1426,7 @@ class BatchingOptimizer(BaseOptimizer):
 
         Exhaustively scans batch sizes 1..``max_search_batch``. For each
         candidate ``b``, the per-batch service latency is
-        ``TTFT + ITL * seq_len`` from ``ServingModel``, and the batch arrival
+        ``TTFT + ITL * (seq_len - 1)`` from ``ServingModel``, and the batch arrival
         rate is ``arrival_rate_qps / b`` (requests are grouped into batches).
         A candidate is feasible when the model fits in memory, the M/M/c
         queue is stable, and the queueing P99 meets the SLA. Among feasible
@@ -1416,7 +1440,7 @@ class BatchingOptimizer(BaseOptimizer):
         hardware : HardwareNode
             The serving accelerator.
         seq_len : int
-            Tokens generated per request (used as the decode count).
+            Tokens generated per request, including the first output at TTFT.
         sla_latency_ms : float
             P99 latency SLA in milliseconds.
         arrival_rate_qps : float
@@ -1443,12 +1467,12 @@ class BatchingOptimizer(BaseOptimizer):
 
         Notes
         -----
-        Equation: service_time(b) = TTFT(b) + ``seq_len*ITL(b)``, with batch
+        Equation: service_time(b) = TTFT(b) + ``(seq_len - 1)*ITL(b)``, with batch
         arrival rate qps/b. Search maximizes b among memory-feasible, stable
         candidates whose estimated P99 is within sla_latency_ms.
 
-        Assumptions: positive SLA, arrival rate, sequence length, replica count,
-        and search cap; fixed context and grouped arrivals. seq_len is used as
+        Assumptions: nonnegative arrivals, positive SLA and sequence length,
+        positive integer replica count and search cap, fixed context and grouped arrivals. seq_len is used as
         both prompt/context length and generated token count in this scenario.
         Excludes: time spent forming batches, growing KV contexts, and dynamic
         scheduling. Returned max_throughput is offered ``qps*seq_len``, not a measured
@@ -1471,6 +1495,11 @@ class BatchingOptimizer(BaseOptimizer):
         """
         from ...core.optimization.registry import OptimizationRegistry
 
+        validate_positive(sla_latency_ms, "sla_latency_ms")
+        validate_nonnegative(arrival_rate_qps, "arrival_rate_qps")
+        for name, count in (("num_replicas", num_replicas), ("max_search_batch", max_search_batch)):
+            if isinstance(count, bool) or not isinstance(count, Integral) or count < 1:
+                raise ValueError(f"{name} must be a positive integer")
         serving_model = ServingModel()
         tail_model = TailLatencyModel()
 
@@ -1487,7 +1516,7 @@ class BatchingOptimizer(BaseOptimizer):
             if not res.feasible:
                 return 1e12  # Infeasible due to memory
 
-            service_latency = res.ttft + (res.itl * seq_len)
+            service_latency = _request_latency(res.ttft, res.itl, seq_len)
             # Requests are grouped b-at-a-time, so the queue sees batches arriving
             # at qps/b — larger batches mean fewer, slower queue customers.
             tail_res = tail_model.solve(arrival_rate_qps / b, service_latency.m_as("ms"), num_replicas)
@@ -1521,7 +1550,7 @@ class BatchingOptimizer(BaseOptimizer):
         res = serving_model.solve(
             model, hardware, seq_len=seq_len, batch_size=best_b, precision=precision, efficiency=efficiency
         )
-        service_latency = res.ttft + (res.itl * seq_len)
+        service_latency = _request_latency(res.ttft, res.itl, seq_len)
         tail_res = tail_model.solve(arrival_rate_qps / best_b, service_latency.m_as("ms"), num_replicas)
 
         return BatchingOptimizerResult(

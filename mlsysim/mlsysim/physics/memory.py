@@ -736,6 +736,19 @@ def calc_kv_attention_design(heads, kv_heads=None, kv_lora_rank=None) -> str:
     return "MHA"
 
 
+def _storage_bytes(size):
+    """Return bytes, snapping to an integer only within one float spacing.
+
+    Converting decimal GB to bytes can leave an exact capacity one floating-point
+    step below a whole byte. Normalize operands before subtraction or floor
+    division so a full request still fits exactly. Fractional modeled bytes
+    outside that tolerance, such as half a byte for an INT4 weight, are retained.
+    """
+    value = size.m_as("byte")
+    nearest = round(value)
+    return nearest if abs(value - nearest) <= math.ulp(value) else value
+
+
 def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
     """Count complete equal-sized sequences that fit a memory pool.
 
@@ -744,7 +757,8 @@ def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
     pool : Quantity
         Nonnegative available memory in byte-compatible units.
     bytes_per_sequence : Quantity
-        Positive total cache bytes per sequence, including any caller-selected reserve.
+        Positive cache footprint for one sequence. Subtract any replica-wide
+        reserve from the pool before calling.
 
     Returns
     -------
@@ -768,10 +782,15 @@ def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
 
     Examples
     --------
-    >>> calc_kv_resident_fit(10 * ureg.byte, 3 * ureg.byte) == 10 // 3
-    True
+    >>> per_request = 3 * ureg.byte
+    >>> calc_kv_resident_fit(9 * ureg.byte, per_request)
+    3
+    >>> calc_kv_resident_fit((9 * ureg.byte).to("GB"), per_request)
+    3
+    >>> calc_kv_resident_fit(8.5 * ureg.byte, per_request)
+    2
     """
-    return int((pool / bytes_per_sequence).to("").magnitude)
+    return int(_storage_bytes(pool) // _storage_bytes(bytes_per_sequence))
 
 
 def calc_kv_block_count(tokens: int, block_tokens: int) -> int:

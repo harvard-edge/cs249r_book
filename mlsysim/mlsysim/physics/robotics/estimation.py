@@ -33,12 +33,10 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
     Excludes: State propagation, cross-covariance, bias, and covariance consistency
     checks.
 
-    Equation:
-        g = P / (P + R) ;  P+ = (1 - g) P
-
-    The gain is how far the estimate moves toward the reading, between 0 and
-    1; the posterior is tighter than either input. Both variances must share
-    a unit.
+    The gain is the fraction of the innovation applied to the estimate. The
+    implementation converts both variances to the prior's unit and evaluates
+    the posterior as P R / (P + R), scaled by the larger variance. This retains
+    the smaller uncertainty even when the computed gain rounds to one.
 
     Source: Kalman (1960), Trans. ASME J. Basic Eng. 82(1); Thrun, Burgard,
     and Fox, Probabilistic Robotics (2005), Table 3.1, in one dimension.
@@ -59,8 +57,14 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
     """
     validate_positive(prior_variance, "prior_variance")
     validate_positive(measurement_variance, "measurement_variance")
-    gain = float((prior_variance / (prior_variance + measurement_variance)).to("").magnitude)
-    return gain, ((1 - gain) * prior_variance).to(prior_variance.units)
+    measurement = measurement_variance.to(prior_variance.units)
+    # Scale by the larger variance. Subtracting a rounded gain from one
+    # discards all posterior uncertainty when the prior is much wider.
+    if prior_variance <= measurement:
+        ratio = float((prior_variance / measurement).magnitude)
+        return ratio / (1 + ratio), prior_variance / (1 + ratio)
+    ratio = float((measurement / prior_variance).magnitude)
+    return 1 / (1 + ratio), measurement / (1 + ratio)
 
 
 def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_density, accel_bias, duration):
@@ -255,6 +259,7 @@ def calc_quadratic_invalidation_horizon(initial_error, growth_rate, growth_accel
     c = (initial_error - error_limit).to(ureg.meter).magnitude
     if c >= 0:
         return 0.0 * ureg.millisecond
-    half_a = a / 2
-    root = (-v + math.sqrt(v * v - 4 * half_a * c)) / (2 * half_a)
+    # Rationalize the positive root so it approaches the linear horizon as
+    # acceleration vanishes, without subtracting two nearly equal speeds.
+    root = -2 * c / (v + math.sqrt(v * v - 2 * a * c))
     return (root * ureg.second).to(ureg.millisecond)

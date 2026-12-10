@@ -43,8 +43,11 @@ metric. A TTFT prediction must not be checked against an ITL reference.
 - `efficiency` derates compute FLOP/s. It does not derate memory bandwidth.
 - Serving decode uses the larger of compute and weight/KV memory time, plus
   the configured layer tax. Continuous batching uses the same step accounting.
-- Prefill is a compute-based estimate, with attention work and dispatch taxes;
-  very short prompts can be memory- or overhead-limited in practice.
+- For each prefill dispatch, the model takes the larger of compute time and
+  the time to read the active weights once at nominal memory bandwidth, then
+  adds dispatch overhead. Prompt length and cache reuse can change which term
+  dominates. For sparse models, a token's active weights give a lower bound on
+  the distinct weights used across the chunk.
 - A weight-only bandwidth floor remains useful, but is not a complete latency
   prediction or a serving capacity guarantee.
 - Runtime workspaces, scheduling interference, and inter-device communication

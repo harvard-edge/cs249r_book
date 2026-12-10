@@ -1,34 +1,15 @@
 # MLSys·im Tutorial: Prerequisites and Setup
 
-Everything you need to run the hands-on exercises.
-
----
-
-## System Requirements
-
-| Requirement | Minimum | Recommended |
-|-------------|---------|-------------|
-| Python | 3.10 | 3.12+ |
-| OS | macOS, Linux, Windows | Any |
-| RAM | 2 GB | 4 GB |
-| Disk | 50 MB | 100 MB |
-| GPU | **Not required** | Not required |
-
-mlsysim is a first-principles infrastructure modeling tool -- it models
-hardware performance analytically without executing any GPU kernels.
-All exercises run on a laptop CPU in seconds.
-
----
+The exercises run on a CPU with Python 3.10 or later. The hardware registry
+describes the accelerator under study.
 
 ## Installation
 
-### Option A: pip install (recommended)
-
 ```bash
-pip install mlsysim
+python -m pip install mlsysim
 ```
 
-### Option B: Install from source (for tutorial development)
+### Installing from source
 
 ```bash
 git clone https://github.com/harvard-edge/cs249r_book.git
@@ -38,21 +19,6 @@ pip install -e ".[full]"
 
 The `[full]` extra includes visualization libraries (plotly, matplotlib)
 and optimization solvers (scipy, ortools) used in some exercises.
-
-### Option C: Minimal install (exercises only)
-
-```bash
-pip install mlsysim
-```
-
-Core dependencies installed automatically:
-- `pint` (physical units)
-- `pydantic` (data validation)
-- `numpy` (numerical computation)
-- `typer` and `rich` (CLI interface)
-- `pyyaml` (configuration files)
-
----
 
 ## Verification
 
@@ -68,25 +34,11 @@ from mlsysim import Engine, Hardware, Models
 p = Engine.solve(Models.Vision.ResNet50, Hardware.Cloud.A100, batch_size=1)
 print(f'ResNet-50 on A100: {p.latency:~P.2f}, bottleneck={p.bottleneck}')
 
-# Verify registries
-print(f'Hardware: {len(Hardware.list())} accelerators')
-print(f'Models:   {len(Models.list())} workloads')
-print('All checks passed.')
 "
 ```
 
-Expected output:
-
-```
-mlsysim v0.3.2
-ResNet-50 on A100: 0.07 ms, bottleneck=Compute
-Hardware: 54 accelerators
-Models:   44 workloads
-All checks passed.
-```
-
-If the import succeeds and the smoke test prints a latency value, you are
-ready for the tutorial.
+The output identifies the installed version, the predicted latency, and the
+limiting resource for the selected workload and device.
 
 ---
 
@@ -174,12 +126,7 @@ This adds `plotly` and `matplotlib` for `plot_roofline()` and
 
 ## Tutorial Files
 
-After setup, the exercise file is at:
-
-```
-mlsysim/tutorial/exercises.md
-```
-
-Each exercise is self-contained. You can copy code blocks into a
-Python REPL, Jupyter notebook, or any IDE. No special notebook
-infrastructure is required.
+The [exercises](exercises.md) run in a Python interpreter or notebook.
+When using a package installation, the
+[exercise source](https://github.com/harvard-edge/cs249r_book/blob/dev/mlsysim/tutorial/exercises.md)
+is available separately from the wheel.

@@ -401,7 +401,7 @@ class Workload(BaseModel):
         return 0.0 * ureg.byte
 
 class TransformerWorkload(Workload):
-    """Workload representation of an autoregressive Transformer (e.g., LLMs)."""
+    """Transformer geometry and compute references for encoder and decoder workloads."""
     parameters: Quantity
     layers: int
     hidden_dim: Optional[int] = None
@@ -424,6 +424,9 @@ class TransformerWorkload(Workload):
     training_gpu_days: Optional[float] = None
     training_hardware_label: Optional[str] = None
     inference_flops: Optional[Quantity] = None
+    # Number of tokens represented by inference_flops: 1 for a decoder token,
+    # a reference length for a sequence, or None for an unspecified sequence.
+    inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
     # Architecture facts from the model card / paper (added 2026-09-28).
     # ``context_length`` is the pre-training / supported context window in
     # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
@@ -848,10 +851,83 @@ class TransformerWorkload(Workload):
             layers=self.layers
         )
 
+    def training_forward_ops(
+        self, seq_len: int, *, include_attention_flops: bool = False, reference_ops: Optional[Quantity] = None
+    ) -> Quantity:
+        """Estimate forward work for one training sequence.
+
+        Parameters
+        ----------
+        seq_len : int
+            Positive number of tokens in the training sequence.
+        include_attention_flops : bool, optional
+            Model the quadratic attention products. Decoder-token references
+            use causal attention. Whole-sequence encoder references use full
+            bidirectional attention.
+        reference_ops : Quantity, optional
+            FLOPs in a graph already lowered at the requested precision. The
+            default lowers the workload at its default precision.
+
+        Returns
+        -------
+        Quantity
+            Forward FLOPs for the supplied sequence before backward work or
+            recomputation.
+
+        Notes
+        -----
+        Equation: reference work scales by ``seq_len / reference_tokens``.
+        Assumptions: a token reference scales by sequence length. A whole-sequence
+        encoder reference scales linearly by default. With explicit attention, subtract
+        its reference-length attention component before scaling the remaining
+        work linearly, then add the requested length's attention work. When the
+        reference length is unknown, estimate linear work as two FLOPs per
+        active parameter per token.
+        Excludes: backward work, recomputation, memory traffic, and synchronization.
+
+        References
+        ----------
+        Kaplan et al. (2020), Scaling Laws for Neural Language Models, gives the
+        parameter-dominated forward estimate (https://arxiv.org/abs/2001.08361).
+        Derivation: the model's inference reference
+        and the rectangular attention-matmul count supply the remaining inputs.
+
+        Examples
+        --------
+        >>> from mlsysim import Models
+        >>> bert = Models.Language.BERT_Base
+        >>> bert.training_forward_ops(128) == bert.inference_flops
+        True
+        """
+        from ..core._validation import validate_at_least
+        from ..physics.transformer import calc_attention_matmul_flops, calc_transformer_decode_flops
+
+        validate_at_least(seq_len, 1, "seq_len")
+        reference_tokens = self.inference_flops_tokens
+        if reference_tokens is not None:
+            if reference_ops is None:
+                reference_ops = self.lower().total_ops
+            work = reference_ops * (seq_len / reference_tokens)
+        else:
+            work = calc_transformer_decode_flops(self.effective_compute_parameters, seq_len)
+        if not include_attention_flops:
+            return work
+
+        heads = self.heads or 32
+        width = heads * (self.head_dim or (self.hidden_dim or 4096) // heads)
+        attention = calc_attention_matmul_flops(self.layers, width, seq_len, seq_len)
+        if reference_tokens == 1:
+            return work + attention / 2
+        if reference_tokens is not None:
+            # The linearly scaled reference already includes a share of
+            # bidirectional attention; replace that share with the quadratic term.
+            work -= calc_attention_matmul_flops(self.layers, width, seq_len, reference_tokens)
+        return work + attention
+
     def activation_traffic_bytes(
         self,
         precision: Quantity | str = BYTES_FP16,
-        tokens_per_sample: int = 1,
+        tokens_per_sample: Optional[int] = None,
         ops_multiplier: int = 1,
     ) -> Quantity:
         """Calculate per-sample residual-stream activation HBM traffic.
@@ -860,9 +936,9 @@ class TransformerWorkload(Workload):
         ----------
         precision : Quantity or str, default: BYTES_FP16
             Bytes per activation element, or a registered format such as 'fp16'.
-        tokens_per_sample : int, default: 1
-            Positive sequence length per sample (1 for single-token step, ``S``
-            for prefill or training sequences).
+        tokens_per_sample : int, optional
+            Positive token count. The default uses the model’s forward FLOP
+            reference length, or omits this term when that length is unknown.
         ops_multiplier : int, default: 1
             Positive pass multiplier (1 for forward inference, 3 for standard
             training, 4 with full activation recomputation).
@@ -881,7 +957,7 @@ class TransformerWorkload(Workload):
 
         Assumptions: normalization and residual add are fused with sublayer
         boundaries while attention softmax intermediates stay in SRAM (FlashAttention
-        regime). Workloads without ``hidden_dim`` return zero.
+        regime). Workloads without hidden width or a token count omit this traffic.
 
         Excludes: KV-cache reads/writes (modeled in ``ServingModel``), unfused
         ``S^2`` attention score matrices, and FFN intermediate-projection spills.
@@ -902,10 +978,13 @@ class TransformerWorkload(Workload):
         from ..core._validation import validate_at_least
         from ..core.units import resolve_precision
 
-        validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
         validate_at_least(ops_multiplier, 1, "ops_multiplier")
+        if tokens_per_sample is None:
+            tokens_per_sample = self.inference_flops_tokens
+        if tokens_per_sample is not None:
+            validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
         prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
-        if self.hidden_dim is None:
+        if self.hidden_dim is None or tokens_per_sample is None:
             return 0.0 * ureg.byte
         bpp = prec_qty.to(ureg.byte).magnitude
         total_bytes = 4.0 * self.layers * tokens_per_sample * self.hidden_dim * bpp * ops_multiplier

@@ -18,6 +18,7 @@ from ..results import (
 )
 from ...core.units import ureg, Q_, resolve_precision
 from ...core.types import Quantity
+from ...core._validation import validate_positive, validate_range
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
@@ -178,7 +179,8 @@ class NetworkRooflineModel(ForwardModel):
         PerformanceProfile
             ``latency_compute`` holds the compute ceiling, ``latency_memory``
             the network ceiling (both in ms); ``bottleneck`` is 'Network' or
-            'Compute'; ``arithmetic_intensity`` carries CI.
+            'Compute'; ``arithmetic_intensity`` carries CI. This timing model
+            leaves energy unavailable (NaN joules in Python, null in JSON).
 
         Notes
         -----
@@ -215,7 +217,7 @@ class NetworkRooflineModel(ForwardModel):
 
         # 1. Supply (Fleet Capacity)
         total_flops = (
-            fleet.node.accelerator.compute.precision_flops.get(precision, fleet.node.accelerator.compute.peak_flops)
+            fleet.node.accelerator.peak_for_precision(precision)
             * fleet.total_accelerators
         ).to("TFLOPs/s")
         # Bisection Bandwidth (total data movement capacity per step)
@@ -265,7 +267,8 @@ class NetworkRooflineModel(ForwardModel):
             throughput=throughput,
             bottleneck="Network" if is_network_bound else "Compute",
             arithmetic_intensity=ci,
-            energy=Q_("0 J"),
+            # This network bound models no power or energy.
+            energy=Q_(float("nan"), "joule"),
             memory_footprint=sync_bytes,
             peak_flops_actual=effective_flops,
             peak_bw_actual=bisection_bw,
@@ -383,7 +386,7 @@ class EfficiencyModel(ForwardModel):
         precision_key, bpp_qty = resolve_precision(precision)
         bpp = bpp_qty.to("byte").magnitude
 
-        peak_flops = hardware.compute.precision_flops.get(precision_key, hardware.compute.peak_flops)
+        peak_flops = hardware.peak_for_precision(precision_key)
         bw_bytes_s = hardware.memory.bandwidth.to("byte/second").magnitude
         peak_flops_s = peak_flops.to("flop/second").magnitude
 
@@ -665,6 +668,9 @@ class SynthesisSolver(BaseSolver):
         >>> bool(r.required_bw.m_as("GB/s") > 0 and r.required_memory.m_as("GB") > 0)
         True
         """
+        validate_positive(target_latency.to("second"), "target_latency")
+        validate_positive(efficiency, "efficiency")
+        validate_range(efficiency, 0.0, 1.0, "efficiency")
         precision, bpp = resolve_precision(precision)
         weight_bytes = model.size_in_bytes(bpp)
         graph = model.lower(bpp)

@@ -248,3 +248,105 @@ def test_zoo_without_category_lists_both():
     assert result.exit_code == 0
     assert "Hardware Zoo" in result.stdout
     assert "Models Zoo" in result.stdout
+
+
+def test_zoo_without_category_prints_one_json_document():
+    result = runner.invoke(app, ["zoo", "-o", "json"])
+    assert result.exit_code == 0
+    registries = json.loads(result.stdout)
+    for name in ["hardware", "models"]:
+        single = runner.invoke(app, ["-o", "json", "zoo", name])
+        assert registries[name] == json.loads(single.stdout)[name]
+
+
+@pytest.mark.parametrize("bounds", [{}, {"max": float("nan")}, {"min": float("inf")}, {"min": 1, "max": 0}])
+def test_assertions_require_finite_ordered_bounds(tmp_path, bounds):
+    import yaml
+
+    plan = yaml.safe_load((ROOT / "examples/yaml/test_fleet_plan.yaml").read_text())
+    plan["constraints"] = {"assert": [{"metric": "performance.step_latency", **bounds}]}
+    target = tmp_path / "plan.yaml"
+    target.write_text(yaml.safe_dump(plan))
+    result = runner.invoke(app, ["eval", str(target), "-o", "json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["status"] == "error"
+
+
+def test_fleet_plan_length_reaches_evaluation_and_layout_search(tmp_path):
+    import yaml
+    from mlsysim.solvers import DistributedModel, ParallelismOptimizer
+
+    plan = yaml.safe_load((ROOT / "examples/yaml/test_fleet_plan.yaml").read_text())
+    plan["workload"].update(batch_size=8, seq_len=32)
+    plan["hardware"]["accelerators"] = 8
+    target = tmp_path / "short.yaml"
+    target.write_text(yaml.safe_dump(plan))
+    schema = MlsysPlanSchema.model_validate(plan)
+    kwargs = dict(model=schema.model_obj, fleet=schema.fleet_obj, batch_size=schema.workload.batch_size,
+                  seq_len=schema.workload.seq_len, efficiency=schema.hardware.efficiency,
+                  precision=schema.hardware.precision)
+    evaluation = runner.invoke(app, ["eval", str(target), "-o", "json"])
+    assert evaluation.exit_code == 0
+    assert json.loads(evaluation.stdout)["p_step_latency"] == pytest.approx(
+        DistributedModel().solve(**kwargs).step_latency_total.m_as("ms")
+    )
+    optimized = runner.invoke(app, ["optimize", "parallelism", str(target), "-o", "json"])
+    assert optimized.exit_code == 0
+    assert json.loads(optimized.stdout)["best_mfu"] == pytest.approx(ParallelismOptimizer().solve(**kwargs).best_mfu)
+
+
+def test_batch_search_with_unmet_sla_fails_without_recommending_a_batch(tmp_path):
+    import yaml
+
+    plan = yaml.safe_load((ROOT / "examples/yaml/test_fleet_plan.yaml").read_text())
+    plan["workload"]["seq_len"] = 1
+    target = tmp_path / "batch.yaml"
+    target.write_text(yaml.safe_dump(plan))
+    for output in ["json", "text"]:
+        result = runner.invoke(app, ["optimize", "batching", str(target), "--sla-ms", "0.001",
+                                     "--qps", "1", "-o", output])
+        assert result.exit_code == 3
+        if output == "json":
+            assert json.loads(result.stdout)["is_feasible"] is False
+        else:
+            assert "No feasible batch" in result.stderr
+            assert "Best Configuration" not in result.stdout
+
+
+def test_one_accelerator_from_a_rack_uses_per_device_supply():
+    from mlsysim.cli.schemas import _resolve_hardware
+
+    rack = _resolve_hardware("GB200_NVL72")
+    plan = MlsysPlanSchema.model_validate({
+        "version": "1.0", "name": "one accelerator",
+        "workload": {"name": "Llama3_8B"},
+        "hardware": {"name": "GB200_NVL72", "accelerators": 1},
+    })
+    assert plan.hardware_obj.memory.capacity == rack.memory.capacity / rack.accelerator_count
+    assert plan.hardware_obj.compute.peak_flops == rack.compute.peak_flops / rack.accelerator_count
+
+
+def test_audit_distinguishes_host_fallback_from_a_measured_device(monkeypatch):
+    from mlsysim.cli.commands import audit
+
+    monkeypatch.setattr(audit, "_get_gpu_info", lambda: ("unknown", "CPU/Generic"))
+    resnet = runner.invoke(app, ["audit", "-w", "ResNet50", "-o", "json"])
+    payload = json.loads(resnet.stdout)
+    assert payload["reference_selection"] == "fallback"
+    assert payload["throughput_unit"] == "samples/s"
+    assert payload["h100_relative_speed"] > 0
+    large = runner.invoke(app, ["audit", "-w", "Llama3_405B", "-o", "json"])
+    assert json.loads(large.stdout)["h100_relative_speed"] is None
+
+
+def test_html_scorecard_escapes_plan_label_and_displays_skipped_capacity(tmp_path):
+    import yaml
+
+    plan = yaml.safe_load((ROOT / "examples/yaml/test_fleet_plan.yaml").read_text())
+    plan["name"] = "Training < budget & capacity"
+    target = tmp_path / "report.yaml"
+    target.write_text(yaml.safe_dump(plan))
+    result = runner.invoke(app, ["eval", str(target), "-o", "html"])
+    assert result.exit_code == 0
+    assert "Training &lt; budget &amp; capacity" in result.stdout
+    assert "Feasibility: SKIPPED" in result.stdout

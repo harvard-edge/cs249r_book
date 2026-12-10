@@ -63,7 +63,8 @@ class VlaEvaluationModel(ForwardModel):
             width. The supplied model represents the language/action backbone.
         processor : HardwareNode
             Processor with positive FP16 compute throughput and memory bandwidth.
-            An explicit fp16 override takes precedence over canonical peak_flops.
+            The hardware registry resolves the FP16 rate, including dense 16-bit
+            specifications and the generic fallback.
         weight_bytes_per_param : Quantity
             Positive stored bytes per parameter, in byte/param. Weight quantization
             changes traffic while arithmetic still uses the processor's fp16 rate.
@@ -126,7 +127,7 @@ class VlaEvaluationModel(ForwardModel):
         """
         n = model.parameters
         weights = (n * weight_bytes_per_param).to(ureg.GB)
-        peak = processor.compute.precision_flops.get("fp16", processor.compute.peak_flops)
+        peak = processor.peak_for_precision("fp16")
         bw = processor.memory.bandwidth
         r = calc_vla_inference_latency(
             n, weights, input_tokens, action_tokens, peak, bw,
@@ -190,7 +191,8 @@ class DecoderFamiliesModel(ForwardModel):
             Backbone with parameter count in param, layer count, and hidden width.
         processor : HardwareNode
             Device with positive FP16 compute throughput and memory bandwidth.
-            An explicit fp16 override takes precedence over canonical peak_flops.
+            The hardware registry resolves the FP16 rate, including dense 16-bit
+            specifications and the generic fallback.
         weight_bytes_per_param : Quantity
             Positive backbone storage per parameter, in byte/param.
         input_tokens : int
@@ -280,7 +282,7 @@ class DecoderFamiliesModel(ForwardModel):
         ).to(ureg.MB)
         prefix_kv = (kv_per_token * input_tokens).to(ureg.MB)
         step_bw = ((expert_weights + prefix_kv) / binned.sustained_bandwidth).to(ms)
-        rate = processor.compute.precision_flops.get("fp16", processor.compute.peak_flops) * compute_utilization
+        rate = processor.peak_for_precision("fp16") * compute_utilization
         step_compute = (2 * expert_params.to(ureg.param).magnitude * horizon * ureg.flop / rate).to(ms)
         step = max(step_bw, step_compute)
         expert = (prefill + expert_steps * step).to(ms)

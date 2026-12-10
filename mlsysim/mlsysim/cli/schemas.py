@@ -225,14 +225,22 @@ class OpsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     region: str = "US_Avg"
-    duration_days: float = Field(default=30.0, gt=0.0)
+    duration_days: float = Field(default=30.0, ge=0.0, allow_inf_nan=False)
 
 class AssertionConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     metric: str
     max: Optional[float] = None
     min: Optional[float] = None
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "AssertionConfig":
+        if self.min is None and self.max is None:
+            raise ValueError("A metric assertion requires a min or max bound")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("A metric assertion requires min <= max")
+        return self
 
 class ConstraintsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -286,7 +294,7 @@ class MlsysPlanSchema(BaseModel):
         self._total_accelerators = total_accelerators
 
         per_accel_hw = _decompose_bundled_hardware(raw_hw) if bundle_count > 1 else raw_hw
-        self._hardware_obj = per_accel_hw if total_accelerators > 1 else raw_hw
+        self._hardware_obj = per_accel_hw
 
         grid_obj = None
         if self.ops is not None:

@@ -23,6 +23,11 @@ an import, registry lookup, solver call, and `mlsysim --help`. This catches
 missing packaged data and imports hidden by editable installation. Test the
 source distribution too when changing packaging rules.
 
+The source distribution includes the runnable Python examples. Run the
+full development suite from the MLSysBook repository. Some integration
+tests read chapter datasets and browser lab sources from the neighboring
+`books/` and `labs/` directories.
+
 Before tagging, run the downstream checks in CONTRIBUTING.md. Examine changed
 scenario outputs and identify affected textbook or paper claims. Prose and
 figure corrections require their own review; a passing package suite does not
@@ -168,6 +173,11 @@ python -c "import mlsysim; print('OK', mlsysim.__version__)"
 mlsysim eval Llama3_8B H100 --batch-size 32
 deactivate
 ```
+
+For a coordinated package and website release, publish the package tag
+first. Once the PyPI verification job succeeds, run the MLSysIM live site
+workflow from that revision with `site_only` enabled. That setting reuses
+the existing release tag for the website manifest.
 
 Open <https://mlsysbook.ai/mlsysim/> in an incognito window; confirm:
 

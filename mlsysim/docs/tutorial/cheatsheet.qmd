@@ -7,54 +7,47 @@ subtitle: "Single-page reference for core equations, solver calls, and registry 
 #| echo: false
 #| output: false
 import mlsysim
-from mlsysim.show import table
 
-_a100_peak = mlsysim.Hardware.Cloud.A100.compute.peak_flops.to("TFLOPs/s").magnitude
-_h100_peak = mlsysim.Hardware.Cloud.H100.compute.peak_flops.to("TFLOPs/s").magnitude
-_chinchilla_ratio = int(mlsysim.Literature.Chinchilla.TokensPerParam.value)
 _quebec_ci = mlsysim.Infrastructure.Grids.Quebec.carbon_intensity_g_kwh
 _poland_ci = mlsysim.Infrastructure.Grids.Poland.carbon_intensity_g_kwh
 _ci_ratio = _poland_ci / _quebec_ci
 ```
 
-## The Iron Law of ML Training
+## Training time
 
 ```text
-Time = FLOPs / (N x Peak_FLOP/s x MFU x eta_scaling x Goodput)
+T = F / (N × R × u × η × g)
 ```
 
-| Symbol | Meaning | Typical Range |
-|--------|---------|---------------|
-| `FLOPs` | Total operations for the workload | 6PD for training (Chinchilla) |
-| `N` | Number of accelerators | 1 to 100,000+ |
-| `Peak_FLOP/s` | Hardware peak (per device) | `{python} f"{_a100_peak:.0f}"` TFLOP/s (A100 FP16), `{python} f"{_h100_peak:.0f}"` TFLOP/s (H100 FP16) |
-| `MFU` | Model FLOPs Utilization | 0.30 - 0.50 |
-| `eta_scaling` | Scaling efficiency (communication overhead) | 0.70 - 0.95 |
-| `Goodput` | Fraction of time doing useful work (`1 - waste`, Young-Daly $\approx \delta/\tau + \tau/(2M)$) | 0.85 - 0.98 |
+Here `F` is useful training work in FLOPs, `N` is the number of accelerators,
+and `R` is the peak rate in FLOP/s per accelerator at the training precision.
+Local utilization `u` describes productive computation before distributed
+overhead. Scaling efficiency `η` accounts for communication and pipeline
+bubbles. Goodput `g` accounts for interruptions
+such as checkpoints and recovery. An MFU computed from useful FLOPs and
+**fleet step time** already includes distributed overhead. Use that MFU in
+place of the product of local utilization and scaling efficiency.
 
----
+## Equations
 
-## The 5 Key Equations
-
-### 1. Roofline Bottleneck
+### Roofline Bottleneck
 
 ```text
-T = max(FLOPs / Peak_effective, Bytes / BW_effective)
+T = max(F / R, D / B) + overhead
 ```
 
-If compute time > memory time, the workload is **compute-bound** (increase FLOP/s).
-If memory time > compute time, the workload is **memory-bound** (increase bandwidth).
+The compute time is work `F` divided by effective compute rate `R`. The memory time is transferred bytes `D` divided by effective bandwidth `B`. The larger of the two limits performance before launch overhead.
 
-### 2. Dense KV-Cache Footprint
+### Dense KV-Cache Footprint
 
 ```text
 KV_bytes = 2 x L x H_kv x D_head x S x B x bytes_per_elem
 ```
 
 `L` = layers, `H_kv` = KV heads, `D_head` = head dimension, `S` = sequence length, `B` = batch size, `bytes_per_elem` = activation element bytes (`2` for FP16/BF16, `1` for FP8/INT8).
-Factor of 2 accounts for both Key and Value tensors (PagedAttention eliminates contiguous over-reservation waste across variable-length sequences).
+The factor of two counts both keys and values. Paged allocation rounds each sequence up to a whole number of blocks.
 
-### 3. Ring AllReduce Communication
+### Ring AllReduce Communication
 
 ```text
 T_allreduce = 2(N-1)/N x M/BW + 2(N-1) x alpha
@@ -63,17 +56,19 @@ T_allreduce = 2(N-1)/N x M/BW + 2(N-1) x alpha
 `N` = workers, `M` = message bytes, `BW` = link bandwidth, `alpha` = per-message latency.
 As `N` grows large, the volume term approaches `2M/BW` (bandwidth-optimal).
 
-### 4. Chinchilla Scaling Law
+### Chinchilla Scaling Law
 
 ```text
-C = 6PD           (compute-optimal training cost)
-P* = sqrt(C/120)  (optimal parameter count for budget C)
+C ≈ 6PD
+P* ≈ sqrt(C/120)  if D ≈ 20P
 ```
 
-`P` = parameters, `D` = tokens, `C` = total FLOPs. Training is compute-optimal when
-`D ~ `{python} f"{_chinchilla_ratio}"`P` (`{python} f"{_chinchilla_ratio}"` tokens per parameter).
+For a dense transformer, multiplying trainable parameters `P` by training
+tokens `D` approximates the work in the parameterized layers. The factor
+of six counts forward and backward arithmetic. The second expression uses the
+Chinchilla token-to-parameter ratio as a design assumption.
 
-### 5. Carbon & Water Footprint
+### Carbon & Water Footprint
 
 ```text
 CO2_kg  = IT_Energy_kWh x PUE x Carbon_Intensity_gCO2/kWh / 1000
@@ -85,24 +80,17 @@ Carbon intensity varies by `{python} f"{_ci_ratio:.0f}x"` between Quebec (`{pyth
 
 ---
 
-## Efficiency Parameter Guide
+## Choosing an efficiency
 
-| Parameter | Description | Low | Typical | High |
-|-----------|-------------|-----|---------|------|
-| `efficiency` | MFU (fraction of peak FLOP/s achieved) | 0.10 | 0.30-0.50 | 0.55 |
-| `mfu` | Same as efficiency, used in fleet solvers | 0.10 | 0.35 | 0.50 |
-| Batch=1 inference | LLM decode (memory-bound) | 0.01 | 0.05 | 0.15 |
-| Batched inference | LLM prefill / CNN inference | 0.20 | 0.35 | 0.45 |
-| Training (single node) | Typical training loop | 0.20 | 0.40 | 0.50 |
-| Training (distributed) | Large cluster with comms | 0.15 | 0.30 | 0.45 |
-| FlashAttention | Fused attention kernel | 0.50 | 0.60 | 0.70 |
-| TinyML (MCU) | Microcontroller inference | 0.05 | 0.15 | 0.30 |
-
----
+The `efficiency` input derates the peak compute rate. In the serving model,
+memory traffic contributes its own latency term. Use the sustained efficiency
+of the compute kernels when calibrating that term. The MFU returned for a
+whole step includes time lost to memory traffic and launch overhead. In the
+fleet energy model, `mfu` enters a separate assumption about average power.
 
 ## Quick API Reference
 
-### 1. Single-Node Roofline
+### Single-Node Roofline
 
 ```python
 from mlsysim import Engine, Hardware, Models
@@ -119,7 +107,7 @@ profile = Engine.solve(
 #          .memory_footprint, .mfu, .energy, .feasible
 ```
 
-### 2. LLM Serving (Prefill + Decode)
+### LLM Serving (Prefill + Decode)
 
 ```python
 from mlsysim import Hardware, Models
@@ -136,7 +124,7 @@ result = ServingModel().solve(
 #          .total_memory_required, .feasible
 ```
 
-### 3. Distributed Training (3D Parallelism)
+### Distributed Training (3D Parallelism)
 
 ```python
 from mlsysim import Models, Systems
@@ -156,7 +144,7 @@ result = DistributedModel().solve(
 #          .bubble_fraction, .effective_throughput, .parallelism
 ```
 
-### 4. Compression (Quantization / Pruning)
+### Compression (Quantization / Pruning)
 
 ```python
 from mlsysim import Hardware, Models
@@ -169,13 +157,13 @@ result = CompressionModel().solve(
     target_bitwidth=4,          # 4, 8, 16
     baseline_precision="fp16",  # defaults to "fp32" if omitted
     group_size=128,             # optional FP16 group-scale overhead (4.125 b/w -> 3.88x)
-    accuracy_delta=-0.015,      # caller-supplied empirical quality delta (-1.5%)
+    accuracy_delta=-0.015,      # assumed change in the example task score
 )
 # Returns: CompressionResult with .compression_ratio, .compressed_size_gb,
 #          .memory_savings_pct, .inference_speedup, .estimated_accuracy_delta
 ```
 
-### 5. Sustainability and Economics
+### Sustainability and Economics
 
 ```python
 from mlsysim import Systems, Infrastructure
@@ -194,16 +182,16 @@ tco = EconomicsModel().solve(fleet, duration_days=365, mfu=0.4)
 
 ---
 
-## The 20 Walls + 2 Analysis Solvers at a Glance
+## Constraints and analysis tools
 
-`mlsysim.engine.walls.ALL_WALLS` contains 22 entries: 20 physical and operational walls across four tiers (rows 1–20) plus 2 cross-cutting sensitivity and inverse-synthesis solvers (rows 21–22).
+The `mlsysim.engine.walls.ALL_WALLS` registry groups the constraints and analysis tools by the quantity each one bounds.
 
-| # | Wall / Solver | One-Liner |
+| # | Wall / Solver | Quantity or mechanism |
 |---|---------------|-----------|
 | 1 | Compute | Peak FLOP/s ceiling of a single accelerator |
 | 2 | Memory | HBM capacity and bandwidth ceilings |
-| 3 | Software | Gap between peak and achieved FLOP/s (MFU) |
-| 4 | Serving | LLM inference: compute-bound prefill vs. memory-bound decode |
+| 3 | Software | Launch and framework overhead reduce the useful work completed per second |
+| 4 | Serving | Prompt length and batch size determine whether computation or memory traffic limits each phase |
 | 5 | Batching | Static batching wastes memory through KV-cache fragmentation |
 | 6 | Streaming | Wafer-scale shifts bottleneck from HBM to injection interconnect |
 | 7 | Tail Latency | P99 latency grows non-linearly as utilization approaches 1.0 |
@@ -227,18 +215,22 @@ tco = EconomicsModel().solve(fleet, duration_days=365, mfu=0.4)
 
 ## Hardware Quick Reference
 
+The registry peak is the reference arithmetic rate for the device. The hardware entry also lists the available precision-specific rates.
+
 ```{python}
 #| echo: false
-hw_rows = []
-for hw, access in [
-    (mlsysim.Hardware.Cloud.V100, "Hardware.Cloud.V100"),
-    (mlsysim.Hardware.Cloud.A100, "Hardware.Cloud.A100"),
-    (mlsysim.Hardware.Cloud.H100, "Hardware.Cloud.H100"),
-    (mlsysim.Hardware.Cloud.H200, "Hardware.Cloud.H200"),
-    (mlsysim.Hardware.Cloud.B200, "Hardware.Cloud.B200"),
-    (mlsysim.Hardware.Tiny.nRF52840, "Hardware.Tiny.nRF52840"),
-]:
-    peak = hw.compute.peak_flops.to("TFLOPs/s").magnitude
+#| output: asis
+print("| Device | Peak (TFLOP/s) | Memory | Bandwidth | TDP |")
+print("|---|---:|---:|---:|---:|")
+for hw in (
+    mlsysim.Hardware.Cloud.V100,
+    mlsysim.Hardware.Cloud.A100,
+    mlsysim.Hardware.Cloud.H100,
+    mlsysim.Hardware.Cloud.H200,
+    mlsysim.Hardware.Cloud.B200,
+    mlsysim.Hardware.Tiny.nRF52840,
+):
+    peak = hw.compute.peak_flops.m_as("TFLOPs/s")
     peak_str = f"{peak:,.0f}" if peak >= 1 else f"{peak:.6f}"
     cap_str = (
         f"{hw.memory.capacity.to('GiB').magnitude:.0f} GiB"
@@ -249,9 +241,7 @@ for hw, access in [
     bw_str = f"{bw_tbs:.2f} TB/s" if bw_tbs >= 0.01 else f"{hw.memory.bandwidth.to('MB/s').magnitude:.1f} MB/s"
     tdp_w = hw.tdp.to("W").magnitude
     tdp_str = f"{tdp_w:,.0f} W" if tdp_w >= 1 else f"{tdp_w * 1000:.0f} mW"
-    hw_rows.append([hw.name, peak_str, cap_str, bw_str, tdp_str, f"`{access}`"])
-
-table(["Accelerator", "Peak FP16 (TFLOP/s)", "Memory", "Bandwidth", "TDP", "Access"], hw_rows)
+    print(f"| {hw.name} | {peak_str} | {cap_str} | {bw_str} | {tdp_str} |")
 ```
 
 ---
@@ -260,7 +250,9 @@ table(["Accelerator", "Peak FP16 (TFLOP/s)", "Memory", "Bandwidth", "TDP", "Acce
 
 ```{python}
 #| echo: false
-model_rows = []
+#| output: asis
+print("| Model registry path | Parameters | Architecture |")
+print("|---|---:|---|")
 for m, access in [
     (mlsysim.Models.Vision.ResNet50, "Models.Vision.ResNet50"),
     (mlsysim.Models.Language.Llama3_8B, "Models.Language.Llama3_8B"),
@@ -271,19 +263,16 @@ for m, access in [
 ]:
     p = m.parameters.to("dimensionless").magnitude
     if p >= 1e9:
-        p_str = f"{p / 1e9:.2f}B".rstrip("0").rstrip(".") + ("B" if not f"{p / 1e9:.2f}".rstrip("0").rstrip(".").endswith("B") else "")
         p_str = f"{p / 1e9:g}B"
     elif p >= 1e6:
         p_str = f"{p / 1e6:.1f}M"
     else:
         p_str = f"{p / 1e3:.0f}K"
-    model_rows.append([m.name, p_str, m.architecture, f"`{access}`"])
-
-table(["Model", "Parameters", "Architecture", "Access"], model_rows)
+    print(f"| `{access}` | {p_str} | {m.architecture} |")
 ```
 
 ---
 
 ## Textbook & Curriculum Cross-Links
 
-See the [Cross-Volume Physics & Chapter Map](../curriculum-map.qmd) and [The 20 Laws Explained](../laws-explained.qmd) for direct links from every equation, wall, and solver above to its corresponding textbook chapter, study sheet, and lecture slide deck.
+See the [Cross-Volume Physics & Chapter Map](../curriculum-map.qmd) and [Physical and economic constraints](../laws-explained.qmd) for direct links from every equation, wall, and solver above to its corresponding textbook chapter, study sheet, and lecture slide deck.

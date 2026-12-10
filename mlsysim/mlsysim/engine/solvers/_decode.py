@@ -65,7 +65,7 @@ def decode_step(
     (bibliography key: pope2023efficiently), https://arxiv.org/abs/2211.05102.
     See ServingModel.solve for the public contract and executable example.
     """
-    peak = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops)
+    peak = hardware.peak_for_precision(precision)
     validate_positive(peak, "decode peak FLOP/s")
     validate_positive(hardware.memory.bandwidth, "decode memory bandwidth")
     linear = model.lower(bytes_per_element).total_ops * batch_size * query_tokens

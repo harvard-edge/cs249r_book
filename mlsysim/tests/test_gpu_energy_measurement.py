@@ -638,7 +638,13 @@ def test_work_seconds_count_flops_as_serving_model_does():
     hardware = analysis.resolve("Hardware.Cloud.H100")
     ttft = ServingModel().solve(model, hardware, seq_len=128, batch_size=1, precision="fp16", efficiency=0.5).ttft
     work = analysis.work_seconds(plan, config, "prefill")
-    assert work / 0.5 + hardware.dispatch_tax.m_as("s") == pytest.approx(ttft.m_as("s"), rel=1e-9)
+    # The measured-workload reference counts FLOPs independently of wall time.
+    query = config["prompt_tokens"]
+    params, width = model.parameters.m_as("param"), model.heads * model.head_width
+    expected_flops = 2 * params * query + 2 * model.layers * width * query**2
+    assert work * hardware.peak_for_precision("fp16").m_as("flop/s") == pytest.approx(expected_flops)
+    weight_seconds = 2 * params / hardware.memory.bandwidth.m_as("byte/s")
+    assert max(work / 0.5, weight_seconds) + hardware.dispatch_tax.m_as("s") == pytest.approx(ttft.m_as("s"), rel=1e-9)
     # A decode step is one token per sequence: about 2 x parameters FLOPs at batch 1.
     decode_flops = analysis.work_seconds(plan, config, "decode") * hardware.compute.peak_flops.m_as("flop/s")
     assert decode_flops == pytest.approx(2 * model.parameters.magnitude, rel=0.01)

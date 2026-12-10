@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, localcontext
 
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_positive
@@ -169,9 +170,19 @@ def calc_zero_failure_sample_size(target_lower_bound: float, confidence: float =
         raise ValueError("target_lower_bound must be in (0, 1).")
     if not (0.0 < confidence < 1.0):
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    alpha = 1.0 - confidence
-    n = math.ceil(math.log(alpha) / math.log(target_lower_bound) - 1e-12)
-    return int(n)
+    # If the logarithm ratio is near an integer, rounding it down can leave
+    # the claimed confidence unsupported by the selected number of trials.
+    estimate = math.log1p(-confidence) / math.log(target_lower_bound)
+    if abs(estimate - round(estimate)) > 2 * math.ulp(estimate):
+        return math.ceil(estimate)
+    with localcontext() as context:
+        context.prec = 80
+        target = Decimal.from_float(float(target_lower_bound))
+        alpha = 1 - Decimal.from_float(float(confidence))
+        n = max(1, math.ceil(alpha.ln() / target.ln()))
+        if n > 1 and target ** (n - 1) <= alpha:
+            return n - 1
+        return n + int(target**n > alpha)
 
 
 def calc_shielded_system_hazard_rate(brain_hazard_rate, shield_coverage: float, shield_hw_failure_rate=None):

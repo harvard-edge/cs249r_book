@@ -33,6 +33,69 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
+## v0.3.3 (2026-12-10)
+
+This release corrects calculations that affect memory fit, time to first
+token, training work, and fleet sizing. Recompute stored results when
+upgrading a course exercise, experiment, or capacity plan from 0.3.2.
+
+### Modeling corrections
+
+- A prefill chunk takes at least the time to read its active weights on
+  the prefill device. This bound matters for short and mostly cached
+  prompts. The first generated token arrives at the end of prefill.
+  Replica sizing now uses the time to complete an entire batch of requests.
+- Training memory separates saved activations from pipeline transfer
+  buffers. Each buffer holds one microbatch. The revised accounting changes
+  the memory-fit conclusion for the paper's Llama 3 405B example.
+- Transformer training distinguishes a registry FLOP count for a whole
+  sequence from one for a single token. Hardware calculations consult the
+  rate registered for the requested precision. Parallel layout searches
+  use that precision when testing memory fit.
+- Queue waits retain the difference between arrival and service rates near
+  saturation. Reliability and reviewer-panel calculations retain small
+  probabilities that previously rounded to zero.
+- Reported ZeRO traffic excludes the rank's own shard. Overlap between
+  compute and communication is limited by the time spent on backward compute.
+- Energy accounting distinguishes missing power data from a specified
+  zero-watt device. Check `PerformanceProfile.energy_available` before
+  using batch energy. When energy is unavailable, Python reports NaN
+  joules and JSON reports `null`. Carbon accounting distinguishes emissions
+  from operating equipment and emissions attributed to its manufacture.
+
+### Other behavior changes
+
+- Data-parallel communication is no longer divided by the number of
+  gradient-accumulation steps, because the node step already covers every
+  microstep. Step times with accumulation rise accordingly.
+- Parallel layout searches can pick different layouts. Hidden
+  communication is capped by backward compute, the objective is scaling
+  efficiency times node MFU, and an error in one candidate now propagates
+  instead of being skipped.
+- Tensor-parallel collectives charge their startup once per microbatch, and
+  full recomputation adds the two forward collectives.
+- KV-cache sizing uses the model's own cache layout. Models with latent
+  attention, such as DeepSeek-V3, now size their compressed cache instead of
+  raising an error.
+- Sustainability and economics models raise an error for an accelerator
+  without a TDP instead of substituting the H100's. The distributed solver
+  rejects more pipeline stages than layers and congestion or straggler
+  factors below 1.
+- An infeasible serving result reports an active batch size of 0, and the
+  SLO headroom ratio is infinite when the queue is unstable.
+- `calc_fleet_tco` treats a Pint duration by its physical length in any
+  unit, so `Q_(1, "year")` is a 365.25-day year, the same as 12 months.
+  A bare number of years still means 365-day years.
+
+### Command line and documentation
+
+Fleet plans pass their sequence length through to the calculation. The CLI
+reports an infeasible batching search through its exit status, and the
+combined registry listing emits a single JSON document. The
+documentation opens with an executable roofline example and identifies
+which benchmark comparisons supply an efficiency assumption. The paper,
+tutorials, and code examples use the corrected calculations.
+
 ## v0.3.2 (2026-11-25)
 
 This patch release adds measured-energy and time-shifting models contributed by

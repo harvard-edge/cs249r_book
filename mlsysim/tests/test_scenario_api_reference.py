@@ -32,7 +32,8 @@ def test_scenario_reference_discovers_classes_and_public_properties(tmp_path, mo
     assert API_BUILD.scenario_contracts() == {"NewScenario": ["latency"]}
 
 
-def test_scenario_reference_rejects_missing_exact_member_anchor(monkeypatch):
+def test_scenario_reference_rejects_missing_exact_member_anchor(tmp_path, monkeypatch):
+    monkeypatch.setattr(API_BUILD, "API", tmp_path)
     monkeypatch.setattr(API_BUILD, "scenario_contracts", lambda: {"NewScenario": ["latency"]})
     # Isolate the scenario check from unrelated registry/solver coverage.
     monkeypatch.setattr(API_BUILD.importlib, "import_module", lambda name: SimpleNamespace(__all__=[]))
@@ -45,6 +46,15 @@ def test_scenario_reference_rejects_missing_exact_member_anchor(monkeypatch):
     anchors.remove(name)
     assert API_BUILD.check() == [name]
 
+    # A member listed in a table needs a target on its own page, even if
+    # another page elsewhere in the reference happens to use the same ID.
+    anchors.add(name)
+    page = tmp_path / "example.qmd"
+    page.write_text(f"[latency](#{name}.latency)\n")
+    assert API_BUILD.check() == [f"example.qmd#{name}.latency"]
+    page.write_text(page.read_text() + f"## latency {{ #{name}.latency }}\n")
+    assert API_BUILD.check() == []
+
 
 def test_scenario_module_marker_expands_to_class_pages(monkeypatch):
     monkeypatch.setattr(API_BUILD, "scenario_contracts", lambda: {"ZScenario": [], "AScenario": []})
@@ -54,11 +64,16 @@ def test_scenario_module_marker_expands_to_class_pages(monkeypatch):
     assert len(scenarios) == 1
     assert scenarios[0]["contents"] == [
         {"kind": "page", "flatten": True, "path": "engine.scenario_types.AScenario", "contents": [
-            {"name": "engine.scenario_types.AScenario", "include_empty": True}]},
+            {"name": "engine.scenario_types.AScenario", "include_empty": True, "exclude": ["model_config"]}]},
         {"kind": "page", "flatten": True, "path": "engine.scenario_types.ZScenario", "contents": [
-            {"name": "engine.scenario_types.ZScenario", "include_empty": True}]},
+            {"name": "engine.scenario_types.ZScenario", "include_empty": True, "exclude": ["model_config"]}]},
     ]
     assert sections[-1] is scenarios[0], "Keep scenario tables off the API landing page."
+    workload = next(
+        entry for section in sections for entry in section["contents"]
+        if isinstance(entry, dict) and entry.get("path") == "models.types.Workload"
+    )
+    assert "models.types.Workload.effective_compute_parameters" in workload["contents"]
 
 
 def test_scenario_page_format_keeps_anchors_and_exposes_input_contract(tmp_path, monkeypatch):

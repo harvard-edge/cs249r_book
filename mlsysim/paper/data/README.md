@@ -67,11 +67,30 @@ on the same board. `../scripts/compare_gpu_energy_seeds.py` pairs the runs.
 The per-trial records (`trials.jsonl`, about 34 MB) of these three tests are
 not committed, to keep the repository small. Each run's `manifest.json` stays
 and records the SHA-256 of its `trials.jsonl`, so a copy of the records can be
-checked against it. The records are in the commits of pull request #2208 on
-GitHub. With them in place, `analyze_gpu_energy.py --check --root <folder>`
-and the two comparison scripts with `--check` replay the committed summaries;
-`make publication-check` replays `gpu-energy/` only. Without the records,
-these scripts stop with an error and write nothing, with or without `--check`.
+checked against it. The records are available at [the archived measurement
+commit](https://github.com/harvard-edge/cs249r_book/tree/b50b788ba87a2174233c394bf052b8ff214a83cb/mlsysim/paper/data).
+From the root of a fresh checkout, recover the trial files while retaining the
+release's plans, summaries, and scripts:
+
+```sh
+git fetch https://github.com/harvard-edge/cs249r_book.git refs/pull/2208/head
+archive=b50b788ba87a2174233c394bf052b8ff214a83cb
+git ls-tree -r --name-only "$archive" -- mlsysim/paper/data/gpu-energy-workloads \
+  mlsysim/paper/data/gpu-energy-boards mlsysim/paper/data/gpu-energy-seeds |
+  while IFS= read -r trial_file; do
+    case "$trial_file" in */trials.jsonl) git show "$archive:$trial_file" > "$trial_file" ;; esac
+  done
+cd mlsysim
+for study in gpu-energy-workloads gpu-energy-boards gpu-energy-seeds/seed-2193 gpu-energy-seeds/seed-2198; do
+  PYTHONPATH=. python paper/scripts/analyze_gpu_energy.py --check --root "paper/data/$study" || exit 1
+done
+PYTHONPATH=. python paper/scripts/compare_gpu_energy_boards.py --check
+PYTHONPATH=. python paper/scripts/compare_gpu_energy_seeds.py --check
+```
+
+The analysis verifies each run's trial-file SHA-256 before recomputing the
+summary. The regular publication check replays the trials in `gpu-energy/`,
+which ship with the release.
 
 `serverless-gpu-energy/` has per-run GPU energy measurements from Modal
 serverless GPUs (T4 to B200): idle power with a model loaded, cold starts,

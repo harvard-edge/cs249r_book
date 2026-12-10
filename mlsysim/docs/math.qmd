@@ -399,23 +399,21 @@ Tensor, pipeline, and expert parallelism first shard the model states across mod
 
 LLM autoregressive inference has two physically distinct phases. Capacity planning depends on knowing which phase dominates.
 
-### 4.1 Pre-fill Phase (Compute-Bound)
+### 4.1 Prefill and time to first token
 
-The initial forward pass processes all prompt tokens in parallel, combining linear projection work ($2 P S B$) with quadratic self-attention matrix products across $L$ layers of attention width $d_{\text{attn}}$:
+A prefill pass processes the new prompt tokens together and reads the active weights once. Let $S$ be the number of new tokens, $S_c$ the cached prefix length, and $B$ the number of requests in the batch. Under causal attention, each new token attends to the cached prefix and, on average, half of the new tokens. The modeled work in FLOPs is
 
 $$
-\text{TTFT} = \frac{\left(2 P S + c_{\text{attn}} L d_{\text{attn}} S^2\right) B}{\text{Peak\_FLOP/s} \times \eta} + \text{Dispatch\_Tax}
+F_{\text{prefill}} = 2 P_{\text{active}} S B + 4 L d_{\text{attn}} B S (S_c+S/2).
 $$
 
-| Symbol | Meaning |
-|:-------|:--------|
-| $P$ | Number of model parameters |
-| $S$ | New prompt tokens processed ($S - S_{\text{cache}}$ when prefix caching is active) |
-| $B$ | Batch size |
-| $L, d_{\text{attn}}$ | Transformer layer count and query-attention width ($H \times d_{\text{head}}$) |
-| $c_{\text{attn}}$ | $2$ for causal autoregressive attention (`causal=True`, default); $4$ for full bidirectional attention (`causal=False`) |
+For bidirectional attention the key length is $S_c + S$. Here $L$ is the number of layers and $d_{\text{attn}}$ is the total width of the query heads. At effective compute rate $\eta R$ and peak memory bandwidth $\beta$, the single-pass time is
 
-The linear factor of 2 counts both the multiply and the add in each multiply-accumulate (MAC) operation; causal masking halves the $4 L d_{\text{attn}} S^2$ full-matrix $\mathbf{Q}\mathbf{K}^\top$ and $\mathbf{A}\mathbf{V}$ products over an uncached prompt (with cached prefix $S_{\text{cache}} > 0$, each new query also attends across the cached keys).
+$$
+\mathrm{TTFT} = \max\!\left(\frac{F_{\text{prefill}}}{\eta R}, \frac{W_{\text{active}}}{\beta}\right) + T_{\text{dispatch}}.
+$$
+
+A short or mostly cached prompt can spend longer reading weights than executing the remaining FLOPs. For dense models, $W_{\text{active}}$ is the resident weight footprint at the selected precision. For a mixture of experts, the model uses the fraction active for one token. If tokens select different experts, their combined weight traffic can be higher. The estimate assumes the weights come from device memory and omits activation and KV-cache traffic during prefill.
 
 ### 4.2 Decoding Phase (Compute and Memory Bounds) {#sec-decode}
 
@@ -495,7 +493,7 @@ $$
 
 $$
 \text{TTFT}_{\text{chunked}} =
-\text{TTFT}_{\text{compute}} + C \times \text{Dispatch\_Tax}
+\sum_{i=1}^{C} T_{\text{chunk},i}
 $$
 
 $$
@@ -503,7 +501,7 @@ $$
 \max_i\left(T_{\text{chunk},i}\right)
 $$
 
-Here $T_{\text{chunk},i}$ is the compute time for chunk $i$ plus one dispatch tax.
+Each chunk time uses the larger of its own compute time and an active-weight read, followed by one dispatch. The weight read repeats even for a short final chunk.
 
 | Symbol | Meaning |
 |:-------|:--------|
@@ -512,7 +510,7 @@ Here $T_{\text{chunk},i}$ is the compute time for chunk $i$ plus one dispatch ta
 | $S_{\text{cache}}$ | Prompt tokens already covered by prefix caching |
 | $S_{\text{chunk}}$ | Maximum prefill tokens admitted per scheduler iteration |
 
-This estimates a coarse scheduling proxy used by chunked-prefill systems: smaller chunks do not reduce total prefill compute, but they reduce the largest decode stall caused by a co-scheduled prefill. MLSys·im does not implement Sarathi-Serve's full scheduler. Disaggregated systems such as Splitwise and DistServe mitigate prefill/decode interference by assigning the phases to separate resources, trading scheduler interference for KV-cache transfer and resource-partitioning costs [@agrawal2025; @patel2024; @zhong2024distserve].
+This estimates a coarse scheduling proxy used by chunked-prefill systems: smaller chunks do not reduce total prefill compute, but they can reduce the largest single-chunk stall until the weight read sets its floor. MLSys·im does not implement Sarathi-Serve's full scheduler. Disaggregated systems such as Splitwise and DistServe mitigate prefill/decode interference by assigning the phases to separate resources, trading scheduler interference for KV-cache transfer and resource-partitioning costs [@agrawal2025; @patel2024; @zhong2024distserve].
 
 ### 4.5 KV Allocation and Batch Capacity {#sec-batching}
 
@@ -580,13 +578,13 @@ Kwon et al. profile contiguous pre-allocation and find that only 20.4% to 38.2% 
 Capacity planning composes three first-order quantities:
 
 1. base request latency from `ServingModel`;
-2. per-replica token throughput from `ContinuousBatchingModel`;
+2. active requests per replica from `ContinuousBatchingModel`;
 3. queueing delay from `TailLatencyModel`.
 
-For an average response length $G$ tokens and per-replica decode throughput $R_{\text{tok}}$, the first-order request capacity is:
+For a response of $G \ge 1$ tokens, prefill emits the first token. The remaining $G-1$ tokens each cost one inter-token interval. A replica serving $B$ active requests completes the batch in $T_{\text{base}}$ seconds under the assumed sequential prefill and decode schedule.
 
 $$
-Q_{\text{replica}} = \frac{R_{\text{tok}}}{G}
+T_{\text{base}} = \text{TTFT} + (G-1)\,\text{ITL}, \qquad Q_{\text{replica}} = \frac{B}{T_{\text{base}}}
 $$
 
 The required replica count is the smallest $c$ such that traffic intensity remains stable and:
@@ -596,7 +594,7 @@ P99_{\text{request}} \approx T_{\text{base}} + P99_{\text{queue}}(Q, Q_{\text{re
 \le T_{\text{target}}
 $$
 
-Per-replica throughput $R_{\text{tok}}$ comes from paged allocation in [KV Allocation and Batch Capacity](#sec-batching), so passing `mean_request_tokens` below `max_seq_len` raises the batch each replica can hold. Base latency is then evaluated at the mean request length. This is deliberately a capacity model. It does not simulate request arrivals, preemption, or scheduler internals.
+The per-replica batch size $B$ comes from paged allocation in [KV Allocation and Batch Capacity](#sec-batching), so passing `mean_request_tokens` below `max_seq_len` raises the batch each replica can hold. Base latency is then evaluated at the mean request length. This is deliberately a capacity model. It does not simulate request arrivals, preemption, or scheduler internals.
 
 ### 4.7 Serving Cost Dominance
 

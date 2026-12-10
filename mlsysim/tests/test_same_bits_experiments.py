@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from mlsysim.labs.experiments import same_bits_experiments
 from mlsysim.labs.experiments.same_bits_experiments import (
     ORDERS,
     TRACKS,
@@ -66,6 +67,23 @@ def test_batch_changes_bits_only_when_the_split_changes():
         assert (result["digest_alone"] == result["digest_batched"]) == same_split
     for batch in (4, 16, 32):
         assert batch_contrast(batch, policy="invariant")["outputs_differing"] == 0
+
+
+def test_request_batching_preserves_the_hidden_state_before_the_tested_projection(monkeypatch):
+    model = same_bits_experiments.TinyLM()
+    prompts = list(range(16))
+    states = []
+
+    def capture_output_input(model, h, mode, policy, dtype):
+        states.append(h.copy())
+        return np.zeros((len(h), model.vocab))
+
+    monkeypatch.setattr(same_bits_experiments, "logits", capture_output_input)
+    same_bits_experiments.decode(model, prompts, 1, 1, "float", "throughput")
+    individual = np.concatenate(states)
+    states.clear()
+    same_bits_experiments.decode(model, prompts, 1, len(prompts), "float", "throughput")
+    np.testing.assert_array_equal(states[0], individual)
 
 
 def test_throughput_kernel_changes_greedy_text_and_both_contracts_remove_it():

@@ -212,6 +212,7 @@ class TrainingMemoryModel(ForwardModel):
         trainable_fraction: float = 1.0,
         communication_buffer_fraction: float = 0.05,
         sequence_parallel: bool = True,
+        pipeline_microbatches: int = 1,
     ) -> TrainingMemoryResult:
         """Estimate per-accelerator training memory from local state and activations.
 
@@ -242,7 +243,8 @@ class TrainingMemoryModel(ForwardModel):
         zero_stage : {0, 1, 2, 3}, optional
             Cumulative DP sharding: optimizer state, then gradients, then weights.
         gradient_accumulation_steps : int, optional
-            Positive number of sequential microbatches per update.
+            Sequential accumulation steps per optimizer update. Activations from
+            one accumulation step can be freed before the next starts.
         trainable_fraction : float, optional
             Fraction in [0, 1] receiving gradients and optimizer state.
         communication_buffer_fraction : float, optional
@@ -250,6 +252,11 @@ class TrainingMemoryModel(ForwardModel):
         sequence_parallel : bool, optional
             If true, split stored activations across the TP group. If false,
             retain the unsharded activation estimate as a conservative bound.
+        pipeline_microbatches : int, optional
+            Microbatches per replica within one accumulation step. Under the
+            one-forward/one-backward schedule (1F1B), the first stage can retain
+            activations for up to min(pp_size, pipeline_microbatches) microbatches.
+            Its send and receive buffers each hold only the largest microbatch.
 
         Returns
         -------
@@ -269,8 +276,8 @@ class TrainingMemoryModel(ForwardModel):
         communication_buffers. Parameter state first shards via
         ``model.sharded_parameter_count(tp_size, pp_size, ep_size)`` (splitting
         shared MoE parameters by ``TP * PP`` and routed experts by ``TP * PP * EP``);
-        ZeRO then divides selected terms by DP. Local microbatch is
-        max(1, ceil(global_batch / (DP * accumulation_steps))). Layers per stage
+        ZeRO then divides selected terms by DP. Split the slowest replica's
+        accumulation step across the specified pipeline microbatches. Layers per stage
         are max(1, ceil(layers / PP)). Activation bytes follow
         ``calc_activation_memory`` and divide by TP when sequence parallelism
         is enabled. Buffers contain a gradient fraction plus send/receive
@@ -301,6 +308,20 @@ class TrainingMemoryModel(ForwardModel):
         True
         >>> result.feasible == (result.total_memory <= result.available_memory)
         True
+
+        With two stages, both microbatches can retain activations at once.
+        Splitting one batch into two halves the pipeline buffer when the
+        gradient staging buffer is disabled.
+
+        >>> solve = TrainingMemoryModel().solve
+        >>> args = (Models.Language.Llama3_8B, Hardware.Cloud.H100)
+        >>> setup = dict(batch_size=2, seq_len=128, pp_size=2, communication_buffer_fraction=0)
+        >>> one = solve(*args, **setup, pipeline_microbatches=1)
+        >>> two = solve(*args, **setup, pipeline_microbatches=2)
+        >>> two.activations == one.activations
+        True
+        >>> two.communication_buffers * 2 == one.communication_buffers
+        True
         """
         from ...core._validation import validate_at_least, validate_range
         from ...physics import calc_activation_memory
@@ -318,6 +339,7 @@ class TrainingMemoryModel(ForwardModel):
         validate_at_least(dp_size, 1, "dp_size")
         validate_at_least(ep_size, 1, "ep_size")
         validate_at_least(gradient_accumulation_steps, 1, "gradient_accumulation_steps")
+        validate_at_least(pipeline_microbatches, 1, "pipeline_microbatches")
         validate_range(trainable_fraction, 0.0, 1.0, "trainable_fraction")
         validate_range(communication_buffer_fraction, 0.0, 1.0, "communication_buffer_fraction")
         if zero_stage not in {0, 1, 2, 3}:
@@ -354,13 +376,20 @@ class TrainingMemoryModel(ForwardModel):
         # Global batch -> what one rank holds at once: divide by DP replicas, then
         # by accumulation steps (each micro-step's activations are freed before
         # the next), and never below one sample.
-        local_microbatch = max(1, math.ceil(batch_size / (dp_size * gradient_accumulation_steps)))
+        local_samples = math.ceil(batch_size / (dp_size * gradient_accumulation_steps))
+        samples_per_microbatch, remainder = divmod(local_samples, pipeline_microbatches)
+        largest_microbatch = samples_per_microbatch + int(remainder > 0)
+        # With an uneven split, each of the first remainder microbatches has
+        # one extra sample. Summing the largest live microbatches bounds the
+        # saved activations while preserving the replica's sample count.
+        in_flight = min(pp_size, pipeline_microbatches)
+        live_samples = samples_per_microbatch * in_flight + min(in_flight, remainder)
         layers_per_stage = max(1, math.ceil(model.layers / pp_size))
         hidden_dim = model.hidden_dim or 4096
         activations = calc_activation_memory(
             n_layers=layers_per_stage,
             seq_len=seq_len,
-            batch_size=local_microbatch,
+            batch_size=live_samples,
             hidden_dim=hidden_dim,
             n_heads=getattr(model, "heads", None),
             precision_bytes=bpp,
@@ -378,7 +407,7 @@ class TrainingMemoryModel(ForwardModel):
         if pp_size > 1:
             # Pipeline boundary activations: one send + one receive buffer, each
             # holding a microbatch's worth of hidden states at the stage boundary.
-            pipeline_buffer = 2 * local_microbatch * seq_len * hidden_dim * bpp * ureg.byte
+            pipeline_buffer = 2 * largest_microbatch * seq_len * hidden_dim * bpp * ureg.byte
         communication_buffers = grad_bucket + pipeline_buffer
 
         total_memory = (weights + gradients + optimizer_state + activations + communication_buffers).to("GB")
@@ -603,11 +632,14 @@ class TrainingRunModel(ForwardModel):
         True
         """
         from ..results import TrainingRunResult
+        from ...core._validation import validate_nonnegative, validate_positive, validate_range
         from ...physics.performance import dTime
         from ...physics.transformer import calc_transformer_training_flops
 
         hardware = fleet.node.accelerator
-        peak = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops)
+        peak = hardware.peak_for_precision(precision)
+        validate_positive(scaling_efficiency, "scaling_efficiency")
+        validate_range(scaling_efficiency, 0.0, 1.0, "scaling_efficiency")
         n_tokens = tokens if tokens is not None else model.training_tokens
         flops = calc_transformer_training_flops(model.parameters, n_tokens)
         n = fleet.total_accelerators
@@ -617,6 +649,7 @@ class TrainingRunModel(ForwardModel):
         t_scaled = t
         stages = {}
         for name, fraction in overheads.items():
+            validate_nonnegative(fraction, f"overheads[{name!r}]")
             t = t * (1 + fraction)
             stages[name] = t
         return TrainingRunResult(

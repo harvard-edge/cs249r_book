@@ -124,6 +124,8 @@ def calc_mtbf_cluster(component_mtbf_hours, n_components, correlation_factor=1.0
     """
     validate_at_least(n_components, 1, "n_components")
     mtbf = _ensure_unit(component_mtbf_hours, ureg.hour, "component_mtbf_hours")
+    validate_positive(mtbf, "component_mtbf_hours")
+    validate_positive(correlation_factor, "correlation_factor")
     return (mtbf / n_components * correlation_factor).to(ureg.hour)
 
 
@@ -193,10 +195,29 @@ def calc_mtbf_node(
     gpu = _ensure_unit(gpu_mtbf_h, ureg.hour, "gpu_mtbf_h")
     nic = _ensure_unit(nic_mtbf_h, ureg.hour, "nic_mtbf_h")
     psu = _ensure_unit(psu_mtbf_h, ureg.hour, "psu_mtbf_h")
+    for count, name in ((n_gpus, "n_gpus"), (n_nics, "n_nics"), (n_psus, "n_psus"), (n_other, "n_other")):
+        validate_nonnegative(count, name)
+    for lifetime, name in ((gpu, "gpu_mtbf_h"), (nic, "nic_mtbf_h"), (psu, "psu_mtbf_h")):
+        validate_positive(lifetime, name)
     rate = n_gpus / gpu + n_nics / nic + n_psus / psu
-    if other_mtbf_h is not None and n_other > 0:
-        rate += n_other / _ensure_unit(other_mtbf_h, ureg.hour, "other_mtbf_h")
+    if n_other > 0:
+        if other_mtbf_h is None:
+            raise ValueError("other_mtbf_h is required when n_other is positive")
+        other = _ensure_unit(other_mtbf_h, ureg.hour, "other_mtbf_h")
+        validate_positive(other, "other_mtbf_h")
+        rate += n_other / other
+    if not rate:
+        raise ValueError("at least one failure-critical component is required")
     return (1.0 / rate).to(ureg.hour)
+
+
+def _at_least_one_event(probability, exposure):
+    """Complement hourly or per-replica survival without rounding small events away."""
+    if exposure == 0 or probability == 0:
+        return 0.0
+    if probability == 1:
+        return 1.0
+    return -math.expm1(exposure * math.log1p(-probability))
 
 
 def calc_availability_stacked(single_availability, n_replicas):
@@ -233,7 +254,9 @@ def calc_availability_stacked(single_availability, n_replicas):
     >>> calc_availability_stacked(0.9, 2) > calc_availability_stacked(0.9, 1)
     True
     """
-    return 1.0 - (1.0 - single_availability) ** n_replicas
+    validate_range(single_availability, 0.0, 1.0, "single_availability")
+    validate_at_least(n_replicas, 1, "n_replicas")
+    return _at_least_one_event(float(single_availability), n_replicas)
 
 
 def calc_failure_probability(mtbf, job_duration):
@@ -289,7 +312,7 @@ def calc_failure_probability(mtbf, job_duration):
         ratio = job_duration.to(ureg.second).magnitude / mtbf.to(ureg.second).magnitude
     else:
         ratio = job_duration / mtbf
-    return 1.0 - math.exp(-ratio)
+    return -math.expm1(-ratio)
 
 
 def calc_all_up_availability(availability, n_components):
@@ -327,6 +350,7 @@ def calc_all_up_availability(availability, n_components):
     True
     """
     validate_at_least(n_components, 1, "n_components")
+    validate_range(availability, 0.0, 1.0, "availability")
     return float(availability) ** n_components
 
 
@@ -364,6 +388,8 @@ def calc_downtime(availability, interval):
     >>> calc_downtime(1.0, 24 * ureg.hour).m_as("hour")
     0.0
     """
+    validate_range(availability, 0.0, 1.0, "availability")
+    validate_nonnegative(interval, "interval")
     return (1 - float(availability)) * interval
 
 
@@ -414,6 +440,7 @@ def calc_checkpoint_waste(write_time, interval, mtbf):
     delta = _ensure_unit(write_time, ureg.second, "write_time")
     tau = _ensure_unit(interval, ureg.second, "interval")
     mtbf_q = _ensure_unit(mtbf, ureg.second, "mtbf")
+    validate_nonnegative(delta, "write_time")
     validate_positive(tau, "interval")
     validate_positive(mtbf_q, "mtbf")
     return float((delta / tau + tau / (2 * mtbf_q)).to("").magnitude)
@@ -464,7 +491,7 @@ def calc_step_event_probability(rate_per_device_hour, n_devices, step_time):
     step = _ensure_unit(step_time, ureg.second, "step_time")
     validate_nonnegative(step, "step_time")
     exposure = n_devices * step.m_as(ureg.hour)
-    return 1.0 - (1.0 - float(rate_per_device_hour)) ** exposure
+    return _at_least_one_event(float(rate_per_device_hour), exposure)
 
 
 def calc_probe_detection_window(interval, timeout, failure_threshold):

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Dict
 
 from ..results import CoolantFlowResult, OutageCostResult, PowerTransientResult
+from ...core._validation import validate_nonnegative, validate_range
 from ...core.types import Quantity
 from ...physics.constants import (
     AIR_DENSITY_SEA_LEVEL,
@@ -229,6 +230,12 @@ class OutageCostModel(ForwardModel):
         >>> r.job_cost == 4 * r.direct_cost
         True
         """
+        validate_nonnegative(job_devices, "job_devices")
+        validate_range(failed_devices, 0, job_devices, "failed_devices")
+        validate_nonnegative(device_hour_rate, "device_hour_rate")
+        validate_nonnegative(repair_time, "repair_time")
+        for name, rollback_time in (rollback_times or {}).items():
+            validate_nonnegative(rollback_time, f"rollback_times[{name!r}]")
         rate = device_hour_rate.to("dollar/hour").magnitude
         hours = repair_time.to("hour").magnitude
         rollback = {k: job_devices * rate * (hours + t.to("hour").magnitude)
