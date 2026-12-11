@@ -284,9 +284,9 @@ def is_ladder():
         return rf"{mantissa}$\times10^{{{int(exponent)}}}$"
 
     rows = [
-        ("Plain Monte Carlo", result.monte_carlo_runs, SLATE, scientific(result.monte_carlo_runs)),
-        ("Zero-failure campaign", result.zero_failure_runs, AMBER, scientific(result.zero_failure_runs)),
-        ("Importance sampling", result.importance_runs, GREEN, f"{result.importance_runs:,.0f}"),
+        ("Plain MC (10% RSE)", result.monte_carlo_runs, SLATE, scientific(result.monte_carlo_runs)),
+        ("Zero failures (95% bound)", result.zero_failure_runs, AMBER, scientific(result.zero_failure_runs)),
+        ("Importance sampling (10% RSE)", result.importance_runs, GREEN, f"{result.importance_runs:,.0f}"),
     ]
     for step in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(4.8, 1.8))
