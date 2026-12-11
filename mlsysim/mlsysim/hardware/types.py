@@ -540,12 +540,20 @@ class HardwareNode(BaseModel):
         Quantity
             Peak throughput in the registered operation/time unit.
 
+        Raises
+        ------
+        ValueError
+            If the device declares ``compute.supported_precisions`` and the
+            requested format is not among them (TPU v1 executes INT8 only).
+
         Notes
         -----
         Equation: select the first matching ceiling, with the generic peak as fallback.
         Assumptions: a registered dense 16-bit rate can proxy a missing FP16
         or BF16 rate. Other absent formats use the generic device ceiling.
-        Excludes: native instruction support, activation precision conversion,
+        Native support is checked only when the device declares
+        ``supported_precisions``.
+        Excludes: activation precision conversion,
         structured sparsity unless explicitly selected, and achieved throughput.
 
         References

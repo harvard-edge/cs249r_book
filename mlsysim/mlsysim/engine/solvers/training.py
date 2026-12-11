@@ -53,8 +53,9 @@ class CheckpointModel(ForwardModel):
             Device with storage bandwidth in bytes/second. Missing or zero storage
             bandwidth uses the declared fallback in ``engine.calibration``.
         optimizer : str, optional
-            ``"adam"`` selects mixed-precision Adam checkpoint bytes; other names
-            use the SGD convention. Gradients are not persisted.
+            ``"adam"`` and ``"adamw"`` select mixed-precision Adam checkpoint
+            bytes and ``"sgd"`` the SGD convention; any other name raises
+            ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
             Hours between checkpoints. A nonpositive interval returns a stall
             fraction of one; positive intervals use write time divided by interval.

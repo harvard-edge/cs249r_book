@@ -1345,7 +1345,7 @@ class InferenceScalingModel(ForwardModel):
         Notes
         -----
         Equation: generated_tokens = ``K*N_step``; T = TTFT + ``max(0, K*N_step - 1)*ITL``;
-        energy = ``TDP*T`` when TDP is available, otherwise zero is returned.
+        energy = ``TDP*T`` when TDP is available, otherwise NaN joules (unknown power, not zero energy).
         N_step is the declared TOKENS_PER_REASONING_STEP calibration default.
 
         Assumptions: nonnegative reasoning-step count, fixed context for every
