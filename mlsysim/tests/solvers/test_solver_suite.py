@@ -1630,6 +1630,11 @@ class TestSynthesisSolver:
 class TestResponsibleEngineeringModel:
     """Tests for DP-SGD and fairness overhead modeling."""
 
+    @pytest.mark.parametrize("unit", ["kg", "second/token", "hour/dollar", "second*byte"])
+    def test_training_duration_requires_time_units(self, unit):
+        with pytest.raises(ValueError, match="base_training_time"):
+            ResponsibleEngineeringModel().solve(base_training_time=Q_(1, unit))
+
     @pytest.mark.smoke
     def test_dp_slowdown_reflects_clipping_overhead(self):
         """DP-SGD step slowdown equals 1 + clipping_step_overhead (independent of epsilon)."""

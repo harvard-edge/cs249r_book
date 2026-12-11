@@ -132,6 +132,8 @@ SCORE_DROPOUT_MASK_BYTES = 1
 SCORE_DROPPED_BYTES = 2
 KORTHIKANTI_SCORE_BYTES = SCORE_SOFTMAX_BYTES + SCORE_DROPOUT_MASK_BYTES + SCORE_DROPPED_BYTES
 KORTHIKANTI_LAYER_INPUT_BYTES = 2
+# Running maximum and normalization sum per query row, Dao et al. (2022), Algorithm 2.
+FLASH_ATTENTION_ROW_STATISTICS = 2
 
 
 def calc_activation_memory(
@@ -142,6 +144,7 @@ def calc_activation_memory(
     n_heads=None,
     precision_bytes=2,
     strategy="selective",
+    use_flash_attention=False,
 ):
     """Estimate saved Transformer training activations per device.
 
@@ -162,6 +165,10 @@ def calc_activation_memory(
         Positive bytes per activation element; default 2 scales the FP16 accounting.
     strategy : str, optional
         Saved-state policy: none, selective (default), or full recomputation.
+    use_flash_attention : bool, optional
+        With checkpointing disabled, replace the dense attention intermediates
+        with two FP32 softmax statistics per query row. Selective and full
+        checkpointing discard these intermediates in either implementation.
 
     Returns
     -------
@@ -175,7 +182,9 @@ def calc_activation_memory(
 
     Assumptions: Equal layer shapes and the FP16 saved-tensor convention of Korthikanti
     et al. Selective recomputation discards attention matrices; full recomputation
-    retains layer inputs. Other precisions scale all coefficients uniformly.
+    retains layer inputs. Other precisions scale the Korthikanti terms uniformly.
+    In uncheckpointed tiled attention, the linear term scales with precision
+    and each query row adds a running maximum and sum stored in FP32.
 
     Excludes: Weights, gradients, optimizer state, kernel scratch space, allocator
     reserve, sequence/tensor-parallel sharding, and schedule-dependent simultaneous
@@ -184,7 +193,8 @@ def calc_activation_memory(
     The attention coefficient counts softmax probabilities, a dropout mask, and dropped
     probabilities. The FP16 byte widths are already included in the coefficients;
     multiplying them by precision_bytes without dividing by two would count precision
-    twice.
+    twice. Tiled attention uses the running-max and sum convention in Dao et al.
+    (2022), FlashAttention, Algorithm 2 (https://arxiv.org/abs/2205.14135).
 
     References
     ----------
@@ -216,13 +226,14 @@ def calc_activation_memory(
     elif strategy == "none":
         if n_heads is None:
             raise ValueError(
-                "strategy='none' requires n_heads: the dominant 5*a*s^2*b "
-                "attention term scales with the head count (Korthikanti et al. "
-                "2023, Sec. 4.1)."
+                "strategy='none' requires n_heads to count the saved attention state per head."
             )
-        bytes_per_layer = (
-            KORTHIKANTI_PER_TOKEN_BYTES * s * b * h + KORTHIKANTI_SCORE_BYTES * n_heads * s * s * b
-        ) * precision_scale
+        bytes_per_layer = KORTHIKANTI_PER_TOKEN_BYTES * s * b * h * precision_scale
+        query_rows = n_heads * s * b
+        if use_flash_attention:
+            bytes_per_layer += query_rows * FLASH_ATTENTION_ROW_STATISTICS * BYTES_FP32.m_as("byte")
+        else:
+            bytes_per_layer += query_rows * s * KORTHIKANTI_SCORE_BYTES * precision_scale
     else:
         raise ValueError(f"Unknown activation strategy {strategy!r}; expected 'none', 'selective', or 'full'.")
     return (n_layers * bytes_per_layer) * ureg.byte

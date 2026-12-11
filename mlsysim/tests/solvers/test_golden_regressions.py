@@ -55,6 +55,7 @@ def test_golden_training_memory_llama3_8b_h100():
         seq_len=1024,
         precision="fp16",
         activation_checkpointing="selective",
+        communication_buffer_fraction=0.05,  # Explicit staging reserve on one accelerator.
     )
 
     assert result.feasible is False

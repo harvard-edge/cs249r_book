@@ -23,23 +23,27 @@ def _distributed_memory_level(profile, capacity) -> EvaluationLevel:
     )
 
 class SystemEvaluation(BaseModel):
-    """
-    The multi-level scorecard for an analytical system evaluation.
-    Organizes results into the three analytical lenses by composing 
-    analytical models and analysis solvers.
+    """Feasibility, performance, and economics for one modeled configuration.
+
+    SystemEvaluator.evaluate and Scenario.evaluate return this scorecard.
+    Each level has a status, a summary, and a metrics dictionary.
     """
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     scenario_name: str
+    """Display name of the evaluated configuration."""
     
     # Level 1: Feasibility (The "Will it run?" check)
     feasibility: EvaluationLevel
+    """Capacity status for one accelerator. Overflow fails. A distributed fit leaves full fleet feasibility SKIPPED. Scenario.evaluate also tests any declared input data rate."""
     
     # Level 2: Performance (The "Is it fast enough?" check)
     performance: EvaluationLevel
+    """Batch or fleet-step latency (ms), throughput (samples/s), and utilization fractions. SystemEvaluator reports plain numbers. Scenario retains unit-bearing latency and throughput and compares any latency target."""
     
     # Level 3: Macro (The "Is it worth it?" check)
     macro: EvaluationLevel
+    """Costs in USD over the modeled operating period. SystemEvaluator skips this level without a fleet and duration and reports carbon in metric tons. Scenario uses one year and reports carbon_kg in kilograms."""
 
     def scorecard(self) -> str:
         """Generates a human-readable summary for students."""
@@ -84,9 +88,6 @@ class SystemEvaluation(BaseModel):
     def passed_all(self) -> bool:
         """Check whether every scorecard level is passed or skipped.
 
-        Parameters
-        ----------
-
         Returns
         -------
         bool
@@ -114,9 +115,11 @@ class SystemEvaluation(BaseModel):
         return all(l.status in {"PASS", "SKIPPED"} for l in [self.feasibility, self.performance, self.macro])
 
 class SystemEvaluator:
-    """
-    Orchestrator that wraps the 3-tier analytical solvers and constructs the 
-    unified SystemEvaluation "Envelope" payload. Keeps CLI "dumb".
+    """Evaluate memory capacity, performance, and operating costs for a system.
+
+    Call evaluate with a workload and accelerator for a single-device profile.
+    Supplying a fleet and selecting multiple nodes models a distributed training
+    step. Both paths return a SystemEvaluation.
     """
     @staticmethod
     def evaluate(
@@ -183,8 +186,9 @@ class SystemEvaluator:
         Solver defaults apply, including TP=1 and PP=1 for the distributed path. The pipeline
         connects outputs by argument names; model and hardware must be compatible.
 
-        The method does not provide SLA thresholds, distributed memory feasibility, custom ZeRO/accumulation settings, and
-        measured deployment validation. Solver exceptions propagate.
+        The distributed check covers modeled training state on each accelerator.
+        SLA thresholds, runtime workspaces, and custom ZeRO or accumulation settings
+        are outside this scorecard. Solver exceptions propagate.
 
         Examples
         --------

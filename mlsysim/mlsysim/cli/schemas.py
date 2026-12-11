@@ -1,11 +1,12 @@
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from typing import Optional, Any, List
 from pathlib import Path
+from collections.abc import Iterator
 
 from mlsysim.core.units import Q_, ureg, normalize_precision
 from mlsysim.core.types import Quantity, require_unit_family
 from mlsysim.core.loader import _load_mapping, _instantiate, load_yaml_entry
-from mlsysim.models.registry import Models
+from mlsysim.models.registry import Models, _WORKLOAD_TYPES
 from mlsysim.hardware.registry import Hardware
 from mlsysim.infrastructure.registry import Infrastructure
 from mlsysim.core.registry import Registry
@@ -20,30 +21,27 @@ from mlsysim.models.types import (
     Workload,
 )
 
-_CLI_WORKLOAD_TYPE_MAP = {
-    "Workload": Workload,
-    "TransformerWorkload": TransformerWorkload,
-    "SparseTransformerWorkload": SparseTransformerWorkload,
-    "CNNWorkload": CNNWorkload,
-    "SSMWorkload": SSMWorkload,
-    "DiffusionWorkload": DiffusionWorkload,
-    "EmbodiedWorkload": EmbodiedWorkload,
-}
-
-
-def _find_flat(reg: Any, name: str) -> Any:
-    """Deep-search for a leaf entry in a registry tree, respecting __registry_list_exclude__."""
-    excluded = set(getattr(reg, "__registry_list_exclude__", ()))
-    for k, v in vars(reg).items():
-        if k in excluded or k.startswith("_"):
+def _registry_entries(registry: type[Registry], path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Yield public registry paths and their entries, including key aliases."""
+    for key, value in vars(registry).items():
+        if key.startswith("_") or key in registry.__registry_list_exclude__:
             continue
-        if k == name and not isinstance(v, type):
-            return v
-        if isinstance(v, type) and issubclass(v, Registry):
-            res = _find_flat(v, name)
-            if res is not None:
-                return res
-    return None
+        entry_path = (*path, key)
+        if isinstance(value, type) and issubclass(value, Registry):
+            yield from _registry_entries(value, entry_path)
+        elif not callable(value):
+            yield entry_path, value
+
+
+def _find_flat(reg: type[Registry], name: str) -> Any:
+    """Resolve the CLI key or exact display name, giving keys precedence."""
+    display_match = None
+    for path, entry in _registry_entries(reg):
+        if path[-1] == name:
+            return entry
+        if getattr(entry, "name", None) == name:
+            display_match = entry
+    return display_match
 
 
 def _decompose_bundled_hardware(hw: HardwareNode) -> HardwareNode:
@@ -111,7 +109,7 @@ def _resolve_model(name_or_path: str) -> Workload:
         data = _load_mapping(p)
         data.pop("__key__", None)
         if "__type__" in data:
-            return _instantiate(data, model_cls=None, type_map=_CLI_WORKLOAD_TYPE_MAP, tech_root=Hardware.Tech)
+            return _instantiate(data, model_cls=None, type_map=_WORKLOAD_TYPES, tech_root=Hardware.Tech)
 
         arch = str(data.get("architecture", "")).lower()
         if "moe" in arch or "sparse" in arch or "num_experts" in data:
@@ -128,7 +126,7 @@ def _resolve_model(name_or_path: str) -> Workload:
             cls = EmbodiedWorkload
         else:
             cls = Workload
-        return _instantiate(data, model_cls=cls, type_map=_CLI_WORKLOAD_TYPE_MAP, tech_root=Hardware.Tech)
+        return _instantiate(data, model_cls=cls, type_map=_WORKLOAD_TYPES, tech_root=Hardware.Tech)
 
     m_obj = _find_flat(Models, name_or_path)
     if not isinstance(m_obj, Workload):

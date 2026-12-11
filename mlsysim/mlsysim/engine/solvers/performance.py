@@ -64,6 +64,7 @@ class SingleNodeModel(ForwardModel):
         activation_bytes_per_sample: Quantity | None = None,
         layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
         include_attention_flops: bool = False,
+        use_flash_attention: bool = False,
     ) -> PerformanceProfile:
         """Calculate the Roofline performance profile for a single hardware node.
 
@@ -102,6 +103,8 @@ class SingleNodeModel(ForwardModel):
             Framework overhead per modeled layer in milliseconds.
         include_attention_flops : bool
             Include sequence-length-dependent attention in supported training workloads.
+        use_flash_attention : bool
+            Use tiled attention saved-state accounting during Transformer training.
 
         Returns
         -------
@@ -154,6 +157,7 @@ class SingleNodeModel(ForwardModel):
             activation_bytes_per_sample=activation_bytes_per_sample,
             layer_overhead_ms=layer_overhead_ms,
             include_attention_flops=include_attention_flops,
+            use_flash_attention=use_flash_attention,
         )
 
 

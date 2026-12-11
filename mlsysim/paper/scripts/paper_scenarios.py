@@ -72,12 +72,17 @@ A3_V_STAGES = 8
 # Llama 3 herd paper, Sec. 3.3.2 and Table 4: TP=8, CP=1, PP=16, DP=128 on 16K H100 at 8,192
 # tokens, a global batch of 2,048 sequences (16 per DP group). FSDP shards optimizer states and
 # gradients but not the weights (ZeRO-2), and training runs without activation checkpointing.
+# Use tiled attention for saved state. Chu et al., ISCA 2025, Sec. 7.2 and Fig. 14
+# (doi:10.1145/3695053.3731410) report a Flash-Attention V2 baseline and profile
+# the long-context production kernels. The kernel layout here is an assumption
+# for the 8K sequence, for which per-rank allocation traces are unavailable.
 # Sixteen sequences per DP group allow at most 16 one-sequence microbatches. Meta runs an interleaved
 # schedule with virtual stages (v=8 virtual stages per rank for a 16-stage pipeline on 126 layers),
 # which divides the bubble from 48.4% down to 10.5%.
 A3_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A3_ETA, tp_size=8, pp_size=16,
                  v_stages=A3_V_STAGES, microbatch_count=16, zero_stage=2, overlap_comm=True,
-                 overlap_efficiency=0.85, seq_len=8192)
+                 overlap_efficiency=0.85, seq_len=8192, activation_recomputation=False,
+                 use_flash_attention=True)
 A4_ETA = A4_REPORTED_HFU
 # PaLM, Sec. 4: two TPU v4 Pods of 3,072 chips on 768 hosts each (4 chips per host), connected
 # over the datacenter network. Inside a pod the chips reach one another over ICI, whose bandwidth
@@ -215,7 +220,8 @@ def anchor_three() -> dict:
         "abs_error_points": abs(mfu - A3_REPORTED_MFU) * 100,
         "source": ("DistributedModel().solve(Models.Language.Llama3_405B, Systems.Clusters.Meta_Llama3_16K_H100, "
                    "batch_size=2048, efficiency=0.50, tp_size=8, pp_size=16, v_stages=8, microbatch_count=16, "
-                   "zero_stage=2, overlap_comm=True, overlap_efficiency=0.85, seq_len=8192)"),
+                   "zero_stage=2, overlap_comm=True, overlap_efficiency=0.85, seq_len=8192, "
+                   "activation_recomputation=False, use_flash_attention=True)"),
     }
 
 

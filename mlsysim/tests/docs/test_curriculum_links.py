@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from .. import requires_repository
+
 
 def _load_checker():
     checker_path = (
@@ -17,6 +19,7 @@ def _load_checker():
     return mod
 
 
+@requires_repository
 def test_curriculum_links_manifest_and_docs_valid() -> None:
     checker = _load_checker()
     errors = checker.check_all()

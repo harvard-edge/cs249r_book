@@ -1,3 +1,4 @@
+import math
 from numbers import Real
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional
@@ -94,6 +95,10 @@ class Workload(BaseModel):
     - Encoder models (BERT-family): FLOPs **per sequence** at the reference
       sequence length recorded in the entry's provenance (BERT-Base: 22 GFLOP
       at seq=128).
+    - State-space models: FLOPs **per recurrent token step**.
+    - Diffusion models: FLOPs **per denoiser evaluation**. Training evaluates
+      one sampled noise level per example; inference evaluates each sampling step.
+    - Embodied policies: FLOPs **per policy evaluation**.
     - Vision / CNN / recommendation models: FLOPs **per input** (one image /
       one query forward pass).
 
@@ -699,7 +704,7 @@ class TransformerWorkload(Workload):
         resident_params = self.sharded_parameter_count(tp_size, pp_size, ep_size).m_as("count")
         return min(adapter_params / resident_params, 1.0)
 
-    def training_memory(self, batch_size: int, seq_len: int, precision: str = "fp16", optimizer: str = "adam", strategy: str = "selective", zero_stage: int = 0, dp_size: int = 1, is_lora: bool = False, lora_rank: int = 16) -> Quantity:
+    def training_memory(self, batch_size: int, seq_len: int, precision: str = "fp16", optimizer: str = "adam", strategy: str = "selective", zero_stage: int = 0, dp_size: int = 1, is_lora: bool = False, lora_rank: int = 16, use_flash_attention: bool = False) -> Quantity:
         """Estimate per-device weights, gradients, optimizer state, and activations.
 
         Parameters
@@ -727,6 +732,8 @@ class TransformerWorkload(Workload):
         lora_rank : int, default: 16
             Positive adapter rank when is_lora is true. The model assumes
             adapters on Q, K, V, and O projections in every layer.
+        use_flash_attention : bool, default: False
+            Use tiled attention saved-state accounting for uncheckpointed activations.
 
         Returns
         -------
@@ -773,54 +780,57 @@ class TransformerWorkload(Workload):
         >>> sharded < local
         True
         """
-        from ..physics import calc_activation_memory
-        from ..physics.memory import optimizer_state_bytes
         from ..core._validation import validate_at_least
 
         validate_at_least(dp_size, 1, "dp_size")
         if zero_stage not in (0, 1, 2, 3):
             raise ValueError("zero_stage must be 0, 1, 2, or 3")
+        trainable_fraction = 1.0
         if is_lora:
             validate_at_least(lora_rank, 1, "lora_rank")
-        
-        _, precision_bytes = resolve_precision(precision)
-        bpp = precision_bytes.to(ureg.byte).magnitude
-        
-        n_params = self.parameters.to(ureg.count).magnitude
-        
-        # 1. Weights and Gradients
-        weight_mem = n_params * bpp * ureg.byte
-        grad_mem = n_params * bpp * ureg.byte
-        
-        # 2. Shared mixed-precision optimizer accounting.
-        opt_mem = n_params * optimizer_state_bytes(optimizer)
-            
-        if is_lora:
-            lora_fraction = self._lora_trainable_fraction(lora_rank)
-            grad_mem = grad_mem * lora_fraction
-            opt_mem = opt_mem * lora_fraction
+            trainable_fraction = self._lora_trainable_fraction(lora_rank)
 
-        # ZeRO Sharding
+        _, precision_bytes = resolve_precision(precision)
+        weights, gradients, optimizer_state, activations = self._training_memory_components(
+            batch_size, seq_len, precision_bytes, optimizer, strategy, zero_stage, dp_size,
+            trainable_fraction=trainable_fraction, use_flash_attention=use_flash_attention,
+        )
+        return (weights + gradients + optimizer_state + activations).to(ureg.GiB)
+
+    def _training_memory_components(
+        self, live_samples: int, seq_len: int, precision_bytes: Quantity, optimizer: str,
+        strategy: str, zero_stage: int, dp_size: int, *, trainable_fraction: float,
+        tp_size: int = 1, pp_size: int = 1, ep_size: int = 1, sequence_parallel: bool = True,
+        use_flash_attention: bool = False,
+    ) -> tuple[Quantity, Quantity, Quantity, Quantity]:
+        """Weights, gradients, optimizer state, and saved activations on one rank."""
+        from ..physics.memory import calc_activation_memory, optimizer_state_bytes
+
+        params = self.sharded_parameter_count(tp_size, pp_size, ep_size).m_as("count")
+        trainable = params * trainable_fraction
+        weights = params * precision_bytes
+        gradients = trainable * precision_bytes
+        optimizer_state = trainable * optimizer_state_bytes(optimizer)
+        # ZeRO stages successively partition optimizer state, gradients, then weights.
         if zero_stage >= 1:
-            opt_mem = opt_mem / dp_size
+            optimizer_state /= dp_size
         if zero_stage >= 2:
-            grad_mem = grad_mem / dp_size
+            gradients /= dp_size
         if zero_stage >= 3:
-            weight_mem = weight_mem / dp_size
-            
-        # 3. Activation Memory (proportional to B, S, H; quadratic attention
-        # term needs the head count when strategy='none')
-        act_mem = calc_activation_memory(
-            n_layers=self.layers,
+            weights /= dp_size
+
+        activations = calc_activation_memory(
+            n_layers=math.ceil(self.layers / pp_size),
             seq_len=seq_len,
-            batch_size=batch_size,
+            batch_size=live_samples,
             hidden_dim=self.hidden_dim or 4096,
             n_heads=self.heads,
-            precision_bytes=bpp,
-            strategy=strategy
+            precision_bytes=precision_bytes,
+            strategy=strategy, use_flash_attention=use_flash_attention,
         )
-        
-        return (weight_mem + grad_mem + opt_mem + act_mem).to(ureg.GiB)
+        if sequence_parallel:
+            activations /= tp_size
+        return weights, gradients, optimizer_state, activations
 
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         """Lower one Transformer forward work unit and its resident weights.
@@ -1532,6 +1542,12 @@ class DiffusionWorkload(Workload):
     resolution: int
     inference_flops: Optional[Quantity] = None  # FLOPs for ONE denoising step
 
+    def _denoising_step_ops(self) -> Quantity:
+        """One network evaluation at a sampled noise level (Rombach et al., 2022, Eq. 3)."""
+        if self.inference_flops is not None:
+            return self.inference_flops
+        return 2 * self.parameters.m_as("count") * ureg.flop
+
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         # Total inference flops = Flops per step * denoising steps
         """Accumulate forward work across the configured denoising steps.
@@ -1570,8 +1586,7 @@ class DiffusionWorkload(Workload):
         >>> model.lower().total_ops == model.denoising_steps * model.inference_flops
         True
         """
-        base_ops = self.inference_flops if self.inference_flops is not None else (2 * self.parameters.to(ureg.count).magnitude * ureg.flop)
-        total_ops = base_ops * self.denoising_steps
+        total_ops = self._denoising_step_ops() * self.denoising_steps
         weights = self.size_in_bytes(precision)
         return ComputationGraph(
             name=self.name,

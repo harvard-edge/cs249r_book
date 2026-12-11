@@ -12,6 +12,18 @@ def test_memory_capacity_requires_storage_units():
         MemoryHierarchy(capacity=80, bandwidth=Q_("1 TB/s"))
 
 
+@pytest.mark.parametrize("unit", ["1/byte", "USD/byte", "byte**2", "GB/USD"])
+def test_memory_capacity_rejects_compound_units(unit):
+    with pytest.raises(ValidationError, match="capacity"):
+        MemoryHierarchy(capacity=Q_(unit), bandwidth=Q_("1 TB/s"))
+
+
+@pytest.mark.parametrize("unit", ["Gbps", "GiB/s", "bit/ms"])
+def test_memory_bandwidth_accepts_prefixed_and_compound_rates(unit):
+    memory = MemoryHierarchy(capacity=Q_("80 GiB"), bandwidth=Q_(1, unit))
+    assert memory.bandwidth.to("GB/s") == Q_(1, unit).to("GB/s")
+
+
 def test_memory_bandwidth_requires_rate_units():
     with pytest.raises(ValidationError, match="bandwidth"):
         MemoryHierarchy(capacity=Q_("80 GB"), bandwidth=Q_("1 second"))

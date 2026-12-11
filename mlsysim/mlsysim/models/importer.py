@@ -3,9 +3,11 @@ import logging
 import time
 import urllib.error
 import urllib.request
+from importlib.resources import files
 from typing import Optional
 
 from ..core.units import ureg
+from .registry import Models
 from .types import SparseTransformerWorkload, TransformerWorkload
 
 logger = logging.getLogger(__name__)
@@ -89,6 +91,55 @@ def _uses_gated_mlp(config: dict, intermediate_size: Optional[int]) -> bool:
     return intermediate_size is not None
 
 
+def _import_mla(config: dict, model_id: str, name: Optional[str]) -> SparseTransformerWorkload:
+    # The publisher distinguishes the main causal LM from the separate
+    # multi-token-prediction module packaged with its checkpoint:
+    # https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/README_WEIGHTS.md
+    # deepseek_v3_config.json is a verbatim snapshot from the same revision.
+    published = json.loads(files("mlsysim.models").joinpath("deepseek_v3_config.json").read_text())
+    # A Hub mirror or a config saved with a different Transformers version can
+    # have different repository metadata while describing the same workload.
+    metadata = {"_name_or_path", "_commit_hash", "transformers_version"}
+    missing = sorted(published.keys() - config.keys() - metadata)
+    changed = sorted(
+        key for key in config.keys() - metadata
+        if key not in published
+        or json.dumps(config[key], sort_keys=True) != json.dumps(published[key], sort_keys=True)
+    )
+    if missing or changed:
+        details = []
+        if missing:
+            details.append("missing fields: " + ", ".join(missing))
+        if changed:
+            details.append("different or unrecognized fields: " + ", ".join(changed))
+        raise ValueError(
+            f"{model_id}: multi-head latent attention (MLA) import supports the published "
+            f"DeepSeek-V3 main-model configuration ({'; '.join(details)})."
+        )
+
+    reference = Models.Language.DeepSeek_V3
+    return SparseTransformerWorkload(
+        name=name or model_id.split("/")[-1],
+        architecture=reference.architecture,
+        metadata=reference.metadata,
+        parameters=reference.parameters,
+        active_parameters=reference.active_parameters,
+        inference_flops=reference.inference_flops,
+        layers=config["num_hidden_layers"],
+        hidden_dim=config["hidden_size"],
+        heads=config["num_attention_heads"],
+        kv_heads=config["num_key_value_heads"],
+        head_dim=config["v_head_dim"],
+        qk_head_dim=config["qk_nope_head_dim"] + config["qk_rope_head_dim"],
+        kv_lora_rank=config["kv_lora_rank"],
+        qk_rope_head_dim=config["qk_rope_head_dim"],
+        experts=config["n_routed_experts"],
+        active_experts_per_token=config["num_experts_per_tok"],
+        vocab_size=config["vocab_size"],
+        context_length=config["max_position_embeddings"],
+    )
+
+
 def import_hf_model(model_id: str, name: Optional[str] = None) -> TransformerWorkload:
     """Import a Hugging Face Hub ``config.json`` into a ``TransformerWorkload``.
 
@@ -108,16 +159,26 @@ def import_hf_model(model_id: str, name: Optional[str] = None) -> TransformerWor
     Raises
     ------
     ValueError
-        Multi-head latent attention needs parameter accounting for compressed
-        projections and the model's mix of dense and expert layers. For
-        DeepSeek-V3, use the published registry entry Models.Language.DeepSeek_V3.
+        An incomplete or unrecognized multi-head latent attention (MLA)
+        configuration cannot supply the published parameter counts.
+
+    Notes
+    -----
+    MLA support covers the published DeepSeek-V3 configuration at revision
+    e815299b. It retains the projected and compressed attention widths and
+    uses the registry's reported main-model total and active parameter counts.
+    The auxiliary multi-token-prediction module and quantization storage
+    overhead are outside this workload. Repository name and Transformers
+    version can differ.
     """
     config = fetch_hf_config(model_id)
-    if config.get("kv_lora_rank") is not None:
-        raise ValueError(
-            f"{model_id}: importing multi-head latent attention (MLA) parameter counts is unsupported. "
-            "For DeepSeek-V3, use Models.Language.DeepSeek_V3."
-        )
+    mla_fields = ("kv_lora_rank", "q_lora_rank", "qk_nope_head_dim", "qk_rope_head_dim")
+    is_deepseek_v3 = (
+        config.get("model_type") == "deepseek_v3"
+        or config.get("architectures") == ["DeepseekV3ForCausalLM"]
+    )
+    if is_deepseek_v3 or any(config.get(key) is not None for key in mla_fields):
+        return _import_mla(config, model_id, name)
 
     layers = config.get("num_hidden_layers") or config.get("n_layer") or config.get("num_layers")
     hidden_dim = config.get("hidden_size") or config.get("n_embd") or config.get("d_model")

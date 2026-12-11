@@ -7,8 +7,8 @@ Every **Tier A** number (registry entries and public `Sourced` scalars) must car
 | Gate | What it catches | Tool |
 |------|-----------------|------|
 | 1. **Registry metadata** | Hardware/model nodes without `metadata.provenance` | `audit_registries` |
-| 2. **Sourced scalars** | `Literature.*`, `Ops.*`, `ReferenceStats.*`, `Infrastructure.Capacity.*`, `engine.calibration.*` without notes/URL rules | `audit_literature_sourced`, `audit_infra_capacity`, sourced registry checks |
-| 3. **Appendix lineage** | Stale `defaults.*` or registry paths in assumption appendices without provenance | `audit_appendix_*` |
+| 2. **Scalar lineage** | Missing provenance on literature, operations, reference statistics, capacity, and reliability values, including individual component and recovery fields. The calibration check validates parameters declared as `Sourced`. | Scalar registry checks in `audit_provenance` |
+| 3. **Book data manifest** | In a repository checkout, missing, duplicate, or unmatched resources and stale file or data hashes for book figure CSVs | `audit_tier2_book_series` |
 
 Run the package gate:
 
@@ -37,12 +37,17 @@ There is **no** `mlsysim.core.defaults` module. Organize by domain:
 
 Do **not** duplicate registry fields across namespaces (chip `unit_cost` lives on `Hardware.Cloud.*` only).
 
-## Downstream checks
+## Appendix lineage
 
-Rendered-content checks live outside the package. Those checks should consume
-MLSysIM through public registries such as
-`Systems.Reliability.Gpu.mttf_hours` and `Literature.Training.MfuHigh`; the
-package does not scan downstream content files.
+Binder separately checks references in the assumption appendices. Run its
+test from the repository root with the local MLSysIM package available.
+
+```bash
+python -m pytest binder/tests/test_appendix_lineage.py
+```
+
+The check reads the appendix source and resolves references such as
+`Systems.Reliability.Gpu.mttf_hours` and `Literature.Training.MfuHigh`.
 
 ## Colocation vs. Shared Catalog
 

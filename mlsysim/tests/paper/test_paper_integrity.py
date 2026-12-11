@@ -24,6 +24,7 @@ def artifact_bundle(tmp_path):
         (tmp_path / directory).mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text("# constructed fixture\n")
     (tmp_path / "mlsysim/model.py").write_text("# constructed fixture\n")
+    (tmp_path / "mlsysim/model.json").write_text("{}\n")
     (tmp_path / "paper/scripts/paper_integrity.py").write_text("# constructed protocol fixture\n")
     records = {}
 
@@ -113,7 +114,8 @@ def test_timing_receipt_corruption_is_rejected(artifact_bundle, mutation):
     assert integrity.check_timing_receipt(root, records), mutation
 
 
-@pytest.mark.parametrize("changed_path", ["mlsysim/model.py", "paper/generated/values.tex",
+@pytest.mark.parametrize("changed_path", ["mlsysim/model.py", "mlsysim/model.json",
+                                          "paper/generated/values.tex",
                                           "paper/generated/values.json", "paper/generated/hw_catalog.tex"])
 def test_stale_source_or_output_is_rejected(artifact_bundle, changed_path):
     root, records, _ = artifact_bundle
@@ -168,7 +170,7 @@ def test_source_edit_during_measurement_is_rejected(artifact_bundle):
     before = integrity.file_hashes(root, integrity.source_paths(root))
     (root / "mlsysim/model.py").write_text("# edited while measurement ran\n")
     with pytest.raises(ValueError, match="changed during generation"):
-        integrity.write_timing_receipt(root, records, receipt["samples"], before)
+        integrity.write_timing_receipt(root, records, receipt["samples"], before, ("a" * 40, False))
 
 
 @pytest.mark.parametrize("field", ["source_sha256", "samples", "dependencies", "preregistration", "machine"])
@@ -198,12 +200,17 @@ def test_recorded_runtime_display_cannot_be_changed_independently(monkeypatch):
 
 def test_written_receipt_uses_portable_paths(artifact_bundle, monkeypatch):
     root, records, receipt = artifact_bundle
+    source_status = ""
     monkeypatch.setattr(integrity.subprocess, "check_output", lambda argv, **kwargs:
-                        "a" * 40 if argv[1] == "rev-parse" else " M changed.py\n")
+                        "a" * 40 if argv[1] == "rev-parse" else source_status)
     monkeypatch.chdir(root.parent)
-    integrity.write_timing_receipt(root, records, receipt["samples"], receipt["source_sha256"])
+    initial_checkout = integrity.checkout_state(root)
+    source_status = " M paper/generated/values.tex\n"
+    integrity.write_timing_receipt(root, records, receipt["samples"], receipt["source_sha256"], initial_checkout)
     text = (root / "paper/generated/timing_samples.json").read_text()
     written = json.loads(text)
+    assert written["dirty"] is False
+    assert written["code_sha"] == initial_checkout[0]
     assert str(root) not in text
     assert written["working_directory"] == written["project_directory"] == "."
     assert written["command"] == ["python", "paper/scripts/generate_paper_values.py"]

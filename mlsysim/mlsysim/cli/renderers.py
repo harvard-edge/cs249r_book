@@ -45,11 +45,20 @@ def print_warning(message: str):
     """Warnings ALWAYS go to stderr so they don't break JSON pipes."""
     console_err.print(f"[bold yellow]WARNING:[/bold yellow] {message}")
 
-def zoo_rows(items: list) -> list[dict]:
+def zoo_rows(registry_name: str, items: list) -> list[dict]:
     """Return registry metadata in the CLI's machine-readable format."""
+    from mlsysim.cli.schemas import _registry_entries
+    from mlsysim.hardware.registry import Hardware
+    from mlsysim.models.registry import Models
+
+    registry = {"hardware": Hardware, "models": Models}[registry_name]
+    paths = {}
+    for path, entry in _registry_entries(registry):
+        paths.setdefault(id(entry), path)
     rows = []
     for item in items:
-        row = {"name": item.name}
+        path = paths[id(item)]
+        row = {"key": path[-1], "name": item.name, "category": path[0]}
         if hasattr(item, "compute"):
             row["flops"] = str(item.compute.peak_flops)
             row["bandwidth"] = str(item.memory.bandwidth)
@@ -65,7 +74,7 @@ def zoo_rows(items: list) -> list[dict]:
 def render_zoo_table(registry_name: str, items: list, output_format: str):
     """Render a registry listing as a table or a single JSON object."""
     if output_format == "json":
-        print_json({registry_name: zoo_rows(items)})
+        print_json({registry_name: zoo_rows(registry_name, items)})
         return
     elif output_format == "markdown":
         print(f"## The MLSys {registry_name.title()} Zoo\n")
