@@ -91,6 +91,26 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 - `calc_fleet_tco` treats a Pint duration by its physical length in any
   unit, so `Q_(1, "year")` is a 365.25-day year, the same as 12 months.
   A bare number of years still means 365-day years.
+- `CheckpointModel` sizes an AdamW checkpoint like Adam and raises an error
+  for an optimizer name it does not know. Previously AdamW and misspelled
+  names were sized as SGD, a third of the Adam checkpoint.
+- A hardware entry can declare the numeric formats its silicon executes
+  (`compute.supported_precisions`). TPU v1 declares INT8 only, so asking it
+  for FP16 raises an error instead of running at its 92 TOPS integer rate.
+  The paper's hardware table labels rates given in TOPS rather than
+  presenting them as TFLOP/s.
+- `InferenceScalingModel` reports NaN energy for a device without a stated
+  power, matching the other solvers, instead of 0 J.
+- `assert_qty_close` scales its relative tolerance with the expected value
+  alone. A floor at 1 display unit let a factor-of-two error pass when the
+  display unit was large (2 pJ passed as 1 pJ in joules). A zero
+  expectation now needs `abs_tol`.
+
+### Hardware Registry
+
+- AWS Trainium2 now matches the AWS Neuron per-chip table: 667 BF16/FP16
+  TFLOP/s (was 380), 1,299 FP8 TFLOP/s (was 760), 181 FP32 TFLOP/s, and
+  2.9 TB/s HBM bandwidth (was 2.4).
 
 ### Training, serving, and capacity estimates
 

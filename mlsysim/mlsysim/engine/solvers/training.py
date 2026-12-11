@@ -53,8 +53,9 @@ class CheckpointModel(ForwardModel):
             Device with storage bandwidth in bytes/second. Missing or zero storage
             bandwidth uses the declared fallback in ``engine.calibration``.
         optimizer : str, optional
-            ``"adam"`` selects mixed-precision Adam checkpoint bytes; other names
-            use the SGD convention. Gradients are not persisted.
+            ``"adam"`` and ``"adamw"`` select mixed-precision Adam checkpoint
+            bytes and ``"sgd"`` the SGD convention; any other name raises
+            ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
             Hours between checkpoints. A nonpositive interval returns a stall
             fraction of one; positive intervals use write time divided by interval.
@@ -109,10 +110,18 @@ class CheckpointModel(ForwardModel):
         # Calculate size based on optimizer states
         # Mixed-precision Adam: 14 bytes/param (FP32 master + FP32 momentum + FP32 variance + FP16 weights)
         # Gradients are ephemeral and not checkpointed.
-        if optimizer.lower() == "adam":
+        # AdamW stores the same two moments as Adam; any name the shared
+        # optimizer table does not know is an error, not silently SGD
+        # (red-team audit, 2026-12-10: "adamw" and typos sized as SGD).
+        from ...physics.memory import optimizer_state_bytes
+        optimizer_state_bytes(optimizer)  # raises ValueError on unknown names
+        key = optimizer.lower()
+        if key in ("adam", "adamw"):
             bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_ADAM
+        elif key == "sgd":
+            bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_SGD
         else:
-            bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_SGD  # e.g., SGD
+            raise ValueError(f"CheckpointModel has no checkpoint layout for optimizer '{optimizer}'; use adam, adamw, or sgd")
 
         ckpt_size = calc_checkpoint_size(model.parameters, bytes_per_param=bytes_per_param)
 

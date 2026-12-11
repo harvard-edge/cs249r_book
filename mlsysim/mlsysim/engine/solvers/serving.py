@@ -1345,7 +1345,7 @@ class InferenceScalingModel(ForwardModel):
         Notes
         -----
         Equation: generated_tokens = ``K*N_step``; T = TTFT + ``max(0, K*N_step - 1)*ITL``;
-        energy = ``TDP*T`` when TDP is available, otherwise zero is returned.
+        energy = ``TDP*T`` when TDP is available, otherwise NaN joules (unknown power, not zero energy).
         N_step is the declared TOKENS_PER_REASONING_STEP calibration default.
 
         Assumptions: nonnegative reasoning-step count, fixed context for every
@@ -1398,7 +1398,10 @@ class InferenceScalingModel(ForwardModel):
         if hardware.tdp is not None:
             energy_j = (hardware.tdp * total_reasoning_time.to("s")).to("J")
         else:
-            energy_j = Q_("0 J")
+            # Unknown power is not zero energy. NaN matches Engine and
+            # DistributedModel, and the formatters refuse to print it
+            # (red-team audit, 2026-12-10: TPUv7 reported 0 J per query).
+            energy_j = Q_(float("nan"), "J")
 
         return InferenceScalingResult(
             total_reasoning_time=total_reasoning_time.to("ms"),
