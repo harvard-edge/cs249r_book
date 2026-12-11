@@ -1296,11 +1296,18 @@ SOURCE_LABELS = {"hydro": "Hydro", "coal": "Coal", "mixed": "Mixed", "nuclear": 
 
 
 def _peak_cell(hw) -> tuple[float, str]:
-    q = hw.compute.precision_flops.get("fp16", hw.compute.peak_flops)
+    # FP16 column: the registry's FP16 lookup (FP16, dense FP16, then BF16),
+    # or the generic peak for a device that executes no 16-bit float format.
+    supported = hw.compute.supported_precisions
+    if supported is None or "fp16" in [s.lower() for s in supported]:
+        q = hw.peak_for_precision("fp16")
+    else:
+        q = hw.compute.peak_flops
     # TOPS converts to TFLOP/s numerically (op and flop share a dimension), so
     # the unit name, not a failed conversion, marks a non-floating-point rate.
     if "FLOP" not in f"{q.units:~}".upper():
-        label = " (INT8 TOPS)" if hw.compute.supported_precisions == ["int8"] else " (TOPS)"
+        integer_only = supported is not None and all(s.lower().startswith("int") for s in supported)
+        label = " (INT8 TOPS)" if integer_only else " (TOPS)"
         return q.m_as("TOPS"), fmt_table(q.m_as("TOPS")) + label
     return q.m_as("TFLOPs/s"), fmt_table(q.m_as("TFLOPs/s"))
 

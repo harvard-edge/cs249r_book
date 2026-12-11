@@ -599,6 +599,10 @@ class Engine:
         for hw in hardware_list:
             for bs in batch_sizes:
                 for prec in precisions:
+                    supported = hw.compute.supported_precisions
+                    if supported is not None and prec.lower() not in {s.lower() for s in supported}:
+                        # Skip formats the silicon cannot execute, as for OOM.
+                        continue
                     try:
                         profile = Engine.solve(
                             model, hw, batch_size=bs, precision=prec,
