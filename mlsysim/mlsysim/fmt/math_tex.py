@@ -21,7 +21,9 @@ def assert_qty_close(actual, expected, display_unit, *, rel=1e-9, abs_tol=None, 
     # Relative tolerance scales with the expected value itself. The former
     # floor, rel * max(|expected|, 1), made the verdict depend on the display
     # unit: 2 pJ passed as 1 pJ when shown in joules (red-team audit,
-    # 2026-12-10). A zero expectation needs an explicit abs_tol.
+    # 2026-12-10). A zero expectation needs an explicit abs_tol. For offset
+    # units such as degC a relative tolerance has no fixed meaning; compare
+    # temperature differences in K or pass abs_tol.
     tol = abs_tol if abs_tol is not None else rel * abs(expected_mag)
     detail = message or (f"expected {expected_mag} {display_unit}, got {actual_mag} {display_unit}")
     check(abs(actual_mag - expected_mag) <= tol, detail)

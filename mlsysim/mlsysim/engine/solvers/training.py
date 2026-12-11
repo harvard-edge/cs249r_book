@@ -54,8 +54,8 @@ class CheckpointModel(ForwardModel):
             bandwidth uses the declared fallback in ``engine.calibration``.
         optimizer : str, optional
             ``"adam"`` and ``"adamw"`` select mixed-precision Adam checkpoint
-            bytes and ``"sgd"`` the SGD convention; any other name raises
-            ``ValueError``. Gradients are not persisted.
+            bytes; ``"sgd"`` and ``"none"`` (weights only) select the FP32
+            weight layout; any other name raises ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
             Hours between checkpoints. A nonpositive interval returns a stall
             fraction of one; positive intervals use write time divided by interval.
@@ -118,10 +118,12 @@ class CheckpointModel(ForwardModel):
         key = optimizer.lower()
         if key in ("adam", "adamw"):
             bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_ADAM
-        elif key == "sgd":
+        elif key in ("sgd", "none"):
+            # Plain SGD keeps no optimizer state beyond the FP32 weights, so a
+            # weights-only checkpoint ("none") has the same 4-byte layout.
             bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_SGD
         else:
-            raise ValueError(f"CheckpointModel has no checkpoint layout for optimizer '{optimizer}'; use adam, adamw, or sgd")
+            raise ValueError(f"CheckpointModel has no checkpoint layout for optimizer '{optimizer}'; use adam, adamw, sgd, or none")
 
         ckpt_size = calc_checkpoint_size(model.parameters, bytes_per_param=bytes_per_param)
 

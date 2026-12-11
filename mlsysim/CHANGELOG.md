@@ -91,14 +91,19 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 - `calc_fleet_tco` treats a Pint duration by its physical length in any
   unit, so `Q_(1, "year")` is a 365.25-day year, the same as 12 months.
   A bare number of years still means 365-day years.
-- `CheckpointModel` sizes an AdamW checkpoint like Adam and raises an error
-  for an optimizer name it does not know. Previously AdamW and misspelled
-  names were sized as SGD, a third of the Adam checkpoint.
+- `CheckpointModel` sizes an AdamW checkpoint like Adam, sizes `"none"`
+  (weights only) like SGD, and raises an error for an optimizer name it does
+  not know. Previously AdamW and misspelled names were sized as SGD, under a
+  third of the Adam checkpoint.
 - A hardware entry can declare the numeric formats its silicon executes
-  (`compute.supported_precisions`). TPU v1 declares INT8 only, so asking it
-  for FP16 raises an error instead of running at its 92 TOPS integer rate.
+  (`compute.supported_precisions`). TPU v1 declares INT8 and INT16 (a
+  quarter of the INT8 rate), so asking it for FP16 raises an error instead
+  of running at its 92 TOPS integer rate. `CompressionModel` treats only the
+  declared formats as hardware-supported, and `Engine.sweep` skips the
+  undeclared ones as it skips configurations that do not fit in memory.
   The paper's hardware table labels rates given in TOPS rather than
-  presenting them as TFLOP/s.
+  presenting them as TFLOP/s, and its FP16 column falls back to BF16 before
+  the generic peak (Untether speedAI240 showed its FP8 rate).
 - `InferenceScalingModel` reports NaN energy for a device without a stated
   power, matching the other solvers, instead of 0 J.
 - `assert_qty_close` scales its relative tolerance with the expected value
@@ -110,7 +115,7 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 
 - AWS Trainium2 now matches the AWS Neuron per-chip table: 667 BF16/FP16
   TFLOP/s (was 380), 1,299 FP8 TFLOP/s (was 760), 181 FP32 TFLOP/s, and
-  2.9 TB/s HBM bandwidth (was 2.4).
+  2.9 TB/s HBM bandwidth (was 2.4), and 2,563 sparse TFLOP/s.
 
 ### Training, serving, and capacity estimates
 

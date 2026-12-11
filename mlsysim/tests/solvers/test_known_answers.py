@@ -116,8 +116,9 @@ def test_roofline_tie_at_the_ridge_point_is_compute_bound():
 
 
 # ---------------------------------------------------------------------------
-# Defects confirmed by the three-model red-team audit (2026-12-10). Each test
-# failed on the code before its fix.
+# Defects confirmed by the three-model red-team audit (2026-12-10). Each defect
+# test failed on the code before its fix; the Engine/TrainingMemoryModel
+# equivalence test passed before and guards that agreement.
 # ---------------------------------------------------------------------------
 
 
@@ -136,6 +137,9 @@ def test_checkpoint_sizes_adamw_like_adam_and_rejects_unknown_optimizers():
     assert sgd.checkpoint_size < adam.checkpoint_size
     with pytest.raises(ValueError):
         CheckpointModel().solve(model, gpu, optimizer="adamm")
+    # A weights-only checkpoint keeps the FP32 weight layout.
+    none = CheckpointModel().solve(model, gpu, optimizer="none")
+    assert none.checkpoint_size == sgd.checkpoint_size
 
 
 def test_integer_only_accelerator_rejects_floating_point_execution():
@@ -146,6 +150,23 @@ def test_integer_only_accelerator_rejects_floating_point_execution():
     with pytest.raises(ValueError, match="does not execute"):
         Engine.solve(Models.Vision.ResNet50, tpu, batch_size=32, precision="fp16")
     assert tpu.peak_for_precision("int8") == Q_(92, "TOPS")
+    # 16-bit integer operands run at a quarter of the 8-bit rate.
+    assert tpu.peak_for_precision("int16") == Q_(92, "TOPS") / 4
+
+
+def test_declared_formats_govern_compression_and_sweeps():
+    """Compression support and Engine.sweep consult the formats a device declares."""
+    from mlsysim.engine.engine import Engine
+    from mlsysim.engine.solvers.compression import CompressionModel
+
+    tpu, gpu, model = Hardware.Cloud.TPUv1, Hardware.Cloud.H100, Models.Vision.ResNet50
+    fp16 = CompressionModel().candidate(model, tpu, target_bitwidth=16, require_hardware_support=True)
+    assert not fp16.hardware_supported and not fp16.feasible
+    int8 = CompressionModel().candidate(model, tpu, target_bitwidth=8, require_hardware_support=True)
+    assert int8.hardware_supported
+    rows = Engine.sweep(model, [gpu, tpu], precisions=["fp16", "int8"])
+    assert {(r["hardware"], r["precision"]) for r in rows} == {
+        (gpu.name, "fp16"), (gpu.name, "int8"), (tpu.name, "int8")}
 
 
 def test_unknown_device_power_is_not_zero_energy():
@@ -177,6 +198,7 @@ def test_trainium2_matches_the_aws_per_chip_table():
     assert trn2.peak_for_precision("fp32") == Q_(181, "TFLOPs/s")
     assert trn2.memory.bandwidth == Q_(2.9, "TB/s")
     assert trn2.memory.capacity == Q_(96, "GiB")
+    assert trn2.peak_for_precision("fp16_sparse") == Q_(2563, "TFLOPs/s")
 
 
 @pytest.mark.parametrize("recompute, strategy", [(False, "none"), (True, "full")])
