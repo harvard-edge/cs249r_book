@@ -23,10 +23,11 @@ an import, registry lookup, solver call, and `mlsysim --help`. This catches
 missing packaged data and imports hidden by editable installation. Test the
 source distribution too when changing packaging rules.
 
-The source distribution includes the runnable Python examples. Run the
-full development suite from the MLSysBook repository. Some integration
-tests read chapter datasets and browser lab sources from the neighboring
-`books/` and `labs/` directories.
+The source distribution includes the runnable Python examples and package tests.
+Extract the archive, install `.[dev,viz,labs,opt]`, and run `python -m pytest tests`
+from the extracted project. Tests that read the book, slides, or browser lab
+sources report a repository requirement. Run the full suite from the MLSysBook
+checkout to exercise those integrations.
 
 Before tagging, run the downstream checks in CONTRIBUTING.md. Examine changed
 scenario outputs and identify affected textbook or paper claims. Prose and

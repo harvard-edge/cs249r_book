@@ -15,10 +15,10 @@ from ..results import (
     ResponsibleEngineeringResult,
     PlacementOptimizerResult,
 )
-from ...core.units import Q_
+from ...core.units import Q_, second
 from ...infrastructure.registry import Infrastructure
 from .. import calibration as cal
-from ...core.types import Quantity
+from ...core.types import Quantity, require_dimensionality
 from ...systems.types import Fleet
 from ...infrastructure.types import Datacenter
 from .base import BaseOptimizer, ForwardModel
@@ -441,6 +441,9 @@ class ResponsibleEngineeringModel(ForwardModel):
             validate_range,
         )
 
+        base_training_time = require_dimensionality(
+            base_training_time, second, "base_training_time", match_root_units=True
+        )
         validate_positive(base_training_time, "base_training_time")
         validate_positive(epsilon, "epsilon")
         if not (0.0 < delta < 1.0):

@@ -6,6 +6,8 @@ of a silent change in print. Values were checked against the hand-derived
 chapter results when the scenarios were added (2026-10-20).
 """
 
+from .. import requires_repository
+
 from mlsysim.core.series_loader import load_series
 import pytest
 from mlsysim import Models, Scenarios
@@ -26,6 +28,7 @@ def test_memory_interface_widths():
     assert m.HBM3.interface_width.to('bit').magnitude == 1024
     assert m.DDR5.interface_width.to('bit').magnitude == 64
 
+@requires_repository
 def test_series_lookups():
     from mlsysim import Literature
     s = load_series('vol2/02_compute_infrastructure/data/ai_supercomputers.csv')
@@ -558,6 +561,7 @@ def test_parameter_efficient_updates():
     assert (ad.params_per_adapter, ad.params_total) == (25360, 304320)
 
 
+@requires_repository
 def test_on_device_learning_literature():
     from mlsysim import Literature
     rows = load_series('slides/vol2/11_edge_intelligence/images/data/fedavg_mnist_cnn_rounds.csv').entries
@@ -810,6 +814,7 @@ def test_responsible_ai_safeguard_costs():
     assert (Scenarios.RewardModelLabelBudget) is not None
     assert (Scenarios.RadiologyAutomationBias) is not None
 
+@requires_repository
 def test_responsible_ai_literature_series():
     from mlsysim import Literature
     dp = load_series('vol2/13_security_privacy/data/abadi_dpsgd_accuracy.csv').entries
@@ -935,6 +940,7 @@ def test_repair_candidate_paired_comparison_as_read_by_operations():
     r = Scenarios.RepairCandidatePairedComparison.result
     assert r.pairs_if_gain_holds == 217
 
+@requires_repository
 def test_openai_sycophancy_timeline_and_dapper():
     from mlsysim import Literature
     rows = {r['sampling_frequency']: r for r in load_series('slides/vol3/14_agent_operations/images/data/dapper_sampling_overhead.csv').entries}
@@ -951,6 +957,7 @@ def test_online_softmax_and_attention_tiles():
     a = Scenarios.AttentionScores4096TokensFp32
     assert a.tile_count == 1024
 
+@requires_repository
 def test_model_compression_scenarios():
     from mlsysim import Literature
     from mlsysim.physics import calc_csr_bytes, calc_pareto_frontier, calc_sparse_breakeven_zero_share, calc_sparse_bytes_per_nonzero
@@ -1117,6 +1124,7 @@ def test_quantized_decode_energy_and_deployment_profile():
     assert r.top1_drop == pytest.approx(0.3) and r.passes_top1 and (not r.passes_calibration)
     assert r.size_reduction == pytest.approx(4) and r.energy_improvement == pytest.approx(r.throughput_gain)
 
+@requires_repository
 def test_supervisory_intervention_takeover_budgets():
     """Takeover deadlines, ceilings, the session waterfall, blends, and authentication on the warehouse base (added 2026-10-20)."""
     from mlsysim import Literature
@@ -1240,6 +1248,7 @@ def test_fault_campaign_statistics():
     p = Scenarios.WarehouseQueueDelayChargedSpareExhaustion.result.failure_probability
     assert p == pytest.approx(math.exp(-37.46428 / 5), rel=1e-09)
 
+@requires_repository
 def test_verification_literature():
     """DriveFI, patch, RoboPAIR, VNN-COMP 2025, O'Kelly, Wang, and Bookout entries (added 2026-10-20)."""
     from mlsysim import Literature
@@ -1307,6 +1316,7 @@ def test_verifiable_reward_composition_coefficients_and_contrast():
     assert (Scenarios.LonePassInGroupOfSixteen.result) is not None
     assert (Scenarios.HardTaskRolloutStep.result) is not None
 
+@requires_repository
 def test_release_scenarios_and_records():
     """Deceleration premise, dim-aisle age, argument confidence, and the release records (added 2026-10-20)."""
     from mlsysim import Embodied, Literature
@@ -1407,6 +1417,7 @@ def test_responsibility_scenarios():
     assert e.exposure(e.rates[0]).m_as('hour') == pytest.approx(2995.7322736, rel=1e-09)
     assert e.calendar_days(e.rates[0]).m_as('day') == pytest.approx(18.7233267, rel=1e-08)
 
+@requires_repository
 def test_responsibility_groups_and_records():
     """Detection shortfall, group samples, exposure, retention, and the Cruise penalties (added 2026-10-20)."""
     from mlsysim import Literature
@@ -1435,6 +1446,7 @@ def test_responsibility_groups_and_records():
     assert sum((e['miss_rate_child_pct'] for e in li)) / 8 == pytest.approx(43.89, abs=0.005)
     assert (load_series('slides/vol4/17_responsibility/images/data/wilson2019_bdd100k_person_ap75.csv').entries) is not None
 
+@requires_repository
 def test_ml_operations_part1_scenarios():
     """Release footprints, automation break-even, skew cost, A/B sizing, drift (added 2026-10-20)."""
     from mlsysim import Literature
@@ -1653,6 +1665,7 @@ def test_volume1_synthesis_recall_scenarios():
     assert a.stage_fraction == pytest.approx(0.1) and a.upgraded_total_time.m_as('percent') == pytest.approx(91)
     assert a.overall_speedup == pytest.approx(1 / 0.91)
 
+@requires_repository
 def test_ml_operations_part2_scenarios():
     """Drift confirmation, detection-delay loss, retraining interval, PSI, K-S, alerts, slices,
     rubric audit, severity policy (added 2026-10-20)."""
@@ -1719,6 +1732,7 @@ def test_responsible_engineering_cost_carbon_and_duties():
     assert g.per_batch('GPT-2').m_as('byte') == pytest.approx(1500000000.0 * 4 * 256)
 
 
+@requires_repository
 def test_swe_bench_verified_leaderboard_one_attempt():
     """SWE-bench Verified leaderboard: the one-attempt frontier and the same-model loop
     comparison of 2 April 2024 (added 2026-10-20)."""

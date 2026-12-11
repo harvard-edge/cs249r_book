@@ -1,4 +1,14 @@
+import hashlib
+import json
 import unittest
+
+from .. import requires_repository
+
+from mlsysim.core.provenance import ProvenanceKind
+from mlsysim.infrastructure.capacity import Capacity
+from mlsysim.literature.registry import Literature
+from mlsysim.systems.reliability import Reliability
+from mlsysim.tools import audit_provenance
 
 from mlsysim.tools.audit_provenance import (
     audit_actuators,
@@ -21,6 +31,59 @@ from mlsysim.tools.audit_provenance import (
     audit_systems_reliability,
     audit_tier2_book_series,
 )
+
+
+def test_reliability_audit_checks_scalar_and_component_fields(monkeypatch):
+    rate = Reliability.SdcRatePerGpuHr
+    assert rate.provenance.kind == ProvenanceKind.ILLUSTRATIVE
+    monkeypatch.setattr(Reliability, "SdcRatePerGpuHr", float(rate))
+    monkeypatch.setattr(Reliability.Hbm, "soft_error_fit_per_mbit", float(Reliability.Hbm.soft_error_fit_per_mbit))
+    monkeypatch.setattr(Reliability.Recovery, "restart_time_s", float(Reliability.Recovery.restart_time_s))
+    assert set(audit_systems_reliability()) == {
+        f"Systems.Reliability.{field}: no provenance attached (float)"
+        for field in ("SdcRatePerGpuHr", "Hbm.soft_error_fit_per_mbit", "Recovery.restart_time_s")
+    }
+
+
+def test_scalar_registries_report_unsourced_entries_by_key(monkeypatch):
+    monkeypatch.setattr(Capacity, "GpuLeadTimeMonths", float(Capacity.GpuLeadTimeMonths))
+    monkeypatch.setattr(Literature.Training, "MfuHigh", float(Literature.Training.MfuHigh))
+    assert audit_infra_capacity() == ["Infrastructure.Capacity.GpuLeadTimeMonths: no provenance attached (float)"]
+    assert audit_literature_sourced() == ["Literature.Training.MfuHigh: no provenance attached (float)"]
+
+
+def test_strict_manifest_requires_one_resource_per_discovered_csv(tmp_path, monkeypatch):
+    books = tmp_path / "books"
+    rel = "vol1/example/data/points.csv"
+    path = books / rel
+    path.parent.mkdir(parents=True)
+    rows = b"x\n1\n"
+    path.write_bytes(
+        b"# Figures: vol1:fig-example\n# Source: Constructed fixture (@example)\n"
+        b"# Locator: fixture\n# URL: https://example.org/\n# License: CC0\n"
+        b"# Verified: 2025-01-01\n# Epistemic: constructed\n# Method: scripted\n"
+        b"# Computation: One point\n# Columns:\n#   x: integer [count] - Example count\n" + rows
+    )
+    monkeypatch.setattr(audit_provenance, "__file__", str(tmp_path / "pkg/pkg/tools/audit.py"))
+    resource = {
+        "path": rel,
+        "hash": f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}",
+        "custom": {"data_sha256": hashlib.sha256(rows).hexdigest()},
+    }
+    manifest = books / "datapackage.json"
+    manifest.write_text(json.dumps({"resources": [resource]}))
+    assert audit_tier2_book_series() == []
+
+    manifest.write_text(json.dumps({"resources": []}))
+    assert audit_tier2_book_series() == [f"Tier2Series.books/{rel}: unsealed in books/datapackage.json"]
+    assert audit_provenance.main(["--scope", "all", "--strict"]) == 1
+
+    manifest.write_text(json.dumps({"resources": [resource, resource, dict(resource, path="absent.csv")]}))
+    assert set(audit_tier2_book_series()) == {
+        f"books/datapackage.json: duplicate resource path {rel}",
+        "books/datapackage.json: no matching book CSV for absent.csv",
+    }
+
 
 class TestProvenanceAudit(unittest.TestCase):
     def test_all_registries_have_provenance(self):
@@ -99,6 +162,7 @@ class TestProvenanceAudit(unittest.TestCase):
         issues = audit_tier2_book_series()
         self.assertEqual(issues, [], "\n".join(issues))
 
+    @requires_repository
     def test_series_provenance_parser_and_figure_checker_catch_malformed_headers(self):
         import sys
         import tempfile

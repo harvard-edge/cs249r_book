@@ -33,6 +33,14 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
+## Unreleased
+
+- Hugging Face imports matching the
+  [published DeepSeek-V3 configuration](https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/config.json)
+  retain the projected attention widths, compressed KV geometry, and
+  registry's main-model parameter counts. Incomplete and unrecognized MLA
+  configurations report which fields prevent a match.
+
 ## v0.3.3 (2026-12-10)
 
 This release corrects calculations that affect memory fit, time to first

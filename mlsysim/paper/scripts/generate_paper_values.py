@@ -79,7 +79,7 @@ for p in (str(PROJECT_ROOT), str(SCRIPT.parent)):
         sys.path.insert(0, p)
 
 from paper_integrity import (  # noqa: E402
-    check_timing_receipt, file_hashes, render_values_tex, source_paths, write_timing_receipt,
+    check_timing_receipt, checkout_state, file_hashes, render_values_tex, source_paths, write_timing_receipt,
 )
 
 import matplotlib  # noqa: E402
@@ -1275,7 +1275,7 @@ def section_listings(V: Values) -> None:
     # One-sequence microbatches: 4,096 sequences over DP = 8,192 / (8 x 4) = 256 leaves 16 per replica.
     compose_microbatches = 4096 // (f8k.total_accelerators // (8 * 4))
     perf = DistributedModel().solve(frontier, f8k, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096,
-                                    microbatch_count=compose_microbatches, zero_stage=1)
+                                    microbatch_count=compose_microbatches, zero_stage=1, use_flash_attention=True)
     require(perf.node_profile.feasible, "Solver composition: each stage must fit before computing job cost")
     duration = (perf.step_latency_total * (opt.optimal_tokens.m_as("count") / (4096 * 4096))).m_as("day")
     tco = EconomicsModel().solve(f8k, duration_days=duration)
@@ -1668,7 +1668,9 @@ def main() -> int:
     warnings.simplefilter("ignore")
     apply_style()
     V = Values()
-    initial_source_hashes = file_hashes(PROJECT_ROOT, source_paths(PROJECT_ROOT))
+    if not args.check:
+        initial_checkout = checkout_state(PROJECT_ROOT)
+        initial_source_hashes = file_hashes(PROJECT_ROOT, source_paths(PROJECT_ROOT))
     try:
         section_registry(V)
         section_counts(V, args.check)
@@ -1698,7 +1700,7 @@ def main() -> int:
         figures = figure_roofline(roof) + figure_carbon(carbon)
         changed = sync_diagrams(V, write=True)
         write_outputs(V, tables)
-        write_timing_receipt(PROJECT_ROOT, V.records, TIMING_SAMPLES, initial_source_hashes)
+        write_timing_receipt(PROJECT_ROOT, V.records, TIMING_SAMPLES, initial_source_hashes, initial_checkout)
     except (GenerationError, ValueError) as exc:
         print(f"generate_paper_values: FAILED: {exc}", file=sys.stderr)
         return 1

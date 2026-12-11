@@ -259,6 +259,69 @@ def test_zoo_without_category_prints_one_json_document():
         assert registries[name] == json.loads(single.stdout)[name]
 
 
+@pytest.mark.parametrize("args", [
+    ["--unknown"], ["misspelled-command"], ["eval", "Llama3_8B", "H100", "--unknown"],
+    ["serve", "Llama3_8B"], ["optimize", "batching", "cluster.yaml"],
+])
+def test_usage_errors_have_a_distinct_exit_from_capacity_failures(args):
+    invalid = runner.invoke(app, args)
+    assert invalid.exit_code == 1
+    assert "Usage:" in invalid.stderr
+
+
+def test_quick_eval_over_capacity_returns_the_failed_scorecard():
+    result = runner.invoke(app, ["eval", "Llama3_70B", "T4", "-o", "json"])
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["f_status"] == "FAIL"
+
+
+def test_zoo_names_and_keys_resolve_to_the_displayed_entry():
+    from mlsysim import Hardware, Models
+    from mlsysim.cli.schemas import _resolve_hardware, _resolve_model
+
+    result = runner.invoke(app, ["zoo", "-o", "json"])
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    for group, registry, resolve in (("hardware", Hardware, _resolve_hardware), ("models", Models, _resolve_model)):
+        for row in payload[group]:
+            target = getattr(getattr(registry, row["category"]), row["key"])
+            assert resolve(row["key"]) is target
+            assert resolve(row["name"]) is target
+
+
+def test_workload_file_schema_validates_the_shipped_model_variants():
+    from jsonschema import Draft202012Validator
+    import yaml
+
+    result = runner.invoke(app, ["schema", "--type", "workload"])
+    assert result.exit_code == 0
+    schema = json.loads(result.stdout)
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    for source in (ROOT / "mlsysim/models/data").glob("*.yaml"):
+        for key, entry in yaml.safe_load(source.read_text()).items():
+            validator.validate({**entry, "__key__": key})
+
+    bert = yaml.safe_load((ROOT / "mlsysim/models/data/language.yaml").read_text())["BERT_Base"]
+    assert validator.is_valid({key: value for key, value in bert.items() if key != "__type__"})
+    for invalid in ({"__type__": "UnknownWorkload"}, {"__type__": "CNNWorkload"}, {"misspelled_field": 1}):
+        assert not validator.is_valid({**bert, **invalid})
+
+
+def test_cli_reference_cluster_plan_has_a_feasible_parallel_layout(tmp_path):
+    import re
+
+    reference = (ROOT / "docs/cli-reference.qmd").read_text()
+    section = reference.split("### YAML Cluster Evaluation", 1)[1]
+    example = re.search(r"^```yaml\n(.+?)\n```$", section, re.MULTILINE | re.DOTALL)
+    assert example is not None
+    plan_path = tmp_path / "cluster.yaml"
+    plan_path.write_text(example[1])
+    result = runner.invoke(app, ["optimize", "parallelism", str(plan_path), "-o", "json"])
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout)["best_config"]
+
+
 @pytest.mark.parametrize("bounds", [{}, {"max": float("nan")}, {"min": float("inf")}, {"min": 1, "max": 0}])
 def test_assertions_require_finite_ordered_bounds(tmp_path, bounds):
     import yaml

@@ -66,18 +66,13 @@ class CompressionResult(SolverResult):
 
         Notes
         -----
-        Equation: original_size = original_size_gb, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied original_size_gb as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``original_size = original_size_gb``.
+        Assumptions: The baseline precision sets the bytes per stored weight.
+        Excludes: compressed weights and runtime activations.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing original_size_gb field
-        directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``original_size_gb`` in its stored unit.
 
         Examples
         --------
@@ -102,19 +97,13 @@ class CompressionResult(SolverResult):
 
         Notes
         -----
-        Equation: compressed_size = compressed_size_gb, with no arithmetic or unit
-        conversion.
-
-        Assumptions: The producing solver supplied compressed_size_gb as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``compressed_size = compressed_size_gb``.
+        Assumptions: The result contains the weight storage for the chosen compression.
+        Excludes: uncompressed weights and runtime activations.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing compressed_size_gb
-        field directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``compressed_size_gb`` in its stored unit.
 
         Examples
         --------
@@ -164,18 +153,13 @@ class CompressionCandidate(SolverResult):
 
         Notes
         -----
-        Equation: original_size = original_size_gb, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied original_size_gb as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``original_size = original_size_gb``.
+        Assumptions: The baseline precision sets the bytes per stored weight.
+        Excludes: compressed weights and runtime activations.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing original_size_gb field
-        directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``original_size_gb`` in its stored unit.
 
         Examples
         --------
@@ -201,19 +185,13 @@ class CompressionCandidate(SolverResult):
 
         Notes
         -----
-        Equation: compressed_size = compressed_size_gb, with no arithmetic or unit
-        conversion.
-
-        Assumptions: The producing solver supplied compressed_size_gb as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``compressed_size = compressed_size_gb``.
+        Assumptions: The result contains the weight storage for the chosen compression.
+        Excludes: uncompressed weights and runtime activations.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing compressed_size_gb
-        field directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``compressed_size_gb`` in its stored unit.
 
         Examples
         --------
@@ -277,18 +255,13 @@ class OrchestrationResult(SolverResult):
 
         Notes
         -----
-        Equation: avg_wait_time = avg_wait_time_days, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied avg_wait_time_days as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``avg_wait_time = avg_wait_time_days``.
+        Assumptions: The queue model records mean waiting time in days.
+        Excludes: service time.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing avg_wait_time_days
-        field directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``avg_wait_time_days`` in its stored unit.
 
         Examples
         --------

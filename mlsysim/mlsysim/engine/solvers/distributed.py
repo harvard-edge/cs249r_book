@@ -10,7 +10,7 @@ import math
 from typing import Optional
 
 from .. import calibration as cal
-from ..engine import Engine, PerformanceProfile, _training_work_per_sample
+from ..engine import Engine, PerformanceProfile, _training_pass_policy, _training_work_per_sample
 from ..results import (
     DistributedResult,
     MoERoutingResult,
@@ -50,7 +50,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
                      activation_recomputation: bool, microbatch_count: int,
                      gradient_accumulation_steps: int,
                      layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
-                     include_attention_flops: bool = False) -> PerformanceProfile:
+                     include_attention_flops: bool = False, use_flash_attention: bool = False) -> PerformanceProfile:
     """Roofline profile of ONE model-parallel replica for one training step."""
     accelerator = fleet.node.accelerator
     replica_accelerators = tp_size * pp_size * ep_size
@@ -64,6 +64,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
             activation_recomputation=activation_recomputation,
             layer_overhead_ms=layer_overhead_ms,
             include_attention_flops=include_attention_flops,
+            use_flash_attention=use_flash_attention,
         )
 
     precision, bpp = resolve_precision(precision)
@@ -74,7 +75,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
     sample_ops, tokens_per_sample = _training_work_per_sample(
         model, graph.total_ops, seq_len, include_attention_flops
     )
-    ops_multiplier = 4 if activation_recomputation else 3
+    ops_multiplier, checkpoint_strategy = _training_pass_policy(activation_recomputation)
     model_ops = sample_ops * 3 * local_batch
     hardware_ops = sample_ops * ops_multiplier * local_batch
     effective_flops = peak_flops * efficiency
@@ -90,14 +91,15 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         memory = TrainingMemoryModel().solve(
             model, accelerator, batch_size=batch_size, seq_len=seq_len,
             precision=precision,
-            activation_checkpointing="full" if activation_recomputation else "selective",
+            activation_checkpointing=checkpoint_strategy,
             tp_size=tp_size, pp_size=pp_size, dp_size=dp_size, ep_size=ep_size,
             zero_stage=zero_stage,
             gradient_accumulation_steps=gradient_accumulation_steps,
             pipeline_microbatches=microbatch_count,
-            trainable_fraction=trainable_fraction,
+            trainable_fraction=trainable_fraction, use_flash_attention=use_flash_attention,
         )
         memory_footprint = memory.total_memory
+        feasible = memory.feasible
         memory_trace = list(memory.constraint_trace or [])
     else:
         if sharded_params is not None:
@@ -107,7 +109,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         else:
             memory_footprint = ((graph.weight_bytes * 2) / replica_accelerators).to("GB")
         memory_trace = []
-    feasible = memory_footprint <= accelerator.memory.capacity
+        feasible = memory_footprint <= accelerator.memory.capacity
 
     # 3. Memory ceiling on one accelerator of the replica.
     if sharded_params is not None:
@@ -270,7 +272,7 @@ class DistributedModel(ForwardModel):
               gradient_accumulation_steps: int = 1,
               seq_len: int = 2048,
               layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
-              include_attention_flops: bool = False) -> DistributedResult:
+              include_attention_flops: bool = False, use_flash_attention: bool = False) -> DistributedResult:
         """Calculate distributed training performance using the 3D/4D Parallelism model.
 
         Parameters
@@ -312,7 +314,8 @@ class DistributedModel(ForwardModel):
         is_lora : bool
             Whether using Low-Rank Adaptation (PEFT).
         activation_recomputation : bool
-            Whether to trade FLOPS (+33%) for activation memory savings.
+            Store all training activations when false. Full recomputation stores
+            layer inputs and executes one additional forward pass when true.
         overlap_comm : bool
             Whether to overlap DP communication with backward pass compute.
         overlap_efficiency : float
@@ -336,8 +339,13 @@ class DistributedModel(ForwardModel):
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
             Nonnegative per-layer host launch overhead in milliseconds (0.0 by default).
         include_attention_flops : bool, default: False
-            When true during Transformer training, add the quadratic causal
-            self-attention FLOPs ``2 * L * H_q * d_head * S^2`` per sequence forward pass.
+            Model the quadratic attention products in Transformer training.
+            Decoder workloads use causal attention. Encoder sequence references
+            replace their included bidirectional attention at the requested length.
+        use_flash_attention : bool, default: False
+            Use tiled attention saved-state accounting without a full-layer checkpoint.
+            This affects residency. Both kernels use the same residual-stream traffic
+            floor. Timing excludes dense attention spills and kernel-internal replay.
 
         Returns
         -------
@@ -445,6 +453,7 @@ class DistributedModel(ForwardModel):
             gradient_accumulation_steps=gradient_accumulation_steps,
             layer_overhead_ms=layer_overhead_ms,
             include_attention_flops=include_attention_flops,
+            use_flash_attention=use_flash_attention,
         )
 
         # 3. Communication Overhead (Network)
@@ -595,7 +604,7 @@ class DistributedModel(ForwardModel):
         if overlap_comm:
             # Gradients synchronize once per optimizer update. Only backward
             # compute in its last accumulation microstep can hide that exchange.
-            passes = 4 if activation_recomputation else 3
+            passes, _ = _training_pass_policy(activation_recomputation)
             backward_window = node_perf.latency_compute * (passes - 1) / passes / gradient_accumulation_steps
             exposed_dp_latency = t_comm_dp - min(t_comm_dp * overlap_efficiency, backward_window)
             step_latency_total = node_perf.latency + exposed_dp_latency + t_comm_tp + t_comm_ep + t_bubble
@@ -924,7 +933,7 @@ class ParallelismOptimizer(BaseOptimizer):
               precision: str = "fp16", efficiency: float = 0.5,
               max_tp: Optional[int] = None, max_pp: Optional[int] = None,
               overlap_comm: bool = True, seq_len: int = 2048,
-              activation_recomputation: bool = False) -> ParallelismOptimizerResult:
+              activation_recomputation: bool = False, use_flash_attention: bool = False) -> ParallelismOptimizerResult:
         """Search for the parallelism split (TP x PP x DP) that maximizes MFU.
 
         Exhaustive sweep over power-of-two TP and PP degrees with
@@ -961,6 +970,8 @@ class ParallelismOptimizer(BaseOptimizer):
             Tokens per sample, for step FLOPs and activation memory.
         activation_recomputation : bool
             Whether replicas recompute activations (full recomputation).
+        use_flash_attention : bool, default: False
+            Use tiled attention saved-state accounting when testing candidates.
 
         Returns
         -------
@@ -1046,6 +1057,7 @@ class ParallelismOptimizer(BaseOptimizer):
                     tp_size=tp, pp_size=pp, overlap_comm=overlap_comm,
                     seq_len=seq_len,
                     activation_recomputation=activation_recomputation,
+                    use_flash_attention=use_flash_attention,
                     microbatch_count=math.ceil(batch_size / dp) if pp > 1 else 1,
                 )
                 if not res.node_profile.feasible:

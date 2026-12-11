@@ -3,6 +3,7 @@ export interface CommandRunRecord {
   id: string;
   label: string;
   command: string;
+  argv?: string[];
   cwd: string;
   timestamp: string;
   status: 'started' | 'succeeded' | 'failed';
