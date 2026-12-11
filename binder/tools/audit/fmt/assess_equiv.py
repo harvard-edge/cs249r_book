@@ -54,8 +54,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # reuse the canonical exec + ref machinery (which uses cell_exec.py)
 from audit_prose import (  # noqa: E402
-    _exec_python_cells, _resolve_ref, INLINE_PY, CELL_START, CELL_END,
+    evaluate_qmd, INLINE_PY,
 )
+from cell_exec import qmd_blocks
 from visible_text import to_visible  # noqa: E402
 
 
@@ -74,7 +75,7 @@ def collect_value_exports(ns: dict) -> dict:
     return out
 
 
-def collect_prose_previews(lines: list[str], ns: dict) -> dict:
+def collect_prose_previews(lines: list[str], displays: dict) -> dict:
     """{ '<sorted refs>' -> visible composite } for every inline-ref prose line.
 
     Keyed by the *set of refs* (not line number) so the diff is stable under
@@ -83,22 +84,13 @@ def collect_prose_previews(lines: list[str], ns: dict) -> dict:
     (string ``6×`` → ``6`` + prose ``$\\times$``) compares equal.
     """
     out: dict[str, str] = {}
-    in_cell = False
-    for line in lines:
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
-        if in_cell:
+    for kind, n, line in qmd_blocks(lines):
+        if kind != "prose":
             continue
         refs = INLINE_PY.findall(line)
         if not refs:
             continue
-        preview = line
-        for ref in refs:
-            preview = preview.replace(f"`{{python}} {ref}`", _resolve_ref(ref, ns))
+        preview = INLINE_PY.sub(lambda m: displays[n, m.start()], line)
         key = "+".join(sorted(refs))
         # multiple lines can share a ref-set; keep them distinct by appending
         base = key
@@ -119,11 +111,11 @@ def snapshot_file(qmd: Path) -> tuple[dict, dict, list]:
     """
     lines =qmd.read_text(encoding="utf-8").splitlines()
     try:
-        ns = _exec_python_cells(lines)
+        ns, displays = evaluate_qmd(lines)
     except RuntimeError as exc:
         return {}, {}, [str(exc)]
     values = collect_value_exports(ns)
-    prose = collect_prose_previews(lines, ns)
+    prose = collect_prose_previews(lines, displays)
     return values, prose, []
 
 

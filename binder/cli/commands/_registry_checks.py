@@ -195,7 +195,7 @@ def check_lego_equations(root: Path, paths: list[Path] | None = None) -> list[Re
             issues.append(RegistryIssue(
                 code="lego_equation",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root)),
+                file=str(p.relative_to(root) if p.is_relative_to(root) else p),
                 line=lineno,
             ))
     return issues

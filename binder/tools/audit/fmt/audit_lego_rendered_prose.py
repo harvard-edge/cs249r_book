@@ -23,36 +23,31 @@ import argparse
 import json
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
+from collections import defaultdict
+from functools import lru_cache
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from audit_lego_html import (  # noqa: E402
-    CHAPTER_LIST,
+    _match_html,
+    _html_matches,
     INLINE,
     _chapter_paths,
+    _chapter_name_matches,
+    _comparison_text,
     _exec_cells,
     _html_narrative,
-    _normalize,
-    _plain_in_html,
-    _math_in_html,
-    _resolve,
+    _display_kind,
 )
+
+from cell_exec import qmd_blocks
 
 try:
     from bs4 import BeautifulSoup
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("audit_lego_rendered_prose.py requires beautifulsoup4") from exc
 
-CELL_START = re.compile(r"^```\{python\}")
-CELL_END = re.compile(r"^```\s*$")
-DUPLICATE_UNIT = re.compile(
-    r"(?i)(?:"
-    r"\b(\d[\d,]*(?:\.\d+)?)\s*(GB|MB|KB|TB|ms|s|kW|W|USD|\$|percent|%|FLOP/byte|tokens|GPUs|GPUs|×|x)\b"
-    r".{0,40}?\b\1\s*\2\b"
-    r")"
-)
 UNIT_SUFFIXES = (
     " GB",
     " MB",
@@ -74,27 +69,6 @@ UNIT_SUFFIXES = (
 )
 
 
-def _substitute_line(line: str, ref: str, val: str) -> str:
-    """Replace every inline ``{python} ref`` token in *line* with *val*."""
-    token = f"`{{python}} {ref}`"
-    return line.replace(token, val)
-
-
-def _substitute_all_refs(line: str, ns: dict) -> str:
-    """Substitute every resolvable inline ref in *line* from namespace *ns*.
-
-    Refs that fail to resolve are left in place as their original token.
-    """
-    rendered = line
-    for ref in INLINE.findall(line):
-        try:
-            val, _ = _resolve(ref, ns)
-            rendered = _substitute_line(rendered, ref, val)
-        except Exception:
-            continue
-    return rendered
-
-
 def _html_paragraphs(html: Path) -> list[str]:
     """Split a chapter's rendered HTML into whitespace-collapsed prose blocks.
 
@@ -112,7 +86,7 @@ def _html_paragraphs(html: Path) -> list[str]:
     for tag in main(["script", "style", "pre", "code"]):
         tag.decompose()
     paras: list[str] = []
-    for el in main.find_all(["p", "li", "td", "th", "figcaption", "blockquote", "dd", "h3", "h4", "h5"]):
+    for el in main.find_all(["p", "li", "tr", "td", "th", "caption", "figcaption", "blockquote", "dd", "h1", "h2", "h3", "h4", "h5", "h6"]):
         text = " ".join(el.get_text(separator=" ").split())
         if text:
             paras.append(text)
@@ -125,84 +99,49 @@ def _html_paragraphs(html: Path) -> list[str]:
     return paras
 
 
-def _context_windows(text: str, needle: str, *, width: int = 220) -> list[str]:
-    """Return up to three distinct snippets of about *width* chars around *needle*.
+@lru_cache(maxsize=4096)
+def _words(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[^\W_]+", _comparison_text(text, math=True).casefold()))
 
-    Tries the needle as given, without commas, and normalized; a candidate not
-    present verbatim is searched as the normalized needle in the normalized
-    text. A blank needle returns the first *width* characters of *text*.
-    """
-    if not needle.strip():
-        return [text[:width]]
-    contexts: list[str] = []
-    norm_text = _normalize(text)
-    norm_needle = _normalize(needle)
-    for candidate in (needle.strip(), needle.strip().replace(",", ""), norm_needle):
-        if not candidate:
+
+def _flanks(line: str, m: re.Match) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Take adjacent source words from this sentence, stopping at another inline."""
+    def visible(fragment: str):
+        # Index subentries use "!", which is punctuation only *outside* the tag.
+        fragment = re.sub(r"\\index\{[^{}]*\}|\{[#.][^}]*\}|\[\^[^\]]+\]:?", " ", fragment)
+        return re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", fragment)
+
+    left = visible(INLINE.split(line[:m.start()])[-1])
+    tail = re.sub(r"^/[\w-]+", "", line[m.end():])
+    right = visible(INLINE.split(tail)[0])
+    return _words(re.split(r"[.!?;]", left)[-1])[-4:], _words(re.split(r"[.!?;]", right)[0])[:4]
+
+
+def _locate(value, kind, prefix, tail, flanks, paragraphs, full_html, ambiguous):
+    """Separate missing displays, misplaced displays, and unmappable source context."""
+    left, right = flanks
+    if not _match_html(value, kind, full_html, tail, prefix):
+        return [], "VALUE_MISSING"
+    if ambiguous or not (left or right):
+        return [], "CONTEXT_UNRESOLVED"
+
+    possible_source = False
+    for paragraph in paragraphs:
+        # Whitespace and inline styling can change while the neighboring words
+        # stay in the same order. Match on *both* sides when both are available.
+        words = " " + " ".join(_words(paragraph)) + " "
+        if any(" " + " ".join(side) + " " not in words for side in (left, right) if side):
             continue
-        hay = text if candidate in text else norm_text
-        search = candidate if candidate in text else norm_needle
-        start = 0
-        while True:
-            idx = hay.find(search, start)
-            if idx == -1:
-                break
-            lo = max(0, idx - width // 2)
-            hi = min(len(hay), idx + len(search) + width // 2)
-            ctx = hay[lo:hi].strip()
-            if ctx and ctx not in contexts:
-                contexts.append(ctx)
-            start = idx + max(1, len(search))
-    return contexts[:3]
-
-
-def _context_needles(value: str) -> list[str]:
-    """Search keys for HTML context — LaTeX exports often render as \\(...\\)."""
-    needles: list[str] = []
-    for candidate in (value.strip(), value.strip().replace(",", "")):
-        if candidate and candidate not in needles:
-            needles.append(candidate)
-    if "=" in value:
-        suffix = value.rsplit("=", 1)[-1].strip()
-        if suffix and suffix not in needles:
-            needles.append(suffix)
-    stripped = value.strip().lstrip("$").rstrip("$")
-    if stripped and stripped not in needles:
-        needles.append(stripped)
-    # Roofline-style equation operands (e.g. ``22 $\\times$ $10^{9}$``) render as
-    # ``22 \(\times\) \(10^{9}\)`` in HTML — match on distinctive multi-digit literals.
-    if r"\times" in value or "×" in value or "÷" in value or "/" in value:
-        for num in re.findall(r"(?<![.\d])(\d{2,}(?:\.\d+)?)(?![.\d])", value.replace(",", "")):
-            if num not in needles:
-                needles.append(num)
-    return needles
-
-
-def _find_html_contexts(value: str, paragraphs: list[str]) -> list[str]:
-    """Extract up to three HTML prose snippets surrounding a rendered *value*.
-
-    Only paragraphs that contain the value (plain or math match) are searched,
-    trying the needles from ``_context_needles`` in order and stopping once a
-    snippet has been found. When no paragraph yields one, the paragraphs are
-    joined and searched as a single text.
-    """
-    found: list[str] = []
-    needles = _context_needles(value)
-    for para in paragraphs:
-        if not (_plain_in_html(value, para) or _math_in_html(value, para)):
-            continue
-        for needle in needles:
-            found.extend(_context_windows(para, needle))
-            if found:
-                break
-    if not found:
-        flat = " ".join(paragraphs)
-        if _plain_in_html(value, flat) or _math_in_html(value, flat):
-            for needle in needles:
-                found.extend(_context_windows(flat, needle))
-                if found:
-                    break
-    return found[:3]
+        possible_source = True
+        for text, span in _html_matches(value, kind, paragraph, tail, prefix):
+            before = _words(text[:span.start()])
+            after = _words(text[span.end():])
+            if left and before[-len(left):] != left:
+                continue
+            if right and after[:len(right)] != right:
+                continue
+            return [text[max(0, span.start() - 110):span.end() + 110]], "MATCHED"
+    return [], "CONTEXT_MISMATCH" if possible_source else "CONTEXT_UNRESOLVED"
 
 
 def _duplicate_unit_after_value(qmd_line: str, ref: str, value: str) -> str | None:
@@ -219,16 +158,10 @@ def _duplicate_unit_after_value(qmd_line: str, ref: str, value: str) -> str | No
         if not val.endswith(suffix):
             continue
         unit = suffix.strip()
-        token = f"`{{python}} {ref}`"
-        start = 0
-        while True:
-            idx = qmd_line.find(token, start)
-            if idx == -1:
-                break
-            tail = qmd_line[idx + len(token) :]
-            if re.match(rf"(?i)\s*{re.escape(unit)}\b", tail):
+        for match in INLINE.finditer(qmd_line):
+            tail = qmd_line[match.end():]
+            if match[1] == ref and re.match(rf"(?i)\s*{re.escape(unit)}\b", tail):
                 return f"duplicate unit '{unit}' after closed formatter value"
-            start = idx + len(token)
     return None
 
 
@@ -236,32 +169,20 @@ def _mechanical_issues(
     *,
     ref: str,
     value: str,
-    kind: str,
     qmd_line: str,
-    qmd_rendered: str,
-    html_contexts: list[str],
+    location: str,
     full_html: str,
 ) -> list[str]:
-    """List mechanical prose defects for one inline ref.
-
-    Flags a literal ``{python}`` anywhere in the chapter narrative, a value
-    absent from the narrative (plain or math match depending on *kind* and a
-    ``$`` in the value), an empty *html_contexts*, and a unit typed in the QMD
-    prose right after a formatter value that already ends in that unit.
-    *qmd_rendered* is accepted but not used. Returns an empty list when clean.
-    """
+    """Report missing displays, failed local attribution, leaked tokens, and duplicate units."""
     issues: list[str] = []
     if "{python}" in full_html:
         issues.append("literal {python} in HTML")
-    in_html = (
-        _plain_in_html(value, full_html)
-        or ("$" in value and _math_in_html(value, full_html))
-        or (kind != "plain" and _math_in_html(value, full_html))
-    )
-    if not in_html:
-        issues.append("value not found in HTML narrative")
-    if not html_contexts:
-        issues.append("no HTML prose context extracted for this ref")
+    if location != "MATCHED":
+        issues.append({
+            "VALUE_MISSING": "value absent from the HTML narrative",
+            "CONTEXT_MISMATCH": "value present elsewhere but missing at the source wording",
+            "CONTEXT_UNRESOLVED": "value present; source wording could not identify its location",
+        }[location])
     dup = _duplicate_unit_after_value(qmd_line, ref, value)
     if dup:
         issues.append(dup)
@@ -295,7 +216,7 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
         row["status"] = "NO_HTML"
         return row
 
-    ns, _, exec_err = _exec_cells(qmd)
+    displays, _, exec_err = _exec_cells(qmd)
     if exec_err:
         row["status"] = "EXEC_FAIL"
         row["exec_error"] = exec_err
@@ -306,56 +227,70 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
     paragraphs = _html_paragraphs(html)
     full_html = _html_narrative(html)
     chapter_ok = True
-    in_cell = False
+    prose = {n: line for kind, n, line in qmd_blocks(lines) if kind == "prose"}
+    references = []
+    flank_refs = defaultdict(set)
+    for n, line in prose.items():
+        for m in INLINE.finditer(line):
+            # An author can wrap a sentence onto another source line. Extend
+            # within its paragraph only when the reference is at a line edge.
+            before = prose.get(n - 1, "") + " " if not line[:m.start()].strip() else ""
+            after = " " + prose.get(n + 1, "") if not line[m.end():].strip() else ""
+            source = before + line + after
+            position = INLINE.match(source, len(before) + m.start())
+            flanks = _flanks(source, position)
+            flank_refs[flanks].add((m[1], displays[n, m.start()]))
+            references.append((n, line, m, flanks))
 
-    for line_no, qmd_line in enumerate(lines, 1):
-        if CELL_START.match(qmd_line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(qmd_line):
-            in_cell = False
-            continue
-        if in_cell:
-            continue
-
-        for m in INLINE.finditer(qmd_line):
-            ref = m.group(1)
-            entry: dict = {
-                "ref": ref,
-                "qmd_line": line_no,
-                "qmd_source": qmd_line.strip()[:240],
-            }
-            try:
-                value, kind = _resolve(ref, ns)
-                entry["expected"] = value[:160]
-                entry["kind"] = kind
-                qmd_rendered = _substitute_all_refs(qmd_line, ns)
-                entry["qmd_rendered"] = " ".join(qmd_rendered.split())[:320]
-                html_contexts = _find_html_contexts(value, paragraphs)
-                entry["html_contexts"] = html_contexts
-                issues = _mechanical_issues(
-                    ref=ref,
-                    value=value,
-                    kind=kind,
-                    qmd_line=qmd_line,
-                    qmd_rendered=entry["qmd_rendered"],
-                    html_contexts=html_contexts,
-                    full_html=full_html,
-                )
-                entry["issues"] = issues
-                entry["status"] = "PASS" if not issues else "FAIL"
-                if issues:
-                    chapter_ok = False
-                else:
-                    row["refs_pass"] += 1
-            except Exception as exc:
-                entry["status"] = "RESOLVE_FAIL"
-                entry["error"] = str(exc)
+    for line_no, qmd_line, m, flanks in references:
+        ref = m[1]
+        entry: dict = {
+            "ref": ref,
+            "qmd_line": line_no,
+            "qmd_source": qmd_line.strip()[:240],
+        }
+        try:
+            value = displays[line_no, m.start()]
+            if value.startswith("<MISSING:"):
+                raise ValueError(value)
+            kind = _display_kind(ref)
+            entry["expected"] = value[:160]
+            entry["kind"] = kind
+            qmd_rendered = INLINE.sub(lambda token: displays[line_no, token.start()], qmd_line)
+            entry["qmd_rendered"] = " ".join(qmd_rendered.split())[:320]
+            html_contexts, location = _locate(
+                value, kind, qmd_line[:m.start()], qmd_line[m.end():], flanks, paragraphs, full_html,
+                len(flank_refs[flanks]) > 1,
+            )
+            entry["location"] = location
+            entry["html_contexts"] = html_contexts
+            issues = _mechanical_issues(
+                ref=ref,
+                value=value,
+                qmd_line=qmd_line,
+                location=location,
+                full_html=full_html,
+            )
+            entry["issues"] = issues
+            entry["status"] = "PASS" if not issues else "FAIL"
+            if location == "CONTEXT_UNRESOLVED" and len(issues) == 1:
+                entry["status"] = "UNRESOLVED"
+            if issues:
                 chapter_ok = False
-            row["refs"].append(entry)
-            row["refs_total"] += 1
+            else:
+                row["refs_pass"] += 1
+        except Exception as exc:
+            entry["status"] = "RESOLVE_FAIL"
+            entry["error"] = str(exc)
+            chapter_ok = False
+        row["refs"].append(entry)
+        row["refs_total"] += 1
 
-    row["status"] = "PASS" if chapter_ok and row["refs_total"] else ("FAIL" if row["refs_total"] else "NO_REFS")
+    if not row["refs"]:
+        row["status"] = "NO_REFS"
+    elif not chapter_ok:
+        statuses = {entry["status"] for entry in row["refs"]}
+        row["status"] = "UNRESOLVED" if statuses <= {"UNRESOLVED", "PASS"} else "FAIL"
     return row
 
 
@@ -405,12 +340,12 @@ def _write_markdown(path: Path, report: list[dict]) -> None:
     ]
     total = sum(r.get("refs_total", 0) for r in report)
     passed = sum(r.get("refs_pass", 0) for r in report)
-    fails = sum(1 for r in report if r.get("status") == "FAIL")
-    lines.append(f"**Summary:** {passed}/{total} refs pass mechanical checks; {fails} chapters with failures.")
+    fails = sum(1 for r in report if r.get("status") != "PASS")
+    lines.append(f"**Summary:** {passed}/{total} refs pass mechanical checks; {fails} chapters requiring review.")
     lines.append("")
 
     for row in sorted(report, key=lambda r: (r.get("vol", ""), r.get("chapter", ""))):
-        if row.get("status") not in ("FAIL", "EXEC_FAIL", "NO_HTML"):
+        if row.get("status") == "PASS":
             continue
         lines.append(f"## {row.get('vol')}/{row.get('chapter')} — {row.get('status')}")
         lines.append("")
@@ -438,7 +373,7 @@ def main() -> int:
     per-chapter review under ``artifacts/lego_chapter_reports/`` (skipping
     ``NO_QMD``/``NO_HTML`` chapters); the corpus-wide
     ``lego_rendered_prose_full.md`` is written only when ``--chapter`` is not
-    given. Returns 1 if any chapter is ``FAIL`` or ``EXEC_FAIL``, else 0.
+    given. Any incomplete chapter or failed reference produces a nonzero exit.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", type=Path, help="Write JSON report")
@@ -449,8 +384,10 @@ def main() -> int:
     root = Path(__file__).resolve().parents[4]
     paths = _chapter_paths(root)
     if args.chapter:
-        vol, name = args.chapter.split("/", 1)
-        paths = [p for p in paths if p[0] == vol and p[1] == name]
+        paths = [p for p in paths if _chapter_name_matches(p[0], p[1], args.chapter)]
+
+    if not paths:
+        parser.error(f"no pages with inline Python matched {args.chapter or root}")
 
     report = [audit_chapter(vol, name, qmd, html) for vol, name, qmd, html in paths]
 
@@ -459,6 +396,7 @@ def main() -> int:
     json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     md_path = args.markdown or root / "binder/tools/audit/artifacts/lego_rendered_prose_audit.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
     _write_markdown(md_path, report)
     reports_dir = root / "binder/tools/audit/artifacts/lego_chapter_reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -474,14 +412,14 @@ def main() -> int:
     total_refs = sum(r.get("refs_total", 0) for r in report)
     pass_refs = sum(r.get("refs_pass", 0) for r in report)
     ch_pass = sum(1 for r in report if r.get("status") == "PASS")
-    ch_fail = sum(1 for r in report if r.get("status") == "FAIL")
 
     print("LEGO rendered prose audit (HTML context + mechanical checks)")
     print("=" * 72)
     print(f"Chapters: {len(report)} | chapter PASS: {ch_pass} | refs PASS: {pass_refs}/{total_refs}")
     print(f"JSON: {json_path}")
     print(f"Markdown failures: {md_path}")
-    print(f"Full corpus review: {full_md}")
+    if not args.chapter:
+        print(f"Full corpus review: {full_md}")
     for row in report:
         if row.get("status") != "PASS":
             print(f"FAIL {row.get('vol')}/{row.get('chapter')}: {row.get('status')} "
@@ -490,7 +428,7 @@ def main() -> int:
             rep = reports_dir / f"{row['vol']}_{row['chapter']}_rendered_prose.md"
             print(f"PASS {row.get('vol')}/{row.get('chapter')}: "
                   f"{row.get('refs_pass', 0)}/{row.get('refs_total', 0)} refs — report {rep}")
-    return 1 if ch_fail or any(r.get("status") == "EXEC_FAIL" for r in report) else 0
+    return int(any(r.get("status") != "PASS" for r in report))
 
 
 if __name__ == "__main__":
