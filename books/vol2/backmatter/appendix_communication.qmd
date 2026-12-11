@@ -23,13 +23,28 @@ This appendix is designed as a reference when translating a distributed training
 
 ```{python}
 #| echo: false
-
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMMUNICATION ALPHA-BETA PARAMETERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-alpha-beta-params and
+# │          psp-appendix-communication-alpha-beta-model-matters in
+# │          @sec-appdx-comm-foundations-alpha-beta; notebook
+# │          nbk-appendix-communication-crossover-infiniband-ndr in
+# │          @sec-appdx-comm-foundations-regimes.
+# │ Goal:    Supply the alpha-beta table, the crossover callout, and the
+# │          perspective's ring-N anchor.
+# │ Show:    Effective per-message startup ranges and bandwidths for NVLink,
+# │          PCIe Gen5, InfiniBand NDR and HDR, RoCE, and TCP; the NDR alpha
+# │          anchor and line rates; the NDR crossover message size; the ring GPU
+# │          count and per-layer gradient range.
+# │ How:     Read Systems.Fabrics, Systems.SwitchFabric (EffectiveAlpha* ranges
+# │          shared with ch05 and App G), and Hardware.Cloud.H100 links;
+# │          crossover = alpha x beta.
+# │ Note:    Also serves as the appendix's import cell (wildcard mlsysim and
+# │          units).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## The α-β Communication Model
-# │ Goal: α-β table, crossover callout, and perspective ring-N anchor.
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_qty_int, fmt_qty_range, fmt_time
 
 from mlsysim.core.units import (
@@ -43,6 +58,7 @@ from mlsysim.core.units import (
 class CommAlphaBeta:
     from mlsysim import Hardware
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr = Systems.Fabrics.InfiniBand_NDR
     ib_hdr = Systems.Fabrics.InfiniBand_HDR
     roce = Systems.Fabrics.RoCE_100G
@@ -63,18 +79,25 @@ class CommAlphaBeta:
     ndr_alpha_lo, ndr_alpha_hi = _sf.EffectiveAlphaNdrLow, _sf.EffectiveAlphaNdrHigh
     hdr_alpha_lo, hdr_alpha_hi = _sf.EffectiveAlphaHdrLow, _sf.EffectiveAlphaHdrHigh
     roce_alpha_lo, roce_alpha_hi = _sf.EffectiveAlphaRoceLow, _sf.EffectiveAlphaRoceHigh
-    check(ndr_alpha_lo <= Systems.SwitchFabric.AlphaNdr <= ndr_alpha_hi, "NDR α anchor must sit inside the ch05 NDR range")
-    check(roce_alpha_lo <= Systems.SwitchFabric.AlphaRoce <= roce_alpha_hi, "Registry RoCE α must sit inside the ch05 RoCE range")
     ring_n_gpus = Systems.Clusters.Research_256.total_accelerators
     grad_layer_mb_min = 10  # scenario assumption: per-layer gradient size, low end
     grad_layer_mb_max = 100  # scenario assumption: per-layer gradient size, high end
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     crossover = ib_ndr_alpha_us * microsecond * ib_ndr_beta
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ndr_alpha_lo <= Systems.SwitchFabric.AlphaNdr <= ndr_alpha_hi, "NDR α anchor must sit inside the ch05 NDR range")
+    check(roce_alpha_lo <= Systems.SwitchFabric.AlphaRoce <= roce_alpha_hi, "Registry RoCE α must sit inside the ch05 RoCE range")
     check(
         abs(crossover.to(KB).magnitude - ib_ndr_alpha_us * ib_ndr_beta.to(KB / microsecond).magnitude) < 1e-9,
         f"IB NDR crossover mismatch: {crossover}",
     )
+    check(
+        Hardware.Cloud.H100.nvlink.bandwidth_per_direction * 2 == Hardware.Cloud.H100.nvlink.bandwidth,
+        "Caption states the per-direction rate is half the bidirectional aggregate",
+    )
+    check(abs(crossover.to(KB).magnitude - round(crossover.to(KB).magnitude)) < 1e-6, "Crossover renders as an integer KB value")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_alpha_us_str = fmt_time(ib_ndr_alpha_us * microsecond, unit=microsecond, precision=None, commas=False)
@@ -83,10 +106,6 @@ class CommAlphaBeta:
     ib_hdr_line_str = fmt_bandwidth(ib_hdr_beta, unit=Gbps, precision=0, commas=False)
     roce_line_str = fmt_bandwidth(roce_beta, unit=Gbps, precision=0, commas=False)
     nvlink_h100_total_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
-    check(
-        Hardware.Cloud.H100.nvlink.bandwidth_per_direction * 2 == Hardware.Cloud.H100.nvlink.bandwidth,
-        "Caption states the per-direction rate is half the bidirectional aggregate",
-    )
     ib_hdr_alpha_range_str = fmt_qty_range(hdr_alpha_lo, hdr_alpha_hi, microsecond, precision=0, commas=False)
     ib_hdr_beta_gb_per_s_str = fmt_bandwidth(ib_hdr_beta, unit=GB / second, precision=0, commas=False)
     roce_alpha_range_str = fmt_qty_range(roce_alpha_lo, roce_alpha_hi, microsecond, precision=0, commas=False)
@@ -97,7 +116,6 @@ class CommAlphaBeta:
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
     pcie_alpha_range_str = fmt_qty_range(pcie_alpha_lo, pcie_alpha_hi, microsecond, precision=0, commas=False)
     crossover_kb_str = fmt_qty_int(crossover, KB, commas=False)
-    check(abs(crossover.to(KB).magnitude - round(crossover.to(KB).magnitude)) < 1e-6, "Crossover renders as an integer KB value")
     ring_n_str = fmt_count(ring_n_gpus, commas=False, label="GPU")
     grad_layer_mb_range_str = fmt_range(grad_layer_mb_min, grad_layer_mb_max, precision=0, commas=False, unit="MB")
 ```
@@ -189,10 +207,18 @@ This unsegmented tree algorithm trades bandwidth efficiency for latency efficien
 
 ```{python}
 #| echo: false
-
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## Collective Operation Complexity — ring vs. tree callout
-# │ Goal: Ring vs. tree AllReduce worked example for 1 GB gradient.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMMUNICATION COLLECTIVES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-appendix-communication-ring-vs-tree-allreduce in
+# │          @sec-appdx-comm-foundations-allreduce.
+# │ Goal:    Ring vs. tree AllReduce worked example for 1 GB gradient.
+# │ Show:    GPU count, NDR alpha and beta, the gradient size and its FP16
+# │          parameter count, and the ring and tree AllReduce times.
+# │ How:     calc_ring_allreduce_time and calc_tree_allreduce_time on the
+# │          Research_256 cluster over InfiniBand NDR with the
+# │          SwitchFabric.AlphaNdr anchor.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_params, fmt_time
 
 from mlsysim.core.units import BILLION, GB, MILLION, microsecond, ms, param, second
@@ -217,7 +243,7 @@ class CommCollectives:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_time < tree_time, "Ring should be faster than tree for 1 GB message")
     check(ring_time >= min_transfer, "Ring time must cover link transfer floor")
-    check(ring_msg_params > 0, "Ring message params must be positive")
+    check(ring_msg_params == 500_000_000, "Prose names a 500M-parameter FP16 model for the 1 GB gradient")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
@@ -332,22 +358,34 @@ $$ \RingTreeCrossoverPayload(\DeviceCount) = \LatencyBandwidthCrossoverSize \tim
 ```{python}
 #| echo: false
 #| label: appendix-comm-algorithm-selection
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## Algorithm Selection — hierarchical AllReduce
-# │ Goal: NVLink vs. IB bandwidth ratio for hierarchical collectives.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMMUNICATION ALGORITHM SELECTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The hierarchical AllReduce prose of
+# │          @sec-appdx-comm-foundations-hierarchical.
+# │ Goal:    NVLink vs. IB bandwidth ratio for hierarchical collectives.
+# │ Show:    Per-direction NVLink and NDR bandwidths, GPUs per host, and their
+# │          ratio.
+# │ How:     Read Hardware.Cloud.H100.nvlink, Systems.Fabrics.InfiniBand_NDR,
+# │          and Systems.Nodes.DGX_H100; divide per-direction rates.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth
 
 class CommAlgorithmSelection:
     from mlsysim import Hardware
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr_beta = Systems.Fabrics.InfiniBand_NDR.bandwidth  # 50 GB/s per port (per direction)
     nvlink_h100_bw = Hardware.Cloud.H100.nvlink.bandwidth  # 900 GB/s bidirectional aggregate (spec)
     nvlink_h100_perdir = Hardware.Cloud.H100.nvlink.bandwidth_per_direction  # 450 GB/s one-way
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Like-with-like cliff, both per-direction: 450/50 = 9x. (Comparing the
     # 900 GB/s bidirectional total against a per-port rate would give a
     # spurious 18x by mixing conventions.)
     nvlink_to_ndr_ratio = (nvlink_h100_perdir / ib_ndr_beta).to_base_units().magnitude
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(nvlink_to_ndr_ratio - 9) < 1e-9, "Per-direction NVLink/NDR ratio should be 9x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -386,17 +424,28 @@ The bubble fraction depends on the ratio of stages to microbatches, so adding mo
 ```{python}
 #| echo: false
 #| label: appendix-comm-pipeline
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## Pipeline Arithmetic — bubble fraction table
-# │ Goal: Pipeline bubble fractions and interleaved reduction example.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMMUNICATION PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-pipeline-bubble in @sec-appdx-comm-foundations-bubble-fraction
+# │          and the interleaving prose of
+# │          @sec-appdx-comm-foundations-interleaved.
+# │ Goal:    Pipeline bubble fractions and interleaved reduction example.
+# │ Show:    The standard and interleaved bubble fractions, their reduction, and
+# │          the bubble table for 4 and 8 stages at 8 to 64 microbatches.
+# │ How:     calc_pipeline_bubble for each (stages, microbatches) pair;
+# │          interleaved bubble = (p - 1) / (p - 1 + m x v).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt
 from mlsysim.physics import calc_pipeline_bubble
 
 class CommPipeline:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     p_stages = 8
     m_microbatches = 16
     v_interleave = 4
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bubble_std = calc_pipeline_bubble(p_stages, m_microbatches)
     bubble_interleaved = (p_stages - 1) / (p_stages - 1 + m_microbatches * v_interleave)
     bubble_p4_m8 = calc_pipeline_bubble(4, 8)
@@ -409,6 +458,7 @@ class CommPipeline:
     bubble_p8_m64 = calc_pipeline_bubble(8, 64)
     interleaved_bubble_reduction = bubble_std / bubble_interleaved
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < interleaved_bubble_reduction < 3.2, "Interleaved bubble reduction should be about 3.1x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -456,10 +506,20 @@ Gradient compression promises to reduce communication volume by 10--1000$\times$
 
 ```{python}
 #| echo: false
-
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## Compression Economics — break-even callout and table
-# │ Goal: Top-k compression worked example and break-even thresholds.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMMUNICATION COMPRESSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-appendix-communication-top-k-compression-worth-it and
+# │          @tbl-compression-breakeven in
+# │          @sec-appdx-comm-foundations-compression-equation.
+# │ Goal:    Top-k compression worked example and break-even thresholds.
+# │ Show:    Gradient size, compression ratio, codec overhead, uncompressed and
+# │          compressed AllReduce times, the speedup, and the break-even codec
+# │          budgets by ratio and target time.
+# │ How:     calc_ring_allreduce_time on the Research_256 cluster over
+# │          InfiniBand NDR; breakeven_ms inverts the ring model for a target
+# │          uncompressed time and returns the time saved.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_time
 
 from mlsysim.core.units import GB, microsecond, ms
@@ -468,6 +528,7 @@ from mlsysim.physics import calc_ring_allreduce_time
 class CommCompression:
     from mlsysim import Hardware
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr = Systems.Fabrics.InfiniBand_NDR
     ib_ndr_alpha = Systems.SwitchFabric.AlphaNdr
     ring_n_gpus = Systems.Clusters.Research_256.total_accelerators
@@ -475,6 +536,7 @@ class CommCompression:
     compress_ratio = 64  # scenario assumption
     compress_overhead = 2.0 * ms  # scenario assumption: codec cost
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ring_time = calc_ring_allreduce_time(ring_msg, ring_n_gpus, ib_ndr.bandwidth, ib_ndr_alpha)
     compressed_msg = ring_msg / compress_ratio
     compressed_comm = calc_ring_allreduce_time(compressed_msg, ring_n_gpus, ib_ndr.bandwidth, ib_ndr_alpha)
@@ -482,8 +544,6 @@ class CommCompression:
     compress_speedup = (ring_time / compressed_total).to_base_units().magnitude
     codec_budget = ring_time - compressed_comm
     min_transfer = ring_msg / ib_ndr.bandwidth
-    check(ring_time >= min_transfer, "Uncompressed time must cover link transfer floor")
-    check(compress_overhead < codec_budget, "Codec overhead must be less than the actual collective time saved")
 
     @staticmethod
     def breakeven_ms(
@@ -505,6 +565,10 @@ class CommCompression:
             alpha_us * microsecond,
         )
         return (uncompressed - compressed).to(ms).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ring_time >= min_transfer, "Uncompressed time must cover link transfer floor")
+    check(compress_overhead < codec_budget, "Codec overhead must be less than the actual collective time saved")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)

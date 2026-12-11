@@ -76,12 +76,23 @@ Evaluating those dot products across every query-key pair at once, or projecting
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GEMM INTENSITY EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d
+# │          (intensity formula and the small-matrix bullet).
+# │ Goal:    Give the GEMM intensity formula and a small-matrix roofline
+# │          example.
+# │ Show:    The FP16 bytes per element, the displayed intensity formula, and
+# │          the intensity of a 64-wide square GEMM against the H100 ridge
+# │          point.
+# │ How:     Intensity of a square GEMM is N/3 FLOP/byte in FP16; compare it
+# │          with the H100 ridge point from the registry (peak FLOP/s over HBM
+# │          bandwidth).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d
-# │ Goal: GEMM intensity formula and small-matrix roofline example
 from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity, fmt_display_math
 
 class GemmIntensityExample:
@@ -134,9 +145,18 @@ CSR is useful for sparse feature matrices in recommendation pipelines and for pr
 ```{python}
 #| echo: false
 #| label: sparse-embedding-example
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0 embedding example
-# │ Goal: Dense vs sparse vocabulary embedding footprint at 1% density
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SPARSE EMBEDDING EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0
+# │          (embedding example).
+# │ Goal:    Compare the dense and sparse footprints of a vocabulary embedding
+# │          at 1% density.
+# │ Show:    The matrix shape and parameter count, the dense FP32 size, the CSR
+# │          nonzero count and size, and the reduction factor.
+# │ How:     Dense bytes are elements times FP32 bytes; CSR bytes are nonzeros
+# │          times (FP32 value plus INT32 column index) plus INT32 row pointers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_magnitude, fmt_memory, fmt_percent
 
 class SparseEmbeddingExample:
@@ -312,22 +332,42 @@ For a standard Adaptive Moment Estimation (Adam) optimizer [@kingma2014adam] in 
 ```{python}
 #| echo: false
 #| label: training-memory-bytes
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING MEMORY BYTES
+# ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-algorithm-foundations-true-cost-training-memory-e54e
-# │ Goal: Per-parameter byte counts for mixed-precision Adam training
-from mlsysim.fmt import fmt_int, fmt, fmt_memory, fmt_range
+# │          (weights and optimizer-state bullets).
+# │ Goal:    Give the per-parameter byte counts for mixed-precision Adam
+# │          training.
+# │ Show:    The FP16 and FP32 bytes per weight, the Adam moment bytes, and the
+# │          per-parameter optimizer-state range with an FP32 master copy.
+# │ How:     Read the byte constants from mlsysim; the range runs from the Adam
+# │          state bytes to that plus one FP32 master copy.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt, fmt_memory, fmt_range, check
 
 class TrainingMemoryBytes:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _adam_state_bytes = int(BYTES_ADAM_STATE.to(byte).magnitude)
+    _fp32_bytes = int(BYTES_FP32.to(byte).magnitude)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _optimizer_overhead_min = _adam_state_bytes
+    _optimizer_overhead_max = _optimizer_overhead_min + _fp32_bytes
+    optimizer_overhead_min = _optimizer_overhead_min
+    optimizer_overhead_max = _optimizer_overhead_max
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        _optimizer_overhead_min == 8 and _optimizer_overhead_max == 12,
+        f"Expected 8-12 bytes per parameter, got {_optimizer_overhead_min}-{_optimizer_overhead_max}",
+    )
+
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp16_str = fmt_memory(BYTES_FP16, unit=byte, precision=0, commas=False)
     bytes_fp32_str = fmt_memory(BYTES_FP32, unit=byte, precision=0, commas=False)
-    _optimizer_overhead_min = int(BYTES_ADAM_STATE.to(byte).magnitude)
-    _optimizer_overhead_max = _optimizer_overhead_min + int(BYTES_FP32.to(byte).magnitude)
     optimizer_overhead_min_str = fmt(_optimizer_overhead_min, precision=0, commas=False)
     optimizer_overhead_str = fmt_range(_optimizer_overhead_min, _optimizer_overhead_max, precision=0, commas=False)
-
-TrainingMemoryBytes.optimizer_overhead_min = TrainingMemoryBytes._optimizer_overhead_min
-TrainingMemoryBytes.optimizer_overhead_max = TrainingMemoryBytes._optimizer_overhead_max
 ```
 
 *   **Weights**: `{python} TrainingMemoryBytes.bytes_fp16_str` (FP16/BF16) or `{python} TrainingMemoryBytes.bytes_fp32_str` (FP32).
@@ -480,14 +520,28 @@ A classifier's forward pass ends in a softmax over the final layer's outputs, an
 ```{python}
 #| echo: false
 #| label: logit-overflow-example
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-data-foundations-logits-numerical-stability-13e2
-# │ Goal: Example logit value that overflows naive softmax
-from mlsysim.fmt import fmt
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOGIT OVERFLOW EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-data-foundations-logits-numerical-stability-13e2 (naive
+# │          softmax overflow sentence).
+# │ Goal:    Give an example logit value that overflows naive softmax.
+# │ Show:    The example logit value.
+# │ How:     A scenario constant; the guard checks that e to that value exceeds
+# │          the FP32 maximum but not the FP64 maximum, as the prose states.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, check
 
 class LogitOverflowExample:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     logit_val = 100
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the scenario constant directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # ln(FP32 max) is about 88.72 and ln(FP64 max) about 709.78.
+    check(88.73 < logit_val < 709.78, f"Logit {logit_val} must overflow FP32 but not FP64")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     logit_val_str = fmt(logit_val, precision=0, commas=False)

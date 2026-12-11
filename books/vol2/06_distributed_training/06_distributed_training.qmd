@@ -68,38 +68,51 @@ Splitting a training job across machines creates more compute capacity, but it a
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHAPTER START
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Chapter initialization and global imports for every later cell.
+# │ Goal:    Register this chapter with the mlsys registry and provide shared
+# │          imports for all subsequent calculation cells.
+# │ Show:    Nothing; the cell displays no values.
+# │ How:     Star-import mlsysim and its units, and import DistributedModel and
+# │          the shared formatters.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.solvers import DistributedModel
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHAPTER START
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Chapter initialization and global imports
-# │
-# │ Why: Registers this chapter with the mlsys registry and provides shared
-# │      imports for all subsequent calculation cells.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_memory_capacity, fmt_percent, fmt_qty_int
 ```
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-from mlsysim.physics import calc_strong_scaling_speedup
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ DISTRIBUTED TRAINING SYSTEM CONSTANTS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96
-# │          and ZeRO/FSDP analysis paragraphs throughout the chapter.
-# │
-# │ Goal:    Format GPU memory limits and NVLink bandwidths used throughout.
-# │ Show:    "80" GB A100 memory and "900" GB/s NVLink H100 bandwidth.
-# │ How:     Unit conversion via .to(unit).magnitude.
-# │
+# │ Context: @sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96,
+# │          @sec-distributed-training-systems-systems-model-parallelism-7437,
+# │          @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821,
+# │          @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design,
+# │          and @tbl-partitioning-archetypes
+# │          (@sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a);
+# │          ZeRO/FSDP analysis paragraphs throughout the chapter.
+# │ Goal:    Format the GPU memory limits, interconnect bandwidths, and
+# │          reliability figures used throughout the chapter.
+# │ Show:    The 1,024-GPU reference cluster, per-GPU MTBF, cluster MTBF and
+# │          hourly failure probability, and the GPT-4 and DLRM memory
+# │          footprints; guards pin 80 GB A100 memory and the NVLink-to-HDR
+# │          ratios.
+# │ How:     Registry hardware and fabric specs with unit conversion via
+# │          .to(unit).magnitude; failure figures from
+# │          Scenarios.GpuFailuresTraining1K (Systems.Reliability.Gpu, GPU
+# │          failures only).
+# │ Note:    2026-09-28: the retired 99.9%-hourly-node-survival baseline was
+# │          replaced by the canonical per-GPU MTBF (comment kept in LOAD).
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+from mlsysim.physics import calc_strong_scaling_speedup
+
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_memory, fmt_percent, fmt_time
 import math
 
@@ -331,10 +344,21 @@ The first signal, memory exhaustion, has a long history, traced in @fig-memory-w
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ Provenance: Assumed vendor GPU HBM capacities from mlsysim Hardware.Cloud (K80-B300)
+# │ THE MEMORY WALL (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │             vs modeled 16 B/param mixed-precision Adam training state from
-# │             MemoryWallTrend (@epochai2026notable parameter counts).
+# │ Context: @fig-memory-wall-trend.
+# │ Goal:    Plot accelerator memory capacity against the memory a
+# │          state-of-the-art model needs to train, and mark where demand first
+# │          exceeds one accelerator.
+# │ Show:    Model training-state memory (red) and single-accelerator HBM
+# │          capacity (blue) on a log axis, the shaded gap, the GPT-3 crossover,
+# │          and the growth spans.
+# │ How:     Read MemoryWallTrend.table, split GPU and model rows, and draw with
+# │          viz.setup_plot.
+# │ Provenance: Assumed vendor GPU HBM capacities from mlsysim Hardware.Cloud
+# │             (K80-B300) vs modeled 16 B/param mixed-precision Adam training
+# │             state from MemoryWallTrend (@epochai2026notable parameter
+# │             counts).
 # └─────────────────────────────────────────────────────────────────────────────
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -523,16 +547,36 @@ However the loop is split, distributed training[^fn-distbelief-parameter-server]
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NVLINK VS. INFINIBAND INTRODUCTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4,
+# │          footnote fn-nvlink-intranode-interconnect;
+# │          @sec-distributed-training-systems-systems-hybrid-parallelism-3d-loop.
+# │ Goal:    Compare per-direction NVLink bandwidth with InfiniBand HDR when the
+# │          chapter first introduces intra-node interconnect.
+# │ Show:    The A100 and H100 per-direction NVLink bandwidths and their ratios
+# │          to InfiniBand HDR.
+# │ How:     Halve the registry NVLink totals (one-way convention) and divide by
+# │          Systems.Fabrics.InfiniBand_HDR bandwidth.
+# └─────────────────────────────────────────────────────────────────────────────
 class DistTrainNvlinkIntro:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.core.units import GB, second
     from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple
 
     nvlink_a100_bw = Hardware.Cloud.A100.nvlink.bandwidth / 2  # one-way convention
     nvlink_h100_bw = Hardware.Cloud.H100.nvlink.bandwidth / 2
     ib_hdr_bw = Systems.Fabrics.InfiniBand_HDR.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvlink_hdr_ratio_low = round((nvlink_a100_bw / ib_hdr_bw).to_base_units().magnitude)
     nvlink_hdr_ratio_high = round((nvlink_h100_bw / ib_hdr_bw).to_base_units().magnitude)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(10 < nvlink_hdr_ratio_low < 14, "A100 per-direction NVLink/HDR ratio should be about 12x")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_a100_gb_per_s_str = fmt_bandwidth(nvlink_a100_bw, unit=GB / second, precision=0, commas=False)
     nvlink_h100_gb_per_s_str = fmt_bandwidth(nvlink_h100_bw, unit=GB / second, precision=0, commas=False)
     nvlink_hdr_ratio_low_mult_str = fmt_multiple(nvlink_hdr_ratio_low, precision=0, commas=False)
@@ -1069,10 +1113,13 @@ Data splitting is the first place where the SGD equivalence can fail. The aggreg
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ DISTRIBUTED SAMPLER SPLIT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: dataset-splitting paragraph on the distributed sampler.
-# │ Goal: Show a real dataset that does not divide evenly across ranks.
-# │ How: ceil(N / W) indices per rank; padding repeats fill the last round
-# │      (2026-10-15: replaces the hand-typed 1.2M / 32 / 37,500 example).
+# │ Context: @sec-distributed-training-systems-systems-dataset-splitting-1edf
+# │          (the distributed sampler paragraph).
+# │ Goal:    Show a real dataset that does not divide evenly across ranks.
+# │ Show:    The ImageNet-1k training-set size, the GPU count, the examples per
+# │          rank, and the padding repeats.
+# │ How:     ceil(N / W) indices per rank; padding repeats fill the last round
+# │          (2026-10-15: replaces the hand-typed 1.2M / 32 / 37,500 example).
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Datasets
@@ -1089,7 +1136,7 @@ class DistTrainSamplerSplit:
     padded_repeats = per_rank * n_gpus - n_examples
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(n_examples % n_gpus != 0, "The example must not divide evenly across ranks")
+    check(padded_repeats == 17, f"Prose cites an uneven split that adds 17 padding repeats on 32 ranks, got {padded_repeats}")
     check(0 < padded_repeats < n_gpus, "Padding adds fewer repeats than there are ranks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1103,18 +1150,28 @@ The sampler is therefore an integral component of the distributed training syste
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GPT-3 TRAINING CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-compute-phase-forward-backward,
+# │          @sec-distributed-training-systems-systems-data-parallelism-tradeoffs,
+# │          @sec-distributed-training-scaling-math,
+# │          @sec-distributed-training-parallelism-infrastructure,
+# │          @sec-distributed-training-systems-systems-model-parallelism-7437,
+# │          @sec-distributed-training-systems-systems-layerwise-partitioning-cf6a,
+# │          @sec-distributed-training-systems-systems-pipeline-parallelism-8748,
+# │          @sec-distributed-training-systems-systems-hybrid-parallelism-12a0,
+# │          @sec-distributed-training-systems-systems-hybrid-parallelism-3d-loop,
+# │          @sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a,
+# │          @sec-distributed-training-systems-systems-fallacies-pitfalls-e2bc.
+# │ Goal:    Provide GPT-3 scale statistics for the distributed training
+# │          discussion.
+# │ Show:    ~175B parameters and the training-token count.
+# │ How:     Pull Models.Language.GPT3.parameters and training_tokens from
+# │          MLSysIM.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.solvers import DistributedModel
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-3 TRAINING CONTEXT (LEGO)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-distributed-training-systems-systems-compute-phase-forward-backward
-# │
-# │ Goal: Provide GPT-3 scale statistics for distributed training discussion.
-# │ Show: ~175B parameters.
-# │ How: pulling Models.Language.GPT3.parameters from MLSysIM.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import fmt, fmt_count, fmt_params, fmt_percent
 
@@ -1210,19 +1267,23 @@ At the Distributed Execution row of the fleet stack, the loop specifies an AllRe
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HIERARCHICAL ALLREDUCE DEBUG CALCULATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @exmp-distributed-training-debugging-slow-gradient-synchronization
+# │          (@sec-distributed-training-systems-systems-gradient-synchronization-614b).
+# │ Goal:    Compute the flat-ring baseline and hierarchical ideal for a 3 GB
+# │          tensor.
+# │ Show:    The flat-ring and hierarchical times, the observed 100 ms step, the
+# │          tensor size, node and GPU counts, and the InfiniBand utilization.
+# │ How:     Ring factor 2(N-1)/N; hierarchy sends 1/8 of the tensor over HDR
+# │          and pays two intra-node NVLink phases
+# │          (Systems.Clusters.Training_1K_A100).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.solvers import DistributedModel
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ HIERARCHICAL ALLREDUCE DEBUG CALCULATION (LEGO)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @exmp-distributed-training-debugging-slow-gradient-synchronization.
-# │ Goal: Compute the flat-ring baseline and hierarchical ideal for a 3 GB tensor.
-# │ How: Ring factor 2(N-1)/N; hierarchy sends 1/8 of the tensor over HDR and
-# │      pays two intra-node NVLink phases.
-# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_percent, fmt_time
 
-# ┌── LEGO ───────────────────────────────────────────────
 class HierarchicalAllReduceDebug:
     """Flat and hierarchical AllReduce timings for the debugging example."""
 
@@ -1566,11 +1627,16 @@ Collective mismatches occur when workers issue incompatible operations, tensor s
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ STRAGGLER ODDS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the straggler paragraph in barrier semantics.
-# │ Goal: Show why BSP step time is set by the slowest worker: with 1,000
-# │       independent workers at 1 percent each, a step with no straggler is
-# │       vanishingly rare (2026-10-07: the prose stopped at the expected count).
-# │ How: P(no straggler) = (1 - p)^N.
+# │ Context: @sec-distributed-training-systems-systems-barrier-semantics-failure-modes-5c94
+# │          (the straggler paragraph).
+# │ Goal:    Show why BSP step time is set by the slowest worker: with 1,000
+# │          independent workers at 1 percent each, a step with no straggler is
+# │          vanishingly rare (2026-10-07: the prose stopped at the expected
+# │          count).
+# │ Show:    The worker count, the per-worker straggler probability, the
+# │          expected stragglers per step, and the probability of a
+# │          straggler-free step.
+# │ How:     P(no straggler) = (1 - p)^N (Scenarios.StragglerFreeStep1K).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_percent
 
@@ -1609,11 +1675,15 @@ Those per-step synchronization and straggler costs explain why data parallelism,
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ONE-HOUR IMAGENET RUN
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the data-parallelism advantages paragraph, the one-hour ImageNet
-# │          war story, the linear scaling rule, the critical-batch discussion,
-# │          and the linear-scaling footnote.
-# │ Goal: Pin the Goyal et al. (2017) run facts to Literature.TrainingRuns.
-# │ Show: 256 GPUs; global minibatch 8,192; one hour.
+# │ Context: @sec-distributed-training-systems-systems-data-parallelism-tradeoffs
+# │          (advantages paragraph and the one-hour ImageNet war story),
+# │          @sec-distributed-training-systems-systems-learning-rate-scaling-rules-fa26
+# │          (linear scaling rule and footnote), and
+# │          @sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961.
+# │ Goal:    Pin the Goyal et al. (2017) run facts to Literature.TrainingRuns.
+# │ Show:    256 GPUs; global minibatch 8,192; one hour.
+# │ How:     Read the GPU count, minibatch, and training hours from
+# │          Literature.TrainingRuns.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_count
 
@@ -1622,6 +1692,9 @@ class ImageNetOneHourRun:
     gpus = int(Literature.TrainingRuns.Goyal2017Gpus)
     minibatch = int(Literature.TrainingRuns.Goyal2017Minibatch)
     training_hours = float(Literature.TrainingRuns.Goyal2017TrainingHours)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format literature fields directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(minibatch % gpus == 0, "Goyal et al. split the minibatch evenly across GPUs")
@@ -1642,10 +1715,25 @@ These advantages hold only until replication runs into memory capacity, communic
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GPT-2 DATA PARALLEL SCALING: SINGLE NODE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-distributed-training-gpt-2-data-parallel-scaling
+# │          (@sec-distributed-training-systems-systems-data-parallelism-tradeoffs)
+# │          and
+# │          @sec-distributed-training-systems-systems-fallacies-pitfalls-e2bc.
+# │ Goal:    Show that pure data parallelism inside one eight-GPU NVLink node
+# │          keeps the ring reduction small and scaling near linear.
+# │ Show:    The single-GPU step, the NVLink ring reduction and update time, the
+# │          speedup and efficiency, gradient and sync sizes, batch sizes, and
+# │          training hours.
+# │ How:     Scenarios.Gpt2DataParallelOneNode (GPT-2 on one DGX H100 node) with
+# │          a ring AllReduce of FP16 gradients at the per-direction NVLink
+# │          rate; the 32 GB single-GPU fit threshold is a scenario assumption.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_memory, fmt_time
 from mlsysim.solvers import DistributedModel
 
-# ┌── LEGO ───────────────────────────────────────────────
 class Scaling8GPU:
     """Scenario: 8-GPU scaling within a single node."""
 
@@ -1724,12 +1812,29 @@ Inside the node, NVLink keeps gradient exchange small relative to compute, so ef
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GPT-2 DATA PARALLEL SCALING: COMMODITY SCALE-OUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-distributed-training-gpt-2-scale-out
+# │          (@sec-distributed-training-systems-systems-data-parallelism-tradeoffs)
+# │          and
+# │          @sec-distributed-training-systems-systems-fallacies-pitfalls-e2bc.
+# │ Goal:    Show that crossing from NVLink onto 10 Gb Ethernet makes gradient
+# │          synchronization dominate the step.
+# │ Show:    The intra- and inter-node communication times, compute and
+# │          communication shares, step time, speedup, efficiency, gradient and
+# │          sync sizes, and training hours for 32 GPUs on four nodes.
+# │ How:     Scenarios.Gpt2DataParallelFourNodes10GbE: the intra-node phase at
+# │          the same per-direction NVLink rate as Scaling8GPU, then a
+# │          hierarchical inter-node ring applying 2(M-1)/M over four nodes on
+# │          one 10 GbE link each.
+# │ Note:    Chapter anchor: the gradient-accumulation comparison reuses this
+# │          32-GPU scale-out baseline so its cost remains tied to the same
+# │          scenario. Reads Scaling8GPU.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
 
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Scope: chapter-anchor — the gradient-accumulation comparison reuses this
-# │ 32-GPU scale-out baseline so its cost remains tied to the same scenario.
 class Scaling32GPU:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Gpt2DataParallelFourNodes10GbE  # four DGX H100 nodes joined by 10 GbE
@@ -1807,9 +1912,22 @@ The scale-out run bought its larger global batch with four nodes on a slow netwo
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GRADIENT ACCUMULATION SPEEDUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-distributed-training-gradient-accumulation-speedup
+# │          (@sec-distributed-training-systems-systems-data-parallelism-tradeoffs).
+# │ Goal:    Compare one node with four-step gradient accumulation against the
+# │          32-GPU commodity scale-out at the same global batch.
+# │ Show:    The effective batch, communication time and overhead, training
+# │          hours, baseline and accumulation costs, and the savings.
+# │ How:     Scenarios.Gpt2GradientAccumulationOneNode (one NVLink AllReduce per
+# │          four local steps); the node-hour price is GPUs per node times the
+# │          registry cloud rate per GPU-hour.
+# │ Note:    Reads Scaling8GPU and Scaling32GPU from the two preceding cells.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math, fmt_time, fmt_usd
 
-# ┌── LEGO ───────────────────────────────────────────────
 class GradAccumScenario:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Gpt2GradientAccumulationOneNode  # one node, four local steps per update
@@ -1832,6 +1950,8 @@ class GradAccumScenario:
     ga_cost_val = _r.cost
     ga_savings_val = baseline_cost_val - ga_cost_val
     ga_savings_pct_val = ga_savings_val / baseline_cost_val * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(effective_batch_val == 512, f"Effective batch should be 512, got {effective_batch_val}")
     check(baseline_nodes == 4, f"32-GPU baseline should use 4 nodes, got {baseline_nodes}")
 
@@ -1876,6 +1996,21 @@ In this GPT-2 scenario, changing the communication domain drops efficiency from 
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ZERO MEMORY FOR A 7B MODEL ON A100
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69
+# │          (ZeRO stage arithmetic and its display equations),
+# │          @fig-zero-memory, and
+# │          @sec-distributed-training-systems-systems-fallacies-pitfalls-e2bc.
+# │ Goal:    Show how ZeRO-3 shards 16 B/param mixed-precision Adam state for a
+# │          7B model across 64 GPUs to leave activation headroom on an A100.
+# │ Show:    The per-parameter byte breakdown, the full and ZeRO-3 per-GPU
+# │          state, the activation headroom, and the two display equations.
+# │ How:     Scenarios.Llama2_7B_ZeroStages64 stage state with
+# │          ReferenceStats.MixedPrecisionAdam byte widths and the A100 capacity
+# │          from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
 from mlsysim.core.units import GiB, GB, byte, param, BYTES_FP16, BYTES_FP32
 from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_qty_int
@@ -1883,6 +2018,7 @@ from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_memory, fmt_m
 from mlsysim.physics import memory_from_params
 
 class DistTrainA100Memory:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Llama2_7B_ZeroStages64  # 7B mixed-precision Adam state over a 64-GPU ZeRO group
     model = scenario.workload
     bytes_per_param = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
@@ -1893,6 +2029,8 @@ class DistTrainA100Memory:
     n_gpus_zero = scenario.n_devices  # ZeRO-3 data-parallel group
     params_b = model.parameters.to(Bparam).magnitude
     a100_mem = Hardware.Cloud.A100.memory.capacity
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a100_mem_budget = a100_mem.to(GiB) * (GB / GiB)
     _r = scenario.result
     total_state = _r.stage_state["DDP"]
@@ -1900,17 +2038,21 @@ class DistTrainA100Memory:
     activation_headroom = a100_mem_budget - zero3_per_gpu
     weights_mem = _r.weights  # also the FP16 gradient buffer
     optimizer_mem = _r.optimizer_state
+    effective_bytes_per_param = bytes_per_param_val / n_gpus_zero
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_fp16_val + bytes_fp16_val + bytes_optimizer_val == bytes_per_param_val, "2 + 2 + 12 must equal 16 B/param")
     check(3 * bytes_fp32_val == bytes_optimizer_val, "Optimizer state is three FP32 words per parameter")
     check(total_state == 112 * GB, f"7B ZeRO state ({total_state})")
     check(abs((zero3_per_gpu - 1.75 * GB).to(GB).magnitude) < 0.01, f"ZeRO-3 per GPU ({zero3_per_gpu})")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(model.parameters, scale="B", precision=0, commas=False)
     bytes_per_param_value_str = fmt(bytes_per_param_val, precision=0, commas=False)
     n_gpus_zero_str = fmt_count(n_gpus_zero, commas=False, label="GPU")
     activation_headroom_gb_str = fmt_qty_int(round(activation_headroom.to(GB).magnitude) * GB, GB, commas=False)
     a100_mem_gb_str = fmt_memory_capacity(a100_mem, unit=GiB, precision=0, commas=False)
     n_gpus_zero_count_str = fmt(n_gpus_zero, precision=0, commas=False)
-    effective_bytes_per_param = bytes_per_param_val / n_gpus_zero
     effective_bpp_str = fmt(effective_bytes_per_param, precision=2, commas=False)
     bytes_total_per_param_str = fmt(bytes_per_param_val, precision=0, commas=False)
     bytes_fp16_str = fmt(bytes_fp16_val, precision=0, commas=False)
@@ -1991,10 +2133,19 @@ ZeRO reaches that result in stages, and the intermediate stages matter because e
 #| echo: false
 #| warning: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ Provenance: Modeled per-GPU parameter, gradient, and Adam optimizer memory across
+# │ ZERO MEMORY REDUCTION (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │             DDP and ZeRO-1/2/3 stages from DistTrainA100Memory (Llama-2 7B, 16 B/param,
-# │             A100 80 GiB capacity reference).
+# │ Context: @fig-zero-memory.
+# │ Goal:    Show how each ZeRO stage removes replicated state from one GPU
+# │          until a 7B model fits well under the accelerator limit.
+# │ Show:    Stacked optimizer, gradient, and weight memory per GPU for DDP and
+# │          ZeRO-1/2/3, the replicated stack as a ghost outline, and the 80 GB
+# │          capacity line.
+# │ How:     Read DistTrainA100Memory (Llama-2 7B, 16 B/param, N GPUs) and draw
+# │          stacked bars with book_style.setup_plot.
+# │ Provenance: Modeled per-GPU parameter, gradient, and Adam optimizer memory
+# │             across DDP and ZeRO-1/2/3 stages from DistTrainA100Memory
+# │             (Llama-2 7B, 16 B/param, A100 80 GiB capacity reference).
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 from binder.tools.figures import style as book_style
@@ -2473,10 +2624,15 @@ The collective algorithm adds its own dependence on message size. Tree-based All
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ BERT GRADIENT SYNCHRONIZATION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: interconnect-selection paragraph after the parallelism-infrastructure
-# │          discussion.
-# │ Goal: Derive BERT-Base/BERT-Large FP32 gradient sizes and the per-GPU
-# │       bandwidth a 64-GPU ring AllReduce needs to finish in 50 ms.
+# │ Context: @sec-distributed-training-parallelism-infrastructure (the
+# │          interconnect-selection paragraph).
+# │ Goal:    Derive BERT-Base/BERT-Large FP32 gradient sizes and the per-GPU
+# │          bandwidth a 64-GPU ring AllReduce needs to finish in 50 ms.
+# │ Show:    The BERT-Base and BERT-Large parameter counts and gradient sizes,
+# │          the GPU count, the sync budget, and BERT-Large's required
+# │          bandwidth.
+# │ How:     FP32 gradient bytes from the Models registry; required bandwidth =
+# │          gradient × ring factor 2(N-1)/N / sync budget.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_params, fmt_time
 from mlsysim.physics import calc_ring_allreduce_data_factor
@@ -2559,8 +2715,6 @@ Plotted on log-log axes up to 512 GPUs, the same fixed-residual model shows how 
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SPEEDUP UNDER A FIXED RESIDUAL (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -2573,6 +2727,8 @@ from mlsysim.solvers import DistributedModel
 # │ Provenance: Modeled Amdahl-style scaling curves S(N) = N / (1 + (N - 1)*r) over
 # │             N in [1, 512] for illustrative communication fractions r in {0, 0.001, 0.01, 0.1}.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
 # │ Plot speedup = N/(1+(N-1)*r) vs. N for illustrative r values
 import matplotlib.pyplot as plt
@@ -2674,7 +2830,6 @@ plt.close()
 from mlsysim import load_series
 from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_multiple, fmt_percent, fmt_percent_range
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MLPerfScaling:
     """Relative scaling efficiency of same-round MLPerf Training LLM series."""
 
@@ -2795,9 +2950,13 @@ Predicting a run means pricing each term of @eq-distributed-training-scaling-eff
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ COMMUNICATION ENERGY ENVELOPE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: energy cost of communication paragraph (power envelope).
-# │ Goal: Anchor the communication-energy claim with a source-backed envelope.
-# │ How: aggregate link bandwidth × registry-backed pJ/bit energy midpoint.
+# │ Context: @sec-distributed-training-systems-systems-physics-scaling-amdahls-law-communication-4d7f
+# │          (energy cost of communication paragraph, power envelope).
+# │ Goal:    Anchor the communication-energy claim with a source-backed
+# │          envelope.
+# │ Show:    The cluster size, aggregate NVLink and InfiniBand bandwidth,
+# │          per-bit energies, and the resulting link power in kilowatts.
+# │ How:     aggregate link bandwidth × registry-backed pJ/bit energy midpoint.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import bit, pJ
 from mlsysim.fmt import fmt_bandwidth, fmt_count, fmt_energy_per_bit, fmt_power
@@ -2850,10 +3009,30 @@ In step time as well as power, as the device count grows for a fixed workload, t
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NVLINK SCALING BANDWIDTHS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: No inline reference in this chapter consumes
+# │          DistTrainNvlinkScaling.
+# │ Goal:    Format the A100 NVLink and InfiniBand EDR/HDR bandwidths for the
+# │          scaling discussion.
+# │ Show:    The A100 NVLink bandwidth in GB/s and the InfiniBand EDR and HDR
+# │          rates in Gb/s.
+# │ How:     Read Hardware.Cloud.A100.nvlink and
+# │          Systems.Fabrics.InfiniBand_EDR/HDR bandwidths from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 class DistTrainNvlinkScaling:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.core.units import GB, second
     from mlsysim.fmt import fmt, fmt_bandwidth
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the outputs restate registry fields with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_a100_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.A100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
     ib_edr_gbps_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_EDR.bandwidth, unit=Gbps, precision=0, commas=False)
     ib_hdr_gbps_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_HDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -2989,14 +3168,18 @@ On log-log axes, the gradient-noise trade-off appears as a divergence between op
 ::: {#fig-critical-batch-size fig-env="figure" fig-pos="htb" fig-cap="**Statistical Cost of Larger Batches**: A normalized illustration of the gradient-noise trade-off model, with batch size divided by the fitted critical batch. Optimization steps approach a lower limit as batches grow, while total examples processed increase. The crossover is not a hardware-throughput optimum or a measured threshold for a particular model [@mccandlish2018empirical]." fig-alt="Two curves on logarithmic axes. Normalized optimization steps decrease toward one as normalized batch increases; normalized sample use increases from one. Both curves equal two at batch divided by critical batch equal to one, marked as the crossover. The region above the critical batch is shaded light gray; labels name the two regimes, steps falling almost proportionally with few extra samples below the critical batch, and steps flattening toward the minimum while samples keep climbing above it. Each curve is labeled directly."}
 ```{python}
 #| echo: false
-# ┌── CRITICAL BATCH TRADE-OFF (FIGURE) ─────────────────────────────────────
-# │ Context: @fig-critical-batch-size
-# │ Goal: Separate optimization-step reduction from total sample use.
-# │ Show: Dimensionless gradient-noise model, not empirical hardware throughput.
-# │ How: Steps/steps_min = 1 + 1/x; samples/samples_min = 1 + x, x = B/B*.
-# │ Provenance: Modeled dimensionless gradient-noise trade-off Steps/S_min = 1 + 1/x
-# │             and Samples/E_min = 1 + x over normalized batch size x = B / B*.
-# └─────────────────────────────────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CRITICAL BATCH TRADE-OFF (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-critical-batch-size.
+# │ Goal:    Separate optimization-step reduction from total sample use.
+# │ Show:    Dimensionless gradient-noise model, not empirical hardware
+# │          throughput.
+# │ How:     Steps/steps_min = 1 + 1/x; samples/samples_min = 1 + x, x = B/B*.
+# │ Provenance: Modeled dimensionless gradient-noise trade-off
+# │             Steps/S_min = 1 + 1/x and Samples/E_min = 1 + x over
+# │             normalized batch size x = B / B*.
+# └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 from mlsysim import viz
 import matplotlib.pyplot as plt
@@ -3091,10 +3274,8 @@ Communication savings matter only through the resulting time and cost to reach t
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SCALING 8→64 WORKERS ANALYSIS (LEGO)
+# │ SCALING 8→64 WORKERS ANALYSIS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-systems-systems-worked-example-convergence-comparison-8-vs-64-workers-57ce
 # │
@@ -3103,6 +3284,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: Speedup = base_iters / (actual_iters × (1 + comm_overhead)).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 import math
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_int, fmt_percent, fmt_time, fmt_usd
 
@@ -3286,14 +3469,17 @@ On the cost-time plane of @fig-comm-convergence-tradeoff, 64-worker BSP dominate
 ::: {#fig-comm-convergence-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**Cost and Time in the Illustrative Scaling Scenario**: Points reuse the assumed convergence counts and step times in the preceding notebook. The eight-worker configuration costs less but finishes later; the assumed sixty-four-worker SSP configuration is dominated by BSP in both cost and time. This is not a universal ranking of synchronization methods." fig-alt="Scatter plot of job time in minutes, on a log scale, against cost in dollars for the preceding hypothetical example, with BSP runs as filled circles and the SSP run as an open circle. Eight-worker BSP is slower and cheaper. A dashed staircase through the two BSP points bounds a light gray region labeled dominated, slower and costlier than a BSP run. The sixty-four-worker SSP point sits inside that region, just above and to the right of the sixty-four-worker BSP point, while the white area below the staircase is labeled not dominated by either BSP run."}
 ```{python}
 #| echo: false
-# ┌── SCALING SCENARIO COST–TIME (FIGURE) ──────────────────────────────────
-# │ Context: @fig-comm-convergence-tradeoff
-# │ Goal: Compare complete runs to one assumed target quality.
-# │ Show: Time/cost trade-off from the preceding hypothetical notebook.
-# │ How: Reuse ScalingWorkers iteration counts, step times, and prices.
-# │ Provenance: Modeled job wall-clock minutes and cloud dollar costs across 8-worker
-# │             BSP, 64-worker BSP, and 64-worker SSP scenarios from ScalingWorkers.
-# └────────────────────────────────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SCALING SCENARIO COST–TIME (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-comm-convergence-tradeoff.
+# │ Goal:    Compare complete runs to one assumed target quality.
+# │ Show:    Time/cost trade-off from the preceding hypothetical notebook.
+# │ How:     Reuse ScalingWorkers iteration counts, step times, and prices.
+# │ Provenance: Modeled job wall-clock minutes and cloud dollar costs across
+# │             8-worker BSP, 64-worker BSP, and 64-worker SSP scenarios from
+# │             ScalingWorkers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
 
 fig, ax, COLORS, plt = viz.setup_plot(figsize=(6.2, 3.7))
@@ -3415,10 +3601,8 @@ Sharded data parallelism distributes stored state but still asks each worker to 
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MODEL PARALLEL MEMORY FACTS (LEGO)
+# │ MODEL PARALLEL MEMORY FACTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-systems-systems-model-parallelism-7437
 # │
@@ -3427,6 +3611,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: full state = weights + gradients + Adam FP32 master/moments.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import check, fmt, fmt_memory
 from mlsysim.physics import memory_from_params
 
@@ -3540,10 +3726,8 @@ Activations add a separate memory requirement. Under the earlier unchecked-stora
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ A100 MEMORY CAPACITY CONTEXT (LEGO)
+# │ A100 MEMORY CAPACITY CONTEXT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-systems-systems-model-parallelism-7437
 # │
@@ -3552,6 +3736,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: pulling Hardware.Cloud.A100.memory.capacity from mlsysim.core.units.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_memory, fmt_memory_capacity
 from mlsysim.physics import calc_activation_memory, memory_from_params
 
@@ -3656,26 +3842,48 @@ Each partitioning strategy trades single-device memory overflow for a different 
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GPT-3 MODEL-PARALLEL PIPELINE RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-layerwise-partitioning-cf6a
+# │          and
+# │          @sec-distributed-training-systems-systems-pipeline-parallelism-8748.
+# │ Goal:    Show that GPT-3's FP16 weights exceed one A100 about fourfold, size
+# │          an 8-way partition, and size the stage-boundary activation handoff.
+# │ Show:    GPT-3's FP16 weight size, the partition count and weights per GPU,
+# │          the hidden width and sequence length, and the handoff size.
+# │ How:     Models.Language.GPT3 parameters and hidden width with the A100's
+# │          published 80 GB capacity; the handoff reuses Gpt3ActivationBudget's
+# │          micro-batch and sequence length.
+# │ Note:    Reads Gpt3ActivationBudget from an earlier cell.
+# └─────────────────────────────────────────────────────────────────────────────
 class FrontierModelParallelPipelineRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Models
     from mlsysim.fmt import check, fmt, fmt_memory, fmt_params
 
     params_b = Models.Language.GPT3.parameters.to(param).magnitude / BILLION
-    check(170 <= params_b <= 180, f"GPT-3 reference should be ~175B params, got {params_b:.1f}B")
-    weights = Models.Language.GPT3.size_in_bytes(BYTES_FP16)
     a100_budget = Hardware.Cloud.A100.memory.capacity.to(GiB) * (GB / GiB)  # published "80 GB" label
-    capacity_factor = (weights / a100_budget).to_base_units().magnitude
     model_parallel_ways = 8  # scenario assumption: 8-way partition
+    hidden_dim = Models.Language.GPT3.hidden_dim
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    weights = Models.Language.GPT3.size_in_bytes(BYTES_FP16)
+    capacity_factor = (weights / a100_budget).to_base_units().magnitude
     weights_per_gpu = weights / model_parallel_ways
+    # Stage-boundary activation handoff for the same GPT-3 shape and micro-batch
+    # as Gpt3ActivationBudget (micro-batch 4, full context length).
+    handoff = Gpt3ActivationBudget.micro_batch * Gpt3ActivationBudget.seq_len * hidden_dim * BYTES_FP16
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(170 <= params_b <= 180, f"GPT-3 reference should be ~175B params, got {params_b:.1f}B")
     check(4 <= capacity_factor < 5, "GPT-3 FP16 weights should exceed one A100 by a factor of about four")
+    check(190 * MB < handoff < 210 * MB, "GPT-3 stage-boundary handoff at micro-batch 4 should be about 200 MB")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
     model_parallel_ways_str = fmt(model_parallel_ways, precision=0, commas=False)
     weights_per_gpu_gb_str = fmt_memory(round(weights_per_gpu.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
-    # Stage-boundary activation handoff for the same GPT-3 shape and micro-batch
-    # as Gpt3ActivationBudget (micro-batch 4, full context length).
-    hidden_dim = Models.Language.GPT3.hidden_dim
-    handoff = Gpt3ActivationBudget.micro_batch * Gpt3ActivationBudget.seq_len * hidden_dim * BYTES_FP16
-    check(190 * MB < handoff < 210 * MB, "GPT-3 stage-boundary handoff at micro-batch 4 should be about 200 MB")
     hidden_dim_str = fmt(hidden_dim, precision=0, commas=True)
     seq_len_str = fmt(Gpt3ActivationBudget.seq_len, precision=0, commas=True)
     handoff_mb_str = fmt_memory(round(handoff.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
@@ -3997,10 +4205,14 @@ Without pipelining, a four-stage layer partition leaves three of the four GPUs i
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PIPELINE STAGE-BOUNDARY PAYLOAD
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the pipeline-parallelism definition callout.
-# │ Goal: Size one stage-boundary activation for a 70B-class hidden width and
-# │       compare the link it crosses (NDR InfiniBand).
-# │ Show: 8,192 x 2,048 x 2 bytes ~ 34 MB per boundary; 50 GB/s NDR port.
+# │ Context: @sec-distributed-training-systems-systems-pipeline-parallelism-8748
+# │          (the pipeline-parallelism definition callout).
+# │ Goal:    Size one stage-boundary activation for a 70B-class hidden width and
+# │          compare the link it crosses (NDR InfiniBand).
+# │ Show:    8,192 x 2,048 x 2 bytes ~ 34 MB per boundary; 50 GB/s NDR port.
+# │ How:     payload = micro-batch × hidden width × sequence length × FP16
+# │          bytes, with the Llama 2 70B hidden width and the NDR bandwidth from
+# │          the registry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_math, fmt_memory
 
@@ -4029,8 +4241,6 @@ class PipelineBoundaryPayload:
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PIPELINE BUBBLE IDLE FRACTION (NOTEBOOK)
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -4041,6 +4251,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: bubble_fraction = (p - 1) / (p - 1 + m).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import check, fmt, fmt_count
 
 class PipelineBubble:
@@ -4393,29 +4605,42 @@ Tensor parallelism splits the weight matrices within each layer instead of assig
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TENSOR PARALLEL BANDWIDTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-tensor-parallelism-d76e
+# │          (the tensor-parallelism bandwidth paragraph after the definition
+# │          callout).
+# │ Goal:    Show why tensor parallelism stays inside an NVLink node:
+# │          per-collective time over InfiniBand outlasts even the largest
+# │          NVLink collective.
+# │ Show:    H100 NVLink total and per-direction bandwidth, NDR bandwidth and
+# │          the gap between them, per-collective time ranges on NVLink and NDR,
+# │          and the forward-pass NDR total for GPT-3's layer count.
+# │ How:     Ring AllReduce bytes 2(t-1)/t × context length × hidden width ×
+# │          FP16 for GPT-3 at TP 8 over micro-batches of one to four sequences,
+# │          divided by registry NVLink and NDR bandwidths.
+# └─────────────────────────────────────────────────────────────────────────────
 class TensorParallelBandwidth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.core.units import GB, second
     from mlsysim.fmt import fmt_bandwidth, fmt_multiple
-
-    nvlink_h100_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
-    nvlink_h100_perdir_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
-    ib_ndr_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
-    _nvlink_ib_gap = (Hardware.Cloud.H100.nvlink.bandwidth_per_direction / Systems.Fabrics.InfiniBand_NDR.bandwidth).to_base_units().magnitude
-    nvlink_ib_gap_mult_str = fmt_multiple(_nvlink_ib_gap, precision=0, commas=False)
+    from mlsysim.physics import calc_ring_allreduce_data_factor
+    from mlsysim.fmt import check, fmt, fmt_range, fmt_time_range
 
     # Per-collective time for the GPT-3 shape at TP=8, single-sequence to
     # four-sequence micro-batches (2026-09-29: replaces hand-typed 0.1-0.5 ms,
     # 1-5 ms, and 170-860 ms ranges with values derived from the registry).
-    from mlsysim.physics import calc_ring_allreduce_data_factor
-    from mlsysim.fmt import check, fmt, fmt_range, fmt_time_range
-
     _model = Models.Language.GPT3
     _tp = 8  # scenario assumption: tensor parallelism within one 8-GPU node
     _mb_lo, _mb_hi = 1, 4  # scenario assumption: micro-batch range in sequences
-    _payload_per_seq = _model.context_length * _model.hidden_dim * BYTES_FP16
-    _per_gpu_bytes_per_seq = _payload_per_seq * calc_ring_allreduce_data_factor(_tp)
     _nvlink = Hardware.Cloud.H100.nvlink.bandwidth_per_direction
     _ib = Systems.Fabrics.InfiniBand_NDR.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _nvlink_ib_gap = (Hardware.Cloud.H100.nvlink.bandwidth_per_direction / Systems.Fabrics.InfiniBand_NDR.bandwidth).to_base_units().magnitude
+    _payload_per_seq = _model.context_length * _model.hidden_dim * BYTES_FP16
+    _per_gpu_bytes_per_seq = _payload_per_seq * calc_ring_allreduce_data_factor(_tp)
     _collectives_fwd = 2 * _model.layers  # two AllReduces per transformer block
     nvlink_ms_lo = (_mb_lo * _per_gpu_bytes_per_seq / _nvlink).to(ms)
     nvlink_ms_hi = (_mb_hi * _per_gpu_bytes_per_seq / _nvlink).to(ms)
@@ -4423,7 +4648,15 @@ class TensorParallelBandwidth:
     ib_ms_hi = (_mb_hi * _per_gpu_bytes_per_seq / _ib).to(ms)
     fwd_ib_ms_lo = ib_ms_lo * _collectives_fwd
     fwd_ib_ms_hi = ib_ms_hi * _collectives_fwd
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ib_ms_lo > nvlink_ms_hi, "Even the smallest IB collective should outlast the largest NVLink one")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nvlink_h100_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
+    nvlink_h100_perdir_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
+    ib_ndr_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
+    nvlink_ib_gap_mult_str = fmt_multiple(_nvlink_ib_gap, precision=0, commas=False)
     nvlink_ms_range_str = fmt_time_range(nvlink_ms_lo, nvlink_ms_hi, ms, precision=1)
     ib_ms_range_str = fmt_time_range(ib_ms_lo, ib_ms_hi, ms, precision=1)
     fwd_ib_ms_range_str = fmt_time_range(round(fwd_ib_ms_lo.magnitude, -1) * ms, round(fwd_ib_ms_hi.magnitude, -1) * ms, ms, precision=0, commas=True)
@@ -4457,9 +4690,14 @@ Frequent intra-layer exchanges favor placing tensor-parallel groups within the f
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ MEGATRON-LM 2019 RUN
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the Megatron-LM footnote in the tensor-parallelism section.
-# │ Goal: Pin the Shoeybi et al. (2019) run and its size ratios to the registry.
-# │ Show: 8.3B parameters (24x BERT-Large, 5.5x GPT-2); 76% scaling on 512 GPUs.
+# │ Context: @sec-distributed-training-systems-systems-tensor-parallelism-d76e,
+# │          footnote fn-megatron-tensor-parallelism.
+# │ Goal:    Pin the Shoeybi et al. (2019) run and its size ratios to the
+# │          registry.
+# │ Show:    8.3B parameters (24x BERT-Large, 5.5x GPT-2); 76% scaling on 512
+# │          GPUs.
+# │ How:     Read the run facts from Literature.TrainingRuns and divide by the
+# │          BERT-Large and GPT-2 parameter counts in the Models registry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_params, fmt_percent
 
@@ -4851,11 +5089,15 @@ This inequality compares computation time with transfer time; HBM bandwidth cann
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RING ATTENTION TILE THRESHOLD
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the Ring Attention overlap condition.
-# │ Goal: Evaluate n >= s R eta / (2 B_link) for an H100 at half its dense FP16
-# │       peak, over NVLink and over one NDR port (2026-10-07: the condition
-# │       was stated but never evaluated).
-# │ Show: about a thousand tokens per chunk on NVLink, about ten thousand on NDR.
+# │ Context: @sec-distributed-training-context-parallelism-ring-ulysses-8b1f
+# │          (the Ring Attention overlap condition).
+# │ Goal:    Evaluate n >= s R eta / (2 B_link) for an H100 at half its dense
+# │          FP16 peak, over NVLink and over one NDR port (2026-10-07: the
+# │          condition was stated but never evaluated).
+# │ Show:    about a thousand tokens per chunk on NVLink, about ten thousand on
+# │          NDR.
+# │ How:     Read min_chunk_tokens from Scenarios.H100RingAttentionChunk (FP16
+# │          K/V, 50 percent of dense peak, NVLink or one NDR port).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_count
 
@@ -5373,7 +5615,7 @@ class HybridConfigFeasibility:
     check(step_c > step_b, "Prose: C's bubble costs more than its smaller transfer saves")
     check(config_b_efficiency > config_c_efficiency > config_d_efficiency, "Prose: each added axis lowers modeled efficiency slightly")
     check(spread_pts == 4, f"Prose: B, C, and D within 4 percentage points, got {spread_pts}")
-    check(seq_per_replica_a == 1.5 and global_batch % n_gpus != 0, "Prose: A gets 1.5 sequences per replica, not a whole number")
+    check(seq_per_replica_a == 1.5 and global_batch % n_gpus == n_gpus // 2, "Prose: A gets 1.5 sequences per replica, not a whole number")
     check(
         global_batch % dp_b == 0 and global_batch % dp_c == 0 and global_batch % dp_d == 0, "Prose: B, C, and D receive whole sequences per replica"
     )
@@ -5470,10 +5712,8 @@ The dependence runs both ways, because a parallelism configuration also determin
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TENSOR PARALLEL 3D TRAFFIC (LEGO)
+# │ TENSOR PARALLEL 3D TRAFFIC
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-3d-loop
 # │
@@ -5482,6 +5722,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: ring AllReduce bytes = 2(t-1)/t × activation payload; two per layer.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple
 
 class TensorParallel3DTraffic:
@@ -5533,10 +5775,29 @@ class TensorParallel3DTraffic:
 ```{python}
 #| echo: false
 #| label: calc-vol2-dist-train-nvlink-hybrid-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NVLINK AND HBM HYBRID RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design
+# │          (the bandwidth-matching placement paragraph).
+# │ Goal:    Recall NVLink bandwidth and per-device HBM capacity where hybrid
+# │          placement is discussed.
+# │ Show:    The A100 NVLink bandwidth and the A100 and H100 HBM capacities.
+# │ How:     Read Hardware.Cloud.A100 and H100 NVLink bandwidth and memory
+# │          capacity from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 class DistTrainNvlinkHybridRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.core.units import GB, second
     from mlsysim.fmt import fmt, fmt_bandwidth, fmt_memory_capacity
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the outputs restate registry fields with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_a100_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.A100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
     hbm_a100_gb_str = fmt_memory_capacity(Hardware.Cloud.A100.memory.capacity, unit=GiB, precision=0, commas=False)
     hbm_h100_gb_str = fmt_memory_capacity(Hardware.Cloud.H100.memory.capacity, unit=GiB, precision=0, commas=False)
@@ -5545,10 +5806,27 @@ class DistTrainNvlinkHybridRecap:
 ```{python}
 #| echo: false
 #| label: calc-vol2-flash-attention-hybrid-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLASHATTENTION HYBRID RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: No inline reference in this chapter consumes
+# │          FlashAttentionHybridRecap.
+# │ Goal:    Recall the H100 NVLink bandwidth for the hybrid-parallelism recap.
+# │ Show:    The H100 NVLink bandwidth in GB/s.
+# │ How:     Read Hardware.Cloud.H100.nvlink.bandwidth from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 class FlashAttentionHybridRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.core.units import GB, second
     from mlsysim.fmt import fmt_bandwidth
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats a registry field directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the output restates one registry field with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_h100_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
 ```
 
@@ -5570,20 +5848,25 @@ Applied to physical infrastructure, bandwidth matching turns cluster design into
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HYBRID PARALLELISM MEMORY ACCOUNTING (LEGO)
+# │ HYBRID PARALLELISM MEMORY ACCOUNTING
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design.
-# │ Goal: Keep 8-byte and 12-byte Adam accounting conventions separate.
-# │ How: Compute global optimizer state and per-GPU static model state for t=8, p=16;
-# │      price the PP-16 bubble at the scenario's 32 microbatches, and
-# │      configuration C's four stages at the same count (2026-10-15: replaces
-# │      the hand-typed 15/47 and 31.9 percent; 2026-11-03: C's walk now runs 48
-# │      microbatches on the shared step, so the same-count comparison is
-# │      computed here).
+# │ Goal:    Keep 8-byte and 12-byte Adam accounting conventions separate.
+# │ Show:    The weights-plus-moments and complete 16-byte per-GPU static state
+# │          for TP-8 and TP-8 × PP-16, the parallel degrees and microbatch
+# │          count, the PP-16 bubble fraction, configuration C's replica size
+# │          and depth ratio, and C's bubble at the same microbatch count.
+# │ How:     Compute global optimizer state and per-GPU static model state for
+# │          t=8, p=16; price the PP-16 bubble at the scenario's 32
+# │          microbatches, and configuration C's four stages at the same count
+# │          (2026-10-15: replaces the hand-typed 15/47 and 31.9 percent;
+# │          2026-11-03: C's walk now runs 48 microbatches on the shared step,
+# │          so the same-count comparison is computed here).
+# │ Note:    Reads HybridConfigFeasibility from an earlier cell.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import check, fmt, fmt_magnitude, fmt_math, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_percent, fmt_params
 from mlsysim.physics import calc_pipeline_bubble, memory_from_params
 
@@ -5648,6 +5931,20 @@ The deeper pipeline is chosen at this scale for two reasons. Its `{python} Hybri
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ 3D PARALLELISM CONFIGURATION FOR GPT-175B
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design
+# │          (the 3D layout paragraph on H100 and Blackwell nodes).
+# │ Goal:    Size the TP × PP × DP layout for GPT-175B on H100 and show how a
+# │          Blackwell NVLink domain changes the TP/PP split at the same
+# │          model-partition product.
+# │ Show:    The H100 and Blackwell TP and PP degrees, GPUs per node, the
+# │          alternative TP degree, the B200 NVLink and die-to-die bandwidths,
+# │          and the trillion-parameter reference.
+# │ How:     TP, PP, and DP degrees are scenario assumptions; bandwidths come
+# │          from Hardware.Cloud.B200 and node size from Systems.Nodes.DGX_H100.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.solvers import DistributedModel
 
 from mlsysim.core.units import TRILLION
@@ -5656,27 +5953,35 @@ from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_params
 class ThreeDParallelism:
     """3D parallelism configuration for GPT-175B."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tp_h100 = 8
     pp_h100 = 16
     dp_h100 = 128
+    tp_blackwell = 16
+    pp_blackwell = 8
     nvlink5_bw = Hardware.Cloud.B200.nvlink.bandwidth
+    die_to_die_bw = Hardware.Cloud.B200.die_to_die_bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total_gpus_h100 = tp_h100 * pp_h100 * dp_h100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_gpus_h100 == 16384, f"H100 total GPUs ({total_gpus_h100})")
+    check(tp_blackwell * pp_blackwell == tp_h100 * pp_h100, "Model-partition product should remain 128")
+    check(die_to_die_bw > nvlink5_bw, "B200 die-to-die link should exceed its per-GPU NVLink bandwidth")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink5_bw_tb_per_s_str = fmt_bandwidth(nvlink5_bw, unit=TB / second, precision=1, commas=False)
     params_trillion_str = fmt_params(
         ReferenceStats.CheckpointArchetypes.TrillionParameterReference, scale="trillion", scale_style="word", precision=0, commas=False
     )
-    tp_blackwell = 16
-    pp_blackwell = 8
-    check(tp_blackwell * pp_blackwell == tp_h100 * pp_h100, "Model-partition product should remain 128")
     tp_blackwell_value_str = fmt(tp_blackwell, precision=0, commas=False)
     pp_blackwell_value_str = fmt(pp_blackwell, precision=0, commas=False)
     gpus_per_node_value_str = fmt(Systems.Nodes.DGX_H100.accelerators_per_node, precision=0, commas=False)
     tp_alt_value_str = fmt(32, precision=0, commas=False)
     tp_h100_value_str = fmt(tp_h100, precision=0, commas=False)
     pp_h100_value_str = fmt(pp_h100, precision=0, commas=False)
-    die_to_die_bw = Hardware.Cloud.B200.die_to_die_bandwidth
-    check(die_to_die_bw > nvlink5_bw, "B200 die-to-die link should exceed its per-GPU NVLink bandwidth")
+
     die_to_die_bw_tb_per_s_str = fmt_bandwidth(die_to_die_bw, unit=TB / second, precision=0, commas=False)
 ```
 
@@ -5686,8 +5991,6 @@ For a larger `{python} ThreeDParallelism.params_trillion_str`-parameter model on
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PARALLELISM OPTIMIZER (TIER 3)
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -5698,11 +6001,12 @@ from mlsysim.solvers import DistributedModel
 # │ How: Invoke mlsysim.solvers.ParallelismOptimizer on Archetype A and Frontier_8K.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim import Models, Systems
 from mlsysim.solvers import ParallelismOptimizer
 from mlsysim.fmt import check, fmt, fmt_memory_capacity, fmt_multiple, fmt_params, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AutoParallelism:
     """
     Namespace for automated 3D parallelism search.
@@ -5774,8 +6078,22 @@ A cluster partitioned to train a single model cannot run post-training alignment
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RLHF H100 MEMORY CAPACITY
+# ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-rlhf-coordination
+# │          (@tbl-rlhf-model-coordination-roles and the aggregate-memory
+# │          paragraph), @sec-distributed-training-rlhf-asymmetry, and
+# │          @sec-distributed-training-rlhf-quantitative.
+# │ Goal:    Quantify the static memory of the four-model PPO system against DPO
+# │          and the minimum H100 count that holds it.
+# │ Show:    The H100 HBM capacity, the policy, reference, reward, and value
+# │          memory, the PPO and DPO totals, the per-parameter byte breakdown,
+# │          the train-to-inference ratio, and the minimum GPU count.
+# │ How:     Scenarios.Llama2_70B_PpoAlignment (70B policy and reference, 13B
+# │          reward and value models) with ReferenceStats.MixedPrecisionAdam
+# │          training bytes and FP16 inference bytes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
 from mlsysim.core.units import GiB, Bparam, GB, byte, param, BYTES_FP16
 from mlsysim.fmt import check, fmt, fmt_count, fmt_count_range, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_params, fmt_percent
@@ -5811,7 +6129,10 @@ class DistTrainH100Capacity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_weights_b + bytes_grad_b + bytes_adam_b == bytes_train.to(byte / param).magnitude, "2 + 2 + 12 must equal 16 B/param")
     check(ppo_total_mem > dpo_total_mem, "PPO memory footprint must exceed DPO")
-    check(min_gpus_mem > 0, "Minimum GPUs must be positive")
+    check(
+        (min_gpus_mem - 1) * 80 * GB < ppo_total_mem <= min_gpus_mem * 80 * GB,
+        "Prose: the minimum GPU count is the aggregate static-state lower bound at 80 GB per GPU",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_gb_str = fmt_memory_capacity(Hardware.Cloud.H100.memory.capacity, unit=GiB, precision=0, commas=False)
@@ -5861,10 +6182,8 @@ The asymmetry creates a placement dilemma. Co-location permits devices to serve 
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RLHF KV CACHE BUDGET (LEGO)
+# │ RLHF KV CACHE BUDGET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-rlhf-asymmetry
 # │
@@ -5875,6 +6194,8 @@ from mlsysim.solvers import DistributedModel
 # │      batch size, and element size.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_memory
 
 class RLHFKVCache:
@@ -5944,10 +6265,8 @@ To make the PPO-versus-DPO trade-off concrete before returning to GRPO in @sec-d
 
 ```{python}
 #| echo: false
-from mlsysim.solvers import DistributedModel
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RLHF INFRASTRUCTURE BUDGET (LEGO)
+# │ RLHF INFRASTRUCTURE BUDGET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-distributed-training-rlhf-quantitative
 # │
@@ -5956,6 +6275,8 @@ from mlsysim.solvers import DistributedModel
 # │ How: Distribute total model memory across TP×PP GPU mesh.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.solvers import DistributedModel
+
 from mlsysim.fmt import (
     check,
     fmt,
@@ -6107,10 +6428,13 @@ The throughput comparison in notebook \ref{nbk-distributed-training-rlhf-infrast
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PADDING WASTE IN A MIXED-LENGTH BATCH
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: length-variance paragraph (RLHF / sequence workloads).
-# │ Goal: Price padding for one long and fifteen short sequences.
-# │ How: occupied tokens / (batch x padded length) (2026-10-15: replaces the
-# │      hand-typed 3,968 / 32,768 / 88 percent).
+# │ Context: @sec-distributed-training-rlhf-batching (length-variance paragraph,
+# │          RLHF / sequence workloads).
+# │ Goal:    Price padding for one long and fifteen short sequences.
+# │ Show:    The long and short sequence lengths, batch size, occupied and
+# │          padded tokens, and the padding-waste percentage.
+# │ How:     occupied tokens / (batch x padded length) (2026-10-15: replaces the
+# │          hand-typed 3,968 / 32,768 / 88 percent).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_percent
 
@@ -6570,7 +6894,7 @@ Amdahl's Law limits speedup when a fixed serial component remains exposed. Synch
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MFU x SCALING EFFICIENCY PITFALL
+# │ MFU × SCALING EFFICIENCY PITFALL
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: the "Optimizing MFU without considering scaling efficiency" pitfall.
 # │ Goal: Show the correct composition and the double-counting error with the
@@ -6644,13 +6968,30 @@ More GPUs improve time to target only if the gain in processing rate outweighs c
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ A100 CAPACITY FOR THE FALLACIES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-fallacies-pitfalls-e2bc.
+# │ Goal:    Supply the A100 memory capacity the fallacies section compares
+# │          model state against.
+# │ Show:    The A100's 80 GB HBM capacity.
+# │ How:     Read Hardware.Cloud.A100.memory.capacity from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
 from mlsysim.core.units import GiB, BILLION, param
 from mlsysim.fmt import check, fmt, fmt_memory_capacity, fmt_params
 
 class A100CapacityFallacies:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     mem = Hardware.Cloud.A100.memory.capacity
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats a registry field directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mem == 80 * GiB, "A100 memory capacity should be 80 GB")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_mem_gb_str = fmt_memory_capacity(mem, unit=GiB, precision=0, commas=False)
 ```
 

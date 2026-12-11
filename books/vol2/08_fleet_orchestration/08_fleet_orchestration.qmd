@@ -68,24 +68,34 @@ A thousand idle accelerators still incur ownership or reservation costs while qu
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHAPTER START
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Chapter initialization and global imports
-# │
-# │ Why: Registers this chapter with the mlsys registry and provides shared
-# │      imports for all subsequent calculation cells.
-# │
+# │ Context: Every calculation cell in this chapter (chapter initialization
+# │          and global imports).
+# │ Goal:    Register this chapter with the mlsys registry and provide shared
+# │          imports for all subsequent calculation cells.
+# │ Show:    Nothing directly; this cell defines no reader-facing values.
+# │ How:     Wildcard imports from mlsysim and mlsysim.core.units, plus named
+# │          formatters from mlsysim.fmt.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
 from mlsysim.fmt import check, fmt, fmt_int
 ```
 
 ```{python}
 #| echo: false
 #| label: fleet-setup
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET SETUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Calculation cells in this chapter that use these formatters.
+# │ Goal:    Import the formatters (MarkdownStr, check, fmt) the chapter's cells
+# │          share.
+# │ Show:    Nothing directly; this cell defines no reader-facing values.
+# │ How:     Named imports from mlsysim.fmt.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import MarkdownStr, check, fmt
 ```
 
@@ -114,7 +124,6 @@ Consider two research teams sharing a 1,000-GPU cluster: Team A submits a 512-GP
 from mlsysim import load_series
 from mlsysim.fmt import check, fmt_int, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class JobSizeMix:
     """Job-count and GPU-time shares by job size in the Kalos LLM cluster."""
 
@@ -377,14 +386,15 @@ Queueing adds a further conflict between utilization and latency, because a flee
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ QUEUING THEORY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: callout-notebook "The Queuing Theory of GPU Clusters"
-# │
-# │ Goal: Compute Pollaczek-Khinchine waiting-time multipliers for uniform
-# │       vs heavy-tailed ML workloads.
-# │ How: Scenarios.Mg1ExponentialJobQueueAt80 and Mg1MixedJobQueueAt80
-# │      (calc_mg1_wait_ratio): the waiting-time multiplier from utilization
-# │      and service-time variability.
-# │
+# │ Context: @sec-fleet-orchestration-objectives, callout-notebook "The Queuing
+# │          Theory of GPU Clusters".
+# │ Goal:    Compute Pollaczek-Khinchine waiting-time multipliers for uniform vs
+# │          heavy-tailed ML workloads.
+# │ Show:    The cluster utilization and the waiting-time multipliers for
+# │          uniform and heavy-tailed job mixes.
+# │ How:     Scenarios.Mg1ExponentialJobQueueAt80 and Mg1MixedJobQueueAt80
+# │          (calc_mg1_wait_ratio): the waiting-time multiplier from utilization
+# │          and service-time variability.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_multiple, fmt_percent
@@ -562,6 +572,7 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_count, fmt_percent
 
 class FleetFragmentation:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Hardware
 
     h_h100 = Hardware.Cloud.H100
@@ -573,7 +584,13 @@ class FleetFragmentation:
     total_gpus = _packing.total_gpus
     job_request = _packing.job_gpus
     wasted_per_node = _packing.stranded_per_node
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     frag_pct = (wasted_per_node / gpus_per_node) * 100
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        n_nodes == 64 and gpus_per_node == 8 and job_request == 6 and wasted_per_node == 2,
+        "Prose states 64 nodes of 8 GPUs, 6-GPU jobs, and 2 stranded GPUs per node",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_gpus_str = fmt_count(total_gpus, label="GPU")
     effective_capacity_pct_str = fmt_percent(round(100 - frag_pct) / 100, precision=0, commas=False, style='prose')
@@ -907,6 +924,8 @@ from mlsysim.fmt import check, fmt
 class OpenAiK8sScale:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nodes = 7500.0  # OpenAI (2021), Scaling Kubernetes to 7,500 nodes
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the cited node count directly.
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nodes > 1000, "war story describes a multi-thousand-node cluster")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1059,6 +1078,7 @@ A scattered allocation can place frequent collective traffic on shared cross-rac
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
 
 class FleetTopologyInterconnect:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Hardware, Scenarios
 
     h_h100 = Hardware.Cloud.H100
@@ -1078,7 +1098,7 @@ class FleetTopologyInterconnect:
     oversub_lo_bw = ib_ndr_4to1.bandwidth / ib_ndr_4to1.oversubscription_ratio
     rack_vs_spine_mult = ib_ndr_4to1.oversubscription_ratio
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs((nvlink_xfer - ib_xfer).to(ms).magnitude) > 0, "IB transfer should differ from NVLink")
+    check(round(xfer_slowdown) == 9, f"Prose shows a 9x NVLink-to-NDR transfer slowdown, got {xfer_slowdown:.2f}x")
     check(xfer_slowdown > 1, f"Expected IB slowdown > 1, got {xfer_slowdown}")
     check(oversub_lo_bw < oversub_hi_bw < ib_ndr.bandwidth, "oversubscribed share must fall below the port rate")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1163,11 +1183,15 @@ More sophisticated algorithms distinguish the communication requirements of diff
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ TOPOLOGY PLACEMENT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-topology-placement prose and the 3D-parallel placement notebook.
-# │
-# │ Goal: Compute speedup from topology-aware placement.
-# │ How: speedup = worst_latency/best_latency
-# │
+# │ Context: @sec-fleet-orchestration-placement-algorithms,
+# │          @fig-topology-placement prose and the 3D-parallel placement
+# │          notebook.
+# │ Goal:    Compute speedup from topology-aware placement.
+# │ Show:    The AllReduce job size, the latency under random, rack-aware,
+# │          rail-optimized, and optimal placement, and the random-to-optimal
+# │          speedup.
+# │ How:     speedup = worst_latency/best_latency; the optimal latency is
+# │          checked against the ring-AllReduce bound at one NDR port.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import ms
 from mlsysim.fmt import check, fmt, fmt_multiple, fmt_time
@@ -1181,11 +1205,11 @@ class TopologyPlacement:
     lat_optimal = 25 * ms
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     speedup = (lat_random / lat_optimal).to("").magnitude
+    ring_bytes = 2 * (n_gpus - 1) / n_gpus * (0.5 * GB)
+    ring_lower_bound = ring_bytes / Systems.Fabrics.InfiniBand_NDR.bandwidth
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup == 4.8, f"Expected 4.8, got {speedup}")
     # 2026-09-28: constructed times must respect the stated ring payload and port.
-    ring_bytes = 2 * (n_gpus - 1) / n_gpus * (0.5 * GB)
-    ring_lower_bound = ring_bytes / Systems.Fabrics.InfiniBand_NDR.bandwidth
     check(lat_optimal >= ring_lower_bound, "Illustrative AllReduce cannot exceed the endpoint bandwidth bound")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     random_placement_latency_ms_str = fmt_time(lat_random, ms, precision=0, commas=False)
@@ -1840,14 +1864,16 @@ This logic extends to the temporal dimension, where the scheduler must weigh the
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ELASTIC SCALING DECISION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: callout-notebook "The Elastic Scaling Decision"
-# │
-# │ Goal: Compare three elastic scaling strategies over a 24-hour window.
-# │ How: Scenarios.ElasticResizeDecision: total_work = run_hours × throughput_at_scale
-# │
+# │ Context: @sec-fleet-orchestration-elastic-policies, callout-notebook "The
+# │          Elastic Scaling Decision".
+# │ Goal:    Compare three elastic scaling strategies over a 24-hour window.
+# │ Show:    The GPU counts, waits, and run times of each strategy, their
+# │          per-strategy work totals with the worked arithmetic, the rescale
+# │          cost and break-even, scaling efficiencies, and how the elastic
+# │          strategy compares with waiting and with starting immediately.
+# │ How:     Scenarios.ElasticResizeDecision: total_work = run_hours ×
+# │          throughput_at_scale
 # └─────────────────────────────────────────────────────────────────────────────
-# │ Note: Scenario inputs from ReferenceStats.ElasticResizeProfile (2026-10-15),
-# │       shared with performance engineering's re-reading of this decision.
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_math, fmt_time
 
@@ -2255,16 +2281,18 @@ Spot savings and fault tolerance infrastructure are coupled. Fault tolerance mec
 
 ```{python}
 #| echo: false
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SPOT TRAINING ECONOMICS (LEGO)
+# │ SPOT TRAINING ECONOMICS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: callout-perspective "Spot vs. on-demand training"
-# │
-# │ Goal: Compare on-demand and spot costs for a 512-GPU, 14-day run.
-# │ How: Scenarios.Llama2_70BSpotRun512: compare GPU-hours at on-demand and
-# │      spot GPU-hour rates.
-# │
+# │ Context: @sec-fleet-orchestration-spot-instances (callout-perspective "Spot
+# │          vs. on-demand training") and
+# │          @sec-fleet-orchestration-cost-scheduling.
+# │ Goal:    Compare on-demand and spot costs for a 512-GPU, 14-day run.
+# │ Show:    On-demand and spot GPU-hour rates and run costs, checkpoint and
+# │          restart overheads, the longer spot run time, and the dollar and
+# │          percentage savings.
+# │ How:     Scenarios.Llama2_70BSpotRun512: compare GPU-hours at on-demand and
+# │          spot GPU-hour rates.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
@@ -2458,7 +2486,7 @@ Pollux uses statistical goodput\index{Goodput!statistical} to connect system thr
 # │
 # │ Goal: Anchor the Pollux discussion with its published headline result.
 # │ Show: 37 to 50 percent lower average JCT than the compared DL schedulers.
-# │ How:  cited literature,High}.
+# │ How:  Cited literature (Qiao et al., OSDI 2021, abstract).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
 from mlsysim.fmt import check, fmt, fmt_percent
@@ -2470,6 +2498,8 @@ class PolluxReportedJct:
     # schedulers."
     jct_reduction_lo = 0.37  # Qiao et al. (2021), Pollux: Co-adaptive Cluster Scheduling for Good...
     jct_reduction_hi = 0.5  # Qiao et al. (2021), Pollux: Co-adaptive Cluster Scheduling for Good...
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format the cited range directly.
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < jct_reduction_lo < jct_reduction_hi < 1, "reported reduction must be a fractional range")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2551,6 +2581,13 @@ class ClusterEconomicsMigRecap:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _mig = {p.name: p for p in Hardware.Cloud.A100.mig_profiles}
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry capacities and MIG
+    # profile fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant asserted: the outputs restate registry specifications.
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_mem_gb_str = fmt_memory_capacity(Hardware.Cloud.A100.memory.capacity, unit=GiB, precision=0, commas=False)
@@ -2700,16 +2737,17 @@ For a heterogeneous fleet, this logic dictates a bifurcated strategy. Our 175B p
 
 ```{python}
 #| echo: false
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPU SHARING ROI (LEGO)
+# │ GPU SHARING ROI
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: callout-notebook "GPU Sharing ROI"
-# │
-# │ Goal: Compare exclusive vs shared GPU hosting for inference fleets.
-# │ How: Scenarios.ServingConsolidationA100: pack 2 small models per GPU;
-# │      compute savings in GPUs and dollars.
-# │
+# │ Context: @sec-fleet-orchestration-gpu-sharing, callout-notebook "GPU Sharing
+# │          ROI".
+# │ Goal:    Compare exclusive vs shared GPU hosting for inference fleets.
+# │ Show:    Model counts and footprints, GPU counts and utilization under
+# │          exclusive and shared hosting, the GPUs saved, and the annual dollar
+# │          savings.
+# │ How:     Scenarios.ServingConsolidationA100: pack 2 small models per GPU;
+# │          compute savings in GPUs and dollars.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_qty_int, fmt_usd
@@ -2790,16 +2828,19 @@ Repurposing a GPU from training to serving can require saving training state, re
 ```{python}
 #| echo: false
 #| label: diurnal-gpu-shift
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ DIURNAL GPU SHIFT (LEGO)
+# │ DIURNAL GPU SHIFT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-fleet-orchestration-training-serving-diurnal and the
+# │ Context: @sec-fleet-orchestration-boundary,
+# │          @fig-fleet-orchestration-training-serving-diurnal and the
 # │          callout-notebook "The diurnal GPU shift".
-# │
-# │ Goal: Compare static partitioning vs dynamic sharing for training/serving.
-# │ How: Scenarios.DiurnalServingLending1K: compare active GPUs to fleet size and convert recovered capacity into annual value.
-# │
+# │ Goal:    Compare static partitioning vs dynamic sharing for
+# │          training/serving.
+# │ Show:    Fleet, serving, and training GPU counts, active GPUs and
+# │          utilization under static and dynamic allocation, the reclaimed
+# │          GPUs, and their annual value.
+# │ How:     Scenarios.DiurnalServingLending1K: compare active GPUs to fleet
+# │          size and convert recovered capacity into annual value.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_percent, fmt_usd
@@ -3097,15 +3138,16 @@ Quota accounting should remain close to the scheduling decision. Every admitted 
 
 ```{python}
 #| echo: false
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ QUOTA HOARDING COST (LEGO)
+# │ QUOTA HOARDING COST
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: callout-example "Quota hoarding"
-# │
-# │ Goal: Quantify idle reservation cost for 500 GPUs over three weeks.
-# │ How: Scenarios.ReservedGpusIdleThreeWeeks: convert idle reserved GPUs and idle duration into GPU-hour cost.
-# │
+# │ Context: @sec-fleet-orchestration-quota-governance, callout-example "Quota
+# │          hoarding".
+# │ Goal:    Quantify idle reservation cost for 500 GPUs over three weeks.
+# │ Show:    The reserved GPU count, the idle duration in weeks, and the
+# │          resulting dollar cost.
+# │ How:     Scenarios.ReservedGpusIdleThreeWeeks: convert idle reserved GPUs
+# │          and idle duration into GPU-hour cost.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_time, fmt_usd
@@ -3339,7 +3381,6 @@ Each tier narrows the investigation. Low allocated utilization\index{Utilization
 from mlsysim import *
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_pp, fmt_usd
 
-# ┌── LEGO ───────────────────────────────────────────────
 class DebugValueCalc:
     """Annual dollar value recovered by raising a Training_1K cluster from 60% to 84% utilization."""
 

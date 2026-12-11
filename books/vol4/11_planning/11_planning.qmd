@@ -83,13 +83,12 @@ from mlsysim import *
 from mlsysim.core.units import millisecond
 from mlsysim.fmt import check, fmt_frequency, fmt_latency
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-REPLACE = Scenarios.WarehouseArmChunkReplacement
-
 class PlanningOpeningMachine:
     """Arm tracking rate and chunk-policy inference latency on the machine."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    REPLACE = Scenarios.WarehouseArmChunkReplacement
     f_track = RM.arm.control_frequency  # category: datasheet; arm joint loop, registry
     t_chunk = RM.chunk_inference_latency  # category: illustrative; P99 incl. vision, registry
     t_tail = REPLACE.interference_tail  # category: illustrative; interference tail, scenario
@@ -182,7 +181,6 @@ from mlsysim import *
 from mlsysim.core.units import meter, radian, second
 from mlsysim.fmt import check, fmt, fmt_length, fmt_angular_velocity, fmt_velocity, fmt_int
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 ELBOW_GOOD = Scenarios.WarehouseArmRightAngleElbow
 ELBOW_BAD = Scenarios.WarehouseArmNearStraightElbow
 
@@ -190,6 +188,7 @@ class PlanningTwoLinkArm:
     """Planar two-link abstraction of the arm: forward kinematics and Jacobian conditioning."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     l1 = RM.arm.upper_arm_length  # category: datasheet; FER DH d3, shoulder to elbow, registry (franka2023robot)
     l2 = RM.arm.forearm_length  # category: datasheet; FER DH d5, elbow to wrist, registry (franka2023robot)
     qd_max = RM.arm.joint_velocity_limits[1]  # category: datasheet; FER joints 1-4 velocity limit, registry (franka2023robot)
@@ -466,8 +465,6 @@ from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second
 from mlsysim.fmt import check, fmt_latency, fmt_length, fmt_velocity
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
 ARM_STOP = Scenarios.WarehouseArmStallStop
 ARM_SCHEDULE = Scenarios.WarehouseArmCommitmentSchedule
 
@@ -475,6 +472,8 @@ class PlanningLeaseRule:
     """The arm lease path and the alternate schedule admission cutoff."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     t_lease = AISLE.t_lease  # category: chosen; chunk lease (@sec-nervous-lease-sizing), registry
     f_renew = RM.chunk_rate  # category: chosen; admitted-chunk renewal rate, registry
     t_tick = AISLE.t_tick  # category: derived; permission-loop period, registry
@@ -595,13 +594,12 @@ from mlsysim import *
 from mlsysim.core.units import millisecond
 from mlsysim.fmt import check, fmt_latency
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlanningReplacementBudget:
     """Replacement latency L: capture to admission, from the two registry intervals."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     t_age = AISLE.perception_age  # category: derived; capture to dispatch (@sec-perception-latency-waterfall)
     t_da = AISLE.t_dispatch_to_admission  # category: derived; dispatch to admission allocation (@sec-placement-dispatch-admission)
     t_infer = RM.chunk_inference_latency  # category: illustrative; P99 incl. vision, registry (inside t_da)
@@ -687,12 +685,11 @@ from mlsysim import *
 from mlsysim.core.units import second, hertz
 from mlsysim.fmt import check, fmt, fmt_int, fmt_frequency, fmt_math, sci_latex
 
-MISSION = Scenarios.GenericReplannerMissionExposure
-
 class PlanningMissionExposure:
     """Handoff count, late-handoff exposure, and union-bound design target."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    MISSION = Scenarios.GenericReplannerMissionExposure
     t_mission = MISSION.mission_time  # category: illustrative; ten-minute mission, scenario
     f_replan = MISSION.replan_rate  # category: illustrative; generic replanner rate, scenario
     p_late = MISSION.late_probability  # category: definitional; exceedance of a P99 budget
@@ -800,12 +797,11 @@ from mlsysim import *
 from mlsysim.core.units import millisecond
 from mlsysim.fmt import check, fmt, fmt_frequency, fmt_latency, fmt_int
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlanningArmTimeline:
     """Replacement and stop timeline for the conveyor-tracking arm."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     t_period = RM.chunk_step  # category: chosen; chunk setpoint period, registry
     n_horizon = RM.chunk_horizon  # category: chosen; setpoints per chunk, registry
     t_chunk = RM.chunk_inference_latency  # category: illustrative; P99 chunk pass incl. vision, registry
@@ -845,7 +841,10 @@ class PlanningArmTimeline:
     check(abs(n_window - 23.0) < 1e-9, "authority-window duration equivalents changed")
     check(t_replace_min <= t_blend < t_commit < t_plan_exp < t_stop_end, "arm deadline order broken")
     check(abs(t_renew.magnitude - 50.0) < 1e-9, "chunk renewal period changed")
-    check(request_slack.magnitude > 0, "request delay no longer exceeds the renewal period")
+    check(
+        t_request > t_renew and abs(request_slack.to(millisecond).magnitude - 10.0) < 1e-9,
+        "request delay (60 ms) no longer exceeds the 50 ms renewal period by 10 ms",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_period_str = fmt_latency(t_period, unit=millisecond)
@@ -931,6 +930,9 @@ class PlanningTimelineFigure:
     check(abs(alt_cruise.magnitude - 60.0) < 1e-9, "figure alternate cruise is stale")
     check(abs(LR.commit_margin.to(millimeter).magnitude - 102.5) < 1e-9, "figure alternate margin is stale")
     check(abs(LR.d_arm_clear.to(millimeter).magnitude - 300.0) < 1e-9, "figure clearance is stale")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # No prose outputs: this cell only guards the labels hand-typed in the SVG figure.
 ```
 
 ::: {#fig-11-seam-timeline-fallback fig-env="figure" fig-pos="t" fig-cap="**Two lease schedules for the arm**: On the running lease (top), a stalled proposer lapses the lease 60 ms after the last admission, and the tick, bus, and onset allowance (amber) delays the resident stop to 82 ms. On the alternate schedule (bottom), admission must close by 278 ms so the matched stop begins at the 300 ms commitment; the unused nominal setpoints run to 400 ms. Each margin is charged against its own clearance check and still excludes sensing and model reserves." fig-alt="Two horizontal timelines on a shared axis from 0 to 600 milliseconds. Top: tracking until the lease lapses at 60 ms, a response interval to stop onset at 82 ms, and an S-curve stop at rest by 357 ms, using 219.5 of 300 millimeters of clearance. Bottom: tracking until commitment at 300 ms with preferred admission at 240 and cutoff at 278, nominal end at 400, and a matched stop at rest by 575 ms, using 197.5 of 300 millimeters."}
@@ -1072,12 +1074,11 @@ from mlsysim import *
 from mlsysim.core.units import meter, newton, standard_gravity
 from mlsysim.fmt import check, fmt_torque, fmt_inertia, fmt_percent, fmt_mass
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlanningOneJointDynamics:
     """Payload-only gravity and inertia terms for the shoulder joint at full planar reach."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     m_pay = RM.arm.payload_capacity  # category: datasheet; rated payload, registry
     tau_max = RM.arm.max_torque  # category: datasheet; joints 1-4 torque limit, registry
     r_reach = PlanningTwoLinkArm.reach  # category: datasheet; planar reach, calc-planning-two-link-arm
@@ -1154,6 +1155,26 @@ where $\EffectiveJointInertia = \LoadInertia + \GearReductionRatio^2 \RotorInert
 #| label: calc-planning-seam-reflected-inertia
 #| warning: false
 #| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SEAM REFLECTED INERTIA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-planning-seam-torque-inertia,
+# │          @nbk-planning-seam-acceleration-jump-reflected-inertia-torque and
+# │          @fig-11-action-chunk-seam-continuity in
+# │          @sec-planning-quintic-splines, @sec-planning-time-parameterization,
+# │          and @sec-planning-pre-execution-checkers.
+# │ Goal:    Compare the inertial torque of an unblended one-tick velocity
+# │          request with a symmetric C2 blend at a replanning seam.
+# │ Show:    The reflected inertia, the one-tick step torque, the blend mean and
+# │          peak torques and their ratio, the joint's rated and peak torques,
+# │          the servo tick, the velocity gap and the one-tick velocity ceiling,
+# │          and the blend duration.
+# │ How:     Read the CSG-25-50 / ILM 70x18 joint (Actuators.PandaClassJoint)
+# │          and Scenarios.PandaClassJointSeamBridge (SeamBridgeModel); the
+# │          symmetric C2 velocity blend has a(u) = 6 delta_omega u (1 - u) / T.
+# │ Note:    PlanningQuinticBridge and the seam figure cell read this class's
+# │          attributes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_inertia, fmt_latency, check
@@ -1161,6 +1182,7 @@ from mlsysim.fmt import fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_iner
 class PlanningSeamInertia:
     """Illustrative one-tick velocity request vs. symmetric C2 blend."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     joint = (
         Actuators.PandaClassJoint.CSG_25_50_ILM70x18
     )  # category: datasheet; CSG-25-50 gear ratio and torque limits, ILM 70x18 rotor plus gear input inertia
@@ -1169,16 +1191,20 @@ class PlanningSeamInertia:
     delta_omega = SEAM.velocity_gap  # category: illustrative; reference velocity gap, scenario
     dt_tick = SEAM.tick.to(millisecond)  # category: chosen; servo tick, registry
     t_blend = SEAM.bridge_duration  # category: illustrative; blend duration, scenario
+    tau_rated = joint.rated_torque  # category: datasheet; L10 rated torque
+    tau_peak_rated = joint.peak_torque  # category: datasheet; repeated peak torque
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _seam = SEAM.result
     tau_step = _seam.step_torque
     tau_blend_mean = _seam.mean_torque
     # Symmetric C2 velocity blend: a(u)=6*delta_omega*u*(1-u)/T.
     tau_blend_peak = _seam.peak_torque
     peak_reduction = _seam.peak_reduction
-    tau_rated = joint.rated_torque  # category: datasheet; L10 rated torque
-    tau_peak_rated = joint.peak_torque  # category: datasheet; repeated peak torque
     # One-tick velocity change the whole repeated peak could supply to reflected rotor inertia alone.
     dq_ceiling = _seam.velocity_ceiling.to(radian / second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tau_step.magnitude - 36.7) < 0.01, "one-tick request changed")
     check(abs(tau_blend_mean.magnitude - 0.734) < 0.001, "blend mean changed")
     check(abs(tau_blend_peak.magnitude - 1.101) < 0.001, "blend peak changed")
@@ -1186,6 +1212,8 @@ class PlanningSeamInertia:
     check(abs(dq_ceiling.magnitude - 0.6921) < 1e-4, "one-tick velocity ceiling changed")
     check(delta_omega < dq_ceiling, "notebook velocity gap no longer below the one-tick ceiling")
     check(tau_step < tau_rated, "one-tick request no longer below the rated torque")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tau_step_str = fmt_torque(tau_step, precision=1)
     tau_mean_str = fmt_torque(tau_blend_mean, precision=2)
     tau_peak_str = fmt_torque(tau_blend_peak, precision=1)
@@ -1287,12 +1315,11 @@ from mlsysim.fmt import (
     fmt_angular_acceleration,
 )
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlanningQuinticBridge:
     """The seam notebook's C2 bridge as a quintic, with its peak jerk and torque rate."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     d_omega = PlanningSeamInertia.delta_omega  # category: illustrative; reference velocity gap
     t_b = PlanningSeamInertia.t_blend  # category: illustrative; bridge duration
     dt_tick = PlanningSeamInertia.dt_tick  # category: chosen; servo tick
@@ -1567,12 +1594,11 @@ from mlsysim.fmt import (
     fmt_angular_acceleration,
 )
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlanningTimeParam:
     """Phase-plane swing of the loaded shoulder and the cost of a jerk bound."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     SWING = Scenarios.WarehouseArmShoulderSwing  # ShoulderSwingModel
     d_q = SWING.swing  # category: illustrative; swing amplitude, scenario
     j_eff = PlanningOneJointDynamics.j_eff  # category: derived; payload plus reflected rotor inertia
@@ -1849,15 +1875,14 @@ from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second
 from mlsysim.fmt import check, fmt_latency, fmt_length, fmt_velocity, fmt_acceleration, fmt_jerk
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-BASE_STOP = Scenarios.WarehouseBaseJerkLimitedStop
-
 class PlanningC2Stop:
     """Jerk-limited stop suffix for the machine's arm and base, and the budget row it adds."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Arm: free-space stop from the machine's TCP speed limit.
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
+    BASE_STOP = Scenarios.WarehouseBaseJerkLimitedStop
     v_arm = RM.tcp_speed_limit  # category: chosen; registry
     a_arm_peak = PlanningLeaseRule.a_arm_stop  # category: illustrative; calc-planning-lease-rule
     j_arm = PlanningLeaseRule.j_arm_stop  # category: derived; reference polynomial's peak jerk
@@ -1930,7 +1955,7 @@ class PlanningC2Stop:
     check(abs(total_prev.magnitude - 912.9) < 5e-3, "Ch8 running total changed")
     check(abs(total_new.magnitude - 1123.8375) < 5e-3, "Ch11 running total changed")
     check(abs(excess.magnitude - 23.8375) < 5e-3, "excess over clear distance changed")
-    check(excess.magnitude > 0, "drive limit no longer exceeds the rack-end clear distance")
+    check(total_new > d_clear, "drive limit no longer exceeds the rack-end clear distance")
     check(
         abs((total_prev - calc_safe_stopping_distance(v_drive, tau_delay, a_brake, delta_loc, delta_margin)).to(millimeter).magnitude) < 1e-9,
         "constant-deceleration total disagrees with calc_safe_stopping_distance",
@@ -2095,12 +2120,11 @@ from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second, standard_gravity
 from mlsysim.fmt import check, fmt_length, fmt_acceleration, fmt_velocity
 
-MUG = Scenarios.WarehouseArmOpenMugStop
-
 class PlanningMugSpill:
     """Quasi-static spill bound for an open mug and the carry speed it implies."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    MUG = Scenarios.WarehouseArmOpenMugStop
     r_mug = MUG.inner_radius  # category: illustrative; inner radius of the mug, scenario
     h_free = MUG.freeboard  # category: illustrative; liquid surface below the rim, scenario
     a_free = PlanningLeaseRule.a_arm_stop  # category: illustrative; free-space arm stop bound
@@ -2474,13 +2498,12 @@ from mlsysim import *
 from mlsysim.core.units import millisecond, meter, second
 from mlsysim.fmt import check, fmt_velocity, fmt_acceleration, fmt_latency, fmt_length
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlanningMobileBase:
     """Dynamic-window width over one renewal and the classical admissible speed."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     a_base = RM.base.max_acceleration  # category: illustrative; base acceleration limit, registry
     v_drive = RM.base.max_velocity  # category: illustrative; drive limit, registry
     f_renew = RM.chunk_rate  # category: chosen; chunk renewal rate, registry
@@ -2660,7 +2683,7 @@ class PlanningMonitorTrip:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(eps_pos.magnitude - 0.015) < 1e-12, "position error trip changed")
-    check(eps_pos.magnitude > 0, "deflection allowance consumes the clearance")
+    check(d_deflect < d_clearance, "deflection allowance consumes the clearance; prose has it only reduce the allowance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     d_clearance_str = fmt_length(d_clearance, unit=meter, precision=3)
@@ -2719,12 +2742,11 @@ from mlsysim import *
 from mlsysim.core.units import kilogram
 from mlsysim.fmt import check, fmt_mass
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlanningRecordTrace:
     """Sidecar payload bound for the worked trajectory record."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     m_payload = RM.arm.payload_capacity  # category: datasheet; arm payload capacity, registry
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────

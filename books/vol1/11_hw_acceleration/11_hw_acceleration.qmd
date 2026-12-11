@@ -68,6 +68,22 @@ Arithmetic is inexpensive relative to data movement. In the time required to fet
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HARDWARE ACCELERATION CHAPTER SETUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28
+# │          (hardware acceleration definition callout, Significance item) and
+# │          @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5
+# │          (reference-CPU baseline).
+# │ Goal:    Quantify the gap between H100 dense FP16/BF16 peak throughput and
+# │          the chapter's reference-CPU baseline.
+# │ Show:    The H100 FP16 peak, the reference-CPU TFLOP/s range, and the
+# │          resulting gap multiple.
+# │ How:     Read the H100 peak from Hardware.Cloud.H100 and the gap range from
+# │          Scenarios.H100OverReferenceCpu; round the gap bounds to the nearest
+# │          ten.
+# │ Note:    The fmt imports here are shared with later cells in this chapter.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 
@@ -92,18 +108,18 @@ from mlsysim.fmt import (
 class HwAccelSetup:
     """H100 peak FP16/BF16 throughput vs. the registry reference CPU for the opening callout."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gap = Scenarios.H100OverReferenceCpu  # H100 FP16 peak against the 1-2 TFLOP/s reference-CPU range
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     cpu_gap_min = gap.ratio_low
     cpu_gap_max = gap.ratio_high
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(480 <= cpu_gap_min <= 510, f"Unexpected lower CPU gap: {cpu_gap_min:.1f}x")
     check(960 <= cpu_gap_max <= 1020, f"Unexpected upper CPU gap: {cpu_gap_max:.1f}x")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
     cpu_gap_range_mult_str = fmt_multiple_range(round(cpu_gap_min, -1), round(cpu_gap_max, -1), precision=0, commas=False)
     cpu_baseline_range_str = fmt_qty_range(gap.baseline_low, gap.baseline_high, TFLOP / second, precision=0, commas=False)
@@ -662,9 +678,20 @@ That compounding gap between model demand and transistor scaling turned into an 
 ```{python}
 #| echo: false
 #| label: ml-accelerator-callout-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ML ACCELERATOR CALLOUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5
+# │          (ML accelerator definition callout, Significance item).
+# │ Goal:    Show that an accelerator's defining feature is a balanced path that
+# │          supplies operands, not raw arithmetic alone.
+# │ Show:    The H100's peak FP16 throughput and HBM bandwidth, the host-DRAM
+# │          bandwidth, and the HBM-to-host-DRAM multiple.
+# │ How:     Read the H100 compute and memory specifications and the host-DRAM
+# │          bandwidth from the registry; divide the two bandwidths.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check, fmt_bandwidth, fmt_flop_rate, fmt_multiple
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MlAcceleratorCallout:
     """H100 throughput and bandwidth against the host DRAM path for the ML accelerator callout."""
 
@@ -927,29 +954,42 @@ The hardware units that exploit these patterns are **AI compute primitives**\ind
 ```{python}
 #| echo: false
 #| label: weight-matrix-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DENSE LAYER WEIGHT MATRIX
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @lst-dense_layer_def and @lst-loop_level_dense captions,
+# │          @sec-hardware-acceleration-vector-operations-19bf, and
+# │          @sec-hardware-acceleration-matrix-operations-neural-networks-527a.
+# │ Goal:    Count the multiply-accumulate operations of a 256-to-512 dense
+# │          layer over a batch of 32.
+# │ Show:    The per-sample MAC and parameter count, the layer dimensions, the
+# │          batch MAC count, and the number of 8-lane vector chunks.
+# │ How:     Multiply the scenario layer dimensions; divide the batch MAC count
+# │          by the vector width.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import MFLOP, flop
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_flops, fmt_time, check
 
 class WeightMatrixCalc:
     """Dense-layer MAC counts used by the compute-primitives listings."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     wm_batch_value = 32
     wm_in_value = 256
     wm_out_value = 512
     wm_vector_width = 8
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     wm_params_value = wm_in_value * wm_out_value
     wm_batch_macs_value = wm_batch_value * wm_in_value * wm_out_value
     wm_vector_chunks_value = wm_batch_macs_value / wm_vector_width
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wm_params_value == 131_072, f"Unexpected per-sample MAC count: {wm_params_value}")
     check(wm_batch_macs_value == 4_194_304, f"Unexpected batch MAC count: {wm_batch_macs_value}")
     check(wm_vector_chunks_value == 524_288, f"Unexpected vector chunk count: {wm_vector_chunks_value}")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wm_macs_str = fmt_count(wm_params_value, label="MAC")
     wm_params_str = fmt_count(wm_params_value, label="parameter")
     wm_out_str = fmt(wm_out_value, precision=0, commas=False)
@@ -1324,29 +1364,43 @@ However, this naive kernel runs into the arithmetic intensity law (principle \re
 ```{python}
 #| echo: false
 #| label: attention-head-tensor-core-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ATTENTION HEAD ON TENSOR CORES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-tensor-cores-771f (attention-head worked
+# │          example).
+# │ Goal:    Size the QK^T product of one 2048-token, 64-dimension attention
+# │          head and compare a scalar path against Tensor Cores.
+# │ Show:    The sequence length, head dimension, MAC and FLOP counts, scalar
+# │          time, assumed Tensor Core time, implied rate, and speedup.
+# │ How:     Count MACs as seq_len² × head_dim; time the scalar path at a 2 GHz
+# │          clock; compare against the assumed 0.5 ms Tensor Core time.
+# │ Note:    fmt_time, fmt_flops, fmt_flop_rate, and fmt_multiple come from
+# │          imports in earlier cells of this chapter.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, check
 
 class AttentionHeadTensorCoreCalc:
     """Arithmetic for one 2048-token, 64-dimension attention-head QK^T."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     seq_len = 2048
     head_dim = 64
     scalar_clock_hz = 2e9
     tensor_core_ms = 0.5  # scenario assumption: one SM's Tensor Cores on this head alone
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     macs = seq_len * seq_len * head_dim
     flops = 2 * macs
     scalar_ms = flops / scalar_clock_hz * THOUSAND
     tensor_speedup = scalar_ms / tensor_core_ms
     tensor_rate = flops / (tensor_core_ms / THOUSAND) * flop / second
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs == 268_435_456, f"Unexpected attention MAC count: {macs}")
     check(500 < tensor_speedup < 600, f"Unexpected tensor-core speedup: {tensor_speedup:.0f}x")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=True)
     head_dim_str = fmt(head_dim, precision=0, commas=False)
     macs_m_str = fmt_count(macs, scale="M", precision=1, commas=False, label="MAC")
@@ -1421,7 +1475,6 @@ Even when operands sit in local SRAM or registers, reading two inputs and writin
 from mlsysim.core.units import pJ, flop
 from mlsysim.fmt import check, fmt, fmt_energy, fmt_energy_per_op, fmt_multiple
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SystolicEnergy:
     """
     Namespace for Systolic Array Energy calculation.
@@ -1467,15 +1520,14 @@ class SystolicEnergy:
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SYSTOLIC ARRAY EFFICIENCY ANCHOR
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "The Energy Advantage of Pulsing Data" callout — Systems insight bullets
-# │
-# │ Goal: Anchor the 128×128 MAC/cycle throughput example.
-# │ How: Use a pedagogical systolic-array dimension.
-# │
+# │ Context: @sec-hardware-acceleration-systolic-arrays-6fa8, "The Energy
+# │          Advantage of Pulsing Data" callout (Systems insight bullets).
+# │ Goal:    Anchor the 128×128 MAC/cycle throughput example.
+# │ Show:    The MACs per cycle a 128×128 systolic array sustains.
+# │ How:     Use a pedagogical systolic-array dimension and square it.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_multiple, fmt_rate
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AcceleratorEfficiencyAnchor:
     """
     Namespace for systolic array efficiency anchor.
@@ -1707,10 +1759,19 @@ from mlsysim.fmt import fmt, fmt_bandwidth, fmt_flop_rate, fmt_percent
 class B200FP4Specs:
     """H100 FP16/FP8 peaks and B200 FP4 peak throughput (dense and sparse)."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_fp16 = Hardware.Cloud.H100.compute.precision_flops["fp16_dense"]
     h100_fp8 = Hardware.Cloud.H100.compute.precision_flops["fp8"]
     dense_flops = Hardware.Cloud.B200.compute.precision_flops["fp4"]
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     sparse_flops = 2 * dense_flops
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant asserted: the outputs restate registry peaks; the sparse
+    # value is the documented 2x structured-sparsity rate.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOP / second, precision=0, commas=False)
     h100_fp8_tflop_per_s_str = fmt_flop_rate(h100_fp8, unit=TFLOP / second, precision=0, commas=True)
     dense_pflop_per_s_str = fmt_flop_rate(dense_flops, unit=PFLOP / second, precision=0, commas=False)
@@ -2245,14 +2306,33 @@ Upgrading to an accelerator with twice the peak FLOP/s yields zero speedup when 
 ```{python}
 #| echo: false
 #| label: memory-wall-h100-specs-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEMORY WALL H100 SPECIFICATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-quantifying-computememory-performance-gap-1526
+# │          (compute versus DRAM bandwidth scaling paragraph).
+# │ Goal:    Anchor the memory-wall argument with one accelerator's compute and
+# │          bandwidth figures.
+# │ Show:    The H100's dense FP16 and FP8 peak throughput and its HBM
+# │          bandwidth.
+# │ How:     Read the H100 compute and memory specifications from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
 
 class MemoryWallH100Specs:
     """H100 peak throughput and bandwidth for the memory-wall scaling prose."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_peak_flops = Hardware.Cloud.H100.compute.peak_flops
     h100_bandwidth = Hardware.Cloud.H100.memory.bandwidth
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant asserted: the outputs restate registry specifications.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_peak_flops, unit=TFLOP / second, precision=0, commas=False)
     h100_fp8_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.precision_flops["fp8"], unit=TFLOP / second, precision=0, commas=True)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bandwidth, unit=TB / second, precision=2, commas=False)
@@ -2286,7 +2366,6 @@ import numpy as np
 from mlsysim import Hardware, Models
 from mlsysim.fmt import check, fmt_multiple
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MemoryWallTrend:
     """Dense model-size growth vs per-device memory-bandwidth growth since 2014."""
 
@@ -2771,16 +2850,28 @@ A recurring systems question is why accelerators cannot bypass on-chip SRAM enti
 ```{python}
 #| echo: false
 #| label: speed-of-light-limit-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SPEED OF LIGHT LIMIT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-memory-hierarchy-1839
+# │          (signal-propagation callout, distance item).
+# │ Goal:    Give the die size against which on-chip signal distance is
+# │          compared.
+# │ Show:    The H100 die area in square millimeters.
+# │ How:     Read the die area from Hardware.Cloud.H100.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import millimeter
 from mlsysim.fmt import check, fmt_area
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SpeedOfLightLimitCalc:
     """Chip-area reference for the signal-propagation callout."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_die_area = Hardware.Cloud.H100.die_area
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the registry die area directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(800 <= h100_die_area.to(millimeter**2).magnitude <= 830, "H100 die area should stay near 814 mm^2.")
@@ -2929,7 +3020,6 @@ Within a single machine, how bits move between GPUs and the CPU sets the next ce
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_bandwidth
 
-# ┌── LEGO ───────────────────────────────────────────────
 class InterconnectHierarchy:
     """
     Namespace for Interconnect Bandwidth Hierarchy.
@@ -2960,6 +3050,9 @@ class InterconnectHierarchy:
     taper_nvlink = nvlink_h100_per_dir
     taper_pcie = Hardware.Cloud.H100.interconnect.bandwidth
     taper_net = Systems.Fabrics.InfiniBand_NDR.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the taper compares registry bandwidths directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The "bandwidth taper" must hold: HBM > NVLink > PCIe > Network
@@ -3060,7 +3153,6 @@ The compute units fix how fast an accelerator can calculate, and the memory syst
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_ops_rate, fmt_ratio, fmt_bandwidth, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AmdahlH100:
     """
     Namespace for Amdahl's Law on H100.
@@ -3199,7 +3291,6 @@ Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the
 from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity
 from mlsysim import Hardware
 
-# ┌── LEGO ───────────────────────────────────────────────
 class RooflineGap:
     """
     Namespace for Roofline Utilization Gap.
@@ -3300,28 +3391,30 @@ The ratio sets a device-specific boundary. Depending on the chosen precision, th
 ```{python}
 #| echo: false
 #| label: compute-bandwidth-divergence-calc
-# +-----------------------------------------------------------------------------
-# | COMPUTE VS BANDWIDTH GROWTH, V100 THROUGH B200
-# +-----------------------------------------------------------------------------
-# | Context: the lead-in prose above @fig-rising-ridge.
-# |
-# | Goal: Quantify how much faster peak dense FP16 throughput grew than memory
-# |       bandwidth across five NVIDIA datacenter generations.
-# | Show: Growth multiples for compute, for bandwidth, and for the gap between
-# |       them, which is the ridge-point rise @fig-rising-ridge then plots.
-# | How:  Read peak_flops and memory.bandwidth per generation from the hardware
-# |       registry and normalize both series to the V100 baseline.
-# +-----------------------------------------------------------------------------
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMPUTE VS BANDWIDTH GROWTH, V100 THROUGH B200
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-hardware-balance, the lead-in prose
+# │          above @fig-rising-ridge.
+# │ Goal:    Quantify how much faster peak dense FP16 throughput grew than
+# │          memory bandwidth across five NVIDIA datacenter generations.
+# │ Show:    Growth multiples for compute, for bandwidth, and for the gap
+# │          between them, which is the ridge-point rise @fig-rising-ridge then
+# │          plots.
+# │ How:     Read peak_flops and memory.bandwidth per generation from the
+# │          hardware registry (Scenarios.NvidiaGenerationsV100ToB200) and
+# │          normalize both series to the V100 baseline.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_multiple, MarkdownStr
 
 class ComputeBandwidthDivergence:
     """Registry-sourced compute vs bandwidth growth, V100 through B200."""
 
-    # +-- 1. LOAD (Constants) --------------------------------------------------
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gens = Scenarios.NvidiaGenerationsV100ToB200
     generations = gens.accelerators
 
-    # +-- 2. EXECUTE (The Compute) ---------------------------------------------
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # A comprehension body cannot see class-scope names, so the baselines are
     # divided out in plain expressions rather than inside a comprehension.
     years = [g.release_year for g in generations]
@@ -3331,12 +3424,12 @@ class ComputeBandwidthDivergence:
     bandwidth_growth = gens.bandwidth_growth
     gap_growth = gens.gap_growth
 
-    # +-- 3. GUARD (Invariants) ------------------------------------------------
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(compute_growth > bandwidth_growth, "Compute must outgrow bandwidth for the divergence to exist.")
     check(compute[3] == compute[2], "H200 should match H100 peak compute; the narrowing lesson depends on it.")
     check(bandwidth[3] > bandwidth[2], "H200 should exceed H100 bandwidth; the narrowing lesson depends on it.")
 
-    # +-- 4. OUTPUT (Formatting) -----------------------------------------------
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     span_str = MarkdownStr(f"{years[0]}--{years[-1]}")
     compute_growth_mult_str = fmt_multiple(compute_growth, precision=0, commas=False)
     bandwidth_growth_mult_str = fmt_multiple(bandwidth_growth, precision=1, commas=False)
@@ -3530,7 +3623,6 @@ def _running_max_envelope(rows, key):
         out.append((r["date"], best))
     return out
 
-# ┌── LEGO ───────────────────────────────────────────────
 class BandwidthEnvelope:
     """Best-device bandwidth and FP16 tensor throughput over time, all vendors."""
 
@@ -3983,7 +4075,6 @@ The convolutional layer's high arithmetic intensity arises from spatial weight r
 from mlsysim import Hardware
 from mlsysim.fmt import check, fmt, fmt_int, fmt_arithmetic_intensity, fmt_multiple
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ResNet50Int8Crossing:
     """ResNet-50 layer intensities against the H100 FP16 and INT8 ridge points."""
 
@@ -4293,12 +4384,25 @@ For low-intensity operations, kernel fusion\index{Kernel fusion!memory-bound opt
 ```{python}
 #| echo: false
 #| label: batch-ai-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BATCH SIZE AND ARITHMETIC INTENSITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-optimization-intensity-regime-cb3a
+# │          (batch-size worked example).
+# │ Goal:    Show how batching moves a 2048×2048 FP16 dense layer from below to
+# │          above the H100 ridge point.
+# │ Show:    The matrix dimension, the three batch sizes, and the arithmetic
+# │          intensity at each.
+# │ How:     Read the batch-1, batch-32, and batch-512 dense-layer scenarios
+# │          (Scenarios.Dense2048Fp16Batch*) and compare their traffic intensity
+# │          with Hardware.Cloud.H100.ridge_point().
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity
 
 class BatchAiCalc:
     """Arithmetic intensity for a 2048x2048 dense layer as batch size grows."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     small = Scenarios.Dense2048Fp16Batch1
     medium = Scenarios.Dense2048Fp16Batch32
     large = Scenarios.Dense2048Fp16Batch512
@@ -4308,19 +4412,20 @@ class BatchAiCalc:
     batch_medium = medium.batch_size
     batch_large = large.batch_size
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     batch1_ai = small.traffic_intensity
     batch32_ai = medium.traffic_intensity
     batch_large_ai = large.traffic_intensity
     h100_ridge = Hardware.Cloud.H100.ridge_point().to(flop / byte).magnitude
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.9 < batch1_ai < 1.1, f"Batch-1 AI should be near 1, got {batch1_ai:.2f}")
     check(30 < batch32_ai < 32, f"Batch-32 AI should be near 31, got {batch32_ai:.2f}")
     check(330 < batch_large_ai < 350, f"Batch-512 AI should be near 341, got {batch_large_ai:.2f}")
     check(batch32_ai < h100_ridge < batch_large_ai, "Batch 32 must sit below and batch 512 above the H100 ridge.")
+    check(M == N, "Batch-AI example assumes a square M=N matrix.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     batch1_ai_flops_per_byte_str = fmt_arithmetic_intensity(batch1_ai * flop / byte, unit=flop / byte, commas=False)
     batch32_ai_flops_per_byte_str = fmt_arithmetic_intensity(batch32_ai * flop / byte, unit=flop / byte, commas=False)
     batch_large_ai_flops_per_byte_str = fmt_arithmetic_intensity(batch_large_ai * flop / byte, unit=flop / byte, commas=False)
@@ -4328,7 +4433,6 @@ class BatchAiCalc:
     batch_medium_str = fmt(batch_medium, precision=0, commas=False)
     batch_large_str = fmt(batch_large, precision=0, commas=False)
     matrix_dim_str = fmt(M, precision=0, commas=False)
-    check(M == N, "Batch-AI example assumes a square M=N matrix.")
 ```
 
 ::: {#nbk-hw-acceleration-batch-size-arithmetic-intensity .callout-notebook title="Batch size and arithmetic intensity"}
@@ -4887,7 +4991,6 @@ The three strategies form a decision framework rather than a quality ranking. Th
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TilingPrinciple:
     """
     Namespace for The Tiling Principle calculation.
@@ -5475,8 +5578,15 @@ from mlsysim.fmt import fmt
 class RuntimeProductionTdp:
     """A100 SXM maximum Thermal Design Power for form-factor comparison."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local inputs: the output reads Hardware.Cloud.A100.tdp directly.
+
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # (constant lookup, no derivation)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The prose contrasts this SXM TDP with the 300 W A100 PCIe envelope.
+    check(Hardware.Cloud.A100.tdp.to(watt).magnitude > 300, "A100 SXM TDP should exceed the 300 W PCIe envelope")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_tdp_w_str = fmt_power(Hardware.Cloud.A100.tdp, unit=watt, precision=0, commas=False)
@@ -5613,7 +5723,6 @@ Every section of this chapter ends in the same question asked at a different lev
 from mlsysim import Models, Hardware, BYTES_FP16, BYTES_INT8
 from mlsysim.fmt import check, fmt_memory, fmt_flops, fmt_bandwidth, fmt_memory_capacity
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LighthouseMemoryCompute:
     """Per-lighthouse model bytes and operations against one H100."""
 
@@ -5808,12 +5917,26 @@ Hardware acceleration often defies intuition because headline specifications mas
 ```{python}
 #| echo: false
 #| label: fp-workload-fit-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FALLACY: ACCELERATORS FIT EVERY WORKLOAD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-fallacies-pitfalls-dc1f
+# │          (hardware-specialization fallacy).
+# │ Goal:    Show that a low-intensity attention softmax uses only a small
+# │          fraction of the A100's peak, and a larger fraction of a CPU's.
+# │ Show:    The A100 ridge point and FP16 peak, the softmax intensity range,
+# │          its bandwidth-capped throughput and utilization, and the CPU ridge
+# │          range with the corresponding CPU utilization.
+# │ How:     Divide the A100 registry peak by its bandwidth for the ridge;
+# │          multiply the assumed softmax intensity by the bandwidth for the
+# │          cap; compare the intensity range with the assumed CPU ridge range.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, check, fmt_flop_rate, fmt_percent
 
 class FpWorkloadFitRecap:
     """A100 roofline recap for the hardware-specialization fallacy."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     a100_peak_flops = Hardware.Cloud.A100.compute.peak_flops
     a100_bandwidth = Hardware.Cloud.A100.memory.bandwidth
     softmax_ai_low = 2 * (flop / byte)  # scenario assumption: attention-softmax AI lower bound
@@ -5821,7 +5944,7 @@ class FpWorkloadFitRecap:
     cpu_ridge_low = 10 * (flop / byte)  # scenario assumption: CPU ridge lower bound
     cpu_ridge_high = 20 * (flop / byte)  # scenario assumption: CPU ridge upper bound
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a100_ridge = (a100_peak_flops / a100_bandwidth).to(flop / byte)
     softmax_flops_low = (softmax_ai_low * a100_bandwidth).to(TFLOP / second)
     softmax_flops_high = (softmax_ai_high * a100_bandwidth).to(TFLOP / second)
@@ -5830,7 +5953,7 @@ class FpWorkloadFitRecap:
     cpu_softmax_util_low = (softmax_ai_low / cpu_ridge_high).to_base_units().magnitude
     cpu_softmax_util_high = (softmax_ai_high / cpu_ridge_low).to_base_units().magnitude
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(150 * (flop / byte) <= a100_ridge <= 160 * (flop / byte), f"Unexpected A100 ridge: {a100_ridge.to(flop / byte).magnitude:.1f}")
     check(
         4 * (TFLOP / second) <= softmax_flops_low <= 5 * (TFLOP / second),
@@ -5845,7 +5968,7 @@ class FpWorkloadFitRecap:
         f"Unexpected softmax utilization range: {softmax_util_low:.3f}--{softmax_util_high:.3f}",
     )
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_ridge_str = fmt_arithmetic_intensity(a100_ridge, unit=flop / byte, commas=False)
     a100_fp16_tflop_per_s_str = fmt_flop_rate(a100_peak_flops, unit=TFLOP / second, precision=0, commas=False)
     softmax_ai_low_str = fmt_arithmetic_intensity(softmax_ai_low, unit=flop / byte, commas=False)
@@ -5872,14 +5995,19 @@ Specialized accelerators achieve high efficiency only when workload access patte
 #| echo: false
 #| label: fp-memory-energy-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ F&P: MEMORY BANDWIDTH ENERGY COSTS
+# │ PITFALL: MEMORY BANDWIDTH ENERGY COSTS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Pitfall about ignoring memory bandwidth limitations
-# │
-# │ Goal: Quantifies the energy penalty of DRAM vs on-chip memory and shows
-# │      how low-AI operations like LayerNorm achieve <1% utilization on
-# │      high-compute accelerators.
-# │
+# │ Context: @sec-hardware-acceleration-fallacies-pitfalls-dc1f (pitfall about
+# │          ignoring memory bandwidth limitations).
+# │ Goal:    Quantify the energy penalty of DRAM versus on-chip memory and show
+# │          how low-AI operations like LayerNorm achieve about 1% utilization
+# │          on high-compute accelerators.
+# │ Show:    The DRAM and L1 SRAM access energies, the hypothetical
+# │          accelerator's peak and bandwidth, its ridge point, and LayerNorm's
+# │          bandwidth-capped throughput and utilization.
+# │ How:     Read access energies from Hardware.Tech.Memory; divide the
+# │          hypothetical peak by its bandwidth for the ridge; multiply
+# │          LayerNorm's intensity by the bandwidth for the cap.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_energy, fmt_flop_rate, fmt_percent
 
@@ -5987,12 +6115,26 @@ Distributed training need not deliver $8\times$ throughput on eight accelerators
 ```{python}
 #| echo: false
 #| label: fp-peak-vs-sustained-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FALLACY: PEAK FLOP/S PREDICTS PERFORMANCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-fallacies-pitfalls-dc1f (peak-FLOP/s
+# │          fallacy and the precision-datapath paragraph).
+# │ Goal:    Contrast the A100's peak with assumed sustained ranges for
+# │          transformer and recommender workloads, and the H100's FP16 and FP32
+# │          datapaths.
+# │ Show:    The A100 FP16 peak, the sustained transformer and recommender
+# │          ranges with their utilization, and the H100 FP16 and FP32 peaks
+# │          with their gap multiple.
+# │ How:     Divide the assumed sustained throughput ranges by the A100 registry
+# │          peak; divide the H100 FP16 peak by its FP32 peak.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check, fmt_flop_rate, fmt_percent, fmt_multiple
 
 class FpPeakVsSustainedRecap:
     """A100 peak and sustained ranges for the peak-FLOP/s fallacy."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     a100_peak_flops = Hardware.Cloud.A100.compute.peak_flops
     h100_fp16_flops = Hardware.Cloud.H100.compute.peak_flops
     h100_fp32_flops = Hardware.Cloud.H100.compute.precision_flops["fp32"]
@@ -6001,7 +6143,7 @@ class FpPeakVsSustainedRecap:
     recsys_flops_low = 10 * (TFLOP / second)  # scenario assumption: sustained recommender lower bound
     recsys_flops_high = 30 * (TFLOP / second)  # scenario assumption: sustained recommender upper bound
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     transformer_util_low = (transformer_flops_low / a100_peak_flops).to_base_units().magnitude
     transformer_util_high = (transformer_flops_high / a100_peak_flops).to_base_units().magnitude
     recsys_util_low = (recsys_flops_low / a100_peak_flops).to_base_units().magnitude
@@ -6011,7 +6153,7 @@ class FpPeakVsSustainedRecap:
     transformer_util_high_rounded = round(transformer_util_high * 10) / 10
     h100_prec_gap = (h100_fp16_flops / h100_fp32_flops).to("").magnitude
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         300 * (TFLOP / second) <= a100_peak_flops <= 320 * (TFLOP / second),
         f"Unexpected A100 peak: {a100_peak_flops.to(TFLOP / second).magnitude:.0f}",
@@ -6021,7 +6163,7 @@ class FpPeakVsSustainedRecap:
     check(0.03 <= recsys_util_low <= 0.04, f"Unexpected recsys low utilization: {recsys_util_low:.3f}")
     check(0.09 <= recsys_util_high <= 0.10, f"Unexpected recsys high utilization: {recsys_util_high:.3f}")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_fp16_tflop_per_s_str = fmt_flop_rate(a100_peak_flops, unit=TFLOP / second, precision=0, commas=False)
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16_flops, unit=TFLOP / second, precision=0, commas=True)
     h100_fp32_tflop_per_s_str = fmt_flop_rate(h100_fp32_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -6146,7 +6288,6 @@ Optimizing exclusively for a single vendor runtime captures immediate kernel eff
 from mlsysim.fmt import fmt_int, fmt, check
 from mlsysim.physics import model_memory
 
-# ┌── LEGO ───────────────────────────────────────────────
 class FeasibilityAssessment:
     """
     Namespace for Hardware Feasibility Assessment.
@@ -6240,25 +6381,35 @@ The bounds developed across the chapter fit in one table (@tbl-hw-acceleration-k
 ```{python}
 #| echo: false
 #| label: summary-roofline-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SUMMARY ROOFLINE RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-summary-a5f8 (roofline key takeaway).
+# │ Goal:    Restate the H100 ridge points for its dense FP16 and INT8 paths in
+# │          the final takeaways.
+# │ Show:    The H100 FP16 and INT8 ridge points in FLOP per byte.
+# │ How:     Divide the registry FP16 and INT8 peaks by the H100 memory
+# │          bandwidth.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, check
 
 class SummaryRooflineRecap:
     """H100 FP16 and INT8 ridge-point recap for the final takeaways."""
 
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_fp16 = Hardware.Cloud.H100.compute.precision_flops["fp16_dense"]
     h100_int8 = Hardware.Cloud.H100.compute.precision_flops["int8"]
     h100_bandwidth = Hardware.Cloud.H100.memory.bandwidth
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     h100_ridge = (h100_fp16 / h100_bandwidth).to(flop / byte)
     h100_ridge_int8 = (h100_int8 / h100_bandwidth).to(flop / byte)
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(290 * (flop / byte) <= h100_ridge <= 300 * (flop / byte), f"Unexpected H100 summary ridge: {h100_ridge.to(flop / byte).magnitude:.1f}")
     check(h100_ridge_int8 > h100_ridge, "The INT8 ridge must exceed the FP16 ridge.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_ridge_str = fmt_arithmetic_intensity(h100_ridge, unit=flop / byte, commas=False)
     h100_ridge_int8_str = fmt_arithmetic_intensity(h100_ridge_int8, unit=flop / byte, commas=False)
 ```

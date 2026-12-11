@@ -353,11 +353,14 @@ Collective communication also pays an energy price for every bit moved across th
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RING ALLREDUCE TRANSFER ENERGY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: paragraph below (energy of one large-ring reduction).
-# │ Goal: Price one ring AllReduce in joules from the registry per-bit cost.
-# │ How: bytes sent = N × 2(N−1)/N × M; energy = bits × E_bit, with
-# │      E_bit = Systems.NetworkEnergy.InfiniBandEnergyPerBit (midpoint of a
-# │      20–50 pJ/bit switched-network envelope) and M the chapter's 1 GB buffer.
+# │ Context: @sec-communication-collective-operations-physics-data-movement (the
+# │          paragraph after this cell: energy of one large-ring reduction).
+# │ Goal:    Price one ring AllReduce in joules from the registry per-bit cost.
+# │ Show:    The ring size, the 1 GB payload, the energy per bit, and the total
+# │          transfer energy in kilojoules.
+# │ How:     bytes sent = N × 2(N−1)/N × M; energy = bits × E_bit, with E_bit =
+# │          Systems.NetworkEnergy.InfiniBandEnergyPerBit (midpoint of a 20–50
+# │          pJ/bit switched-network envelope) and M the chapter's 1 GB buffer.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import ReferenceStats, Systems
 from mlsysim.core.units import GB, bit, kJ, pJ
@@ -395,26 +398,27 @@ The share of the step's total energy that communication represents must be measu
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ALLREDUCE COST—70B MODEL NAPKIN MATH
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "AllReduce Cost for a 70B Model" .callout-notebook
-# │
-# │ Goal: Compute Ring AllReduce latency for a 70B-parameter model across 64
-# │       GPUs on 400 Gbps InfiniBand NDR to show that gradient sync dominates
-# │       step time at scale.
-# │ Show: ring_total_ms ≈ 5,513 ms—inline inside notebook callout steps.
-# │ How: Use the alpha-beta ring AllReduce model with bare arithmetic (no pint)
-# │      because this is a step-by-step pedagogical trace.
-# │
+# │ Context: @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce
+# │          (the "AllReduce Cost for a 70B Model" .callout-notebook).
+# │ Goal:    Compute Ring AllReduce latency for a 70B-parameter model across 64
+# │          GPUs on 400 Gbps InfiniBand NDR to show that gradient sync
+# │          dominates step time at scale.
+# │ Show:    ring_total_ms ≈ 5,513 ms, inline inside the notebook callout steps,
+# │          with the bandwidth and latency terms, the gradient size, and the
+# │          GPU-hours saved by halving the AllReduce over a run.
+# │ How:     Use the alpha-beta ring AllReduce model
+# │          (Scenarios.Llama2_70BGradientRing64Ndr) with bare arithmetic (no
+# │          pint) because this is a step-by-step pedagogical trace.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_params, fmt_ratio, fmt_time
 from mlsysim.core.units import GB, byte, microsecond, ms, param, second
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AllReduceCost:
     """
     Namespace for AllReduce communication cost calculation for Llama-class model.
@@ -896,11 +900,16 @@ For collectives, the parameters must describe the effective path. Latency ($\Mes
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ MESSAGE FUSION ON NDR
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "The crossover explains two recurring optimizations" paragraph.
-# │ Goal: Price 100 separate small messages vs. one fused message on NDR.
-# │ How: n* = alpha·beta with alpha = Systems.SwitchFabric.AlphaNdr (the
-# │      chapter's canonical NDR alpha) and beta = InfiniBand_NDR bandwidth;
-# │      T_sep = k·alpha (bandwidth term negligible); T_fused = alpha + k·n/beta.
+# │ Context: @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e
+# │          (the "crossover explains two recurring optimizations" paragraph).
+# │ Goal:    Price 100 separate small messages vs. one fused message on NDR.
+# │ Show:    The NDR alpha and bandwidth, the crossover size n*, the small and
+# │          fused message sizes, the separate and fused times, and the fusion
+# │          speedup.
+# │ How:     n* = alpha·beta with alpha = Systems.SwitchFabric.AlphaNdr (the
+# │          chapter's canonical NDR alpha) and beta = InfiniBand_NDR bandwidth;
+# │          T_sep = k·alpha (bandwidth term negligible); T_fused = alpha +
+# │          k·n/beta.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
@@ -1043,6 +1052,20 @@ The NVLink and NDR rows show the roughly ninefold per-direction cliff of @sec-co
 ```{python}
 #| echo: false
 #| label: critical-msg-size-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CRITICAL MESSAGE SIZE ON NDR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e
+# │          (the critical message size derivation).
+# │ Goal:    Derive the NDR crossover message size n* = alpha · beta at which
+# │          bandwidth time equals startup latency.
+# │ Show:    The NDR alpha and bandwidth, their scientific-notation operands,
+# │          and n* in kilobytes.
+# │ How:     Read the NDR row of Scenarios.CriticalSizeByInterconnect (registry
+# │          IB NDR bandwidth, the chapter's canonical NDR alpha).
+# │ Note:    Guards cross-check n* against MessageFusion and
+# │          InterconnectAlphaBeta, defined in earlier cells.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_math, fmt_memory, fmt_time, sci_latex
 from mlsysim.core.units import GB, KB, microsecond, second
 from mlsysim import Scenarios
@@ -1227,16 +1250,18 @@ $$\AllReduceMinimumBandwidthTime= \frac{2(\DeviceCount-1)}{\DeviceCount} \cdot \
 #| echo: false
 #| label: ring-tree-byte-gap-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING VS. TREE BYTE-TERM GAP—64 GPUs, 1 GB GRADIENT
+# │ RING VS. TREE BYTE-TERM GAP—64 GPUS, 1 GB GRADIENT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-communication-bandwidth-lower-bound closing sentence.
-# │
-# │ Goal: Show that the byte-term gap between a bandwidth-optimal ring and the
-# │       simple full-message tree model is hundreds of milliseconds per step,
-# │       not a few milliseconds, and that it accumulates to hours per run.
-# │ Show: ring ~39 ms; tree ~240 ms; gap ~200 ms; ~5.6 h over 100,000 steps.
-# │ How: Bandwidth terms only (alpha = 0) from the shared ring/tree formulas.
-# │
+# │ Context: @sec-communication-bandwidth-lower-bound closing sentence;
+# │          @sec-communication-collective-operations-tree-allreduce
+# │          (tree-to-ring byte-time ratio).
+# │ Goal:    Show that the byte-term gap between a bandwidth-optimal ring and
+# │          the simple full-message tree model is hundreds of milliseconds per
+# │          step, not a few milliseconds, and that it accumulates to hours per
+# │          run.
+# │ Show:    ring ~39 ms; tree ~240 ms; gap ~200 ms; ~5.6 h over 100,000 steps.
+# │ How:     Bandwidth terms only (alpha = 0) from the shared ring/tree formulas
+# │          (Scenarios.GradientBufferAllReduceNdr).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, ms, second
@@ -1473,6 +1498,19 @@ Logical ring edges may share physical links, and startup, local reduction, or co
 ```{python}
 #| echo: false
 #| label: ring-trace-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING ALLREDUCE FOUR-GPU TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce
+# │          (@tbl-ring-allreduce-trace and the step-count prose after it).
+# │ Goal:    Trace a four-GPU ring AllReduce step by step so every table cell
+# │          comes from the same recurrence.
+# │ Show:    The chunk each GPU receives and holds at every scatter-reduce and
+# │          AllGather step, the element-wise sum, and the step counts.
+# │ How:     Run Scenarios.RingTraceFourGpu (four GPUs, one four-element vector
+# │          each) through its RingTraceModel result and label each trace cell
+# │          with its chunk name.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import MarkdownStr, check, fmt
 
@@ -1970,6 +2008,25 @@ Training frameworks decide which payloads reach that analysis. PyTorch Distribut
 ```{python}
 #| echo: false
 #| label: ring-vs-tree-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING VS. TREE ALLREDUCE—1 MB ON 64 GPUS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-algorithm-crossover
+# │          (worked comparison and
+# │          @tbl-collective-communication-ring-vs-tree-1mb-64gpu) and
+# │          @sec-communication-collective-operations-collective-operations-fallacies-pitfalls-9cd0
+# │          (Ring-by-default pitfall).
+# │ Goal:    Show that for a small 1 MB buffer on 64 ranks the tree's lower
+# │          startup cost beats the ring's bandwidth optimality, and locate the
+# │          crossover size.
+# │ Show:    The ring and tree latency, bandwidth, and total terms with their
+# │          formula substitutions, the crossover size, DDP and fused bucket
+# │          sizes, and the Ring-by-default penalties.
+# │ How:     Read the alpha-beta ring and tree terms from
+# │          Scenarios.RingVsTreeSmallBuffer (1 MB on 64 ranks, 10 us startup,
+# │          10 GB/s); bucket sizes are scenario assumptions; Llama 2 70B
+# │          supplies the full BF16 gradient.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_percent, fmt_qty_range, fmt_time
 from mlsysim import Scenarios
@@ -3014,6 +3071,21 @@ Pricing that 64-expert, 8-GPU MoE layer under uniform routing establishes the ba
 ```{python}
 #| echo: false
 #| label: moe-alltoall-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MOE ALLTOALL DISPATCH—8 GPUS, 64 EXPERTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-alltoall (MoE dispatch worked example) and
+# │          @sec-collective-communication-moe-dynamic-routing.
+# │ Goal:    Price one MoE token dispatch over NDR, comparing serialized peer
+# │          transfers with the NIC injection bound.
+# │ Show:    Tokens per GPU, expert, and transfer, bytes per token and per
+# │          transfer, total bytes sent, and the per-transfer, serialized, and
+# │          parallel times.
+# │ How:     Read the dispatch geometry from Scenarios.MoeDispatch8Gpu64Experts
+# │          (4,096 tokens, 64 experts, eight GPUs, registry NDR bandwidth,
+# │          canonical NDR alpha); keep exact unrounded arithmetic so serialized
+# │          minus parallel equals (remote_gpus − 1) × alpha.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import BYTES_FP16, GB, KB, MB, microsecond, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time, fmt_count
 from mlsysim import Scenarios
@@ -3303,6 +3375,21 @@ The telescoping property\index{Error feedback!telescoping sum} of compression er
 ```{python}
 #| echo: false
 #| label: error-feedback-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ERROR FEEDBACK FIVE-STEP TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-error-feedback
+# │          (@tbl-error-feedback-naive, @tbl-error-feedback, and the
+# │          conservation prose after them).
+# │ Goal:    Show that error feedback conserves the gradient signal that naive
+# │          1-bit rounding drops.
+# │ Show:    Every cell of the naive and error-feedback trace tables, the
+# │          cumulative transmitted value, the final error, and the conservation
+# │          identity.
+# │ How:     Run Scenarios.ErrorFeedbackFiveSteps (five gradients below half a
+# │          unit) through its ErrorFeedbackModel recurrence and format each
+# │          trace value.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_percent
 
@@ -3531,7 +3618,10 @@ class CompressionBreakEven:
     check(abs(total_slow.magnitude - 50_000) < 1e-6, f"Baseline total = {total_slow}")
     check(abs(total_slow_c.magnitude - 38_500) < 1e-6, f"Compressed total = {total_slow_c}")
     check(abs(total_fast_c.magnitude - 33_825) < 1e-6, f"Fast-network compressed total = {total_fast_c}")
-    check(gain_slow > 0 and loss_fast > 0, "Slow network must gain and fast network must lose")
+    check(
+        abs(gain_slow - 0.23) < 1e-6 and abs(loss_fast - 0.025) < 1e-6,
+        f"Prose says the slow network gains 23 percent and the fast network loses 2.5 percent, got {gain_slow:.4f} and {loss_fast:.4f}",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt(steps, precision=0, commas=True)
@@ -3592,7 +3682,17 @@ LogP distinguishes network latency ($\LogpNetworkLatency$, which can be hidden) 
 ```{python}
 #| echo: false
 #| label: logp-overlap-calc
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOGP OVERLAP EFFECTIVE TIME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-logp-model-e45d
+# │          (LogP overlap worked example).
+# │ Goal:    Show that under LogP the per-side overhead 2o cannot be hidden
+# │          behind compute, while latency L can.
+# │ Show:    L, o, 2o, the overlapped compute window, and the effective time.
+# │ How:     effective = 2o + max(compute, L), with L, o, and compute as
+# │          scenario assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_time
 from mlsysim.core.units import microsecond
 
@@ -3844,22 +3944,23 @@ Within those limits, per-layer transfer time determines how much of a collective
 ```{python}
 #| echo: false
 #| label: overlap-budget-calc
-from mlsysim import Scenarios
-from mlsysim.core.units import BILLION, MB, ms
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ COMMUNICATION-COMPUTATION OVERLAP BUDGET—7B TRANSFORMER
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Overlap Budget for a 7B Transformer" .callout-notebook
-# │
-# │ Goal: Quantify step time savings from layer-by-layer AllReduce overlap for
-# │       a 32-layer, 7B transformer on 64 GPUs, showing the exposed-latency
-# │       residual when AllReduce exceeds per-layer backward time.
-# │ Show: overlap_savings_pct_str ≈ 35 percent—inline in callout insight sentence.
-# │ How: Sequential: T_no_overlap = T_backward + N_L * T_comm; pipelined:
-# │      T_overlap = T_backward + T_first_comm + (N_L - 1) * max(0, T_comm - T_backward_per_layer).
-# │
+# │ Context: @sec-communication-overlap-limits (the "Overlap Budget for a 7B
+# │          Transformer" .callout-notebook).
+# │ Goal:    Quantify step time savings from layer-by-layer AllReduce overlap
+# │          for a 32-layer, 7B transformer on 64 GPUs, showing the
+# │          exposed-latency residual when AllReduce exceeds per-layer backward
+# │          time.
+# │ Show:    overlap_savings_pct_str ≈ 35 percent, inline in the callout insight
+# │          sentence.
+# │ How:     Sequential: T_no_overlap = T_backward + N_L * T_comm; pipelined:
+# │          T_overlap = T_backward + T_first_comm + (N_L - 1) * max(0, T_comm -
+# │          T_backward_per_layer) (Scenarios.OverlapBudget7B64Gpu).
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import BILLION, MB, ms
 
 class OverlapBudgetCalc:
     """Step-time savings from layer-by-layer AllReduce overlap for a 32-layer 7B transformer."""
@@ -4168,8 +4269,13 @@ The fleet now has its traffic patterns and a price for each of them: a startup l
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FIBER PROPAGATION DELAY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: [^fn-speed-of-light] footnote.
-# │ How: delay = cable length / SPEED_OF_LIGHT_FIBER_KM_S.
+# │ Context: @sec-communication-collective-operations-summary, footnote
+# │          fn-speed-of-light.
+# │ Goal:    Convert the signal speed in fiber into meters per microsecond and
+# │          the propagation delay of one rack-to-rack cable.
+# │ Show:    The fiber signal speed, meters per microsecond, the 100 m cable
+# │          length, and its delay in nanoseconds.
+# │ How:     delay = cable length / SPEED_OF_LIGHT_FIBER_KM_S.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics.constants import SPEED_OF_LIGHT_FIBER_KM_S
 from mlsysim.core.units import km, meter, microsecond, nanosecond, second

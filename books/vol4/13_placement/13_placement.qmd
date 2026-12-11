@@ -127,11 +127,10 @@ from mlsysim import *
 from mlsysim.core.units import nanosecond, microsecond, millisecond, second, hertz
 from mlsysim.fmt import fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementMachine:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     chunk_rate = RM.chunk_rate  # category: chosen
     chunk_inference = RM.chunk_inference_latency  # category: illustrative (P99, vision included)
     permission_rate = RM.permission_rate  # category: chosen
@@ -303,12 +302,11 @@ from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt_voltage, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlacementBoardRail:
     """The drive bus the host shares, and the lockout that resets the host."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     v_bus_nom = RM.drive_bus_nominal  # category: datasheet (48 V-class pack, nominal)
     v_bus_low = RM.drive_bus_battery_low  # category: datasheet (pack minimum)
     v_uvlo = RM.drive_bus_uvlo  # category: datasheet (converter input lockout)
@@ -403,10 +401,16 @@ class PlacementResourceMapFigure:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     PM = PlacementMachine  # category: derived; calc-placement-machine-paths
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the guards compare PlacementMachine fields directly.
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(PM.mcu_clock.to(megahertz).magnitude - 400.0) < 1e-9, "figure MCU clock label (400 MHz) is stale")
     check(abs(PM.permission_rate.to(hertz).magnitude - 1000.0) < 1e-9, "figure tick-rate label (1 kHz) is stale")
     check(abs(PM.rail_holdup.to(second).magnitude - 2.0) < 1e-9, "figure isolated-rail hold-up label (2 s) is stale")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # No outputs: this cell only guards the figure's hand-drawn labels.
 ```
 
 ::: {#fig-13-placement-resource-map fig-env="figure" fig-pos="t" fig-cap="**Where each candidate placement runs**: Badges (a) to (d) mark where the permission tick would execute. Tinted blocks are shared with the proposer on the application die (cache, memory controller and external DRAM, clock governor, core rail, reset chain, fabric, and the package's heat path), so a tick placed on the die can lose them to proposal-side load. The safety island carries its own crystal, rail, and memory but remains behind the shared fabric and in the shared package; the discrete controller, the machine's choice, reaches the die only through a checked board link and still shares the battery and chassis environment with it." fig-alt="Block diagram of the machine's compute board. On the left, one application SoC die holds application cores and a neural accelerator in bronze, a real-time cluster in green, and a dashed safety island with its own crystal, rail, and memory behind a firewall. Below them, red-tinted shared blocks: last-level cache, DRAM controller, clock governor, core supply rail, reset and boot chain, on-chip fabric, and die temperature and package, with external LPDDR5 DRAM below the die. Badges a, b, and c mark the application cores, the real-time cluster, and the island. On the right, a separate green discrete safety MCU package, badge d, with lockstep cores at 400 MHz and a 1 kHz tick, TCM, its own clock, a reset supervisor, and a local mailbox, receives a board link from the fabric, drives EtherCAT to the drives, and is fed by an isolated rail with 2 s hold-up. A battery and common board supply bar along the bottom feeds both sides."}
@@ -485,10 +489,9 @@ import math
 from mlsysim.core.units import Q_, nanosecond
 from mlsysim.fmt import fmt, fmt_int, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlacementDramTiming:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (JESD209-5 via Ramulator 2.0 preset)
     pin_rate = RM.brain_soc.memory.pin_data_rate  # category: datasheet (registry; Orin technical brief)
     bus_width = RM.brain_soc.memory.bus_width  # category: datasheet (registry; Orin technical brief)
@@ -899,6 +902,22 @@ The placement decision depends on whether regulation, decoupling, and stored ene
 #| label: calc-placement-inductive-pdn-droop
 #| warning: false
 #| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INDUCTIVE PDN VOLTAGE DROOP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-placement-interference-mechanisms (the power-delivery coupling
+# │          paragraph); the 2 ns rise is also hand-typed in the
+# │          margin_coupling_timescale_ladder.svg fig-alt.
+# │ Goal:    Quantify the voltage droop a fast current step causes across the
+# │          package inductance and resistance, and the gate-delay stretch it
+# │          produces.
+# │ Show:    Rail and threshold voltages, alpha, package inductance and
+# │          resistance, the current step and rise time, the inductive,
+# │          resistive, and total droop, the drooped rail, the droop percentage,
+# │          and the delay expansion.
+# │ How:     Scenarios.PackageRailDroop: L dI/dt (calc_inductive_voltage_droop),
+# │          I R (calc_voltage_droop), and calc_alpha_power_gate_delay_stretch.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import nanosecond, ampere, milliohm, millivolt, picohenry, volt
 from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
@@ -1055,12 +1074,10 @@ from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, second, gigahertz, megahertz
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
 
-THROTTLE = Scenarios.WarehouseSharedDieThermalThrottle
-
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class RejectedPlacementThrottle:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    THROTTLE = Scenarios.WarehouseSharedDieThermalThrottle
+    AISLE = Embodied.Scenario.WarehouseAisle
     tick = AISLE.t_tick  # category: chosen
     wcet = AISLE.enforcer_wcet  # category: chosen (declared, not measured)
     deadline = AISLE.enforcer_deadline  # category: chosen
@@ -1471,11 +1488,10 @@ from mlsysim import *
 from mlsysim.core.units import Q_, millisecond, millimeter, meter, second, byte, megahertz
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementTransport:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     chunk_bytes = int(AISLE.chunk_wire_bytes.to(byte).magnitude)  # category: illustrative (serialized chunk with header and evidence epoch)
     link_clock = AISLE.board_link_clock  # category: illustrative (SPI clock; one bit per clock)
     t_infer = RM.chunk_inference_latency  # category: illustrative (registry P99 incl. vision; conservative upper allocation after dispatch)
@@ -1688,11 +1704,10 @@ from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, millimeter, meter, second
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, fmt_velocity, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementSeparationBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     wcet = AISLE.enforcer_wcet  # category: chosen (declared)
     deadline = AISLE.enforcer_deadline  # category: chosen
     tick = AISLE.t_tick  # category: chosen

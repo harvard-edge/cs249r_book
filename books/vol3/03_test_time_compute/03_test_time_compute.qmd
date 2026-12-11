@@ -154,11 +154,15 @@ Verification checks return structured outcomes: failure, pass, or inconclusive e
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PROBE AND GENERATION ALLOWANCES
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-03-probe-versus-generation.
-# │ Goal: Compare a short diagnostic operation with an output allowance.
-# │ Show: Generation time and output charge, distinct from probe duration.
-# │ How: Reuse the registry weight-read allowance from Foundation Model;
-# │      exclude prefill, queueing, transport, and probe setup overhead.
+# │ Context: @nbk-03-probe-versus-generation in
+# │          @sec-vol3-test-time-compute-feedback-axis,
+# │          @sec-vol3-test-time-compute-precondition-invalidation,
+# │          @sec-vol3-test-time-compute-fallacies, and @sec-vol3-ch3-summary.
+# │ Goal:    Compare a short diagnostic operation with an output allowance.
+# │ Show:    Generation time and output charge, distinct from probe duration.
+# │ How:     Reuse the registry weight-read allowance from Foundation Model via
+# │          Scenarios.ProbeVsGeneratedExplanation; exclude prefill, queueing,
+# │          transport, and probe setup overhead.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
@@ -177,8 +181,11 @@ class ProbeAllocation:
     time_ratio = result.time_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(answer_time > probe_time > 0 * second, "Positive scenario durations")
-    check(answer_cost > 0 * USD, "Output has a positive scenario charge")
+    check(
+        21.5 < answer_time.to(second).magnitude < 21.7 and 539 < time_ratio < 540,
+        "Prose says the explanation takes about 21.58 s, 539.5x the 40 ms probe",
+    )
+    check(abs(answer_cost.to(USD).magnitude - 0.01536) < 1e-6, "Prose gives $0.01536 in token charges")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     answer_tokens_str = fmt_int(answer_tokens)
@@ -729,11 +736,20 @@ While @eq-vol3-verifier-precision describes the pool of passing candidates as a 
 ```{python}
 #| echo: false
 #| label: compute-vol3-ttc-check-yield
-# ┌── LEGO ─────────────────────────────────────────────────────────────────────
-# │ Context: nbk-03-compute-overhead-and-yield-under
-# │ Goal: Separate passing-set precision, selection coverage, and incident loss.
-# │ Show: A hypothetical fixed-batch first-pass selection policy.
-# │ How: IID candidate/check outcomes, fixed rates, abstention if none passes.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECK YIELD UNDER ASYMMETRIC VERIFIER ERRORS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-03-compute-overhead-and-yield-under in
+# │          @sec-vol3-test-time-compute-check-precision,
+# │          @sec-vol3-test-time-compute-fallacies, and @sec-vol3-ch3-summary.
+# │ Goal:    Separate passing-set precision, selection coverage, and incident
+# │          loss.
+# │ Show:    A hypothetical fixed-batch first-pass selection policy: expected
+# │          passes, precision, coverage, abstention, defective selections,
+# │          incident loss, output bill, and the precision sensitivities.
+# │ How:     IID candidate/check outcomes, fixed rates, abstention if none
+# │          passes; read Scenarios.SparseValidPoolFirstPass and its
+# │          halved-false-accept and doubled-valid-rate variants.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check
@@ -774,8 +790,8 @@ class CheckYield:
     loss_to_bill = result.loss_to_bill
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(pass_probability > 0, "Passing-set precision requires q > 0.")
-    check(isinstance(n, int) and n > 0, "n must be a positive int")
+    check(abs(pass_probability - 0.064) < 1e-9, "Prose: 4.096 expected passes from 64 candidates (q = 0.064 > 0, so precision is defined)")
+    check(isinstance(n, int) and n == 64, "Prose names a 64-candidate pool")
     check(all(0 <= rate <= 1 for rate in (p, eps_fa, eps_fr)), "rates must be in [0, 1]")
     check(
         all(
@@ -803,9 +819,9 @@ class CheckYield:
     check(wrong_selection <= any_selection, "wrong selection <= any selection")
     check(wrong_selection <= any_false_pass, "wrong selection <= any false pass")
     check(math.isclose(wrong_selection, any_selection * defect_given_selection), "wrong selection identity")
-    check(tokens_per_candidate > 0 * token, "tokens per candidate must be positive")
+    check(tokens_per_candidate.to(token).magnitude == 1024, "Prose gives 1,024 tokens per candidate")
     check(output_price >= 0 * USD / Mtoken, "output price non-negative")
-    check(output_bill >= 0 * USD, "output bill non-negative")
+    check(abs(output_bill.to(USD).magnitude - 0.98304) < 1e-9, "Prose gives a $0.98 output bill for the batch")
     check(0 * USD <= task_loss <= conditional_loss <= incident_loss, "loss hierarchy must hold")
     check(math.isclose(task_loss.to(USD).magnitude, (any_selection * conditional_loss).to(USD).magnitude), "task loss identity")
     check(precision < precision_half_fa < 1 and precision < precision_double_p < 1, "sensitivity ordering")
@@ -1027,7 +1043,7 @@ class PlanRevision:
     check(local_output <= full_output, "local output <= full output")
     check(0 <= avoided_share < 1, "avoided share in [0, 1)")
 
-    # ┌── 4. EXPORT (Narrative Values) ─────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_nodes_str = fmt_count(total_nodes)
     replacement_nodes_str = fmt_count(replacement_nodes)
     tokens_per_node_str = fmt_tokens(tokens_per_node)
@@ -1417,9 +1433,14 @@ Total spend includes every resource used along the way: pruned branches, repeate
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ THREE HYPOTHETICAL POLICIES UNDER A COMMON DEADLINE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Goal: Compare completed suite-pass opportunities and actual expenditure.
-# │ Show: Deadline-censored probability, expected tokens/checks, time, and bill.
-# │ How: Fixed round allowance; independent breadth; conditional feedback gain.
+# │ Context: @nbk-03-strategy-comparison in
+# │          @sec-vol3-test-time-compute-deadline-policies and
+# │          @sec-vol3-test-time-compute-fallacies.
+# │ Goal:    Compare completed suite-pass opportunities and actual expenditure.
+# │ Show:    Deadline-censored probability, expected tokens/checks, time, and
+# │          bill.
+# │ How:     Fixed round allowance; independent breadth; conditional feedback
+# │          gain; read Scenarios.DeadlineBoundRepairPolicies.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check
@@ -1468,8 +1489,11 @@ class StrategyComparison:
     check(0 <= initial_pass <= 1 and 0 <= revision_pass <= 1, "pass probabilities in [0, 1]")
     check(all(0 <= probability <= 1 for probability in (a_pass, b_pass, c_pass)), "probabilities in [0, 1]")
     check(max_c_time <= deadline < requested_time, "deadline bounds")
-    check(prompt > 0 and output > 0 and diagnostic >= 0, "token counts positive")
-    check(round_time > 0 * second and check_time >= 0 * second, "times non-negative")
+    check((prompt, output, diagnostic) == (2048, 1000, 340), "Prose gives a 2,048-token prompt, 1,000 output tokens, and a 340-token diagnostic")
+    check(
+        31.0 < round_time.to(second).magnitude < 31.1 and check_time.to(second).magnitude == 10,
+        "Prose gives a 31.07 s round and a 10 s check",
+    )
     check(breadth <= min(concurrency, check_ceiling), "breadth within concurrency and check ceiling")
     check(rounds <= check_ceiling, "rounds within check ceiling")
     check(max(b_input, prompt + revision_input) <= input_ceiling, "input within ceiling")

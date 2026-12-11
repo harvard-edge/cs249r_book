@@ -280,12 +280,20 @@ The factor $(1-\AcceptanceFraction)/\AcceptanceFraction$ represents the rejectio
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ THE TOKEN-PRICE FALLACY IN A FINITE BUG-REPAIR COHORT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Goal: Compare total spend per accepted task, with and without human triage.
-# │ Show: Model and attempt costs, cohort costs, and accepted-task ratios.
-# │ How:  One bounded attempt per ticket; all outcomes and charges settled.
-# │ How:  Scenarios.RepairCohortTokenPriceComparison (FrontierModelRepairCohort
-# │       against LowTokenPriceRepairCohort).
-# │ Note: Hypothetical prices and counts, not a provider schedule or experiment.
+# │ Context: @nbk-18-the-token-price-fallacy-in-automated and
+# │          @tbl-vol3-token-price-fallacy in
+# │          @sec-vol3-agent-economics-cohort-ratio; reused in
+# │          @sec-vol3-agent-economics-speculative,
+# │          @sec-vol3-agent-economics-fallacies, and
+# │          @sec-vol3-agent-economics-summary.
+# │ Goal:    Compare total spend per accepted task, with and without human
+# │          triage.
+# │ Show:    Model and attempt costs, cohort costs, and accepted-task ratios.
+# │ How:     One bounded attempt per ticket; all outcomes and charges settled.
+# │          Scenarios.RepairCohortTokenPriceComparison
+# │          (FrontierModelRepairCohort against LowTokenPriceRepairCohort).
+# │ Note:    Hypothetical prices and counts, not a provider schedule or
+# │          experiment.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_usd, fmt_int, fmt_multiple, fmt_percent
@@ -483,7 +491,10 @@ class PrefixCacheCost:
         abs(((comp_total - keep_cost) - (upfront - (rest - 1) * per_turn_saving)).to(USD).magnitude) < 1e-12,
         "First-turn incremental cost plus later savings",
     )
-    check(gap_before > 0 * USD and saving_at >= 0 * USD, "First integer crossing")
+    check(
+        abs(gap_before.to(USD).magnitude - 0.003) < 1e-9 and abs(saving_at.to(USD).magnitude - 0.00255) < 1e-9,
+        "First integer crossing: compaction still costs $0.00300 one turn early and saves $0.00255 at the crossing",
+    )
     check(breakeven_turns == 12 and comp_total < keep_cost, "Scenario crossing")
     check(breakeven_half > rest >= breakeven_turns, "Halving the cached rate pushes payback past the horizon")
     check(0.3 < miss_pct < 0.6, "A ten-point hit-rate loss is a large share of the cached bill")
@@ -666,10 +677,24 @@ Applying that critical-path rule to model serving shows why, when sandbox setup 
 ```{python}
 #| echo: false
 #| label: calc-vol3-agent-economics-critical-path
-# WHERE FASTER INFERENCE HELPS (LEGO)
-# Goal: Bound elapsed-time savings in one fixed, serial repair episode.
-# Scope: Hypothetical seconds, not measurements or a fleet workload model.
-# How: Scenarios.SerialRepairEpisode (Amdahl's law on disjoint intervals).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WHERE FASTER INFERENCE HELPS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-18-critical-path-investment and @tbl-vol3-trace-critical-path
+# │          in @sec-vol3-agent-economics-inference-payoff;
+# │          @sec-vol3-agent-economics-speculative and
+# │          @fig-vol3-critical-path-waterfall;
+# │          @sec-vol3-agent-economics-fallacies and
+# │          @sec-vol3-agent-economics-summary.
+# │ Goal:    Bound elapsed-time savings in one fixed, serial repair episode.
+# │ Show:    The time in each interval category, the model share of elapsed
+# │          time, the saving and speedup from a faster model, the limiting
+# │          speedup, and the saving from halving the tests instead.
+# │ How:     Scenarios.SerialRepairEpisode (Amdahl's law on disjoint intervals).
+# │ Note:    Scope: hypothetical seconds, not measurements or a fleet workload
+# │          model. SpecComposition reads model_fraction, total_s, and
+# │          limiting_speedup from this class.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
 from mlsysim.fmt import fmt_qty, fmt_percent, fmt_multiple, check
 
@@ -831,7 +856,7 @@ class SpecComposition:
     traj_bound = _r.episode_speedup_bound
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(m_high > breakeven > m_low >= 0, "One case on each side of the break-even")
+    check(abs(breakeven - 0.4) < 1e-9 and m_high > breakeven > m_low, "Break-even at 0.4 accepted tokens, one case on each side")
     check(s_high > 1 > s_low, "Break-even separates speedup from slowdown")
     check(1 < traj_high < traj_bound and t_low > total_s, "Trajectory gain is bounded; slowdown lengthens it")
     check(abs(traj_bound - CriticalPath.limiting_speedup) < 1e-9, "Same bound as the instant-model case")
@@ -1032,7 +1057,7 @@ The planning metric of cost per accepted task is $\mathbb{E}[\CascadeTaskCost]/\
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios, ureg
-from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_percent, fmt_time, fmt_usd
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_percent, fmt_text, fmt_time, fmt_usd
 from mlsysim.core.units import second
 
 class CascadeCost:
@@ -1062,7 +1087,7 @@ class CascadeCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tasks > 0 and 0 < direct_accepted <= tasks, "baseline denominator")
     check(all(0 <= q <= 1 for q in conditional), "conditional acceptance")
-    check(accepted + unresolved == tasks and accepted > 0, "cohort conservation")
+    check(accepted + unresolved == tasks and 0.993 < accepted / tasks < 0.995, "cohort conservation; prose reports 99.4 percent acceptance")
     check(math.isclose(reaches[2], (1 - conditional[0]) * (1 - conditional[1])), "conditional reach chain")
     expected_cost = 0.0
     for r, c in zip(reaches, calls):
@@ -1073,7 +1098,7 @@ class CascadeCost:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tasks_str = fmt_int(tasks)
-    call_costs_str = MarkdownStr(", ".join(fmt_usd(c, precision=4) for c in calls))
+    call_costs_str = fmt_text(", ".join(fmt_usd(c, precision=4) for c in calls))
     call_times_str = ", ".join(fmt_time(t, second, precision=2) for t in call_seconds)
     gate_cost_usd_str = fmt_usd(gate_cost, precision=4)
     gate_time_str = fmt_time(gate_seconds, second, precision=2)
@@ -1192,6 +1217,20 @@ Sizing a concrete fleet from its trajectory admission rate means checking each r
 ```{python}
 #| echo: false
 #| label: calc-vol3-agent-economics-trajectory-capacity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAJECTORY RESIDENCE AND QUOTA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-18-trajectory-residence-and-quota in
+# │          @sec-vol3-agent-economics-residence-service-quota.
+# │ Goal:    Size mean trajectory concurrency and token demand against a
+# │          provider quota.
+# │ Show:    Arrival rate, residence, calls and tokens per call, concurrency,
+# │          call rate, token demand, quota share, admission ceiling, and the
+# │          acceptance margin.
+# │ How:     Little's law (concurrency = arrival times residence) and mean token
+# │          demand from Scenarios.RepairTrajectoryQuotaAdmission.
+# │ Note:    Mean resource demand only, not burst or deadline feasibility.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import dimensionless
 
@@ -1221,7 +1260,10 @@ class TrajectoryCapacity:
     acceptance_margin = _r.acceptance_margin
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(arrival > 0 / minute and residence > 0 * second, "Positive flow and residence")
+    check(
+        abs(concurrent - (arrival * residence).to(dimensionless).magnitude) < 1e-9 and abs(concurrent - 20) < 1e-9,
+        "Little's law: one admission per minute for 20 minutes holds 20 trajectories",
+    )
     check(calls > 0 and tokens_per_call > 0 and quota > 0 / minute, "Positive demand inputs")
     check(0 < quota_share < 1, "This scenario fits the mean token quota only")
 
@@ -1263,6 +1305,20 @@ Upstream provider quotas count requests, tokens, or concurrent connections acros
 ```{python}
 #| echo: false
 #| label: calc-vol3-agent-economics-queue-price
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE PRICE OF QUEUEING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-agent-economics-queueing-price and
+# │          @nbk-18-sizing-queue-capacity-and-tail;
+# │          @sec-vol3-agent-economics-fallacies.
+# │ Goal:    Price the queueing delay that higher serving utilization adds to
+# │          each call.
+# │ Show:    Service time and variability, the two utilizations, mean waits and
+# │          holding charges at each, the wait ratio, and the throughput gain.
+# │ How:     Kingman's approximation for an illustrative single server
+# │          (Scenarios.BurstyModelServerQueuePrice); holding charge is wait
+# │          times the holding rate.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import dimensionless
 
@@ -1285,7 +1341,10 @@ class QueuePrice:
     throughput_gain = _r.throughput_gain
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(service > 0 * second and ca2 >= 0 and cs2 >= 0, "Valid mean and variability")
+    check(
+        abs(variability - (ca2 + cs2) / 2) < 1e-12 and abs(variability - 3) < 1e-12,
+        "Kingman variability term (ca2 + cs2) / 2 is 3 for the stated SCVs",
+    )
     check(0 < rho_low < rho_high < 1, "Both modeled queues are stable")
     check(holding_dollars_per_second >= 0 and wait_high > wait_low, "Nonnegative holding cost")
     check(wait_ratio > 1 + 5 * throughput_gain, "Wait grows much faster than throughput near saturation")
@@ -1392,6 +1451,20 @@ Integrating queueing delays completes the model-routing framework of @sec-vol3-a
 ```{python}
 #| echo: false
 #| label: calc-vol3-agent-economics-breakeven
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DEDICATED CAPACITY VERSUS PER-TOKEN APIS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-agent-economics-dedicated-vs-api and
+# │          @nbk-18-financial-break-even-utilization-for-dedicated.
+# │ Goal:    Find the load at which dedicated capacity costs less than a
+# │          per-token API.
+# │ Show:    API and dedicated prices, the blended API price, the crossing load
+# │          with and without cached input, and the hourly costs and saving at
+# │          the assumed load.
+# │ How:     Scenarios.DedicatedCapacityBreakEven: blend input, cached, and
+# │          output prices per output token; the crossing is the load where
+# │          fixed plus variable cost equals the API bill.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import dimensionless
 
@@ -1427,13 +1500,19 @@ class DedicatedBreakEven:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 <= cached_share <= 1 and 0 < load_fraction <= 1, "Valid mix and load")
-    check(reference_rate > 0 / second and fixed_per_hour > 0, "Positive capacity and commitment")
+    check(
+        abs(reference_rate.to(1 / second).magnitude - 1200) < 1e-9 and abs(fixed_per_hour - 28) < 1e-9,
+        "Prose specifies 1,200 tokens/s of capacity for $28 per hour",
+    )
     check(
         input_per_output >= 0 and min(input_per_million, cached_per_million, output_per_million, variable_per_million) >= 0,
         "Nonnegative prices and mix",
     )
     check(api_per_million > variable_per_million and 0 < crossing < load_fraction, "This scenario crosses below its operating load")
-    check(saving_hour > 0, "Dedicated cost is lower at the assumed load")
+    check(
+        abs(saving_hour - (api_hour - dedicated_hour)) < 1e-9 and 10.6 < saving_hour < 10.7,
+        "Dedicated cost is about $10.64 per hour lower at the assumed load",
+    )
     check(crossing_nocache < crossing, "Cache discounts on the API raise the crossing")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1606,7 +1685,7 @@ class BudgetAccount:
     # Conservation and displayed claims
     for settled, reserved, free in root_states:
         check(settled + reserved + free == b_root, "Root conservation failed")
-        check(min(settled, reserved, free) >= 0, "Negative budget balance")
+        check(0 <= min(settled, reserved, free) and max(settled, reserved, free) <= b_root, "Every balance stays within the root budget")
     check(e_fuzz + pending_fuzz + fuzz_free_at_stop == b_fuzz, "Stopped child must retain the remote reservation")
     check(0 <= late_charge <= pending_fuzz, "Late bill must fit its enforced bound")
     check(root_states[2] == root_states[3], "Local stop must not release backing")
@@ -1919,8 +1998,8 @@ class WeightBreakEven:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Assumptions & Integer Crossing
-    check(delta_task > 0 * USD, "Positive incremental saving required")
-    check(c_invest > 0 * USD and volume_month > 0, "Positive investment and volume")
+    check(abs(delta_task - 0.2212 * USD) < 1e-10 * USD, "Prose quotes a $0.2212 saving per task")
+    check(abs(c_invest - 12500 * USD) < 1e-9 * USD and volume_month == 20000, "Prose quotes a $12,500 investment at 20,000 reviews per month")
     check((n_whole - 1) * delta_task < c_invest <= n_whole * delta_task, "First whole-task crossing, not a rounded continuous estimate")
     check(abs(base_task - 0.24 * USD) < 1e-10 * USD, "Baseline arithmetic")
     check(abs(adapt_task - 0.0188 * USD) < 1e-10 * USD, "Adapted arithmetic")

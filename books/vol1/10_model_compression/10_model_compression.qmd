@@ -189,7 +189,6 @@ def _running_smallest(rows, threshold):
             front.append(r)
     return front
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SmallestCapableModel:
     """Smallest dense model clearing a fixed MMLU score over time."""
 
@@ -295,21 +294,35 @@ Bridging the gap between frontier models and fixed deployment targets requires a
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: INT8 weight-memory reduction for iron-law definition item.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMPRESSION IRON LAW QUANTIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-optimization-framework-9e21 (the
+# │          Significance item of the model compression definition).
+# │ Goal:    Compute the INT8 weight-memory reduction for a 175B-parameter LLM,
+# │          the iron-law example in the definition.
+# │ Show:    GPT-3's parameter count in billions, its FP16 and INT8 weight
+# │          memory, and the reduction multiple.
+# │ How:     Read GPT-3's parameter count from Models.Language.GPT3 and multiply
+# │          by the FP16 and INT8 byte widths.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import fmt, check, fmt_count, fmt_memory
 
 class CompressionIronLawQuant:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bytes_fp16 = BYTES_FP16.to(byte).magnitude
     bytes_int8 = BYTES_INT8.to(byte).magnitude
     llm_175b_params = Models.Language.GPT3.parameters.to(Bparam).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     llm_175b_mem_fp16_gb = llm_175b_params * bytes_fp16
     llm_175b_mem_int8_gb = llm_175b_params * bytes_int8
     llm_175b_mem_fp16 = llm_175b_mem_fp16_gb * GB
     llm_175b_mem_int8 = llm_175b_mem_int8_gb * GB
     llm_175b_fp16_int8_reduction = llm_175b_mem_fp16_gb / llm_175b_mem_int8_gb
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(llm_175b_fp16_int8_reduction == 2, "FP16-to-INT8 weight memory should halve.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1139,7 +1152,10 @@ class ChannelTileAlignment:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(work_removed - 0.0234) < 0.001, f"Prose says about 2 percent of the work, got {work_removed:.4f}.")
-    check(channels_after % tile_channels != 0, "The pruned width must leave a partly empty final tile.")
+    check(
+        channels_after - aligned_channels == 2,
+        f"Prose says the final tile is partly empty (2 of 8 channels), got {channels_after - aligned_channels}.",
+    )
     check(aligned_channels == 248, f"Prose says pruning to 248 keeps every tile full, got {aligned_channels}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2114,7 +2130,6 @@ In practice, BERT-style transformers[^fn-bert-pruning-scale] have been pruned by
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check, fmt_memory, fmt_multiple, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LowRankFactorization:
     """
     Namespace for Low-Rank Factorization Bandwidth calculation.
@@ -5309,7 +5324,6 @@ Processors without dedicated matrix units see the same compute-bound effect thro
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SIMDThroughput:
     """
     Namespace for SIMD Throughput calculation.
@@ -5702,16 +5716,20 @@ from mlsysim.fmt import fmt, check, fmt_math
 class ConvFusionCalc:
     """Demonstrate 3x memory traffic reduction from Conv-BN-ReLU fusion (6 transfers → 2)."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50Conv256FusionH100: 256 channels at 28 by 28 in FP32.
     fusion = Scenarios.ResNet50Conv256FusionH100
     unfused_transfers = fusion.unfused_trips
     fused_transfers = fusion.fused_trips
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     transfer_reduction = unfused_transfers / fused_transfers
     eliminated_traffic_mb = fusion.eliminated_activation_traffic.to(MB).magnitude
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(transfer_reduction == 3, "Conv-BN-ReLU fusion must yield exactly 3x transfer reduction.")
 
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     transfer_reduction_mult_str = fmt_multiple(round(transfer_reduction), precision=0, commas=False)
     conv_bn_relu_mem_math = fmt_math(
         f"{unfused_transfers - fused_transfers} \\times {fusion.channels} \\times {fusion.height} \\times {fusion.width} "
@@ -5734,13 +5752,28 @@ Fusion preserves the intended function, although batch-normalization folding cha
 ```{python}
 #| echo: false
 #| label: fusion-calc
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: Conv-BN-ReLU bandwidth and kernel-launch savings for fusion prose.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONV-BN-RELU FUSION BANDWIDTH AND LAUNCH SAVINGS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-operator-fusion-ac1d (the ResNet-50
+# │          Conv-BN-ReLU fusion worked numbers and the H100 timing paragraph
+# │          after them).
+# │ Goal:    Quantify the Conv-BN-ReLU bandwidth and kernel-launch savings for
+# │          the fusion prose.
+# │ Show:    The layer's feature-map, weight, and batch-norm sizes, the unfused
+# │          and fused traffic, the bandwidth cut, and the ideal unfused and
+# │          fused times with their speedup.
+# │ How:     Read traffic and timing from Scenarios.ResNet50Conv256FusionH100
+# │          (one 3x3 layer, 256 channels at 28 by 28 in FP32, traffic over the
+# │          H100's HBM bandwidth); kernel counts and per-launch latency are
+# │          scenario assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_qty_int, check, fmt_time, fmt_memory
 from mlsysim.core.units import microsecond
 
 class FusionCalc:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50Conv256FusionH100: one 3x3 layer, 256 channels at 28 by 28
     # in FP32 (channels in = channels out), batch norm's scale and shift per
     # channel, traffic over the H100's HBM bandwidth.
@@ -5753,6 +5786,7 @@ class FusionCalc:
     latency_per_kernel_us = 10
     h100_bw = fusion.hardware.memory.bandwidth
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     feat_map = fusion.feature_map
     weights = fusion.conv_weights
     bn_params = fusion.norm_params
@@ -5769,6 +5803,7 @@ class FusionCalc:
     fused_time = fusion.fused_time
     fusion_speedup = fusion.time_ratio
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bandwidth_reduction_pct > 40, "Fusion should reduce bandwidth by more than 40%.")
     check(fusion_speedup > 1, "Fused execution must be faster than unfused.")
 
@@ -5793,12 +5828,26 @@ A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $2
 ```{python}
 #| echo: false
 #| label: compression-h100-fusion-bandwidth
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: H100 HBM bandwidth for the fusion timing prose.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ H100 FUSION BANDWIDTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-operator-fusion-ac1d (the fusion timing
+# │          paragraph).
+# │ Goal:    Supply the H100 HBM bandwidth for the fusion timing prose.
+# │ Show:    The reference H100's HBM bandwidth in GB/s.
+# │ How:     Read Hardware.Cloud.H100.memory.bandwidth from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth
 
 class H100FusionBandwidth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_bw = Hardware.Cloud.H100.memory.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats a registry field directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the output restates one registry field with no derived claim.
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
@@ -5874,7 +5923,6 @@ from mlsysim import Models, Scenarios
 from mlsysim.core.units import BYTES_FP16, BYTES_INT16
 from mlsysim.fmt import fmt, check, fmt_memory, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MobileNetCompressionAnchor:
     """Wearable variant of the camera case: unstructured pruning against a 2 MB flash budget."""
 
@@ -6656,13 +6704,19 @@ Choosing an individual technique addresses a single bottleneck, but production d
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ BERT-BASE MOBILE COMPRESSION RATIO
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: BERT-Base compression headline (pruning + distillation + quantization)
-# │
-# │ Goal: Pin the 16x footprint reduction shared across this section.
-# │ How: raw bytes = parameter count times bytes per parameter; ratio uses unrounded sizes.
-# │
-# │ Scope: chapter-anchor — BERT compression is the chapter's running
-# │        optimization-strategy example and is recalled in the summary.
+# │ Context: @sec-model-compression-optimization-strategies-f2f6 (the modeled
+# │          BERT-Base pipeline and its worked example) and
+# │          @sec-model-compression-summary-8229 (summary prose and the
+# │          takeaways callout).
+# │ Goal:    Pin the 16x footprint reduction shared across this section.
+# │ Show:    The teacher and student parameter counts, the full, student, and
+# │          compressed sizes, the accuracy after each stage, the compression,
+# │          parameter, and quantization reductions, the mobile speedup, and the
+# │          quantize-first loss.
+# │ How:     Raw bytes are parameter count times bytes per parameter; the ratio
+# │          uses unrounded sizes (Scenarios.BertBaseMobileCompression).
+# │ Note:    Chapter anchor: BERT compression is the chapter's running
+# │          optimization-strategy example and is recalled in the summary.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Scenarios
 from mlsysim.fmt import check, fmt_multiple, fmt_percent, fmt_qty_int, fmt_params, fmt_memory
@@ -7120,7 +7174,6 @@ from mlsysim.fmt import (
     fmt_time,
 )
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ResNet50Int8Metrics:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Scenarios
@@ -7835,7 +7888,6 @@ from mlsysim import Models, Scenarios
 from mlsysim.core.units import BYTES_FP32, MB
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class FallaciesAnalysis:
     """
     Namespace for Fallacies and Pitfalls.

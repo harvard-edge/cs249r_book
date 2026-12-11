@@ -180,10 +180,20 @@ Role delimiters define protocol syntax, but they carry no runtime authority. If 
 ```{python}
 #| echo: false
 #| label: calc-vol3-per-turn-expansion
-# PER-TURN EXAMPLE EXPANSION (LEGO)
-# Goal: Price one-example-per-invocation serialization against one transcript.
-# Scope: Stipulated horizon; each turn adds a similar number of tokens.
-# How: Scenarios.RepairTrajectoryPerCallExamples (PerInvocationSerializationModel).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PER-TURN EXAMPLE EXPANSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The serialization prose of @sec-vol3-fine-tuning-per-invocation,
+# │          before @tbl-vol3-loss-masking-strata.
+# │ Goal:    Price one-example-per-invocation serialization against one
+# │          transcript.
+# │ Show:    The horizon in turns and the expansion multiple.
+# │ How:     Scenarios.RepairTrajectoryPerCallExamples
+# │          (PerInvocationSerializationModel): prefixes of 1..H turns versus
+# │          one H-turn transcript.
+# │ Note:    Scope: stipulated horizon; each turn adds a similar number of
+# │          tokens.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int, fmt_multiple
 
@@ -308,15 +318,19 @@ Because every masked observation token still passes through self-attention, zero
 ```{python}
 #| echo: false
 #| label: lego-15-selected-target-accounting
-# ┌─────────────────────────────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELECTED TARGET ACCOUNTING
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @nbk-15-gradient-budget-and-compute-allocation.
-# │ Goal: Separate stored positions from eligible imitation targets.
-# │ Show: Two masks on one hypothetical input retain identical context.
-# │ How: Scenarios.RecoveryRecordTargetMask (TargetMaskModel) and its
-# │      doubled-observation and checkpoint variants.
-# └─────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-15-gradient-budget-and-compute-allocation,
+# │          @tbl-vol3-mask-token-inventory, and @tbl-vol3-mask-target-counts in
+# │          @sec-vol3-fine-tuning-selected-targets; reused in
+# │          @sec-vol3-fine-tuning-termination, @sec-vol3-fine-tuning-eval-decoupling,
+# │          and later sections of the chapter.
+# │ Goal:    Separate stored positions from eligible imitation targets.
+# │ Show:    Two masks on one hypothetical input retain identical context.
+# │ How:     Scenarios.RecoveryRecordTargetMask (TargetMaskModel) and its
+# │          doubled-observation and checkpoint variants.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
 
@@ -355,11 +369,12 @@ class SelectedTargetAccounting:
     dilution_double_obs = double_obs.dilution_without_rationale
     unselected_vs_selected = r.unselected_vs_selected
 
-    # ┌── 3. ASSERT (Partitions and Positive Denominators) ───────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Partitions and positive denominators.
     check(0 <= unselected_response < response, "valid response selection")
     check(stored == 16_384, "declared input partition")
     check(0 < without_rationale <= with_rationale <= predicted, "valid prediction targets")
-    check(predicted == stored - 1 > 0, "initial boundary is not predicted")
+    check(predicted == stored - 1 == 16_383, "initial boundary is not predicted")
     check(predicted_double_obs == stored_double_obs - 1 > predicted, "expanded prediction count")
     check(with_rationale + context_only_with == stored, "first partition")
     check(without_rationale + context_only_without == stored, "second partition")
@@ -644,11 +659,21 @@ With both masks enforcing example boundaries, packing reclaims the buffer positi
 ```{python}
 #| echo: false
 #| label: calc-vol3-packing-occupancy
-# PACKING OCCUPANCY (LEGO)
-# Goal: Compare stored-token occupancy, not measured training throughput.
-# Scope: Hypothetical independent examples and two fixed-capacity buffers.
-# How: Scenarios.EightExamplePackingBatch (SequencePackingModel) and
-#      Scenarios.RepairTraceWithLookupWeighting (LossNormalizationModel).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PACKING OCCUPANCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-vol3-packing-occupancy in
+# │          @sec-vol3-fine-tuning-packed-isolation;
+# │          @sec-vol3-fine-tuning-fallacies; @sec-vol3-fine-tuning-summary.
+# │ Goal:    Compare stored-token occupancy, not measured training throughput.
+# │ Show:    Stored, padded, and packed positions, padded and packed occupancy,
+# │          the position ratio, mean and maximum lengths, and the token-weight
+# │          shares and coefficient ratio of the two-example illustration.
+# │ How:     Scenarios.EightExamplePackingBatch (SequencePackingModel) and
+# │          Scenarios.RepairTraceWithLookupWeighting (LossNormalizationModel).
+# │ Note:    Scope: hypothetical independent examples and two fixed-capacity
+# │          buffers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, fmt_multiple, fmt_percent, check
 
@@ -685,7 +710,10 @@ class PackingOccupancy:
     check(0 < second_buffer <= capacity, "Remaining examples fit second buffer")
     check(0 < stored <= packed <= padded, "Occupancy bounds")
     check(abs(short_weight + long_weight - 1) < 1e-12, "Token weights sum to one")
-    check(active_short > 0 and active_long > 0, "Nonempty target sets")
+    check(
+        (active_short, active_long) == (256, 8192) and abs(coefficient_ratio - 32) < 1e-12,
+        "Worked calculation: 256 and 8,192 targets give a 32x coefficient ratio",
+    )
     check(abs(padded_occupancy - mean_length / max(lengths)) < 1e-12, "Padded occupancy is mean/max")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -759,10 +787,24 @@ Let $\ImmediateTaskCostScore(\DecisionProcessState,\PolicyAction)\in[0,1]$ be a 
 ```{python}
 #| echo: false
 #| label: calc-vol3-sft-distribution-bounds
-# CONDITIONAL COST BOUNDS (LEGO)
-# Goal: Show which assumptions distinguish expert-state and learner-state bounds.
-# Scope: Hypothetical normalized costs; not observed repair performance.
-# How: Scenarios.RepairPolicyImitationBounds (capped S^2 eps and u S eps bounds).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONDITIONAL COST BOUNDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-exposure-bias-dagger and its theorem prose in
+# │          @sec-vol3-fine-tuning-imitation-regret; notebook
+# │          nbk-15-quantifying-trajectory-collapse-and-dagger in
+# │          @sec-vol3-fine-tuning-dagger; @sec-vol3-fine-tuning-fallacies;
+# │          @sec-vol3-fine-tuning-summary.
+# │ Goal:    Show which assumptions distinguish expert-state and learner-state
+# │          bounds.
+# │ Show:    Horizon and its square, per-step error, the recoverability
+# │          constant, the expert-state and learner-state bounds, their gap, the
+# │          matching error, and the saturation horizon.
+# │ How:     Scenarios.RepairPolicyImitationBounds (capped S^2 eps and u S eps
+# │          bounds).
+# │ Note:    Scope: hypothetical normalized costs; not observed repair
+# │          performance.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_percent
 
@@ -993,10 +1035,23 @@ Outside the bracket, the full scalar coefficient multiplying the difference of g
 ```{python}
 #| echo: false
 #| label: calc-vol3-dpo-margin
-# PREFERENCE MARGIN (LEGO)
-# Goal: Evaluate a reference-relative comparison, not a measured repair outcome.
-# Scope: Hypothetical natural-log probability sums over declared selected tokens.
-# How: Scenarios.RepairPreferencePair and its doubled-beta variant (PreferencePairModel).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PREFERENCE MARGIN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-15-preference-margin in
+# │          @sec-vol3-fine-tuning-preference-loss;
+# │          @tbl-vol3-15_fine_tuning-key-equations in
+# │          @sec-vol3-fine-tuning-fallacies.
+# │ Goal:    Evaluate a reference-relative comparison, not a measured repair
+# │          outcome.
+# │ Show:    Policy and reference log-probabilities, beta, the pair scores,
+# │          margin, preference score, loss, saturation factor, and gradient
+# │          coefficient, at beta and doubled beta.
+# │ How:     Scenarios.RepairPreferencePair and its doubled-beta variant
+# │          (PreferencePairModel).
+# │ Note:    Scope: hypothetical natural-log probability sums over declared
+# │          selected tokens.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check
@@ -1037,7 +1092,7 @@ class PreferenceMargin:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Cancellation and loss identities.
-    check(beta > 0, "Positive preference scale")
+    check(abs(beta - 0.2) < 1e-12, "Notebook sets the preference scale beta to 0.2")
     check(abs(suffix_difference - (score_w - score_l)) < 1e-12, "Shared prefix cancels")
     check(abs(loss + math.log(preference_score)) < 1e-12, "Negative log-sigmoid")
     check(0 < loss < initial_loss, "Positive margin reduces this pair loss")
@@ -1155,10 +1210,19 @@ Because $\WeightMatrix_0$ participates in every forward and backward pass, freez
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PARAMETER-STATE INVENTORY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Goal: Separate frozen-base storage from trainable parameter state.
-# │ Scope: Hypothetical architecture; aggregate unsharded resident arrays only.
-# │ How: Scenarios.Rank16AdaptersOnHypothetical8B (TrainingStateFitScenario) and
-# │      its rank-32 variant.
+# │ Context: Notebook nbk-15-adapter-state-inventory and
+# │          @tbl-vol3-sft-memory-breakdown in @sec-vol3-fine-tuning-state-inventory;
+# │          @tbl-vol3-repair-training-manifest in @sec-vol3-fine-tuning-synthesis;
+# │          @tbl-vol3-15_fine_tuning-key-equations in @sec-vol3-fine-tuning-fallacies.
+# │ Goal:    Separate frozen-base storage from trainable parameter state.
+# │ Show:    The architecture inputs, per-parameter byte widths, adapter
+# │          parameter count, each adapter state array, the adapter, LoRA, full,
+# │          and saved state, the fractions and reduction, and the rank-doubling
+# │          increment.
+# │ How:     Scenarios.Rank16AdaptersOnHypothetical8B (TrainingStateFitScenario) and
+# │          its rank-32 variant.
+# │ Note:    Scope: hypothetical architecture; aggregate unsharded resident arrays
+# │          only.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import byte, GB, MB
@@ -1181,7 +1245,8 @@ class AdapterStateInventory:
     master_bytes = run.master_bytes_per_parameter
     moment_bytes = run.optimizer_bytes_per_parameter / 2  # two Adam moments
 
-    # 2. CALCULATE — one resident copy of each listed array.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # One resident copy of each listed array.
     adapter_parameters = run.adapter_count
     state_per_parameter = run.bytes_per_trained_parameter
     base_storage = run.weights
@@ -1201,7 +1266,8 @@ class AdapterStateInventory:
     rank_doubling_increment = Scenarios.Rank32AdaptersOnHypothetical8B.adapter_state - adapter_state
     frozen_state_per_parameter = weight_bytes
 
-    # 3. ASSERT — bytes, not an invented device-capacity or throughput claim.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Bytes, not an invented device-capacity or throughput claim.
     check(adapter_parameters == 8_388_608, "adapter_parameters")
     check(state_per_parameter.to(byte).magnitude == 16, "state_per_parameter")
     check(adapter_weights.to(byte).magnitude == 16_777_216, "adapter_weights")
