@@ -2923,7 +2923,7 @@ Within a single machine, how bits move between GPUs and the CPU sets the next ce
 # │ Context: "Node-Level Interconnect Topology" prose
 # │
 # │ Goal: Demonstrate the bandwidth hierarchy across system interconnects.
-# │ Show: The 30-100× slowdown when data moves from local NVLink to PCIe or Network.
+# │ Show: Peak one-way transfer rates fall from HBM to NVLink, PCIe, and the network.
 # │ How: List bandwidth constants for NVLink, PCIe, and InfiniBand.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2957,7 +2957,7 @@ class InterconnectHierarchy:
 
     # Bandwidth-taper equation constants (H100-class)
     taper_hbm = Hardware.Cloud.H100.memory.bandwidth
-    taper_nvlink = nvlink_h100
+    taper_nvlink = nvlink_h100_per_dir
     taper_pcie = Hardware.Cloud.H100.interconnect.bandwidth
     taper_net = Systems.Fabrics.InfiniBand_NDR.bandwidth
 
@@ -2965,6 +2965,7 @@ class InterconnectHierarchy:
     # The "bandwidth taper" must hold: HBM > NVLink > PCIe > Network
     check(hbm_bw > nvlink_h100 > pcie_gen4 > ib_hdr_bw, "Bandwidth hierarchy violated. HBM > NVLink > PCIe > Network")
     check(taper_hbm > taper_nvlink > taper_pcie > taper_net, "bandwidth taper HBM > NVLink > PCIe > Network must hold")
+    check(taper_nvlink == nvlink_h100 / 2, "The transfer comparison uses one direction of NVLink, PCIe, and the NIC")
     check(taper_pcie / taper_net < 2, "PCIe and the NIC are comparable, so the equation uses > rather than >> for that step")
     check(
         abs((2 * nvlink_a100_per_dir / nvlink_a100).to("").magnitude - 1) < 1e-6
@@ -2988,17 +2989,17 @@ class InterconnectHierarchy:
 ::: {.column-margin}
 ![](images/svg/vol1_hw_acceleration_margin_002.svg){width="100%" fig-alt="Vertical log-scale ladder of violet bandwidth bars, widest at top: HBM, then NVLink, then PCIe, down to a narrow network bar at the bottom."}
 
-*Bandwidth tapers steeply as data moves farther from the accelerator.*
+*The NVLink bar sums traffic in both directions. A one-way transfer can use half that rate.*
 :::
 
 Within a multi-accelerator server node, two interconnect tiers define this bandwidth taper below device memory:
 
-1. **Device-device interconnect (NVLink/Infinity Fabric)**: Modern multi-GPU nodes use specialized high-speed bridges like NVLink[^fn-nvlink-interconnect-bandwidth]\index{NVLink!GPU interconnect}\index{GPU Interconnect!switching fabric}\index{Infinity Fabric!AMD interconnect} to connect accelerators directly, bypassing the host CPU. Bandwidth ranges from `{python} InterconnectHierarchy.nvlink_a100_gb_per_s_str` to `{python} InterconnectHierarchy.nvlink_h100_gb_per_s_str` per GPU [@NVIDIA2020nvlink; @choquette2023]. This link matters whenever tensors must move between accelerators within one server, including model partitioning, activation exchange, and gradient synchronization during training. The architectural principle is the boundary: traffic that stays on the accelerator fabric is far cheaper than traffic that falls back through the host.
+1. **Device-device interconnect (NVLink/Infinity Fabric)**: Modern multi-GPU nodes use specialized high-speed bridges like NVLink[^fn-nvlink-interconnect-bandwidth]\index{NVLink!GPU interconnect}\index{GPU Interconnect!switching fabric}\index{Infinity Fabric!AMD interconnect} to connect accelerators directly, bypassing the host CPU. Aggregate bandwidth across both directions ranges from `{python} InterconnectHierarchy.nvlink_a100_gb_per_s_str` to `{python} InterconnectHierarchy.nvlink_h100_gb_per_s_str` per GPU [@NVIDIA2020nvlink; @choquette2023]. This link matters whenever tensors must move between accelerators within one server, including model partitioning, activation exchange, and gradient synchronization during training. The architectural principle is the boundary: traffic that stays on the accelerator fabric is far cheaper than traffic that falls back through the host.
 2. **Host-device interconnect (PCIe)**: The link between the CPU and the accelerator. Bandwidth ranges from 32 to 64 GB/s (PCIe Gen4/Gen5)\index{PCIe!host-device interconnect}\index{PCIe!bandwidth generations}. Host-staged training data can bottleneck here, although resident data, direct storage or network I/O, and coherent accelerator links can use other paths. Multi-GPU servers may also provide multiple PCIe links rather than a single shared 64 GB/s path.
 
 [^fn-nvlink-interconnect-bandwidth]: **NVLink (NVIDIA Link)**\index{NVLink!definition}: This direct GPU-to-GPU interconnect exists to keep accelerator-to-accelerator traffic off PCIe when tensors must move inside a server. Its `{python} InterconnectHierarchy.nvlink_bidir_range_str` aggregate bidirectional bandwidth is roughly `{python} InterconnectHierarchy.nvlink_per_dir_range_str` per direction under balanced full-duplex traffic, several times the directional bandwidth of a standard PCIe link, so workloads with frequent cross-device tensor movement can remain in the fast part of the bandwidth taper [@NVIDIA2020nvlink; @choquette2023]. Training algorithms determine how much tensor traffic must cross this link; the hardware fact needed here is the bandwidth gap. \index{NVLink!training scaling}
 
-A third tier, the network link from one server to others, continues the taper beyond the node (@sec-hardware-acceleration-multichip-scaling-c649). Together the levels produce a characteristic bandwidth taper:
+A third tier, the network link from one server to others, continues the taper beyond the node (@sec-hardware-acceleration-multichip-scaling-c649). For a transfer in one direction, the H100, its host link, and the network have the following peak rates.
 
 `{python} InterconnectHierarchy.taper_eq_math`
 

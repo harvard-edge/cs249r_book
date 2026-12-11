@@ -5915,6 +5915,7 @@ Prefill produces the first of the `{python} LlmCaseStudyHwSpecs.decode_tokens_st
 # │      request throughput, and $/M tokens for 8-billion-parameter Llama 3 on H100.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import hour, token
 from mlsysim.fmt import fmt_int, fmt_usd, check, fmt, fmt_count, fmt_time, fmt_rate, fmt_memory, fmt_memory_capacity
 
 # ┌── LEGO ───────────────────────────────────────────────
@@ -5942,7 +5943,7 @@ class LlmServingCalc:
     total_decode_s = service.decode_time
     kv_capacity_tokens_value = service.kv_capacity_tokens
     concurrent_batch_value = service.resident_requests
-    tokens_per_hour_value = service.tokens_per_hour * count
+    tokens_per_hour_value = service.tokens_per_hour * token / hour
     cost_per_m_tokens_value = service.cost_per_million_tokens
     remaining_vram = service.remaining_memory
     request_rate_value = service.request_rate  # min(prefill rate / prompt tokens, KV-residency turnover)
@@ -5963,6 +5964,10 @@ class LlmServingCalc:
     check(
         abs((request_rate_value - prefill_tokens_per_s_value / prompt_tokens_value).to(1 / second).magnitude) < 1e-9,
         "Prose: isolated prefill (prefill rate / prompt tokens) sets the limiting request rate.",
+    )
+    check(
+        abs(tokens_per_hour_value.to(token / second).magnitude - request_rate_value.to(1 / second).magnitude * total_tokens) < 1e-6,
+        "Token throughput counts prompt and output tokens for each completed request.",
     )
     check(service.residency_request_rate > 10 * request_rate_value, "Prose: KV-residency turnover is much higher than the prefill bound.")
 
