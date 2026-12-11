@@ -7,7 +7,7 @@ Why this exists
 #1985 was a fire-and-forget asyncio.create_task() bug in DesignLedger.save()
 that swallowed IndexedDB failures silently. PR #1988 fixed that -- but
 review of #1988 caught a *second*, more insidious bug that mocked unit
-tests (tests/test_state.py) could never catch: a Python name-mangling
+tests (mlsysim/tests/labs/test_state.py) could never catch: a Python name-mangling
 issue. `globalThis.__mlsys_temp_state`, written inside the DesignLedger
 class body, was silently rewritten by the Python compiler to
 `globalThis._DesignLedger__mlsys_temp_state`, desyncing it from the plain

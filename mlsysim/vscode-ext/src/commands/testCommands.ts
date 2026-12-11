@@ -15,11 +15,11 @@ export function registerTestCommands(context: vscode.ExtensionContext, root: str
   context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.runTestSuite', async () => {
       const suites = [
-        { label: 'Engine Tests', file: 'test_engine.py' },
-        { label: 'Hardware Tests', file: 'test_hardware.py' },
-        { label: 'Solver Suite', file: 'test_solver_suite.py' },
-        { label: 'Empirical Validation', file: 'test_empirical.py' },
-        { label: 'SOTA Paradigm', file: 'test_sota.py' },
+        { label: 'Engine Tests', file: 'solvers/test_engine.py' },
+        { label: 'Hardware Tests', file: 'registry/test_hardware.py' },
+        { label: 'Solver Suite', file: 'solvers/test_solver_suite.py' },
+        { label: 'Empirical Validation', file: 'validation/test_empirical.py' },
+        { label: 'SOTA Paradigm', file: 'solvers/test_sota.py' },
       ];
 
       const pick = await vscode.window.showQuickPick(suites, {
@@ -45,7 +45,7 @@ export function registerTestCommands(context: vscode.ExtensionContext, root: str
   // Health check
   context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.healthCheck', () => {
-      runInTerminal(`${pytest} mlsysim/tests/test_engine.py -v --tb=short`, root, 'Health Check');
+      runInTerminal(`${pytest} mlsysim/tests/solvers/test_engine.py -v --tb=short`, root, 'Health Check');
     }),
   );
 }

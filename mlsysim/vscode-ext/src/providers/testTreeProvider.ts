@@ -37,27 +37,27 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
             new ActionTreeItem('All Tests', 'mlsysim.runAction',
               [`${pytest} mlsysim/tests/ -v`, 'All Tests'], 'checklist'),
             new ActionTreeItem('Quick (Engine + Hardware)', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_engine.py mlsysim/tests/test_hardware.py -v`, 'Quick Tests'], 'zap'),
+              [`${pytest} mlsysim/tests/solvers/test_engine.py mlsysim/tests/registry/test_hardware.py -v`, 'Quick Tests'], 'zap'),
           ];
 
         case 'categories':
           return [
             new ActionTreeItem('Engine Tests', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_engine.py -v`, 'Engine Tests'], 'beaker'),
+              [`${pytest} mlsysim/tests/solvers/test_engine.py -v`, 'Engine Tests'], 'beaker'),
             new ActionTreeItem('Hardware Tests', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_hardware.py -v`, 'Hardware Tests'], 'chip'),
+              [`${pytest} mlsysim/tests/registry/test_hardware.py -v`, 'Hardware Tests'], 'chip'),
             new ActionTreeItem('Solver Suite', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_solver_suite.py -v`, 'Solver Suite'], 'symbol-ruler'),
+              [`${pytest} mlsysim/tests/solvers/test_solver_suite.py -v`, 'Solver Suite'], 'symbol-ruler'),
             new ActionTreeItem('Empirical Validation', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_empirical.py -v`, 'Empirical Tests'], 'graph'),
+              [`${pytest} mlsysim/tests/validation/test_empirical.py -v`, 'Empirical Tests'], 'graph'),
             new ActionTreeItem('SOTA Paradigm Tests', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_sota.py -v`, 'SOTA Tests'], 'rocket'),
+              [`${pytest} mlsysim/tests/solvers/test_sota.py -v`, 'SOTA Tests'], 'rocket'),
           ];
 
         case 'validation':
           return [
             new ActionTreeItem('Registry Contract', 'mlsysim.runAction',
-              [`${pytest} mlsysim/tests/test_registry_loader_contract.py -v`, 'Registry Contract'], 'database'),
+              [`${pytest} mlsysim/tests/registry/test_registry_loader_contract.py -v`, 'Registry Contract'], 'database'),
             new ActionTreeItem('Provenance Audit', 'mlsysim.runAction',
               [`cd "${this.projectRoot}" && PYTHONPATH=mlsysim python3 -m mlsysim.tools.audit_provenance --scope all --strict`, 'Provenance Audit'], 'verified'),
             new ActionTreeItem('Validate Paper Anchors', 'mlsysim.runAction',
