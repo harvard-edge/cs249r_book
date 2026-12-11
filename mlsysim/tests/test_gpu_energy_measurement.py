@@ -11,6 +11,7 @@ import copy
 import csv
 import importlib.util
 import io
+from itertools import count
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import sys
 import time
 import types
 from pathlib import Path
+from statistics import median
 
 import pytest
 
@@ -846,15 +848,17 @@ class _FakeNvml(types.ModuleType):
     class NVMLError(Exception):
         pass
 
-    def __init__(self, name):
+    def __init__(self, name, clock=time.perf_counter):
         super().__init__("pynvml")
         self._name = name
-        self._t0 = time.perf_counter()
+        self._clock = clock
+        self._t0 = clock()
 
     def nvmlInit(self): pass
     def nvmlDeviceGetHandleByIndex(self, i): return i
     def nvmlDeviceGetTotalEnergyConsumption(self, h):
-        return int((time.perf_counter() - self._t0) // 0.02 * 0.02 * 250_000)
+        ticks = int((self._clock() - self._t0) / 0.02)
+        return ticks * 5_000  # 250 W for 20 ms, in millijoules
     def nvmlDeviceGetPowerUsage(self, h): return 250_000
     def nvmlDeviceGetName(self, h): return self._name
     def nvmlDeviceGetUUID(self, h): return UUID
@@ -871,6 +875,23 @@ class _FakeNvml(types.ModuleType):
     def nvmlDeviceGetTemperature(self, h, s): return 40
     def nvmlDeviceGetCurrentClocksEventReasons(self, h): return 0
     def nvmlDeviceGetComputeRunningProcesses(self, h): return []
+
+
+def test_meter_observes_counter_period_with_regular_polling(monkeypatch):
+    # Advance by 100 microseconds per clock read, independently of host scheduling.
+    ticks = count()
+    def clock():
+        return next(ticks) / 10_000
+
+    monkeypatch.setattr(runner, "time", types.SimpleNamespace(perf_counter=clock))
+    monkeypatch.setitem(sys.modules, "pynvml", _FakeNvml("NVIDIA H100 80GB HBM3", clock))
+    probe = runner.Meter(0, 0.01).refresh_probe(0.2)
+    changes = probe["energy_changes"]
+    assert len(changes) >= 9
+    for (_, previous), (_, current) in zip(changes, changes[1:]):
+        assert current - previous == 5_000
+    # A change can only be observed at the next poll (three clock reads per poll).
+    assert protocol.refresh_interval_s(changes) == pytest.approx(0.02, abs=0.0003)
 
 
 class _FakeGenerate:
@@ -928,7 +949,13 @@ def test_runner_writes_verifiable_runs_and_refuses_a_substituted_gpu(tmp_path, m
     assert manifest["environment"]["packages"]["pytest"] == pytest.__version__
     rows, provenance = _rows(tmp_path)
     assert provenance["runs_used"][0]["harness_matches_committed"] is True
-    assert provenance["runs_used"][0]["counter_refresh_ms"] == pytest.approx(20, abs=2)
+    # The real-clock integration run measures the intervals it observed. Under
+    # load, the polling thread can miss hardware ticks. Exclude the initial
+    # counter reading, which may occur partway through a tick.
+    updates = manifest["counter_probe"]["energy_changes"][1:]
+    observed_gaps = [later[0] - earlier[0] for earlier, later in zip(updates, updates[1:])]
+    assert observed_gaps and all(gap > 0 for gap in observed_gaps)
+    assert provenance["runs_used"][0]["counter_refresh_ms"] == pytest.approx(1000 * median(observed_gaps))
     decode = next(r for r in rows if r["config_id"] == "llama-b1" and r["phase"] == "decode")
     assert float(decode["measured_power_w"]) == pytest.approx(250, rel=0.15)
     assert decode["trials_failed"] == "0"

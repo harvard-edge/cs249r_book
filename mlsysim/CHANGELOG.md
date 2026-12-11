@@ -65,6 +65,11 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 
 ### Other behavior changes
 
+- Rate formatters convert Pint quantities to the requested output units.
+  Percentage formatters preserve small nonzero probabilities and small gaps
+  from 100 percent. An explicit precision that erases either distinction
+  raises an error. Integer and unscaled count formatters preserve exact
+  integer inputs beyond binary floating-point precision.
 - Data-parallel communication is no longer divided by the number of
   gradient-accumulation steps, because the node step already covers every
   microstep. Step times with accumulation rise accordingly.

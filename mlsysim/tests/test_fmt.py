@@ -207,6 +207,15 @@ class TestFmtPrecisionGuards:
 
 
 class TestFmtInt:
+    def test_exact_integer_and_pint_magnitudes_retain_all_digits(self):
+        from decimal import Decimal
+
+        for n in (2**53 + 1, -(2**53 + 1), 2**1100 + 1):
+            assert fmt_int(n) == f"{n:,}"
+            assert fmt_int(n * ureg.count, commas=False) == str(n)
+        assert fmt_int(Decimal("9007199254740993.5")) == "9,007,199,254,740,994"
+        assert fmt_int(Decimal("-9007199254740993.5")) == "-9,007,199,254,740,994"
+
     def test_rounds_computed_values_explicitly(self):
         assert fmt_int(120.28, commas=False) == "120"
         assert fmt_int(10.7, commas=False) == "11"
@@ -428,6 +437,28 @@ class TestFmtRate:
         assert fmt_rate(5000, "requests/s") == "5,000 requests/s"
         assert fmt_rate(1000, "samples/hour", commas=False) == "1000 samples/hour"
 
+    def test_pint_rates_convert_before_display_scaling(self):
+        assert fmt_token_rate(60 * ureg.token / ureg.minute) == fmt_token_rate(1 * ureg.token / second)
+        assert fmt_token_rate(60 * ureg.Ktoken / ureg.minute, scale="K") == "1K tokens/s"
+        assert fmt_rate(1 / second, "tokens/hour") == "3,600 tokens/hour"
+        assert fmt_rate(60 * ureg.count / ureg.minute, "QPS") == "1 QPS"
+        assert fmt_fps(90 / ureg.minute) == "2 FPS"
+        assert fmt_fps(90 / ureg.minute, precision=1) == "1.5 FPS"
+        assert fmt_rate(1e6 / second, "MIPS") == "1 MIPS"
+        assert fmt_rate(10 * ureg.meter / second, "km/h") == "36 km/h"
+        assert fmt_rate(-60 / ureg.minute, "QPS", allow_negative=True) == "-1 QPS"
+
+    @pytest.mark.parametrize("quantity", [
+        1 * kg, 1 * ureg.count, 1 * GB / second, 1 * USD / hour, 1 * ureg.percent / second,
+    ])
+    def test_pint_rates_reject_unrelated_quantities(self, quantity):
+        with pytest.raises(ValueError, match="count rate"):
+            fmt_rate(quantity, "QPS")
+        with pytest.raises(ValueError, match="count rate"):
+            fmt_fps(quantity)
+        with pytest.raises(ValueError, match="count rate"):
+            fmt_token_rate(quantity)
+
     def test_rejects_unknown_rate_unit(self):
         with pytest.raises(ValueError, match="fmt_rate unit must be"):
             fmt_rate(10, "GB/s")
@@ -533,6 +564,32 @@ class TestFmtPercentGuards:
         assert fmt_percent(0.90, style="symbol") == "90%"
         assert fmt_percent_range(0.85, 0.90, style="prose") == "85\u201390 percent"
         assert fmt_pp(7.0) == "7 percentage points"
+
+    @pytest.mark.parametrize(("style", "suffix"), [("number", ""), ("prose", " percent"), ("symbol", "%")])
+    def test_auto_precision_preserves_percent_endpoints_and_their_neighbors(self, style, suffix):
+        for ratio, text in [(0, "0"), (1, "100"), (0.0001, "0.01"), (0.9999, "99.99")]:
+            assert fmt_percent(ratio, style=style) == text + suffix
+        assert fmt_percent(1.0001, style=style) == "100.01" + suffix
+        assert fmt_percent(-0.9999, style=style, allow_negative=True) == "-99.99" + suffix
+        assert fmt_percent_range(0.9999, 0.99999, style=style) == "99.99–99.999" + suffix
+
+    def test_small_percent_values_in_prose_and_math(self):
+        assert fmt_percent(-1e-14, allow_negative=True, style="prose") == "-1.00 × 10⁻¹² percent"
+        assert fmt_percent_range(1e-14, 2e-14, style="symbol") == "1.00 × 10⁻¹²–2.00 × 10⁻¹²%"
+        assert fmt_math(fmt_percent(1e-14)) == "$0.000000000001$"
+        assert fmt_percent(math.nextafter(1.0, 0.0)) == "99.99999999999999"
+        assert fmt_percent(math.nextafter(0.0, 1.0), style="symbol") != "0%"
+
+    def test_explicit_percent_precision_keeps_authored_rounding(self):
+        assert fmt_percent(0.9999, precision=2) == "99.99"
+        assert fmt_percent_range(0.9999, 0.99999, precision=(2, 3)) == "99.99–99.999 percent"
+        assert fmt_percent(1e-14, precision=12) == "0.000000000001"
+        for style in ("number", "prose", "symbol"):
+            for ratio in (1e-14, 1 - 7e-8, 1 + 7e-8, -1 + 7e-8):
+                with pytest.raises(ValueError, match="Precision Error"):
+                    fmt_percent(ratio, precision=1, style=style, allow_negative=True)
+            with pytest.raises(ValueError, match="Precision Error"):
+                fmt_percent_range(0.9999, 0.99999, precision=(2, 1), style=style)
 
     def test_prose_style_owns_the_word_percent(self):
         assert fmt_percent(0.85, precision=0, style="prose") == "85 percent"
@@ -725,6 +782,22 @@ class TestFmtRatio:
 
 
 class TestFmtCount:
+    def test_exact_unscaled_counts_and_scaled_display(self):
+        from decimal import Decimal
+
+        n = 2**53 + 1
+        assert fmt_count(n) == f"{n:,}"
+        assert fmt_count(n * ureg.count, precision=None, label="token") == f"{n:,} tokens"
+        assert fmt_count(Decimal(n), approx=True, commas=False) == f"~{n}"
+        assert fmt_count(n, scale="T", precision=1) == "9,007.2T"
+        assert fmt_count(1.25, precision=2) == "1.25"
+        with pytest.raises(ValueError, match="non-negative count"):
+            fmt_count(-n)
+        with pytest.raises(ValueError, match="not integer-like"):
+            fmt_count(1.25)
+        with pytest.raises(ValueError, match="not integer-like"):
+            fmt_count(Decimal("9007199254740993.5"))
+
     def test_no_scale_uses_commas(self):
         assert fmt_count(8192) == "8,192"
         assert fmt_count(1024, suffix=" GPUs") == "1,024 GPUs"
