@@ -100,23 +100,23 @@ from mlsysim.core.units import BYTES_FP16, GB, byte, param, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_math, fmt_memory, fmt_params, fmt_time
 
 class GradSyncSignificance:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.Llama2_70B
     beta = Systems.Fabrics.InfiniBand_NDR.bandwidth  # 50 GB/s per link (registry NDR)
     # Illustrative cluster size (scenario assumption; the bandwidth-only estimate
     # is per-worker and independent of this count, which only frames the example).
     cluster_size = 1000
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gradient = m.size_in_bytes(BYTES_FP16).to(GB)
     # Bandwidth-only ring AllReduce estimate: T ~ 2M / beta.
     ring_time = (2 * gradient / beta).to(second)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gradient.to(GB).magnitude - 140) < 1, "70B BF16 gradient should be ~140 GB")
     check(abs(ring_time.to(second).magnitude - 5.6) < 0.1, "Ring AllReduce time should be ~5.6 s")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     params_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     bytes_per_param_str = fmt(BYTES_FP16.to(byte).magnitude, precision=0, commas=False)
@@ -351,7 +351,7 @@ Collective communication also pays an energy price for every bit moved across th
 #| echo: false
 #| label: collective-ring-energy
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING ALLREDUCE TRANSFER ENERGY (LEGO)
+# │ RING ALLREDUCE TRANSFER ENERGY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: paragraph below (energy of one large-ring reduction).
 # │ Goal: Price one ring AllReduce in joules from the registry per-bit cost.
@@ -364,19 +364,19 @@ from mlsysim.core.units import GB, bit, kJ, pJ
 from mlsysim.fmt import check, fmt, fmt_energy, fmt_energy_per_bit, fmt_memory
 
 class RingReductionEnergy:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ranks = 10_000  # scenario assumption: illustrative fleet-scale ring
     payload = ReferenceStats.CollectiveCommunicationProfile.GradientBuffer
     energy_per_bit = Systems.NetworkEnergy.InfiniBandEnergyPerBit
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bytes_sent = n_ranks * 2 * (n_ranks - 1) / n_ranks * payload
     energy = (bytes_sent * energy_per_bit).to(kJ)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3 < energy.to(kJ).magnitude < 10, f"Ring energy {energy} outside the kilojoule scale the prose describes")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     payload_str = fmt_memory(payload, unit=GB, precision=0, commas=False)
     energy_per_bit_str = fmt_energy_per_bit(energy_per_bit, unit=pJ / bit, precision=0)
@@ -421,7 +421,7 @@ class AllReduceCost:
     Scenario: 64 GPUs connected by 400 Gbps NDR InfiniBand.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Models, Hardware, Scenarios, Systems
 
     scenario = Scenarios.Llama2_70BGradientRing64Ndr  # 70B BF16 gradient on 64 GPUs, NDR alpha and beta
@@ -430,7 +430,7 @@ class AllReduceCost:
     ib_bw = Systems.Fabrics.InfiniBand_NDR
     alpha = scenario.alpha
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Gradient size (BF16 = 2 bytes/param)
     bf16_bytes_per_param = int(BYTES_FP16.to(byte).magnitude)
     gradient_qty = scenario.message
@@ -447,11 +447,11 @@ class AllReduceCost:
     halved_saving = scenario.saved_time(n_gpus)
     halved_saving_gpu_hours = scenario.saved_device_hours(n_gpus)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_total > 5000 * ms, f"AllReduce ({ring_total.to(ms).magnitude:.0f}ms) should be significant (>5s) for 70B BF16 model.")
     check(4000 < halved_saving_gpu_hours < 6000, f"Halved-AllReduce saving = {halved_saving_gpu_hours:.0f} GPU-hours, expected ~5,000")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_size_gb_str = fmt_memory(gradient_qty, unit=GB, precision=0, commas=False)
     ring_bw_time_ms_str = fmt_time(ring_bw_time, ms, precision=1, commas=True)
     ring_lat_time_ms_str = fmt_time(ring_lat_time, ms, precision=1, commas=False)
@@ -894,7 +894,7 @@ For collectives, the parameters must describe the effective path. Latency ($\Mes
 #| echo: false
 #| label: collective-message-fusion
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MESSAGE FUSION ON NDR (LEGO)
+# │ MESSAGE FUSION ON NDR
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "The crossover explains two recurring optimizations" paragraph.
 # │ Goal: Price 100 separate small messages vs. one fused message on NDR.
@@ -906,26 +906,26 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class MessageFusion:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RoutingMessageFusionNdr  # 100 routing messages of 4 KB on NDR
     alpha = scenario.alpha
     beta = scenario.bandwidth
     small_msg = scenario.message  # MoE routing message
     n_msgs = scenario.count  # messages fused into one
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_star = scenario.crossover.to(KB)
     fused_msg = scenario.fused_message
     t_separate = scenario.separate_time.to(microsecond)
     t_fused = scenario.fused_time.to(microsecond)
     speedup = scenario.speedup
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(small_msg < n_star / 10, "Routing message must sit far below n*")
     check(fused_msg > n_star, "Fused message should cross into the bandwidth-bound regime")
     check(n_msgs == 100, "Prose math writes the separate-message cost as 100α")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     n_star_kb_str = fmt_memory(n_star, unit=KB, precision=0, commas=False)
@@ -972,7 +972,7 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_qty_range, fmt_time
 
 class InterconnectAlphaBeta:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Effective collective-launch alpha ranges: the registered teaching set
     # (the SwitchFabric effective-alpha Low/High pairs), shared with App D and App G
     nvlink_alpha_lo, nvlink_alpha_hi = Systems.SwitchFabric.EffectiveAlphaNvlinkLow, Systems.SwitchFabric.EffectiveAlphaNvlinkHigh
@@ -991,7 +991,7 @@ class InterconnectAlphaBeta:
     pcie_bw = scenario.bandwidths["PCIe Gen5"]
     roce_bw = scenario.bandwidths["RoCE"]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Crossover at the alpha midpoint of each range: n* = alpha * beta
     _nstar = scenario.result.crossovers
     nvlink_nstar = _nstar["NVLink"]
@@ -1003,12 +1003,12 @@ class InterconnectAlphaBeta:
     pcie_nstar = _nstar["PCIe Gen5"]
     roce_nstar = _nstar["RoCE"]
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nvlink_nstar > 500 * KB, "NVLink crossover should be several hundred KB — intra-node stays latency-bound up to large messages")
     check(ndr_alpha_lo <= ndr_alpha_anchor <= ndr_alpha_hi, "Registry NDR alpha must fall inside the tabulated NDR range")
     check(max(ndr_nstar, hdr_nstar, roce_nstar) < 100 * KB, "Prose: inter-node fabrics cross over below roughly 100 KB")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
     ndr_alpha_range_str = fmt_qty_range(ndr_alpha_lo, ndr_alpha_hi, microsecond, precision=0, commas=False)
     ndr_alpha_anchor_us_str = fmt_time(ndr_alpha_anchor, microsecond, precision=1, commas=False)
@@ -1048,19 +1048,19 @@ from mlsysim.core.units import GB, KB, microsecond, second
 from mlsysim import Scenarios
 
 class CriticalMsgSize:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # IB NDR bandwidth from the registry (400 Gbps = 50 GB/s); alpha is the
     # chapter's canonical effective NDR launch latency (Systems.SwitchFabric.AlphaNdr).
     scenario = Scenarios.CriticalSizeByInterconnect  # the NDR row of the interconnect table
     beta = scenario.bandwidths["NDR"]
     alpha = scenario.alphas["NDR"]
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_star = scenario.result.crossovers["NDR"].to(KB)
     n_star_kb = round(n_star.to(KB).magnitude)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_star_kb == round(MessageFusion.n_star.to(KB).magnitude), "n* must match the crossover paragraph")
     check(n_star == InterconnectAlphaBeta.ndr_nstar.to(KB), "n* must match the NDR row of the interconnect table")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     n_star_kb_str = fmt_memory(n_star, unit=KB, precision=0, commas=False)
@@ -1074,7 +1074,7 @@ class CriticalMsgSize:
 #| echo: false
 #| label: chunk-regime-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PER-CHUNK REGIME OF ONE DDP BUCKET (LEGO)
+# │ PER-CHUNK REGIME OF ONE DDP BUCKET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "The critical message size" .callout-notebook.
 # │
@@ -1092,14 +1092,14 @@ from mlsysim.core.units import KB, MB, ms, second
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_time
 
 class ChunkRegime:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.DdpBucketRingNdr  # one 25 MB DDP bucket on NDR (canonical alpha and beta)
     bucket = scenario.message  # DDP's common bucket reference size (bucket-fusion section)
     n_small, n_large = scenario.group_sizes  # the 64-GPU worked examples; the 1,024-GPU reference cluster
     alpha = scenario.alpha
     beta = scenario.bandwidth
     n_star = CriticalMsgSize.n_star
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     chunk_small = _r.chunk[n_small].to(KB)
     chunk_large = _r.chunk[n_large].to(KB)
@@ -1107,12 +1107,12 @@ class ChunkRegime:
     ring_large = _r.ring_time[n_large].to(ms)
     bytes_small = _r.ring_byte_time[n_small].to(ms)
     bytes_large = _r.ring_byte_time[n_large].to(ms)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(chunk_small > n_star, "64-rank chunk should sit above n*")
     check(chunk_large < n_star, "1,024-rank chunk should sit below n*")
     check(ring_large > 3 * ring_small, "Large-group ring should be several times slower for the same bucket")
     check(abs((bytes_large / bytes_small).to_base_units().magnitude - 1) < 0.05, "Byte term should barely change with N")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
     n_large_str = fmt(n_large, precision=0, commas=True)
@@ -1183,17 +1183,17 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_multiple
 
 class StarRingByteRatio:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # star and ring on the same buffer and ports
     n_workers = scenario.group_sizes[-1]  # 1,024-GPU reference cluster
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Server carries N x M bytes each way; each ring rank sends 2 (N-1)/N x M.
     _r = scenario.result
     ratio = (_r.star_byte_time[n_workers] / _r.ring_byte_time[n_workers]).to_base_units().magnitude
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_workers == 1024, f"Reference cluster should be 1,024 GPUs, got {n_workers}")
     check(abs(ratio - n_workers / 2) / (n_workers / 2) < 0.01, f"Star/ring ratio {ratio:.1f} should be about N/2")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_workers_str = fmt(n_workers, precision=0, commas=True)
     # Shown to the nearest hundred ("roughly" in the prose).
     ratio_mult_str = fmt_multiple(round(ratio, -2), precision=0, commas=False)
@@ -1243,22 +1243,22 @@ from mlsysim.core.units import GB, ms, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class RingTreeByteGap:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # the 1 GB buffer on NDR ports
     n_gpus = scenario.group_sizes[1]  # the 64-GPU cluster
     gradient = scenario.message  # chapter's 1 GB gradient buffer
     beta = scenario.bandwidth  # 50 GB/s per port
     run_steps = scenario.run_steps  # steps in one training run
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     ring_bw = _r.ring_byte_time[n_gpus].to(ms)
     tree_bw = _r.tree_byte_time[n_gpus].to(ms)
     gap = (tree_bw - ring_bw).to(ms)
     gap_run_hours = (gap * run_steps).to("hour").magnitude
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ring_bw.to(ms).magnitude - 39.4) < 0.5, f"Ring byte term = {ring_bw.to(ms).magnitude:.1f} ms, expected ~39 ms")
     check(abs(tree_bw.to(ms).magnitude - 240) < 1, f"Tree byte term = {tree_bw.to(ms).magnitude:.1f} ms, expected ~240 ms")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0, commas=False)
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -1481,14 +1481,14 @@ def _trace_cells(rows, names):
     return [[f"{names[c]}: {v}" for c, v in row] for row in rows]
 
 class RingTrace:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RingTraceFourGpu  # four GPUs, one four-element vector each
     # Local vectors [a_i, b_i, c_i, d_i] on GPUs 0..3 (worked-example inputs).
     vectors = scenario.vectors
     N = scenario.n_devices
     M = len(vectors[0])
     chunk_names = ["a", "b", "c", "d"]
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Each cell: the chunk a GPU receives and the value it now holds (RingTraceModel).
     _t = scenario.result
     total_steps = _t.steps
@@ -1499,14 +1499,14 @@ class RingTrace:
     totals = _t.totals
     ag_cells = _trace_cells(_t.all_gather, chunk_names)
     ag_held = _t.held
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_steps == 6, f"steps = {total_steps}, expected 6")
     check(elem_per_step == 1, f"elem/step = {elem_per_step}, expected 1")
     check(totals == [10, 26, 18, 34], f"element-wise sum = {totals}")
     check(sorted(val for _, val in owned) == sorted(totals), "each GPU should own one fully reduced chunk")
     check(len(sr_cells) + len(ag_cells) == total_steps, "trace rows should cover all 2(N-1) steps")
     check(ag_held == [set(range(N))] * N, "AllGather should leave every GPU holding every chunk")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sr1_g0_str, sr1_g1_str, sr1_g2_str, sr1_g3_str = [MarkdownStr(c) for c in sr_cells[0]]
     sr2_g0_str, sr2_g1_str, sr2_g2_str, sr2_g3_str = [MarkdownStr(c) for c in sr_cells[1]]
     sr3_g0_str, sr3_g1_str, sr3_g2_str, sr3_g3_str = [MarkdownStr(c) for c in sr_cells[2]]
@@ -1568,13 +1568,13 @@ from mlsysim.fmt import check, fmt
 from mlsysim.physics import calc_ring_allreduce_latency_steps
 
 class RingRoundScale:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ranks = 10_000  # scenario assumption: a group well beyond the reference cluster
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     steps = calc_ring_allreduce_latency_steps(n_ranks)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(steps == 2 * (n_ranks - 1), f"Ring rounds = {steps}, expected 2(N-1)")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     steps_str = fmt(steps, precision=0, commas=True)
 ```
@@ -1657,12 +1657,12 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple
 
 class TreeRoundCounts:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # round counts at 8, 64, and 1,024 ranks
     # One node's tensor-parallel group; the 64-GPU cluster of the lower-bound
     # section; the 1,024-GPU reference cluster.
     n_small, n_mid, n_large = scenario.group_sizes
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     ring_rounds_large = _r.ring_rounds[n_large]
     tree_rounds_large = _r.tree_rounds[n_large]
@@ -1671,13 +1671,13 @@ class TreeRoundCounts:
     ring_rounds_small = _r.ring_rounds[n_small]
     tree_rounds_small = _r.tree_rounds[n_small]
     byte_ratio_small = tree_rounds_small / _r.ring_factor[n_small]
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_large == 1024, f"Reference cluster should be 1,024 GPUs, got {n_large}")
     for _n in (n_large, n_mid, n_small):
         check(2 ** int(math.log2(_n)) == _n, f"Tree model assumes a power-of-two group, got {_n}")
     check(round_ratio > 50, f"Tree should save well over an order of magnitude in rounds, got {round_ratio:.1f}")
     check(byte_ratio_small > 1, "Tree's full-message byte term should exceed ring's")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_large_str = fmt(n_large, precision=0, commas=True)
     ring_rounds_large_str = fmt(ring_rounds_large, precision=0, commas=True)
     tree_rounds_large_str = fmt(tree_rounds_large, precision=0, commas=False)
@@ -1915,7 +1915,7 @@ The log-aware crossover formula\index{Critical message size!algorithm crossover}
 #| echo: false
 #| label: crossover-reference-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING-TREE CROSSOVER ON THE REFERENCE CLUSTER (LEGO)
+# │ RING-TREE CROSSOVER ON THE REFERENCE CLUSTER
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-communication-collective-operations-algorithm-crossover,
 # │          the worked substitution after the boxed crossover formula.
@@ -1933,19 +1933,19 @@ from mlsysim.core.units import GB, MB, microsecond, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_math, fmt_memory, fmt_time
 
 class CrossoverReference:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # ring and tree on NDR ports
     n_ranks = scenario.group_sizes[-1]  # 1,024-GPU reference cluster
     alpha = scenario.alpha  # canonical effective NDR launch latency
     beta = scenario.bandwidth  # 50 GB/s per port
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     log2n = int(math.log2(n_ranks))
     crossover = scenario.result.crossover_estimate[n_ranks].to(MB)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_ranks == 1024, f"Reference cluster should be 1,024 GPUs, got {n_ranks}")
     check(2**log2n == n_ranks, "Reference rank count should be a power of two")
     check(abs(crossover.to(MB).magnitude - 7.68) < 0.01, f"Crossover = {crossover}")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -1976,7 +1976,7 @@ from mlsysim import Scenarios
 from mlsysim.core.units import BYTES_FP16, GB, MB, microsecond, param, second
 
 class RingVsTree:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RingVsTreeSmallBuffer  # 1 MB on 64 ranks, 10 us startup, 10 GB/s
     N = scenario.group_sizes[0]
     M = scenario.message
@@ -1986,7 +1986,7 @@ class RingVsTree:
     fused_bucket_low = 50 * MB  # scenario assumption: lower bound for fused multi-layer bucket
     fused_bucket_high = 300 * MB  # scenario assumption: representative upper range for fused buckets
     llama_70b = Models.Language.Llama2_70B
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     log2N = int(math.log2(N))
     # Latency terms come from exact closed forms (the guards pin them exactly);
     # deriving them by subtraction or via a seconds round-trip leaves FP residue.
@@ -2004,13 +2004,13 @@ class RingVsTree:
     # startup cost beyond Tree's, against Tree's extra byte cost beyond Ring's.
     ring_excess_lat = (ring_lat - tree_lat).to(microsecond)
     tree_excess_bw = (tree_bw - ring_bw).to(microsecond)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_lat == 1260 * microsecond, f"Ring lat = {ring_lat.to(microsecond).magnitude}")
     check(tree_lat == 120 * microsecond, f"Tree lat = {tree_lat.to(microsecond).magnitude}")
     check(abs(ring_bw.to(microsecond).magnitude - 200) < 5, f"Ring bw = {ring_bw.to(microsecond).magnitude}")
     check(abs(tree_bw.to(microsecond).magnitude - 1200) < 1, f"Tree bw = {tree_bw.to(microsecond).magnitude}")
     check(abs(crossover.to(MB).magnitude - 1.1) < 0.05, f"Crossover = {crossover.to(MB).magnitude}")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     ring_lat_us_str = fmt_time(ring_lat, unit=microsecond, precision=0)
@@ -2102,7 +2102,7 @@ The AllReduce cost models in @sec-communication-collective-operations-collective
 #| echo: false
 #| label: comm-infra-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION INFRASTRUCTURE SPECS (LEGO)
+# │ COMMUNICATION INFRASTRUCTURE SPECS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-communication-collective-operations-collective-operations-mapping-collectives-topology-3214
 # │
@@ -2116,21 +2116,21 @@ from mlsysim.core.units import GB, second
 class CommInfraScenario:
     """Communication infrastructure bandwidth reference."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nvlink_raw = Hardware.Cloud.H100.nvlink.bandwidth
     ib_ndr_raw = Systems.Fabrics.InfiniBand_NDR.bandwidth
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Per-direction basis (NVLink 450 GB/s one-way vs IB 50 GB/s per port = 9x);
     # nvlink_raw stays the 900 GB/s bidirectional datasheet total for display.
     bandwidth_ratio = (Hardware.Cloud.H100.nvlink.bandwidth_per_direction / ib_ndr_raw).to_base_units().magnitude
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt_bandwidth
 
     check(bandwidth_ratio > 1, "NVLink bandwidth should exceed InfiniBand bandwidth")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_h100_bw_gb_per_s_str = fmt_bandwidth(nvlink_raw, unit=GB / second, precision=0, commas=False)
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(ib_ndr_raw, unit=GB / second, precision=0, commas=False)
     nvlink_perdir_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
@@ -2365,7 +2365,7 @@ from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memor
 class HierarchicalAllreduceCalc:
     """Flat vs. 3-step hierarchical AllReduce timing for a 1 GB gradient on 64 GPUs."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.HierarchicalAllReduce8x8DgxH100  # 1 GB buffer on eight DGX H100 nodes
     n_nodes_har = scenario.n_nodes
     gpus_per_node = scenario.gpus_per_node
@@ -2375,7 +2375,7 @@ class HierarchicalAllreduceCalc:
     nvlink_bw_beta = scenario.intra_bandwidth  # one-way rate for ring math
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Flat ring uses the deliberate ~2x simplification the prose math shows
     # (T = 2M/beta); the exact 2(N-1)/N factor appears in the inter-node step.
     _h = scenario.result
@@ -2395,11 +2395,11 @@ class HierarchicalAllreduceCalc:
     hier_total = _h.total_time.to(ms)
     speedup = _h.speedup_vs_flat_bound
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 1.0, "Hierarchical should be faster than Flat AllReduce")
     check(abs(inter_time.to(ms).magnitude - 4.4) < 0.1, f"Inter-node time = {inter_time.to(ms).magnitude:.1f} ms, expected ~4.4")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flat_time_ms_str = fmt_time(flat_time, ms, precision=0, commas=False)
     intra_data_mb_str = fmt_memory(intra_data, unit=MB, precision=0, commas=False)
     intra_rs_ms_str = fmt_time(intra_rs, ms, precision=2, commas=False)
@@ -2476,7 +2476,7 @@ from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple, fmt_par
 class ArchetypeAHierarchical:
     """Flat vs. hierarchical Ring AllReduce for the 175B instance on 1,024 H100s."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.DenseLLMPretrainingReference
     hier = Scenarios.HierarchicalAllReduceReferenceCluster  # its BF16 gradient on 128 DGX H100 nodes
     params = scenario.workload.parameters
@@ -2488,7 +2488,7 @@ class ArchetypeAHierarchical:
     ib_bw = hier.inter_bandwidth  # one NDR port per GPU
     ib_alpha = hier.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _h = hier.result  # ReduceScatter, shard AllReduce, AllGather
     intra_rs = _h.reduce_scatter_time.to(ms)
     inter = _h.inter_time.to(ms)
@@ -2496,12 +2496,12 @@ class ArchetypeAHierarchical:
     flat_total = _h.flat_ring_time.to(ms)
     speedup = _h.speedup_vs_flat_ring
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_gpus == 1024 and n_nodes == 128 and gpus_per_node == 8, "Reference cluster should be 128 nodes of 8 GPUs")
     check(abs(gradient.to(GB).magnitude - 350) < 1, f"175B BF16 gradient should be ~350 GB, got {gradient}")
     check(4 < speedup < 5, f"Hierarchical speedup {speedup:.2f} outside the range the prose describes")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -2533,17 +2533,17 @@ This book's running instance makes the same comparison on the cluster it was def
 from mlsysim.fmt import check, fmt, fmt_math
 
 class ThreeTierHierarchy:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_racks = 4  # scenario assumption
     nodes_per_rack = 4  # scenario assumption
     gpus_per_node = ArchetypeAHierarchical.gpus_per_node  # reference node size
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpus_per_rack = nodes_per_rack * gpus_per_node
     total_gpus = n_racks * gpus_per_rack
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_gpus == n_racks * nodes_per_rack * gpus_per_node, "Tier product mismatch")
     check(gpus_per_rack > gpus_per_node, "Rack tier should span more than one node")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_racks_str = fmt(n_racks, precision=0, commas=False)
     nodes_per_rack_str = fmt(nodes_per_rack, precision=0, commas=False)
     gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
@@ -2583,20 +2583,20 @@ from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple
 from mlsysim.physics import calc_ring_allreduce_latency_steps
 
 class TorusRoundCounts:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     x_ranks = 4  # figure grid, X axis
     y_ranks = 4  # figure grid, Y axis
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_ranks = x_ranks * y_ranks
     x_rounds = calc_ring_allreduce_latency_steps(x_ranks)
     y_rounds = calc_ring_allreduce_latency_steps(y_ranks)
     torus_rounds = x_rounds + y_rounds
     flat_rounds = calc_ring_allreduce_latency_steps(n_ranks)
     reduction = flat_rounds / torus_rounds
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((x_ranks, y_ranks) == (4, 4), "@fig-torus-reduction draws a 4 x 4 grid; redraw the SVG before changing it")
     check(torus_rounds == 12 and flat_rounds == 30, "Round counts must match the figure's 12 and 30 blocks")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     grid_math = fmt_math(rf"{x_ranks}{{\times}}{y_ranks}")
     n_ranks_str = fmt(n_ranks, precision=0, commas=False)
     x_ranks_str = fmt(x_ranks, precision=0, commas=False)
@@ -3019,7 +3019,7 @@ from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time, fmt_cou
 from mlsysim import Scenarios
 
 class MoeAllToAll:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.MoeDispatch8Gpu64Experts  # 4,096 tokens, 64 experts, eight GPUs, NDR
     total_tokens = scenario.total_tokens
     n_gpus = scenario.n_devices
@@ -3030,7 +3030,7 @@ class MoeAllToAll:
     # chapter's canonical effective NDR launch latency (Systems.SwitchFabric.AlphaNdr).
     beta = scenario.bandwidth
     alpha = scenario.alpha
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _d = scenario.result
     tokens_per_gpu = _d.tokens_per_device
     experts_per_gpu = _d.experts_per_device
@@ -3051,7 +3051,7 @@ class MoeAllToAll:
     # Full duplex permits simultaneous send and receive, but does not multiply the
     # outgoing 50 GB/s port by the number of remote peers.
     parallel = _d.injection_bound
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tokens_per_gpu == 512, f"tokens/GPU = {tokens_per_gpu}")
     check(abs(kb_per_token.to(KB).magnitude - 4.096) < 1e-9, f"KB/token = {kb_per_token.to(KB).magnitude}")
     check(tokens_per_expert == 64, f"tokens/expert = {tokens_per_expert}")
@@ -3062,7 +3062,7 @@ class MoeAllToAll:
         abs((serialized - parallel).to(microsecond).magnitude - (remote_gpus - 1) * alpha.to(microsecond).magnitude) < 1e-9,
         "Serialized - parallel must equal (remote_gpus - 1) * alpha",
     )
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     tokens_per_gpu_str = fmt_count(tokens_per_gpu, label="token", commas=False)
@@ -3135,7 +3135,7 @@ Dispatch cannot finish faster than the larger of those reception and bisection b
 #| echo: false
 #| label: moe-skew-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MOE DISPATCH UNDER SKEW—RECEIVE BOUND (LEGO)
+# │ MOE DISPATCH UNDER SKEW—RECEIVE BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "The cost of a hot expert rank" .callout-notebook in
 # │          @sec-collective-communication-moe-dynamic-routing.
@@ -3152,12 +3152,12 @@ from mlsysim.core.units import MB, microsecond
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_time
 
 class MoeSkew:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = MoeAllToAll.scenario  # the same dispatch, one hot receiver
     cap = scenario.receive_skew  # realized remote-receive skew, not capacity headroom
     beta_rx = scenario.bandwidth  # receive bandwidth per GPU (NDR port)
     bytes_per_token = MoeAllToAll.bytes_per_token  # d x bytes per element
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _d = scenario.result
     uniform_remote_tokens = _d.uniform_remote_tokens
     hot_remote_tokens = _d.hot_remote_tokens
@@ -3165,14 +3165,14 @@ class MoeSkew:
     hot_rx = _d.hot_receive_bytes.to(MB)
     uniform_bound = _d.uniform_receive_bound.to(microsecond)
     hot_bound = _d.hot_receive_bound.to(microsecond)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(uniform_remote_tokens == 448, f"Uniform remote tokens = {uniform_remote_tokens}")
     check(hot_remote_tokens == 672, f"Hot remote tokens = {hot_remote_tokens}")
     check(
         abs(uniform_rx.to(MB).magnitude - MoeAllToAll.total_sent.to(MB).magnitude) < 1e-9,
         "Uniform receive must equal the notebook's symmetric send volume",
     )
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cap_str = fmt(cap, precision=1, commas=False)
     uniform_tokens_str = fmt(uniform_remote_tokens, precision=0, commas=False)
     hot_tokens_str = fmt(hot_remote_tokens, precision=0, commas=False)
@@ -3317,10 +3317,11 @@ def _ef_int(x):
     return MarkdownStr(str(int(round(x))))
 
 class ErrorFeedbackTrace:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ErrorFeedbackFiveSteps  # five gradients below half a unit
     gradients = scenario.gradients
-    # ┌── 2. EXECUTE (5-step trace) ────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # 5-step trace
     # Error-feedback recurrence (ErrorFeedbackModel): e starts at 0; each step
     # adds the carried error to the gradient, transmits the rounded (1-bit)
     # value, and stores the residual as the next error.
@@ -3337,12 +3338,12 @@ class ErrorFeedbackTrace:
     true_cumulative = _ef.true_total
     naive_transmitted = _ef.naive_total_sent
     conservation = cum_transmitted + final_error
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cum_transmitted == 2, f"Cum transmitted = {cum_transmitted}, expected 2")
     check(abs(final_error - (-0.4)) < 1e-9, f"Final error = {final_error}, expected -0.4")
     check(abs(true_cumulative - 1.6) < 1e-9, f"True cum = {true_cumulative}, expected 1.6")
     check(abs(conservation - true_cumulative) < 1e-9, "Conservation violated")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cum_str = fmt(cum_transmitted, precision=0, commas=False)
     error_str = MarkdownStr(_ef_dec(final_error))
     true_str = fmt(true_cumulative, precision=1, commas=False)
@@ -3438,20 +3439,20 @@ from mlsysim.fmt import check, fmt_multiple, fmt_ratio, fmt_time
 from mlsysim.core.units import ms
 
 class CompressionPayback:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.CompressionPayback8x  # 40 ms synchronization, effective 8x, 2 ms codec
     t_comm = scenario.communication_time  # uncompressed synchronization time
     ratio = scenario.compression_ratio  # effective throughput gain after metadata and protocol overhead
     t_overhead = scenario.codec_time  # compute time to quantize/dequantize
     t_comm_fast = scenario.fast_communication_time  # same buffer on a fast NVLink domain
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_compressed_comm = scenario.compressed_time
     t_total_new = scenario.total_time
     speedup = scenario.speedup
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5 < speedup < 6, f"Speedup {speedup:.1f}x unexpected")
     check(t_overhead > t_comm_fast * (1 - 1 / ratio), "Fast-network case must fail the payback condition")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cp_comm_time_ms_str = fmt_time(t_comm, ms, precision=0, commas=False)
     cp_throughput_factor_mult_str = fmt_multiple(ratio, precision=0, commas=False)
     cp_ratio_str = fmt_ratio(ratio, precision=0, commas=False)
@@ -3502,7 +3503,7 @@ from mlsysim.core.units import ms, second
 from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_time
 
 class CompressionBreakEven:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Int8CompressionRun  # INT8 with error feedback on a slow and a fast network
     steps = scenario.steps  # steps to target quality, uncompressed
     t_compute = scenario.compute_time  # per-step compute
@@ -3511,7 +3512,7 @@ class CompressionBreakEven:
     ratio = scenario.compression_ratio  # INT8 vs. FP32 payload
     step_penalty = scenario.step_penalty  # extra steps caused by compression noise
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _c = scenario.result
     steps_compressed = _c.steps_compressed
     step_slow = _c.step_times["slow"]
@@ -3526,13 +3527,13 @@ class CompressionBreakEven:
     total_fast_c = _c.compressed_totals["fast"]
     loss_fast = _c.changes["fast"]
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(total_slow.magnitude - 50_000) < 1e-6, f"Baseline total = {total_slow}")
     check(abs(total_slow_c.magnitude - 38_500) < 1e-6, f"Compressed total = {total_slow_c}")
     check(abs(total_fast_c.magnitude - 33_825) < 1e-6, f"Fast-network compressed total = {total_fast_c}")
     check(gain_slow > 0 and loss_fast > 0, "Slow network must gain and fast network must lose")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt(steps, precision=0, commas=True)
     steps_c_str = fmt(steps_compressed, precision=0, commas=True)
     extra_steps_str = fmt(steps_compressed - steps, precision=0, commas=True)
@@ -3596,17 +3597,17 @@ from mlsysim.fmt import check, fmt_time
 from mlsysim.core.units import microsecond
 
 class LogPOverlap:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     L = 100 * microsecond  # scenario assumption: network latency
     o = 50 * microsecond  # scenario assumption: per-side processor overhead
     compute = 500 * microsecond  # scenario assumption: overlapped compute window
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     two_o = 2 * o
     effective = two_o + max(compute, L)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(two_o == 100 * microsecond, f"2o = {two_o.to(microsecond).magnitude}, expected 100 us")
     check(effective == 600 * microsecond, f"Effective = {effective.to(microsecond).magnitude}, expected 600 us")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     L_us_str = fmt_time(L, microsecond, precision=0, commas=False)
     o_us_str = fmt_time(o, microsecond, precision=0, commas=False)
     two_o_us_str = fmt_time(two_o, microsecond, precision=0, commas=False)
@@ -3863,7 +3864,7 @@ from mlsysim.core.units import BILLION, MB, ms
 class OverlapBudgetCalc:
     """Step-time savings from layer-by-layer AllReduce overlap for a 32-layer 7B transformer."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.OverlapBudget7B64Gpu  # 7B model, 64 GPUs, 100 MB buckets at an assumed 3 ms
     _model = scenario.workload
     n_layers_overlap = _model.layers  # transformer layers
@@ -3873,7 +3874,7 @@ class OverlapBudgetCalc:
     n_gpus_overlap = scenario.n_devices
     params_overlap = _model.parameters
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _o = scenario.result  # OverlapBudgetModel
     gradient_per_layer = _o.gradient_per_layer  # equal-layer model: FP32 gradients / layers
     total_backward = _o.total_backward
@@ -3888,13 +3889,13 @@ class OverlapBudgetCalc:
     with_overlap = _o.overlapped_time
     overlap_savings_pct = _o.savings_fraction * 100
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
     check(no_overlap > with_overlap, "No overlap should take longer than with overlap")
     check(abs(gradient_per_layer.to(MB).magnitude - 875) < 1e-6, "Header comment and prose assume 875 MB per layer")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_backward_ms_str = fmt_time(total_backward, ms, precision=0, commas=False)
     allreduce_per_layer_ms_str = fmt_time(allreduce_per_layer, ms, precision=0, commas=False)
     no_overlap_ms_str = fmt_time(no_overlap, ms, precision=0, commas=False)
@@ -3913,7 +3914,7 @@ class OverlapBudgetCalc:
 #| echo: false
 #| label: overlap-ideal-bucket-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ IDEAL HIERARCHICAL TIME FOR ONE OVERLAP BUCKET (LEGO)
+# │ IDEAL HIERARCHICAL TIME FOR ONE OVERLAP BUCKET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: sentence after "Overlap budget for a 7B transformer" notebook.
 # │
@@ -3931,20 +3932,20 @@ from mlsysim.core.units import MB, ms, second
 from mlsysim.fmt import check, fmt_time
 
 class OverlapIdealBucket:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bucket_scenario = Scenarios.HierarchicalAllReduceBucket100MB  # one 100 MB bucket, eight DGX H100 nodes
     ideal = Scenarios.OverlapBudget7B64GpuIdealBuckets  # the overlap budget at that bucket time
     bucket = bucket_scenario.message
     n_nodes = bucket_scenario.n_nodes
     gpus_per_node = bucket_scenario.gpus_per_node
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     per_bucket = bucket_scenario.result.total_time.to(ms)
     per_layer = ideal.result.communication_per_layer.to(ms)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_nodes == 8, "64 GPUs should be 8 DGX H100 nodes")
     check(per_bucket < OverlapBudgetCalc.allreduce_per_bucket, "Ideal bucket time should be below the notebook's assumed charge")
     check(per_layer < OverlapBudgetCalc.backward_per_layer, "At the ideal rate each layer's reduction should fit its backward window")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_bucket_ms_str = fmt_time(per_bucket, ms, precision=2, commas=False)
     per_layer_ms_str = fmt_time(per_layer, ms, precision=1, commas=False)
     assumed_bucket_ms_str = fmt_time(OverlapBudgetCalc.allreduce_per_bucket, ms, precision=0, commas=False)
@@ -4013,7 +4014,7 @@ The backend must satisfy both the collective contract and the measured execution
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION INFRASTRUCTURE RECAP (LEGO)
+# │ COMMUNICATION INFRASTRUCTURE RECAP
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "Flat AllReduce is good enough" fallacy.
 # │
@@ -4029,7 +4030,7 @@ from mlsysim.core.units import GB, MB, microsecond, ms, second
 from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple
 
 class CommInfraRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.HierarchicalAllReduce8x8DgxH100  # the 8-node notebook's buffer and links
     nvlink_bw_beta = scenario.intra_bandwidth
     n_nodes_har = scenario.n_nodes
@@ -4038,16 +4039,16 @@ class CommInfraRecap:
     ib_bw = scenario.inter_bandwidth
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _h = scenario.result  # flat T = 2M/beta against the three phases
     flat_time = _h.flat_bound_time.to(ms)
     hier_total = _h.total_time.to(ms)
     speedup = _h.speedup_vs_flat_bound
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 4, "Hierarchical recap speedup should remain material")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_beta_gb_per_s_str = fmt_bandwidth(nvlink_bw_beta, unit=GB / second, precision=0, commas=False)
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(ib_bw, unit=GB / second, precision=0, commas=False)
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
@@ -4165,7 +4166,7 @@ The fleet now has its traffic patterns and a price for each of them: a startup l
 #| echo: false
 #| label: collective-fiber-delay
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FIBER PROPAGATION DELAY (LEGO)
+# │ FIBER PROPAGATION DELAY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: [^fn-speed-of-light] footnote.
 # │ How: delay = cable length / SPEED_OF_LIGHT_FIBER_KM_S.
@@ -4175,18 +4176,18 @@ from mlsysim.core.units import km, meter, microsecond, nanosecond, second
 from mlsysim.fmt import check, fmt, fmt_qty, fmt_time
 
 class FiberDelay:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v_fiber = SPEED_OF_LIGHT_FIBER_KM_S.to(km / second)
     cable = 100 * meter  # scenario assumption: rack-to-rack run in a large hall
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     meters_per_us = (v_fiber * microsecond).to(meter).magnitude
     delay = (cable / v_fiber).to(nanosecond)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(meters_per_us - round(meters_per_us)) < 1e-9, "Meters per microsecond should be a whole number")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_fiber_km_s_str = fmt_qty(v_fiber, unit=km / second, precision=0, commas=True)
     meters_per_us_str = fmt(meters_per_us, precision=0, commas=True)
     cable_m_str = fmt(cable.to(meter).magnitude, precision=0, commas=False)
