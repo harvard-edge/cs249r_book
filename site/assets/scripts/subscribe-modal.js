@@ -333,6 +333,11 @@
         text-align: center;
       }
 
+      .role-option input[type="radio"]:focus-visible + .role-label {
+        outline: 3px solid currentColor;
+        outline-offset: 2px;
+      }
+
       .role-option input[type="radio"]:checked + .role-label {
         border-color: #3b82f6;
         background: rgba(59, 130, 246, 0.08);
@@ -612,7 +617,9 @@
       const href = link.getAttribute('href') || '';
       try {
         const url = new URL(href, window.location.href);
-        return url.hostname === 'mlsysbook.ai' && url.pathname.replace(/\/+$/, '') === '/newsletter';
+        // Dev publication rewrites the canonical URL to its sibling newsletter.
+        const onSite = url.origin === window.location.origin || url.hostname === 'mlsysbook.ai';
+        return onSite && /\/newsletter\/?$/.test(url.pathname);
       } catch (err) {
         return false;
       }

@@ -1,17 +1,9 @@
 import * as vscode from 'vscode';
-import { runInTerminal } from '../utils/terminal';
-import { mlsysimCommand } from '../utils/mlsysimCli';
+import { runMlsysim } from '../utils/mlsysimCli';
 
 export function registerZooCommands(context: vscode.ExtensionContext, root: string): void {
   context.subscriptions.push(
-    vscode.commands.registerCommand('mlsysim.zooHardware', () => {
-      runInTerminal(mlsysimCommand('zoo hardware'), root, 'Zoo: Hardware');
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('mlsysim.zooModels', () => {
-      runInTerminal(mlsysimCommand('zoo models'), root, 'Zoo: Models');
-    }),
+    vscode.commands.registerCommand('mlsysim.zooHardware', () => runMlsysim(['zoo', 'hardware'], root, 'Zoo: Hardware')),
+    vscode.commands.registerCommand('mlsysim.zooModels', () => runMlsysim(['zoo', 'models'], root, 'Zoo: Models')),
   );
 }

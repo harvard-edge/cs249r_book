@@ -17,6 +17,7 @@ in the declared coverage scope has no page. To document a new symbol, add it to 
 block in ``_quarto.yml`` (physics modules pick up new functions automatically).
 
 The check covers:
+  * the documented entry points, their public methods, and their result fields
   * every function exported by ``mlsysim.physics``
   * every concrete solver exported by ``mlsysim.solvers``
   * every class exported by the registry packages that define ``__all__``
@@ -53,6 +54,23 @@ LEGACY_PAGES = [
     "systems.Node", "systems.registry", "systems.registry.Systems",
     "systems.types",
 ]
+
+# These entry points and return types are used by the quickstart and solver
+# guides. Check their own pages so a same-named anchor elsewhere cannot pass.
+PUBLIC_APIS = {
+    "engine.evaluation.SystemEvaluator": ("evaluate",),
+    "engine.pipeline.Pipeline": ("run", "explain", "register_callback"),
+    "engine.evaluation.SystemEvaluation": ("passed_all", "scorecard", "to_dict"),
+    "engine.engine.PerformanceProfile": ("energy_available", "energy_per_inference", "summary"),
+    "engine.results.ServingResult": (),
+    "engine.results.CheckpointResult": ("write_time",),
+}
+
+
+def result_fields(cls) -> list[str]:
+    """Return Pydantic fields declared on this class in source order."""
+    return [name for name in vars(cls).get("__annotations__", {}) if name in getattr(cls, "model_fields", {})]
+
 
 REGISTRY_PACKAGES = [
     "platforms", "datasets", "literature", "ops", "embodied", "sensors",
@@ -197,6 +215,38 @@ def expanded_config() -> dict:
                     "kind": "page", "flatten": True, "path": item, "contents": [item, *properties]
                 }
     return config
+
+
+def format_public_pages() -> None:
+    """Keep each result field and its anchor together in the attributes table."""
+    result_pages = {}
+    for entry in PUBLIC_APIS:
+        module, _, name = entry.rpartition(".")
+        fields = result_fields(getattr(importlib.import_module(f"mlsysim.{module}"), name))
+        page = API / f"{entry}.qmd"
+        body = page.read_text(encoding="utf-8")
+        body = body.replace(f"# {entry} {{", f"# {name} {{", 1)
+        if fields:
+            result_pages[name] = entry
+            # Static signatures omit Pydantic's required constructor arguments.
+            body = body.replace(f"```python\n{entry}()\n```\n\n", "", 1)
+            for field in fields:
+                anchor = f"mlsysim.{entry}.{field}"
+                body = body.replace(f"[{field}](#{anchor})", f"[`{field}`]{{ #{anchor} }}", 1)
+        # Put calculated properties under the same class as ordinary methods.
+        body = re.sub(rf"^# {re.escape(entry)}\.(\w+) ", r"### \1 ", body, flags=re.M)
+        page.write_text(body, encoding="utf-8")
+
+    # Link the result type in the generator's return tables to its field contract.
+    types = "|".join(re.escape(name) for name in result_pages)
+    result_cell = re.compile(rf"^(\| +\| +)({types})( +\|)", re.M)
+    for page in API.glob("*.qmd"):
+        body = page.read_text(encoding="utf-8")
+        linked = result_cell.sub(
+            lambda m: f"{m[1]}[{m[2]}]({result_pages[m[2]]}.qmd){m[3]}", body
+        )
+        if linked != body:
+            page.write_text(linked, encoding="utf-8")
 
 
 def format_scenario_pages() -> None:
@@ -361,6 +411,7 @@ def build() -> None:
     for filename, text in scenario_domain_pages().items():
         (API / filename).write_text(text, encoding="utf-8")
     format_scenario_pages()
+    format_public_pages()
 
 
 def documented_anchors() -> set[str]:
@@ -388,6 +439,17 @@ def check() -> list[str]:
         local = set(re.findall(r"\{ #(mlsysim\.[\w.]+) \}", body))
         linked = set(re.findall(r"\]\(#(mlsysim\.[\w.]+)\)", body))
         missing.extend(f"{page.name}#{anchor}" for anchor in sorted(linked - local))
+
+    for entry, members in PUBLIC_APIS.items():
+        module, _, name = entry.rpartition(".")
+        cls = getattr(importlib.import_module(f"mlsysim.{module}"), name)
+        page = API / f"{entry}.qmd"
+        body = page.read_text(encoding="utf-8") if page.exists() else ""
+        targets = set(re.findall(r"\{ #(mlsysim\.[\w.]+) \}", body))
+        base = f"mlsysim.{entry}"
+        for anchor in [base, *(f"{base}.{member}" for member in (*members, *result_fields(cls)))]:
+            if anchor not in targets:
+                missing.append(f"{page.name}#{anchor}")
 
     physics = importlib.import_module("mlsysim.physics")
     for name in physics.__all__:
@@ -443,8 +505,7 @@ def main() -> int:
 
     # As a pre-render hook, only rebuild the API on full-project renders so
     # that single-page previews stay fast.
-    in_quarto = "QUARTO_PROJECT_RENDER_ALL" in os.environ
-    if in_quarto and os.environ.get("QUARTO_PROJECT_RENDER_ALL") != "1":
+    if "QUARTO_PROJECT_DIR" in os.environ and os.environ.get("QUARTO_PROJECT_RENDER_ALL") != "1":
         return 0
 
     if not args.check:

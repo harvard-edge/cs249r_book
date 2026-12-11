@@ -32,16 +32,18 @@ _flops = calc_transformer_training_flops(_gpt3.workload.parameters, _gpt3.worklo
 
 ## Comparisons with published results {#validation-against-published-benchmarks}
 
-| Case | MLSys·im | Reference | What the comparison tests |
-|:--|:--|:--|:--|
-| ResNet-50 training, A100, batch 256 | `{python} f"{training_rate(_a100):,.0f} images/s"` | `{python} f"{float(_a100.target):,.0f} images/s"` | The compute efficiency was fitted to this reference. Rerunning the case checks that the calibration still holds. |
-| ResNet-50 training, H100, batch 256 | `{python} f"{training_rate(_h100):,.0f} images/s"` | `{python} f"{float(_h100.target):,.0f} images/s per GPU"` | The model uses a separate fitted efficiency. The reference is a multi-GPU result normalized by GPU count. |
-| Llama 3 8B decode, H100, batch one | `{python} f"{_itl:.1f} ms/token"` | `{python} f"{float(_decode.lower):.0f}–{float(_decode.upper):.0f} ms/token"` | The interval covers related serving configurations. It provides a scale check. An error estimate needs a measurement for the same configuration. |
-| GPT-3 training work | `{python} f"{_flops:.2e} FLOPs"` | `{python} f"{float(_gpt3.target):.2e} FLOPs"` | The comparison checks the operation-count approximation against published training-work accounting. It contains no timing observation. |
+| Case and evidence | Modeled | Reference |
+|:--|:--|:--|
+| ResNet-50 training, A100, batch 256. **Calibrated regression.** | `{python} f"{training_rate(_a100):,.0f} images/s"` | `{python} f"{float(_a100.target):,.0f} images/s"` |
+| ResNet-50 training, H100, batch 256. **Calibrated regression.** | `{python} f"{training_rate(_h100):,.0f} images/s"` | `{python} f"{float(_h100.target):,.0f} images/s per GPU"` |
+| Llama 3 8B decode, H100, batch one. **Family sanity range.** | `{python} f"{_itl:.1f} ms/token"` | `{python} f"{float(_decode.lower):.0f}–{float(_decode.upper):.0f} ms/token"` |
+| GPT-3 training work. **Formula accounting.** | `{python} f"{_flops:.2e} FLOPs"` | `{python} f"{float(_gpt3.target):.2e} FLOPs"` |
 
-: {tbl-colwidths="[24,17,20,39]"}
+: {tbl-colwidths="[38,31,31]"}
 
-The [empirical calibration report](empirical-calibration.md) lists the sources and solver arguments. For an independent performance test, choose the efficiency on a calibration case and keep it fixed when predicting a different run. Record both cases so a reader can tell which data informed the prediction.
+The ResNet-50 regressions reuse compute efficiencies fitted to the reference runs (`{python} _a100.solver_kwargs["efficiency"]` on A100 and `{python} _h100.solver_kwargs["efficiency"]` on H100). The H100 reference divides distributed throughput by GPU count. The Llama interval puts decode latency in the context of related serving configurations. The GPT-3 reference counts training operations.
+
+A held-out timing check requires a run excluded from fitting. Choose the efficiency on a calibration case and keep it fixed when predicting the held-out run. The [empirical calibration report](empirical-calibration.md) lists the sources and solver arguments for the comparisons above.
 
 ## Which quantity are you comparing? {#sec-divergence}
 
@@ -54,6 +56,31 @@ The [empirical calibration report](empirical-calibration.md) lists the sources a
 | **Energy, cost, and carbon** | Compare board energy with board energy over the same interval. To estimate facility energy or operational emissions, specify the power and duration assumptions, facility overhead, and electricity mix. A purchase or rental price needs its own source. |
 
 A workload near the roofline crossover can change classification when bandwidth or compute efficiency changes. Sweep plausible values and see whether the same component still dominates. The [model equations](math.qmd) specify the terms, and the [two-phase serving example](tutorials/02_two_phases.qmd) shows how to examine prefill and decode separately.
+
+## How compute efficiency changes batch latency
+
+The input `efficiency` scales the peak compute rate. The output `mfu` (model FLOPs utilization) divides the useful operations in a batch by its modeled latency and the peak rate for the chosen precision. The batch latency includes the longer of the compute and memory times, plus fixed overhead.
+
+The table gives batch latency and MFU for FP16 inference on the same H100. Raising the compute efficiency shortens the ResNet-50 batch. Memory traffic limits the Llama batch, so its latency and MFU stay the same.
+
+```{python}
+#| output: asis
+#| code-fold: true
+#| code-summary: Show the efficiency sweep
+from mlsysim import Engine, Hardware, Models
+
+efficiencies = (0.25, 0.50)
+headers = [f"{efficiency:.0%} compute efficiency" for efficiency in efficiencies]
+print("| Workload | " + " | ".join(headers) + " |")
+print("|:--|:--|:--|")
+for model, batch in [(Models.Vision.ResNet50, 256), (Models.Language.Llama3_8B, 1)]:
+    estimates = []
+    for efficiency in efficiencies:
+        profile = Engine.solve(model, Hardware.Cloud.H100, batch_size=batch,
+                               precision="fp16", efficiency=efficiency)
+        estimates.append(f"{profile.latency.m_as('ms'):.2f} ms, {profile.mfu:.2%} MFU")
+    print(f"| {model.name}, batch {batch} | " + " | ".join(estimates) + " |")
+```
 
 ## Curriculum Reference
 
