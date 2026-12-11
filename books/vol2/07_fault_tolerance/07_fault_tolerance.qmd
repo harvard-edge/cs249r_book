@@ -67,18 +67,21 @@ A single accelerator can run for years between hardware failures. A thousand acc
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHAPTER START
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Chapter initialization and global imports
-# │
-# │ Why: Registers this chapter with the mlsys registry and provides shared
-# │      imports for all subsequent calculation cells.
-# │
+# │ Context: Chapter initialization and global imports; every later cell that
+# │          uses mlsysim names, units, memory_from_params, check, or fmt
+# │          without importing them.
+# │ Goal:    Register this chapter with the mlsys registry and provide shared
+# │          imports for all subsequent calculation cells.
+# │ Show:    Nothing; this cell defines no values.
+# │ How:     Star imports from mlsysim and mlsysim.core.units, plus
+# │          memory_from_params, check, and fmt.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+
 from mlsysim.physics import memory_from_params
 from mlsysim.fmt import check, fmt
 ```
@@ -87,7 +90,7 @@ from mlsysim.fmt import check, fmt
 #| echo: false
 #| label: fault-tolerance-reliability-rates
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FLEET RELIABILITY RATES — PERSISTENT (single source of truth)
+# │ FLEET RELIABILITY RATES — PERSISTENT (SINGLE SOURCE OF TRUTH)
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: PERSISTENT. Per-GPU and fleet failure rates derived from canonical
 # │          MTTF/fleet constants. Consumed by the failure-rate footnote
@@ -103,23 +106,23 @@ from mlsysim.fmt import check, fmt
 from mlsysim.fmt import check, fmt, fmt_count, fmt_math, fmt_time, sci_latex
 
 class FleetReliabilityRates:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     fleet_gpus = Systems.Clusters.Training_10K.total_accelerators
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     lambda_gpu = 1 / gpu_mttf_h  # per-GPU failure rate (per hour)
     gpu_fit = BILLION / gpu_mttf_h  # failures per 10^9 device-hours
     fleet_fit_total = fleet_gpus * gpu_fit  # aggregate FITs across the fleet
     fleet_rate_per_h = fleet_gpus / gpu_mttf_h  # fleet failures per hour
     hours_between = 1 / fleet_rate_per_h  # mean hours between fleet failures
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gpu_fit * gpu_mttf_h - BILLION) < 1, "FIT definition: FIT x MTTF must equal 10^9")
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
     check(0 < fleet_rate_per_h < fleet_gpus, "fleet failure rate must be positive and below the GPU count")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
     _mttf_tex = fmt(gpu_mttf_h, precision=0).replace(",", "{,}")
     _fit_tex = fmt(gpu_fit, precision=0).replace(",", "{,}")
@@ -140,28 +143,47 @@ class FleetReliabilityRates:
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FAULT TOLERANCE INTRODUCTION RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: PERSISTENT. Opening hook (daily idle cost of the 10,000-GPU
-# │          cluster), LLM failure-impact prose (@tbl-failure-impact-by-model),
-# │          the detection opener, and the workload-state paragraph.
-# │ Goal: Format GPT-3 checkpoint size for the 175B running example.
-# │ Also: idle cost per minute of the 10,000-GPU cluster (detection opener).
-# │ Note: resumable checkpoint = 14 B/param (bf16 weights, fp32 master
-# │       weights, fp32 Adam moments; no gradients or activations).
+# │          cluster) in
+# │          @sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b,
+# │          LLM failure-impact prose and @tbl-failure-impact-by-model,
+# │          @tbl-checkpoint-overhead-by-model, the detection opener in
+# │          @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54,
+# │          and the workload-state paragraph in
+# │          @sec-fault-tolerance-reliability-reliability-modelspecific-training-fault-tolerance-4b70.
+# │ Goal:    Format GPT-3 checkpoint size for the 175B running example.
+# │ Show:    The checkpoint bytes per parameter and GPT-3 checkpoint size, the
+# │          cluster size and GPU-hour rate, the daily and per-minute idle cost,
+# │          and the ViT and recommender checkpoint sizes.
+# │ How:     calc_checkpoint_size on the registry GPT-3 parameter count; idle
+# │          cost is GPUs times the fleet GPU-hour rate per day or per minute;
+# │          checkpoint archetypes from ReferenceStats.
+# │ Note:    Also idle cost per minute of the 10,000-GPU cluster (detection
+# │          opener). Resumable checkpoint = 14 B/param (bf16 weights, fp32
+# │          master weights, fp32 Adam moments; no gradients or activations).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_checkpoint_size
 from mlsysim import Models, Hardware, ReferenceStats
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_text
 
 class FaultToleranceIntroRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.GPT3
     ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
-    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
     gpus_example = Systems.Clusters.Training_10K.total_accelerators  # the chapter's 10,000-GPU running cluster
     rate = Infrastructure.Pricing.Fleet.GpuHourRef.rate.to(USD / hour).magnitude
-    daily_cost = gpus_example * rate * 24
-    idle_cost_per_min = gpus_example * rate / 60  # whole cluster waiting on one hung rank
     vit_ckpt = ReferenceStats.CheckpointArchetypes.MediumVisionTransformerCheckpointSize
     recsys_table = ReferenceStats.RecommenderAtScaleProfile.EmbeddingTableSize
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
+    daily_cost = gpus_example * rate * 24
+    idle_cost_per_min = gpus_example * rate / 60  # whole cluster waiting on one hung rank
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs((gpt3_ckpt_bytes / (m.parameters * ckpt_bpp)).to("").magnitude - 1) < 1e-9, "calc_checkpoint_size must use the registry 14 B/param anchor"
     )
@@ -169,7 +191,8 @@ class FaultToleranceIntroRecap:
     check(1.0 < vit_ckpt.to(GB).magnitude < 2.0, "ViT-Large checkpoint row is a single-digit-GB 'middle ground'")
     check(100 < idle_cost_per_min < 1000, "one idle minute of the 10,000-GPU cluster costs hundreds of dollars")
     check(3e5 < daily_cost < 7e5, "opening hook: an idle day of the 10,000-GPU cluster costs about half a million dollars")
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpus_example_str = fmt(gpus_example, precision=0, commas=True)
@@ -246,30 +269,45 @@ Under this additive failure-rate law, the system failure rate grows linearly wit
 ```{python}
 #| echo: false
 #| label: lego-nines-reliability
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NINES OF RELIABILITY AT CLUSTER SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fault-tolerance-reliability-quantitative-analysis and
+# │          @psp-fault-tolerance-scale-transforms-failure.
+# │ Goal:    Show that high per-GPU availability still leaves a large cluster
+# │          rarely fully up, and how repair time sets fleet availability.
+# │ Show:    Cluster size, per-GPU availability and annual downtime, the all-up
+# │          probability, fleet MTBF, and availability at fast and slow repair
+# │          times.
+# │ How:     Scenarios.GpuAvailability10K for per-GPU and all-up probabilities;
+# │          fleet availability = MTBF / (MTBF + MTTR) with MTBF from
+# │          FleetReliabilityRates.
+# │ Note:    Reads FleetReliabilityRates.hours_between from an earlier cell.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_time
 
 class NinesReliability:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.GpuAvailability10K
     n_gpus = scn.n_components
     single_gpu_success = scn.availability
     availability_pct = single_gpu_success * 100
+    fast_mttr = 5 * minute
+    slow_mttr = 30 * minute
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     downtime_min_year = scn.downtime_per_year.to(minute).magnitude
     cluster_prob = scn.all_up
     fleet_mtbf = FleetReliabilityRates.hours_between * hour
-    fast_mttr = 5 * minute
-    slow_mttr = 30 * minute
     fast_availability = (fleet_mtbf / (fleet_mtbf + fast_mttr)).to("").magnitude
     slow_availability = (fleet_mtbf / (fleet_mtbf + slow_mttr)).to("").magnitude
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < cluster_prob < 1, "Probability must be in (0,1)")
     check(cluster_prob < 0.5, "Cluster survival must be low at scale")
     check(0 < slow_availability < fast_availability < 1, "Faster repair must improve availability")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
     availability_pct_str = fmt_percent(availability_pct / 100, precision=2, commas=False, style='prose')
     downtime_min_str = fmt_time(downtime_min_year, 'minute', precision=1, commas=False, style='word')
@@ -297,26 +335,29 @@ Series composition is the training job's problem, because a synchronous step nee
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ UNPROTECTED-HBM SOFT-ERROR BUDGET (LEGO)
+# │ UNPROTECTED-HBM SOFT-ERROR BUDGET
 # ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fault-tolerance-reliability-quantitative-analysis.
 # │ Goal: Show why unprotected HBM at cluster scale corrupts memory every tens of seconds.
+# │ Show: The soft-error rate per megabit, cluster size, HBM per GPU, and the
+# │       mean time to the first raw error.
 # │ How: 250 FIT/Mbit x (1,024 x H100 HBM) megabits -> aggregate FIT -> mean time to first error.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_memory_capacity, fmt_time
 
 class HbmSerBudget:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ser_fit_per_mbit = Systems.Reliability.Hbm.soft_error_fit_per_mbit
     cluster_gpus = Systems.Clusters.Training_1K.total_accelerators  # Archetype A reference cluster
     hbm_per_gpu = Hardware.Cloud.H100.memory.capacity
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total_mbit = (cluster_gpus * hbm_per_gpu).to(bit).magnitude / 1e6
     aggregate_fit = float(ser_fit_per_mbit) * total_mbit
     failures_per_hour = aggregate_fit / BILLION  # FIT = failures per 1e9 device-hours
     time_to_error_s = SEC_PER_HOUR / failures_per_hour
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(10 <= time_to_error_s <= 60, "Illustrative raw-error interval should be tens of seconds")
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fit_per_mbit_str = fmt(ser_fit_per_mbit, precision=0, commas=False)
     time_to_error_str = fmt_time(round(time_to_error_s), 'second', precision=0, commas=False, style='word')
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
@@ -337,7 +378,7 @@ The raw memory bit-error rates in that HBM soft-error budget justify ECC, but th
 #| echo: false
 #| label: fault-tolerance-mtbf-cascade
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CLUSTER MTBF CASCADE — WORKED EXAMPLE (LEGO)
+# │ CLUSTER MTBF CASCADE — WORKED EXAMPLE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-worked-example-cluster-
 # │          mtbf-calculation-9255. Drives the Steps 1-3 display equations and the
@@ -358,7 +399,7 @@ from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_rate, fmt_time
 from mlsysim.physics import calc_mtbf_node
 
 class FailureCascadeExample:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.FullSystemFailures10K
     fleet_gpus = scn.n_devices
     gpu_mttf = scn.component_mttf["gpu"].to(hour).magnitude
@@ -374,7 +415,7 @@ class FailureCascadeExample:
     psus_required = psus_per_node - psu_redundancy
     ref_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scn.result
     l_gpu = r.component_rates["gpu"]
     l_pcie = r.component_rates["pcie"]
@@ -397,7 +438,7 @@ class FailureCascadeExample:
     )
     rail_mtbf_h = (rail_node_mtbf / nodes_10k).to(hour).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < l_gpu < 1, "per-GPU failure rate must be a small positive value")
     check(l_power == 0, "DGX H100 PSUs are 4+2 redundant: no single-PSU term in the series sum")
     check(2.0 < mtbf_h < 5.0, "10k-GPU cluster MTBF should be a few hours")
@@ -405,7 +446,7 @@ class FailureCascadeExample:
     check(per_week > per_day > 1, "weekly failures must exceed daily, both above one")
     check(9 < fleet_gpus / ref_gpus < 11, "prose says 'roughly ten times' the reference cluster")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fleet_gpus_str = fmt(fleet_gpus, precision=0)
     ref_gpus_str = fmt(ref_gpus, precision=0)
     gpu_mttf_hours_str = fmt_time(gpu_mttf, "hour", precision=0, commas=True, style="word")
@@ -489,7 +530,7 @@ Two running scenarios carry the rest of the chapter. The `{python} FailureCascad
 #| echo: false
 #| label: cluster-mtbf-scaling-table
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CLUSTER MTBF SCALING TABLE (LEGO)
+# │ CLUSTER MTBF SCALING TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-cluster-mtbf-scaling — GPU-only MTBF and failures-per-day rows
 # │          across seven cluster sizes.
@@ -527,23 +568,23 @@ def _fpd_cell(v):
     return fmt(v, precision=1, commas=False)
 
 class ClusterMtbfScaling:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.GpuFailureLadder
     gpu_mttf_h = scn.component_mtbf.to(hour).magnitude
     sizes = scn.sizes
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     cluster_mtbf_h = []
     failures_per_day = []
     for _n in sizes:
         cluster_mtbf_h.append(scn.intervals[_n].to(hour).magnitude)
         failures_per_day.append(scn.failures_per_day[_n])
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "1,000-GPU MTBF must be 50h and 10,000-GPU MTBF must be 5h")
     check(abs(failures_per_day[5] - 4.8) < 0.01, "10,000-GPU failure rate must be 4.8 failures/day")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hrs_str = fmt_time(round(gpu_mttf_h) * hour, hour, precision=0, commas=True, style="word")
     n0_str, n1_str, n2_str, n3_str, n4_str, n5_str, n6_str = [fmt_int(_n) for _n in sizes]
     mtbf0_str, mtbf1_str, mtbf2_str, mtbf3_str, mtbf4_str, mtbf5_str, mtbf6_str = [_mtbf_cell(_v) for _v in cluster_mtbf_h]
@@ -566,7 +607,7 @@ class ClusterMtbfScaling:
 #| echo: false
 #| label: published-failure-rates
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PUBLISHED FAILURE RATES (LEGO)
+# │ PUBLISHED FAILURE RATES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: The Kokolis/Llama 3 paragraph below and @fig-published-failure-rates.
 # │
@@ -581,22 +622,22 @@ from mlsysim import Literature, Models
 from mlsysim.fmt import check, fmt, fmt_count, fmt_time
 
 class PublishedFailureRates:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     kokolis_16k_mttf_h = 1.8  # Kokolis et al. (2025), Revisiting Reliability in Large-Scale Machin...
     llama_gpus = Models.Language.Llama3_405B.training_accelerators_ref.magnitude
     llama_interruptions = float(Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions)
     llama_days = float(Literature.TrainingRuns.Llama3_405B_SnapshotDays)
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     llama_mttf_h = llama_days * 24 / llama_interruptions
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs(16384.0 - llama_gpus) < 1, "Kokolis projection and Llama 3 run must share a job size"
     )  # Kokolis et al. (2025), Revisiting Reliability in Large-Scale Machin...
     check(1.5 < kokolis_16k_mttf_h < 2.0 and 2.5 < llama_mttf_h < 3.5, "prose brackets the cadence at 'roughly two to three hours'")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kokolis_16k_mttf_attr_str = fmt_time(kokolis_16k_mttf_h, "hour", precision=1, style="word", attributive=True)
     llama_mttf_attr_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word", attributive=True)
     llama_mttf_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word")
@@ -794,7 +835,7 @@ Because the three axes are independent, a single fault sits on all three at once
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEASURED INTERRUPTION ROOT CAUSES (LEGO)
+# │ MEASURED INTERRUPTION ROOT CAUSES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Paragraph opening the failure taxonomy and
 # │          @fig-llama3-interruptions.
@@ -819,17 +860,16 @@ def _by_category(rows):
 def _component(rows, name):
     return next(r["interruption_count"] for r in rows if r["component"] == name)
 
-# ┌── LEGO ───────────────────────────────────────────────
 class InterruptionCauses:
     """Root causes of unexpected interruptions in Llama 3 405B pretraining."""
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     rows = viz.load_series("vol2/07_fault_tolerance/data/llama3_interruptions.csv").entries
     total_ref = float(Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions)
     days = float(Literature.TrainingRuns.Llama3_405B_SnapshotDays)
     gpus = Models.Language.Llama3_405B.training_accelerators_ref.magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total = sum(r["interruption_count"] for r in rows)
     cats = _by_category(rows)
     gpu_share = cats["GPU"] / total
@@ -839,7 +879,7 @@ class InterruptionCauses:
     dependency = _component(rows, "Dependency")
     sdc = _component(rows, "Silent Data Corruption")
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total == total_ref, f"Table 5 counts must sum to the registry total {total_ref}, got {total}.")
     check(0.6 <= gpu_share <= 0.7, f"Prose says GPU components caused about two-thirds, got {gpu_share:.2f}.")
     check(
@@ -852,7 +892,7 @@ class InterruptionCauses:
     check(sum(cats.values()) == total, "The categories named in prose must account for every interruption.")
     check(software + dependency == cats["Dependency"], "Prose splits software into bugs and dependency failures.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_str = fmt_int(total)
     days_str = fmt(days, precision=0)
     gpus_str = fmt(gpus, precision=0)
@@ -994,7 +1034,7 @@ The highlighted rack in @fig-failure-domains contains nodes that share a top-of-
 #| echo: false
 #| label: tpuv4-war-story-scale
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TPUv4 WAR-STORY SCALE (LEGO)
+# │ TPU V4 WAR-STORY SCALE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: War story "The supercomputer that swapped in spare cubes" below.
 # │
@@ -1006,11 +1046,13 @@ from mlsysim import Systems
 from mlsysim.fmt import check, fmt
 
 class TpuV4WarStoryScale:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pod_chips = Systems.Pods.TPUv4_4096.chips
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the registry chip count directly.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pod_chips > 1000, "war story describes a multi-thousand-chip pod")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pod_chips_str = fmt(pod_chips, precision=0)
 ```
 
@@ -1095,8 +1137,19 @@ The practical implication for ML systems is that fleet-wide failure rates can de
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
+# │ BATHTUB CURVE (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-bathtub-curve.
+# │ Goal:    Show the three regimes of hardware failure rate over component age.
+# │ Show:    Infant mortality, a constant useful-life floor labeled h = 1/MTTF
+# │          with the registry GPU MTTF, and wear-out.
+# │ How:     Piecewise curve: exponential decay, a flat floor, then an
+# │          exponential rise joined at the floor; regime bands shaded and
+# │          labeled.
+# │ Note:    Provenance: constructed three-regime reliability hazard schematic
+# │          (infant mortality, constant random-failure floor, and wear-out
+# │          exponential rise).
 # │ Provenance: Constructed three-regime reliability hazard schematic (infant mortality,
-# │             constant random-failure floor, and wear-out exponential rise).
 # └─────────────────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
 import numpy as np
@@ -1238,7 +1291,7 @@ In the Google training telemetry presented by @dean2024mlsys, @fig-sdc-training-
 #| echo: false
 #| label: sdc-chapter-cluster
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SDC CADENCE ON THE CHAPTER CLUSTER (LEGO)
+# │ SDC CADENCE ON THE CHAPTER CLUSTER
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-ft-sdc-verification-fleet-scale opening paragraph, before the
 # │          "SDC risk accumulation" notebook scales the estimate tenfold.
@@ -1253,19 +1306,19 @@ from mlsysim import Systems
 from mlsysim.fmt import check, fmt, fmt_int, fmt_time
 
 class SdcChapterCluster:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.SdcExposure10K  # illustrative generic SDC rate, 2 s step, three-month run
     n_gpus = scn.n_devices
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     hours_between = scn.interval.to(hour).magnitude
     run_events = scn.run_events
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(90 < hours_between < 110, "10,000-GPU SDC interval should be about 100 hours")
     check(15 < run_events < 30, "a three-month run should see about twenty events")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
     hours_between_str = fmt_time(round(hours_between), "hour", precision=0, commas=False, style="word")
     run_events_str = fmt_int(round(run_events))
@@ -1276,28 +1329,41 @@ Even a small per-GPU SDC rate accumulates across repeated synchronous steps, and
 ```{python}
 #| echo: false
 #| label: sdc-prob-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SILENT DATA CORRUPTION IN GLOBAL COLLECTIVES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-fault-tolerance-napkin-math-sdc-certainty in
+# │          @sec-ft-sdc-verification-fleet-scale.
+# │ Goal:    Show that a rare per-GPU silent-corruption rate becomes a
+# │          near-certainty across a large collective.
+# │ Show:    Cluster size, step time, the per-GPU-hour SDC rate, GPU-hours of
+# │          exposure per step, the per-step probability, and the steps and
+# │          hours between events.
+# │ How:     Scenarios.SdcExposure100K: exposure = GPUs x step time; per-step
+# │          probability from the event rate; interval is its reciprocal.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_time
 
 class SDCCollective:
     """The risk of silent corruption in global collectives."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.SdcExposure100K  # ten times the chapter cluster
     n_gpus = scn.n_devices
     p_sdc_per_gpu_hr = scn.event_rate  # illustrative generic SDC-rate assumption
     training_step_s = round(scn.step_time.to(second).magnitude)  # illustrative step time
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _sdc_exp = round(math.log10(float(p_sdc_per_gpu_hr)))
     exposure_gpu_hr = scn.exposure  # aggregate GPU-hours per step
     p_step_sdc = scn.p_step
     expected_steps = scn.steps_between
     expected_hours = scn.interval.to(hour).magnitude
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(p_step_sdc > 0.00005, f"Prob {p_step_sdc:.6f} unexpected")
     check(abs(exposure_gpu_hr - 55.56) < 0.1, f"Expected ~55.6 GPU-hours exposure, got {exposure_gpu_hr:.2f}")
     check(abs(float(p_sdc_per_gpu_hr) / 10**_sdc_exp - 1) < 1e-9, "SDC rate must be an exact power of ten to render as 10^k")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prob_pct_str = fmt_percent(p_step_sdc, precision=4, commas=False, style='prose')
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
     n_gpus_k_str = fmt_text(fmt_int(n_gpus // 1000), "k")
@@ -1424,7 +1490,7 @@ where $\FaultToleranceInvestment$ is the amount of protection bought, a design v
 #| echo: false
 #| label: hot-spare-breakeven
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HOT-SPARE BREAK-EVEN (LEGO)
+# │ HOT-SPARE BREAK-EVEN
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-economic-framework-
 # │          fault-tolerance-investment-e032, worked instance of
@@ -1441,20 +1507,20 @@ from mlsysim import Infrastructure, Systems
 from mlsysim.fmt import check, fmt, fmt_time, fmt_usd
 
 class HotSpareBreakeven:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.HotSpareNode10K  # full-system cascade cadence on the 10,000-GPU cluster
     gpus_per_node = scn.spare_devices
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     spare_cost_day = scn.spare_cost_per_day.to(USD).magnitude  # one node held idle all day
     value_per_min_day = scn.value_per_minute.to(USD).magnitude  # one minute shaved per failure
     breakeven_s = scn.breakeven.to(second).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(breakeven_s < 60, "at fleet scale a spare should pay back within a minute saved per failure")
     check(value_per_min_day > spare_cost_day, "one minute saved per failure must outweigh one idle node")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
     spare_cost_day_usd_str = fmt_usd(round(spare_cost_day), precision=0)
     value_per_min_day_usd_str = fmt_usd(round(value_per_min_day, -2), precision=0)
@@ -1501,7 +1567,7 @@ $$ \OptimalCheckpointInterval = \sqrt{2 \cdot \CheckpointWriteTime \cdot \System
 #| echo: false
 #| label: young-daly-checkpoint-state
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RESUMABLE CHECKPOINT STATE (LEGO)
+# │ RESUMABLE CHECKPOINT STATE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-young-daly, the T_write paragraph below.
 # │
@@ -1514,20 +1580,20 @@ from mlsysim import Models, ReferenceStats
 from mlsysim.fmt import check, fmt
 
 class YoungDalyCheckpointState:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
     params_70b = Models.Language.Llama3_70B.parameters
     params_175b = Models.Language.GPT3.parameters
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ckpt_70b_tb = (params_70b * ckpt_bpp).to(TB).magnitude
     ckpt_175b_tb = (params_175b * ckpt_bpp).to(TB).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.9 < ckpt_70b_tb < 1.0, "70B checkpoint must 'approach a terabyte'")
     check(ckpt_175b_tb > 2.0, "175B checkpoint must 'exceed two terabytes'")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
 ```
 
@@ -1541,23 +1607,42 @@ $\CheckpointWriteTime$ in distributed ML training is not the time to flush a sma
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Checkpointing section — Adam state and shard sizing.
-# │ Note: resumable checkpoint = 14 B/param (bf16 weights 2 + fp32 master 4
-# │       + fp32 Adam moments 8); gradients and activations are not saved.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT SIZE AND WRITE TIME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Checkpointing section — Adam state and shard sizing: the Adam-state
+# │          footnote in @sec-fault-tolerance-young-daly and the write-time
+# │          input in
+# │          @sec-fault-tolerance-reliability-reliability-checkpoint-interval-failure-analysis-c28d.
+# │ Goal:    Size the GPT-3 resumable checkpoint, its Adam moments, and its
+# │          per-worker shard, and time one write.
+# │ Show:    GPT-3 parameter count, checkpoint and Adam-moment sizes, shard size
+# │          per worker, aggregate write bandwidth, and checkpoint write time.
+# │ How:     calc_checkpoint_size on the registry parameter count; Adam moments
+# │          = 2 x FP32 bytes per parameter; write time = checkpoint bytes over
+# │          the registry aggregate write bandwidth.
+# │ Note:    Resumable checkpoint = 14 B/param (bf16 weights 2 + fp32 master 4 +
+# │          fp32 Adam moments 8); gradients and activations are not saved.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_checkpoint_size
 from mlsysim import *
 
 class FaultToleranceCheckpointRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.GPT3
-    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
-    gpt3_adam_bytes = (m.parameters.to(param).magnitude * 2 * BYTES_FP32).to(byte)  # m and v moments
     n_workers = Systems.Clusters.Training_1K.total_accelerators
     aggregate_ckpt_bw = float(Systems.Reliability.Recovery.checkpoint_write_bw_gbs) * (GB / second)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
+    gpt3_adam_bytes = (m.parameters.to(param).magnitude * 2 * BYTES_FP32).to(byte)  # m and v moments
     ckpt_write = (gpt3_ckpt_bytes / aggregate_ckpt_bw).to(second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpt3_adam_bytes < gpt3_ckpt_bytes, "Adam moments must be a subset of the checkpoint")
     check(22 < ckpt_write.to(second).magnitude < 27, f"GPT-3 checkpoint write should be ~24.5 s, got {ckpt_write.to(second).magnitude:.1f}")
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpt3_adam_tb_str = fmt_memory(gpt3_adam_bytes, unit=TB, precision=1, commas=False)
@@ -1588,7 +1673,7 @@ The Young-Daly interval of @eq-ft-young-daly-interval needs two inputs, the syst
 #| echo: false
 #| label: checkpoint-tradeoff-inputs
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHECKPOINT TRADE-OFF INPUTS (LEGO)
+# │ CHECKPOINT TRADE-OFF INPUTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-checkpoint-tradeoff and its caption.
 # │
@@ -1606,22 +1691,22 @@ from mlsysim.physics import calc_checkpoint_size
 from mlsysim.fmt import check, fmt_time
 
 class CheckpointTradeoffInputs:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.Gpt3CheckpointInterval10K  # 14 B/param; MTBF from Scenarios.FullSystemFailures10K
     n_gpus = Scenarios.FullSystemFailures10K.n_devices
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scn.result
     t_write_h = r.write_time.to(hour).magnitude
     mtbf_h = r.mtbf.to(hour).magnitude
     tau_opt_h = r.interval.to(hour).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(3.5 < mtbf_h < 4.2, "full-system MTBF should match the worked cascade (~3.87 h)")
     check(12 < tau_opt_h * 60 < 15, "tau_opt should match the Young-Daly notebook (~13.8 min)")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False)
     mtbf_h_str = fmt_time(mtbf_h, "hour", precision=1, commas=False)
     tau_opt_min_str = fmt_time(round(tau_opt_h * 60), "minute", precision=0, commas=False)
@@ -1647,21 +1732,21 @@ from mlsysim import *
 from mlsysim.physics import calc_young_daly_interval
 
 class YoungDalyOptimal:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.Gpt3CheckpointInterval10K  # 14 B/param; worked cascade MTBF at the 2 dp the chapter displays
     hourly_interval = 1 * hour
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scn.result
     t_write = r.write_time
     mtbf = r.mtbf
     tau_opt = r.interval
     overhead_pct = r.waste * 100
     hourly_overhead_pct = scn.waste_at(hourly_interval) * 100
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(12 < tau_opt.to(minute).magnitude < 15, f"Interval {tau_opt.to(minute).magnitude:.1f}m outside expected range")
     check(hourly_overhead_pct > overhead_pct, "Hourly checkpointing should waste more than optimal")
     check(abs(tau_opt.to(hour).magnitude / CheckpointTradeoffInputs.tau_opt_h - 1) < 0.01, "notebook interval must match @fig-checkpoint-tradeoff")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write, second, precision=None, commas=False)
     mtbf_h_str = fmt_time(mtbf, hour, precision=2, commas=False, style='word')
     mtbf_s_str = fmt_time(mtbf, second, precision=0, commas=False)
@@ -1837,7 +1922,7 @@ A synchronous save pauses every accelerator in the job for the full remote write
 #| echo: false
 #| label: checkpoint-overhead-by-model-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHECKPOINT OVERHEAD BY MODEL TYPE (LEGO)
+# │ CHECKPOINT OVERHEAD BY MODEL TYPE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-checkpoint-overhead-by-model immediately below this cell.
 # │
@@ -1982,7 +2067,7 @@ Writing a checkpoint to node-local NVMe makes the save fast, but if the node its
 #| echo: false
 #| label: checkpoint-placement-restore
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHECKPOINT PLACEMENT AND RESTORE PATH (LEGO)
+# │ CHECKPOINT PLACEMENT AND RESTORE PATH
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: §Checkpoint storage and recovery paragraph below; reused by the
 # │          recovery-time-budget notebook's T_load bullet.
@@ -1999,25 +2084,25 @@ from mlsysim.physics import calc_checkpoint_size
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
 
 class CheckpointPlacementRestore:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ckpt_bytes = calc_checkpoint_size(Models.Language.GPT3.parameters)  # 14 B/param resumable checkpoint
     n_gpus = Systems.Clusters.Training_1K.total_accelerators
     gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
     nvme_bw = Systems.Storage.LocalNvmeTrainingTypical.bandwidth
     shared_bw = float(Systems.Reliability.Recovery.checkpoint_write_bw_gbs) * (GB / second)
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_nodes = n_gpus // gpus_per_node
     node_share = ckpt_bytes / n_nodes
     t_local = (node_share / nvme_bw).to(second)
     t_shared = (ckpt_bytes / shared_bw).to(second)
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_nodes * gpus_per_node == n_gpus, "reference cluster must be a whole number of nodes")
     check(t_local < t_shared, "parallel local reads must beat one shared aggregate read")
     check(3 < t_local.to(second).magnitude < 5, "per-node local restore should take about 4 s")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_nodes_str = fmt(n_nodes, precision=0)
     node_share_gb_str = fmt_memory(node_share, unit=GB, precision=1, commas=False)
     nvme_bw_str = fmt_bandwidth(nvme_bw, unit=GB / second, precision=0, commas=False)
@@ -2091,20 +2176,38 @@ Sharded checkpointing\index{Checkpointing!sharded}[^fn-sharded-checkpoint-state]
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Sharded checkpointing prose and footnote below.
-# │ Note: 14 B/param resumable checkpoint (no gradients or activations).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SHARDED CHECKPOINT SIZES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Sharded checkpointing prose and footnote below, in
+# │          @sec-fault-tolerance-reliability-reliability-sharded-checkpointing-58d0;
+# │          @tbl-cold-vs-warm-restart in
+# │          @sec-fault-tolerance-reliability-warm-vs-cold-restart.
+# │ Goal:    Show how sharding divides the GPT-3 checkpoint across the 1,000-GPU
+# │          cluster.
+# │ Show:    GPT-3 parameter count, checkpoint size, worker count, and
+# │          per-worker shard size.
+# │ How:     calc_checkpoint_size on the registry parameter count, divided by
+# │          the registry cluster size.
+# │ Note:    14 B/param resumable checkpoint (no gradients or activations).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_checkpoint_size
 from mlsysim import Models, Hardware
 from mlsysim.fmt import fmt, fmt_memory
 
 class FaultToleranceShardRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.GPT3
-    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
     n_workers = Systems.Clusters.Training_1K.total_accelerators
     from mlsysim.fmt import fmt
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant to guard: sizes follow from the registry checkpoint helper without a prose bound here.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpt3_shard_gb_str = fmt_memory(gpt3_ckpt_bytes / n_workers, unit=GB, precision=1, commas=False)
@@ -2168,8 +2271,21 @@ Even when a process passes liveness and progress probes, loss spike\index{Loss s
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING FAILURE SIGNATURES (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-training-failure-signatures.
+# │ Goal:    Show the loss-curve signatures that distinguish healthy training
+# │          from gradient explosion, plateau, and NaN divergence.
+# │ Show:    Four small multiples on a shared loss axis: normal training, a
+# │          gradient spike with recovery, a plateau with its gap to healthy,
+# │          and a divergence halted by a NaN check.
+# │ How:     Seeded synthetic exponential-decay curves with injected spike,
+# │          plateau, and drifting oscillation; the healthy curve is drawn
+# │          faintly behind each pathology.
+# │ Note:    Provenance: constructed four-panel synthetic training-loss
+# │          trajectories (seeded exponential decay baseline vs gradient spike,
+# │          NaN divergence, and plateau).
 # │ Provenance: Constructed four-panel synthetic training-loss trajectories (seeded
-# │             exponential decay baseline vs gradient spike, NaN divergence, and plateau).
 # └─────────────────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
 import numpy as np
@@ -2325,11 +2441,27 @@ Each safeguard in that cold-restart sequence, from container launch and shard re
 ```{python}
 #| echo: false
 #| label: lego-recovery-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RECOVERY TIME BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-fault-tolerance-recovery-time-budget in
+# │          @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d;
+# │          @tbl-cold-vs-warm-restart in
+# │          @sec-fault-tolerance-reliability-warm-vs-cold-restart.
+# │ Goal:    Price one cold restart and the daily time it costs at 1,000 and
+# │          10,000 GPUs.
+# │ Show:    Detection, restart, reload, and warm-up times and their total; read
+# │          bandwidths; failure interval, failures per day, daily loss, and
+# │          overhead at each scale; wasted GPU-hours at 10,000 GPUs.
+# │ How:     Scenarios.Gpt3RecoveryBudget1K and Gpt3RecoveryBudget10K
+# │          (RecoveryProfile.cold_restart_time inside RecoveryBudgetModel)
+# │          supply the terms, failure intervals, and daily losses.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.physics import calc_mtbf_cluster, calc_checkpoint_size
 
 class RecoveryBudget:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn_1k = Scenarios.Gpt3RecoveryBudget1K  # 14 B/param checkpoint, GPU-only failure rate
     scn_10k = Scenarios.Gpt3RecoveryBudget10K
     recovery = scn_1k.recovery
@@ -2338,7 +2470,7 @@ class RecoveryBudget:
     n_gpus_1k = scn_1k.n_devices
     n_gpus_10k = scn_10k.n_devices
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # One source for the four-term budget: the preemption overhead in fleet
     # orchestration and the runtime-goodput composition call the same helper
     # (RecoveryProfile.cold_restart_time, inside RecoveryBudgetModel).
@@ -2353,7 +2485,7 @@ class RecoveryBudget:
     overhead_pct_10k = r_10k.day_share * 100
     waste_gpu_hours_10k = r_10k.gpu_hours_per_day
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_total.to(minute).magnitude - 6.4) < 0.1, f"Expected ~6.4 min total recovery time, got {t_total.to(minute).magnitude:.1f}")
     check(t_total < 30 * minute, "Recovery time should be under 30 min")
     check(
@@ -2364,7 +2496,7 @@ class RecoveryBudget:
     check(22 < t_load.to(second).magnitude < 27, f"Aggregate checkpoint load should be ~24.5 s, got {t_load.to(second).magnitude:.1f}")
     check(abs(daily_loss_10k.to(minute).magnitude - 31.0) < 2.0, f"10k daily loss ({daily_loss_10k.to(minute).magnitude:.1f} min)")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_total_min_str = fmt_time(t_total, unit=minute, precision=1, commas=False)
     t_detect_s_str = fmt_time(t_detect, second, precision=0, commas=False)
     t_restart_min_str = fmt_time(t_restart, minute, precision=0, commas=False)
@@ -2389,17 +2521,35 @@ class RecoveryBudget:
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Recovery time budget notebook below.
-# │ Note: 14 B/param resumable checkpoint (no gradients or activations).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RECOVERY NOTEBOOK CHECKPOINT SIZES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Recovery time budget notebook below
+# │          (@nbk-fault-tolerance-recovery-time-budget);
+# │          @tbl-cold-vs-warm-restart.
+# │ Goal:    Give the model and checkpoint sizes the recovery notebook starts
+# │          from.
+# │ Show:    GPT-3 parameter count, checkpoint size, per-worker shard size, and
+# │          worker count.
+# │ How:     calc_checkpoint_size on the registry parameter count, divided by
+# │          the registry cluster size.
+# │ Note:    14 B/param resumable checkpoint (no gradients or activations).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_checkpoint_size
 from mlsysim import *
 
 class FaultToleranceRecoveryRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.GPT3
-    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
     n_workers = Systems.Clusters.Training_1K.total_accelerators
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant to guard: sizes follow from the registry checkpoint helper without a prose bound here.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpt3_shard_gb_str = fmt_memory(gpt3_ckpt_bytes / n_workers, unit=GB, precision=1, commas=False)
@@ -2460,7 +2610,7 @@ This automation removes the human page-diagnose-repair cycle from the recovery p
 #| echo: false
 #| label: llama3-recovery-record
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ LLAMA 3 RECOVERY RECORD (LEGO)
+# │ LLAMA 3 RECOVERY RECORD
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: war story ws-fault-tolerance-llama3-failure-cadence.
 # │
@@ -2476,18 +2626,18 @@ from mlsysim.fmt import check, fmt_percent
 class Llama3RecoveryRecord:
     """Recovery outcome of the Llama 3 405B pretraining snapshot (Dubey et al. 2024)."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     effective_time_fraction = float(Literature.TrainingRuns.Llama3_405B_EffectiveTrainingTimeFraction)
     manual_interventions = float(Literature.TrainingRuns.Llama3_405B_ManualInterventions)
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # (no derived values; both figures are quoted directly)
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(manual_interventions == 3, "Prose spells out 'only three times'")
     check(effective_time_fraction >= 0.9, f"Prose says more than 90 percent effective time, got {effective_time_fraction}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     effective_time_pct_str = fmt_percent(effective_time_fraction, precision=0, style='prose')
 ```
 
@@ -2529,17 +2679,31 @@ Straggler mitigation strategies\index{Straggler!mitigation strategies}\index{Str
 ```{python}
 #| echo: false
 #| label: lego-straggler-tax
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE STRAGGLER TAX
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-fault-tolerance-straggler-tax in
+# │          @sec-fault-tolerance-reliability-reliability-distinguishing-stragglers-failures-285d.
+# │ Goal:    Show that one half-speed GPU halves synchronous throughput for the
+# │          whole cluster.
+# │ Show:    Cluster size, normal and straggler step times, the straggler's
+# │          share of GPUs, the throughput loss, and the hourly fleet cost
+# │          attributed to the lost throughput.
+# │ How:     Scenarios.HalfSpeedStraggler1K: the synchronous step waits for the
+# │          slowest worker; idle cost = GPUs x GPU-hour rate x lost throughput
+# │          fraction for one hour.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_usd
 
 class StragglerTax:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.HalfSpeedStraggler1K
     n_gpus = scn.n_devices
     normal_step_s = scn.step_time.to(second).magnitude
     throttle_factor = scn.slow_speed  # straggler runs at 50% speed
     gpu_cost_per_hour = scn.device_hour_rate.to(USD / hour).magnitude
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     straggler_step_s = scn.slow_step.to(second).magnitude
     healthy_gpus = n_gpus - 1
     effective_speed = 1 / straggler_step_s
@@ -2547,12 +2711,12 @@ class StragglerTax:
     throughput_loss_pct = (1 - scn.throughput) * 100
     wasted_cost_per_hour = scn.idle_cost.to(USD).magnitude
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(straggler_step_s > normal_step_s, "Straggler must be slower")
     check(abs(throughput_loss_pct - 50.0) < 0.01, f"Expected 50% throughput loss, got {throughput_loss_pct}")
     check(abs(wasted_cost_per_hour - 1024.0) < 0.1, f"Expected $1024/hr wasted cost, got {wasted_cost_per_hour}")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
     normal_step_str = fmt(normal_step_s, precision=0, commas=False)
     throttle_pct_str = fmt_percent(round(throttle_factor * 100) / 100, precision=0, commas=False, style='prose')
@@ -2608,7 +2772,7 @@ Verify your understanding of how detection latency and recovery strategy trade a
 #| echo: false
 #| label: elastic-recovery-node-loss
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ ELASTIC RECOVERY NODE LOSS (LEGO)
+# │ ELASTIC RECOVERY NODE LOSS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-elastic-training-4f87 opener.
 # │
@@ -2620,17 +2784,17 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_percent
 
 class ElasticNodeLoss:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     job_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
     gpus_per_node = Scenarios.DenseLLMPretrainingReference.system.node.accelerators_per_node
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     survivors = job_gpus - gpus_per_node
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(survivors == 1016, "prose quotes 1,016 surviving GPUs")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     job_gpus_str = fmt(job_gpus, precision=0)
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
     survivors_str = fmt(survivors, precision=0)
@@ -2844,7 +3008,7 @@ State resharding adds further complexity when using sharded model parallelism (Z
 #| echo: false
 #| label: spot-recovery-prices
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SPOT RECOVERY PRICES (LEGO)
+# │ SPOT RECOVERY PRICES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-spot-instance-arbitrage-68ad.
 # │
@@ -2857,14 +3021,17 @@ from mlsysim import Infrastructure
 from mlsysim.fmt import check, fmt_usd
 
 class SpotRecoveryPrices:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     spot = Infrastructure.Pricing.Fleet.SpotGpuHourRef.rate.to(USD / hour).magnitude
     on_demand = Infrastructure.Pricing.Fleet.GpuHourRef.rate.to(USD / hour).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format the two registry prices directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < spot < on_demand, "spot capacity must be cheaper than on-demand capacity")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     spot_usd_str = fmt_usd(spot, precision=2, commas=False, per="GPU-hour")
     on_demand_usd_str = fmt_usd(on_demand, precision=0, commas=False, per="GPU-hour")
 ```
@@ -2955,7 +3122,7 @@ Redundancy buys availability only when replica placement and spare capacity matc
 #| echo: false
 #| label: replica-availability
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ REPLICA AVAILABILITY (LEGO)
+# │ REPLICA AVAILABILITY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-availability-redundancy worked values and the margin ladder.
 # │
@@ -2967,22 +3134,22 @@ Redundancy buys availability only when replica placement and spare capacity matc
 from mlsysim.fmt import check, fmt_percent, fmt_time
 
 class ReplicaAvailability:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn1, scn2, scn3 = Scenarios.ServingReplica99, Scenarios.ServingReplicas99x2, Scenarios.ServingReplicas99x3
     a_single = scn1.availability  # per-replica availability
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a2 = scn2.any_up
     a3 = scn3.any_up
     down1_h = scn1.replicated_downtime_per_year.to(hour).magnitude
     down2_h = scn2.replicated_downtime_per_year.to(hour).magnitude
     down3_h = scn3.replicated_downtime_per_year.to(hour).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
-    check(down1_h > down2_h > down3_h > 0, "each replica must cut downtime")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6, "margin ladder shows 52.6 minutes and 31.5 s for two and three replicas")
     check(3.6 < down1_h / 24 < 3.7, "margin ladder shows 3.65 days for one replica")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a1_pct_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
     a2_pct_str = fmt_percent(a2, precision=2, commas=False, style="prose")
     a3_pct_str = fmt_percent(a3, precision=4, commas=False, style="prose")
@@ -3052,23 +3219,23 @@ from mlsysim.core.units import second
 from mlsysim.fmt import check, fmt_int, fmt_range, fmt_time
 
 class HealthCheckDetection:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scn = Scenarios.InferenceReadinessProbe
     interval_s = scn.interval.to(second).magnitude  # probe interval
     timeout_s = scn.timeout.to(second).magnitude  # per-probe timeout
     fail_threshold = scn.failure_threshold  # consecutive missed probes before removal
     success_threshold = scn.success_threshold  # consecutive clean probes before readmission
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _earliest, _latest = scn.detection_window
     detect_min_s = _earliest.to(second).magnitude
     detect_max_s = _latest.to(second).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(detect_min_s == 12, f"Expected 12 s earliest removal, got {detect_min_s}")
     check(detect_max_s == 17, f"Expected 17 s latest removal, got {detect_max_s}")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     interval_str = fmt_time(interval_s, second, precision=0, commas=False)
     timeout_str = fmt_time(timeout_s, second, precision=0, commas=False)
     fail_threshold_str = fmt_int(fail_threshold)
@@ -3115,7 +3282,7 @@ Retrying a failed image classification request on another replica loses no sessi
 #| echo: false
 #| label: kv-cache-live-state
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ KV-CACHE LIVE STATE (LEGO)
+# │ KV-CACHE LIVE STATE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: [^fn-kv-cache-resilience] below (serving fault tolerance).
 # │
@@ -3129,17 +3296,17 @@ from mlsysim import Models
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_text
 
 class KvCacheLiveState:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.Llama3_70B
     kv_bytes = BYTES_FP16  # BF16 and FP16 are both 2 bytes per element
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     kv_gqa = m.get_kv_cache_size(seq_len=m.context_length, batch_size=1, precision=kv_bytes)
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < kv_gqa.to(GB).magnitude < 45, "footnote quotes about 43 GB per conversation")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_k_str = fmt_text(fmt_int(m.context_length // 1024), "K")
     kv_gqa_str = fmt_memory(round(kv_gqa.to(GB).magnitude) * GB, unit=GB, precision=0)
 ```
@@ -3204,7 +3371,7 @@ Model fallback turns quality into an explicit availability lever by maintaining 
 #| echo: false
 #| label: model-fallback-cascade
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MODEL FALLBACK CASCADE (LEGO)
+# │ MODEL FALLBACK CASCADE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-model-fallback-bc6e prose below.
 # │
@@ -3216,7 +3383,7 @@ from mlsysim import Literature, Models
 from mlsysim.fmt import check, fmt, fmt_percent
 
 class ModelFallbackCascade:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     vit_params_m = Models.Vision.ViT_Large.parameters.to(param).magnitude / 1e6
     effnet_params_m = Models.Vision.EfficientNetB4.parameters.to(param).magnitude / 1e6
     mobilenet_params_m = Models.Vision.MobileNetV3_Large.parameters.to(param).magnitude / 1e6
@@ -3224,14 +3391,14 @@ class ModelFallbackCascade:
     effnet_top1 = float(Literature.Benchmarks.EfficientNetB4ImageNetTop1)
     mobilenet_top1 = float(Literature.Benchmarks.MobileNetV3LargeImageNetTop1)
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # (no derived values; each rung is a named registry entity)
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(vit_params_m > effnet_params_m > mobilenet_params_m, "each fallback rung must be smaller")
     check(vit_top1 > effnet_top1 > mobilenet_top1, "each fallback rung must trade accuracy for cost")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     vit_params_str = fmt(vit_params_m, precision=0)
     effnet_params_str = fmt(effnet_params_m, precision=0)
     mobilenet_params_str = fmt(mobilenet_params_m, precision=1)
@@ -3469,7 +3636,7 @@ For fleet recovery, the most valuable experiments inject faults at the level whe
 #| echo: false
 #| label: opt175b-case-study
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ OPT-175B CASE STUDY (LEGO)
+# │ OPT-175B CASE STUDY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Case-studies opener and
 # │          @sec-fault-tolerance-reliability-reliability-largescale-llm-training-fault-tolerance-f4aa.
@@ -3484,7 +3651,7 @@ from mlsysim import Hardware, Literature
 from mlsysim.fmt import check, fmt, fmt_percent
 
 class Opt175BCaseStudy:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpus = float(Literature.TrainingRuns.Opt175BGpus)
     manual_restarts = float(Literature.TrainingRuns.Opt175BManualRestarts)
     auto_restarts = float(Literature.TrainingRuns.Opt175BAutomaticRestarts)
@@ -3492,14 +3659,14 @@ class Opt175BCaseStudy:
     tflops_per_gpu = float(Literature.TrainingRuns.Opt175BTflopsPerGpu)
     a100_peak_tflops = Hardware.Cloud.A100.compute.peak_flops.to(TFLOPs / second).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak_fraction = tflops_per_gpu / a100_peak_tflops
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.45 < peak_fraction < 0.50, "prose says 'near 50 percent of FP16 peak'")
     check(manual_restarts < auto_restarts, "paper: more automatic than manual restarts")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_str = fmt(gpus, precision=0)
     manual_restarts_str = fmt(manual_restarts, precision=0)
     auto_restarts_str = fmt(auto_restarts, precision=0)
@@ -3524,7 +3691,7 @@ Recovery procedures also had to account for loss spikes associated with numerica
 #| echo: false
 #| label: tpuv4-pod-cubes
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TPUv4 POD CUBES (LEGO)
+# │ TPU V4 POD CUBES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-google-tpu-pod-resilience.
 # │
@@ -3536,17 +3703,17 @@ from mlsysim import Systems
 from mlsysim.fmt import check, fmt, fmt_math
 
 class TpuV4PodCubes:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pod_chips = Systems.Pods.TPUv4_4096.chips
     cube_chips = 4 * 4 * 4  # 4x4x4 cube, the OCS-switched building block [@zu2024tpuv4]
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_cubes = pod_chips // cube_chips
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_cubes * cube_chips == pod_chips, "pod must be a whole number of cubes")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pod_chips_str = fmt(pod_chips, precision=0)
     n_cubes_str = fmt(n_cubes, precision=0)
     cube_chips_str = fmt(cube_chips, precision=0)
@@ -3587,7 +3754,7 @@ This intuition comes from traditional systems, where disk failures, power outage
 #| echo: false
 #| label: young-daly-intuition-fallacy
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ YOUNG-DALY INTUITION FALLACY (LEGO)
+# │ YOUNG-DALY INTUITION FALLACY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fault-tolerance-reliability-reliability-fallacies-pitfalls-74b8
 # │          ("Setting checkpoint interval by intuition") — the display equation
@@ -3606,23 +3773,23 @@ from mlsysim.core.units import minute
 from mlsysim.fmt import check, fmt_display_math, fmt_int, fmt_time
 
 class YoungDalyIntuitionFallacy:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # The 1,000-GPU row of the chapter's cluster-MTBF table, plus two write times.
     fast, slow = Scenarios.FiveMinuteCheckpoint1K, Scenarios.FifteenMinuteCheckpoint1K
     mtbf_min = round(fast.mtbf.to(minute).magnitude)  # cluster MTBF, minutes
     write_fast_min = round(fast.write_time.to(minute).magnitude)  # checkpoint write time, fast storage
     write_slow_min = round(slow.write_time.to(minute).magnitude)  # slower storage / larger model
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     arg_fast = 2 * write_fast_min * mtbf_min  # the display equation's radicand
     tau_fast_min = fast.result.interval.to(minute).magnitude
     tau_slow_min = slow.result.interval.to(minute).magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(165 < tau_fast_min < 180, "5-minute write at 50 h MTBF should give a ~173-minute interval")
     check(tau_slow_min > tau_fast_min, "slower storage must lengthen the optimal interval")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tau_opt_fast_eq_math = fmt_display_math(
         rf"\OptimalCheckpointInterval = \sqrt{{2 \times {write_fast_min} \times {mtbf_min}}} = "
         rf"\sqrt{{{arg_fast}}} \approx {fmt_int(round(tau_fast_min))} \text{{ minutes}}"
@@ -3648,22 +3815,36 @@ The intuitive "every hour" checkpoints nearly three times more often than the ex
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Fallacy — component MTTF values predict individual failure timing.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET RELIABILITY RATES FOR THE MTTF FALLACY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Fallacy — component MTTF values predict individual failure timing
+# │          (@sec-fault-tolerance-reliability-reliability-fallacies-pitfalls-74b8).
+# │ Goal:    Contrast the per-GPU MTTF with the fleet failure cadence it
+# │          implies.
+# │ Show:    GPU MTTF, fleet size, the fleet failure-rate equation, and hours
+# │          between fleet failures.
+# │ How:     Fleet rate = N / MTTF; interval = 1 / rate, from the registry GPU
+# │          MTTF and 10,000-GPU cluster.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Systems
 from mlsysim.fmt import check, fmt, fmt_count, fmt_math, fmt_time
 
 class FleetReliabilityFallacyRates:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     fleet_gpus = Systems.Clusters.Training_10K.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fleet_rate_per_h = fleet_gpus / gpu_mttf_h
     hours_between = 1 / fleet_rate_per_h
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
 
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
     _mttf_tex = fmt(gpu_mttf_h, precision=0).replace(",", "{,}")
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
     gpu_mttf_str = fmt_time(gpu_mttf_h, "hour", precision=0, commas=True, style="word")
     fleet_gpus_str = fmt_count(fleet_gpus, label="GPU")
     fleet_rate_eq_math = fmt_math(f"{_fleet_tex}/{_mttf_tex} = {fmt(fleet_rate_per_h, precision=1, commas=False)}")
@@ -3684,7 +3865,7 @@ The reliability equation $\SystemMtbf = \ComponentMttf/\RequiredComponentCount$ 
 #| echo: false
 #| label: correlated-failure-pitfall
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CORRELATED FAILURE PITFALL (LEGO)
+# │ CORRELATED FAILURE PITFALL
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Pitfall "Using MTBF calculations as if failures were independent."
 # │
@@ -3696,19 +3877,19 @@ from mlsysim import Systems
 from mlsysim.fmt import check, fmt, fmt_time
 
 class CorrelatedFailurePitfall:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     cluster_gpus = ClusterMtbfScaling.sizes[3]  # the 1,000-GPU row of @tbl-cluster-mtbf-scaling (scenario sweep)
     hazard_multiple = 10  # scenario assumption: correlated hazard 10x the independent rate
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     independent_mtbf_h = gpu_mttf_h / cluster_gpus
     effective_mtbf_h = 1 / ((1 + hazard_multiple) / independent_mtbf_h)
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4.0 < effective_mtbf_h < 5.0, "prose says the effective incident MTBF drops to 'about 5 hours'")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0)
     gpu_mttf_attr_str = fmt_time(gpu_mttf_h, "hour", precision=0, commas=True, style="word", attributive=True)
     independent_mtbf_str = fmt_time(independent_mtbf_h, "hour", precision=0, style="word")

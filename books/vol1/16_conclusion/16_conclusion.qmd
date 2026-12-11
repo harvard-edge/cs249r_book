@@ -128,15 +128,11 @@ Precision and the machine move the regime as well. INT8 arithmetic doubles the H
 ```{python}
 #| echo: false
 #| output: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ MOBILENET JOURNEY MATH
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-lighthouse-journey-mobilenet (Architecture and Compression rows)
-# │          in the Lighthouse Models section.
-# │
+# │ Context: @tbl-lighthouse-journey-mobilenet (Architecture and Compression
+# │          rows) in @sec-conclusion-lighthouse-constraint-propagation.
 # │ Goal:    Compute the FLOP and byte ratios that quantify MobileNetV2's
 # │          efficiency wins across the architecture/compression journey.
 # │ Show:    Depthwise-separable FLOP reduction, ResNet-50 vs. MobileNetV2
@@ -144,30 +140,32 @@ from mlsysim.core.units import *
 # │ How:     Read the depthwise-separable ratio of a representative 3x3,
 # │          256-channel layer (Scenarios.Conv3x3At256Channels); divide ResNet-50/MobileNetV2 inference
 # │          FLOPs; divide FP32/FP16 byte widths by INT8 byte width.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+
 from mlsysim import Models
 from mlsysim.fmt import fmt, check
 
 class MobileNetJourneyMath:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     resnet = Models.Vision.ResNet50
     mobilenet = Models.Vision.MobileNetV2
     layer = Scenarios.Conv3x3At256Channels
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     standard_to_depthwise = layer.separable_ratio
     resnet_to_mobilenet = resnet.inference_flops / mobilenet.inference_flops
     int8_vs_fp32 = BYTES_FP32 / BYTES_INT8
     int8_vs_fp16 = BYTES_FP16 / BYTES_INT8
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(8 <= standard_to_depthwise <= 9, "Depthwise separable example should land near 8--9x.")
     check(13 <= resnet_to_mobilenet.to("").magnitude <= 15, "ResNet-50/MobileNetV2 ratio drifted.")
     check(int8_vs_fp32.to("").magnitude == 4 and int8_vs_fp16.to("").magnitude == 2, "INT8 byte ratios changed.")
     check(layer.kernel == 3 and layer.out_channels == 256, "Table names a 3-by-3, 256-output-channel layer.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     depthwise_reduction_mult_str = fmt_multiple(standard_to_depthwise, precision=1, commas=False)
     resnet_ops_reduction_mult_str = fmt_multiple(resnet_to_mobilenet.to("").magnitude, precision=1, commas=False)
     int8_fp32_reduction_mult_str = fmt_multiple(int8_vs_fp32.to("").magnitude, precision=0, commas=False)
@@ -225,22 +223,20 @@ The thirteen principles are not all the same kind of statement. Three are hard b
 # │ ENERGY-MOVEMENT PRINCIPLE RATIOS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-thirteen-principles (energy-movement principle row) and the
-# │          adjacent diagnostic-chain paragraph in the Thirteen Quantitative
-# │          Invariants section.
-# │
+# │          adjacent diagnostic-chain paragraph in
+# │          @sec-thirteen-quantitative-invariants-0dd2.
 # │ Goal:    Quantify the energy cost of a DRAM access relative to a single
 # │          FP32 or FP16 floating-point operation.
 # │ Show:    DRAM-vs-FP32 and DRAM-vs-FP16 energy ratios used to anchor the
 # │          "100--1,000x" energy-movement claim in prose.
 # │ How:     Divide the reference DRAM access energy by the per-FLOP energy
 # │          constants for FP32 and FP16 from mlsysim.core.units.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import flop
 from mlsysim.fmt import fmt_int, fmt, fmt_multiple, fmt_multiple_range, check
 
 class EnergyMovementMath:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ENERGY_DRAM_ACCESS_PJ = Hardware.Tech.Memory.DRAM.energy_per_access
     ENERGY_FLOP_FP32_PJ = Hardware.Tech.Op.FlopFp32.energy
     ENERGY_FLOP_FP16_PJ = Hardware.Tech.Op.FlopFp16.energy
@@ -248,17 +244,17 @@ class EnergyMovementMath:
     fp32_flop_energy = ENERGY_FLOP_FP32_PJ * flop
     fp16_flop_energy = ENERGY_FLOP_FP16_PJ * flop
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dram_vs_fp32 = (dram_access / fp32_flop_energy).to("").magnitude
     dram_vs_fp16 = (dram_access / fp16_flop_energy).to("").magnitude
+    dram_vs_fp32_display = round(dram_vs_fp32)
+    dram_vs_fp16_display = round(dram_vs_fp16)
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(100 <= dram_vs_fp32 <= 1000, "DRAM/FP32 energy ratio left expected range.")
     check(100 <= dram_vs_fp16 <= 1000, "DRAM/FP16 energy ratio left expected range.")
 
-    # OUTPUT
-    dram_vs_fp32_display = round(dram_vs_fp32)
-    dram_vs_fp16_display = round(dram_vs_fp16)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_vs_fp32_mult_str = fmt_multiple(dram_vs_fp32_display, precision=0, commas=False)
     dram_vs_fp16_mult_str = fmt_multiple(dram_vs_fp16_display, precision=0, commas=False)
     dram_vs_range_mult_str = fmt_multiple_range(
@@ -715,21 +711,20 @@ DLRM carries the first half, because a recommendation service can pass its offli
 from mlsysim import Hardware, Models
 from mlsysim.fmt import fmt, check, fmt_params, fmt_flops, fmt_time, fmt_bandwidth, fmt_flop_rate, fmt_memory, fmt_multiple
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ConclusionRoofline:
     """
     Namespace for Conclusion Roofline Analysis.
     Scenario: 70-billion-parameter Llama 2 inference sharded across two H100s.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Llama2_70B_DecodeTwoH100
     gpu = scenario.hardware
     gpu_count = scenario.tp_size
     model = scenario.workload
     gpt2 = Models.Language.GPT2  # the lighthouse this model scales up
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     decode = scenario.result
     d_vol = decode.weight_bytes * gpu_count
     compute_req = decode.flops_per_step * gpu_count
@@ -742,7 +737,7 @@ class ConclusionRoofline:
     ratio = decode.bound_ratio
     family_scale = (model.parameters / gpt2.parameters).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(d_vol <= gpu.memory.capacity * gpu_count, "FP16 weights must fit across the H100 shards.")
     check(ratio >= 10, f"Batch-one decode should be bandwidth bound in this model. Ratio is only {ratio:.1f}x")
     check(30 <= family_scale <= 60, f"Llama 2 70B / GPT-2 parameter ratio drifted: {family_scale:.1f}x")
@@ -750,7 +745,7 @@ class ConclusionRoofline:
     check(abs((compute_req / model.parameters).to("flop/param").magnitude - 2) < 1e-9, "Prose says two FLOPs per parameter.")
     check(abs((decode.flops_per_step / decode.weight_bytes).to("flop/byte").magnitude - 1) < 0.05, "Prose says about 1 FLOP/byte.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama_params_modifier_str = fmt_params(
         model.parameters,
         scale_style="word",
@@ -814,25 +809,24 @@ This estimate turns a physical bound into a diagnosis whose architectural conseq
 from mlsysim.fmt import fmt, check, fmt_multiple, fmt_latency
 from mlsysim.core.units import ms
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TailLatencyRatio:
     """
     Namespace for Tail Latency Ratio Calculation.
     Scenario: LLM chat endpoint, mean vs. P99 time to first token (long prompts, queueing).
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ChatEndpointTtftMeanVersusP99
     mean_latency_ms = scenario.mean.to(ms).magnitude
     p99_latency_ms = scenario.tail_high.to(ms).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ratio = scenario.gap_high
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ratio - 40) < 1e-9, f"P99/mean ratio should be 40x, got {ratio:.1f}x.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mean_latency_ms_str = fmt_latency(mean_latency_ms * ms, unit=ms, precision=0, commas=False)
     p99_latency_ms_str = fmt_latency(p99_latency_ms * ms, unit=ms, precision=0, commas=True)
     conclusion_tail_ratio_mult_str = fmt_multiple(ratio, precision=0, commas=False)
@@ -876,34 +870,33 @@ In the cloud regime, the central decision is how to turn abundant hardware into 
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ EDGE-VS-H100 REFERENCE RATIOS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Cross-domain applications section, mobile/edge paragraph
-# │          contrasting a reference mobile platform against an H100 accelerator.
-# │
+# │ Context: @sec-future-directions-01df (cross-domain applications,
+# │          mobile/edge paragraph contrasting a reference mobile platform
+# │          against an H100 accelerator).
 # │ Goal:    Quantify the memory-capacity and TDP gaps between the reference
 # │          mobile platform and an H100.
 # │ Show:    Memory-capacity and TDP ratios between H100 and the book's
 # │          reference mobile platform.
 # │ How:     Divide H100 TDP and memory capacity by phone TDP and RAM.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.fmt import fmt, check
 
 class EdgeReferenceRatios:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_h100 = Hardware.Cloud.H100
     mobile_power = Hardware.Mobile.iPhone15Pro.tdp
     phone_ram = Platforms.Mobile.ram
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     power_ratio = h_h100.tdp / mobile_power
     memory_ratio = h_h100.memory.capacity / phone_ram
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(memory_ratio.to("").magnitude > 5, "Mobile edge example should have meaningfully less memory capacity.")
     check(power_ratio.to("").magnitude > 100, "Mobile edge example should have a much smaller power envelope.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     power_ratio_mult_str = fmt_multiple(power_ratio.to("").magnitude, precision=0, commas=False)
     memory_ratio_mult_str = fmt_multiple(memory_ratio.to("").magnitude, commas=False)
 ```
@@ -981,34 +974,33 @@ Composing specialized stages widens the logical boundary of a request across mul
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET FAILURE MATH (HORIZON NOTE)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "A horizon note: from node to fleet" paragraph that keeps
-# │          fleet-scale reliability as an extension of the single-system lens.
-# │
+# │ Context: @sec-future-directions-01df ("A horizon note: from node to fleet"
+# │          paragraph that keeps fleet-scale reliability as an extension of the
+# │          single-system lens).
 # │ Goal:    Show that independent failures across a thousand-GPU pool collapse
 # │          a multi-year component MTTF into an approximately two-day cluster MTBF.
 # │ Show:    Reference GPU MTTF in years, GPU count, and cluster MTBF in hours.
 # │ How:     Convert the per-GPU MTTF of Scenarios.GpuFailuresTraining1K to years via
 # │          HOURS_PER_DAY * DAYS_PER_YEAR; read the scenario's independent-failure interval.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check, fmt_time
 from mlsysim.core.units import hour
 
 class FleetFailureMath:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GpuFailuresTraining1K
     gpu_count = scenario.n_components
     gpu_mtbf = scenario.component_mtbf
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpu_mtbf_years = gpu_mtbf.to(hour).magnitude / (HOURS_PER_DAY * DAYS_PER_YEAR)
     cluster_mtbf = scenario.result.interval
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpu_mtbf_years > 1, "Component MTTF should read as years.")
     check(cluster_mtbf.to(hour).magnitude < 100, "Thousand-GPU MTBF should read as hours.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_count_str = fmt(gpu_count, precision=0)
     gpu_mtbf_years_str = fmt_time(gpu_mtbf_years, 'year', precision=1, commas=False, style='word')
     cluster_mtbf_hours_str = fmt_time(cluster_mtbf.to(hour).magnitude, 'hour', precision=1, commas=False, style='word')
@@ -1111,34 +1103,33 @@ The alarm fires in the monitoring layer, but its cause may sit in another layer 
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ AMDAHL'S LAW PITFALL CALCULATION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Fallacies and Pitfalls, the "Optimizing the stage one team owns
-# │          makes the system fast" fallacy that immediately follows this cell.
-# │
+# │ Context: @sec-fallacies-pitfalls-12ef (the "Optimizing the stage one team
+# │          owns makes the system fast" fallacy that immediately follows this
+# │          cell).
 # │ Goal:    Quantify how Amdahl's Law caps end-to-end speedup when only a
 # │          small fraction of the pipeline is being optimized.
 # │ Show:    Local speedup factor, serial-fraction percent, and resulting
 # │          system-level speedup for the worked pitfall example.
 # │ How:     Read Scenarios.HostPreprocessingRequestPath (inference 10 percent
 # │          of the request, made 10x faster), then format each value for prose inlining.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check
 
 class AmdahlPitfallMath:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.HostPreprocessingRequestPath
     local_speedup = scenario.speedup
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     amdahl = scenario.result
     optimized_fraction = amdahl.stage_fraction
     serial_fraction = 1 - optimized_fraction
     system_speedup = amdahl.overall_speedup
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(system_speedup < 1.2, "Amdahl example should remain bottlenecked by preprocessing.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     local_speedup_mult_str = fmt_multiple(local_speedup, precision=0, commas=False)
     serial_pct_str = fmt_percent(serial_fraction, precision=0, commas=False, style='prose')
     system_speedup_mult_str = fmt_multiple(system_speedup, precision=1, commas=False)
@@ -1186,9 +1177,9 @@ Hennessy and Patterson's *Computer Architecture: A Quantitative Approach* gave p
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ VOICE-ASSISTANT REQUEST TRACE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Summary paragraph that retraces the introduction's voice-assistant
-# │          request through the lighthouses as a labeled composite.
-# │
+# │ Context: @sec-summary-2ef7 (summary paragraph that retraces the
+# │          introduction's voice-assistant request through the lighthouses as a
+# │          labeled composite).
 # │ Goal:    Put one registry number on each stage of the request so that each
 # │          stage's limiting term is visible.
 # │ Show:    KWS model bytes and work against microcontroller flash; MobileNetV2
@@ -1197,13 +1188,12 @@ Hennessy and Patterson's *Computer Architecture: A Quantitative Approach* gave p
 # │          DLRM embedding bytes against one H100's memory capacity.
 # │ How:     size_in_bytes at INT8/FP16; bytes / bandwidth and FLOPs / peak rate
 # │          for the decode floors; embedding bytes / device capacity.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
 from mlsysim.fmt import check, fmt_params, fmt_memory, fmt_flops, fmt_time, fmt_multiple, fmt_power, fmt_memory_capacity
 
 class VoiceRequestTrace:
-    # LOAD
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     kws = Models.Tiny.DS_CNN
     mcu = Hardware.Tiny.STM32F4
     phone_model = Models.Vision.MobileNetV2
@@ -1213,7 +1203,7 @@ class VoiceRequestTrace:
     ranker = Models.Recommendation.DLRM
     gpu = decode.hardware
 
-    # EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     kws_bytes = kws.size_in_bytes(BYTES_INT8)
     kws_flash_share = (kws_bytes / mcu.memory.flash_capacity).to("").magnitude
     phone_bytes = phone_model.size_in_bytes(BYTES_INT8)
@@ -1224,12 +1214,12 @@ class VoiceRequestTrace:
     decode_ratio = decode_bound.bound_ratio
     ranker_overflow = (ranker.model_size / gpu.memory.capacity).to("").magnitude
 
-    # GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(kws_flash_share < 0.5, "KWS INT8 weights should fit comfortably in microcontroller flash.")
     check(decode_ratio > 10, "GPT-2 batch-one decode should be bandwidth bound on the H100.")
     check(ranker_overflow > 1, "DLRM embedding tables should exceed one H100's memory.")
 
-    # OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kws_params_str = fmt_params(kws.parameters, scale_style="word", precision=0)
     kws_bytes_str = fmt_memory(kws_bytes, unit=KB, precision=0)
     kws_flops_str = fmt_flops(kws.inference_flops, unit=MFLOPs, precision=0)

@@ -68,18 +68,23 @@ A training job can leave expensive accelerators idle even when its models fit in
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHAPTER START
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Chapter initialization and global imports
-# │
-# │ Why: Registers this chapter with the mlsys registry and provides shared
-# │      imports for all subsequent calculation cells.
-# │
+# │ Context: Chapter initialization and global imports for every calculation
+# │          cell below.
+# │ Goal:    Provide shared imports and the chapter's resumable checkpoint
+# │          contract (bytes per parameter).
+# │ Show:    Nothing directly; later cells format the checkpoint sizes.
+# │ How:     Wildcard-import mlsysim and its units; read the checkpoint
+# │          bytes-per-parameter value from ReferenceStats.StorageTrainingCorpus
+# │          and check it against FP16 + FP32 + two FP32 Adam moments.
+# │ Note:    CHECKPOINT_RESUME_BYTES_PER_PARAM is read by the
+# │          StorageFuelLineContext, CheckpointModelIntro,
+# │          CheckpointStorageDesignPrompt, and CheckpointFleetRetention cells.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
 from mlsysim.physics import memory_from_params
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_qty_int
 
@@ -102,11 +107,10 @@ check(
 #| echo: false
 #| label: storage-fuel-line-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ STORAGE-COMPUTE GAP, DATASET FOOTPRINT, AND CHECKPOINT SCALE (LEGO)
+# │ STORAGE-COMPUTE GAP, DATASET FOOTPRINT, AND CHECKPOINT SCALE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-fuel-line—opening quantitative framing of the
 # │          HBM-vs-NVMe bandwidth gap and checkpoint data volume.
-# │
 # │ Goal:    Quantify the ~500x gap between HBM and NVMe, the compressed vs.
 # │          tokenized corpus footprint, and the PB-scale checkpoint volume for
 # │          a 30-day 175B training run.
@@ -121,14 +125,13 @@ check(
 # │          from tokens × bytes/token; derive fleet total. Layout, batch, and
 # │          modeled step time come from Scenarios.DenseLLMPretrainingStep2K;
 # │          run length = corpus tokens / tokens per step × step time.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
 from mlsysim.physics import model_memory
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_int, fmt_memory
 
-# ┌── LEGO ───────────────────────────────────────────────
 class StorageFuelLineContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_h100 = Hardware.Cloud.H100
     m_gpt3 = Models.Language.GPT3
     h100_bw = h_h100.memory.bandwidth
@@ -140,15 +143,7 @@ class StorageFuelLineContext:
     training_window = ReferenceStats.StorageTrainingCorpus.TrainingWindow
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
     bytes_per_param_ckpt = CHECKPOINT_RESUME_BYTES_PER_PARAM
-    bw_ratio_val = (h100_bw / nvme_bw_raw).to("").magnitude
-    footprint = Scenarios.Gpt3StorageFootprint.result
-    ckpt_total = footprint.checkpoint_bytes
-    checkpoint_count_val = footprint.saves
-    ckpt_fleet_total = footprint.checkpoint_bytes_written
-    tokenized_text = training_tokens * token_id_bytes
-    baseline_training = compressed_text + tokenized_text
-    check(ckpt_total.to(GB).magnitude > 1000, "175B checkpoint must be > 1 TB")
-    check(checkpoint_count_val == 4320, "30 days at 10-min checkpoint interval should be 4320")
+    training_state_bpp = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
     # Running cluster: 256 DGX H100 nodes on NDR InfiniBand, deliberately twice the 1,024-GPU reference.
     run_cluster = Systems.Clusters.Production_2K_NDR
     ref_scenario = Scenarios.DenseLLMPretrainingReference
@@ -167,10 +162,23 @@ class StorageFuelLineContext:
     global_batch_sequences = run_step.global_batch_sequences
     global_batch_tokens = run_step.global_batch_tokens
     step_time = run_step.step_time  # modeled step on the running cluster
+    _count_words = {8: "eight", 32: "thirty-two", 64: "sixty-four"}  # prose spells out counts to one hundred
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    bw_ratio_val = (h100_bw / nvme_bw_raw).to("").magnitude
+    footprint = Scenarios.Gpt3StorageFootprint.result
+    ckpt_total = footprint.checkpoint_bytes
+    checkpoint_count_val = footprint.saves
+    ckpt_fleet_total = footprint.checkpoint_bytes_written
+    tokenized_text = training_tokens * token_id_bytes
+    baseline_training = compressed_text + tokenized_text
     run_steps = (training_tokens / (global_batch_tokens * count)).to("").magnitude
     run_time = (run_steps * step_time).to(day)  # modeled length of the single epoch
-    training_state_bpp = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
     gradient_bpp = training_state_bpp - bytes_per_param_ckpt
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ckpt_total.to(GB).magnitude > 1000, "175B checkpoint must be > 1 TB")
+    check(checkpoint_count_val == 4320, "30 days at 10-min checkpoint interval should be 4320")
     check(run_accels == 2 * ref_accels, "Running cluster is described as twice the reference cluster")
     check(
         abs(gradient_bpp.to(byte / param).magnitude - BYTES_FP16.to(byte).magnitude) < 1e-9,
@@ -206,8 +214,9 @@ class StorageFuelLineContext:
     check(step_time < ref_step.step_time, "Twice the replicas shortens the reference step")
     check(round(run_time.to(day).magnitude, 1) == 26.0, "Prose quotes a modeled epoch of about 26 days")
     check(run_time < training_window, "The modeled run must fit inside the 30-day training window")
+    check({tp_degree, pp_degree, replica_gpus, run_replicas} <= set(_count_words), "Every layout count quoted in prose needs its spelled-out form")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     run_accels_str = fmt_count(run_accels, commas=True)
     run_nodes_str = fmt_count(run_nodes, commas=True)
     ref_accels_str = fmt_count(ref_accels, commas=True)
@@ -217,8 +226,6 @@ class StorageFuelLineContext:
     step_time_s_attr_str = fmt_time(step_time, second, precision=2, commas=False, style="word", attributive=True)
     run_time_days_str = fmt_time(run_time, day, precision=1, commas=False, style="word", trim_trailing_zeros=True)
     run_time_days_attr_str = fmt_time(run_time, day, precision=1, commas=False, style="word", attributive=True, trim_trailing_zeros=True)
-    _count_words = {8: "eight", 32: "thirty-two", 64: "sixty-four"}  # prose spells out counts to one hundred
-    check({tp_degree, pp_degree, replica_gpus, run_replicas} <= set(_count_words), "Every layout count quoted in prose needs its spelled-out form")
     tp_degree_str = MarkdownStr(_count_words[tp_degree])
     pp_degree_str = MarkdownStr(_count_words[pp_degree])
     replica_gpus_str = MarkdownStr(_count_words[replica_gpus])
@@ -307,30 +314,49 @@ A loader can avoid that rewrite by shuffling the order of large shards and mixin
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-workload-inversion
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE ACCESS PATTERN FACTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-storage-assumptions and the workload-inversion prose of
+# │          @sec-storage-workload-inversion; the rollout values are reused by the
+# │          RolloutFanout cell and its paragraph in @sec-storage-inference.
+# │ Goal:    Size the read and write sides of the 175B workload: corpus,
+# │          checkpoint burst, and model rollout.
+# │ Show:    GPT-3 parameters, compressed and tokenized corpus sizes, checkpoint
+# │          size, per-node shard and burst volume, save interval, and the
+# │          rollout replica count and total bytes.
+# │ How:     ReferenceStats.StorageTrainingCorpus for the corpus; the
+# │          Gpt3StorageFootprint scenario for the checkpoint, split over the
+# │          running cluster's nodes; the Gpt3RolloutFanout100 scenario for rollout.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Hardware
 from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_qty_int, fmt_time
 
 class StorageAccessPatternFacts:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3 = Models.Language.GPT3
     gpt3_params = gpt3.parameters
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
-    tokenized_text = training_tokens * token_id_bytes
-    ckpt_total = Scenarios.Gpt3StorageFootprint.result.checkpoint_bytes
     ckpt_node_count = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
-    ckpt_shard = ckpt_total / ckpt_node_count
-    ckpt_burst = ckpt_shard * ckpt_node_count
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
-    check(abs(ckpt_burst.to(TB).magnitude - ckpt_total.to(TB).magnitude) < 0.01, "Burst write volume must equal checkpoint size")
     rollout = Scenarios.Gpt3RolloutFanout100
     rollout_replicas = rollout.copies
     rollout_weights = rollout.payload
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tokenized_text = training_tokens * token_id_bytes
+    ckpt_total = Scenarios.Gpt3StorageFootprint.result.checkpoint_bytes
+    ckpt_shard = ckpt_total / ckpt_node_count
+    ckpt_burst = ckpt_shard * ckpt_node_count
     rollout_total = rollout.total_bytes
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(ckpt_burst.to(TB).magnitude - ckpt_total.to(TB).magnitude) < 0.01, "Burst write volume must equal checkpoint size")
     check(abs(rollout_total.to(TB).magnitude - 35) < 1e-6, "100 replicas of 350 GB FP16 weights should total 35 TB")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(gpt3_params, scale="B", precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
@@ -391,14 +417,26 @@ No single storage device can hold a petabyte-scale training corpus, absorb multi
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @tbl-storage-hierarchy-merged and bandwidth cliffs
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE HIERARCHY TABLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-storage-hierarchy-merged and the bandwidth-cliff prose of
+# │          @sec-storage-hierarchy; reused in
+# │          @sec-data-storage-retrieval-infrastructure and @sec-storage-emerging.
+# │ Goal:    Supply the latency, bandwidth, and cost entries of the storage
+# │          hierarchy table.
+# │ Show:    HBM, host DRAM, NVMe, and parallel-file-system latency and bandwidth
+# │          entries; per-GB cost for each tier through archive; the
+# │          DRAM-to-NVMe latency ratio.
+# │ How:     Read Hardware.Tech memory and storage entries, Systems.Storage, and
+# │          Infrastructure.Pricing.Storage; divide NVMe by DRAM latency.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.fmt import fmt_bandwidth, fmt_time, fmt_multiple, check
 from mlsysim.core.units import nanosecond
 
 class StorageHierarchyTable:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nvme_latency = Hardware.Tech.Storage.NvmeGen4.latency
     hbm_latency = Hardware.Tech.Memory.HopperGlobalMemory.latency  # measured Hopper HBM load latency
     host_dram_latency = Hardware.Tech.Memory.HostDram_Latency2009.latency  # CPU main-memory reference
@@ -412,13 +450,13 @@ class StorageHierarchyTable:
     object_cost = Infrastructure.Pricing.Storage.S3StandardLowPerTbMonth.rate
     archive_cost = Infrastructure.Pricing.Storage.GlacierStandardPerTbMonth.rate
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dram_to_nvme_latency_ratio = (nvme_latency / host_dram_latency).to("").magnitude
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(host_dram_latency < hbm_latency < nvme_latency, "HBM is not faster to first byte than host DRAM; NVMe is slower than both.")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvme_bw_low_gb_str = fmt_int(nvme_bw.to(GB / second).magnitude)  # lower bound of a "7--25 GB/s" range
     pfs_bw_tb_str = fmt_int(pfs_bw.to(TB / second).magnitude)  # lower bound of a "1+ TB/s" figure
     hbm_cost_usd_str = fmt_usd(hbm_cost, per="GB", precision=0, approx=True)
@@ -449,12 +487,27 @@ class StorageHierarchyTable:
 HBM's advantage over host DRAM in @tbl-storage-hierarchy-merged is *bandwidth*, not *latency*, because its lead comes from wide stacked interfaces rather than faster cells (@sec-compute-hbm). The latency cliff between adjacent tiers opens only at NVMe and below, where each access adds media time and storage-protocol processing and, beyond the node, network hops and queueing. The storage hierarchy model (principle \ref{pri-storage-hierarchy}) therefore governs storage tiering and pipeline design. The local tiers exchange bandwidth for capacity, while shared tiers aggregate many devices and expose a different client path. Because per-client bandwidth depends on allocation and contention rather than a fixed factor between tiers, data format choices, caching strategies, prefetch buffer sizing, and tiering policies all exist to manage the movement of data upward through the hierarchy so that the accelerator never starves.
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @tbl-storage-hierarchy-merged and bandwidth cliffs
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE PYRAMID CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The storage-pyramid prose closing @sec-storage-hierarchy, the
+# │          bandwidth-cliff prose of @sec-storage-bandwidth-cliffs, and the
+# │          complete-path recap in @sec-storage-complete-path.
+# │ Goal:    Quantify the bandwidth step between each pair of adjacent storage
+# │          tiers.
+# │ Show:    Corpus sizes; HBM, host DRAM, local RAID-0, and
+# │          parallel-file-system bandwidths; the per-node file-system share;
+# │          and the tier-to-tier bandwidth ratios.
+# │ How:     Read Hardware and Systems.Storage bandwidths and
+# │          ReferenceStats.StorageTrainingCorpus; stripe four NVMe drives for
+# │          RAID-0; split the file-system bandwidth over the running cluster's
+# │          nodes; divide adjacent tiers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_qty_int
 
 class StoragePyramidContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
@@ -462,20 +515,25 @@ class StoragePyramidContext:
     host_dram_bw = Hardware.Tech.Storage.HostDram.bandwidth
     nvme_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth
     raid0_drive_count = Systems.Storage.LocalNvmeGen4_7T68x4.devices_per_node
-    raid0_bw = raid0_drive_count * nvme_bw
     pfs_bw = Systems.Storage.PfsOneTbPerSecond.bandwidth
     pfs_nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    raid0_bw = raid0_drive_count * nvme_bw
     pfs_per_node_bw = pfs_bw / pfs_nodes
     tokenized_text = training_tokens * token_id_bytes
     hbm_host_dram_ratio_val = (h100_bw / host_dram_bw).to("").magnitude
     dram_nvme_ratio_val = (host_dram_bw / raid0_bw).to("").magnitude
     raid0_pfs_ratio_val = (raid0_bw / pfs_per_node_bw).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(6 < raid0_pfs_ratio_val < 8, "Local RAID-0 should be about 7x the per-node PFS share")
     check(
         round(pfs_per_node_bw.to(GB / second).magnitude) == round(Systems.Storage.PfsPerNodeShare.bandwidth.to(GB / second).magnitude),
         "Computed per-node PFS share must round to the registry per-node share used later in the chapter",
     )
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
@@ -759,7 +817,7 @@ $$ {#eq-storage-cache-service-time}
 #| echo: false
 #| label: storage-cache-service-example
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TIERED CACHE MEAN SERVICE TIME (LEGO)
+# │ TIERED CACHE MEAN SERVICE TIME
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-storage-cache-service-time worked example in the paragraph below.
 # │
@@ -771,20 +829,20 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple, fmt_percent
 
 class CacheServiceExample:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     cache = Scenarios.HotTierCacheExample
     hit_rate = cache.hit_rate
     miss_penalty = cache.miss_penalty
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mean_service = cache.result.mean_service
     delivered_fraction = cache.result.delivered_fraction
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(mean_service - 5.95) < 1e-9, "Prose quotes 5.95 hot service times")
     check(abs(1 / delivered_fraction - 6) < 0.1, "Prose says about one-sixth of the all-hot rate")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hit_pct_str = fmt_percent(hit_rate, precision=0, commas=False, style="prose")
     miss_penalty_mult_str = fmt_multiple(miss_penalty, precision=0, commas=False)
     mean_service_math = fmt_math(rf"\mathbb{{E}}[\TieredRequestServiceTime]={fmt(mean_service, precision=2, commas=False)}\HotTierServiceTime")
@@ -798,7 +856,7 @@ The batch-volume arithmetic also explains why increasing cluster size creates st
 #| echo: false
 #| label: data-storage-text-image-bandwidth
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TEXT VS IMAGE BANDWIDTH (LEGO)
+# │ TEXT VS IMAGE BANDWIDTH
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: nbk-data-storage-text-vs-image-bandwidth
 # │
@@ -810,7 +868,7 @@ The batch-volume arithmetic also explains why increasing cluster size creates st
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
 
 class TextImageBandwidth:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     text = Scenarios.TextInputDemand2K
     image = Scenarios.ImageInputDemand2K
     n_gpus = text.consumers  # the chapter's 2,048-GPU running cluster
@@ -820,7 +878,7 @@ class TextImageBandwidth:
     image_bytes = image.bytes_per_sample  # ImageNet archive size / training examples
     step = text.step_time
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     text_bw = text.result.bandwidth
     image_bw = image.result.bandwidth
     text_bw_mb_s_val = text_bw.to(MB / second).magnitude
@@ -828,13 +886,13 @@ class TextImageBandwidth:
     ratio_val = (image_bw / text_bw).to("").magnitude
     ratio_rounded_val = round(ratio_val / 100) * 100
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(167 < text_bw_mb_s_val < 168, "Text bandwidth should be about 168 MB/s")
     check(250 < image_bw_gb_s_val < 350, "Image bandwidth should be about 303 GB/s at the registry mean image size")
     check(1500 < ratio_val < 2100, "Image/text bandwidth ratio should be about 1,800x")
     check(image.consumers == n_gpus and image.step_time == step, "Both jobs run on the same cluster and step time")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     text_bw_mb_per_s_str = fmt_bandwidth(text_bw, unit=MB / second, precision=1, commas=False)
     image_bw_gb_per_s_str = fmt_bandwidth(image_bw, unit=GB / second, precision=1, commas=False)
     ratio_rounded_mult_str = fmt_multiple(ratio_rounded_val, precision=0, commas=True)
@@ -890,7 +948,7 @@ Image training\index{Training!image} demands far more. Using a common batch size
 #| echo: false
 #| label: data-storage-running-job-feed
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RUNNING-JOB AVERAGE INPUT FEED (LEGO)
+# │ RUNNING-JOB AVERAGE INPUT FEED
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: sanity check after nbk-data-storage-text-vs-image-bandwidth.
 # │
@@ -902,18 +960,18 @@ Image training\index{Training!image} demands far more. Using a common batch size
 from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple
 
 class RunningJobFeed:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tokenized_text = StorageFuelLineContext.tokenized_text
     training_window = StorageFuelLineContext.training_window
     generic_text_bw = TextImageBandwidth.text_bw
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     run_time = StorageFuelLineContext.run_time  # modeled single-epoch run on the 2K step
     avg_feed = (tokenized_text / run_time).to(MB / second)
     generic_ratio = (generic_text_bw / avg_feed).to("").magnitude
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(2.5 < avg_feed.magnitude < 3, "6 TB over the modeled 26-day epoch should average about 2.7 MB/s")
     check(50 < generic_ratio < 100, "Generic text job should read tens of times faster than the 175B job")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     avg_feed_mb_per_s_str = fmt_bandwidth(avg_feed, unit=MB / second, precision=1, commas=False)
     generic_ratio_mult_str = fmt_multiple(round(generic_ratio, -1), precision=0, commas=False)
 ```
@@ -930,19 +988,32 @@ Tracing how each tier meets these bandwidth, capacity, and format constraints be
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-tier0-hbm
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HBM TIER BANDWIDTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The Tier 0 bandwidth paragraph of @sec-storage-tier0-hbm.
+# │ Goal:    Contrast HBM bandwidth with the host DRAM and NVMe tiers below it.
+# │ Show:    H100 HBM, host DRAM, and NVMe bandwidths and the HBM-to-DRAM ratio.
+# │ How:     Read Hardware.Cloud.H100 and Hardware.Tech.Storage bandwidths;
+# │          divide HBM by host DRAM and by NVMe.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.fmt import check, fmt, fmt_bandwidth
 
 class HbmTierBandwidth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_bw = Hardware.Cloud.H100.memory.bandwidth
     host_dram_bw = Hardware.Tech.Storage.HostDram.bandwidth
     nvme_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     hbm_host_dram_ratio_val = h100_bw / host_dram_bw
     hbm_nvme_ratio_val = (h100_bw / nvme_bw).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(hbm_host_dram_ratio_val.to("").magnitude > 10, "HBM should be much faster than host DRAM")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
     host_dram_bw_gb_per_s_str = fmt_bandwidth(host_dram_bw, unit=GB / second, precision=0, commas=False)
     hbm_host_dram_ratio_mult_str = fmt_multiple(hbm_host_dram_ratio_val.to("").magnitude, precision=1, commas=False)
@@ -952,40 +1023,41 @@ class HbmTierBandwidth:
 #| echo: false
 #| label: data-storage-hbm-model-budget
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HBM MODEL-MEMORY BUDGET — 175B WEIGHTS + ADAM (LEGO)
+# │ HBM MODEL-MEMORY BUDGET — 175B WEIGHTS + ADAM
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-tier0-hbm. The FP16-weights and Adam-optimizer figures
 # │          in the memory-budget paragraph.
-# │
-# │ Goal: Pin the weights/optimizer footprint to the canonical GPT-3 parameter
-# │       count and dtype byte widths so they cannot drift.
-# │ Show: FP16 weight footprint (GB) and the Adam-state derivation.
-# │ How:  weights = N * BYTES_FP16; Adam = N * BYTES_ADAM_STATE (= FP32 * 2 states).
-# │
+# │ Goal:    Pin the weights/optimizer footprint to the canonical GPT-3 parameter
+# │          count and dtype byte widths so they cannot drift.
+# │ Show:    FP16 weight footprint (GB) and the Adam-state derivation.
+# │ How:     weights = N * BYTES_FP16; Adam = N * BYTES_ADAM_STATE (= FP32 * 2 states).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, ReferenceStats
 from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE
 from mlsysim.fmt import check, fmt, fmt_math, fmt_memory
 
 class HbmModelBudget:
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     params = Models.Language.GPT3.parameters
     bytes_fp16 = BYTES_FP16
     bytes_fp32 = BYTES_FP32
     adam_bytes = BYTES_ADAM_STATE
     adam_states = 2  # Adam keeps two states per parameter: momentum and variance
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights_fp16 = memory_from_params(params, bytes_fp16 / param)
     adam = memory_from_params(params, adam_bytes / param)
     master_weights = memory_from_params(params, bytes_fp32 / param)
     live_state = 2 * weights_fp16 + master_weights + adam
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((adam_bytes - bytes_fp32 * adam_states).to(byte).magnitude) < 1e-9, "Adam state bytes must equal FP32 * 2 states")
-    check(adam.to(GB).magnitude > weights_fp16.to(GB).magnitude > 0, "Adam footprint must exceed FP16 weights, both positive")
+    check(
+        4 < (weights_fp16 / Hardware.Cloud.H100.memory.capacity).to("").magnitude <= 5,
+        "Prose says the FP16 weights alone need at least five H100 accelerators",
+    )
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=True)
     master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=0, commas=True)
     live_state_tb_str = fmt_memory(live_state, unit=TB, precision=2, commas=False)
@@ -1013,22 +1085,25 @@ The razor-thin margin is a defining feature of large model training, visible in 
 #| echo: false
 #| label: hbm-memory-budget-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HBM MEMORY BUDGET FOR 175B TRAINING (LEGO)
+# │ HBM MEMORY BUDGET FOR 175B TRAINING
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-hbm-memory-budget.
-# │ Goal: Compute per-GPU memory allocations for the shared 175B layout: one
-# │       TP8 x PP8 replica of 64 GPUs holding unsharded mixed-precision Adam
-# │       state (Scenarios.DenseLLMPretrainingStep2K, the running cluster).
-# │ How: Every state component is split evenly across the replica's 64 GPUs;
-# │      data-parallel replicas hold identical copies, so none is sharded
-# │      across replicas.
+# │ Goal:    Compute per-GPU memory allocations for the shared 175B layout: one
+# │          TP8 x PP8 replica of 64 GPUs holding unsharded mixed-precision Adam
+# │          state (Scenarios.DenseLLMPretrainingStep2K, the running cluster).
+# │ Show:    Per-GPU weight, gradient, master-weight, and optimizer memory; the
+# │          activation and communication ranges; the total range and its share
+# │          of the 80 GB device.
+# │ How:     Every state component is split evenly across the replica's 64 GPUs;
+# │          data-parallel replicas hold identical copies, so none is sharded
+# │          across replicas.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_memory, fmt_memory_capacity, fmt_percent_range, fmt_qty_range
 
 class HbmMemoryBudget:
     """Per-GPU HBM budget for 175B training in the shared replica layout."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     run_step = Scenarios.DenseLLMPretrainingStep2K
     fleet = run_step.fleet  # the chapter's running cluster
     params = run_step.replica.workload.parameters
@@ -1039,7 +1114,7 @@ class HbmMemoryBudget:
     comm_max = 4 * GB  # scenario communication-buffer maximum assumption
     hbm_capacity = fleet.node.accelerator.memory.capacity
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     full_weight = params * BYTES_FP16
     full_optimizer = params * 2 * BYTES_FP32
     full_master_weights = params * BYTES_FP32
@@ -1054,7 +1129,7 @@ class HbmMemoryBudget:
     total_min_pct = (total_min / hbm_capacity).to("").magnitude * 100
     total_max_pct = (total_max / hbm_capacity).to("").magnitude * 100
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     weight_per_gpu_gb_val = weight_per_gpu.to(GB).magnitude
     optimizer_per_gpu_gb_val = optimizer_per_gpu.to(GB).magnitude
     check(replica_gpus == 64, "Shared replica spans 64 GPUs (TP8 x PP8)")
@@ -1067,7 +1142,7 @@ class HbmMemoryBudget:
     check(total_max < hbm_capacity, "Budget should fit within 80 GB HBM under these assumptions")
     check(0.6 < total_min / hbm_capacity and total_max / hbm_capacity < 0.85, "Prose and caption say the budget occupies most of the device")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_capacity_gb_str = fmt_memory_capacity(hbm_capacity, unit=GiB, precision=0, commas=False)
     hbm_capacity_decimal_str = fmt_memory(hbm_capacity, unit=GB, precision=1, commas=False)  # the share divides by this
     replica_gpus_str = fmt(replica_gpus, precision=0, commas=False)
@@ -1116,25 +1191,34 @@ From the data pipeline's perspective, Tier 0 is not a storage tier to be managed
 # │ HOST DRAM INTERCONNECT BANDWIDTHS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-tier1-dram—PCIe Gen 5 and NVLink bandwidth figures
-# │          used in the Tier 1 Host DRAM discussion.
-# │
+# │          used in the Tier 1 Host DRAM discussion; reused in
+# │          @sec-storage-pipelining, @sec-storage-multi-worker, and
+# │          @sec-storage-emerging.
 # │ Goal:    Format PCIe Gen 5 and NVLink 4.0 bandwidths for inline prose.
-# │ Show:    64 GB/s (PCIe Gen 5), 900 GB/s (NVLink 4.0).
-# │ How:     Read Hardware.Cloud.H100.interconnect.bandwidth and Hardware.Cloud.H100.nvlink.bandwidth from constants; format GB/s.
-# │
+# │ Show:    64 GB/s (PCIe Gen 5), 900 GB/s (NVLink 4.0), the bidirectional PCIe
+# │          rate, and the host-DRAM budget left after an embedding-table shard.
+# │ How:     Read Hardware.Cloud.H100.interconnect.bandwidth and
+# │          Hardware.Cloud.H100.nvlink.bandwidth from constants; format GB/s;
+# │          subtract the scenario embedding shard from the scenario node DRAM.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_memory
 
 class DRAMInterconnect:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pcie5_bw = Hardware.Cloud.H100.interconnect.bandwidth
     nvlink_bw = Hardware.Cloud.H100.nvlink.bandwidth
-    pcie5_bidir_bw = 2 * pcie5_bw  # bidirectional = both directions at once
     node_dram = 512 * GB  # scenario assumption: generic training-server host DRAM (lower end)
     embedding_table = 200 * GB  # scenario assumption: one node's resident embedding-table shard
-    remaining_dram = node_dram - embedding_table
     dlrm_model_size = Models.Recommendation.DLRM.model_size
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    pcie5_bidir_bw = 2 * pcie5_bw  # bidirectional = both directions at once
+    remaining_dram = node_dram - embedding_table
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the outputs format registry bandwidths and scenario capacities directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pcie5_bw_gb_per_s_str = fmt_bandwidth(pcie5_bw, unit=GB / second, precision=0, commas=False)
     nvlink_bw_gb_per_s_str = fmt_bandwidth(nvlink_bw, unit=GB / second, precision=0, commas=False)
     pcie5_bidir_bw_gb_per_s_str = fmt_bandwidth(pcie5_bidir_bw, unit=GB / second, precision=0, commas=False)
@@ -1186,23 +1270,23 @@ Host DRAM sits below the first cliff of @sec-storage-bandwidth-cliffs, and the h
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_rate
 
 class NVMeTierCalcs:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     images_per_sec = 1000  # scenario: target ingest rate
     img_size = Datasets.ImageNet.mean_compressed_image_size  # archive size / training examples
     hdd_iops = Systems.Storage.Hdd7200Rpm.iops
     imagenet_images = Datasets.ImageNet.training_examples
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     raw_bw = images_per_sec * img_size / second
     raw_bw_val = raw_bw.to(MB / second).magnitude
     hdd_slowdown_val = round(images_per_sec / hdd_iops)
     hdd_util_ceiling_pct_val = round(hdd_iops / images_per_sec * 100)
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(100 < raw_bw_val < 130, "Raw image BW should be about 116 MB/s at the registry mean image size")
     check(hdd_slowdown_val == 10, "HDD slowdown should be 10x")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     raw_bw_mb_per_s_str = fmt_qty_int(raw_bw, MB / second, commas=False)
     images_per_s_str = fmt_rate(images_per_sec, 'images/s', precision=0, commas=False)
     img_size_kb_str = fmt_qty_int(img_size, KB, commas=False)
@@ -1215,12 +1299,32 @@ class NVMeTierCalcs:
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-tier2-nvme
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NVME TIER CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The Tier 2 prose of @sec-storage-tier2-nvme, @tbl-data-formats in
+# │          @sec-storage-data-formats, the cache paragraph of
+# │          @sec-storage-data-locality, and the recap in
+# │          @sec-storage-complete-path.
+# │ Goal:    Quantify local NVMe: per-drive and striped bandwidth, endurance
+# │          against checkpoint writes, codec decode cost, shard metadata
+# │          savings, and local capacity against a multimodal corpus.
+# │ Show:    Drive, RAID-0, HDD, and SATA SSD bandwidths; drive capacity and
+# │          lifetime writes; the per-node checkpoint share and daily writes;
+# │          codec output rates and decode cores; tokenized corpus streaming
+# │          time; shard count and metadata reduction; the multimodal corpus
+# │          parts and overflow.
+# │ How:     Read Systems.Storage, Hardware.Tech.Storage, and
+# │          ReferenceStats.StorageTrainingCorpus; take checkpoint, codec,
+# │          footprint, and corpus values from their Scenarios; stripe four
+# │          drives; compare daily writes with the 1 DWPD budget.
+# │ Note:    Downstream cells read raid0_bw and multimodal_total.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class NvmeTierContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     local_nvme = Systems.Storage.LocalNvmeGen4_7T68x4
     LOCAL_NVME_DRIVES_PER_NODE_REF = local_nvme.devices_per_node * count
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
@@ -1228,48 +1332,53 @@ class NvmeTierContext:
     tokenized_shard = ReferenceStats.StorageTrainingCorpus.TokenizedShardSize
     nvme_per_drive_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth
     nvme_drive_capacity = local_nvme.device.capacity
-    raid0_bw = LOCAL_NVME_DRIVES_PER_NODE_REF.magnitude * nvme_per_drive_bw
     hdd_bw = Systems.Storage.Hdd7200Rpm.bandwidth
     sata_ssd_bw = Systems.Storage.SataSsd.bandwidth
     # SSD endurance: rating and warranty are scenario assumptions (1-3 DWPD class).
     dwpd = 1  # scenario assumption: drive writes per day
     warranty_years = 5  # scenario assumption: enterprise warranty period
-    drive_lifetime_writes = nvme_drive_capacity * dwpd * warranty_years * 365
     ckpt_nodes = Systems.Clusters.Production_2K_NDR.count
-    ckpt_node_share = Scenarios.Gpt3TieredCheckpoint2K.result.per_node_shard.to(GB)
-    ckpts_per_day = (1 * day / ReferenceStats.StorageTrainingCorpus.CheckpointInterval).to("").magnitude
-    ckpt_node_daily_writes = ckpt_node_share * ckpts_per_day
-    node_daily_write_budget = LOCAL_NVME_DRIVES_PER_NODE_REF.magnitude * nvme_drive_capacity * dwpd
-    check(ckpt_node_daily_writes < node_daily_write_budget, "Checkpoint writes must fit a four-drive node's 1 DWPD budget")
     hbm_bw = Hardware.Cloud.H100.memory.bandwidth
-    hbm_drive_ratio_val = (hbm_bw / nvme_per_drive_bw).to("").magnitude
-    hbm_raid0_ratio_val = (hbm_bw / raid0_bw).to("").magnitude
-    check(raid0_bw == local_nvme.aggregate_bandwidth, "RAID-0 bandwidth must match the registry node-storage aggregate")
-    check(local_nvme.devices_per_node == 4, "Prose says four drives per node")
     codecs = Scenarios.NodeStripeCodecs
-    check(codecs.read_bandwidth == raid0_bw, "The codec comparison reads the same four-drive stripe")
-    zstd1_eff_bw = codecs.output_bandwidth("light")
-    zstd9_eff_bw = codecs.output_bandwidth("dense")
     light_decode_bw = codecs.decode_rates["light"]  # illustrative decoded output per CPU core
     dense_decode_bw = codecs.decode_rates["dense"]  # illustrative decoded output per CPU core
-    light_decode_cores = codecs.decode_cores("light")
-    dense_decode_cores = codecs.decode_cores("dense")
-    decode_core_ratio = dense_decode_cores / light_decode_cores
-    check(abs(decode_core_ratio - 4) < 1e-9, "Compare cores at each codec's full storage-output rate")
-    tokenized_text = training_tokens * token_id_bytes
-    tokenized_shard_count_val = Scenarios.Gpt3StorageFootprint.result.shard_count
-    metadata_reduction_val = round((training_tokens / tokenized_shard_count_val).to(count).magnitude)
-    tokenized_local_stream = tokenized_text / (LOCAL_NVME_DRIVES_PER_NODE_REF * nvme_per_drive_bw)
-    local_nvme_capacity = LOCAL_NVME_DRIVES_PER_NODE_REF * nvme_drive_capacity
     multimodal_parts = Scenarios.MultimodalCorpusNodeCache.corpus_parts
     multimodal_images = multimodal_parts["images"]
     multimodal_text = multimodal_parts["text"]
     multimodal_audio = multimodal_parts["audio"]
     multimodal_total = Scenarios.MultimodalCorpusNodeCache.corpus_bytes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    raid0_bw = LOCAL_NVME_DRIVES_PER_NODE_REF.magnitude * nvme_per_drive_bw
+    drive_lifetime_writes = nvme_drive_capacity * dwpd * warranty_years * 365
+    ckpt_node_share = Scenarios.Gpt3TieredCheckpoint2K.result.per_node_shard.to(GB)
+    ckpts_per_day = (1 * day / ReferenceStats.StorageTrainingCorpus.CheckpointInterval).to("").magnitude
+    ckpt_node_daily_writes = ckpt_node_share * ckpts_per_day
+    node_daily_write_budget = LOCAL_NVME_DRIVES_PER_NODE_REF.magnitude * nvme_drive_capacity * dwpd
+    hbm_drive_ratio_val = (hbm_bw / nvme_per_drive_bw).to("").magnitude
+    hbm_raid0_ratio_val = (hbm_bw / raid0_bw).to("").magnitude
+    zstd1_eff_bw = codecs.output_bandwidth("light")
+    zstd9_eff_bw = codecs.output_bandwidth("dense")
+    light_decode_cores = codecs.decode_cores("light")
+    dense_decode_cores = codecs.decode_cores("dense")
+    decode_core_ratio = dense_decode_cores / light_decode_cores
+    tokenized_text = training_tokens * token_id_bytes
+    tokenized_shard_count_val = Scenarios.Gpt3StorageFootprint.result.shard_count
+    metadata_reduction_val = round((training_tokens / tokenized_shard_count_val).to(count).magnitude)
+    tokenized_local_stream = tokenized_text / (LOCAL_NVME_DRIVES_PER_NODE_REF * nvme_per_drive_bw)
+    local_nvme_capacity = LOCAL_NVME_DRIVES_PER_NODE_REF * nvme_drive_capacity
     multimodal_excess = multimodal_total - local_nvme_capacity
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ckpt_node_daily_writes < node_daily_write_budget, "Checkpoint writes must fit a four-drive node's 1 DWPD budget")
+    check(raid0_bw == local_nvme.aggregate_bandwidth, "RAID-0 bandwidth must match the registry node-storage aggregate")
+    check(local_nvme.devices_per_node == 4, "Prose says four drives per node")
+    check(codecs.read_bandwidth == raid0_bw, "The codec comparison reads the same four-drive stripe")
+    check(abs(decode_core_ratio - 4) < 1e-9, "Compare cores at each codec's full storage-output rate")
     check(local_nvme_capacity.to(TB).magnitude > 25, "Four 7.68 TB drives should exceed 25 TB local capacity")
     check(metadata_reduction_val > 100_000_000, "Shard-level metadata access should reduce token-level opens by hundreds of millions.")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvme_bw_gb_per_s_str = fmt_bandwidth(nvme_per_drive_bw, unit=GB / second, precision=0, commas=False)
     raid0_bw_gb_per_s_str = fmt_bandwidth(raid0_bw, unit=GB / second, precision=0, commas=False)
     hdd_bw_mb_per_s_str = fmt_bandwidth(hdd_bw, unit=MB / second, precision=0, commas=False)
@@ -1327,25 +1436,25 @@ Local NVMe also supports local checkpoint staging\index{Checkpointing!local chec
 from mlsysim.fmt import check, fmt, fmt_count, fmt_time, fmt_usd
 
 class LocalCacheRoi:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     t_compute_ms = 800
     t_io_remote_ms = 150  # Remote PFS latency + bandwidth limit
     t_io_local_ms = 10  # Local NVMe prefetch (effective overhead)
     cluster_gpus = Systems.Clusters.Training_1K.total_accelerators
     gpu_node_usd = Infrastructure.Pricing.Capital.H100GpuPurchaseUsd.rate
     nvme_drive_usd = 500 * USD  # scenario: cost of one local NVMe staging drive
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_step_remote = t_compute_ms + t_io_remote_ms
     t_step_local = t_compute_ms + t_io_local_ms
     util_remote = (t_compute_ms / t_step_remote) * 100
     util_local = (t_compute_ms / t_step_local) * 100
     util_gain = util_local - util_remote
     recovered_gpus = round(cluster_gpus * util_gain / 100)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(util_remote < 85, f"Remote util {util_remote:.1f}% too high")
     check(util_local > 98, f"Local util {util_local:.1f}% too low")
     check(abs(util_gain - 14.55) < 0.1, f"Expected ~14.6 pp utilization gain, got {util_gain:.2f}")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lc_compute_ms_str = fmt_time(t_compute_ms, 'millisecond', precision=0, commas=False)
     lc_remote_io_ms_str = fmt_time(t_io_remote_ms, 'millisecond', precision=0, commas=False)
     lc_local_io_ms_str = fmt_time(t_io_local_ms, 'millisecond', precision=0, commas=False)
@@ -1385,17 +1494,30 @@ Local NVMe can stream `{python} NvmeTierContext.raid0_bw_gb_per_s_str` per node,
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ImageNet bottleneck analysis callout.
-# │ Goal: Localize the NVMe random-access latency recap used in the callout.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMAGENET NVME LATENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The ImageNet bottleneck analysis callout below @tbl-data-formats in
+# │          @sec-storage-data-formats.
+# │ Goal:    Localize the NVMe random-access latency recap used in the callout.
+# │ Show:    NVMe random-read latency in microseconds.
+# │ How:     Read Hardware.Tech.Storage.NvmeGen4.latency from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import microsecond
 from mlsysim.fmt import fmt_time
 
 class ImageNetNvmeLatency:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nvme_latency = Hardware.Tech.Storage.NvmeGen4.latency
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the registry latency directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the value is read directly from the registry.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvme_latency_us_str = fmt_time(nvme_latency, microsecond, precision=0, commas=False)
 ```
 
@@ -1776,7 +1898,7 @@ At production scale, the metadata bottleneck can collapse an otherwise high-band
 #| echo: false
 #| label: storage-metadata-meltdown-example
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ METADATA MELTDOWN FILE COUNTS (LEGO)
+# │ METADATA MELTDOWN FILE COUNTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: The metadata meltdown example callout below.
 # │
@@ -1789,19 +1911,19 @@ from mlsysim.core.units import GB, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_multiple
 
 class MetadataMeltdownCounts:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     meltdown = Scenarios.ImageFileMetadataMeltdown
     files = meltdown.files
     shards = meltdown.shards
     rated_bw = meltdown.rated_bandwidth
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     files_per_shard = meltdown.files_per_shard
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(files_per_shard - 4000) < 1e-9, "Prose says 4,000x fewer files")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     files_str = fmt_count(files, scale="million", precision=0, scale_style="word")
     shards_str = fmt(shards, precision=0, commas=True)
     rated_bw_str = fmt_bandwidth(rated_bw, unit=GB / second, precision=0, commas=False)
@@ -1841,17 +1963,17 @@ from mlsysim.fmt import check, fmt, fmt_count
 import math
 
 class ShardContention:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_workers = 32  # GPUs in a data-parallel group
     n_shards = 1000  # Total shards in the dataset
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Classic birthday problem: Pr(no collision)
     # For small n_workers/K_shards, approx exp(-n_workers^2 / (2 K_shards))
     p_no_collision = math.exp(-(n_workers**2) / (2 * n_shards))
     p_collision = 1 - p_no_collision
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.3 < p_collision < 0.5, f"Prob {p_collision:.2f} unexpected")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sc_n_workers_str = fmt_count(n_workers, commas=False, label="worker")
     sc_n_shards_str = fmt(n_shards, precision=0, commas=True)
     sc_collision_prob_pct_str = fmt_percent(round(p_collision, 2), precision=0, commas=False, style='prose')
@@ -1879,7 +2001,7 @@ This is a variant of the "Birthday Problem" in probability.
 #| echo: false
 #| label: storage-tail-fanout-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ STORAGE TAIL FAN-OUT (LEGO)
+# │ STORAGE TAIL FAN-OUT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Tail-latency paragraph below.
 # │
@@ -1893,21 +2015,21 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent
 
 class StorageTailFanout:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     fanout = Scenarios.StorageTailFanout100
     servers = fanout.n_components
     fast_share = fanout.availability
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     all_fast = fanout.all_up
     some_slow = 1 - all_fast
     some_slow_floor_pct = math.floor(some_slow * 100)  # prose says "over"
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(all_fast, 3) == 0.366, "Prose quotes 0.99^100 = 0.366")
     check(some_slow * 100 > some_slow_floor_pct, "Prose says over 63 percent")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     servers_str = fmt_int(servers)
     slow_pct_str = fmt_percent(round(1 - fast_share, 2), precision=0, commas=False, style="prose")
     all_fast_math = fmt_math(f"{fmt(fast_share, precision=2, commas=False)}^{{{servers}}} = {fmt(all_fast, precision=3, commas=False)}")
@@ -1982,24 +2104,24 @@ Erasure coding lets the service recover data without requiring the training appl
 from mlsysim.core.units import month
 
 class ObjectStorageCost:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bill = Scenarios.ObjectStorage100TB
     dataset_size_tb = bill.dataset_bytes.to(TB).magnitude
     cost_s3_gb_mo = bill.storage_rate.to(USD / (GB * month)).magnitude
     cost_nvme_gb_mo = Infrastructure.Pricing.Storage.NvmeLowPerTbMonth.rate.to(USD / (GB * month)).magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     s3_annual_val = bill.result.storage_cost
     nvme_annual_val = (bill.dataset_bytes * Infrastructure.Pricing.Storage.NvmeLowPerTbMonth.rate * bill.billing_period).to(USD).magnitude
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt_usd
 
     check(nvme_annual_val > s3_annual_val, "NVMe cost should be higher than S3")
     nvme_s3_ratio_val = cost_nvme_gb_mo / cost_s3_gb_mo
     egress_once_val = bill.result.egress_per_read
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s3_annual_usd_str = fmt_usd(s3_annual_val, precision=0)
     nvme_annual_usd_str = fmt_usd(nvme_annual_val, precision=0)
     s3_rate_gb_mo_usd_per_month_str = fmt_usd(cost_s3_gb_mo, precision=2, commas=False, per="GB/month")
@@ -2018,25 +2140,44 @@ The architecture of a streaming data loader\index{Data loader!object storage str
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: object-storage streaming paragraph
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OBJECT STREAM CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The object-storage streaming paragraph of
+# │          @sec-storage-tier4-object.
+# │ Goal:    Size the alternative design that streams the tokenized shards from
+# │          the object store throughout the run.
+# │ Show:    Text-input bandwidth demand, shard count and size, node count,
+# │          data-loader workers per node, shards per node, and concurrent
+# │          requests.
+# │ How:     Read ReferenceStats.StorageTrainingCorpus and the TextInputDemand2K
+# │          and Gpt3StorageFootprint scenarios; spread shards and requests over
+# │          the running cluster's nodes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_memory
 
 class ObjectStreamContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
     tokenized_shard = ReferenceStats.StorageTrainingCorpus.TokenizedShardSize
     step = ReferenceStats.StorageTrainingCorpus.StepTime
     n_gpus = Scenarios.TextInputDemand2K.consumers  # the chapter's 2,048-GPU running cluster
     tokens_per_gpu = Scenarios.TextInputDemand2K.samples_per_step
+    n_nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
+    workers_per_node = 8  # scenario assumption: data-loader workers per node
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
     tokenized_shard_count_val = Scenarios.Gpt3StorageFootprint.result.shard_count
     text_bw = Scenarios.TextInputDemand2K.result.bandwidth
-    n_nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
-    workers_per_node = 8  # scenario assumption: data-loader workers per node
     shards_per_node_val = round(tokenized_shard_count_val / n_nodes)
     concurrent_requests_val = n_nodes * workers_per_node
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the counts are direct quotients of registry and scenario values.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     text_bw_mb_per_s_str = fmt_bandwidth(text_bw, unit=MB / second, precision=1, commas=False)
     tokenized_shard_count_str = fmt(tokenized_shard_count_val, precision=0)
     tokenized_shard_gb_str = fmt_memory(tokenized_shard, unit=GB, precision=0, commas=False)
@@ -2067,32 +2208,31 @@ Alongside byte integrity, the store must enforce data governance because trainin
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-tier5-archive rate ratio and the 100 TB archive cost
 # │          quoted in @sec-storage-economics.
-# │
 # │ Goal:    Compute annual Glacier cost for 100 TB dataset.
 # │ Show:    $4,800/year at $0.004/GB/month.
 # │ How:     100 TB × 1000 GB/TB × $0.004/GB/month × 12 months.
-# │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Infrastructure, GB, THOUSAND, USD, ureg
 from mlsysim.fmt import check, fmt_usd
 from mlsysim.core.units import month
 
 class GlacierCost:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     dataset_size_tb = 100
     cost_glacier_gb_mo = Infrastructure.Pricing.Storage.GlacierStandardPerTbMonth.rate.to(USD / (GB * month)).magnitude
+    cost_s3_gb_mo = Infrastructure.Pricing.Storage.S3StandardLowPerTbMonth.rate.to(USD / (GB * month)).magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dataset_size = dataset_size_tb * THOUSAND * GB
     glacier_annual_cost = dataset_size * (cost_glacier_gb_mo * USD / (GB * month)) * 12 * month
-
-    cost_s3_gb_mo = Infrastructure.Pricing.Storage.S3StandardLowPerTbMonth.rate.to(USD / (GB * month)).magnitude
     s3_glacier_ratio_val = cost_s3_gb_mo / cost_glacier_gb_mo
 
-    # ┌── 3. GUARD ────────────────────────────────────────
-    check(glacier_annual_cost.to(USD).magnitude > 0, "Glacier annual cost should be positive")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        abs(glacier_annual_cost.to(USD).magnitude - 4800) < 1, f"Prose quotes about $4,800 per year for 100 TB in archive, got {glacier_annual_cost}"
+    )
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     glacier_annual_usd_str = fmt_usd(glacier_annual_cost, precision=0)
     glacier_rate_gb_mo_usd_per_month_str = fmt_usd(cost_glacier_gb_mo, precision=3, commas=False, per="GB/month")
     s3_rate_gb_mo_usd_per_month_str = fmt_usd(cost_s3_gb_mo, precision=2, commas=False, per="GB/month")
@@ -2110,16 +2250,30 @@ Automated lifecycle policies\index{Lifecycle policy!storage tier transitions} go
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-tier5-archive
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ARCHIVE LINEAGE CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The archive-lineage paragraph of @sec-storage-tier5-archive.
+# │ Goal:    Name the corpus sizes the archive tier holds for the 175B run.
+# │ Show:    The compressed source corpus and the tokenized shard set sizes.
+# │ How:     Read ReferenceStats.StorageTrainingCorpus; multiply tokens by
+# │          token-ID bytes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_count, fmt_memory, fmt_ratio
 
 class ArchiveLineageContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the sizes are registry values and one product.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
 ```
@@ -2147,7 +2301,7 @@ from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_qty_int, fmt_time
 import math
 
 class PipelineCalcs:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     img_size = Datasets.ImageNet.mean_compressed_image_size  # archive size / training examples
     stall = Scenarios.OverlappedInputStall
     t_comp = stall.compute_time
@@ -2155,19 +2309,19 @@ class PipelineCalcs:
     packed_seq_tokens = Scenarios.TextInputDemand2K.samples_per_step  # packed sequence length for the text example
     token_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     stall_max_t = stall.result.overlapped_step
     data_stall_pct_val = stall.result.overlapped_stall * 100
     t_step_seq = stall.result.sequential_step  # no overlap: I/O then compute
     packed_seq_bytes = packed_seq_tokens * token_bytes
     stall_seq_val = stall.result.sequential_stall * 100
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(data_stall_pct_val == 20, "Data stall calculation mismatch")
     check(54 < stall_seq_val < 57, "Sequential stall should be about 55.6%")
     check(15 < packed_seq_bytes.to(KB).magnitude < 17, "A 4,096-token packed sequence should occupy about 16 KB")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     img_size_kb_str = fmt_qty_int(img_size, KB, commas=False)
     token_bytes_str = fmt_int(token_bytes.to(byte).magnitude)
     packed_seq_tokens_str = fmt(packed_seq_tokens, precision=0, commas=True)
@@ -2241,24 +2395,30 @@ The data stall ratio\index{Data stall ratio!diagnostic metric} measures time los
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-pipeline-equation monitoring paragraph
-# │ Goal: Idle-compute cost of an undetected stall increase on the reference cluster.
-# │ How: GPUs x fleet GPU-hour price x one week x stall-ratio increase.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STALL MONITORING COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The monitoring paragraph of @sec-storage-pipeline-equation.
+# │ Goal:    Idle-compute cost of an undetected stall increase on the reference
+# │          cluster.
+# │ Show:    Cluster GPU count, the fleet GPU-hour price, and the weekly idle
+# │          cost.
+# │ How:     GPUs x fleet GPU-hour price x one week x stall-ratio increase.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Systems, Infrastructure
 from mlsysim.fmt import check, fmt, fmt_usd
 
 class StallMonitoringCost:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     cluster_gpus = Systems.Clusters.Training_1K.total_accelerators  # 1,024-GPU reference cluster
     gpu_hour_rate = Infrastructure.Pricing.Fleet.GpuHourRef.rate
     week_hours = 168  # one week of wall-clock time
     stall_increase = 0.05  # scenario: undetected stall-ratio increase
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     idle_cost = (cluster_gpus * gpu_hour_rate * week_hours * hour * stall_increase).to(USD)
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(15_000 < idle_cost.magnitude < 20_000, f"Weekly idle cost unexpected: {idle_cost}")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
     gpu_hour_rate_usd_str = fmt_usd(gpu_hour_rate.to(USD / hour).magnitude, precision=0, commas=False, per="GPU-hour")
     idle_cost_usd_str = fmt_usd(idle_cost.magnitude, precision=0)
@@ -2277,7 +2437,7 @@ The terms in @eq-pipeline-throughput explain why the chapter's workloads place s
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEASURED STORAGE DEMAND PER ACCELERATOR (LEGO)
+# │ MEASURED STORAGE DEMAND PER ACCELERATOR
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Paragraph after the workload bandwidth-profile paragraph and
 # │          @fig-mlperf-storage-demand.
@@ -2297,18 +2457,17 @@ from mlsysim import load_series
 from mlsysim.core.units import GB, second
 from mlsysim.fmt import check, fmt_bandwidth, fmt_int, fmt_multiple, fmt_multiple_range
 
-# ┌── LEGO ───────────────────────────────────────────────
 class StorageDemandMeasured:
     """Per-accelerator storage demand measured in MLPerf Storage v1.0."""
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _all_rows = load_series("vol2/04_data_storage/data/mlperf_storage_v1_training.csv").entries
     rows = [r for r in _all_rows if r["division"] == "Closed" and r["au_check"] == "pass"]
     _workload_ids = ("unet3d", "cosmoflow", "resnet50")
     workloads = tuple(zip(_workload_ids, ("3D U-Net", "CosmoFlow", "ResNet-50")))
     accels = ("A100", "H100")
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     medians = (
         lambda rows=rows, wids=_workload_ids, accs=accels: {
             (w, a): statistics.median(r["io_GBps"] / r["num_accelerators"] for r in rows if r["workload"] == w and r["accelerator"] == a)
@@ -2320,7 +2479,7 @@ class StorageDemandMeasured:
     gen_ratios = (lambda med=medians, wids=_workload_ids: [med[(w, "H100")] / med[(w, "A100")] for w in wids])()
     result_count = len(rows)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(result_count == 130, f"Expected all 130 Closed passing MLPerf Storage v1.0 submissions across 13 submitters, got {result_count}.")
     check(10 <= workload_spread <= 20, f"Prose says per-accelerator demand differs ~15x across workloads, got {workload_spread:.1f}.")
     check(1.4 <= min(gen_ratios) and max(gen_ratios) <= 2.2, f"Prose says H100 emulation raises demand 1.6-2x, got {gen_ratios}.")
@@ -2329,7 +2488,7 @@ class StorageDemandMeasured:
         "Prose orders the workloads U-Net > CosmoFlow > ResNet-50.",
     )
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     result_count_str = fmt_int(result_count)
     unet_h100_str = fmt_bandwidth(round(medians[("unet3d", "H100")], 1) * GB / second, unit=GB / second, precision=1)
     cosmo_h100_str = fmt_bandwidth(round(medians[("cosmoflow", "H100")], 2) * GB / second, unit=GB / second, precision=2)
@@ -2422,7 +2581,7 @@ In an ideal overlapped pipeline, the bandwidth-to-demand ratio bounds the comput
 #| echo: false
 #| label: stall-frontier-points-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATA-STALL FRONTIER OPERATING POINTS (LEGO)
+# │ DATA-STALL FRONTIER OPERATING POINTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-data-stall-frontier and the paragraph that reads its markers.
 # │
@@ -2435,25 +2594,25 @@ In an ideal overlapped pipeline, the bandwidth-to-demand ratio bounds the comput
 from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple, fmt_percent
 
 class StallFrontierPoints:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pfs_bw = Systems.Storage.PfsOneTbPerSecond.bandwidth
     text_demand = TextImageBandwidth.text_bw
     image_demand = TextImageBandwidth.image_bw
     t_comp = PipelineCalcs.t_comp
     t_io = PipelineCalcs.t_io
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     text_ratio = (pfs_bw / text_demand).to("").magnitude
     image_ratio = (pfs_bw / image_demand).to("").magnitude
     stall_ratio = (t_comp / t_io).to("").magnitude  # delivery rate / consumption rate
     stall_active = min(1.0, stall_ratio)
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(text_ratio > 1000, "Text job should have three orders of magnitude of PFS headroom")
     check(1 < image_ratio < 10, "Image job should sit a few times above the knee")
     check(abs(stall_active - (1 - PipelineCalcs.data_stall_pct_val / 100)) < 1e-9, "Notebook point must match its 20% stall")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pfs_bw_tb_per_s_str = fmt_bandwidth(pfs_bw, unit=TB / second, precision=0, commas=False)
     text_ratio_mult_str = fmt_multiple(round(text_ratio, -3), precision=0, commas=True)
     image_ratio_mult_str = fmt_multiple(image_ratio, precision=1, commas=False)
@@ -2822,14 +2981,28 @@ The prefetch depth equation in @eq-prefetch-depth estimates how many ready batch
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-pipelining—prefetch-depth memory cost
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PREFETCH DEPTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The prefetch-depth prose of @sec-storage-pipelining; the
+# │          decoded-batch values are also read by a later cell in the same
+# │          section.
+# │ Goal:    Size the prefetch buffer each storage tier needs to hide its tail
+# │          latency behind one compute step.
+# │ Show:    Compute time, batch size, per-tier P99 latencies, minimum prefetch
+# │          depths and their ceiling equations, object-storage buffer per GPU
+# │          and per node, and the deep-buffer example.
+# │ How:     Read the PrefetchDepthByTier scenario; depth = ceil(P99 / compute
+# │          time); buffer = depth x batch x GPUs per node; the decoded batch
+# │          comes from TextImageBandwidth.
+# │ Note:    Reads TextImageBandwidth.image_batch_per_gpu from an earlier cell.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Systems
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_math, fmt_memory, fmt_qty_int, fmt_time
 
 class PrefetchDepth:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     prefetch = Scenarios.PrefetchDepthByTier
     compute_ms = int(round(prefetch.compute_time.to(ms).magnitude))
     batch = prefetch.batch_bytes  # collated batch size per GPU
@@ -2840,7 +3013,8 @@ class PrefetchDepth:
     obj_safety_depth = prefetch.safety_depth  # object-storage safety-margin depth
     decoded_batch = TextImageBandwidth.image_batch_per_gpu * 224 * 224 * 3 * byte  # unrounded decoded image batch
     deep_depth = 8  # scenario: illustrative deep prefetch buffer
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    _number_words = {3: "three", 5: "five"}  # prose spells out small counts
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvme_depth = prefetch.result.depths["nvme"]
     pfs_depth = prefetch.result.depths["pfs"]
     obj_depth = prefetch.result.depths["object"]
@@ -2848,11 +3022,12 @@ class PrefetchDepth:
     obj_buf_node = prefetch.result.buffer_per_node
     min_buf_node = nvme_depth * batch * gpus_per_node
     deep_buf_gpu = deep_depth * decoded_batch
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(obj_depth == 3, "Object-storage minimum depth should be 3")
     check(nvme_depth == 1 and pfs_depth == 1, "NVMe and PFS minimum depth should be 1")
     check(abs(decoded_batch.to(MB).magnitude - batch.to(MB).magnitude) < 2, "Scenario batch must round the decoded image batch")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    check(obj_safety_depth in _number_words, "Spelled-out safety depth must exist for the prose")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compute_ms_str = fmt_time(compute_ms, "millisecond", precision=0, commas=False)
     batch_mb_str = fmt_memory(batch, unit=MB, precision=0, commas=False)
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
@@ -2866,9 +3041,7 @@ class PrefetchDepth:
     nvme_depth_str = fmt(nvme_depth, precision=0)
     obj_depth_math = fmt_math(rf"\MinimumPrefetchBufferCount = {obj_depth}")
     obj_safety_str = fmt(obj_safety_depth, precision=0)
-    _number_words = {3: "three", 5: "five"}  # prose spells out small counts
     obj_depth_words_str = MarkdownStr(_number_words[obj_depth])
-    check(obj_safety_depth in _number_words, "Spelled-out safety depth must exist for the prose")
     obj_safety_words_str = MarkdownStr(_number_words[obj_safety_depth])
     obj_buf_gpu_mb_str = fmt_memory(obj_buf_gpu, unit=MB, precision=0, commas=False)
     obj_buf_node_gb_str = fmt_memory(obj_buf_node, unit=GB, precision=1, commas=False)
@@ -2898,7 +3071,7 @@ Prefetching and the storage hierarchy together form a layered defense against st
 #| echo: false
 #| label: data-storage-running-job-prefetch-depth
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PREFETCH DEPTH FOR THE 175B RUNNING JOB (LEGO)
+# │ PREFETCH DEPTH FOR THE 175B RUNNING JOB
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-pipelining, the paragraph below (staging and depth).
 # │
@@ -2914,22 +3087,22 @@ from mlsysim.solvers import PrefetchDepthModel
 from mlsysim.fmt import check, fmt_math, fmt_percent
 
 class RunningJobPrefetchDepth:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tiers = Scenarios.PrefetchDepthByTier
     step = StorageFuelLineContext.step_time  # modeled 175B step on the running cluster
     obj_p99 = tiers.tail_latencies["object"]
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = PrefetchDepthModel().solve(step, tiers.tail_latencies, tiers.batch_bytes, tiers.safety_depth, tiers.consumers_per_node)
     depths = result.depths
     obj_step_fraction = (obj_p99 / step).to("").magnitude
     step_ms = int(round(step.to(ms).magnitude))
     obj_p99_ms = int(round(obj_p99.to(ms).magnitude))
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(set(depths.values()) == {1}, "One ready batch covers the p99 on every tier at the multi-second step")
     check(PrefetchDepth.obj_depth == 3 and PrefetchDepth.nvme_depth == 1, "The image job keeps its 3-to-1 contrast")
     check(PrefetchDepth.obj_p99_ms == obj_p99_ms, "Both paragraphs quote the same object-store p99")
     check(0.10 < obj_step_fraction < 0.12, "Prose says the object-store p99 is about 11 percent of one step")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     obj_step_fraction_pct_str = fmt_percent(round(obj_step_fraction, 2), precision=0, style="prose")  # "about"
     obj_depth_math = fmt_math(rf"\lceil {obj_p99_ms}/{step_ms:,} \rceil = {depths['object']}".replace(",", "{,}"))
 ```
@@ -2959,22 +3132,31 @@ Multi-worker loading must also preserve shuffle quality without giving up I/O ef
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-multi-worker—shuffle-buffer memory
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SHUFFLE BUFFER MEMORY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The shuffle-buffer paragraph of @sec-storage-multi-worker.
+# │ Goal:    Compare the memory a shuffle buffer needs for packed token
+# │          sequences and for decoded images.
+# │ Show:    Buffer entries, sequence length, token bytes, the text buffer size,
+# │          the decoded image size, and the image buffer size.
+# │ How:     entries x sequence tokens x token-ID bytes for text; entries x one
+# │          decoded 224x224 RGB tensor for images.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_memory
 
 class ShuffleBufferMemory:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     buffer_items = 10_000  # scenario assumption: shuffle-buffer entries
     seq_tokens = Models.Language.GPT3.context_length  # packed sequence length
     token_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
     decoded_image = 224 * 224 * 3 * byte  # decoded 224x224 RGB tensor, 1 byte per channel
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     text_buffer = buffer_items * seq_tokens * token_bytes
     image_buffer = buffer_items * decoded_image
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(text_buffer < image_buffer, "Decoded image buffer should exceed the token buffer")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     buffer_items_str = fmt(buffer_items, precision=0, commas=True)
     seq_tokens_str = fmt(seq_tokens, precision=0, commas=True)
     token_bytes_str = fmt_int(token_bytes.to(byte).magnitude)
@@ -2993,25 +3175,33 @@ Even when a node has enough CPU workers to decode batches at full speed, fetchin
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-data-locality, prestaging startup delay
-# │ Goal: Time to copy each node's share of a dataset to local NVMe before the first iteration.
-# │ How: dataset / nodes / per-node staging bandwidth, shown to the nearest 10 s.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRESTAGING TIME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The prestaging startup-delay paragraph of
+# │          @sec-storage-data-locality.
+# │ Goal:    Time to copy each node's share of a dataset to local NVMe before
+# │          the first iteration.
+# │ Show:    Dataset size, node count, per-node staging bandwidth, and the
+# │          staging time.
+# │ How:     dataset / nodes / per-node staging bandwidth, shown to the nearest
+# │          10 s.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
 
 class PrestagingTime:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     dataset = 10 * TB  # scenario assumption: dataset to prestage
     nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
     per_node_bw = 500 * (MB / second)  # scenario assumption: per-node share of shared-storage bandwidth
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     per_node_bytes = dataset / nodes
     stage_time = (per_node_bytes / per_node_bw).to(second)
     stage_time_rounded = round(stage_time.magnitude / 10) * 10 * second  # prose says "roughly"
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nodes == 256, "Prose describes the 256-node running cluster")
     check(70 < stage_time.magnitude < 90, f"Prestaging should take about 80 s, got {stage_time}")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dataset_tb_str = fmt_memory(dataset, unit=TB, precision=0, commas=False)
     nodes_str = fmt_count(nodes, commas=True, label="node")
     per_node_bw_str = fmt_bandwidth(per_node_bw, unit=MB / second, precision=0, commas=False)
@@ -3026,7 +3216,7 @@ The alternative is dynamic placement\index{Data placement!dynamic on-demand}, or
 #| echo: false
 #| label: data-storage-multimodal-cache-service
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MULTIMODAL CACHE SERVICE RATE (LEGO)
+# │ MULTIMODAL CACHE SERVICE RATE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-data-locality, dynamic placement; applies
 # │          @eq-storage-cache-service-time to the Tier 2 multimodal job.
@@ -3040,23 +3230,23 @@ The alternative is dynamic placement\index{Data placement!dynamic on-demand}, or
 from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple, fmt_percent
 
 class MultimodalCacheService:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     cache = Scenarios.MultimodalCorpusNodeCache
     local_capacity = cache.hot_capacity
     corpus = cache.corpus_bytes
     hot_bw = cache.hot_bandwidth  # local four-drive RAID-0 stripe
     cold_bw = cache.miss_bandwidth  # per-node parallel-file-system share
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     hit_rate = cache.result.hit_rate  # uniform sampling over the corpus
     delivered_bw = cache.result.delivered_rate
     delivered_share = cache.result.delivered_fraction
     miss_penalty = cache.result.miss_penalty
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.85 < hit_rate < 0.9, "Local cache should hold about 88 percent of the multimodal corpus")
     check(15 < delivered_bw.magnitude < 17, "Mean delivered rate should be about 16 GB/s")
     check(abs(miss_penalty - 7) < 1e-9, "A PFS-share miss should be 7x slower per byte than a local hit")
     check(hot_bw == NvmeTierContext.raid0_bw and corpus == NvmeTierContext.multimodal_total, "Same stripe and corpus as the Tier 2 paragraph")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hit_pct_str = fmt_percent(round(hit_rate, 2), precision=0, commas=False, style="prose")
     miss_pct_str = fmt_percent(round(1 - hit_rate, 2), precision=0, commas=False, style="prose")
     hot_bw_str = fmt_bandwidth(hot_bw, unit=GB / second, precision=0, commas=False)
@@ -3076,25 +3266,43 @@ A more advanced approach is locality-aware scheduling\index{Locality-aware sched
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-data-locality
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NODE STAGING CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The node-staging and failure-recovery paragraph of
+# │          @sec-storage-data-locality.
+# │ Goal:    Show how long one node needs to restage its corpus share from the
+# │          file system, and how often a node fails on the running cluster.
+# │ Show:    Tokenized corpus size, per-node share, uncontended and contended
+# │          staging times and rates, node count, per-GPU MTBF, and node
+# │          failures per day.
+# │ How:     Divide the tokenized corpus over the running cluster's nodes and by
+# │          the per-node file-system rate; failures per day = GPUs x 24 h /
+# │          per-GPU MTBF from Systems.Reliability.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_memory, fmt_time
 
 class NodeStagingContext:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
     n_training_nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
     uncontended_pfs_bw = Systems.Storage.PfsPerNodeShare.bandwidth
     contended_pfs_bw = 0.4 * (GB / second)  # scenario assumption: per-node rate under recovery contention
+    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
+    gpu_mtbf = Systems.Reliability.Gpu.mttf_hours * hour  # registry per-GPU mean time between failures (MTBF) (50,000 h)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
     node_tokenized = tokenized_text / n_training_nodes
     node_stage_uncontended = node_tokenized / uncontended_pfs_bw
     node_stage_contended = node_tokenized / contended_pfs_bw
-    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
-    gpu_mtbf = Systems.Reliability.Gpu.mttf_hours * hour  # registry per-GPU mean time between failures (MTBF) (50,000 h)
     node_failures_per_day = (n_training_nodes * gpus_per_node * (HOURS_PER_DAY * hour) / gpu_mtbf).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.5 < node_failures_per_day < 1.5, f"256 nodes at 50,000 h per-GPU MTBF should fail about once per day, got {node_failures_per_day:.2f}")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_failures_per_day_str = fmt_int(node_failures_per_day, commas=False)
     gpu_mtbf_hours_str = fmt(Systems.Reliability.Gpu.mttf_hours, precision=0, commas=True)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
@@ -3128,7 +3336,7 @@ from mlsysim.core.units import KB, microsecond, second
 from mlsysim.fmt import check, fmt_count, fmt_int, fmt_memory, fmt_multiple, fmt_percent, fmt_rate, fmt_time
 
 class GDSLatency:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Illustrative active CPU service per request, not measured I/O latency.
     gds = Scenarios.GpuDirectStorageNodeCpu
     gds_trad_latency = gds.service_times["host"]
@@ -3136,18 +3344,18 @@ class GDSLatency:
     images_per_s_per_gpu = gds.requests_per_device  # per-GPU image ingest rate
     total_images_per_s = gds.result.request_rate
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gds_speedup_val = (gds_trad_latency / gds_bypass_latency).to("").magnitude
     gds_latency_reduction_pct_val = (1 - (gds_bypass_latency / gds_trad_latency).to("").magnitude) * 100
     gds_trad_cpu_seconds_val = gds.result.cpu_seconds_per_second["host"]
     gds_bypass_cpu_seconds_val = gds.result.cpu_seconds_per_second["gds"]
     gds_freed_cpu_cores_val = gds_trad_cpu_seconds_val - gds_bypass_cpu_seconds_val
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gds_speedup_val == 4.0, "Assumed CPU-service ratio should be 4x")
     check(gds_latency_reduction_pct_val == 75, "Assumed CPU-service reduction should be 75 percent")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gds_trad_us_str = fmt_time(gds_trad_latency, microsecond, precision=0, commas=False)
     gds_bypass_us_str = fmt_time(gds_bypass_latency, microsecond, precision=0, commas=False)
     gds_speedup_mult_str = fmt_multiple(gds_speedup_val, precision=0, commas=False)
@@ -3476,25 +3684,41 @@ The architectural evolution from CPU-mediated copies to direct storage access re
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-complete-path
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMPLETE DATA PATH CHECKPOINT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-storage-complete-data-path and the recap of
+# │          @sec-storage-complete-path.
+# │ Goal:    Collect the corpus and checkpoint volumes the complete data path
+# │          carries.
+# │ Show:    Compressed and tokenized corpus sizes, checkpoint size, number of
+# │          saves, and total checkpoint bytes written.
+# │ How:     Read ReferenceStats.StorageTrainingCorpus and the
+# │          Gpt3StorageFootprint scenario.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import check, fmt, fmt_memory
 
 class CompleteDataPathCheckpoint:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_params = Models.Language.GPT3.parameters
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
     training_window = ReferenceStats.StorageTrainingCorpus.TrainingWindow
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
     footprint = Scenarios.Gpt3StorageFootprint.result
     ckpt_total = footprint.checkpoint_bytes
     checkpoint_count_val = footprint.saves
     ckpt_fleet_total = footprint.checkpoint_bytes_written
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(checkpoint_count_val == 4320, "30 days at 10-min checkpoint interval should be 4320")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     ckpt_total_gb_str = fmt_memory(ckpt_total, unit=GB, precision=0, commas=True)
@@ -3526,21 +3750,41 @@ Over the `{python} StorageFuelLineContext.training_window_attr_str` window, chec
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Checkpoint section intro — model scale and checkpoint size
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT MODEL INTRO
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The checkpoint-section opening in @sec-storage-checkpointing,
+# │          @fig-storage-checkpoint-staging,
+# │          @sec-storage-distributed-checkpoint, and
+# │          @tbl-data-storage-175b-footprint in
+# │          @sec-storage-checkpoint-retention.
+# │ Goal:    State the 175B model's resumable checkpoint size and its
+# │          components.
+# │ Show:    GPT-3 parameter count, FP16 weights, FP32 master weights, Adam
+# │          moments, and the checkpoint total.
+# │ How:     Multiply the registry GPT-3 parameter count by each dtype width and
+# │          by CHECKPOINT_RESUME_BYTES_PER_PARAM.
+# │ Note:    Reads CHECKPOINT_RESUME_BYTES_PER_PARAM from the chapter setup
+# │          cell.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, ReferenceStats
 from mlsysim.core.units import BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32, GB
 from mlsysim.fmt import check, fmt_memory, fmt_params
 
 class CheckpointModelIntro:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_params = Models.Language.GPT3.parameters
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights_fp16 = gpt3_params * BYTES_FP16
     master_weights_fp32 = gpt3_params * BYTES_FP32
     adam_moments = gpt3_params * BYTES_ADAM_STATE
     ckpt_total = gpt3_params * CHECKPOINT_RESUME_BYTES_PER_PARAM
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(weights_fp16 + master_weights_fp32 + adam_moments == ckpt_total, "Checkpoint component bytes must sum to total.")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(gpt3_params, scale="B", precision=0, commas=False)
     ckpt_total_gb_str = fmt_memory(ckpt_total, unit=GB, precision=0, commas=True)
     weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=False)
@@ -3568,19 +3812,21 @@ Breaking the write-once rule is a real risk even in the running layout, where a 
 #| echo: false
 #| label: checkpoint-storm-definition-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHECKPOINT STORM DEFINITION CALCULATION (LEGO)
+# │ CHECKPOINT STORM DEFINITION CALCULATION
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Quantitative significance bullet in the Checkpoint Storm definition.
-# │ Goal: Make the 70B naive-vs-sharded checkpoint arithmetic explicit.
-# │ How: Compute FP16 weights, FP32 master weights, Adam moments, and
-# │      fabric write time at 100 GB/s.
+# │ Goal:    Make the 70B naive-vs-sharded checkpoint arithmetic explicit.
+# │ Show:    The 70B model's state components, the resumable checkpoint size,
+# │          the sharded and naive totals, and their write times.
+# │ How:     Compute FP16 weights, FP32 master weights, Adam moments, and
+# │          fabric write time at 100 GB/s.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_params, fmt_time
 
 class CheckpointStormDefinition:
     """Checkpoint-storm arithmetic for the definition callout."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     storm = Scenarios.Llama2_70BCheckpointStorm1K
     params = storm.workload.parameters
     params_b = params.to(Bparam).magnitude
@@ -3589,7 +3835,7 @@ class CheckpointStormDefinition:
     bytes_fp32 = BYTES_FP32
     fabric_bw = storm.ingest_bandwidth
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights = memory_from_params(params, bytes_fp16 / param)
     master_weights = memory_from_params(params, bytes_fp32 / param)
     adam_moments = memory_from_params(params, 2 * bytes_fp32 / param)
@@ -3601,12 +3847,12 @@ class CheckpointStormDefinition:
     naive_write = storm.result.storm_time
     naive_write_min = naive_write.to(minute)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(zero3_total.to(GB).magnitude - 980) < 1e-6, "70B resumable checkpoint should be 980 GB")
     check(abs((weights + master_weights + adam_moments - resumable_state).to(GB).magnitude) < 1e-6, "Components must sum to the resumable state")
     check(naive_write.to(second).magnitude > 10_000, "Naive full-state write at 100 GB/s should exceed 10,000 s for Training_1K replicas")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
     master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=0, commas=False)
@@ -3635,12 +3881,17 @@ The severity of a checkpoint storm depends on two factors: the per-node shard si
 #| echo: false
 #| label: checkpoint-storm-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CHECKPOINT STORM STAGING CALCULATION (LEGO)
+# │ CHECKPOINT STORM STAGING CALCULATION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-data-storage-checkpoint-storm.
-# │ Goal: Compute local NVMe pause, PFS async copy time, and exposed overhead.
-# │ How: write-once shard = total checkpoint / nodes; local write uses 4 NVMe drives;
-# │      PFS copy uses aggregate PFS bandwidth shared across all nodes.
+# │ Context: nbk-data-storage-checkpoint-storm and @fig-storage-checkpoint-staging
+# │          in @sec-storage-checkpointing; reused in
+# │          @sec-storage-distributed-checkpoint.
+# │ Goal:    Compute local NVMe pause, PFS async copy time, and exposed overhead.
+# │ Show:    Checkpoint and per-node shard sizes, local and file-system
+# │          bandwidths, local pause and asynchronous copy times, and the
+# │          exposed overhead.
+# │ How:     write-once shard = total checkpoint / nodes; local write uses 4 NVMe drives;
+# │          PFS copy uses aggregate PFS bandwidth shared across all nodes.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Systems
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
@@ -3648,7 +3899,7 @@ from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
 class CheckpointStormCalc:
     """Tiered checkpoint staging timings for the 175B example."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     staged = Scenarios.Gpt3TieredCheckpoint2K
     storage_path = Systems.Storage.Production2KCheckpointPath
     nodes = staged.fleet.count
@@ -3657,7 +3908,7 @@ class CheckpointStormCalc:
     pfs_aggregate_bw = staged.durable_bandwidth
     checkpoint_interval = staged.save_interval.to(second)
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total_checkpoint = staged.result.checkpoint_bytes
     per_node_shard = staged.result.per_node_shard
     local_bw = staged.local_bandwidth
@@ -3667,13 +3918,13 @@ class CheckpointStormCalc:
     per_node_pfs_copy = per_node_shard / per_node_pfs_bw
     overhead_pct = staged.result.pause_fraction * 100
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.30 < local_write.to(second).magnitude < 0.40, "Local checkpoint pause should be about 0.34 s")
     check(2.4 < pfs_copy.to(second).magnitude < 2.5, "PFS async copy should be about 2.45 s")
     check(abs((pfs_copy - per_node_pfs_copy).to(second).magnitude) < 1e-9, "Aggregate and per-node PFS views must match")
     check(local_bw == local_drive_count * local_drive_bw, "Local stage bandwidth is four drives in parallel")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_total_gb_str = fmt_memory(total_checkpoint, unit=GB, precision=0, commas=True)
     per_node_shard_gb_str = fmt_memory(per_node_shard, unit=GB, precision=1, commas=False)
     local_bw_gb_per_s_str = fmt_bandwidth(local_bw, unit=GB / second, precision=0, commas=False)
@@ -3728,39 +3979,56 @@ The exposed pause and the durability boundary therefore fall at different moment
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: chk-data-storage-checkpoint-storage-design; pause-cost paragraph of
-# │          @sec-storage-distributed-checkpoint
-# │ Goal: Prompt parameters for the checkpoint storage design exercise, and the
-# │       cost of a synchronous pause at the modeled 175B step (~4.72 s).
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT STORAGE DESIGN PROMPT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: chk-data-storage-checkpoint-storage-design in
+# │          @sec-storage-distributed-checkpoint, the pause-cost paragraph of
+# │          @sec-storage-distributed-checkpoint, and
+# │          @sec-storage-checkpoint-retention.
+# │ Goal:    Prompt parameters for the checkpoint storage design exercise, and
+# │          the cost of a synchronous pause at the modeled 175B step (~4.72 s).
+# │ Show:    Node count, step time, pause length and its share of a step and of
+# │          a save interval; the exercise model, nodes, checkpoint size,
+# │          interval, and local and file-system bandwidths.
+# │ How:     Divide the pause by the modeled step and the save interval; size
+# │          the exercise checkpoint with CHECKPOINT_RESUME_BYTES_PER_PARAM and
+# │          split it over the 128-node reference cluster.
+# │ Note:    Reads StorageFuelLineContext.step_time and
+# │          CHECKPOINT_RESUME_BYTES_PER_PARAM from earlier cells.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
 class CheckpointStorageDesignPrompt:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
     step_time = StorageFuelLineContext.step_time  # modeled 175B step on the running cluster
     pause = 1 * second  # scenario assumption: checkpoint pause budget
-    pause_step_fraction = (pause / step_time).to("").magnitude
-    pause_interval_fraction = (pause / checkpoint_interval).to("").magnitude
-    check(round(100 * pause_step_fraction) == 21, "Prose says a one-second pause costs about a fifth (21 percent) of one step")
-    check(0.0015 < pause_interval_fraction < 0.0018, "Prose says the pause is about 0.17 percent of the save interval")
-
     # Fresh model/cluster scale for Checkpoint 4 (distinct from the solved 175B/256-node notebook)
     ex_model_params = Scenarios.Llama2_70BCheckpointStorm1K.workload.parameters
     ex_nodes = Systems.Clusters.Training_1K.count  # 128-node (1,024-GPU) reference cluster
-    ex_ckpt_total = memory_from_params(ex_model_params, CHECKPOINT_RESUME_BYTES_PER_PARAM)
     ex_interval = 15 * minute  # scenario assumption: exercise save interval
     ex_local_nvme_bw = 2 * Hardware.Tech.Storage.NvmeGen4.bandwidth  # scenario assumption: two Gen4 NVMe drives per node
     ex_pfs_bw = 250 * (GB / second)  # scenario assumption: shared PFS aggregate write allocation
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    pause_step_fraction = (pause / step_time).to("").magnitude
+    pause_interval_fraction = (pause / checkpoint_interval).to("").magnitude
+    ex_ckpt_total = memory_from_params(ex_model_params, CHECKPOINT_RESUME_BYTES_PER_PARAM)
     ex_per_node_shard = ex_ckpt_total / ex_nodes
     ex_local_write = (ex_per_node_shard / ex_local_nvme_bw).to(second)
     ex_per_node_pfs_bw = ex_pfs_bw / ex_nodes
     ex_pfs_copy = (ex_ckpt_total / ex_pfs_bw).to(second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(100 * pause_step_fraction) == 21, "Prose says a one-second pause costs about a fifth (21 percent) of one step")
+    check(0.0015 < pause_interval_fraction < 0.0018, "Prose says the pause is about 0.17 percent of the save interval")
     check(abs(ex_ckpt_total.to(GB).magnitude - 980) < 1e-6, "70B resumable checkpoint must equal 980 GB")
     check(ex_nodes == 128, "Exercise runs on the 128-node reference cluster")
     check(ex_local_write < ex_pfs_copy, "Local NVMe write must beat direct PFS write")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nodes_str = fmt_count(nodes, commas=True, label="node")
     step_time_s_attr_str = fmt_time(step_time, second, precision=2, commas=False, style='word', attributive=True)
     pause_str = fmt_time(pause, second, precision=0, attributive=True, style='word')
@@ -3788,23 +4056,42 @@ Checkpoint formats\index{Checkpointing!format optimization} implement the write-
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: Checkpoint retention paragraph below — fleet totals over 30-day run
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT FLEET RETENTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The checkpoint retention paragraph of
+# │          @sec-storage-checkpoint-retention.
+# │ Goal:    Total the checkpoint bytes written over the 30-day run and what a
+# │          retention policy keeps.
+# │ Show:    Number of saves, total checkpoint bytes written, the
+# │          three-most-recent retention size, and the every-100th retained
+# │          count.
+# │ How:     Read the Gpt3StorageFootprint scenario; keep three recent
+# │          checkpoints and every 100th save.
+# │ Note:    Reads CHECKPOINT_RESUME_BYTES_PER_PARAM from the chapter setup
+# │          cell.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import fmt, fmt_memory
 
 class CheckpointFleetRetention:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bytes_per_param_ckpt = CHECKPOINT_RESUME_BYTES_PER_PARAM
     training_window = ReferenceStats.StorageTrainingCorpus.TrainingWindow
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     footprint = Scenarios.Gpt3StorageFootprint.result
     ckpt_total = footprint.checkpoint_bytes
     checkpoint_count_val = footprint.saves
     ckpt_fleet_total = footprint.checkpoint_bytes_written
     retention_recent = 3 * ckpt_total
     retained_every_100_count_val = checkpoint_count_val // 100
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the totals come from the footprint scenario, guarded in the StorageFuelLineContext cell.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     checkpoint_count_str = fmt(checkpoint_count_val, precision=0)
     ckpt_fleet_total_pb_str = fmt_memory(ckpt_fleet_total, unit=PB, precision=1, commas=True)
     retention_recent_tb_str = fmt_memory(retention_recent, unit=TB, precision=2, commas=False)
@@ -3850,12 +4137,25 @@ With the checkpoint accounting now derived in full, the running example's storag
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: psp-data-storage-175b-models-storage-footprint
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE FOOTPRINT TABLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: psp-data-storage-175b-models-storage-footprint and
+# │          @tbl-data-storage-175b-footprint in
+# │          @sec-storage-checkpoint-retention.
+# │ Goal:    Fill the 175B storage-footprint table: corpus, checkpoints, and
+# │          archive lineage.
+# │ Show:    Compressed and tokenized corpus sizes, total checkpoint bytes
+# │          written, archive lineage size, epoch count, the checkpoint
+# │          write-to-read ratio, and the training node count.
+# │ How:     Read ReferenceStats.StorageTrainingCorpus and the
+# │          Gpt3StorageFootprint scenario.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import fmt, fmt_count, fmt_memory, fmt_ratio
 
 class StorageFootprintTable:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_params = Models.Language.GPT3.parameters
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
@@ -3863,6 +4163,8 @@ class StorageFootprintTable:
     training_window = ReferenceStats.StorageTrainingCorpus.TrainingWindow
     checkpoint_interval = ReferenceStats.StorageTrainingCorpus.CheckpointInterval
     training_nodes = Systems.Clusters.Production_2K_NDR.count  # the chapter's 256-node running cluster
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
     footprint = Scenarios.Gpt3StorageFootprint.result
     ckpt_total = footprint.checkpoint_bytes
@@ -3871,7 +4173,10 @@ class StorageFootprintTable:
     archive_checkpoint_count = footprint.archived_checkpoints
     archive_lineage = footprint.archive_bytes
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the totals come from the footprint scenario, guarded in the StorageFuelLineContext cell.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
     ckpt_fleet_total_pb_str = fmt_memory(ckpt_fleet_total, unit=PB, precision=1, commas=True)
@@ -3926,29 +4231,30 @@ While Archetype A (GPT-4/Llama-3) trains on static, versioned shards, Archetype 
 #| echo: false
 #| label: hash-validation-cost
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HASH VALIDATION COST (LEGO)
+# │ HASH VALIDATION COST
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: SHA-256 validation footnote in §Data versioning.
-# │ Goal: Make the 100 TB integrity-check core-hour estimate reproducible.
-# │ How: Dataset MB / effective per-core throughput / seconds per hour.
+# │ Goal:    Make the 100 TB integrity-check core-hour estimate reproducible.
+# │ Show:    Dataset size, per-core hashing rate, and the CPU-core hours.
+# │ How:     Dataset MB / effective per-core throughput / seconds per hour.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory
 
 class HashValidationCost:
     """Pipeline-level SHA-256 validation cost assumption."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     dataset = 100 * TB  # scenario validation dataset size assumption
     throughput_per_core = 500 * (MB / second)  # scenario per-core SHA-256 rate (modern server core)
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     validation_time = dataset / throughput_per_core
     core_hours = validation_time.to(hour).magnitude
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(50 < core_hours < 60, "100 TB at 500 MB/s/core should be about 56 core-hours")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dataset_tb_str = fmt_memory(dataset, unit=TB, precision=0, commas=False)
     throughput_mb_per_s_str = fmt_bandwidth(throughput_per_core, unit=MB / second, precision=0, commas=False)
     cpu_core_hours_str = fmt_count(core_hours, precision=1, label="CPU-core hour", allow_fractional=True)
@@ -3999,27 +4305,39 @@ This shift from simple collection to managed data generation sends more than pay
 ```{python}
 #| echo: false
 #| label: synthetic-amplification-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SYNTHETIC STORAGE AMPLIFICATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The synthetic-data storage paragraph of
+# │          @sec-storage-synthetic-fuel.
+# │ Goal:    Show how provenance metadata and verification passes amplify the
+# │          capacity and traffic of a synthetic dataset.
+# │ Show:    Payload size, provenance overhead and footprint factor,
+# │          verification passes, stored footprint, verification and pipeline
+# │          traffic, and the capacity and traffic amplification factors.
+# │ How:     Read the SyntheticDataProvenance scenario and its result.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_percent, fmt_ratio
 from mlsysim.core.units import TB
 
 class SyntheticStorage:
     """Capacity and traffic contracts for the Synthetic Fuel Line."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     synthetic = Scenarios.SyntheticDataProvenance
     data_size = synthetic.payload_bytes  # synthetic dataset payload size
     provenance_metadata_overhead = synthetic.provenance_overhead
     verification_passes = synthetic.verification_passes
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     stored_footprint = synthetic.result.stored_bytes
     verification_read_traffic = synthetic.result.verification_bytes
     pipeline_traffic = synthetic.result.pipeline_bytes
     capacity_amplification = synthetic.result.capacity_amplification
     traffic_amplification = synthetic.result.traffic_amplification
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(capacity_amplification, 1) == 1.4, f"Capacity amp {capacity_amplification} unexpected")
     check(round(traffic_amplification, 1) == 4.4, f"Traffic amp {traffic_amplification} unexpected")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     capacity_amplification_mult_str = fmt_multiple(capacity_amplification, precision=1, commas=False)
     traffic_amplification_mult_str = fmt_multiple(traffic_amplification, precision=1, commas=False)
     stored_footprint_tb_str = fmt_memory(stored_footprint, unit=TB, precision=1, commas=False)
@@ -4054,14 +4372,27 @@ Checkpoints, training shards, and the lineage that binds them now each have a pl
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-economics—egress, IOPS, and retrieval iceberg costs
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE ICEBERG COSTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The egress, request, and retrieval cost prose of
+# │          @sec-storage-economics; reused in @sec-storage-fallacies.
+# │ Goal:    Expose the costs that sit below the per-GB storage rate: egress,
+# │          GET requests, and archive retrieval.
+# │ Show:    Ten-epoch egress cost, one-pass and ten-pass GET request costs,
+# │          monthly storage cost, the small-file corpus and its monthly
+# │          storage, archive retrieval cost, and the rates behind them.
+# │ How:     Read the ObjectStorage100TB scenario and its result; price the 100M
+# │          x 10 KB small-file corpus at the S3 storage rate.
+# │ Note:    Checks the dataset against ObjectStorageCost.dataset_size_tb from
+# │          an earlier cell.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import GB, Infrastructure, KB, TB, USD, ureg
 from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_usd
 from mlsysim.core.units import month
 
 class StorageIcebergCosts:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bill = Scenarios.ObjectStorage100TB
     dataset = bill.dataset_bytes  # representative training dataset
     epochs = bill.reads  # epochs (dataset reads) per run
@@ -4072,7 +4403,7 @@ class StorageIcebergCosts:
     s3_rate = bill.storage_rate  # chapter-wide S3 tier
     glacier_retrieval_rate = bill.retrieval_rate
     small_file_size = 10 * KB  # scenario assumption: small-file corpus (100M x 10 KB = 1 TB)
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     egress_10epoch = bill.result.egress_cost * USD
     get_request_cost = bill.result.request_cost * USD
     get_request_10epoch = get_request_cost * epochs
@@ -4080,13 +4411,13 @@ class StorageIcebergCosts:
     small_corpus = file_count * small_file_size
     small_storage_monthly = (small_corpus * s3_rate * month).to(USD)
     glacier_retrieval = bill.result.archive_retrieval_cost * USD
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(egress_10epoch.magnitude > storage_monthly.magnitude, "Egress should dwarf monthly storage")
     check(abs(dataset.to(TB).magnitude - ObjectStorageCost.dataset_size_tb) < 1e-9, "Iceberg and tier-cost cells must price the same dataset")
     check(abs(small_corpus.to(TB).magnitude - 1) < 1e-9, "100M 10-KB files should total 1 TB")
     check(abs((get_request_cost / small_storage_monthly).to("").magnitude - 2) < 1e-9, "One GET pass on 100M 10-KB files must double monthly storage")
     check(get_request_10epoch.magnitude > 12 * small_storage_monthly.magnitude, "Ten GET passes on 100M 10-KB files must exceed annual storage")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     egress_10epoch_usd_str = fmt_usd(egress_10epoch.magnitude, precision=0)
     get_request_usd_str = fmt_usd(get_request_cost.to(USD).magnitude, precision=0)
     get_request_10epoch_usd_str = fmt_usd(get_request_10epoch.to(USD).magnitude, precision=0)
@@ -4107,16 +4438,20 @@ class StorageIcebergCosts:
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ STORAGE COST EXTREMES — HBM-AS-STORAGE + IDLE-ACCELERATOR (LEGO)
+# │ STORAGE COST EXTREMES — HBM-AS-STORAGE + IDLE-ACCELERATOR
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Goal: Bracket the cost ladder (HBM capital top end) and the opportunity cost
-# │       of storage-induced accelerator idle time.
-# │ How: 100 TB x HBM USD/GB; 1,024-GPU reference cluster x Fleet GpuHourRef x utilization shortfall.
+# │ Context: The storage-cost ladder prose of @sec-storage-economics.
+# │ Goal:    Bracket the cost ladder (HBM capital top end) and the opportunity cost
+# │          of storage-induced accelerator idle time.
+# │ Show:    The HBM-as-storage cost for 100 TB and its per-GB rate; the cluster
+# │          size, GPU-hour rate, healthy and starved utilization, and the daily
+# │          and whole-run idle-accelerator losses.
+# │ How:     100 TB x HBM USD/GB; 1,024-GPU reference cluster x Fleet GpuHourRef x utilization shortfall.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_count, fmt_percent, fmt_time, fmt_usd
 
 class StorageCostExtremes:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     idle = Scenarios.InputStallIdleCost1K
     dataset_tb = Scenarios.ObjectStorage100TB.dataset_bytes.to(TB).magnitude  # 100 TB training dataset
     hbm_per_gb = Infrastructure.Pricing.Storage.HbmEquivalentPerGb.rate
@@ -4125,14 +4460,14 @@ class StorageCostExtremes:
     util_high = idle.healthy_utilization  # storage-healthy utilization
     util_low = idle.degraded_utilization  # storage-starved utilization
     run_days = round(idle.duration.to(day).magnitude)
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     hbm_storage = (dataset_tb * TB).to(GB) * hbm_per_gb
     idle_daily = idle.result.fleet_cost_per_day * USD
     idle_loss_daily = idle.result.loss_per_day * USD
     idle_loss_run = idle.result.loss_total * USD
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(hbm_storage.to(USD).magnitude - 1_500_000) < 1, "HBM-as-storage should be 1.5M for 100 TB")
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_storage_usd_str = fmt_usd(hbm_storage.to(USD).magnitude, precision=0)
     hbm_per_gb_usd_str = fmt_usd(hbm_per_gb, per="GB", precision=0, commas=False)
     idle_daily_usd_str = fmt_usd(idle_daily.to(USD).magnitude, precision=0)
@@ -4198,7 +4533,7 @@ from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_usd
 from mlsysim.core.units import month
 
 class StreamVsStageEconomics:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     plan = Scenarios.VisionCorpusStreamVsStage
     dataset = plan.dataset_bytes  # vision training corpus
     epochs = plan.epochs  # epochs per training run
@@ -4208,7 +4543,7 @@ class StreamVsStageEconomics:
     egress_rate = plan.egress_rate
     h100_price = Infrastructure.Pricing.Capital.H100GpuPurchaseUsd.rate
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = plan.result
     s3_annual = r.source_storage_cost * USD
     egress_per_run = r.stream_egress_per_run * USD
@@ -4222,12 +4557,12 @@ class StreamVsStageEconomics:
     # run) equals streaming egress at E epochs per run.
     breakeven_epochs = r.break_even_epochs
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(savings.magnitude - 282_000) < 1, f"Savings should be 282,000/year, got {savings}")
     check(8 <= h100_equiv <= 10, f"Savings should fund roughly 9 H100s at the registry price, got {h100_equiv:.1f}")
     check(4 < breakeven_epochs < 5, f"Break-even should land just over 4 epochs, got {breakeven_epochs:.2f}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dataset_tb_str = fmt_memory(dataset, unit=TB, precision=0, commas=False)
     epochs_str = fmt(epochs, precision=0, commas=False)
     runs_str = fmt(runs_per_year, precision=0, commas=False)
@@ -4273,15 +4608,29 @@ The cost analysis extends to the parallel file system tier, which occupies a mid
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-economics tiering prose
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE ECONOMICS CORPUS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The tiering prose of @sec-storage-economics.
+# │ Goal:    Name the tokenized corpus size the economics paragraph prices.
+# │ Show:    The tokenized corpus size.
+# │ How:     Multiply ReferenceStats.StorageTrainingCorpus tokens by token-ID
+# │          bytes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_memory
 
 class StorageEconomicsCorpus:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: one product of registry values.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
 ```
 
@@ -4303,7 +4652,7 @@ class StorageEconomicsCorpus:
 from mlsysim.core.units import month, year
 
 class BuildVsBuyStorageEconomics:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_rate, fmt_time_range, fmt_usd
 
     capex_low = 3_000_000
@@ -4315,7 +4664,7 @@ class BuildVsBuyStorageEconomics:
     dataset_pb = 1
     reads_per_year = 10
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dataset_gb = dataset_pb * MILLION
     cloud_storage_annual = dataset_gb * cloud_cost_gb_month * 12
     cloud_egress_annual = (dataset_gb * GB * reads_per_year * cloud_egress).to(USD).magnitude
@@ -4324,13 +4673,13 @@ class BuildVsBuyStorageEconomics:
     breakeven_low_years = capex_low / net_annual_savings
     breakeven_high_years = capex_high / net_annual_savings
 
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cloud_storage_annual == 240_000, "1 PB at $0.02/GB/month should cost $240k/year")
     check(cloud_egress_annual == 900_000, "Ten full 1 PB reads at $0.09/GB should cost $900k")
     check(4 < breakeven_low_years < 5, "Low-capex break-even should be about 4.7 years")
     check(7 < breakeven_high_years < 8, "High-capex break-even should be about 7.8 years")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cloud_storage_annual_usd_str = fmt_usd(cloud_storage_annual, precision=0)
     cloud_egress_annual_usd_str = fmt_usd(cloud_egress_annual, precision=0)
     cloud_total_annual_usd_str = fmt_usd(cloud_total_annual, precision=0)
@@ -4354,16 +4703,30 @@ Under these assumptions, annual cloud delivery costs `{python} BuildVsBuyStorage
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-economics tiering prose
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE TIERING CORPUS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The tiering paragraph of @sec-storage-tiering.
+# │ Goal:    Name the corpus sizes the tiering paragraph places on each tier.
+# │ Show:    The compressed source corpus and tokenized corpus sizes.
+# │ How:     Read ReferenceStats.StorageTrainingCorpus; multiply tokens by
+# │          token-ID bytes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_memory, fmt_qty_int
 
 class StorageTieringCorpus:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     training_tokens = ReferenceStats.StorageTrainingCorpus.TrainingTokens
     compressed_text = ReferenceStats.StorageTrainingCorpus.CompressedSource
     token_id_bytes = ReferenceStats.StorageTrainingCorpus.TokenIdBytes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokenized_text = training_tokens * token_id_bytes
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: registry values and one product.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
 ```
@@ -4381,33 +4744,36 @@ In the running example, the `{python} StorageTieringCorpus.compressed_text_tb_st
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PARALLEL-FILE-SYSTEM TIERING SAVINGS (LEGO)
+# │ PARALLEL-FILE-SYSTEM TIERING SAVINGS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Goal: Annual PFS-capacity savings from demoting idle datasets after jobs end.
-# │ How: (in-place 500 TB - steady 100 TB) x PFS USD/TB-month x 12 months.
+# │ Context: The demotion-policy paragraph of @sec-storage-tiering.
+# │ Goal:    Annual PFS-capacity savings from demoting idle datasets after jobs end.
+# │ Show:    Dataset count and size, the in-place and steady-state capacities,
+# │          and the annual savings.
+# │ How:     (in-place 500 TB - steady 100 TB) x PFS USD/TB-month x 12 months.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_usd
 from mlsysim.core.units import month
 
 class PfsTieringSavings:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_jobs = 50  # scenario: 50 retained training datasets
     job_data_tb = 10  # scenario: 10 TB per retained dataset
     active_jobs = 10  # scenario: datasets in active use at once; the rest are demoted
     pfs_rate = Infrastructure.Pricing.Storage.ParallelFileSystemPerTbMonth.rate
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     inplace_tb = n_jobs * job_data_tb  # 500 TB if all data left in place
     steady_state_tb = active_jobs * job_data_tb  # only active datasets stay on the PFS
     demoted_jobs = n_jobs - active_jobs
     annual_savings = (inplace_tb - steady_state_tb) * TB * pfs_rate * (12 * month)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(inplace_tb == 500, f"Expected 500 TB inplace data, got {inplace_tb}")
     check(active_jobs == 10 and demoted_jobs == 40, "Prose names ten active and forty demoted datasets")
     check(round(annual_savings.to(USD).magnitude) == 144000, f"Expected 144,000 USD annual savings, got {annual_savings}")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     savings_usd_str = fmt_usd(annual_savings.to(USD).magnitude, precision=0)
     n_jobs_str = fmt_count(n_jobs, commas=False)
     job_data_tb_str = fmt_memory(job_data_tb * TB, unit=TB, precision=0, commas=False)
@@ -4423,12 +4789,25 @@ Where full-corpus training streams datasets for weeks and writes checkpoints in 
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-inference—cold-start load times for the 175B weights
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INFERENCE COLD START
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The cold-start load-time prose of @sec-storage-inference; the
+# │          object-store rate and time are reused by the RolloutFanout cell in
+# │          the same section.
+# │ Goal:    Compare how long the 175B FP16 weights take to load from each
+# │          storage path.
+# │ Show:    Weight size; Gen5 and Gen4 NVMe, file-system share, object-store,
+# │          and host-DRAM bandwidths; load times from one drive, the file
+# │          system, the object store, an eight-drive stripe, and host DRAM.
+# │ How:     Read the Gpt3WeightsColdStart scenario's links and load times; one
+# │          shard per GPU in a DGX H100 node; the warm load is bounded by the
+# │          slower of the PCIe links and host DRAM.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time
 
 class InferenceColdStart:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     load = Scenarios.Gpt3WeightsColdStart
     weights = load.payload
     gen5_bw = load.links["one Gen5 NVMe"]
@@ -4438,7 +4817,7 @@ class InferenceColdStart:
     pcie_bw = Hardware.Cloud.H100.interconnect.bandwidth  # one host link per GPU
     object_bw = load.links["object store"]  # single-client object-store read rate
     stripe_drives = Systems.Nodes.DGX_H100.accelerators_per_node  # one shard per GPU in the node
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t = load.result.times
     t_gen5 = t["one Gen5 NVMe"].to(second)
     t_pfs = t["file system share"].to(second)
@@ -4448,11 +4827,11 @@ class InferenceColdStart:
     t_dram_link = t["eight PCIe links"].to(second)  # each GPU's own PCIe link
     t_dram_host = t["host DRAM"].to(second)  # all eight shards share host memory
     t_dram = max(t_dram_link, t_dram_host)
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(t_striped < t_gen5 < t_pfs, "Striping must beat one Gen5 drive, which must beat the PFS share")
     check(t_dram == t_dram_host, "Host-memory bandwidth, not the per-GPU links, should bound the warm load")
     check(load.links["eight Gen4 NVMe"] == stripe_drives * gen4_bw, "Striped load is one Gen4 drive per GPU")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_qty_int(weights, GB, commas=False)
     gen5_bw_str = fmt_bandwidth(gen5_bw, unit=GB / second, precision=0, commas=False)
     gen4_bw_str = fmt_bandwidth(gen4_bw, unit=GB / second, precision=0, commas=False)
@@ -4481,7 +4860,7 @@ To reduce cold-start time, the model is sharded and loaded in parallel. If the `
 #| echo: false
 #| label: data-storage-rollout-fanout
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MODEL ROLLOUT FAN-OUT (LEGO)
+# │ MODEL ROLLOUT FAN-OUT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-storage-inference; sizes the 100-replica rollout previewed in
 # │          @sec-storage-workload-inversion against the shared tiers.
@@ -4494,23 +4873,23 @@ To reduce cold-start time, the model is sharded and loaded in parallel. If the `
 from mlsysim.fmt import check, fmt_bandwidth, fmt_time
 
 class RolloutFanout:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     rollout = Scenarios.Gpt3RolloutFanout100
     rollout_total = StorageAccessPatternFacts.rollout_total
     replicas = StorageAccessPatternFacts.rollout_replicas
     pfs_bw = rollout.links["file system"]
     object_aggregate_bw = rollout.links["object store"]  # aggregate object-store rate of @tbl-storage-hierarchy-merged
     single_client_bw = InferenceColdStart.object_bw
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_pfs = rollout.result.times["file system"].to(second)
     t_object = rollout.result.times["object store"].to(minute)
     fanout_demand = (replicas * single_client_bw).to(GB / second)
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_pfs.magnitude - 35) < 1e-6, "35 TB at 1 TB/s should take 35 s")
     check(
         abs((t_object - InferenceColdStart.t_object).to(second).magnitude) < 1e-6, "Aggregate-matched rollout equals one replica's object cold start"
     )
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_pfs_str = fmt_time(t_pfs, second, precision=0, commas=False, style="word")
     t_object_str = fmt_time(t_object, minute, precision=1, commas=False, style="word")
     object_aggregate_bw_str = fmt_bandwidth(object_aggregate_bw, unit=GB / second, precision=0, commas=False)
@@ -4533,19 +4912,31 @@ An inference request that needs supporting documents cannot wait for a sequentia
 ```{python}
 #| echo: false
 #| label: vector-index-footprint-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VECTOR INDEX FOOTPRINT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The vector-index paragraph of
+# │          @sec-data-storage-retrieval-infrastructure.
+# │ Goal:    Size a billion-entry FP32 vector index with its graph adjacency
+# │          overhead.
+# │ Show:    Embedding dimension, bytes per element, per-vector and raw index
+# │          size, the adjacency bytes and overhead ranges, and the high total.
+# │ How:     count x dimension x 4 bytes for raw vectors; count x 50 to 100
+# │          bytes for graph adjacency (scenario assumptions).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt_memory
 
 class VectorIndexFootprint:
     """Storage footprint for a billion-entry FP32 vector index."""
 
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     embedding_count = 1_000_000_000
     embedding_dim = 1536
     bytes_per_element = int(BYTES_FP32.to(byte).magnitude)
     adjacency_bytes_low = 50
     adjacency_bytes_high = 100
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     per_vector_storage = embedding_dim * bytes_per_element * byte
     raw_vector_storage = embedding_count * embedding_dim * bytes_per_element * byte
     adjacency_overhead_low = embedding_count * adjacency_bytes_low * byte
@@ -4553,11 +4944,11 @@ class VectorIndexFootprint:
     total_low = raw_vector_storage + adjacency_overhead_low
     total_high = raw_vector_storage + adjacency_overhead_high
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(raw_vector_storage.to(TB).magnitude, 1) == 6.1, "1B 1536-d FP32 vectors should be about 6.1 TB")
     check(adjacency_overhead_high.to(TB).magnitude < 0.2, "100 bytes/node should add about 0.1 TB, not multiple TB")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     embedding_dim_str = fmt_int(embedding_dim)
     bytes_per_element_str = fmt_int(bytes_per_element, commas=False)
     per_vector_kb_str = fmt_memory(per_vector_storage, unit=KB, precision=1, commas=False)
@@ -4593,20 +4984,35 @@ Storage design errors are among the most expensive mistakes in ML infrastructure
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-storage-fallacies
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE FALLACIES BANDWIDTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The bandwidth fallacy in @sec-storage-fallacies.
+# │ Goal:    Show that even a four-drive RAID-0 stripe sits far below HBM
+# │          bandwidth.
+# │ Show:    H100 HBM and NVMe bandwidths, the HBM-to-NVMe ratio, and the
+# │          HBM-to-RAID-0 ratio.
+# │ How:     Read Hardware.Cloud.H100 memory and storage bandwidths and
+# │          Systems.Storage.LocalNvmeGen4_7T68x4; divide HBM by each.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import GB, TB, second
 from mlsysim.fmt import fmt_bandwidth, fmt_multiple
 
 class StorageFallaciesBandwidth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_bw = Hardware.Cloud.H100.memory.bandwidth
     nvme_bw_raw = Hardware.Cloud.H100.storage.bandwidth
-    bw_ratio_val = h100_bw.to(GB / second).magnitude / nvme_bw_raw.to(GB / second).magnitude
     raid0 = Systems.Storage.LocalNvmeGen4_7T68x4
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    bw_ratio_val = h100_bw.to(GB / second).magnitude / nvme_bw_raw.to(GB / second).magnitude
     raid0_ratio_val = (h100_bw / raid0.aggregate_bandwidth).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(raid0.devices_per_node == 4, "Prose says four drives in RAID-0")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     raid0_ratio_mult_str = fmt_multiple(round(raid0_ratio_val), precision=0, commas=False)
     nvme_bw_gb_per_s_str = fmt_bandwidth(nvme_bw_raw, unit=GB / second, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
@@ -4671,23 +5077,29 @@ RAID selection follows the tier's failure contract. A disposable local cache can
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: snapshot-copy pitfall (fallacies and pitfalls)
-# │ Goal: Redundant bytes in a full-copy snapshot versus a delta snapshot.
-# │ How: dataset x (1 - changed share) redundant; dataset x changed share new payload.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SNAPSHOT DELTA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The snapshot-copy pitfall in @sec-storage-fallacies.
+# │ Goal:    Redundant bytes in a full-copy snapshot versus a delta snapshot.
+# │ Show:    Dataset size, changed share, redundant bytes, delta payload, and
+# │          the payload reduction.
+# │ How:     dataset x (1 - changed share) redundant; dataset x changed share
+# │          new payload.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_memory, fmt_multiple, fmt_percent
 
 class SnapshotDelta:
-    # ┌── 1. LOAD ─────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     dataset = 10 * TB  # scenario assumption: versioned dataset size
     changed_share = 0.05  # scenario assumption: fraction of bytes changed between versions
-    # ┌── 2. EXECUTE ──────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     redundant = dataset * (1 - changed_share)
     delta_payload = dataset * changed_share
     reduction = (dataset / delta_payload).to("").magnitude
-    # ┌── 3. GUARD ────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(reduction - 20) < 1e-9, "A 5 percent change should give a 20x smaller payload")
-    # ┌── 4. OUTPUT ───────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dataset_tb_str = fmt_memory(dataset, unit=TB, precision=0, commas=False)
     changed_pct_str = fmt_percent(changed_share, precision=0, commas=False, style='prose')
     redundant_tb_str = fmt_memory(redundant, unit=TB, precision=1, commas=False)

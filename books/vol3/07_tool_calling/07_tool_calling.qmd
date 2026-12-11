@@ -428,37 +428,55 @@ Repeat behavior is orthogonal to the authority levels $\AuthorityExposureLevel_0
 The two dimensions meet most sharply at $\AuthorityExposureLevel_2$, which admits an external mutation only when an executable compensation handler is in place and every transport timeout is settled before retry through verified idempotent semantics, an endpoint deduplication contract, or bounded reconciliation. Because the staging restart that opened this chapter adds a new event on every execution, the remediation agent may run it at $\AuthorityExposureLevel_2$ only when both that compensation handler and one of those three settlement paths hold. Without settlement, blind retries multiply across a fleet even when message loss is rare, as notebook \ref{nbk-07-settlement-budget} quantifies.
 
 ```{python}
-#| label: calc-vol3-tool-calling-settlement
 #| echo: false
-# RETRY LOSS PATH: hypothetical probabilities, not measured failure rates.
-# LOAD: Independent request/reply loss; delivered requests execute successfully.
-# EXECUTE: One original attempt, with exactly one retry after any timeout.
-# GUARD: Distinguish a lost original reply from a delivered duplicate request.
-# OUTPUT: Display probabilities under this deliberately limited model.
+#| label: calc-vol3-tool-calling-settlement
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RETRY LOSS PATH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Settlement-budget notebook (nbk-07-settlement-budget) in
+# │          @sec-vol3-tool-calling-idempotent-actions and the timeout fallacy
+# │          in @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Compute the timeout and duplicate-effect probabilities of a blind
+# │          retry under independent request and reply loss.
+# │ Show:    The loss rate, the timeout and duplicate probabilities and their
+# │          formulas, worker and call counts, and duplicates per day;
+# │          hypothetical probabilities, not measured failure rates.
+# │ How:     Scenarios.BlindRetryTwoPercentLoss. LOAD: independent
+# │          request/reply loss; delivered requests execute successfully.
+# │          EXECUTE: one original attempt, with exactly one retry after any
+# │          timeout.
+# │ Note:    GUARD distinguishes a lost original reply from a delivered
+# │          duplicate request; OUTPUT displays probabilities under this
+# │          deliberately limited model.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
 class SettlementBudget:
-    # 1. LOAD: hypothetical independent message-loss probabilities.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical independent message-loss probabilities.
     scenario = Scenarios.BlindRetryTwoPercentLoss  # hypothetical loss rates and fleet
     request_loss = scenario.request_loss
     reply_loss = scenario.reply_loss
     workers = scenario.workers  # hypothetical fleet size
     calls_per_worker_day = scenario.calls_per_worker  # hypothetical mutating calls per worker per day
 
-    # 2. EXECUTE: enumerate the timeout and duplicate-effect paths.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Enumerate the timeout and duplicate-effect paths.
     timeout_probability = scenario.result.timeout_probability
     duplicate_probability = scenario.result.duplicate_probability
     calls_per_day = scenario.result.calls
     duplicates_per_day = scenario.result.duplicates
 
-    # 3. GUARD: independently checked path probabilities.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Independently checked path probabilities.
     check(abs(timeout_probability - 0.0396) < 1e-12, "Timeout loss paths")
     check(abs(duplicate_probability - 0.019208) < 1e-12, "Duplicate needs delivered retry")
     check(calls_per_day == 200_000, "Fleet call volume")
     check(abs(duplicates_per_day - 3841.6) < 1e-6, "Rare per call, routine per day")
     check(request_loss == reply_loss, "Prose states one loss rate for both directions")
 
-    # 4. OUTPUT: display assumptions and results through unit-aware formatters.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Display assumptions and results through unit-aware formatters.
     loss_pct_str = fmt_percent(request_loss, style="prose", precision=0)
     timeout_pct_str = fmt_percent(timeout_probability, style="prose", precision=2)
     duplicate_pct_str = fmt_percent(duplicate_probability, style="prose", precision=4)
@@ -616,16 +634,30 @@ In @eq-vol3-observation-byte-budget, $\HeadByteAllocation$ reserves space for th
 Line counts are convenient for display, but they offer no memory safety because a single line can span gigabytes. The runtime therefore enforces byte limits across all capture and parser buffers, and the ingestion layer truncates on valid Unicode code-point boundaries so that multi-byte characters are never split before token lengths are measured. Because the model context is billed and bounded in tokens rather than bytes, an assumed bytes-per-token ratio serves only to size $\ObservationByteBudget$ in advance. Once the observation is staged, the runtime measures it with the model's own tokenizer against the observation share $\ObservationTokenCount$ of the context budget. That token count includes schema framing, invocation provenance, exit status fields, and the truncation notice itself, leaving headroom for task history, system instructions, and generation so that tool output cannot crowd out the rest of the window. Because any staged observation that stays in history is re-read on later turns, notebook \ref{nbk-07-observation-budget} prices both its single-turn window share and its cumulative input cost across a trajectory.
 
 ```{python}
-#| label: calc-vol3-tool-calling-observation-budget
 #| echo: false
-# What: Price a bounded observation retained in a specified set of later calls.
-# How: Separate an illustrative byte/token estimate from serialized payload size.
+#| label: calc-vol3-tool-calling-observation-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OBSERVATION BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Observation-budget notebook (nbk-07-observation-budget) in
+# │          @sec-vol3-tool-calling-bounded-capture, the systems insight in
+# │          @sec-vol3-tool-calling-async-resumption, the hybrid-layout
+# │          paragraph in @sec-vol3-tool-calling-tool-staging, and the
+# │          truncation fallacy in @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Price a bounded observation retained in a specified set of later
+# │          calls.
+# │ Show:    The raw log size and token estimate, window multiples, the shaped
+# │          share, carried tokens, and the uncached and cached carried cost.
+# │ How:     Scenarios.TwentyFourMegabyteLogObservation; separate an
+# │          illustrative byte/token estimate from serialized payload size.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import MB, Mtoken, USD, byte, token
 from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_memory, fmt_multiple, fmt_percent, fmt_usd
 
 class ObservationBudget:
-    # LOAD: Hypothetical corpus, serialization, selection, and billing assumptions.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical corpus, serialization, selection, and billing assumptions.
     scenario = Scenarios.TwentyFourMegabyteLogObservation  # registry window; scenario sizes and prices
     raw_bytes = scenario.raw_bytes
     bytes_per_token = scenario.bytes_per_token
@@ -635,7 +667,8 @@ class ObservationBudget:
     input_price = scenario.input_price
     cached_fraction_price = scenario.cached_fraction
 
-    # EXECUTE: Only the shaped payload is eligible for the priced later requests.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Only the shaped payload is eligible for the priced later requests.
     raw_tokens = scenario.result.raw_tokens
     raw_windows = scenario.result.raw_windows
     shaped_share = scenario.result.shaped_share
@@ -643,14 +676,16 @@ class ObservationBudget:
     carried_cost_uncached = scenario.result.carried_cost_uncached
     carried_cost_cached = scenario.result.carried_cost_cached
 
-    # GUARD: Check the illustrative magnitudes without claiming task adequacy.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Check the illustrative magnitudes without claiming task adequacy.
     check(raw_tokens.magnitude == 8_000_000, "raw token estimate")
     check(raw_windows == 62.5, "raw log exceeds whole window")
     check(carried_tokens.to(token).magnitude == 120_000, "selected later input")
     check(abs(carried_cost_uncached.magnitude - 0.36) < 1e-12, "uncached cost")
     check(abs(carried_cost_cached.magnitude - 0.036) < 1e-12, "cached cost")
 
-    # OUTPUT: Derived prose numbers use shared formatters.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Derived prose numbers use shared formatters.
     raw_size_str = fmt_memory(raw_bytes, unit=MB, precision=0)
     bytes_per_token_str = fmt_int(bytes_per_token.to(byte / token).magnitude)
     window_tokens_str = fmt_int(window_tokens.to(token).magnitude)
@@ -813,8 +848,8 @@ When the result becomes available, the runtime delivers the bounded observation 
 ### Resumption mechanisms {#sec-vol3-tool-calling-async-resumption}
 
 ```{python}
-#| label: calc-vol3-tool-calling-polling
 #| echo: false
+#| label: calc-vol3-tool-calling-polling
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ EXTRA MODEL CALLS WHILE A JOB IS PENDING
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -827,7 +862,8 @@ When the result becomes available, the runtime delivers the bounded observation 
 from mlsysim import *
 
 class PollingBudget:
-    # ┌── 1. LOAD (Scenario assumptions) ──────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario assumptions
     scenario = Scenarios.ModelPollingEveryFiveSeconds  # hypothetical job, sizes, and prices
     job_duration = scenario.job_duration  # hypothetical fixed completion time
     poll_interval = scenario.poll_interval  # checks start one interval after dispatch
@@ -838,7 +874,7 @@ class PollingBudget:
     cached_price_per_mtok = (scenario.result.cached_price * Mtoken).to(USD).magnitude  # hypothetical dollars per million cached input tokens
     output_price_per_mtok = (scenario.output_price * Mtoken).to(USD).magnitude  # hypothetical dollars per million generated tokens
 
-    # ┌── 2. EXECUTE (Compute) ────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pending_calls = scenario.result.polls
     total_input_tokens = scenario.result.input_tokens
     total_output_tokens = scenario.result.output_tokens
@@ -846,13 +882,14 @@ class PollingBudget:
     output_cost = scenario.result.output_cost.to(USD).magnitude
     extra_cost = scenario.result.cost.to(USD).magnitude
 
-    # ┌── 3. GUARD (Prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(pending_calls == 59, "Only scheduled checks strictly before completion count")
     check(total_input_tokens == 1_933_312, "Input includes exactly the pending calls")
     check(total_output_tokens == 2_360, "No separate generated acknowledgment is charged")
     check(abs(extra_cost - 0.87639072) < 1e-8, "Incremental token cost under stated prices")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     job_s_str = fmt_time(job_duration, unit="second", precision=0)
     interval_s_str = fmt_time(poll_interval, unit="second", precision=0)
     context_tokens_str = fmt_tokens(context_tokens)
@@ -969,13 +1006,25 @@ Two design dimensions govern this trade-off. Granularity determines how much wor
 ```{python}
 #| echo: false
 #| label: calc-vol3-toolkit-catalog-budget
-# What: Compare catalog-related input in one hypothetical model request.
-# How: Charge full descriptors in both layouts and explicit additional
-#      selection/framing tokens in the selected layout. No hardware estimate.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOLKIT CATALOG BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tool-staging paragraphs and notebook in
+# │          @sec-vol3-tool-calling-tool-staging and the descriptor fallacy in
+# │          @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Compare catalog-related input in one hypothetical model request.
+# │ Show:    Registered and selected tool counts, tokens per descriptor and
+# │          selection overhead, full and selected totals with their formulas,
+# │          released capacity, and the break-even unused count.
+# │ How:     Scenarios.FiftyToolCatalogSixSelected: charge full descriptors in
+# │          both layouts and explicit additional selection/framing tokens in
+# │          the selected layout. No hardware estimate.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
 class ToolkitCatalogBudget:
-    # 1. LOAD — stipulated counts in final serialization, not tokenizer laws.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated counts in final serialization, not tokenizer laws.
     scenario = Scenarios.FiftyToolCatalogSixSelected  # stipulated catalog and selection sizes
     registered_tools = scenario.registered
     selected_tools = scenario.selected
@@ -983,7 +1032,8 @@ class ToolkitCatalogBudget:
     selection_overhead = scenario.selection_overhead * count
     _cached_fraction = Scenarios.TwentyFourMegabyteLogObservation.cached_fraction  # matches nbk-07-observation-budget
 
-    # 2. EXECUTE — other request content is held fixed and excluded here.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Other request content is held fixed and excluded here.
     static_tokens = scenario.result.full_tokens * count
     selected_descriptors = scenario.result.selected_descriptor_tokens * count
     selected_total = scenario.result.selected_tokens * count
@@ -991,7 +1041,8 @@ class ToolkitCatalogBudget:
     unused_descriptors = scenario.result.unused_descriptor_tokens * count
     breakeven_unused = scenario.result.break_even_unused
 
-    # 3. GUARD — compare the same descriptors and include added overhead.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Compare the same descriptors and include added overhead.
     check(0 < selected_tools < registered_tools, "Selected tools form a proper subset")
     check(static_tokens == 15_000 * count, "Full catalog count must balance")
     check(selected_total == 2_200 * count, "Selected count includes selection overhead")
@@ -1000,7 +1051,8 @@ class ToolkitCatalogBudget:
     check(1 < breakeven_unused < 2, "Selection pays once two unused descriptors are removed")
     check(selected_total > static_tokens * _cached_fraction, "Uncached selected subset costs more than cached full catalog")
 
-    # 4. OUTPUT — typed counts and token formatters for every visible input/result.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Typed counts and token formatters for every visible input/result.
     registered_tools_str = fmt_count(registered_tools * count)
     selected_tools_str = fmt_count(selected_tools * count)
     tokens_per_descriptor_str = fmt_tokens(tokens_per_descriptor)
@@ -1280,27 +1332,41 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (c) Critique the redesign. What new failure mode does request expiry introduce, what outcome must the runtime record when every permitted attempt times out, and which settlement mechanism from @sec-vol3-tool-calling-idempotency takes over?
 
 ```{python}
-#| label: calc-vol3-tool-calling-exercise-givens
 #| echo: false
-# What: Givens of Exercise 9, read from the scenario the slides also solve.
-# How: Display stated inputs only; the reader computes the answers.
+#| label: calc-vol3-tool-calling-exercise-givens
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOLKIT EXERCISE GIVENS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Exercise 9 in @sec-vol3-tool-calling-exercises.
+# │ Goal:    State the givens of Exercise 9, read from the scenario the slides
+# │          also solve.
+# │ Show:    Shell and per-tool descriptor sizes, tool and call counts, the
+# │          input price, the structured attempt cost, acceptance and change
+# │          rates for both designs, and the change cost.
+# │ How:     Scenarios.ShellAgainstTwelveStructuredTools; display stated inputs
+# │          only, and the reader computes the answers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import Mtoken, USD
 from mlsysim.fmt import check, fmt, fmt_int, fmt_usd
 
 class ToolkitExerciseGivens:
-    # 1. LOAD: hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
     scenario = Scenarios.ShellAgainstTwelveStructuredTools
 
-    # 2. EXECUTE: no derived values; the exercise asks for them.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values; the exercise asks for them.
     input_price = (scenario.input_price * Mtoken).to(USD)
 
-    # 3. GUARD: the shell trades a smaller catalog for lower acceptance and more change risk.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The shell trades a smaller catalog for lower acceptance and more change risk.
     check(scenario.shell_tokens < scenario.tools * scenario.tool_tokens, "Shell descriptor is the smaller catalog")
     check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
     check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
 
-    # 4. OUTPUT: givens as the exercise states them.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Givens as the exercise states them.
     shell_tokens_str = fmt_int(scenario.shell_tokens)
     tools_str = fmt_int(scenario.tools)
     tool_tokens_str = fmt_int(scenario.tool_tokens)

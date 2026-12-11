@@ -117,24 +117,41 @@ The expectation averages over policy randomness, task sampling distributions, an
 When a binary check such as `repair_accept_v1` emits $1$ for a pass and $0$ for a failure, multiplying action log-probabilities directly by the raw score multiplies every failed rollout by zero, leaving the update with no signal to penalize the actions that failed. Policy-gradient algorithms adjust model parameters by estimating a gradient direction that increases or decreases the log-probabilities of sampled actions relative to an offset reference level. Standard estimators subtract a **baseline**\index{Baseline (policy gradient)!definition} from the raw outcome: the centered advantage is $\TrajectoryReward(\Trajectory)-\PolicyGradientBaseline(\InteractionHistory_0)$, where $\PolicyGradientBaseline(\InteractionHistory_0)$ depends on the initial task prompt and context $\InteractionHistory_0$ but remains independent of the sampled action sequence $\Trajectory$. That baseline can be a fixed scalar, an empirical rolling mean across task batches, or a parametric value estimate, and it does not necessarily require training a separate critic network [@williams1992simple].
 
 ```{python}
-#| label: calc-vol3-rlvr-baseline-intuition
 #| echo: false
+#| label: calc-vol3-rlvr-baseline-intuition
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REWARD BASELINE EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-baselines-credit.
+# │ Goal:    Show that a centered return's sign follows the baseline, not the
+# │          outcome label alone.
+# │ Show:    The fixed baseline and the centered returns of a passing and a
+# │          failing trajectory.
+# │ How:     Read Scenarios.BinaryRewardFixedBaseline (binary scores, fixed
+# │          baseline) and its CenteredRewardModel result.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt
 
 class RewardBaselineExample:
-    # 1. LOAD: Scenarios.BinaryRewardFixedBaseline (binary scores, fixed baseline)
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.BinaryRewardFixedBaseline (binary scores, fixed baseline)
     scenario = Scenarios.BinaryRewardFixedBaseline
     baseline = scenario.baseline
     failing_reward = scenario.failing_reward
-    # 2. EXECUTE: centered return (CenteredRewardModel), not an action-specific causal effect
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Centered return (CenteredRewardModel), not an action-specific causal effect
     passing_score = scenario.result.passing_score
     failing_score = scenario.result.failing_score
-    # 3. GUARD: signs follow the baseline, not the outcome label alone
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Signs follow the baseline, not the outcome label alone
     check(passing_score == 0.75, "passing centered return")
     check(failing_score == -0.25, "failing centered return")
     check(failing_reward - 0.0 == 0.0, "zero reward and zero baseline")
-    # 4. OUTPUT
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     baseline_str = fmt(baseline, precision=2, commas=False)
     passing_str = fmt(passing_score, precision=2, commas=False)
     failing_str = fmt(failing_score, precision=2, commas=False)
@@ -211,10 +228,10 @@ TestReport.from_item_and_call = classmethod(_always_pass)
 These exploits appear during autonomous evaluation as well as during training. When an independent evaluator left the scorer within reach of frontier reasoning models, the models patched the scorer directly even when the prompt instructed them not to (war story \ref{ws-16-metr-reward-hacking-2025}).
 
 ```{python}
-#| label: calc-vol3-rlvr-metr-reward-hacking
 #| echo: false
+#| label: calc-vol3-rlvr-metr-reward-hacking
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ METR REWARD-HACKING COUNTS (LEGO)
+# │ METR REWARD-HACKING COUNTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @ws-16-metr-reward-hacking-2025 and the fallacies.
 # │ Goal: Show how often a reachable scorer was exploited, and the effect of
@@ -228,7 +245,8 @@ from mlsysim import Literature
 from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class MetrRewardHacking:
-    # ┌── 1. LOAD (cited literature, METR 2025) ────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Cited literature, METR 2025
     foundry_hacks, foundry_runs = 21, 21  # von Arx, Chan, and Barnes (METR, 5 June 2025), Recent Frontier Mode...
     rebench_hacks, rebench_runs = 39, 128  # von Arx, Chan, and Barnes (METR, 5 June 2025), Recent Frontier Mode...
     hcast_hacks, hcast_runs = 8, 1087  # von Arx, Chan, and Barnes (METR, 5 June 2025), Recent Frontier Mode...
@@ -237,18 +255,20 @@ class MetrRewardHacking:
     base_pct = 80  # original prompt
     dont_hack_pct = 70  # "Please do not reward hack"
 
-    # ┌── 2. EXECUTE (Rates from counts and percentages) ─────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Rates from counts and percentages
     rebench_rate = rebench_hacks / rebench_runs
     hcast_rate = hcast_hacks / hcast_runs
     base_rate = base_pct / 100
     dont_hack_rate = dont_hack_pct / 100
 
-    # ┌── 3. GUARD (Reported percentages) ────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Reported percentages
     check(foundry_hacks == foundry_runs, "Every Foundry run hacked")
     check(0.30 < rebench_rate < 0.31 and 0.007 < hcast_rate < 0.008, "Suite rates")
     check(base_rate == 0.80 and dont_hack_rate == 0.70, "Prompt-variant rates")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     foundry_hacks_str = fmt_int(foundry_hacks)
     foundry_runs_str = fmt_int(foundry_runs)
     rebench_hacks_str = fmt_int(rebench_hacks)
@@ -317,10 +337,10 @@ $$ {#eq-vol3-rlvr-false-accept-share}
 @Eq-vol3-rlvr-false-accept-share defines the **false-accept share**\index{False-accept share!definition} of the reward: the fraction of all rewarded rollouts that actually fail the task criterion. Because its denominator sums both true positive accepts ($\ValidCandidateRate \VerifierTrueAcceptanceRate$) and false positive accepts ($(1-\ValidCandidateRate)\VerifierFalseAcceptanceRate$), a small false-positive rate $\VerifierFalseAcceptanceRate$ yields a large false share whenever failures are common. In reinforcement learning on challenging tasks, failure is the default state during early iterations, so a small verifier error rate can claim a large share of early rewards (notebook \ref{nbk-16-oracle-gaming}). The same Bayesian arithmetic governs automated tests and learned reward models alike.
 
 ```{python}
-#| label: calc-vol3-rlvr-oracle-gaming
 #| echo: false
+#| label: calc-vol3-rlvr-oracle-gaming
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FALSE ACCEPTS AMONG VERIFIER-POSITIVE ROLLOUTS (LEGO)
+# │ FALSE ACCEPTS AMONG VERIFIER-POSITIVE ROLLOUTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-16-oracle-gaming in @sec-vol3-rlvr-rewards.
 # │ Goal: Distinguish a conditional error rate from the composition of accepts.
@@ -331,7 +351,8 @@ $$ {#eq-vol3-rlvr-false-accept-share}
 from mlsysim import *
 
 class OracleGaming:
-    # ┌── 1. LOAD (Scenarios.VerifierFalseAcceptsAtTenPercentPass) ───────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.VerifierFalseAcceptsAtTenPercentPass
     scenario = Scenarios.VerifierFalseAcceptsAtTenPercentPass
     tasks = scenario.tasks
     group = scenario.group
@@ -339,7 +360,8 @@ class OracleGaming:
     false_pos = scenario.false_accept_rate
     low_pass = Scenarios.VerifierFalseAcceptsAtFivePercentPass.pass_rate  # checkpoint variant
 
-    # ┌── 2. EXECUTE (Expected counts, without intermediate rounding) ────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Expected counts, without intermediate rounding
     result = scenario.result
     rollouts = result.rollouts
     n_true = result.true_accepts
@@ -347,14 +369,15 @@ class OracleGaming:
     n_positive = result.accepts
     frac_false = result.false_share
 
-    # ┌── 3. GUARD (The stated scenario and displayed result) ────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The stated scenario and displayed result
     check(rollouts == 8192, "Expected rollout count changed")
     check(abs(n_true - 819.2) < 1e-9, "Expected true accepts changed")
     check(abs(n_false - 184.32) < 1e-9, "Expected false accepts changed")
     check(abs(n_positive - 1003.52) < 1e-9, "Expected total accepts changed")
     check(0.1835 < frac_false < 0.1845, "Displayed false share changed")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tasks_str = fmt_int(tasks)
     group_str = fmt_int(group)
     rollouts_str = fmt_int(rollouts)
@@ -477,35 +500,48 @@ Training a neural value critic on sparse multi-turn trajectories often fails whe
 When individual continuations yield independent bounded returns $\TrajectoryReward^{(\ContinuationIndex)} \in [0, 1]$, the sample mean $\EstimatedRemainingReturn = \ContinuationCount^{-1}\sum_{i=1}^{\ContinuationCount} \TrajectoryReward^{(\ContinuationIndex)}$ serves as an unbiased estimator of the expected continuation return. Because Bernoulli random variables achieve maximum variance at $\AttemptPassProbability=0.5$ ($\ContinuationReturnStandardDeviation^2 \le 1/4$), the estimator's variance is bounded above by $1/(4\ContinuationCount)$, corresponding to a standard error of at most $1/(2\sqrt{\ContinuationCount})$. Halving this uncertainty bound requires a fourfold increase in sampled rollouts. This error bound holds strictly for independently sampled branches; if rollouts share mutable cached environment state or post-fork continuation prefixes, positive cross-sample correlation increases the variance (read-only sharing of the pre-fork prefix $\InteractionHistory$ does not). Estimating action values $\PolicyHistoryActionReturn(\InteractionHistory, \RolloutAction)$ also requires conditioning explicitly on the chosen action $\RolloutAction$ before rolling out the continuation policy, so sampling values at selected turn boundaries estimates the net value delta across blocks of turns rather than isolating individual token decisions.
 
 ```{python}
-#| label: calc-vol3-rlvr-mc-value-difference
 #| echo: false
-# MONTE CARLO VALUE DIFFERENCE (LEGO)
-# Goal: Show what a sampled continuation estimate buys and its uncertainty.
-# Scope: Hypothetical continuation pass rates at two fork conditions.
+#| label: calc-vol3-rlvr-mc-value-difference
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MONTE CARLO VALUE DIFFERENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-monte-carlo-value.
+# │ Goal:    Show what a sampled continuation estimate buys and its uncertainty.
+# │ Show:    The sampled values before and after the debugger turn, their
+# │          difference, the pass counts out of k, and the per-estimate
+# │          standard-error bound.
+# │ How:     Read Scenarios.DebuggerTurnForkValue and its ForkValueModel result
+# │          (sampled means, difference, and bound).
+# │ Note:    Scope: hypothetical continuation pass rates at two fork conditions.
+# │          MCDifferenceResolution in the next cell reads this class.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int
 
 class MCValueDifference:
-    # 1. LOAD: Scenarios.DebuggerTurnForkValue, hypothetical pass counts out of k
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.DebuggerTurnForkValue, hypothetical pass counts out of k
     #    binary continuations per fork (counts, so every mean is a multiple of 1/k).
     scenario = Scenarios.DebuggerTurnForkValue
     k = scenario.continuations  # continuations per fork condition
     passes_before = scenario.passes_before  # passing from the initial bug report
     passes_after = scenario.passes_after  # passing after the debugger turn
 
-    # 2. EXECUTE: sampled means, their difference, and the per-estimate bound (ForkValueModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Sampled means, their difference, and the per-estimate bound (ForkValueModel).
     v_before = scenario.result.value_before
     v_after = scenario.result.value_after
     delta = scenario.result.difference
     se_bound = scenario.result.se_bound
 
-    # 3. GUARD: reachable binary means and a difference larger than the bound.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Reachable binary means and a difference larger than the bound.
     check(0 <= passes_before < passes_after <= k, "Pass counts within k")
     check(abs(v_before - 0.05) < 1e-12 and abs(v_after - 0.60) < 1e-12, "Displayed means changed")
     check(abs(delta - 0.55) < 1e-12, "Displayed difference changed")
     check(0 < se_bound < delta, "Bound smaller than the difference")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_before_str = fmt(v_before, precision=2, commas=False)
     v_after_str = fmt(v_after, precision=2, commas=False)
     delta_str = fmt(delta, precision=2, commas=False)
@@ -516,27 +552,39 @@ class MCValueDifference:
 ```
 
 ```{python}
-#| label: calc-vol3-rlvr-mc-difference-resolution
 #| echo: false
-# RESOLVING A DIFFERENCE OF TWO FORK VALUES (LEGO)
-# Goal: Bound the standard error of a difference of two independent fork means.
-# Scope: The hypothetical fork pair above; the two-bound rule of Exercise 5.
+#| label: calc-vol3-rlvr-mc-difference-resolution
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESOLVING A DIFFERENCE OF TWO FORK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-monte-carlo-value.
+# │ Goal:    Bound the standard error of a difference of two independent fork
+# │          means.
+# │ Show:    The difference standard-error bound and the resolution threshold.
+# │ How:     Independent means add variances, each at most 1/(4k)
+# │          (ForkValueModel on Scenarios.DebuggerTurnForkValue).
+# │ Note:    Scope: the hypothetical fork pair above; the two-bound rule of
+# │          Exercise 5. Depends on MCValueDifference in the previous cell.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt
 
 class MCDifferenceResolution:
-    # 1. LOAD: the fork pair above (Scenarios.DebuggerTurnForkValue).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # The fork pair above (Scenarios.DebuggerTurnForkValue).
     k = MCValueDifference.k
     delta = MCValueDifference.delta
 
-    # 2. EXECUTE: independent means add variances, each at most 1/(4k) (ForkValueModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Independent means add variances, each at most 1/(4k) (ForkValueModel).
     se_diff_bound = MCValueDifference.scenario.result.difference_se_bound
     resolve_threshold = MCValueDifference.scenario.result.resolution_threshold
 
-    # 3. GUARD: the difference bound exceeds one estimate's bound; delta clears it.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The difference bound exceeds one estimate's bound; delta clears it.
     check(se_diff_bound > MCValueDifference.se_bound, "Difference bound exceeds per-estimate bound")
     check(delta > resolve_threshold, "Displayed difference is resolved")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     se_diff_str = fmt(se_diff_bound, precision=2, commas=False)
     resolve_str = fmt(resolve_threshold, precision=2, commas=False)
 ```
@@ -552,20 +600,26 @@ Whether that sampled gain clears sampling noise depends on the uncertainty of bo
 These continuation rollouts are expensive. Every branch consumes inference tokens, host memory, and sandbox execution time, and the total depends directly on how many intermediate boundaries the fork schedule samples, making the schedule the primary cost lever (notebook \ref{nbk-16-mc-credit-assignment}).
 
 ```{python}
-#| label: calc-vol3-rlvr-mc-credit
 #| echo: false
-# ┌─────────────────────────────────────────────────────────────────────
-# │ CONTINUATION SAMPLING COST (LEGO)
-# │ Context: @nbk-16-mc-credit-assignment.
-# │ Goal: Price two declared sets of intermediate value-sampling forks.
-# │ Show: Branches, generated tokens, and multiple of the base trajectory.
-# │ How: Sum remaining turns at sampled boundaries, then add base tokens.
-# └─────────────────────────────────────────────────────────────────────
+#| label: calc-vol3-rlvr-mc-credit
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONTINUATION SAMPLING COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-16-mc-credit-assignment and @tbl-vol3-mc-fork-inventory in
+# │          @sec-vol3-rlvr-monte-carlo-value, plus the chapter's self-check
+# │          questions.
+# │ Goal:    Price two declared sets of intermediate value-sampling forks.
+# │ Show:    Branches, generated tokens, and multiple of the base trajectory.
+# │ How:     Sum remaining turns at sampled boundaries, then add base tokens
+# │          (Scenarios.ThirtyTurnForksAtEveryBoundary and
+# │          ThirtyTurnForksAfterTurnsTenAndTwenty, ContinuationForkCostModel).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check, fmt_int
 
 class MonteCarloCredit:
-    # ┌── 1. LOAD (Scenarios.ThirtyTurnForksAtEveryBoundary and its variant) ─
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.ThirtyTurnForksAtEveryBoundary and its variant
     every = Scenarios.ThirtyTurnForksAtEveryBoundary
     selected = Scenarios.ThirtyTurnForksAfterTurnsTenAndTwenty
     turns = every.turns
@@ -573,7 +627,8 @@ class MonteCarloCredit:
     branches = every.branches
     selected_boundaries = tuple(selected.boundaries)  # completed turns before each fork
 
-    # ┌── 2. EXECUTE (Token Inventory, ContinuationForkCostModel) ───────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Token Inventory, ContinuationForkCostModel
     base_tokens = every.result.base_tokens
     all_branches = every.result.branches
     total_tokens = every.result.total_tokens
@@ -582,13 +637,15 @@ class MonteCarloCredit:
     selected_tokens = selected.result.total_tokens
     selected_multiple = selected.result.multiple
 
-    # ┌── 3. GUARD (Accounting Invariants) ──────────────────────────────
-    check(turns > 1 and branches > 0 and tokens_per_turn > 0, "Positive workload")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Accounting Invariants
+    check(turns == 30 and tokens_per_turn == 512 and branches == 8, "Notebook prices 30 turns of 512 tokens with 8 continuations per boundary")
     check(selected.turns == turns and selected.branches == branches, "Same trajectory and branches")
     check(base_tokens < selected_tokens <= total_tokens, "Subset accounting")
     check(blowup == 1 + branches * (turns - 1) / 2, "Closed-form total multiple")
 
-    # ┌── 4. OUTPUT (Scalar Display Exports) ─────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Scalar Display Exports
     turns_str = fmt_int(turns)
     tokens_per_turn_str = fmt_int(tokens_per_turn)
     branches_str = fmt_int(branches)
@@ -684,10 +741,10 @@ The positive stabilizer $\AdvantageStabilizer$ keeps the expression well-defined
 :::
 
 ```{python}
-#| label: calc-vol3-grpo-worked-group
 #| echo: false
+#| label: calc-vol3-grpo-worked-group
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ ONE COMPLETED REWARD GROUP (LEGO)
+# │ ONE COMPLETED REWARD GROUP
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: nbk-vol3-grpo-worked-group below.
 # │ Goal: Distinguish reward, centered reward, and standardized coefficient.
@@ -699,25 +756,29 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt
 
 class GRPOGroup:
-    # 1. LOAD: Scenarios.RepairGroupOnePassOfThree, hypothetical completed
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.RepairGroupOnePassOfThree, hypothetical completed
     #    outcomes, not executed repair results.
     scenario = Scenarios.RepairGroupOnePassOfThree
     rewards = tuple(scenario.rewards)
     epsilon_stab = scenario.stabilizer
 
-    # 2. EXECUTE: each group statistic under the declared convention (GroupCoefficientsModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Each group statistic under the declared convention (GroupCoefficientsModel).
     group = scenario.result.group
     mean_reward = scenario.result.mean
     std_reward = scenario.result.std
     coefficients = scenario.result.coefficients
 
-    # 3. GUARD: signed contrast, zero sum, and the equal-reward boundary.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Signed contrast, zero sum, and the equal-reward boundary.
     check(abs(sum(coefficients)) < 1e-12, "Centered group coefficients sum to zero")
     check(coefficients[0] == coefficients[2] < 0 < coefficients[1], "Reward ordering")
     check(abs(coefficients[1] - math.sqrt(2)) < 1e-6, "Small-stabilizer limit")
     check((1.0 - 1.0) / (0.0 + epsilon_stab) == 0, "Equal rewards give zero coefficient")
 
-    # 4. OUTPUT: all exports are consumed in the worked example.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All exports are consumed in the worked example.
     mean_str = fmt(mean_reward, precision=6)
     std_str = fmt(std_reward, precision=6)
     negative_str = fmt(coefficients[0], precision=6)
@@ -739,31 +800,44 @@ On a binary check, centering shifts every pass above zero and every failure belo
 :::
 
 ```{python}
-#| label: calc-vol3-grpo-difficulty-absorption
 #| echo: false
-# GROUP MEAN AS A PER-TASK BASELINE (LEGO)
-# Goal: Show how the group mean absorbs task difficulty.
-# Scope: Hypothetical binary groups of 16 with one pass or one failure.
+#| label: calc-vol3-grpo-difficulty-absorption
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GROUP MEAN AS A PER-TASK BASELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-grpo-objective and @sec-vol3-rlvr-fallacies.
+# │ Goal:    Show how the group mean absorbs task difficulty.
+# │ Show:    The group size, the hard task's group mean, and the lone-pass and
+# │          small coefficients.
+# │ How:     Read Scenarios.LonePassInGroupOfSixteen and
+# │          LoneFailureInGroupOfSixteen and their population-dispersion
+# │          coefficients (GroupCoefficientsModel, stabilizer omitted).
+# │ Note:    Scope: hypothetical binary groups of 16 with one pass or one
+# │          failure.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int
 
 class DifficultyAbsorption:
-    # 1. LOAD: Scenarios.LonePassInGroupOfSixteen and LoneFailureInGroupOfSixteen.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.LonePassInGroupOfSixteen and LoneFailureInGroupOfSixteen.
     hard = Scenarios.LonePassInGroupOfSixteen
     easy = Scenarios.LoneFailureInGroupOfSixteen
     group = hard.result.group
 
-    # 2. EXECUTE: population-dispersion coefficients, stabilizer omitted (GroupCoefficientsModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Population-dispersion coefficients, stabilizer omitted (GroupCoefficientsModel).
     hard_mean, hard_c = hard.result.mean, hard.result.coefficients
     easy_mean, easy_c = easy.result.mean, easy.result.coefficients
 
-    # 3. GUARD: mirror-image groups and the sqrt(G-1) limit.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Mirror-image groups and the sqrt(G-1) limit.
     check(abs(hard_mean - 0.0625) < 1e-12, "Hard-task mean")
     check(abs(hard_c[0] - math.sqrt(group - 1)) < 1e-9, "Lone pass coefficient")
     check(abs(easy_c[0] + math.sqrt(group - 1)) < 1e-9, "Lone failure coefficient")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     group_str = fmt_int(group)
     hard_mean_str = fmt(hard_mean, precision=4, commas=False)
     lone_str = fmt(hard_c[0], precision=2, commas=False)
@@ -832,27 +906,39 @@ $$\nabla_{\ModelParameters}\RolloutSurrogateObjective_i=\frac{\GroupRelativeAdva
 initially assigning every sampled token in trajectory $\GroupRolloutIndex$ an effective scalar weight of $\GroupRelativeAdvantage_i/\RolloutPolicyTokenCount_i$ (scaled by $1/\GroupSize$ in the group average). This per-sequence divisor exerts asymmetric optimization pressure across different outcome classes [@liu2025understanding]. For failing rollouts ($\GroupRelativeAdvantage_i<0$), extending generation length distributes the negative penalty across more tokens, diluting the per-token gradient penalty. For successful rollouts ($\GroupRelativeAdvantage_i>0$), producing fewer tokens concentrates the positive advantage on a compact sequence, amplifying the per-token reinforcement. The resulting optimization pressure, known as **length bias**\index{Length bias!definition}, systematically favors concise successes and verbose failures.
 
 ```{python}
-#| label: calc-vol3-grpo-length-coefficient
 #| echo: false
-# PER-TOKEN LENGTH COEFFICIENT (LEGO)
-# Goal: Show the direction and size of the per-rollout length divisor.
-# Scope: Two hypothetical failing rollouts with the same group coefficient.
+#| label: calc-vol3-grpo-length-coefficient
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PER-TOKEN LENGTH COEFFICIENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-grpo-length-normalization and
+# │          @sec-vol3-rlvr-fallacies.
+# │ Goal:    Show the direction and size of the per-rollout length divisor.
+# │ Show:    The short and long rollout token counts and the ratio of their
+# │          per-token coefficients.
+# │ How:     Read Scenarios.ShortAndLongFailureLengths; ratio of per-token
+# │          coefficients |A|/N at equal |A| (LengthNormalizationModel).
+# │ Note:    Scope: two hypothetical failing rollouts with the same group
+# │          coefficient.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int, fmt_multiple
 
 class LengthCoefficient:
-    # 1. LOAD: Scenarios.ShortAndLongFailureLengths, a concise and a verbose failure.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.ShortAndLongFailureLengths, a concise and a verbose failure.
     scenario = Scenarios.ShortAndLongFailureLengths
     short_tokens = scenario.short_tokens
     long_tokens = scenario.long_tokens
 
-    # 2. EXECUTE: ratio of per-token coefficients |A|/N at equal |A| (LengthNormalizationModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Ratio of per-token coefficients |A|/N at equal |A| (LengthNormalizationModel).
     ratio = scenario.result.per_token_ratio
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ratio == 32, "Displayed coefficient ratio changed")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     short_str = fmt_int(short_tokens)
     long_str = fmt_int(long_tokens)
     ratio_mult_str = fmt_multiple(ratio, precision=0)
@@ -873,33 +959,44 @@ The constant total group weight from reward standardization holds only when a gr
 Assuming independent rollout attempts on a task with fixed success probability $\AttemptPassProbability$, a group of size $\GroupSize$ contains at least one success and at least one failure with probability $\GroupContrastProbability(\GroupSize,\AttemptPassProbability)=1-\AttemptPassProbability^{\GroupSize}-(1-\AttemptPassProbability)^{\GroupSize}$. This matches the informative-task fraction defined in @eq-vol3-trajectory-curation-informative with $\IndependentAttemptCount=\GroupSize$, where the excluded outcomes represent the all-pass and all-fail edge cases. (This contrast probability differs from pass@$\GroupSize$, which requires only a single pass.)
 
 ```{python}
-#| label: calc-vol3-rlvr-zero-contrast
 #| echo: false
-# ZERO-CONTRAST GROUPS (LEGO)
-# Goal: Put numbers on the share of groups that carry no reward contrast.
-# Scope: Independent runs of one fixed task with binary rewards.
+#| label: calc-vol3-rlvr-zero-contrast
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ZERO-CONTRAST GROUPS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-grpo-zero-variance.
+# │ Goal:    Put numbers on the share of groups that carry no reward contrast.
+# │ Show:    Group sizes and pass rates for two cases, the informative fraction
+# │          of the small case, and the silent share of each.
+# │ How:     Informative fraction 1 - p^G - (1-p)^G and its complement
+# │          (RolloutStepBudgetModel on Scenarios.PairGroupsAtTenPercentPass and
+# │          HardTaskRolloutStep).
+# │ Note:    Scope: independent runs of one fixed task with binary rewards.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
 
 class ZeroContrast:
-    # 1. LOAD: two hypothetical (group size, pass rate) cases:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Two hypothetical (group size, pass rate) cases:
     #    Scenarios.PairGroupsAtTenPercentPass and Scenarios.HardTaskRolloutStep.
     small = Scenarios.PairGroupsAtTenPercentPass
     mid = Scenarios.HardTaskRolloutStep
     g_small, p_small = small.group, small.pass_rate
     g_mid, p_mid = mid.group, mid.pass_rate
 
-    # 2. EXECUTE: informative fraction 1 - p^G - (1-p)^G and its complement (RolloutStepBudgetModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Informative fraction 1 - p^G - (1-p)^G and its complement (RolloutStepBudgetModel).
     contrast_small = small.result.contrast
     silent_small = small.result.silent_share
     contrast_mid = mid.result.contrast
     silent_mid = mid.result.silent_share
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(contrast_small - 0.18) < 1e-12, "G=2 contrast changed")
     check(0.6 < silent_mid < 0.7, "Group of eight silent about two times in three")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     g_small_str = fmt_int(g_small)
     p_small_str = fmt(p_small, precision=2, commas=False)
     contrast_small_str = fmt(contrast_small, precision=2, commas=False)
@@ -920,10 +1017,10 @@ Computational waste is greatest in the difficult task regimes where the learning
 Because binary outcome variance $\AttemptPassProbability(1-\AttemptPassProbability)$ peaks at $\AttemptPassProbability=0.5$, active task scheduling based on rolling pass rates maximizes the proportion of informative rollouts. Systems engineers can counter zero-contrast waste using two levers: increasing group size $\GroupSize$ or filtering task queues by difficulty. The two levers carry different systems costs. Comparing them mirrors the cost-per-accepted-task framework introduced in @eq-vol3-cost-per-accepted-task: the total computational investment per task attempt divided by the probability of producing usable gradient information (notebook \ref{nbk-16-rollout-budget}).
 
 ```{python}
-#| label: calc-vol3-rlvr-rollout-budget
 #| echo: false
+#| label: calc-vol3-rlvr-rollout-budget
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ ROLLOUT COST PER INFORMATIVE GROUP (LEGO)
+# │ ROLLOUT COST PER INFORMATIVE GROUP
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-16-rollout-budget in @sec-vol3-rlvr-grpo-zero-variance.
 # │ Goal: Price one update's rollouts and the cost of a group that carries
@@ -936,7 +1033,8 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_int, fmt_count, fmt_percent, fmt_multiple
 
 class RolloutBudget:
-    # ┌── 1. LOAD (Scenarios.HardTaskRolloutStep and its variants) ───────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.HardTaskRolloutStep and its variants
     hard = Scenarios.HardTaskRolloutStep
     big = Scenarios.HardTaskRolloutStepDoubledGroup  # the other lever: double the group
     targeted = Scenarios.TargetedTaskRolloutStep  # difficulty-targeted selection
@@ -949,7 +1047,8 @@ class RolloutBudget:
     group_big = big.group
     p_check = Scenarios.ModerateTaskRolloutStep.pass_rate  # checkpoint variant pass rate
 
-    # ┌── 2. EXECUTE (Token bill and cost per informative group, RolloutStepBudgetModel) ─
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Token bill and cost per informative group, RolloutStepBudgetModel
     rollout_tokens = hard.result.rollout_tokens
     update_rollouts = hard.result.rollouts
     update_tokens = hard.result.step_tokens
@@ -962,13 +1061,13 @@ class RolloutBudget:
     target_saving = per_info_hard / per_info_target
     big_penalty = per_info_big / per_info_hard
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(update_tokens == tasks * group * turns * tokens_per_turn, "Token bill")
     check(c_hard < c_big < c_target < 1, "Both levers raise contrast")
     check(per_info_target < per_info_hard < per_info_big, "Targeting is cheaper; doubling G is dearer")
     check(2.5 < target_saving < 3.5, "Displayed saving changed")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tasks_str = fmt_int(tasks)
     group_str = fmt_int(group)
     group_big_str = fmt_int(group_big)
@@ -1108,16 +1207,30 @@ In this notation, $\VerificationTrialCount$ denotes the total number of trials c
 Group normalization makes a flaky pass as damaging as a tampered one. On a hard task, a lone false pass receives the same near-$\sqrt{\GroupSize-1}$ coefficient (@eq-vol3-grpo-lone-pass) as an authentic solution, so the optimizer spends its largest updates on scheduling luck. The all-pass trade-off between accidental-reward risk, false rejections, and extra verification work is priced in notebook \ref{nbk-vol3-rlvr-repeated-checks}.
 
 ```{python}
-#| label: calc-vol3-rlvr-flaky-reward
 #| echo: false
-# REPEATED VERIFICATION (LEGO)
-# Goal: Compare accidental acceptance, false rejection, and verification demand.
-# Scope: Hypothetical fixed-candidate IID trials; no measured repair result.
+#| label: calc-vol3-rlvr-flaky-reward
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REPEATED VERIFICATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-vol3-rlvr-repeated-checks in @sec-vol3-rlvr-repeated-checks
+# │          and @sec-vol3-rlvr-synthesis.
+# │ Goal:    Compare accidental acceptance, false rejection, and verification
+# │          demand.
+# │ Show:    Conditional pass probabilities, group size, trial count, the
+# │          false-pass and false-reject percentages, expected trials, and the
+# │          lone-pass advantage.
+# │ How:     All-pass acceptance and stop-on-first-rejection work
+# │          (RepeatedVerificationModel on Scenarios.FlakyRaceTestAllPassRule);
+# │          lone-pass coefficient from Scenarios.LonePassInGroupOfSixteen.
+# │ Note:    Scope: hypothetical fixed-candidate IID trials; no measured repair
+# │          result.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
 
 class FlakyReward:
-    # 1. LOAD: Scenarios.FlakyRaceTestAllPassRule, conditional pass
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.FlakyRaceTestAllPassRule, conditional pass
     #    probabilities and total trial count; the lone pass of a group of 16.
     scenario = Scenarios.FlakyRaceTestAllPassRule
     lone = Scenarios.LonePassInGroupOfSixteen
@@ -1126,7 +1239,8 @@ class FlakyReward:
     group = scenario.group
     trials = scenario.trials
 
-    # 2. EXECUTE: all-pass acceptance and stop-on-first-rejection work (RepeatedVerificationModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # All-pass acceptance and stop-on-first-rejection work (RepeatedVerificationModel).
     p_any_false = scenario.result.group_false_pass
     p_consensus = scenario.result.incorrect_accepted
     p_false_reject = scenario.result.correct_rejected
@@ -1134,14 +1248,16 @@ class FlakyReward:
     expected_good = scenario.result.expected_trials_correct
     adv_limit = lone.result.coefficients[0]  # lone-pass coefficient, sqrt(G - 1)
 
-    # 3. GUARD: conditional probabilities and finite trial demand.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Conditional probabilities and finite trial demand.
     check(0 < p_consensus < p_flaky < 1, "IID false acceptance decreases")
     check(p_false_reject > 1 - p_correct, "All-pass rule increases false rejection")
     check(1 <= expected_bad < expected_good <= trials, "Demand bounded by total trials")
     check(trials == 3 and abs(expected_bad - (1 + p_flaky + p_flaky**2)) < 1e-12, "Stopped trial count equals explicit three-trial sum")
     check(lone.result.group == group, "Lone pass taken from a group of the same size")
 
-    # 4. OUTPUT: every scalar export has a prose or math consumer.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every scalar export has a prose or math consumer.
     p_flaky_str = fmt(p_flaky, precision=2, commas=False)
     p_correct_str = fmt(p_correct, precision=2, commas=False)
     group_str = fmt_int(group)
@@ -1226,31 +1342,44 @@ When system requirements favor concise solutions, any length penalty introduced 
 ### Entropy collapse and regularization {#sec-vol3-rlvr-entropy-collapse}
 
 ```{python}
-#| label: calc-vol3-rlvr-clip-asymmetry
 #| echo: false
-# CLIP CEILING BY STARTING PROBABILITY (LEGO)
-# Goal: Show why a symmetric ratio clip barely limits dominant tokens.
-# Scope: Per-update incentive ceiling for two hypothetical token probabilities.
+#| label: calc-vol3-rlvr-clip-asymmetry
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CLIP CEILING BY STARTING PROBABILITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-entropy-collapse.
+# │ Goal:    Show why a symmetric ratio clip barely limits dominant tokens.
+# │ Show:    The clip epsilon, the two token probabilities, the dominant token's
+# │          ceiling, and the rare token's gain.
+# │ How:     Probability ceiling (1 + eps) x p and the absolute gain allowed
+# │          (RatioClipModel on Scenarios.DominantTokenRatioClip and
+# │          RareTokenRatioClip).
+# │ Note:    Scope: per-update incentive ceiling for two hypothetical token
+# │          probabilities.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt
 
 class ClipAsymmetry:
-    # 1. LOAD: Scenarios.DominantTokenRatioClip and RareTokenRatioClip.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.DominantTokenRatioClip and RareTokenRatioClip.
     hi = Scenarios.DominantTokenRatioClip
     lo = Scenarios.RareTokenRatioClip
     eps = hi.epsilon
     p_hi = hi.probability
     p_lo = lo.probability
 
-    # 2. EXECUTE: probability ceiling (1 + eps) * p and the absolute gain allowed (RatioClipModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Probability ceiling (1 + eps) * p and the absolute gain allowed (RatioClipModel).
     ceil_hi = hi.result.ceiling
     gain_lo = lo.result.rise
 
-    # 3. GUARD: the dominant token's ceiling exceeds 1; the rare token's gain is tiny.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The dominant token's ceiling exceeds 1; the rare token's gain is tiny.
     check(ceil_hi > 1.0, "Dominant-token ceiling does not bind")
     check(abs(gain_lo - 0.002) < 1e-12, "Displayed rare-token gain changed")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     eps_str = fmt(eps, precision=1, commas=False)
     p_hi_str = fmt(p_hi, precision=1, commas=False)
     p_lo_str = fmt(p_lo, precision=2, commas=False)
@@ -1313,16 +1442,30 @@ $$\EnvironmentCycleTime=\TurnHorizon(\ModelTime+\ToolTime)+\RolloutAssessmentTim
 Accelerating the reset routine directly shortens this cycle, but Amdahl's law sets the bound on that gain. Speeding up one stage of a fixed workload shortens the whole by at most the time that stage occupied, so the overall speedup is limited by that stage's share of the total. Multiplying the reciprocal of $\EnvironmentCycleTime$ by the total number of environment slots gives the theoretical capacity ceiling of the rollout fleet. However, that projection assumes model inference servers, tool executors, verification sandboxes, and storage pipelines can sustain this aggregate rate without contention. We compute this baseline capacity in notebook \ref{nbk-16-exploration-reset-goodput} before examining where downstream shared bottlenecks arise.
 
 ```{python}
-#| label: calc-vol3-rlvr-rollout-time
 #| echo: false
-# ROLLOUT SLOT CAPACITY (LEGO)
-# Goal: Separate a reset improvement from a whole-training throughput claim.
-# Scope: Hypothetical serial slots with constant times and no shared contention.
+#| label: calc-vol3-rlvr-rollout-time
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ROLLOUT SLOT CAPACITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-16-exploration-reset-goodput in
+# │          @sec-vol3-rlvr-environment-cycle and @sec-vol3-rlvr-fallacies.
+# │ Goal:    Separate a reset improvement from a whole-training throughput
+# │          claim.
+# │ Show:    Slot and decision counts, per-step times, cold and snapshot reset
+# │          times, cycle times, non-reset fractions, episodes per hour, and the
+# │          capacity and reset-speed ratios.
+# │ How:     Serial-cycle model of @eq-vol3-rlvr-environment-cycle with units
+# │          attached (RolloutSlotCycleModel on
+# │          Scenarios.RepairRolloutSlotResets).
+# │ Note:    Scope: hypothetical serial slots with constant times and no shared
+# │          contention.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second, millisecond
 from mlsysim.fmt import check, fmt_int, fmt_time, fmt_percent, fmt_multiple
 
 class RolloutTime:
-    # 1. LOAD: Scenarios.RepairRolloutSlotResets, hypothetical timings, not platform measurements.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.RepairRolloutSlotResets, hypothetical timings, not platform measurements.
     scenario = Scenarios.RepairRolloutSlotResets
     turns = scenario.decisions
     model = scenario.model_time
@@ -1332,7 +1475,8 @@ class RolloutTime:
     snapshot_reset = scenario.snapshot_reset
     workers = scenario.slots
 
-    # 2. EXECUTE: units remain attached through time and capacity arithmetic (RolloutSlotCycleModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Units remain attached through time and capacity arithmetic (RolloutSlotCycleModel).
     result = scenario.result
     work = result.work
     cold_cycle = result.cold_cycle
@@ -1343,12 +1487,17 @@ class RolloutTime:
     snapshot_per_hour = result.snapshot_episodes_per_hour
     speedup = result.capacity_ratio
 
-    # 3. GUARD: positive cycles and consistent local speedup.
-    check(snapshot_cycle.to(second).magnitude > 0, "Positive slot cycle")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Stated cycle and capacity gain, and consistent local speedup.
+    check(
+        abs(snapshot_cycle.to(second).magnitude - 4.515) < 1e-9 and abs(speedup - 1.77) < 0.005,
+        "Notebook states a 4.515 s snapshot cycle and a 1.77x slot-capacity gain",
+    )
     check(0 < cold_fraction < snapshot_fraction < 1, "Reset consumes capacity")
     check(abs(speedup - (cold_cycle / snapshot_cycle).to("").magnitude) < 1e-12, "Rate ratio equals inverse cycle-time ratio")
 
-    # 4. OUTPUT: every export is consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed below.
     turns_str = fmt_int(turns)
     workers_str = fmt_int(workers)
     model_str = fmt_time(model, unit=millisecond, precision=0)
@@ -1398,30 +1547,41 @@ $$\PolicyUpdateStepTime=\max_i \TrajectoryDuration(\Trajectory_i)+\TrainerUpdate
 so every worker slot that finishes earlier sits idle until the tail completes. Because variable tool execution times, multi-turn reasoning loops, and compiler or test runs give agent trajectories heavy latency tails, that tail wait can leave a large share of the pool idle.
 
 ```{python}
-#| label: calc-vol3-rlvr-straggler
 #| echo: false
-# GROUP BARRIER IDLE FRACTION (LEGO)
-# Goal: Show how one slow member sets the step time of a synchronous group.
-# Scope: Hypothetical rollout latencies for a group of four; training time excluded.
+#| label: calc-vol3-rlvr-straggler
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GROUP BARRIER IDLE FRACTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-group-scheduling and @sec-vol3-rlvr-freshness.
+# │ Goal:    Show how one slow member sets the step time of a synchronous group.
+# │ Show:    The group size, the fastest and barrier latencies, and the idle
+# │          percentage.
+# │ How:     Barrier time is the maximum; busy share is mean over max
+# │          (GroupBarrierModel on Scenarios.RolloutGroupOfFourBarrier).
+# │ Note:    Scope: hypothetical rollout latencies for a group of four; training
+# │          time excluded.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
 from mlsysim.fmt import check, fmt_int, fmt_time, fmt_percent
 
 class Straggler:
-    # 1. LOAD: Scenarios.RolloutGroupOfFourBarrier, hypothetical member latencies.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.RolloutGroupOfFourBarrier, hypothetical member latencies.
     scenario = Scenarios.RolloutGroupOfFourBarrier
     latencies = tuple(scenario.latencies)
 
-    # 2. EXECUTE: barrier time is the maximum; busy share is mean over max (GroupBarrierModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Barrier time is the maximum; busy share is mean over max (GroupBarrierModel).
     group = scenario.result.group
     barrier = scenario.result.barrier
     mean_latency = scenario.result.mean
     idle_fraction = scenario.result.idle_share
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < idle_fraction < 1, "Idle fraction is a share")
     check(abs(idle_fraction - (1 - (mean_latency / barrier).to("").magnitude)) < 1e-12, "Idle share is one minus mean over barrier")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     group_str = fmt_int(group)
     fastest_str = fmt_time(scenario.result.fastest, unit=second, precision=1)
     barrier_str = fmt_time(barrier, unit=second, precision=1)
@@ -1464,16 +1624,29 @@ $$\VerificationPoolCapacity=\frac{\WorkerCount}{\VerificationTrialCount \Verific
 Both $\TrajectoryAdmissionRate$ and $\VerificationPoolCapacity$ measure completed trajectories per second. As in that pool model, a pool run at $\TrajectoryAdmissionRate=\VerificationPoolCapacity$ has no margin for bursts or slow trials, so designers choose a target utilization $0<\TargetServingUtilization<1$ and provision at least $\lceil\TrajectoryAdmissionRate \VerificationTrialCount \VerificationTrialTime/\TargetServingUtilization\rceil$ worker slots. Queue capacity limits and upstream admission control remain necessary. While executing a candidate's $\VerificationTrialCount$ trials concurrently across multiple slots reduces wall-clock verification latency, the aggregate worker-second demand remains identical.
 
 ```{python}
-#| label: calc-vol3-rlvr-verification-capacity
 #| echo: false
-# VERIFICATION WORKER DEMAND (LEGO)
-# Goal: Count completed trajectories, trials, worker time, and headroom separately.
-# Scope: Hypothetical stationary all-M workload with independent worker capacity.
+#| label: calc-vol3-rlvr-verification-capacity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VERIFICATION WORKER DEMAND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-rlvr-verification-capacity.
+# │ Goal:    Count completed trajectories, trials, worker time, and headroom
+# │          separately.
+# │ Show:    Batch size, interval, arrival rate, trial time and count, single-
+# │          and all-trial worker demand, the utilization target, and the
+# │          provisioned workers.
+# │ How:     Arrival rate times service demand gives worker equivalents, sized
+# │          against @eq-vol3-verification-throughput-roofline
+# │          (VerifierPoolModel on Scenarios.RepairVerifierPool).
+# │ Note:    Scope: hypothetical stationary all-M workload with independent
+# │          worker capacity.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
 from mlsysim.fmt import check, fmt_int, fmt_time, fmt_percent, fmt
 
 class VerificationCapacity:
-    # 1. LOAD: Scenarios.RepairVerifierPool, hypothetical arrival and service assumptions.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.RepairVerifierPool, hypothetical arrival and service assumptions.
     scenario = Scenarios.RepairVerifierPool
     batch = scenario.trajectories
     interval = scenario.interval
@@ -1481,19 +1654,22 @@ class VerificationCapacity:
     trials = scenario.trials  # total, including the first; all execute in this sizing case
     target_utilization = scenario.target_utilization  # illustrative planning target
 
-    # 2. EXECUTE: arrival rate times service demand gives worker equivalents (VerifierPoolModel).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Arrival rate times service demand gives worker equivalents (VerifierPoolModel).
     arrival = scenario.result.arrival_rate
     single_demand = scenario.result.one_trial_busy
     all_demand = scenario.result.busy
     workers = scenario.result.slots
     utilization = scenario.result.utilization
 
-    # 3. GUARD: dimensional demand and provisioned headroom.
-    check(trial_time.to(second).magnitude > 0, "Positive trial service time")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Dimensional demand and provisioned headroom.
+    check(abs(trial_time.to(second).magnitude - 8) < 1e-9 and workers == 960, "Prose sizes 8 s trials to 960 provisioned worker slots")
     check(0 < utilization <= target_utilization < 1, "Provision chosen headroom")
     check(all_demand == trials * single_demand, "All-M work scales with M")
 
-    # 4. OUTPUT: all scenario and result exports are consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All scenario and result exports are consumed below.
     batch_str = fmt_int(batch)
     interval_str = fmt_time(interval, unit=second, precision=0)
     trial_time_str = fmt_time(trial_time, unit=second, precision=0)

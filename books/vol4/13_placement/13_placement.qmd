@@ -92,8 +92,8 @@ Every placement claim must therefore name the physical and architectural resourc
 The third law, proposal is not permission, separates the machine's two paths in authority; placement decides whether the hardware keeps them separate in time when the proposer is working hardest. Whether a candidate placement preserves that separation depends on the execution profile of each path, the physical resources that could couple them beneath software access controls, and which of those resources remain shared across the compute board.
 
 ```{python}
-#| label: calc-placement-machine-paths
 #| echo: false
+#| label: calc-placement-machine-paths
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -127,11 +127,10 @@ from mlsysim import *
 from mlsysim.core.units import nanosecond, microsecond, millisecond, second, hertz
 from mlsysim.fmt import fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementMachine:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     chunk_rate = RM.chunk_rate  # category: chosen
     chunk_inference = RM.chunk_inference_latency  # category: illustrative (P99, vision included)
     permission_rate = RM.permission_rate  # category: chosen
@@ -156,7 +155,7 @@ class PlacementMachine:
     interference = AISLE.enforcer_interference  # category: illustrative (Ch4 I, scenario bound; registry)
     response = Scenarios.WarehousePermissionTickResponse.result  # category: derived (R = C + B + I)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     chunk_period = (1 / chunk_rate).to(millisecond)
     chunk_slack = (chunk_period - chunk_inference).to(millisecond)
     unloaded_sum = (sense + constraint + write).to(microsecond)
@@ -170,7 +169,7 @@ class PlacementMachine:
     compute_after_sense = (constraint + write).to(microsecond)
     contention_stretch = (renewal_jitter / chunk_inference).to("dimensionless").magnitude
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs((unloaded_sum - unloaded).to(microsecond).magnitude) < 1e-9, "Sense + constraint + write must equal the registry's 135 µs unloaded cycle."
     )
@@ -200,7 +199,7 @@ class PlacementMachine:
         "Matches Ch8 HostContentionAllowance: 5 ms of jitter is a 12.5 percent stretch of the 40 ms inference.",
     )
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     chunk_rate_str = fmt_frequency(chunk_rate, precision=0)
     chunk_period_str = fmt_latency(chunk_period, unit=millisecond, precision=0)
     chunk_inference_str = fmt_latency(chunk_inference, unit=millisecond, precision=0)
@@ -282,12 +281,12 @@ A single coupling through shared silicon that stalls the tick can consume the en
 Memory contention is the first and often most severe coupling. On cores sharing an address space, operating-system page-table updates trigger inter-processor interrupts for Translation Lookaside Buffer (TLB) shootdowns,[^fn-os-tlb-shootdown] while coherent direct memory access (DMA) from high-throughput camera pipelines incurs cache-invalidation stalls.[^fn-hw-dma-coherence] More fundamentally, a time-critical control loop cannot read its sensor buffers if an asynchronous accelerator monopolizes the physical interconnect. In a Unified Memory Architecture (UMA), neural accelerators, application cores, and real-time cores arbitrate for a single pool of DRAM across a shared crossbar. A high-resolution vision pipeline or an aggressive DMA engine can then saturate the bus and starve the permission routine of encoder and IMU feedback, whatever its software thread priority. This mismatch between software priority and unmanaged interconnect contention is the **UMA crossbar trap**\index{Unified Memory Architecture!crossbar trap}, and @sec-placement-resource-contention prices the queueing delays and bank conflicts behind it. The chosen design avoids the trap by giving the safety controller exclusive ownership of its memory. Candidate proposals cross an isolated board-level serial bus into dedicated local SRAM, so no DRAM is shared between the two domains.
 
 ```{python}
-#| label: calc-placement-board-rail
 #| echo: false
+#| label: calc-placement-board-rail
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SHARED DRIVE BUS VS. THE ISOLATED PERMISSION RAIL (LEGO)
+# │ SHARED DRIVE BUS VS. THE ISOLATED PERMISSION RAIL
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-placement-two-paths-one-die, the power-coupling paragraph
 # │          (moved from the Nervous System chapter with its prose).
@@ -303,25 +302,24 @@ from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt_voltage, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlacementBoardRail:
     """The drive bus the host shares, and the lockout that resets the host."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     v_bus_nom = RM.drive_bus_nominal  # category: datasheet (48 V-class pack, nominal)
     v_bus_low = RM.drive_bus_battery_low  # category: datasheet (pack minimum)
     v_uvlo = RM.drive_bus_uvlo  # category: datasheet (converter input lockout)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v_headroom_low = (v_bus_low - v_uvlo).to(volt)  # headroom a depleted pack starts with
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_bus_nom.to(volt).magnitude - 47.7) < 1e-9, f"Drive bus nominal drifted: {v_bus_nom}")
     check(abs(v_uvlo.to(volt).magnitude - 33.0) < 1e-9, f"Converter lockout drifted: {v_uvlo}")
     check(abs(v_headroom_low.magnitude - 9.0) < 1e-9, "Even a depleted pack starts 9 V above the converter lockout")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_bus_nom_str = fmt_voltage(v_bus_nom, unit=volt, precision=1)
     v_uvlo_str = fmt_voltage(v_uvlo, unit=volt, precision=0)
 ```
@@ -382,8 +380,8 @@ To sever those host-domain couplings without leaving the package, modern automot
 Laid out on the machine's compute board, the four candidates differ in how many shared blocks stand between the permission tick and the proposer (@fig-13-placement-resource-map). Candidates (a) and (b) sit behind the application die's last-level cache, DRAM controller, clock governor, core rail, and fabric. The island (c) moves cores, crystal, and SRAM behind a firewall but stays in the same package and heat path. Only (d), a separate package clocked at `{python} PlacementMachine.mcu_clock_str` with local TCM and a `{python} PlacementMachine.rail_holdup_str` rail hold-up, leaves the die entirely and reaches it through a checked board link.
 
 ```{python}
-#| label: calc-placement-resource-map-figure
 #| echo: false
+#| label: calc-placement-resource-map-figure
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -400,13 +398,19 @@ from mlsysim.core.units import second, hertz, megahertz
 from mlsysim.fmt import check
 
 class PlacementResourceMapFigure:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     PM = PlacementMachine  # category: derived; calc-placement-machine-paths
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the guards compare PlacementMachine fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(PM.mcu_clock.to(megahertz).magnitude - 400.0) < 1e-9, "figure MCU clock label (400 MHz) is stale")
     check(abs(PM.permission_rate.to(hertz).magnitude - 1000.0) < 1e-9, "figure tick-rate label (1 kHz) is stale")
     check(abs(PM.rail_holdup.to(second).magnitude - 2.0) < 1e-9, "figure isolated-rail hold-up label (2 s) is stale")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # No outputs: this cell only guards the figure's hand-drawn labels.
 ```
 
 ::: {#fig-13-placement-resource-map fig-env="figure" fig-pos="t" fig-cap="**Where each candidate placement runs**: Badges (a) to (d) mark where the permission tick would execute. Tinted blocks are shared with the proposer on the application die (cache, memory controller and external DRAM, clock governor, core rail, reset chain, fabric, and the package's heat path), so a tick placed on the die can lose them to proposal-side load. The safety island carries its own crystal, rail, and memory but remains behind the shared fabric and in the shared package; the discrete controller, the machine's choice, reaches the die only through a checked board link and still shares the battery and chassis environment with it." fig-alt="Block diagram of the machine's compute board. On the left, one application SoC die holds application cores and a neural accelerator in bronze, a real-time cluster in green, and a dashed safety island with its own crystal, rail, and memory behind a firewall. Below them, red-tinted shared blocks: last-level cache, DRAM controller, clock governor, core supply rail, reset and boot chain, on-chip fabric, and die temperature and package, with external LPDDR5 DRAM below the die. Badges a, b, and c mark the application cores, the real-time cluster, and the island. On the right, a separate green discrete safety MCU package, badge d, with lockstep cores at 400 MHz and a 1 kHz tick, TCM, its own clock, a reset supervisor, and a local mailbox, receives a board link from the fabric, drives EtherCAT to the drives, and is fed by an isolated rail with 2 s hold-up. A battery and common board supply bar along the bottom feeds both sides."}
@@ -459,8 +463,8 @@ Had the mobile manipulator placed its permission path on the application SoC, ca
 ### DRAM bank conflicts, AXI4 burst slicing, and arbiter starvation
 
 ```{python}
-#| label: calc-placement-dram-timing
 #| echo: false
+#| label: calc-placement-dram-timing
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -485,16 +489,15 @@ import math
 from mlsysim.core.units import Q_, nanosecond
 from mlsysim.fmt import fmt, fmt_int, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class PlacementDramTiming:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (JESD209-5 via Ramulator 2.0 preset)
     pin_rate = RM.brain_soc.memory.pin_data_rate  # category: datasheet (registry; Orin technical brief)
     bus_width = RM.brain_soc.memory.bus_width  # category: datasheet (registry; Orin technical brief)
     bandwidth = RM.brain_soc.memory.bandwidth  # category: datasheet (registry, rounded)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_ck = lpddr5.t_ck.to(nanosecond)
     t_rcd = lpddr5.t_rcd.to(nanosecond)
     t_rp = lpddr5.t_rp.to(nanosecond)
@@ -506,7 +509,7 @@ class PlacementDramTiming:
     data_rate_mts = pin_rate.to("Mbit/s").magnitude  # one bit per transfer per pin
     bus_bandwidth = (bus_width * pin_rate / Q_("1 bit")).to("GB/s")
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(n_rcd - 15) < 1e-9 and abs(n_rp_pb - 15) < 1e-9, "t_RCD and t_RP are 15 command-clock cycles each.")
     check(abs(t_conflict.magnitude - 37.5) < 1e-9, "t_RP + t_RCD = 2 x 15 x 1.25 ns = 37.5 ns at LPDDR5-6400.")
     check(
@@ -516,7 +519,7 @@ class PlacementDramTiming:
     check(abs(bus_bandwidth.magnitude - 204.8) < 1e-9, "256 bits at 6400 MT/s is 204.8 GB/s.")
     check(abs((bus_bandwidth / bandwidth).to("dimensionless").magnitude - 1) < 0.005, "Bus arithmetic matches the registry's rounded 204 GB/s.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_rp_str = fmt(t_rp.magnitude, precision=2)
     t_min_str = fmt(t_min.magnitude, precision=0)
     t_ck_str = fmt(t_ck.magnitude, precision=2)
@@ -540,8 +543,8 @@ $$\MemoryBusQueueDelay = \sum_{k \in \QueuedTransactionSet} \frac{{\QueuedTransa
 where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\QueuedTransactionBytes}_{k}$ is each one's byte count, $\RowConflictCount$ counts changes to a different row within an already active bank, and $\PeakMemoryBandwidth$ is an optimistic service rate. The application SoC achieves that aggregate peak bandwidth across parallel 16-bit LPDDR5 channels, each containing its own sixteen internal banks, so dividing a backlog by $\PeakMemoryBandwidth$ holds only when physical address bits interleave transactions evenly across all channels rather than funneling them into a single channel queue. Arbitration overhead and refresh add to the result. Exceeding the sensing allowance first violates the allocation to that subtask; it does not by itself imply that the whole tick misses its deadline. The worked comparison keeps the sense allocation, declared execution bound, and physical deadline separate.
 
 ```{python}
-#| label: calc-placement-loaded-read
 #| echo: false
+#| label: calc-placement-loaded-read
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -579,7 +582,7 @@ from mlsysim.fmt import fmt_int, fmt_latency, check
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
 class PlacementLoadedRead:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     sense = PlacementMachine.sense  # category: illustrative (sense allowance)
     compute_after_sense = PlacementMachine.compute_after_sense  # category: illustrative (80 + 15 µs)
     deadline = PlacementMachine.deadline  # category: chosen
@@ -597,7 +600,7 @@ class PlacementLoadedRead:
     bank_switches = read.bank_switches  # same-bank row conflicts; category: illustrative
     bank_switch_time = read.bank_switch_time  # category: datasheet (LPDDR5-6400 t_RP + t_RCD)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = read.result
     backlog_bytes = result.backlog_bytes
     queue = result.backlog_wait.to(microsecond)
@@ -618,7 +621,7 @@ class PlacementLoadedRead:
     backlogs_sense_1ch = result_1ch.backlogs_sense
     backlogs_wcet_1ch = result_1ch.backlogs_wcet
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(result.queued_transactions == 88 and result.tile_transactions == 64, "88 queued transactions, 64 of them from one tile.")
     check(abs(bandwidth.to("GB/s").magnitude - 204.0) < 1e-9, "The application SoC's registry bandwidth is 204 GB/s.")
     check(abs(queue.magnitude - 1.8794) < 5e-4, "360,448 bytes at 204 GB/s plus three 37.5 ns conflicts is 1.879 µs.")
@@ -636,7 +639,7 @@ class PlacementLoadedRead:
     check(n_channels == 16, "A 256-bit interface of 16-bit LPDDR5 channels has 16 channels.")
     check(backlogs_sense_1ch == 1 and backlogs_wcet_1ch == 4, "Confined to one channel, the sense allowance absorbs 1 backlog and the WCET 4.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sense_str = fmt_latency(sense, unit=microsecond, precision=0)
     sense_us_str = fmt(sense.to(microsecond).magnitude, precision=0)
     compute_after_sense_str = fmt_latency(compute_after_sense, unit=microsecond, precision=0)
@@ -690,8 +693,8 @@ Drawn to scale on one `{python} PlacementMachine.tick_str` period, the threshold
 ::: {#fig-13-loaded-tick data-explore="original-v4-13-loaded-tick" data-explore-key="vol4:fig-13-loaded-tick" fig-env="figure" fig-pos="t" fig-cap="**How many backlogs one tick absorbs**: Each row is one permission tick on the rejected shared-die placement, drawn to scale on the 1 ms period, stacking the FIFO wait for queued backlogs and the DRAM snapshot read on top of the unloaded `{python} PlacementMachine.unloaded_str` tick (`{python} PlacementLoadedRead.sense_str` sense plus `{python} PlacementLoadedRead.compute_after_sense_str` of constraint evaluation and drive-frame write). With addresses interleaved across the interface, `{python} PlacementLoadedRead.backlogs_sense_str` backlogs fit the sense allowance, `{python} PlacementLoadedRead.backlogs_wcet_str` fit the declared bound, and `{python} PlacementLoadedRead.backlogs_deadline_str` fit the deadline once blocking and interference take their `{python} PlacementLoadedRead.b_plus_i_str`. With all traffic on one channel, at most `{python} PlacementLoadedRead.backlogs_wcet_1ch_str` backlogs fit within the declared bound. Every row still ends well inside the period, which is why the declared bound, not the period, is the test the placement must pass." fig-alt="Horizontal bar chart on a time axis from 0 to 1,000 microseconds with five rows. The top row is the unloaded tick: a 40 microsecond sense read and 95 microseconds of constraint evaluation and write, ending at 135. Below it, rows with 21, 61, and 93 queued backlogs add a hatched shared-memory wait on top of the 135 microsecond unloaded tick so the ticks end near 174, 250, and 310 microseconds. The bottom row, with 4 backlogs confined to one memory channel, ends near 249 microseconds. Vertical lines mark the end of the sense allowance at 40, the declared worst-case execution time at 250, the deadline at 400, and the next tick at 1,000 microseconds; a shaded band from 310 to 400 microseconds is reserved for blocking and interference."}
 
 ```{python}
-#| label: plot-placement-loaded-tick
 #| echo: false
+#| label: plot-placement-loaded-tick
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -722,7 +725,7 @@ from matplotlib.patches import Patch
 
 C = viz.COLORS
 
-# ┌── 1. LOAD ─────────────────────────────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 def us(q):
     return q.to(microsecond).magnitude
 
@@ -732,7 +735,7 @@ ceiling = us(PM.exec_ceiling)
 q, own = us(LR.queue), us(LR.own_read)
 q1, own1 = us(LR.queue_1ch), us(LR.own_read_1ch)
 
-# ┌── 2. EXECUTE ──────────────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 # (label, queued wait, sense + snapshot read, compute after sense)
 rows = [
     ("unloaded", 0.0, sense, compute),
@@ -743,7 +746,7 @@ rows = [
 ]
 ends = [w + r + c for _, w, r, c in rows]
 
-# ┌── 3. GUARD ────────────────────────────────────────────────────────────────
+# ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
 check(abs(ends[0] - us(PM.unloaded)) < 1e-9, "The unloaded row is the 135 µs tick.")
 check(rows[1][1] + own <= sense, "The sense row's DRAM read fits inside the 40 µs sense allowance.")
 check(ends[0] < ends[1] < ends[2] < ends[3], "Loaded tick ends increase strictly with backlog count.")
@@ -803,8 +806,8 @@ plt.show()
 ### Which interference mechanism threatens the declared bound {#sec-placement-interference-mechanisms}
 
 ```{python}
-#| label: calc-placement-interference-mechanisms
 #| echo: false
+#| label: calc-placement-interference-mechanisms
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -835,7 +838,7 @@ from mlsysim.physics import calc_partial_slowdown_stretch
 from mlsysim.fmt import fmt, fmt_percent, fmt_multiple, check
 
 class PlacementInterference:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     unloaded = PlacementMachine.unloaded  # category: illustrative (registry)
     wcet = PlacementMachine.wcet  # category: chosen (declared)
     deadline = PlacementMachine.deadline  # category: chosen
@@ -850,21 +853,21 @@ class PlacementInterference:
     s_mshr = mshr.slowdown
     s_wb = wb.slowdown
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     stretch_wcet = mshr.allowed_stretch
     stretch_deadline = mshr_deadline.allowed_stretch  # full response budget
     f_mshr = mshr.breakeven_share
     f_wb = wb.breakeven_share
     f_mshr_deadline = mshr_deadline.breakeven_share
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(stretch_wcet - 250 / 135) < 1e-9 and abs(stretch_deadline - 310 / 135) < 1e-9, "250/135 and (400 - 90)/135.")
     check(s_mshr > stretch_deadline and s_wb > 100 * stretch_wcet, "Measured slowdowns exceed the tick's absorbable stretch.")
     check(abs(f_mshr - 0.0426) < 5e-4 and abs(f_wb - 0.00285) < 5e-5, "Break-even stall shares: 4.3 and 0.28 percent.")
     check(abs(calc_partial_slowdown_stretch(f_mshr, s_mshr) - stretch_wcet) < 1e-9, "At the break-even share the tick lands exactly on the WCET.")
     # margin_stall_share_breakeven_knee.svg fig-alt hand-types 21, 4.3 percent, 300 and 0.28 percent (guards above)
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     stretch_wcet_str = fmt(stretch_wcet, precision=2)
     stretch_deadline_str = fmt(stretch_deadline, precision=2)
     s_mshr_mult_str = fmt_multiple(s_mshr, precision=0)
@@ -895,16 +898,32 @@ $$\CoreRailVoltageDroop = \PackageInductance \frac{d\ConductorCurrent}{d\TimeIns
 The placement decision depends on whether regulation, decoupling, and stored energy keep the permission path inside its characterized operating range. The package hierarchy and transistor-level delay model are developed in @sec-appendix-systems-droop; here the model identifies the disturbance a shared core rail would carry into the permission tick. The chosen placement keeps its core supply out of that package, and its isolated rail must instead survive board-level events (drive-bus sag, a contactor trip, converter dropout), the disturbances of stress regime 1 and the transient generators of @sec-placement-testing-separation.
 
 ```{python}
-#| label: calc-placement-inductive-pdn-droop
 #| echo: false
+#| label: calc-placement-inductive-pdn-droop
 #| warning: false
 #| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INDUCTIVE PDN VOLTAGE DROOP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-placement-interference-mechanisms (the power-delivery coupling
+# │          paragraph); the 2 ns rise is also hand-typed in the
+# │          margin_coupling_timescale_ladder.svg fig-alt.
+# │ Goal:    Quantify the voltage droop a fast current step causes across the
+# │          package inductance and resistance, and the gate-delay stretch it
+# │          produces.
+# │ Show:    Rail and threshold voltages, alpha, package inductance and
+# │          resistance, the current step and rise time, the inductive,
+# │          resistive, and total droop, the drooped rail, the droop percentage,
+# │          and the delay expansion.
+# │ How:     Scenarios.PackageRailDroop: L dI/dt (calc_inductive_voltage_droop),
+# │          I R (calc_voltage_droop), and calc_alpha_power_gate_delay_stretch.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import nanosecond, ampere, milliohm, millivolt, picohenry, volt
 from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
 
 class InductivePDNVoltageDroop:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pdn = Scenarios.PackageRailDroop  # category: illustrative (package, rail, and current step)
     v_core = pdn.rail_voltage  # category: illustrative
     l_pkg = pdn.inductance  # category: illustrative
@@ -914,18 +933,18 @@ class InductivePDNVoltageDroop:
     v_th = pdn.threshold_voltage  # category: illustrative
     alpha = pdn.alpha  # category: illustrative
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v_ind = pdn.inductive_droop  # L dI/dt (calc_inductive_voltage_droop)
     v_res = pdn.resistive_droop  # I R (calc_voltage_droop)
     v_droop = pdn.droop
     v_drooped = pdn.drooped_voltage
     delay_expansion_pct = pdn.delay_expansion_percent  # calc_alpha_power_gate_delay_stretch
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # margin_coupling_timescale_ladder.svg fig-alt hand-types 2 nanoseconds
     check(abs(t_rise.to(nanosecond).magnitude - 2.0) < 1e-9, "The illustrative current step rises in 2 ns.")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_th_str = fmt(v_th.to(volt).magnitude, precision=3)
     alpha_str = fmt(alpha, precision=1)
     v_core_str = fmt(v_core.to(volt).magnitude, precision=2)
@@ -952,8 +971,8 @@ Here $\TransistorThresholdVoltage$ is the modeled threshold voltage, stipulated 
 [^fn-alpha-power-law]: **Alpha-Power Law**\index{Alpha-power law!gate delay}: The model was proposed in 1990 [@sakurai1990alpha] because short-channel transistors no longer followed the long-channel square law: carrier velocity saturates, and drain current grows as $(\SupplyVoltage-\TransistorThresholdVoltage)^{\VelocitySaturationExponent}$ with $\VelocitySaturationExponent$ falling from 2 toward 1. Delay therefore depends on the headroom between supply and threshold, not on the supply alone. A low-voltage core chosen for efficiency has the least headroom, so it is also the most droop-sensitive home for the permission path.
 
 ```{python}
-#| label: calc-placement-checkpoint-estimates
 #| echo: false
+#| label: calc-placement-checkpoint-estimates
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -975,7 +994,7 @@ from mlsysim.core.units import microsecond
 from mlsysim.fmt import fmt_latency, fmt_multiple, check
 
 class PlacementCheckpointEstimates:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     stretch_wcet = PlacementInterference.stretch_wcet  # category: derived (C_wcet / t_unloaded)
     tenfold = Scenarios.WarehouseTickTenfoldStallShare  # category: illustrative (checkpoint slowdown)
     s_check = tenfold.slowdown
@@ -984,13 +1003,13 @@ class PlacementCheckpointEstimates:
     loaded_check = Scenarios.WarehouseLoadedCycleCheckpoint  # category: illustrative (checkpoint loaded cycle)
     t_loaded_check = loaded_check.wcet
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     f_check = tenfold.breakeven_share
     over_wcet = (t_loaded_check - wcet).to(microsecond)
     under_deadline = (deadline - t_loaded_check).to(microsecond)
     under_full_budget = loaded_check.result.margin.to(microsecond)  # after Ch4's blocking and interference
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(f_check - (250 / 135 - 1) / 9) < 1e-9, "Break-even share at 10x is (250/135 - 1)/9, about 9.5 percent.")
     check(
         wcet < t_loaded_check < PlacementMachine.exec_ceiling,
@@ -998,7 +1017,7 @@ class PlacementCheckpointEstimates:
     )
     check(abs(under_full_budget.magnitude - 10.0) < 1e-9, "300 µs plus 90 µs of blocking and interference leaves 10 µs of the 400 µs deadline.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s_check_mult_str = fmt_multiple(s_check, precision=0)
     t_loaded_check_str = fmt_latency(t_loaded_check, unit=microsecond, precision=0)
 ```
@@ -1023,8 +1042,8 @@ A permission core can suffer execution delays long after a heavy proposal worklo
 **Thermal clock throttling**\index{Thermal clock throttling!definition} is the automatic, hardware-enforced reduction of processor clock frequency triggered when sustained power dissipation pushes the silicon junction temperature ($\JunctionTemperature$) beyond a critical trip threshold ($\ThrottleTripTemperature$). On-die thermal sensing diodes alert the power management controller, which scales down clock frequency through hardware dividers or phase-locked loop (PLL) reconfiguration to prevent gate dielectric breakdown and thermal runaway. Because the physical die, package substrate, and heat spreader require time to dissipate this accumulated thermal energy, the reduced clock frequency persists long after the compute burst ends. For a co-located real-time task, this persistent slowdown can turn a nominal execution margin into a deadline overrun that lasts as long as the package takes to cool.
 
 ```{python}
-#| label: calc-placement-rejected-throttle
 #| echo: false
+#| label: calc-placement-rejected-throttle
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1055,12 +1074,10 @@ from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, second, gigahertz, megahertz
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
 
-THROTTLE = Scenarios.WarehouseSharedDieThermalThrottle
-
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class RejectedPlacementThrottle:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    THROTTLE = Scenarios.WarehouseSharedDieThermalThrottle
+    AISLE = Embodied.Scenario.WarehouseAisle
     tick = AISLE.t_tick  # category: chosen
     wcet = AISLE.enforcer_wcet  # category: chosen (declared, not measured)
     deadline = AISLE.enforcer_deadline  # category: chosen
@@ -1077,7 +1094,7 @@ class RejectedPlacementThrottle:
     mcu_unloaded = AISLE.enforcer_unloaded  # category: illustrative
     mcu_clock = RM.permission_mcu.compute.clock_rate  # category: illustrative (reference class)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = THROTTLE.result  # ThermalThrottleModel: tick sized to the WCET at f_nom; first-order junction
     n_cycles = r.cycles  # cluster sized to meet the declared WCET
     t_exec = r.execution.to(microsecond)
@@ -1100,7 +1117,7 @@ class RejectedPlacementThrottle:
     mcu_cycles = (mcu_unloaded * mcu_clock).to("dimensionless").magnitude  # TCM-resident unloaded tick on the discrete MCU
     c_th = r.heat_capacity.to("J/K").magnitude  # J/K, lumped heat capacity of the first-order pole (tau = theta C)
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(n_cycles - 3.0e5) < 1e-6, "250 µs at 1.2 GHz is 3.0e5 cycles.")
     check(
         abs(t_exec.magnitude - 250.0) < 1e-9 and abs(t_exec_throt.magnitude - 500.0) < 1e-9,
@@ -1130,7 +1147,7 @@ class RejectedPlacementThrottle:
     # margin_coupling_timescale_ladder.svg fig-alt hand-types 2.18 seconds (t_recov guard above)
     check(abs(t_trip.magnitude - 8.0 * math.log(22.0)) < 1e-9, "From 53 °C toward 97 °C, the junction reaches 95 °C after 8 ln 22 = 24.7 s.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tick_str = fmt_latency(tick, unit=millisecond, precision=0)
     wcet_str = fmt_latency(wcet, unit=microsecond, precision=0)
     deadline_str = fmt_latency(deadline, unit=microsecond, precision=0)
@@ -1204,8 +1221,8 @@ The two timescales meet in one picture: a cooling curve measured in seconds hold
 ::: {#fig-13-thermal-hysteresis data-explore="original-v4-13-thermal-hysteresis" data-explore-key="vol4:fig-13-thermal-hysteresis" fig-env="figure" fig-pos="t" fig-cap="**A cooldown that outlasts the load**: Top, the junction relaxes from the `{python} RejectedPlacementThrottle.t_start_str`$\\,^{\circ}\text{C}$ trip threshold toward its `{python} RejectedPlacementThrottle.t_target_str`$\\,^{\circ}\text{C}$ baseline along @eq-placement-cooling-recovery, falling fastest at the moment the load stops and flattening afterward; the clock stays halved until the curve crosses `{python} RejectedPlacementThrottle.t_clear_str`$\\,^{\circ}\text{C}$ at `{python} RejectedPlacementThrottle.t_recov_str`. Bottom, one tick drawn to scale with blocking and interference held at their nominal `{python} RejectedPlacementThrottle.b_plus_i_str` (a lower bound on the throttled response): the same work that meets the deadline at `{python} RejectedPlacementThrottle.f_nom_str` overruns it by `{python} RejectedPlacementThrottle.overrun_str` at `{python} RejectedPlacementThrottle.f_throt_str`, on every one of the `{python} RejectedPlacementThrottle.ticks_exposed_str` ticks inside the cooldown. The scenario is stipulated, not measured." fig-alt="Two stacked panels. Top: junction temperature versus time in seconds, an exponential cooling curve starting at 95 degrees Celsius at time zero, steepest at the start and flattening toward a 53 degree baseline, with dashed horizontal lines at 95 and 85 degrees; the interval until the curve crosses 85 degrees at 2.18 seconds is shaded and labeled 600 megahertz. Bottom: a horizontal time axis from 0 to 1,000 microseconds with two bars, each an execution segment followed by a hatched 90 microsecond block for blocking and interference. The nominal bar at 1.2 gigahertz executes for 250 microseconds and ends at 340, 60 microseconds before a vertical deadline line at 400; the throttled bar at 600 megahertz executes for 500 microseconds and ends at 590, its last 190 microseconds past the deadline."}
 
 ```{python}
-#| label: plot-placement-thermal-hysteresis
 #| echo: false
+#| label: plot-placement-thermal-hysteresis
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1234,7 +1251,7 @@ import matplotlib.pyplot as plt
 
 C = viz.COLORS
 
-# ┌── 1. LOAD ─────────────────────────────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 tau = R.tau_th.to(second).magnitude
 t_recov = R.t_recov.to(second).magnitude
 T0, Tc, Tb = R.t_start, R.t_clear, R.t_target
@@ -1244,11 +1261,11 @@ bi = R.b_plus_i.to(microsecond).magnitude
 dl = R.deadline.to(microsecond).magnitude
 tick = R.tick.to(microsecond).magnitude
 
-# ┌── 2. EXECUTE ──────────────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 t = np.linspace(0.0, 2.0 * tau, 400)
 T = Tb + (T0 - Tb) * np.exp(-t / tau)
 
-# ┌── 3. GUARD ────────────────────────────────────────────────────────────────
+# ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
 check(abs((Tb + (T0 - Tb) * np.exp(-t_recov / tau)) - Tc) < 1e-9, "The curve crosses T_clear at t_recov.")
 check(np.all(np.diff(np.diff(T)) > 0), "First-order cooling is convex: steepest at t = 0, then flattening.")
 
@@ -1440,8 +1457,8 @@ That board-level serial hop and split validation pipeline age sensor observation
 :::
 
 ```{python}
-#| label: calc-placement-transport-budget
 #| echo: false
+#| label: calc-placement-transport-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1471,11 +1488,10 @@ from mlsysim import *
 from mlsysim.core.units import Q_, millisecond, millimeter, meter, second, byte, megahertz
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementTransport:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     chunk_bytes = int(AISLE.chunk_wire_bytes.to(byte).magnitude)  # category: illustrative (serialized chunk with header and evidence epoch)
     link_clock = AISLE.board_link_clock  # category: illustrative (SPI clock; one bit per clock)
     t_infer = RM.chunk_inference_latency  # category: illustrative (registry P99 incl. vision; conservative upper allocation after dispatch)
@@ -1488,7 +1504,7 @@ class PlacementTransport:
     aisle_stop = Scenarios.WarehouseFinishedStopAtAisleSpeed  # category: derived (finished S-curve budget)
     dispatch_stop = Scenarios.WarehouseFinishedStopWithDispatch  # category: derived (Delta_da charged)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_link = AISLE.t_board_link.to(millisecond)
     delta_da = AISLE.t_dispatch_to_admission.to(millisecond)
     budget = aisle_stop.result.required_distance.to(millimeter)
@@ -1501,7 +1517,7 @@ class PlacementTransport:
     t_replace = AISLE.t_capture_to_admission.to(millisecond)  # rows 1 + 2 of @tbl-04-event-timing
     t_capture_onset = AISLE.t_capture_to_brake_onset.to(millisecond)  # rows 1 + 2 + 3
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_link.magnitude - 1.31072) < 1e-9, "4 KiB x 8 bits at 25 MHz is 1.31 ms.")
     check(abs(delta_da.magnitude - 63.31072) < 1e-6, "Allocation 40 + 1.31 + 2 + 18 + 1 + 1 = 63.31 ms.")
     check(
@@ -1517,7 +1533,7 @@ class PlacementTransport:
     check(abs((AISLE.perception_age + delta_da - t_replace).to(millisecond).magnitude) < 1e-9, "L = t_age + Delta_da.")
     check(abs((tau_delay + delta_da - t_capture_onset).to(millisecond).magnitude) < 1e-9, "Capture to onset = tau_delay + Delta_da.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     chunk_bytes_str = fmt_int(chunk_bytes)
     link_clock_str = fmt(link_clock.to(megahertz).magnitude, precision=0)
     t_link_str = fmt_latency(t_link, unit=millisecond, precision=2)
@@ -1576,8 +1592,8 @@ These remediation pathways determine which computing resources engineers must st
 ### Off-board compute and mission energy
 
 ```{python}
-#| label: calc-placement-offload-admissibility
 #| echo: false
+#| label: calc-placement-offload-admissibility
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1603,7 +1619,7 @@ from mlsysim.core.units import millisecond, second, hertz
 from mlsysim.fmt import fmt, fmt_latency, fmt_frequency, check
 
 class PlacementOffload:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     lease = PlacementMachine.lease  # category: chosen
     renewal_jitter = PlacementMachine.renewal_jitter  # category: chosen
     t_ceiling = PlacementTransport.t_ceiling  # category: derived (spare / v)
@@ -1620,19 +1636,19 @@ class PlacementOffload:
         1.2 * second  # Ichnowski, J. et al. (2023), FogROS2: An Adaptive Platform for Clou...
     )  # category: measured (Ichnowski et al. 2023, abstract: 1.2 s with FogROS2)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     w_renew = (lease - renewal_jitter).to(millisecond)
     t_step_5b = (1 / f_rt2_5b).to(millisecond)
     t_step_55b = (1 / f_rt2_55b_max).to(millisecond)
     ratio_renew = (t_step_5b / w_renew).to("dimensionless").magnitude
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(w_renew.magnitude - 55.0) < 1e-9, "Renewal window: 60 ms lease less 5 ms jitter = 55 ms.")
     check(abs(t_step_5b.magnitude - 200.0) < 1e-9, "5 Hz is 200 ms per step.")
     check(t_step_5b > w_renew, "The fastest published remote result interval exceeds the renewal window.")
     check(abs(ratio_renew - 200 / 55) < 1e-9, "3.6x the renewal window.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lease_str = fmt_latency(lease, unit=millisecond, precision=0)
     w_renew_str = fmt_latency(w_renew, unit=millisecond, precision=0)
     t_ceiling_str = fmt_latency(t_ceiling, unit=millisecond, precision=1)
@@ -1663,8 +1679,8 @@ Evaluating this expression requires an empirical or rigorously modeled mission d
 The thermal hangover refuted candidate (b) from a model, but a placement that survives every model still has to face a measurement that could refute it. A claim of silicon isolation between an unverified learned workload and a safety enforcer must therefore reduce to a testable bound on enforcement latency and refusal availability. This bound must hold across all declared proposal workloads, junction temperatures, and operational modes. If shared-resource contention delays an enforcer refusal past its physical deadline, the claimed operational separation has failed, whatever architectural isolation was promised on paper.
 
 ```{python}
-#| label: calc-placement-separation-budget
 #| echo: false
+#| label: calc-placement-separation-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1688,11 +1704,10 @@ from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, millimeter, meter, second
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, fmt_velocity, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
-
 class PlacementSeparationBudget:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    AISLE = Embodied.Scenario.WarehouseAisle
     wcet = AISLE.enforcer_wcet  # category: chosen (declared)
     deadline = AISLE.enforcer_deadline  # category: chosen
     tick = AISLE.t_tick  # category: chosen
@@ -1710,7 +1725,7 @@ class PlacementSeparationBudget:
     warm_p999 = trace.warm["p99.9"]  # category: illustrative
     warm_max = trace.warm["max"]  # category: illustrative
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     j_brake = aisle_stop.jerk.to(meter / second**3)
     budget = aisle_stop.result.required_distance.to(millimeter)
     spare = aisle_stop.result.spare.to(millimeter)
@@ -1720,7 +1735,7 @@ class PlacementSeparationBudget:
     trace_s = trace.duration.to(second).magnitude
     trace_h, trace_min, trace_sec = trace.hours_minutes_seconds
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wcet < deadline < tick, "Declared WCET < deadline < tick.")
     check(abs(j_brake.magnitude - 64.0 / 9.0) < 1e-9, "Canon: jerk bound is the reference polynomial's 7.11 m/s^3 peak.")
     check(abs(budget.magnitude - 968.9925) < 5e-3, "Canon: budget at 1.3 m/s is 968.99 mm.")
@@ -1735,7 +1750,7 @@ class PlacementSeparationBudget:
         "The loaded P99 breaks the declared WCET and, with Ch4's blocking and interference, the deadline.",
     )
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wcet_str = fmt_latency(wcet, unit=microsecond, precision=0)
     deadline_str = fmt_latency(deadline, unit=microsecond, precision=0)
     tick_str = fmt_latency(tick, unit=millisecond, precision=0)
@@ -1879,8 +1894,8 @@ Downstream verification (@sec-verification) consumes the documented arbitration 
 With the placement record in place, the stopping budget is specified row by row for a wheeled mobile manipulator whose resident fallback is a brake-to-stop suffix on stable ground. A budget developed for one embodiment earns trust as a method only if it survives a machine with different dynamics. A legged humanoid, whose fallback trajectory must dynamically sustain balance while traversing unstructured terrain, provides the most demanding stress test of these principles (perspective \ref{capstone-placement-humanoid-crucible}).
 
 ```{python}
-#| label: calc-placement-humanoid-offset
 #| echo: false
+#| label: calc-placement-humanoid-offset
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1900,19 +1915,19 @@ from mlsysim.physics.robotics import calc_spatial_information_age_displacement
 from mlsysim.fmt import fmt, fmt_latency, fmt_length, check
 
 class HumanoidOffset:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     offset = 10 * millisecond  # scenario assumption; category: illustrative (uncalibrated camera-IMU offset)
     omega = 1.5 * radian / second  # scenario assumption; category: illustrative (head turn rate)
     lookahead = 5.0 * meter  # scenario assumption; category: illustrative (range to the point)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v_tangential = (omega * lookahead).to(meter / second)
     displacement = calc_spatial_information_age_displacement(v_tangential, offset).to(centimeter)
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(displacement.magnitude - 7.5) < 1e-9, "Canon: 10 ms at 1.5 rad/s misplaces a point at 5 m by 7.5 cm.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     offset_str = fmt_latency(offset, unit=millisecond, precision=0)
     omega_str = fmt(omega.to(radian / second).magnitude, precision=1)
     lookahead_str = fmt_length(lookahead, unit=meter, precision=0)
@@ -1935,8 +1950,8 @@ When hardware placement supports the deterministic execution contribution to the
 Placement determines the physical resources shared by complex proposal algorithms and critical enforcement routines. Traces of normal operation cannot prove these systems are truly independent when rare physical events, such as power voltage transients, clock faults, memory contention, or a stalled producer, stress those shared hardware pathways.
 
 ```{python}
-#| label: calc-placement-fallacy-margins
 #| echo: false
+#| label: calc-placement-fallacy-margins
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1958,22 +1973,22 @@ from mlsysim.core.units import microsecond, millivolt
 from mlsysim.fmt import fmt_int, fmt_latency, check
 
 class PlacementFallacyMargins:
-    # ┌── 1. LOAD ───────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v_droop = InductivePDNVoltageDroop.v_droop  # category: derived (L dI/dt + I R)
     gate_stretch_pct = InductivePDNVoltageDroop.delay_expansion_pct  # category: derived (alpha-power model)
     deadline = PlacementMachine.deadline  # category: chosen (registry)
     compute_after_sense = PlacementMachine.compute_after_sense  # category: illustrative (80 + 15 µs)
     read_tail = 320 * microsecond  # scenario assumption; category: illustrative (shared-DRAM read tail)
 
-    # ┌── 2. EXECUTE ────────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     after_read = (deadline - read_tail).to(microsecond)
 
-    # ┌── 3. GUARD ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_droop.to(millivolt).magnitude - 138.0) < 1e-6, "90 mV inductive + 48 mV resistive = 138 mV of droop.")
     check(round(gate_stretch_pct) == 39, "The alpha-power model stretches gate delay by about 39 percent at 0.712 V.")
     check(after_read < compute_after_sense, "The read tail leaves less than the 95 µs of constraint and write work.")
 
-    # ┌── 4. OUTPUT ─────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gate_stretch_pct_str = fmt_int(round(gate_stretch_pct))
     deadline_str = fmt_latency(deadline, unit=microsecond, precision=0)
     read_tail_str = fmt_latency(read_tail, unit=microsecond, precision=0)

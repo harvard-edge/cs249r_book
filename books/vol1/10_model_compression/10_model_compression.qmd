@@ -97,7 +97,7 @@ from mlsysim.fmt import fmt, fmt_int, fmt_qty_int, fmt_memory_capacity, check, f
 class CompressionDeploymentScale:
     """A 7B FP16 model against a phone's capacity, bandwidth, and energy envelope."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.Llama2_7BTokenOnFlagshipPhone: Llama 2 7B's FP16 weights read once
     # per token over the flagship phone's LPDDR5 bus, priced at DRAM energy per byte.
     token = Scenarios.Llama2_7BTokenOnFlagshipPhone
@@ -109,7 +109,7 @@ class CompressionDeploymentScale:
     phone_tdp_min_w, phone_tdp_max_w = [int(v) for v in Platforms.Mobile.tdp_range_w.split("-")]
     mcu_ram_kb = Platforms.Tiny.ram.to(KB).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     llm_7b_mem_fp16 = token.weight_bytes
     llm_175b_mem_fp16 = memory_from_params(llm_175b_params * Bparam, bytes_fp16 * byte / param)
     token_stream_time = token.read_time
@@ -117,13 +117,13 @@ class CompressionDeploymentScale:
     token_stream_power = token.read_power
     mcu_ram = mcu_ram_kb * KB
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(llm_7b_mem_fp16 > smartphone_ram, "7-billion-parameter model must exceed smartphone RAM to illustrate the deployment gap.")
     check(260 < token_stream_time.to(millisecond).magnitude < 290, f"Prose says about 270 ms per token, got {token_stream_time}.")
     check(2.0 < token_stream_energy.to(joule).magnitude < 2.5, f"Prose says about 2 J of DRAM energy per token, got {token_stream_energy}.")
     check(token_stream_power.to(watt).magnitude > phone_tdp_max_w, "Prose says the DRAM traffic alone exceeds the phone's sustained power envelope.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llm_7b_str = fmt(llm_7b_params, precision=0, commas=False)
     llm_7b_mem_gb_str = fmt_memory(llm_7b_mem_fp16, unit=GB, precision=0, commas=False)
     llm_175b_str = fmt(llm_175b_params, precision=0, commas=False)
@@ -164,7 +164,7 @@ Across deployment targets, the disparity in weight memory spans about six orders
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SMALLEST CAPABLE MODEL (LEGO)
+# │ SMALLEST CAPABLE MODEL
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Paragraph after the bitter-lesson sentence in
 # │          @sec-model-compression-optimization-framework-9e21 and
@@ -189,27 +189,26 @@ def _running_smallest(rows, threshold):
             front.append(r)
     return front
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SmallestCapableModel:
     """Smallest dense model clearing a fixed MMLU score over time."""
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Epoch AI's dense-model MMLU results against a fixed 60 percent bar.
     threshold = 0.60  # scenario assumption: a fixed capability bar
     rows = sorted(viz.load_series("vol1/10_model_compression/data/mmlu_dense_models.csv").entries, key=lambda r: r["date"])
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     frontier = _running_smallest(rows, threshold)
     first, last = frontier[0], frontier[-1]
     shrink = first["parameters"] / last["parameters"]
     span_years = (dt.date.fromisoformat(last["date"]) - dt.date.fromisoformat(first["date"])).days / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(first["model"].startswith("Gopher") and last["model"] == "Qwen3-1.7B-Base", "Prose names Gopher and Qwen3-1.7B-Base.")
     check(120 <= shrink <= 200, f"Expected ~165x shrink, got {shrink:.0f}.")
     check(3 < span_years < 4, f"Expected about 3.4 years, got {span_years:.1f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     threshold_pct_str = fmt_percent(threshold, precision=0, style="prose")
     first_params_str = fmt_count(first["parameters"], scale="B", scale_style="word")
     last_params_str = fmt_count(last["parameters"], scale="B", scale_style="word", precision=1)
@@ -295,24 +294,38 @@ Bridging the gap between frontier models and fixed deployment targets requires a
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: INT8 weight-memory reduction for iron-law definition item.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMPRESSION IRON LAW QUANTIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-optimization-framework-9e21 (the
+# │          Significance item of the model compression definition).
+# │ Goal:    Compute the INT8 weight-memory reduction for a 175B-parameter LLM,
+# │          the iron-law example in the definition.
+# │ Show:    GPT-3's parameter count in billions, its FP16 and INT8 weight
+# │          memory, and the reduction multiple.
+# │ How:     Read GPT-3's parameter count from Models.Language.GPT3 and multiply
+# │          by the FP16 and INT8 byte widths.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.fmt import fmt, check, fmt_count, fmt_memory
 
 class CompressionIronLawQuant:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bytes_fp16 = BYTES_FP16.to(byte).magnitude
     bytes_int8 = BYTES_INT8.to(byte).magnitude
     llm_175b_params = Models.Language.GPT3.parameters.to(Bparam).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     llm_175b_mem_fp16_gb = llm_175b_params * bytes_fp16
     llm_175b_mem_int8_gb = llm_175b_params * bytes_int8
     llm_175b_mem_fp16 = llm_175b_mem_fp16_gb * GB
     llm_175b_mem_int8 = llm_175b_mem_int8_gb * GB
     llm_175b_fp16_int8_reduction = llm_175b_mem_fp16_gb / llm_175b_mem_int8_gb
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(llm_175b_fp16_int8_reduction == 2, "FP16-to-INT8 weight memory should halve.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llm_175b_str = fmt(llm_175b_params, precision=0, commas=False)
     llm_175b_mem_gb_str = fmt_memory(llm_175b_mem_fp16, unit=GB, precision=0, commas=False)
     llm_175b_mem_int8_gb_str = fmt_memory(llm_175b_mem_int8, unit=GB, precision=0, commas=False)
@@ -408,7 +421,7 @@ def _overflow_ratio(model_mem, device_mem):
 class ModelDeviceComparison:
     """The running cases' weight bytes, work, and weight-streaming time against the deployment budget."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     cloud_mem = Platforms.Cloud.ram
     mobile_mem = Platforms.Mobile.ram
     tiny_mem = Platforms.Tiny.ram
@@ -429,7 +442,7 @@ class ModelDeviceComparison:
     dscnn = Models.Tiny.DS_CNN
     dlrm_mem = Models.Recommendation.DLRM.model_size
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mobilenet_mem = mobilenet_read.weight_bytes
     mobilenet_int8_mem = mobilenet_int8_read.weight_bytes
     resnet_mem = resnet_read.weight_bytes
@@ -454,7 +467,7 @@ class ModelDeviceComparison:
     dscnn_tiny_overflow = _overflow_ratio(dscnn_mem, tiny_mem)
     mobilenet_stream_share = (mobilenet_stream / frame_budget).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dscnn_tiny_overflow < 1, "DS-CNN must fit in TinyML device.")
     check(gpt2_mem < mobile_mem, "GPT-2 XL FP16 weights should fit in phone memory.")
     check(6 <= mobilenet_int8_tiny_ratio <= 8, "MobileNetV2 INT8 should exceed TinyML by about 7x.")
@@ -464,7 +477,7 @@ class ModelDeviceComparison:
     )
     check(dlrm_mobile_overflow > 10, "DLRM reference configuration should exceed phone memory by more than 10x.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dlrm_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=False)
     gpt2_gb_str = fmt_memory(gpt2_mem, unit=GB, precision=0, commas=False)
     gpt2_int4_gb_str = fmt_memory(gpt2_int4_mem, unit=GB, precision=2, commas=False)
@@ -527,7 +540,7 @@ from mlsysim.fmt import check, fmt_int, fmt_time
 class CameraRunningCase:
     """Illustrative frame rates of the camera running case, FP32 on CPU and INT8 on the integer accelerator."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.MobileNetV2BlurPipelinePhone: the labeled composite's frame rates,
     # FP32 MobileNetV2 on the phone CPU and INT8 on its integer accelerator.
     camera = Scenarios.MobileNetV2BlurPipelinePhone
@@ -535,16 +548,16 @@ class CameraRunningCase:
     int8_npu_fps = camera.accelerator_rate.to("1/second").magnitude
     frame_budget = ModelDeviceComparison.frame_budget
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp32_cpu_frame = camera.cpu_frame
     int8_npu_frame = camera.accelerator_frame
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(fp32_cpu_frame.magnitude - 125) < 0.5, f"Prose says about 125 ms per FP32 frame, got {fp32_cpu_frame}.")
     check(fp32_cpu_frame > frame_budget, "Prose says the FP32 model misses the frame budget.")
     check(int8_npu_frame < frame_budget, "Prose says the INT8 model on the accelerator meets the frame budget.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_cpu_fps_str = fmt_int(fp32_cpu_fps, commas=False)
     int8_npu_fps_str = fmt_int(int8_npu_fps, commas=False)
     fp32_cpu_frame_ms_str = fmt_time(round(fp32_cpu_frame.magnitude), "millisecond", precision=0, commas=False)
@@ -607,21 +620,21 @@ from mlsysim.fmt import fmt_count, fmt_multiple, fmt_percent, fmt_pp, check
 class EfficientNetParetoSpan:
     """Compute and accuracy span from EfficientNet-B0 to EfficientNet-B7."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     b0_flops = Models.Vision.EfficientNetB0.inference_flops
     b7_flops = Models.Vision.EfficientNetB7.inference_flops
     b0_top1 = float(Literature.Benchmarks.EfficientNetB0ImageNetTop1)
     b7_top1 = float(Literature.Benchmarks.EfficientNetB7ImageNetTop1)
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     compute_ratio = (b7_flops / b0_flops).to("").magnitude
     top1_gain_pp = (b7_top1 - b0_top1) * 100
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(94.5 < compute_ratio < 95.5, f"Footnote says 95x compute, got {compute_ratio:.2f}x")
     check(abs(top1_gain_pp - 7.2) < 0.01, f"Footnote says 7.2 percentage points, got {top1_gain_pp:.2f}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     b0_top1_pct_str = fmt_percent(b0_top1, precision=1, style="prose")
     b7_top1_pct_str = fmt_percent(b7_top1, precision=1, style="prose")
     b0_flops_str = fmt_count(b0_flops.to(flop).magnitude, scale="M", scale_style="word")
@@ -1128,21 +1141,24 @@ Channel and layer pruning place different demands on accelerator hardware. Chann
 from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class ChannelTileAlignment:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     channels_before = 256  # scenario assumption: original layer width
     channels_after = 250  # scenario assumption: unaligned pruned width
     tile_channels = 8  # scenario assumption: matrix-unit channel group
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     work_removed = (channels_before - channels_after) / channels_before
     aligned_channels = (channels_after // tile_channels) * tile_channels
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(work_removed - 0.0234) < 0.001, f"Prose says about 2 percent of the work, got {work_removed:.4f}.")
-    check(channels_after % tile_channels != 0, "The pruned width must leave a partly empty final tile.")
+    check(
+        channels_after - aligned_channels == 2,
+        f"Prose says the final tile is partly empty (2 of 8 channels), got {channels_after - aligned_channels}.",
+    )
     check(aligned_channels == 248, f"Prose says pruning to 248 keeps every tile full, got {aligned_channels}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     channels_before_str = fmt_int(channels_before, commas=False)
     channels_after_str = fmt_int(channels_after, commas=False)
     tile_channels_str = fmt_int(tile_channels, commas=False)
@@ -1590,7 +1606,7 @@ minimum width=27mm,minimum height=29mm,
 from mlsysim.fmt import check, fmt, fmt_percent
 
 class PruningScheduleAccuracy:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Illustrative values drawn in @fig-iterative-pruning and @fig-oneshot-pruning.
     total_channels = 22  # scenario assumption: channels before pruning
     removed_channels = 6  # scenario assumption: channels removed in all
@@ -1601,18 +1617,18 @@ class PruningScheduleAccuracy:
     acc_oneshot_cut = 0.914  # scenario assumption: after the one-shot prune
     acc_oneshot_final = 0.943  # scenario assumption: after one-shot fine-tuning
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     channel_cut = removed_channels / total_channels
     iter_loss = (acc_base - acc_iter_final) / acc_base
     oneshot_loss = (acc_base - acc_oneshot_final) / acc_base
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(channel_cut - 0.2727) < 0.001, f"Prose says 27 percent of channels, got {channel_cut:.4f}.")
     check(abs(iter_loss - 0.0040) < 0.0002, f"Prose says a 0.4 percent iterative loss, got {iter_loss:.4f}.")
     check(abs(oneshot_loss - 0.0523) < 0.001, f"Prose says about a 5 percent one-shot loss, got {oneshot_loss:.4f}.")
     check(oneshot_loss > iter_loss, "One-shot pruning must end below the iterative schedule.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     acc_base_str = fmt(acc_base, precision=3, commas=False)
     acc_iter_first_cut_str = fmt(acc_iter_first_cut, precision=3, commas=False)
     acc_iter_first_tune_str = fmt(acc_iter_first_tune, precision=3, commas=False)
@@ -2114,20 +2130,19 @@ In practice, BERT-style transformers[^fn-bert-pruning-scale] have been pruned by
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check, fmt_memory, fmt_multiple, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LowRankFactorization:
     """
     Namespace for Low-Rank Factorization Bandwidth calculation.
     Scenario: Factoring a 4096-by-4096 matrix into rank 128 components.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.Rank128Factorization4096: a 4,096 by 4,096 FP32 layer at rank 128.
     lowrank = Scenarios.Rank128Factorization4096
     mat_dim = lowrank.in_dim
     rank_k = lowrank.rank
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Full Matrix: N * N
     full_params = lowrank.full_params
     full = lowrank.full_bytes
@@ -2143,11 +2158,11 @@ class LowRankFactorization:
     kept_share = factored_params / full_params
     discarded_share = 1 - kept_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(data_reduction > 10, f"Low-rank reduction ({data_reduction:.1f}x) is too low for K=128.")
     check(abs(kept_share - 0.0625) < 1e-9, f"Prose says the factors keep 6.25 percent, got {kept_share:.4f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mat_dim_str = fmt(mat_dim, precision=0, commas=False)
     rank_k_value_str = fmt(rank_k, precision=0, commas=False)
     full_mb_str = fmt_memory(full, unit=MB, precision=1, commas=False)
@@ -2736,21 +2751,21 @@ from mlsysim.fmt import check, fmt_params, fmt_flops, fmt_percent
 class MobileNetWidthMultiplier:
     """MobileNetV2 at width 1.0 versus 0.75: the case's width multiplier."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.MobileNetV2BlurPipelinePhone: the camera model at width 1.0 and 0.75.
     camera = Scenarios.MobileNetV2BlurPipelinePhone
     full = camera.full
     narrow = camera.pruned
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     flop_fraction = camera.flop_fraction
     param_fraction = camera.param_fraction
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.65 < flop_fraction < 0.75, f"Prose says width 0.75 keeps about 70 percent of the arithmetic, got {flop_fraction:.2f}.")
     check(flop_fraction > 0.75**2, "Prose says the measured arithmetic falls less than the ideal square law.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_params_m_str = fmt_params(full.parameters, scale="M", precision=1, commas=False)
     narrow_params_m_str = fmt_params(narrow.parameters, scale="M", precision=1, commas=False)
     full_mflop_str = fmt_flops(full.inference_flops, unit=MFLOPs, precision=0, commas=False)
@@ -2826,18 +2841,18 @@ Hand-tuning kernel sizes, expansion ratios, and channel widths across twenty or 
 from mlsysim.fmt import fmt_count, fmt_multiple, fmt_time, check
 
 class NASCostCalc:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpus = 800
     days = 28
     weight_sharing_reduction = 1000
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpu_days = gpus * days
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpu_days == 22_400, "NAS GPU-day arithmetic changed unexpectedly.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_str = fmt_count(gpus, label="GPU")
     days_str = fmt_time(days, "day", precision=0, commas=False, style="word")
     gpu_days_str = fmt_count(gpu_days, label='GPU-day', plural_label='GPU-days')
@@ -3610,23 +3625,23 @@ from mlsysim.fmt import check, fmt, fmt_multiple
 class FormatThroughput:
     """FP8 versus dense FP16 peak rate on the reference accelerator, and FP16's largest value."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     rates = Hardware.Cloud.H100.compute.precision_flops
     fp16_rate = rates["fp16_dense"]
     fp8_rate = rates["fp8"]
     int8_rate = rates["int8"]
     fp16_bits = FLOAT_FORMAT_BITS["fp16"]  # (exponent, fraction) bits
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp8_over_fp16 = (fp8_rate / fp16_rate).to("").magnitude
     fp8_over_int8 = fp8_rate.to(TFLOPs / second).magnitude / int8_rate.to(TOPS).magnitude
     fp16_max = calc_float_range(*fp16_bits)[0]
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < fp8_over_fp16 < 2.1, f"Prose says FP8 peak is about 2x dense FP16 on the H100, got {fp8_over_fp16:.2f}x.")
     check(abs(fp8_over_int8 - 1) < 0.01, "Prose says FP8 and INT8 share one peak rate on the H100.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp8_over_fp16_mult_str = fmt_multiple(round(fp8_over_fp16), precision=0, commas=False)
     fp16_max_str = fmt(fp16_max, precision=0, commas=True)
 ```
@@ -3761,7 +3776,7 @@ from mlsysim.fmt import check, fmt, fmt_energy, fmt_energy_per_op, fmt_multiple
 class PrecisionEnergy:
     """INT8 versus FP32 energy per add, multiply, and MAC, and a DRAM read against the INT8 MAC."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Energy values sourced from the mlsysim registry (Hardware.Tech) through the scenario.
     energy = Scenarios.Int8VsFp32OperationEnergy45nm
     ENERGY_MUL_FP32 = energy.wide_mul
@@ -3771,7 +3786,7 @@ class PrecisionEnergy:
     ENERGY_DRAM_ACCESS = energy.memory_read
     ENERGY_DRAM_PER_BYTE = Hardware.Tech.Memory.DRAM.energy_per_byte
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mul_fp32 = ENERGY_MUL_FP32.to(pJ / flop).magnitude
     mul_int8 = ENERGY_MUL_INT8.to(pJ / flop).magnitude
     add_fp32 = ENERGY_ADD_FP32.to(pJ / flop).magnitude
@@ -3784,13 +3799,13 @@ class PrecisionEnergy:
     dram_read_bits = ENERGY_DRAM_ACCESS.to(pJ).magnitude / ENERGY_DRAM_PER_BYTE.to(pJ / byte).magnitude * 8
     dram_vs_int8_mac = energy.read_over_narrow_mac
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(25 <= add_ratio <= 35, f"Prose and quiz cite about 30x for the add, got {add_ratio:.1f}.")
     check(mac_ratio < mul_ratio < add_ratio, "The INT32 accumulate should make the MAC ratio the smallest of the three.")
     check(abs(dram_read_bits - 32) < 1e-9, "The DRAM access energy should correspond to a 32-bit read.")
     check(dram_vs_int8_mac > 1000, "A DRAM read should exceed the INT8 MAC by more than three orders of magnitude.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mul_fp32_str = fmt(mul_fp32, precision=2, commas=False)
     mul_int8_str = fmt(mul_int8, precision=2, commas=False)
     add_fp32_str = fmt(add_fp32, precision=2, commas=False)
@@ -3868,19 +3883,19 @@ from mlsysim.fmt import fmt_memory_capacity, check, fmt_memory
 from mlsysim.core.units import byte, KB
 
 class KwsQuantImperative:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ds_cnn = Models.Tiny.DS_CNN
     tiny_ram = Platforms.Tiny.ram
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp32_size = ds_cnn.size_in_bytes(4 * byte)
     int8_size = ds_cnn.size_in_bytes(1 * byte)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(fp32_size > tiny_ram, "FP32 DS-CNN must exceed the tiny-tier SRAM budget — that misfit is the point of this callout")
     check(int8_size < tiny_ram, "INT8 DS-CNN must fit the tiny-tier SRAM budget")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_kb_str = fmt_memory(fp32_size, unit=KB, precision=0, commas=False)
     int8_kb_str = fmt_memory(int8_size, unit=KB, precision=0, commas=False)
     budget_kb_str = fmt_memory_capacity(tiny_ram, unit=KiB, precision=0, commas=False)
@@ -4328,7 +4343,7 @@ Mapping an unnecessarily wide real-valued interval to the 256 discrete bins of a
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RESNET-50 ACTIVATION CALIBRATION PROFILE (LEGO)
+# │ RESNET-50 ACTIVATION CALIBRATION PROFILE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Paragraph before @fig-resnet-activations-histogram.
 # │
@@ -4343,22 +4358,22 @@ from mlsysim.fmt import check, fmt
 class ResNetActivationProfile:
     """Digitized ResNet-50 layer1.0.conv2 post-ReLU activation histogram."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     rows = viz.load_series("vol1/10_model_compression/data/wu2020_resnet50_activation_profile.csv").entries
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak_row = max(rows, key=lambda r: r["count"])
     p9999_thr = rows[0]["p9999_threshold"]
     entropy_thr = rows[0]["entropy_threshold"]
     max_thr = rows[0]["max_threshold"]
     max_bin_count = rows[-1]["count"]
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(peak_row["count"] > 1e6, "Peak bin exceeds 10^6 activations.")
     check(1.05 <= p9999_thr <= 1.20 < entropy_thr < 1.50, "Percentile and KL-entropy thresholds bracket [1.1, 1.4].")
     check(max_thr > 2.0 and max_bin_count == 1.0, "Extreme tail ends at a single outlier past 2.0.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     peak_x_str = fmt(peak_row["bin_center"], precision=2, commas=False)
     p9999_thr_str = fmt(p9999_thr, precision=2, commas=False)
     entropy_thr_str = fmt(entropy_thr, precision=2, commas=False)
@@ -4584,7 +4599,7 @@ from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_display_math, check, Markdow
 class QuantizationMathCalc:
     """Derive affine quantization parameters: scale and zero-point for [-1.0, 3.0] → UINT8."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     grid = Scenarios.Uint8RangeMinusOneToThree
     alpha = grid.lo  # activation range min
     beta = grid.hi  # activation range max
@@ -4592,7 +4607,7 @@ class QuantizationMathCalc:
     x_00, x_01, x_10, x_11 = grid.values  # 2x2 activation matrix (row-major); no entry sits on a rounding tie
     x_val = x_10  # value to quantize: real zero
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: 1. Scale: s = (beta - alpha) / (2^b - 1)
     int_steps = grid.steps
     scale = grid.scale
@@ -4608,7 +4623,7 @@ class QuantizationMathCalc:
     # Step 4: 4. Dequantize: x_recon = (x_q - z) * s
     x_recon = grid.readback[2]
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.001 < scale < 0.05, f"Expected scale in valid range (0.001..0.05), got {scale}")
     check(0 <= zero_point <= int_steps, "Zero-point must be in valid integer range.")
     check(abs(x_recon - x_val) < scale, "Reconstruction error must be less than one step size.")
@@ -4616,7 +4631,7 @@ class QuantizationMathCalc:
     check(q_00 == 0 and q_11 == int_steps, "Range endpoints must map to the integer endpoints.")
     check(q_10 == zero_point, "Real zero must map exactly to the zero-point.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_str = fmt_int(alpha, commas=False)
     beta_str = fmt_int(beta, commas=False)
     range_str = fmt_int(beta - alpha, commas=False)
@@ -5258,20 +5273,20 @@ from mlsysim.fmt import check, fmt_multiple, fmt_flop_rate, fmt_ops_rate
 class H100Int8Speedup:
     """H100 Tensor Core throughput: dense FP16 versus INT8."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     fp16_rate = h100.compute.precision_flops["fp16_dense"]
     int8_rate = h100.compute.precision_flops["int8"]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     int8_speedup = int8_rate.to(TOPS).magnitude / fp16_rate.to(TFLOPs / second).magnitude
     bandwidth_bound_speedup = (BYTES_FP16 / BYTES_INT8).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < int8_speedup < 2.1, f"Prose says H100 INT8 peak is about 2x dense FP16, got {int8_speedup:.2f}x.")
     check(bandwidth_bound_speedup == 2, "FP16-to-INT8 should halve the bytes moved.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     int8_speedup_mult_str = fmt_multiple(round(int8_speedup), precision=0, commas=False)
     bandwidth_bound_speedup_mult_str = fmt_multiple(round(bandwidth_bound_speedup), precision=0, commas=False)
     fp16_tflop_per_s_str = fmt_flop_rate(fp16_rate, unit=TFLOP / second, precision=0, commas=False)
@@ -5309,27 +5324,26 @@ Processors without dedicated matrix units see the same compute-bound effect thro
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class SIMDThroughput:
     """
     Namespace for SIMD Throughput calculation.
     Scenario: Comparing ops per register for FP32 vs INT8.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     register_bits = SIMD_REGISTER_BITS
     fp32_bits = FP32_BITS
     int8_bits = INT8_BITS
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ops_fp32 = register_bits // fp32_bits
     ops_int8 = register_bits // int8_bits
     gain = ops_int8 // ops_fp32
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gain == 4, f"INT8 vs FP32 should yield 4x ops, got {gain}x")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     simd_fp32_elements_value_str = fmt(ops_fp32, precision=0, commas=False)
     simd_int8_elements_value_str = fmt(ops_int8, precision=0, commas=False)
     simd_gain_mult_str = fmt_multiple(gain, precision=0, commas=False)
@@ -5382,7 +5396,7 @@ from mlsysim.core.units import ms
 class GPT2DecodeQuantization:
     """GPT-2 XL batch-one decode on the phone: weight precision sets the token rate."""
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     fp16_decode = Scenarios.Gpt2XlFp16DecodeFullContextPhone
     int4_decode = Scenarios.Gpt2XlInt4DecodeFullContextPhone
     model = fp16_decode.workload
@@ -5390,7 +5404,7 @@ class GPT2DecodeQuantization:
     phone_ram = Platforms.Mobile.ram
     context_tokens = fp16_decode.context_tokens  # GPT-2's maximum context
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     head_dim = model.hidden_dim // model.heads
     kv_cache = fp16_decode.kv_cache_bytes
     fp16_weights = fp16_decode.weight_bytes
@@ -5403,12 +5417,12 @@ class GPT2DecodeQuantization:
     int4_toks = int4_decode.token_rate.to(1 / second).magnitude
     speedup = int4_toks / fp16_toks
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(fp16_total < phone_ram, "GPT-2 XL FP16 weights plus a full KV cache should fit the phone's memory.")
     check(2.9 <= speedup <= 3.3, f"INT4 weights with an FP16 KV cache should yield about 3.1x here, got {speedup:.2f}x")
     check(60 < fp16_latency.to(ms).magnitude < 70, f"Prose says about 65 ms per FP16 token, got {fp16_latency}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(model.parameters, scale="B", precision=1, commas=False)
     phone_bw_gb_per_s_str = fmt_bandwidth(phone_bw, unit=GB / second, precision=1, commas=False)
     phone_ram_gb_str = fmt_memory_capacity(phone_ram, unit=GiB, precision=0, commas=False)
@@ -5451,7 +5465,7 @@ class GPT2DecodeQuantization:
 #| echo: false
 #| label: illustrative-int8-storage-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ LITERT CNN INT8 STORAGE AND CPU LATENCY (LEGO)
+# │ LITERT CNN INT8 STORAGE AND CPU LATENCY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Lead-in paragraph to @fig-quantization-impact.
 # │
@@ -5467,11 +5481,11 @@ from mlsysim.core.units import MB
 from mlsysim.fmt import check, fmt_memory, fmt_multiple
 
 class IllustrativeInt8Storage:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     all_rows = viz.load_series("vol1/10_model_compression/data/litert_cnn_quantization.csv").entries
     int8_rows = [r for r in all_rows if r["latency_qat_ms"] is not None]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     inception = next(r for r in int8_rows if r["model"] == "Inception_v3")
     inception_fp32 = inception["size_fp32_mb"] * MB
     inception_int8 = inception["size_quant_mb"] * MB
@@ -5480,12 +5494,12 @@ class IllustrativeInt8Storage:
     qat_speedups = [r["latency_fp32_ms"] / r["latency_qat_ms"] for r in int8_rows]
     min_speedup, max_speedup = min(qat_speedups), max(qat_speedups)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(int8_rows) == 3, "Three CNNs have full-integer INT8 QAT benchmarks in LiteRT Table 1.")
     check(all(3.85 <= c <= 4.05 for c in size_cuts), f"Expected ~4x serialized size cut, got {size_cuts}.")
     check(1.5 <= min_speedup < max_speedup <= 2.2, f"Expected 1.6x-2.1x CPU speedup, got {min_speedup:.2f}-{max_speedup:.2f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     inception_fp32_mb_str = fmt_memory(inception_fp32, unit=MB, precision=1, commas=False)
     inception_int8_mb_str = fmt_memory(inception_int8, unit=MB, precision=1, commas=False)
     size_cut_mult_str = fmt_multiple(round(inception_size_cut), precision=0)
@@ -5615,7 +5629,7 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_multiple, fmt_percent
 
 class TheoryPracticeSpeedup:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.PrunedInt8PaperVsRealized: 50% structured pruning and FP32-to-INT8
     # storage on paper against a hypothetical realized outcome.
     paper = Scenarios.PrunedInt8PaperVsRealized
@@ -5623,15 +5637,15 @@ class TheoryPracticeSpeedup:
     quant_speedup = paper.factors["quantization"]
     realized_speedup = paper.realized
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     theoretical_speedup = paper.paper
     realized_fraction_pct = paper.realized_share * 100
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(theoretical_speedup == 8.0, "Expected paper speedup anchor should be 8x.")
     check(realized_speedup < theoretical_speedup, "The realized speedup should remain below the idealized paper speedup.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pruning_speedup_mult_str = fmt_multiple(round(pruning_speedup), precision=0, commas=False)
     quant_speedup_mult_str = fmt_multiple(round(quant_speedup), precision=0, commas=False)
     theoretical_speedup_mult_str = fmt_multiple(round(theoretical_speedup), precision=0, commas=False)
@@ -5702,16 +5716,20 @@ from mlsysim.fmt import fmt, check, fmt_math
 class ConvFusionCalc:
     """Demonstrate 3x memory traffic reduction from Conv-BN-ReLU fusion (6 transfers → 2)."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50Conv256FusionH100: 256 channels at 28 by 28 in FP32.
     fusion = Scenarios.ResNet50Conv256FusionH100
     unfused_transfers = fusion.unfused_trips
     fused_transfers = fusion.fused_trips
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     transfer_reduction = unfused_transfers / fused_transfers
     eliminated_traffic_mb = fusion.eliminated_activation_traffic.to(MB).magnitude
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(transfer_reduction == 3, "Conv-BN-ReLU fusion must yield exactly 3x transfer reduction.")
 
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     transfer_reduction_mult_str = fmt_multiple(round(transfer_reduction), precision=0, commas=False)
     conv_bn_relu_mem_math = fmt_math(
         f"{unfused_transfers - fused_transfers} \\times {fusion.channels} \\times {fusion.height} \\times {fusion.width} "
@@ -5734,13 +5752,28 @@ Fusion preserves the intended function, although batch-normalization folding cha
 ```{python}
 #| echo: false
 #| label: fusion-calc
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: Conv-BN-ReLU bandwidth and kernel-launch savings for fusion prose.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONV-BN-RELU FUSION BANDWIDTH AND LAUNCH SAVINGS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-operator-fusion-ac1d (the ResNet-50
+# │          Conv-BN-ReLU fusion worked numbers and the H100 timing paragraph
+# │          after them).
+# │ Goal:    Quantify the Conv-BN-ReLU bandwidth and kernel-launch savings for
+# │          the fusion prose.
+# │ Show:    The layer's feature-map, weight, and batch-norm sizes, the unfused
+# │          and fused traffic, the bandwidth cut, and the ideal unfused and
+# │          fused times with their speedup.
+# │ How:     Read traffic and timing from Scenarios.ResNet50Conv256FusionH100
+# │          (one 3x3 layer, 256 channels at 28 by 28 in FP32, traffic over the
+# │          H100's HBM bandwidth); kernel counts and per-launch latency are
+# │          scenario assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_qty_int, check, fmt_time, fmt_memory
 from mlsysim.core.units import microsecond
 
 class FusionCalc:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50Conv256FusionH100: one 3x3 layer, 256 channels at 28 by 28
     # in FP32 (channels in = channels out), batch norm's scale and shift per
     # channel, traffic over the H100's HBM bandwidth.
@@ -5753,6 +5786,7 @@ class FusionCalc:
     latency_per_kernel_us = 10
     h100_bw = fusion.hardware.memory.bandwidth
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     feat_map = fusion.feature_map
     weights = fusion.conv_weights
     bn_params = fusion.norm_params
@@ -5769,10 +5803,11 @@ class FusionCalc:
     fused_time = fusion.fused_time
     fusion_speedup = fusion.time_ratio
 
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bandwidth_reduction_pct > 40, "Fusion should reduce bandwidth by more than 40%.")
     check(fusion_speedup > 1, "Fused execution must be faster than unfused.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_channels_str = fmt_int(conv_channels, commas=False)
     feat_map_kb_str = fmt_memory(feat_map, unit=KB, precision=1, commas=False)
     weights_mb_str = fmt_memory(weights, unit=MB, precision=1, commas=False)
@@ -5793,14 +5828,28 @@ A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $2
 ```{python}
 #| echo: false
 #| label: compression-h100-fusion-bandwidth
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Goal: H100 HBM bandwidth for the fusion timing prose.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ H100 FUSION BANDWIDTH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-compression-operator-fusion-ac1d (the fusion timing
+# │          paragraph).
+# │ Goal:    Supply the H100 HBM bandwidth for the fusion timing prose.
+# │ Show:    The reference H100's HBM bandwidth in GB/s.
+# │ How:     Read Hardware.Cloud.H100.memory.bandwidth from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth
 
 class H100FusionBandwidth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100_bw = Hardware.Cloud.H100.memory.bandwidth
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats a registry field directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the output restates one registry field with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
 ```
 
@@ -5874,11 +5923,10 @@ from mlsysim import Models, Scenarios
 from mlsysim.core.units import BYTES_FP16, BYTES_INT16
 from mlsysim.fmt import fmt, check, fmt_memory, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MobileNetCompressionAnchor:
     """Wearable variant of the camera case: unstructured pruning against a 2 MB flash budget."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.WearableMobileNetV2SparseFlash: pruned to 2 MB of surviving FP32
     # values against the wearable's 2 MB of flash.
     wearable = Scenarios.WearableMobileNetV2SparseFlash
@@ -5886,17 +5934,17 @@ class MobileNetCompressionAnchor:
     flash_budget = wearable.flash_budget
     pruned_size = wearable.surviving_bytes
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pruning_pct = wearable.pruned_share * 100
     # Break-even paragraph: an FP16 value stored beside a 16-bit column index.
     fp16_indexed_bytes = BYTES_FP16 + BYTES_INT16
     fp16_break_even_sparsity = (1 - BYTES_FP16 / fp16_indexed_bytes).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(80 <= pruning_pct <= 90, "MobileNet pruning anchor should be near 85%.")
     check(abs(fp16_break_even_sparsity - 0.5) < 1e-9, "Prose says a 16-bit index doubles a 16-bit value, so break-even is 50 percent.")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Typed formatters own the percent and memory-unit display policy.
     pruning_pct_str = fmt_percent(pruning_pct / 100, precision=1, commas=False, style='prose')
     original_size_mb_str = fmt_memory(original_size, unit=MB, commas=False)
@@ -6656,13 +6704,19 @@ Choosing an individual technique addresses a single bottleneck, but production d
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ BERT-BASE MOBILE COMPRESSION RATIO
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: BERT-Base compression headline (pruning + distillation + quantization)
-# │
-# │ Goal: Pin the 16x footprint reduction shared across this section.
-# │ How: raw bytes = parameter count times bytes per parameter; ratio uses unrounded sizes.
-# │
-# │ Scope: chapter-anchor — BERT compression is the chapter's running
-# │        optimization-strategy example and is recalled in the summary.
+# │ Context: @sec-model-compression-optimization-strategies-f2f6 (the modeled
+# │          BERT-Base pipeline and its worked example) and
+# │          @sec-model-compression-summary-8229 (summary prose and the
+# │          takeaways callout).
+# │ Goal:    Pin the 16x footprint reduction shared across this section.
+# │ Show:    The teacher and student parameter counts, the full, student, and
+# │          compressed sizes, the accuracy after each stage, the compression,
+# │          parameter, and quantization reductions, the mobile speedup, and the
+# │          quantize-first loss.
+# │ How:     Raw bytes are parameter count times bytes per parameter; the ratio
+# │          uses unrounded sizes (Scenarios.BertBaseMobileCompression).
+# │ Note:    Chapter anchor: BERT compression is the chapter's running
+# │          optimization-strategy example and is recalled in the summary.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Scenarios
 from mlsysim.fmt import check, fmt_multiple, fmt_percent, fmt_qty_int, fmt_params, fmt_memory
@@ -6672,7 +6726,7 @@ from mlsysim.physics import memory_from_params
 class BertCompression:
     """Modeled BERT-Base pipeline with a stipulated compact student."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.BertBaseMobileCompression: the stipulated student (the final pruned
     # graph, also the distillation student), its accuracy after each stage, the
     # mobile CPU speedup, and the loss when quantization precedes pruning.
@@ -6686,7 +6740,7 @@ class BertCompression:
     mobile_speedup = bert.mobile_speedup
     wrong_order_loss = bert.quantize_first_loss
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     full_size = bert.full_bytes
     student_fp32_size = bert.student_float_bytes
     compressed_size = bert.compressed_bytes
@@ -6695,12 +6749,12 @@ class BertCompression:
     compression_ratio = bert.compression_ratio
     final_accuracy_loss = bert.final_loss
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(full_size > compressed_size, "Compressed model must be smaller than the original.")
     check(compression_ratio == 16, f"BERT raw-weight compression should be 16x, got {compression_ratio}.")
     check(final_accuracy_loss < wrong_order_loss, "Sequenced compression should lose less accuracy than quantization-first compression.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_mb_str = fmt_qty_int(full_size, MB, commas=False)
     compressed_mb_str = fmt_qty_int(round(compressed_size.to(MB)), MB, commas=False)
     compressed_exact_str = fmt_memory(compressed_size, unit=MB, precision=1)
@@ -6748,7 +6802,7 @@ from mlsysim.fmt import check, fmt_memory, fmt_multiple, fmt_percent, fmt_time
 class CameraCompressionWaterfall:
     """Weight memory and frame time after each model change in the camera sequence."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.MobileNetV2BlurPipelinePhone: channel pruning keeps 75 percent of
     # every layer's channels, which yields the width-0.75 network; on a given
     # processor, frame time scales with arithmetic, because channel pruning leaves
@@ -6761,7 +6815,7 @@ class CameraCompressionWaterfall:
     int8_npu_frame = camera.accelerator_frame  # running case, unpruned INT8 on the accelerator
     frame_budget = camera.frame_budget
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp32_mem = camera.full_bytes
     pruned_mem = camera.pruned_bytes
     pruned_int8_mem = camera.pruned_int_bytes
@@ -6771,13 +6825,13 @@ class CameraCompressionWaterfall:
     pruning_saving = fp32_cpu_frame - pruned_cpu_frame
     int8_saving = pruned_cpu_frame - pruned_int8_frame
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pruned_cpu_frame > 2 * frame_budget, "Caption says pruning alone leaves the CPU frame well over budget.")
     check(pruned_int8_frame < frame_budget, "Caption says pruned INT8 on the accelerator meets the budget.")
     check(int8_saving > pruning_saving, "Caption says the INT8 stage supplies most of the frame-time reduction.")
     check(abs(int8_byte_cut - 4) < 1e-9, f"Caption says INT8 cuts the weights 4x, got {int8_byte_cut}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_mem_str = fmt_memory(fp32_mem, unit=MB, precision=1, commas=False)
     pruned_mem_str = fmt_memory(pruned_mem, unit=MB, precision=1, commas=False)
     pruned_int8_mem_str = fmt_memory(pruned_int8_mem, unit=MB, precision=1, commas=False)
@@ -7049,21 +7103,21 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check
 
 class AmdahlCompression:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     flops_reduction = 0.50
     # Scenarios.ModelFifthOfRequestLatency: the model is 20 percent of latency.
     request = Scenarios.ModelFifthOfRequestLatency.result
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     model_fraction = request.stage_fraction
     non_model_fraction = 1 - model_fraction
     max_speedup = request.speedup_bound
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < flops_reduction < 1, "FLOPs-reduction comparison should be a fractional optimization target.")
     check(abs(max_speedup - 1.25) < 1e-12, "Amdahl example should yield 1.25x maximum speedup.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flops_reduction_pct_str = fmt_percent(flops_reduction, precision=0, commas=False, style='prose')
     model_fraction_pct_str = fmt_percent(model_fraction, precision=0, commas=False, style='prose')
     non_model_pct_str = fmt_percent(non_model_fraction, precision=0, commas=False, style='prose')
@@ -7120,9 +7174,8 @@ from mlsysim.fmt import (
     fmt_time,
 )
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ResNet50Int8Metrics:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Scenarios
 
     profile_case = Scenarios.ResNet50Int8ProfileH100  # engine profile shared with the serving chapter
@@ -7135,7 +7188,7 @@ class ResNet50Int8Metrics:
     calibration_error_int8 = profile_case.int_calibration_error_pct
     top1_limit = profile_case.top1_limit_pct
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Batch-one latency: compiled engine, FP32 math on TF32 Tensor Cores vs INT8.
     fp32_latency = profile_case.float_latency
     int8_latency = profile_case.int_latency
@@ -7154,7 +7207,7 @@ class ResNet50Int8Metrics:
     size_reduction = profile_case.size_reduction
     energy_improvement = profile_case.energy_improvement
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < top1_drop < 1, "INT8 accuracy drop should be sub-point.")
     check(1.0 < latency_speedup < 2.0, "batch-one INT8 gain is small: fixed costs dominate one image.")
     check(throughput_gain > 3 * latency_speedup, "large-batch INT8 gain should far exceed the batch-one gain.")
@@ -7165,7 +7218,7 @@ class ResNet50Int8Metrics:
         "Prose says the INT8 candidate passes the accuracy limit and fails the calibration limit.",
     )
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_top1_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='symbol')
     fp32_top1_prose_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='prose')
     int8_top1_pct_str = fmt_percent(int8_top1 / 100, precision=1, commas=False, style='symbol')
@@ -7835,14 +7888,13 @@ from mlsysim import Models, Scenarios
 from mlsysim.core.units import BYTES_FP32, MB
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_percent
 
-# ┌── LEGO ───────────────────────────────────────────────
 class FallaciesAnalysis:
     """
     Namespace for Fallacies and Pitfalls.
     Scenario: Misinterpreting compression speedups.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Quantization parameters
     expected_bits = 32
     target_bits = 8
@@ -7859,7 +7911,7 @@ class FallaciesAnalysis:
     # Scenarios.IrregularSparsityLatencyTrace: the representative pruned-model trace.
     trace = Scenarios.IrregularSparsityLatencyTrace
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     quant_speedup = expected_bits / target_bits  # 4× from INT8
     combined_expected = quant_speedup * prune_speedup  # 8× theoretical
     quant_after_overhead = quant_speedup * (1 - overhead_pct / 100)  # scenario quant-only value
@@ -7867,7 +7919,7 @@ class FallaciesAnalysis:
     prune_share = 1 - 1 / prune_speedup  # weights removed for the pruning factor
     bert_int8_size = bert_fp32_size * target_bits / expected_bits
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(quant_after_overhead < quant_speedup, "Actual speedup should be less than theoretical due to overhead.")
     check(
         abs(realized_fraction_pct - 18.75) < 0.01,
@@ -7877,7 +7929,7 @@ class FallaciesAnalysis:
     check(abs(bert_fp32_size.to(MB).magnitude - 440) < 1e-9, f"Prose says 440 MB in FP32, got {bert_fp32_size}.")
     check(abs(bert_int8_size.to(MB).magnitude - 110) < 1e-9, f"Prose says 110 MB in INT8, got {bert_int8_size}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     int8_size_reduction_mult_str = fmt_multiple(round(quant_speedup), commas=False, precision=0)
     expected_speedup_mult_str = fmt_multiple(round(combined_expected), precision=0, commas=False)
     bert_fp32_mb_str = fmt_memory(bert_fp32_size, unit=MB, precision=0, commas=False)
@@ -7948,11 +8000,11 @@ from mlsysim.core.units import byte, BYTES_FP32, BYTES_INT32
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_percent
 
 class SparseFormatBreakEven:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     value_bytes = BYTES_FP32  # one dense FP32 entry
     index_bytes = BYTES_INT32  # one 32-bit coordinate
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     coo_bytes = value_bytes + 2 * index_bytes  # (row_idx, col_idx, value)
     csr_bytes = value_bytes + index_bytes  # value + col_idx
     coo_ratio = (coo_bytes / value_bytes).to("").magnitude
@@ -7960,12 +8012,12 @@ class SparseFormatBreakEven:
     coo_break_even = 1 - 1 / coo_ratio
     csr_break_even = 1 - 1 / csr_ratio
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(coo_bytes.to(byte).magnitude == 12 and csr_bytes.to(byte).magnitude == 8, "Prose says 12 bytes (COO) and 8 bytes (CSR).")
     check(abs(coo_break_even - 2 / 3) < 1e-9, f"Prose says 66.7 percent COO break-even, got {coo_break_even:.4f}.")
     check(abs(csr_break_even - 0.5) < 1e-9, f"Prose says 50 percent CSR break-even, got {csr_break_even:.4f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     value_bytes_str = fmt_int(value_bytes.to(byte).magnitude, commas=False)
     coo_bytes_str = fmt_memory(coo_bytes, unit=byte, precision=0, commas=False)
     csr_bytes_str = fmt_memory(csr_bytes, unit=byte, precision=0, commas=False)

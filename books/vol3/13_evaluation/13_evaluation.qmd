@@ -81,10 +81,10 @@ The runtime mechanisms developed so far govern execution integrity rather than t
 Engineering decisions are also comparative. A new configuration, `candidate_v2`, with an updated system prompt, refined tool schemas, a revised recovery policy, or a different base model, is ready for deployment. The engineering team must decide whether it reliably outperforms the incumbent `baseline_v1` across the full distribution of repair tasks the system will encounter. A terminal-task benchmark reports the same models run inside many independently built agent scaffolds, the prompts, tool definitions, and control loop that surround the model [@merrill2026terminal]. @Fig-vol3-scaffold-spread plots every model evaluated in at least five of them.
 
 ```{python}
-#| label: calc-vol3-scaffold-spread
 #| echo: false
+#| label: calc-vol3-scaffold-spread
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SAME MODEL, DIFFERENT SCAFFOLDS (LEGO)
+# │ SAME MODEL, DIFFERENT SCAFFOLDS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-scaffold-spread and the paragraph after it.
 # │ Goal: Describe how reported accuracy varies across scaffolds for a fixed model.
@@ -97,11 +97,11 @@ from mlsysim import load_series
 from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class ScaffoldSpread:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = load_series("vol3/13_evaluation/data/terminal_bench_2_harness.csv").entries
     _min_scaffolds = 5  # scenario assumption: enough scaffolds to show a spread
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _by_model = {}
     for _r in _rows:
         _by_model.setdefault(_r["model"], []).append(_r["accuracy"])
@@ -112,11 +112,11 @@ class ScaffoldSpread:
     median_spread = statistics.median(_spreads.values())
     median_se = statistics.median([r["accuracy_se"] for r in _rows if r["accuracy_se"]])
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 <= median_spread <= widest_hi - widest_lo <= 1, "Median and maximum accuracy spreads must be ordered and bounded")
     check(widest_hi - widest_lo > 0.2, "Prose says the widest spread exceeds 20 points")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(len(_by_model))
     widest_lo_pct_str = fmt_percent(round(widest_lo, 2), precision=0, style="prose")
     widest_hi_pct_str = fmt_percent(round(widest_hi, 2), precision=0, style="prose")
@@ -457,8 +457,21 @@ $$\InterAnnotatorAgreement = \frac{\ObservedAnnotatorAgreement - \ChanceAnnotato
 Here $\ObservedAnnotatorAgreement$ is the observed agreement fraction, and $\ChanceAnnotatorAgreement=\sum_{\RatingCategory} \FirstRaterCategoryFraction \SecondRaterCategoryFraction$ uses each rater's fraction of labels in category $\RatingCategory$. When $\ChanceAnnotatorAgreement=1$, the expression is undefined. High raw agreement can arise from heavily concentrated label frequencies.
 
 ```{python}
-#| label: calc-vol3-evaluation-kappa-chance
 #| echo: false
+#| label: calc-vol3-evaluation-kappa-chance
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHANCE AGREEMENT UNDER A CONCENTRATED BASE RATE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-grading-calibration and
+# │          @sec-vol3-evaluation-fallacies.
+# │ Goal:    Show raw agreement produced with zero agreement beyond chance.
+# │ Show:    The shared pass rate, the resulting raw agreement, kappa of zero,
+# │          and the checkpoint's alternative rate.
+# │ How:     Scenarios.IndependentJudgesNinetyPercent and its 80 percent
+# │          variant.
+# │ Note:    Scope: two raters labeling "pass" independently of the case, same
+# │          marginal rate.
+# └─────────────────────────────────────────────────────────────────────────────
 # CHANCE AGREEMENT UNDER A CONCENTRATED BASE RATE (LEGO)
 # Goal: Show raw agreement produced with zero agreement beyond chance.
 # Scope: Two raters labeling "pass" independently of the case, same marginal rate.
@@ -467,22 +480,25 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_percent, check
 
 class KappaChance:
-    # 1. LOAD: hypothetical marginal pass rate shared by both raters.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical marginal pass rate shared by both raters.
     raters = Scenarios.IndependentJudgesNinetyPercent
     pass_rate = raters.class_shares[0]
     chk_rate = Scenarios.IndependentJudgesEightyPercent.class_shares[0]  # checkpoint exercise
 
-    # 2. EXECUTE: independence makes observed agreement equal chance agreement.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Independence makes observed agreement equal chance agreement.
     p_o = raters.agreement
     p_e = raters.chance_agreement
     kappa = raters.kappa
 
-    # 3. GUARD: textbook arithmetic.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Textbook arithmetic.
     check(abs(p_o - 0.82) < 1e-12, "Raw agreement from chance alone")
     check(abs(kappa) < 1e-12, "No agreement beyond chance")
     check(0.5 < chk_rate < pass_rate, "Checkpoint rate differs from the worked rate")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pass_rate_pct_str = fmt_percent(pass_rate, precision=0, style="prose")
     chk_rate_pct_str = fmt_percent(chk_rate, precision=0, style="prose")
     p_o_pct_str = fmt_percent(p_o, precision=0, style="prose")
@@ -528,7 +544,7 @@ Once independent task units are defined, reporting an uncertainty interval aroun
 #| echo: false
 #| label: calc-vol3-evaluation-single-interval
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SINGLE-PROPORTION INTERVAL WIDTH AND CLEAN-RECORD BOUND (LEGO)
+# │ SINGLE-PROPORTION INTERVAL WIDTH AND CLEAN-RECORD BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-evaluation-wilson and @fig-vol3-sample-size-confidence-intervals.
 # │ Goal: Quantify the 0-of-50 Wilson upper bound and 1/sqrt(N) single-rate scaling.
@@ -540,13 +556,13 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
 
 class SingleIntervalScale:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     intervals = Scenarios.FiftyTaskIntervals
     plan = Scenarios.AcceptanceRatePlanning
     small_n = plan.planning_tasks
     target_half_width = plan.target_half_width
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     z = intervals.result.z_critical
     zero_upper = intervals.result.wilson[0][1]
     planned = plan.result
@@ -554,14 +570,14 @@ class SingleIntervalScale:
     wilson_half_small = planned.wilson_half_width
     n_for_target = planned.samples_for_target
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(intervals.trials == 50 and abs(zero_upper - z * z / (50 + z * z)) < 1e-12, "Wilson zero-count algebra")
     check(abs(zero_upper - 0.07135) < 0.0005, "0-of-50 Wilson upper limit near 7.13 percent")
     check(abs(half_small - 0.098) < 0.0005, "Half-width at N=100, p=0.5")
     check(abs(wilson_half_small - half_small) < 0.003, "Wilson close to normal at p=0.5")
     check(n_for_target == 2401, "Tasks for a 2-point half-width")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     zero_upper_pct_str = fmt_percent(zero_upper, precision=2, style="prose")
     small_n_str = fmt_int(small_n)
     half_small_pp_str = fmt(100 * half_small, precision=1)
@@ -592,10 +608,10 @@ reaching its maximum at $\AcceptanceProbability=0.5$. Because the precision in @
 These binary examples assume complete verdicts. If an evaluation sweep leaves trials unresolved due to timeouts, infrastructure failures, or grader crashes, the evaluation team must prespecify a handling protocol before examining the data, such as the default of @sec-vol3-evaluation-contract-verdicts that counts them as not accepted and reports both-outcome bounds. Simply discarding uncompleted tasks introduces severe survivorship bias, skewing results toward trivial tasks that execute rapidly and pass without contention.
 
 ```{python}
-#| label: calc-vol3-leaderboard-rank-ties
 #| echo: false
+#| label: calc-vol3-leaderboard-rank-ties
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ LEADERBOARD RANK TIES (LEGO)
+# │ LEADERBOARD RANK TIES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-leaderboard-rank-ties and the paragraph after it.
 # │ Goal: Test whether the reported errors resolve adjacent ranks in this sample.
@@ -611,12 +627,12 @@ from mlsysim import load_series
 from mlsysim.fmt import check, fmt_int
 
 class RankTies:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = load_series("vol3/13_evaluation/data/epoch_swe_bench_verified_runs.csv").entries
     _top = 25
     _z = NormalDist().inv_cdf(0.5 + 0.95 / 2)
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _ranked = sorted(_rows, key=lambda r: -r["mean_score"])
     _shown = _ranked[:_top]
     _pairs = list(zip(_shown[:-1], _shown[1:]))
@@ -626,11 +642,11 @@ class RankTies:
     _typical_se = statistics.median([r["stderr"] for r in _shown])
     needed_gap = _z * math.sqrt(2) * _typical_se
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tied >= len(_pairs) - 2, "Prose says the comparison leaves nearly every neighboring pair unresolved")
     check(0.04 < needed_gap < 0.07, "Prose says a pair needs about five points to separate")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(len(_ranked))
     top_n_str = fmt_int(len(_shown))
     tied_str = fmt_int(tied)
@@ -712,8 +728,22 @@ $$\ObservedSignificanceLevel=\min\!\left(1,\;2\sum_{j=0}^{\min(\BaselineOnlyAcce
 A release decision usually asks a magnitude question instead of an equality question. **Noninferiority**\index{Noninferiority!definition} is the claim that the candidate loses no more than a declared tolerance $\NoninferiorityTolerance$, and it needs an interval $[\PairedDifferenceLowerLimit,\PairedDifferenceUpperLimit]$ for $\PairedAcceptanceDifference$ itself. Notebook \ref{nbk-vol3-evaluation-wilson-superiority} uses Newcombe's paired-score method 10 [@newcombe1998improved], which combines the candidate and baseline Wilson intervals of @eq-wilson-interval through a continuity-corrected estimate of their within-pair correlation. Positive within-pair dependence can therefore narrow the interval even when both marginal counts stay fixed. The result is nominal and approximate, valid for one prespecified look under independent paired sampling. @Sec-vol3-appendix-math-newcombe states the interval in full, and the paired bootstrap [@efron1979bootstrap] serves statistics that lack such an analytic interval.
 
 ```{python}
-#| label: calc-vol3-evaluation-paired-comparison
 #| echo: false
+#| label: calc-vol3-evaluation-paired-comparison
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PAIRED ACCEPTANCE DIFFERENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-paired (the worked paired comparison and its
+# │          planning follow-up).
+# │ Goal:    Compare paired configurations at a fixed endpoint.
+# │ Show:    Pair count, discordant counts, the candidate-minus-baseline
+# │          difference with its interval, the tolerance, the exact p-value,
+# │          and the planning widths and pair counts.
+# │ How:     Scenarios.RepairCandidatePairedComparison (PairedComparisonModel:
+# │          Newcombe method 10, exact McNemar).
+# │ Note:    Scope: illustrative independent task pairs, complete verdicts,
+# │          fixed protocol.
+# └─────────────────────────────────────────────────────────────────────────────
 # PAIRED ACCEPTANCE DIFFERENCE (LEGO)
 # Goal: Compare paired configurations at a fixed endpoint.
 # Scope: Illustrative independent task pairs, complete verdicts, fixed protocol.
@@ -724,13 +754,15 @@ from mlsysim.physics import calc_newcombe_paired_difference
 from mlsysim.fmt import fmt, fmt_int, check
 
 class PairedAcceptance:
-    # 1. LOAD: prespecified illustrative counts, nominal level, and tolerance.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Prespecified illustrative counts, nominal level, and tolerance.
     scenario = Scenarios.RepairCandidatePairedComparison
     n11, b, c, n00 = scenario.both, scenario.baseline_only, scenario.candidate_only, scenario.neither
     tolerance = scenario.tolerance  # acceptable loss chosen before seeing outcomes
     z = Scenarios.FiftyTaskIntervals.result.z_critical
 
-    # 2. EXECUTE: two-sided interval and exact conditional equality test.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Two-sided interval and exact conditional equality test.
     result = scenario.result
     n = result.pairs
     delta, lower, upper = result.difference, result.lower, result.upper
@@ -741,7 +773,8 @@ class PairedAcceptance:
     n_if_gain_holds = result.pairs_if_gain_holds
     n_if_no_gain = result.pairs_if_no_gain
 
-    # 3. GUARD: arithmetic plus independent published method-10 examples.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Arithmetic plus independent published method-10 examples.
     check(n == 150 and n11 + b == 82 and n11 + c == 88, "Paired totals")
     check(abs(delta - 0.04) < 1e-12, "Candidate-minus-baseline direction")
     check(abs(lower - (-0.032062854)) < 1e-8 and abs(upper - 0.111211210) < 1e-8, "Worksheet interval")
@@ -751,7 +784,8 @@ class PairedAcceptance:
         _, lo, hi = calc_newcombe_paired_difference(cells[0], cells[2], cells[1], cells[3], z)
         check(abs(lo - expected[0]) < 0.00005 and abs(hi - expected[1]) < 0.00005, "Newcombe Table III")
 
-    # 4. OUTPUT: all formatted exports are consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All formatted exports are consumed below.
     n_str = fmt_int(n)
     b_str, c_str = fmt_int(b), fmt_int(c)
     delta_pp_str = fmt_int(round(100 * delta))
@@ -778,8 +812,22 @@ class PairedAcceptance:
 :::
 
 ```{python}
-#| label: calc-vol3-evaluation-sample-size-scale
 #| echo: false
+#| label: calc-vol3-evaluation-sample-size-scale
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HOW MANY TASKS A COMPARISON NEEDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-paired and @sec-vol3-evaluation-fallacies.
+# │ Goal:    Give the magnitude of two-arm detection and pairing variance
+# │          reduction.
+# │ Show:    Significance and power targets, the two detectable differences and
+# │          their per-arm task counts, the discordant fraction, paired share,
+# │          paired half-width, and the independent-sample multiple.
+# │ How:     Scenarios.AcceptanceRatePlanning (ProportionPlanningModel) and the
+# │          paired variance of Scenarios.RepairCandidatePairedComparison.
+# │ Note:    Scope: planning approximations at hypothetical rates; independent
+# │          task pairs.
+# └─────────────────────────────────────────────────────────────────────────────
 # HOW MANY TASKS A COMPARISON NEEDS (LEGO)
 # Goal: Give the magnitude of two-arm detection and pairing variance reduction.
 # Scope: Planning approximations at hypothetical rates; independent task pairs.
@@ -790,14 +838,16 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, fmt_percent, check
 
 class SampleSizeScale:
-    # 1. LOAD: worst-case rate, targets, and the worked paired table's cells.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Worst-case rate, targets, and the worked paired table's cells.
     plan = Scenarios.AcceptanceRatePlanning
     paired = Scenarios.RepairCandidatePairedComparison  # the worked paired-outcome table
     alpha, power = plan.significance, plan.power
     z_alpha, z_beta = plan.z_alpha, plan.z_beta  # rounded quantiles for these targets
     delta_large, delta_small = plan.differences
 
-    # 2. EXECUTE: two-arm planning counts and paired variance.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Two-arm planning counts and paired variance.
     planned = plan.result
     arm_large = planned.per_arm[delta_large]
     arm_small = planned.per_arm[delta_small]
@@ -809,7 +859,8 @@ class SampleSizeScale:
     paired_half = compared.paired_half_width
     independent_mult = compared.independent_multiple
 
-    # 3. GUARD: scaling law, published-formula arithmetic, and pairing algebra.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Scaling law, published-formula arithmetic, and pairing algebra.
     check(abs(NormalDist().inv_cdf(1 - alpha / 2) - z_alpha) < 0.005, "Rounded significance quantile")
     check(abs(NormalDist().inv_cdf(power) - z_beta) < 0.005, "Rounded power quantile")
     check(abs(arm_large - 2450) < 1e-6 and abs(arm_small - 9800) < 1e-6, "Two-arm planning counts")
@@ -818,7 +869,7 @@ class SampleSizeScale:
     check(0.35 < paired_share < 0.45, "Pairing removes most of the variance")
     check(abs(paired_half - 0.0713) < 0.0005, "Matches the worked interval's scale")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_pct_str = fmt_percent(alpha, precision=0, style="prose")
     power_pct_str = fmt_percent(power, precision=0, style="prose")
     delta_large_pp_str = fmt(100 * delta_large, precision=0)
@@ -854,8 +905,22 @@ That fixed-variance formula is a planning approximation rather than exact method
 Permitting multiple attempts means one thing when a repair agent can generate eight candidate patches offline and let a test suite pick a winner, and quite another when a support agent must answer the same compliance question across thousands of live customer sessions without a single wrong reply. Across those workloads, three engineering achievements remain distinct: producing a candidate pool that contains at least one correct patch, deploying an automated selector that reliably extracts that patch, and operating an agent that solves the problem consistently on every execution. @Sec-vol3-test-time-compute-pass-at-k defined pass@$\IndependentAttemptCount$ as candidate availability: the probability that a pool of $\IndependentAttemptCount$ independent runs contains at least one acceptable solution. For automated workloads that recur continuously in production without a checker between the agent and the user, availability alone is insufficient. Production deployment demands the opposite quantifier: repeated-run consistency, where all $\IndependentAttemptCount$ independent executions must pass. These two metrics anchor opposite ends of system reliability, and they diverge sharply as $\IndependentAttemptCount$ scales.
 
 ```{python}
-#| label: calc-vol3-evaluation-pass-pow-k-collapse
 #| echo: false
+#| label: calc-vol3-evaluation-pass-pow-k-collapse
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REPEATED-RUN CONSISTENCY ON ONE TASK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-pass-k, @sec-vol3-evaluation-matched-budgets,
+# │          @sec-vol3-evaluation-fallacies, and @sec-vol3-evaluation-summary.
+# │ Goal:    Show how quickly all-k consistency falls below single-run success.
+# │ Show:    Single-run rates, all-k consistency at each rate, any-of-k
+# │          availability, the single-run rate and failure cut needed for the
+# │          target, the checkpoint givens, and the tau-bench bounds.
+# │ How:     Scenarios.RecurringTaskConsistency and its variants (recurrences
+# │          compound as turns do: HorizonCompoundingModel); tau-bench bounds
+# │          from cited literature (Yao et al. 2024 abstract).
+# │ Note:    Scope: one fixed task, independent runs under the declared reset.
+# └─────────────────────────────────────────────────────────────────────────────
 # REPEATED-RUN CONSISTENCY ON ONE TASK (LEGO)
 # Goal: Show how quickly all-k consistency falls below single-run success.
 # Scope: One fixed task, independent runs under the declared reset.
@@ -867,7 +932,8 @@ from mlsysim.physics import calc_independent_success
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, fmt_percent, check
 
 class PassPowK:
-    # 1. LOAD: hypothetical single-run acceptance probabilities and recurrences.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical single-run acceptance probabilities and recurrences.
     recurring = Scenarios.RecurringTaskConsistency
     lower_rate = Scenarios.RecurringTaskConsistencyLowerRate
     halved = Scenarios.RecurringTaskConsistencyHalvedFailure  # single-run failure rate halved
@@ -881,19 +947,19 @@ class PassPowK:
     taubench_pow_bound = 25 / 100  # Yao, Shinn, Razavi, and Narasimhan (2024), tau-bench: A Benchmark f...
     taubench_k = 8  # Yao, Shinn, Razavi, and Narasimhan (2024), tau-bench: A Benchmark f...
 
-    # 2. EXECUTE
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = recurring.result
     pow_hi, pow_lo, pow_better = result.success[k], lower_rate.result.success[k], halved.result.success[k]
     at_k_hi = calc_independent_success(p_hi, k)
     p_needed = 1 - result.required_step_error
     fail_cut = result.error_ratio
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.42 < pow_hi < 0.44 and 0.16 < pow_lo < 0.18, "Eight-run consistency")
     check(at_k_hi > 0.999, "Availability near one")
     check(0.986 < p_needed < 0.988 and 7 < fail_cut < 8, "Rate needed for the target")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_hi_str = fmt(p_hi, precision=1)
     p_hi_pct_str = fmt_percent(p_hi, precision=0, style="prose")
     p_lo_pct_str = fmt_percent(p_lo, precision=0, style="prose")
@@ -954,8 +1020,23 @@ The divergence between near-certain availability and an eight-run consistency of
 :::
 
 ```{python}
-#| label: calc-vol3-evaluation-metrics-and-selection
 #| echo: false
+#| label: calc-vol3-evaluation-metrics-and-selection
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ METRIC UNITS AND BOUNDED SELECTION COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-pass-k, @sec-vol3-evaluation-matched-budgets,
+# │          and @sec-vol3-evaluation-fallacies.
+# │ Goal:    Separate same-task consistency from new-task sequences, then price
+# │          selection.
+# │ Show:    Task pass rates and repetitions, same-task and new-task all-pass
+# │          rates, the capped search's availability and expected candidates,
+# │          and batch and sequential cost per trial and per accepted output.
+# │ How:     Scenarios.TwoTaskTypeConsistency (TaskMixConsistencyModel) and
+# │          Scenarios.CappedCandidateSelection (CappedSelectionCostModel).
+# │ Note:    Scope: hypothetical probabilities, exact stipulated checker, equal
+# │          fixed unit costs.
+# └─────────────────────────────────────────────────────────────────────────────
 # METRIC UNITS AND BOUNDED SELECTION COST (LEGO)
 # Goal: Separate same-task consistency from new-task sequences, then price selection.
 # Scope: Hypothetical probabilities, exact stipulated checker, equal fixed unit costs.
@@ -965,7 +1046,8 @@ from mlsysim import Scenarios, USD
 from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_usd, check
 
 class SelectionMetrics:
-    # 1. LOAD: two equally weighted task types; separate fixed-task cost scenario.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Two equally weighted task types; separate fixed-task cost scenario.
     mix = Scenarios.TwoTaskTypeConsistency
     selection = Scenarios.CappedCandidateSelection
     task_probabilities = tuple(mix.task_pass_rates)
@@ -975,7 +1057,8 @@ class SelectionMetrics:
     generation = selection.generation_cost.to(USD)
     verification = selection.check_cost.to(USD)
 
-    # 2. EXECUTE: population thought experiment, not observed benchmark data.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Population thought experiment, not observed benchmark data.
     same_all = mix.result.same_task_all
     new_all = mix.result.new_tasks_all
     cost = selection.result
@@ -987,14 +1070,16 @@ class SelectionMetrics:
     sequential_per_accepted = cost.sequential_per_accepted
     doubled_p_per_accepted = cost.doubled_rate_per_accepted  # sequential policy, generator twice as good
 
-    # 3. GUARD: endpoints, path cap, and independent arithmetic identities.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Endpoints, path cap, and independent arithmetic identities.
     check(0 < p < 1 and k >= 1, "Finite positive acceptance probability")
     check(abs(same_all - 0.53) < 1e-12 and abs(new_all - 0.49) < 1e-12, "Different sampling units")
     check(abs(q - 0.784) < 1e-12 and abs(expected_n - 1.96) < 1e-12, "Capped search")
     check(1 <= expected_n <= k and sequential <= batch, "Bounded expected work")
     check(abs(sequential_per_accepted.to(USD).magnitude - 0.10) < 1e-12, "Cost includes failed trials")
 
-    # 4. OUTPUT: every export is consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed below.
     task_probs_str = " and ".join(fmt_percent(x, precision=0, style="prose") for x in task_probabilities)
     repetitions_str = fmt_int(repetitions)
     same_all_pct_str = fmt_percent(same_all, precision=0, style="prose")
@@ -1178,8 +1263,20 @@ As systems shifted toward autonomous execution, static classification metrics yi
 Each problem states its constraints and ends in a decision about what the evidence supports or what to collect next. Givens are hypothetical unless a lighthouse profile supplies them, and every interval is a nominal 95 percent interval with $\IntervalNormalQuantile=\SignificanceCriticalQuantile=1.96$.
 
 ```{python}
-#| label: calc-vol3-evaluation-exercises
 #| echo: false
+#| label: calc-vol3-evaluation-exercises
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-13_evaluation-exercises (exercises 2 and 6).
+# │ Goal:    Display the remediation and support workload values the exercises
+# │          use.
+# │ Show:    The wrong-change impact, approval cost, support single-run
+# │          acceptance, and handoff cost.
+# │ How:     Read Agents.Remediation.OnCall and Agents.Support.CustomerOps.
+# │ Note:    Scope: teaching assumptions from the two lighthouse profiles;
+# │          every other exercise given is a stated hypothetical.
+# └─────────────────────────────────────────────────────────────────────────────
 # EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES (LEGO)
 # Goal: Display the remediation and support workload values the exercises use.
 # Scope: Agents.Remediation.OnCall and Agents.Support.CustomerOps teaching
@@ -1188,7 +1285,8 @@ from mlsysim import Agents, USD
 from mlsysim.fmt import fmt_usd, fmt_percent, check
 
 class EvaluationExerciseGivens:
-    # 1. LOAD: lighthouse workload profiles.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Lighthouse workload profiles.
     remed = Agents.Remediation.OnCall
     support = Agents.Support.CustomerOps
     impact = remed.wrong_change_impact.to(USD).magnitude  # cost when a wrong change commits
@@ -1196,13 +1294,16 @@ class EvaluationExerciseGivens:
     p_support = support.acceptance_probability  # single-run acceptance of one answer
     handoff = support.handoff_cost.to(USD).magnitude  # human handoff per session
 
-    # 2. EXECUTE: none; the exercises ask the student for every derived value.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # None; the exercises ask the student for every derived value.
 
-    # 3. GUARD: the problems need an interior probability and positive costs.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The problems need an interior probability and the cost givens the exercises state.
     check(0 < p_support < 1, "Interior support acceptance probability")
-    check(impact > approval > 0 and handoff > 0, "Positive costs; impact exceeds approval")
+    check((impact, approval, handoff) == (12000, 20, 4), "Exercises state a $12,000 wrong-change impact, $20 approval, and $4 handoff")
 
-    # 4. OUTPUT: every export is used in the problems below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is used in the problems below.
     impact_usd_str = fmt_usd(impact, precision=0)
     approval_usd_str = fmt_usd(approval, precision=0)
     p_support_pct_str = fmt_percent(p_support, precision=0, style="prose")
