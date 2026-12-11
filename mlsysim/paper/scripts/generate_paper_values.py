@@ -1297,10 +1297,12 @@ SOURCE_LABELS = {"hydro": "Hydro", "coal": "Coal", "mixed": "Mixed", "nuclear": 
 
 def _peak_cell(hw) -> tuple[float, str]:
     q = hw.compute.precision_flops.get("fp16", hw.compute.peak_flops)
-    try:
-        return q.m_as("TFLOPs/s"), fmt_table(q.m_as("TFLOPs/s"))
-    except Exception:
-        return q.m_as("TOPS"), fmt_table(q.m_as("TOPS")) + " (INT8)"
+    # TOPS converts to TFLOP/s numerically (op and flop share a dimension), so
+    # the unit name, not a failed conversion, marks a non-floating-point rate.
+    if "FLOP" not in f"{q.units:~}".upper():
+        label = " (INT8 TOPS)" if hw.compute.supported_precisions == ["int8"] else " (TOPS)"
+        return q.m_as("TOPS"), fmt_table(q.m_as("TOPS")) + label
+    return q.m_as("TFLOPs/s"), fmt_table(q.m_as("TFLOPs/s"))
 
 
 def build_tables() -> dict[str, str]:

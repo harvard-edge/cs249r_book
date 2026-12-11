@@ -1,7 +1,7 @@
 import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, Dict, Literal
+from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
 
@@ -15,6 +15,11 @@ class ComputeCore(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     peak_flops: Quantity
     precision_flops: Dict[str, Quantity] = Field(default_factory=dict)
+    # Numeric formats the silicon can execute, set only where the source states
+    # them (added 2026-12-10). When present, asking for any other precision
+    # raises instead of treating peak_flops as that precision's rate: TPU v1 has
+    # 8-bit integer MACs only, and FP16 used to run silently at its 92 TOPS.
+    supported_precisions: Optional[List[str]] = None
     # Streaming-multiprocessor count. Present for GPUs; absent (None) for device
     # classes that have no SM concept (MCUs, TPUs). Pairs with the per-SM memory
     # fields below to derive chip-level totals (e.g. register file across the die).
@@ -559,6 +564,11 @@ class HardwareNode(BaseModel):
             return self.compute.peak_flops
         key = precision.lower()
         key = {"float16": "fp16", "bfloat16": "bf16"}.get(key, key)
+        supported = self.compute.supported_precisions
+        if supported is not None and key not in {s.lower() for s in supported}:
+            raise ValueError(
+                f"{self.name} does not execute {precision}; it supports {', '.join(supported)}."
+            )
         rates = {name.lower(): rate for name, rate in self.compute.precision_flops.items()}
         candidates = (key, "fp16_dense", "fp16", "bf16") if key in ("fp16", "bf16") else (key,)
         for name in candidates:

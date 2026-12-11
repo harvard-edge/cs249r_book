@@ -1398,7 +1398,10 @@ class InferenceScalingModel(ForwardModel):
         if hardware.tdp is not None:
             energy_j = (hardware.tdp * total_reasoning_time.to("s")).to("J")
         else:
-            energy_j = Q_("0 J")
+            # Unknown power is not zero energy. NaN matches Engine and
+            # DistributedModel, and the formatters refuse to print it
+            # (red-team audit, 2026-12-10: TPUv7 reported 0 J per query).
+            energy_j = Q_(float("nan"), "J")
 
         return InferenceScalingResult(
             total_reasoning_time=total_reasoning_time.to("ms"),

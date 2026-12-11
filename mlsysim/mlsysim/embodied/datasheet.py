@@ -14,7 +14,7 @@ MLSysIM function, when the sheet is built, so a printed sheet cannot drift from
 the registry. Categories for sourced leaves follow their provenance kind
 (datasheet -> Datasheet, literature -> Measured); categories for the
 registry's unsourced design values restate the registry comments.
-``tests/test_machine_datasheet.py`` checks both, and checks that every scalar
+``tests/registry/test_machine_datasheet.py`` checks both, and checks that every scalar
 field of the machine and its site scenario appears in the sheet.
 
 Source: category vocabulary from the Volume IV Reader Guide
