@@ -60,7 +60,7 @@ From an editable checkout's `mlsysim/` directory:
 
 ```bash
 python scripts/calibration_report.py --check
-python -m pytest tests/test_empirical.py
+python -m pytest tests/validation/test_empirical.py
 ```
 
 Run the script without `--check` to regenerate this file. Numerical outputs and
