@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import sys
+from numbers import Integral
 
 
 def calc_population_stability_index(expected, actual, epsilon=1e-12):
@@ -224,19 +226,29 @@ def calc_importance_sampling_exponential(threshold, operational_mean, proposal_m
     1.0
     """
     gamma, m0, mq = (float(getattr(x, "magnitude", x)) for x in _same_units(threshold, operational_mean, proposal_mean))
-    if gamma <= 0 or m0 <= 0 or mq <= 0:
-        raise ValueError("threshold and both means must be positive.")
-    lam, eta = 1.0 / m0, 1.0 / mq
-    if not eta < 2 * lam:
+    if not all(math.isfinite(v) and v > 0 for v in (gamma, m0, mq)):
+        raise ValueError("threshold and both means must be finite and positive.")
+    rate_ratio = m0 / mq
+    if not rate_ratio < 2:
         raise ValueError("proposal_mean must exceed half the operational mean (finite second moment).")
-    p_fail = math.exp(-lam * gamma)
-    second_moment = lam**2 / (eta * (2 * lam - eta)) * math.exp(-(2 * lam - eta) * gamma)
+    # Scale rates by the operational rate before computing moments. In the
+    # ratio M2/P^2 the shared tail exponential cancels algebraically, even
+    # when P^2 (and the reported raw second moment) underflow as floats.
+    ess = rate_ratio * (2 - rate_ratio)
+    if ess == 0:
+        raise ValueError("proposal-to-operational mean ratio exceeds floating-point range")
+    log_ess = math.log(ess) if abs(rate_ratio - 1) > 0.5 else math.log1p(-(rate_ratio - 1)**2)
+    log_rel_moment = gamma / mq - log_ess
+    log_second_moment = -log_ess - (2 - rate_ratio) * (gamma / m0)
+    log_max = math.log(sys.float_info.max)
+    relative_variance = math.expm1(log_rel_moment) if log_rel_moment <= log_max else math.inf
+    second_moment = math.exp(log_second_moment) if log_second_moment <= log_max else math.inf
     return {
-        "failure_probability": p_fail,
+        "failure_probability": math.exp(-gamma / m0),
         "second_moment": second_moment,
-        "relative_variance": second_moment / p_fail**2 - 1.0,
-        "ess_per_draw": eta * (2 * lam - eta) / lam**2,
-        "proposal_failure_share": math.exp(-eta * gamma),
+        "relative_variance": relative_variance,
+        "ess_per_draw": ess,
+        "proposal_failure_share": math.exp(-gamma / mq),
     }
 
 
@@ -285,12 +297,11 @@ def calc_optimal_exponential_proposal_mean(threshold, operational_mean):
     """
     t_q, m_q = _same_units(threshold, operational_mean)
     gamma, m0 = float(getattr(t_q, "magnitude", t_q)), float(getattr(m_q, "magnitude", m_q))
-    if gamma <= 0 or m0 <= 0:
-        raise ValueError("threshold and operational_mean must be positive.")
-    lam = 1.0 / m0
-    b = 2.0 + 2.0 * lam * gamma
-    eta = (b - math.sqrt(b**2 - 8.0 * lam * gamma)) / (2.0 * gamma)
-    mean = 1.0 / eta
+    if not all(math.isfinite(v) and v > 0 for v in (gamma, m0)):
+        raise ValueError("threshold and operational_mean must be finite and positive.")
+    # Rationalize the smaller root. Scaling also avoids squaring large
+    # dimensional inputs solely to take their square root.
+    mean = 0.5 * gamma + 0.5 * m0 + math.hypot(0.5 * gamma, 0.5 * m0)
     units = getattr(t_q, "units", None)
     return mean * units if units is not None else mean
 
@@ -325,7 +336,9 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
     threshold), and refits the proposal mean to the likelihood-weighted
     elite draws; for this family that is E_p[D | D > level] = level + m0.
     Stops when the level reaches the threshold, so the final mean is
-    threshold + m0.
+    threshold + m0. If a = -ln(beta) < 1, the uncapped levels approach
+    ``a*m0/(1-a)`` from below. A target at or above this limit is unreachable
+    and raises ValueError.
 
     Returns a dict with ``levels`` (list, in the units of ``threshold``),
     ``n_levels``, and ``proposal_mean``.
@@ -347,12 +360,17 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
         raise ValueError("elite_share must be in (0, 1).")
     t_q, m_q = _same_units(threshold, operational_mean)
     gamma, m0 = float(getattr(t_q, "magnitude", t_q)), float(getattr(m_q, "magnitude", m_q))
-    if gamma <= 0 or m0 <= 0:
-        raise ValueError("threshold and operational_mean must be positive.")
+    if not all(math.isfinite(v) and v > 0 for v in (gamma, m0)):
+        raise ValueError("threshold and operational_mean must be finite and positive.")
+    multiplier = -math.log(elite_share)
+    if multiplier < 1 and gamma >= m0 * multiplier / (1 - multiplier):
+        raise ValueError("the cross-entropy levels cannot reach the threshold at this elite_share")
     units = getattr(t_q, "units", None)
     m_k, levels = m0, []
     while True:
-        level = min(gamma, -m_k * math.log(elite_share))
+        level = min(gamma, m_k * multiplier)
+        if levels and level <= levels[-1]:
+            raise ValueError("the cross-entropy levels cannot reach the threshold at this precision")
         levels.append(level)
         m_k = level + m0
         if level >= gamma:
@@ -790,22 +808,56 @@ def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
 
 
 # --- Poisson reserve sizing (added 2026-10-20) ---
+def _gamma_deviate(delta: float) -> float:
+    """Signed sqrt(2*(delta-log1p(delta))) across its removable zero."""
+    if abs(delta) < 0.01:
+        factor = sum((-delta)**i / (i + 2) for i in range(9))
+        return delta * math.sqrt(2 * factor)
+    return math.copysign(math.sqrt(2 * (delta - math.log1p(delta))), delta)
+
+
+def _log_gamma_prefactor(a: float, x: float) -> float:
+    """Log of exp(-x)*x**a/Gamma(a), avoiding central cancellation."""
+    delta = (x - a) / a
+    if a >= 64 and abs(delta) <= 0.125:
+        eta = _gamma_deviate(delta)
+        inv_a = 1 / a
+        correction = inv_a * (1 / 12 - inv_a**2 * (1 / 360 - inv_a**2 / 1260))
+        return math.log(a / (2 * math.pi)) / 2 - a * eta**2 / 2 - correction
+    return -x + a * math.log(x) - math.lgamma(a)
+
+
+def _log_gamma_lower_series(a: float, x: float) -> float:
+    """Log lower gamma probability for x < a+1, retaining subnormal tails."""
+    term = total = 1.0
+    i = 0
+    while term > total * 1e-15:
+        i += 1
+        term *= x / (a + i)
+        total += term
+    return _log_gamma_prefactor(a, x) - math.log(a) + math.log(total)
+
+
 def _reg_gamma_pair(a: float, x: float) -> tuple[float, float]:
     """Return regularized incomplete gamma (P(a, x), Q(a, x)) without overflow/underflow."""
     if x <= 0.0:
         return 0.0, 1.0
-    log_pref = -x + a * math.log(x) - math.lgamma(a)
+    if a >= 1e6:
+        # Near a large shape the power series needs O(sqrt(a)) terms. Use
+        # Temme's uniform expansion (NIST DLMF 8.12.3-4, 8.12.7, 8.12.12).
+        # Beyond this relative window a Chernoff bound on the smaller tail
+        # is already below the smallest representable positive float.
+        delta = (x - a) / a
+        if abs(delta) > 0.125:
+            return (0.0, 1.0) if x < a else (1.0, 0.0)
+        eta = _gamma_deviate(delta)
+        z = eta * math.sqrt(a / 2)
+        c0 = -1 / 3 + eta * (1 / 12 + eta * (-2 / 135 + eta * (1 / 864 + eta / 2835)))
+        c1 = -1 / 540 - eta / 288
+        correction = math.exp(-z * z) / (math.sqrt(2 * math.pi) * math.sqrt(a)) * (c0 + c1 / a)
+        return 0.5 * math.erfc(-z) - correction, 0.5 * math.erfc(z) + correction
     if x < a + 1.0:
-        ap = a
-        term = 1.0 / a
-        total = term
-        for _ in range(10000):
-            ap += 1.0
-            term *= x / ap
-            total += term
-            if abs(term) <= abs(total) * 1e-15:
-                break
-        p_val = 0.0 if log_pref < -745.0 else min(1.0, total * math.exp(log_pref))
+        p_val = min(1.0, math.exp(_log_gamma_lower_series(a, x)))
         return p_val, 1.0 - p_val
     tiny = 1e-300
     b = x + 1.0 - a
@@ -826,7 +878,7 @@ def _reg_gamma_pair(a: float, x: float) -> tuple[float, float]:
         h *= delta
         if abs(delta - 1.0) <= 1e-15:
             break
-    q_val = 0.0 if log_pref < -745.0 else min(1.0, h * math.exp(log_pref))
+    q_val = min(1.0, math.exp(_log_gamma_prefactor(a, x) + math.log(h)))
     return 1.0 - q_val, q_val
 
 
@@ -836,6 +888,12 @@ def _reg_gamma_p(a: float, x: float) -> float:
 
 def _reg_gamma_q(a: float, x: float) -> float:
     return _reg_gamma_pair(a, x)[1]
+
+
+def _poisson_count(value, name):
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    return int(value)
 
 
 def calc_poisson_tail(mean, at_least):
@@ -851,7 +909,8 @@ def calc_poisson_tail(mean, at_least):
     Returns
     -------
     float
-        Dimensionless upper-tail probability, evaluated by direct CDF summation.
+        Dimensionless upper-tail probability, evaluated through the regularized
+        incomplete gamma function, including a uniform expansion at large counts.
 
     Notes
     -----
@@ -859,7 +918,8 @@ def calc_poisson_tail(mean, at_least):
 
     Assumptions: Poisson counts in a fixed exposure interval.
 
-    Excludes: Overdispersion, nonstationary intensity, and cancellation-resistant extreme-tail numerics.
+    Excludes: Overdispersion and nonstationary intensity. Tails smaller than
+    the floating-point range may round to zero.
 
     The chance that at least ``s`` events fall in an interval whose expected
     count is ``mean``; 1 for ``s <= 0``. A pool with ``s`` standby instances
@@ -868,7 +928,8 @@ def calc_poisson_tail(mean, at_least):
 
     References
     ----------
-    Derivation: complement the sum of the Poisson mass function below s.
+    Derivation: complement the sum of the Poisson mass function below s. For
+    the large-shape gamma expansion, see https://dlmf.nist.gov/8.12.
 
     Examples
     --------
@@ -877,10 +938,13 @@ def calc_poisson_tail(mean, at_least):
     """
     if mean < 0 or not math.isfinite(mean):
         raise ValueError(f"mean must be finite and nonnegative, got {mean}")
+    at_least = _poisson_count(at_least, "at_least")
     if at_least <= 0:
         return 1.0
     if mean == 0.0:
         return 0.0
+    if at_least == 1:
+        return -math.expm1(-mean)
     return _reg_gamma_p(float(at_least), float(mean))
 
 
@@ -909,7 +973,8 @@ def calc_poisson_reserve(mean, target):
 
     References
     ----------
-    Derivation: enumerate integer reserves in increasing order and stop at the first upper tail below the target.
+    Derivation: the upper tail decreases with reserve, so bracket the crossing
+    and bisect on integer counts to find the first tail below the target.
 
     Examples
     --------
@@ -920,12 +985,16 @@ def calc_poisson_reserve(mean, target):
         raise ValueError(f"mean must be finite and nonnegative, got {mean}")
     if not 0.0 < target < 1.0:
         raise ValueError(f"target must be in (0, 1), got {target}")
-    reserve = max(0, int(math.floor(mean)))
-    while reserve > 0 and calc_poisson_tail(mean, reserve - 1) < target:
-        reserve -= 1
-    while calc_poisson_tail(mean, reserve) >= target:
-        reserve += 1
-    return reserve
+    lo, hi = 0, max(1, math.ceil(mean))
+    while calc_poisson_tail(mean, hi) >= target:
+        lo, hi = hi, 2 * hi
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if calc_poisson_tail(mean, mid) >= target:
+            lo = mid
+        else:
+            hi = mid
+    return hi
 
 
 def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
@@ -943,7 +1012,8 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     Returns
     -------
     float
-        Lower-side approximation to the mean with tail probability equal to target.
+        Mean at the target. For one event this uses the exponential inverse.
+        For larger reserves this returns the lower bisection endpoint.
 
     Notes
     -----
@@ -951,9 +1021,10 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
 
     Assumptions: The Poisson upper tail increases monotonically with its mean; valid reserve and target guarantee a crossing.
 
-    Excludes: Exact root arithmetic, extreme-tail numerical stabilization, and non-Poisson demand.
+    Excludes: Exact root arithmetic and non-Poisson demand.
 
-    Bisection on the tail, which rises monotonically with the mean.
+    For one event, the inverse is ``-log1p(-target)``. For multiple events,
+    first bracket the root within a factor of two, then bisect.
 
     References
     ----------
@@ -965,18 +1036,53 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     >>> abs(calc_poisson_tail(mean, 1) - 0.5) < 1e-12
     True
     """
+    reserve = _poisson_count(reserve, "reserve")
+    iterations = _poisson_count(iterations, "iterations")
     if reserve < 1:
         raise ValueError(f"reserve must be >= 1, got {reserve}")
     if not 0.0 < target < 1.0:
         raise ValueError(f"target must be in (0, 1), got {target}")
     if iterations < 1:
         raise ValueError(f"iterations must be >= 1, got {iterations}")
-    lo, hi = 0.0, max(1.0, float(reserve))
-    while calc_poisson_tail(hi, reserve) < target:
-        hi *= 2
+    if reserve == 1:
+        return -math.log1p(-target)
+
+    log_target = math.log(target)
+
+    def below_target(mean):
+        if target > 0.5:
+            return _reg_gamma_q(float(reserve), mean) > 1 - target
+        if target < sys.float_info.min and mean < reserve:
+            # At subnormal targets, rounding a probability before comparing
+            # can lose most of its significant bits. The series is needed
+            # only near the crossing. Its first term and geometric upper
+            # bound usually decide on opposite sides first.
+            log_first = _log_gamma_prefactor(float(reserve), mean) - math.log(reserve)
+            if log_first >= log_target:
+                return False
+            gap = ((reserve - mean) + 1) / (reserve + 1)
+            if log_first - math.log(gap) < log_target:
+                return True
+            return _log_gamma_lower_series(float(reserve), mean) < log_target
+        return _reg_gamma_p(float(reserve), mean) < target
+
+    # The small-mean tail begins at order mean**reserve. Start on its
+    # scale, then bracket within a factor of two so the iteration budget
+    # controls relative precision even when the desired mean is tiny.
+    hi = reserve * math.exp(log_target / reserve)
+    while below_target(hi):
+        hi *= 2.0
+    lo = hi / 2
+    while not below_target(lo):
+        hi, lo = lo, lo / 2
     for _ in range(iterations):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if calc_poisson_tail(mid, reserve) < target else (lo, mid)
+        mid = lo + (hi - lo) / 2
+        if mid == lo or mid == hi:
+            break
+        if below_target(mid):
+            lo = mid
+        else:
+            hi = mid
     return lo
 
 
@@ -1547,7 +1653,7 @@ def calc_poisson_exact_interval(events, alpha=0.05):
     Parameters
     ----------
     events : int
-        Nonnegative observed event count; implementation coerces with int, so callers should supply integers.
+        Nonnegative integer number of observed events.
     alpha : float, optional
         Two-sided tail error probability in (0, 1); default 0.05.
 
@@ -1562,7 +1668,7 @@ def calc_poisson_exact_interval(events, alpha=0.05):
 
     Assumptions: A homogeneous Poisson count and sufficiently moderate counts for direct probability recurrence.
 
-    Excludes: Overdispersion, exposure uncertainty, extreme-count numerical stabilization, and validation of count or alpha.
+    Excludes: Overdispersion and exposure uncertainty.
 
     References
     ----------
@@ -1575,26 +1681,14 @@ def calc_poisson_exact_interval(events, alpha=0.05):
     >>> lower == 0 and upper > 0
     True
     """
-    if events < 0:
+    k = _poisson_count(events, "events")
+    if k < 0:
         raise ValueError(f"events must be nonnegative, got {events}")
     if not 0.0 < alpha < 1.0:
         raise ValueError(f"alpha must be in (0, 1), got {alpha}")
-    k = int(events)
     half_alpha = alpha / 2.0
 
-    if k == 0:
-        lower = 0.0
-    else:
-        lo, hi = 0.0, float(k)
-        while _reg_gamma_p(float(k), hi) < half_alpha:
-            hi *= 2.0
-        for _ in range(200):
-            mid = 0.5 * (lo + hi)
-            if _reg_gamma_p(float(k), mid) < half_alpha:
-                lo = mid
-            else:
-                hi = mid
-        lower = 0.5 * (lo + hi)
+    lower = 0.0 if k == 0 else calc_poisson_mean_for_reserve(k, half_alpha)
 
     lo, hi = float(k), max(10.0, 2.0 * (k + 1.0))
     while _poisson_cdf(k, hi) > half_alpha:
@@ -2328,7 +2422,8 @@ def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_cr
     rho = numerator / denominator if denominator else 0.0
     lower_width = math.sqrt(max(0.0, (p1 - l1) ** 2 + (u2 - p2) ** 2 - 2 * rho * (p1 - l1) * (u2 - p2)))
     upper_width = math.sqrt(max(0.0, (u1 - p1) ** 2 + (p2 - l2) ** 2 - 2 * rho * (u1 - p1) * (p2 - l2)))
-    return p1 - p2, p1 - p2 - lower_width, p1 - p2 + upper_width
+    difference = (first_only - second_only) / n
+    return difference, difference - lower_width, difference + upper_width
 
 
 def calc_mcnemar_exact_two_sided(first_only, second_only):

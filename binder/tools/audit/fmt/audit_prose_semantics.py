@@ -160,9 +160,7 @@ def scan_chapter(qmd: Path) -> tuple[list[Finding], str | None]:
 def main() -> int:
     """Scan the given QMD files and/or every ``.qmd`` under ``--root``.
 
-    Nonexistent paths are skipped silently. Prints each finding and the
-    chapters that failed to execute, then a summary. Returns 1 if any finding
-    was reported, else 0; execution failures alone do not fail the run.
+    Missing inputs and chapters that fail execution also fail the audit.
     """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("qmd", nargs="*")
@@ -172,7 +170,10 @@ def main() -> int:
 
     files = [Path(p) for p in args.qmd]
     if args.root:
-        files += sorted(Path(args.root).rglob("*.qmd"))
+        root = Path(args.root)
+        if not root.is_dir():
+            ap.error(f"missing directory: {root}")
+        files += sorted(root.rglob("*.qmd"))
     if not files:
         ap.error("pass qmd file(s) or --root")
 
@@ -180,6 +181,7 @@ def main() -> int:
     exec_fail: list[tuple[str, str]] = []
     for f in files:
         if not f.is_file():
+            exec_fail.append((str(f), "missing file"))
             continue
         finds, fail = scan_chapter(f)
         if fail:
@@ -194,11 +196,11 @@ def main() -> int:
         for fi in all_findings:
             print(f"[{fi.code}] {fi.chapter}\n    {fi.snippet}")
     if exec_fail:
-        print("\n-- chapters that did not execute (skipped) --")
+        print("\n-- chapters that could not be checked --")
         for nm, why in exec_fail:
             print(f"   {nm}: {why}")
-    print(f"\n=== {len(all_findings)} finding(s) across {len(files)} file(s): {by_code or 'CLEAN'} ===")
-    return 1 if all_findings else 0
+    print(f"\n=== {len(all_findings)} finding(s) across {len(files)} file(s): {by_code or ('INCOMPLETE' if exec_fail else 'CLEAN')} ===")
+    return int(bool(all_findings or exec_fail))
 
 
 if __name__ == "__main__":

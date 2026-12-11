@@ -528,7 +528,7 @@ class StaleTransformModel(ForwardModel):
     A cached sensor-to-target edge, one ``interval`` old, composed with the current wrist pose.
 
     The finger error is the initial error, plus the unobserved drift over the
-    interval ``v dt``, plus the lever-arm swing ``l omega dt`` of the rotation
+    interval under the supplied belief envelope, plus the lever-arm swing of the rotation
     the cached edge never saw. Composing the edge with the wrist pose of its
     own epoch removes the lever term and leaves the belief's own bound.
     """
@@ -563,19 +563,18 @@ class StaleTransformModel(ForwardModel):
         Notes
         -----
         Equation: The finger error is the initial error, plus the unobserved drift over the
-        interval ``v dt``, plus the lever-arm swing ``l omega dt`` of the rotation
+        interval under the supplied belief envelope, plus the lever-arm swing of the rotation
         the cached edge never saw. Composing the edge with the wrist pose of its
         own epoch removes the lever term and leaves the belief's own bound.
 
         Assumptions: The cached transform misses a constant-rate small-angle rotation.
-        The stale total uses the belief initial error and linear growth term.
+        Both compositions share the initial error and the belief's linear and quadratic growth.
 
-        Excludes: Higher-order rotational geometry and acceleration in the stale
-        linear sum; same_epoch_error uses the belief full error function.
+        Excludes: Higher-order rotational geometry.
 
         References
         ----------
-        Derivation: Add initial error, ``v*dt`` drift, and ``lever*angular_rate*dt``.
+        Derivation: Add the lever-arm displacement magnitude to the belief's bound at dt.
         Comparing with the belief evaluated at dt separates stale-frame
         lever error from same-epoch belief growth.
 
@@ -589,13 +588,14 @@ class StaleTransformModel(ForwardModel):
         True
         """
         dt = interval.to(_MS)
-        drift = (belief.growth_rate * dt).to(_MM)
-        swing = calc_lever_arm_error(lever, (angular_rate * dt).to(ureg.radian))
-        total = (belief.initial_error + drift + swing).to(_MM)
+        same_epoch = belief.error_after(dt)
+        drift = (same_epoch - belief.initial_error).to(_MM)
+        swing = calc_lever_arm_error(lever, abs(angular_rate * dt).to(ureg.radian))
+        total = (same_epoch + swing).to(_MM)
         return StaleTransformResult(
             interval=dt, drift_term=drift, lever_term=swing, total=total,
             over_tolerance=_ratio(total, belief.tolerance) - 1, lever_over_drift=_ratio(swing, drift),
-            same_epoch_error=belief.error_after(dt),
+            same_epoch_error=same_epoch,
         )
 
 

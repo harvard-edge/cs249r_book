@@ -1,6 +1,7 @@
 from typing import Dict, Any, List, Optional, Callable
 from pydantic import BaseModel, Field
 import itertools
+from operator import itemgetter
 import logging
 import math
 import re
@@ -93,6 +94,20 @@ class DSE:
             return float("inf") if self.objective.direction == "minimize" else -float("inf")
         return raw
 
+    @staticmethod
+    def _passes_feasibility(result: Any) -> bool:
+        """Honor feasibility in scorecard objects, nested dumps, and flat CSV rows."""
+        if isinstance(result, dict):
+            if "feasibility" not in result:
+                return result.get("f_status", "PASS") in {"PASS", "SKIPPED"}
+            level = result["feasibility"]
+        elif hasattr(result, "feasibility"):
+            level = result.feasibility
+        else:
+            return True
+        status = level.get("status") if isinstance(level, dict) else getattr(level, "status", None)
+        return status in {"PASS", "SKIPPED"}
+
     def search(self, evaluator_fn: Callable[[Dict[str, Any]], Any]) -> Dict[str, Any]:
         """Enumerate a finite design grid and rank accepted evaluations.
 
@@ -113,7 +128,9 @@ class DSE:
         Notes
         -----
         Candidates are the Cartesian product of the configured parameter lists. Retain passing
-        constraints and feasibility status PASS when present; sort objective magnitudes
+        constraints and feasibility status PASS or SKIPPED when present. Scorecard
+        objects, their nested dictionaries, and their flat exports use the same
+        feasibility rule. Sort objective magnitudes
         ascending for minimize and descending for maximize.
 
         The evaluator uses identical metric meaning and units for every candidate. Constraint
@@ -156,19 +173,17 @@ class DSE:
 
         keys = list(self.space.parameters.keys())
         values = list(self.space.parameters.values())
-        combinations = list(itertools.product(*values))
+        logger.info("Space size: %d configurations", math.prod(map(len, values)))
 
-        logger.info(f"Space size: {len(combinations)} configurations")
-
-        valid_candidates = []
-
-        for combo in combinations:
+        top_candidates = []
+        maximize = self.objective.direction == "maximize"
+        for combo in itertools.product(*values):
             params = dict(zip(keys, combo))
             try:
                 result = evaluator_fn(params)
 
                 # Check feasibility if present (SKIPPED is allowed for distributed scorecards)
-                if hasattr(result, "feasibility") and result.feasibility.status not in {"PASS", "SKIPPED"}:
+                if not self._passes_feasibility(result):
                     continue
 
             except Exception as e:
@@ -202,19 +217,20 @@ class DSE:
                 if skip:
                     continue
 
-            valid_candidates.append({"params": params, "objective_value": obj_val, "result": result})
+            # Only the first five records are returned. Stable sorting keeps
+            # earlier grid points ahead of later ones with an equal objective.
+            top_candidates.append({"params": params, "objective_value": obj_val, "result": result})
+            top_candidates.sort(key=itemgetter("objective_value"), reverse=maximize)
+            del top_candidates[5:]
 
-        if not valid_candidates:
+        if not top_candidates:
             raise ValueError("No valid configurations found in the search space.")
 
-        # Rank the candidates based on the objective direction
-        valid_candidates.sort(key=lambda x: x["objective_value"], reverse=(self.objective.direction == "maximize"))
-
-        best = valid_candidates[0]
+        best = top_candidates[0]
 
         return {
             "best_params": best["params"],
             "best_objective": best["objective_value"],
             "best_result": best["result"],
-            "top_candidates": valid_candidates[:5],
+            "top_candidates": top_candidates,
         }

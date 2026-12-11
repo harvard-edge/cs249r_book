@@ -74,3 +74,23 @@ class TestPipelineRepr:
     def test_repr_starts_with_pipeline(self, single_node_solver):
         pipe = Pipeline([single_node_solver])
         assert repr(pipe).startswith("Pipeline(")
+
+
+def test_scaling_stage_supplies_a_dense_workload_to_the_next_stage():
+    from mlsysim import Q_
+    from mlsysim.solvers import ScalingModel
+
+    result = Pipeline([ScalingModel(), SingleNodeModel()]).run(
+        compute_budget=Q_(120, "TFLOP"), hardware=Hardware.Cloud.A100, efficiency=1.0
+    )
+    parameters = result["ScalingModel"].optimal_parameters.m_as("param")
+    node = result["SingleNodeModel"]
+    assert (node.latency_compute * node.peak_flops_actual).m_as("flop") == pytest.approx(2 * parameters)
+    assert node.memory_footprint.m_as("byte") == pytest.approx(2 * parameters)
+
+
+def test_single_node_training_in_pipeline_matches_a_direct_call():
+    options = dict(model=Models.Language.Llama3_8B, hardware=Hardware.Cloud.H100,
+                   is_training=True, seq_len=128, activation_recomputation=True)
+    solver = SingleNodeModel()
+    assert Pipeline([solver]).run(**options)["SingleNodeModel"] == solver.solve(**options)

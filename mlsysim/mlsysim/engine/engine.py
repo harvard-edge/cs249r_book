@@ -9,10 +9,23 @@ from ..physics.memory import _storage_bytes
 from ..core.exceptions import OOMError
 from ..core._validation import validate_range, validate_at_least, validate_nonnegative
 from ..core.types import require_unit_family, serialize_quantity
-from ..models.types import Workload, TransformerWorkload
+from ..models.types import SSMWorkload, TransformerWorkload, Workload
 from ..hardware.types import HardwareNode, Quantity
 
 __all__ = ["PerformanceProfile", "Engine"]
+
+
+def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
+    """Forward FLOPs and tokens per complete training sample, before partitioning."""
+    if isinstance(model, TransformerWorkload):
+        work = model.training_forward_ops(
+            seq_len, reference_ops=reference_ops, include_attention_flops=include_attention_flops
+        )
+        return work, seq_len
+    if isinstance(model, SSMWorkload):
+        return reference_ops * seq_len, seq_len
+    return reference_ops, 1
+
 
 class PerformanceProfile(BaseModel):
     """The resulting performance metrics bounded by hardware limits."""
@@ -177,8 +190,9 @@ class Engine:
         model : Workload
             Workload whose lower method supplies FLOPs and weight bytes. A dense
             autoregressive Transformer graph represents one token; a vision
-            graph represents one input. Transformer training resolves the
-            declared FLOP reference to one training sequence before batching.
+            graph represents one input. A state-space model graph represents
+            one recurrent step. Sequence training resolves the forward work
+            for all tokens before batching.
         hardware : HardwareNode
             Device specification with FLOP/s, byte/s, byte capacity, dispatch
             time, and optional TDP in watts and alternate memory tiers.
@@ -199,8 +213,9 @@ class Engine:
             Include backward work and training state. Inference capacity
             checks weights only; use ServingModel for KV-aware capacity.
         seq_len : int, default: 2048
-            Positive tokens per training sequence. Scales Transformer work
-            and activation storage; generic inference remains one forward step.
+            Positive tokens per training sequence. Scales Transformer and
+            state-space work and activation traffic, and Transformer activation
+            storage. State-space capacity accounts only for model state.
         zero_stage : int, default: 0
             ZeRO stage 0, 1, 2, or 3, passed to Transformer training memory.
         dp_size : int, default: 1
@@ -251,7 +266,9 @@ class Engine:
 
         Assumptions: architecture-derived activation traffic follows
         ``Workload.activation_traffic_bytes`` (feature-map read+write for CNNs,
-        residual-stream sublayer traffic for Transformers/SSMs). Compute and memory
+        residual-stream sublayer traffic for Transformers/SSMs). For mixture-of-experts
+        workloads, W includes all resident experts. A routed step that fetches
+        only its selected experts can transfer fewer bytes. Compute and memory
         bounds overlap ideally. Power is TDP times an idle-plus-HFU model with
         fractions in ``engine.calibration``. Missing TDP yields a NaN joule
         quantity in Python and null in the serialized energy field.
@@ -301,13 +318,14 @@ class Engine:
 
         # 3. Lower the workload to a ComputationGraph
         graph = model.lower(bpp)
-        # Transformer lowering is per token; training batches contain sequences.
-        # CNN and other workload graphs already describe one complete sample.
-        sample_ops = graph.total_ops
-        if is_training and isinstance(model, TransformerWorkload):
-            sample_ops = model.training_forward_ops(
-                seq_len, reference_ops=graph.total_ops, include_attention_flops=include_attention_flops
+        # Sequence training batches contain complete sequences. Other graphs
+        # (for example, a CNN image) already represent one complete sample.
+        if is_training:
+            sample_ops, tokens_per_sample = _training_work_per_sample(
+                model, graph.total_ops, seq_len, include_attention_flops
             )
+        else:
+            sample_ops = graph.total_ops
 
         # 4. Resolve memory footprint and FLOPs based on training vs inference
         if is_training:
@@ -382,9 +400,9 @@ class Engine:
         # while architecture-derived activation read/write traffic scales with batch_size.
         if activation_bytes_per_sample is not None:
             per_sample_activation_bytes = activation_bytes_per_sample.to(ureg.byte) * ops_multiplier
-        elif isinstance(model, TransformerWorkload) and is_training:
+        elif is_training:
             per_sample_activation_bytes = model.activation_traffic_bytes(
-                bpp, tokens_per_sample=seq_len, ops_multiplier=ops_multiplier
+                bpp, tokens_per_sample=tokens_per_sample, ops_multiplier=ops_multiplier
             )
         else:
             per_sample_activation_bytes = model.activation_traffic_bytes(bpp, ops_multiplier=ops_multiplier)

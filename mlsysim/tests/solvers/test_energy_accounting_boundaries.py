@@ -1,10 +1,23 @@
 """Constructed boundary cases for fleet energy, emissions, and cost accounting."""
 
+import json
+import math
+
 import pytest
 
 from mlsysim import Hardware, Infrastructure, Q_, Scenarios, Systems
 from mlsysim.physics import calc_fleet_tco
-from mlsysim.solvers import EconomicsModel, FacilityPowerModel, RunFootprintModel, SustainabilityModel
+from mlsysim.solvers import EconomicsModel, EmbodiedPaybackModel, FacilityPowerModel, RunFootprintModel, SustainabilityModel
+
+
+@pytest.mark.parametrize("manufacturing_kg", [0, 100])
+def test_zero_operating_power_carbon_payback(manufacturing_kg):
+    result = EmbodiedPaybackModel().solve(Q_(manufacturing_kg, "kg"), Q_("0 W"), 0.5, {"site": Q_("150 g/kWh")})
+    assert result.avoided_per_day["site"] == Q_("0 kg")
+    expected = math.inf if manufacturing_kg else 0.0
+    assert result.payback["site"].m_as("day") == expected
+    serialized = json.loads(result.model_dump_json())["payback"]["site"]
+    assert isinstance(serialized, str) and Q_(serialized).m_as("day") == expected
 
 
 def test_explicit_zero_device_power_keeps_operational_and_embodied_carbon_separate():

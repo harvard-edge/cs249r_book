@@ -436,6 +436,15 @@ def calc_append_only_context(initial_tokens, tokens_per_turn, turns: int):
 import math as _math
 
 
+def _scaled_logit_gap(value, peak, temperature):
+    gap = value - peak
+    if math.isfinite(gap):
+        return gap / temperature
+    # Opposite-sign logits can overflow on subtraction even when divided
+    # by a sufficiently large temperature their difference is small.
+    return value / temperature - peak / temperature
+
+
 def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
     """Normalize temperature-scaled logits into sampling probabilities.
 
@@ -478,10 +487,9 @@ def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
         raise ValueError("logits must be nonempty")
     if not all(_math.isfinite(z) for z in vals):
         raise ValueError("logits must contain finite numbers")
-    scaled = [z / temperature for z in vals]
-    max_s = max(scaled)
-    exps = [_math.exp(s - max_s) for s in scaled]
-    total = sum(exps)
+    peak = max(vals)
+    exps = [_math.exp(_scaled_logit_gap(z, peak, temperature)) for z in vals]
+    total = _math.fsum(exps)
     return [e / total for e in exps]
 
 
@@ -530,17 +538,26 @@ def calc_nucleus(probabilities, top_p: float):
         raise ValueError("probabilities must be nonempty")
     if any(p < 0.0 or not _math.isfinite(p) for p in vals):
         raise ValueError("probabilities must be finite and >= 0")
-    ordered = sorted(vals, reverse=True)
-    if sum(ordered) <= 0.0:
-        raise ValueError("probabilities must have positive total mass")
-    mass, kept = 0.0, 0
-    for p in ordered:
-        if p == 0.0:
-            break
-        mass += p
-        kept += 1
-        if mass >= top_p:
-            break
+    ordered = sorted((p for p in vals if p > 0), reverse=True)
+    if not ordered or ordered[0] > 1.0 or not math.isclose(math.fsum(ordered), 1.0, rel_tol=1e-12):
+        raise ValueError("probabilities must sum to one")
+    kept = len(ordered)
+    if top_p < 1.0:
+        # Every binary float has a power-of-two denominator. Carry the exact
+        # remaining mass across the prefix so that small tokens cannot vanish
+        # near a threshold of one. Each retained token is visited once.
+        remaining, denominator = float(top_p).as_integer_ratio()
+        for kept, probability in enumerate(ordered, 1):
+            numerator, token_denominator = probability.as_integer_ratio()
+            if token_denominator > denominator:
+                remaining *= token_denominator // denominator
+                denominator = token_denominator
+            else:
+                numerator *= denominator // token_denominator
+            remaining -= numerator
+            if remaining <= 0:
+                break
+    mass = math.fsum(ordered[:kept])
     return kept, mass, [p / mass for p in ordered[:kept]]
 
 

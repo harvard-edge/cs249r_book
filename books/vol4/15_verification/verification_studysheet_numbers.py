@@ -91,11 +91,11 @@ def numbers() -> dict:
     import math
     cov = Scenarios.WarehouseDiagnosticCoverageHundredFit
     conf = cov.confidence
-    cdiag = round(cov.result.coverage * 100, 2)  # printed percent
-    ncov = math.ceil(math.log(1 - conf) / math.log(cdiag / 100))
+    cdiag = cov.result.coverage
+    ncov = math.ceil(math.log1p(-conf) / math.log(cdiag))
     assert ncov == cov.result.injections
-    n.update(conf=f(conf * 100, 0), cdiag=f(cdiag, 2), ncov=f(ncov, 0),
-             rule3=f(3 / (1 - cdiag / 100), 0))
+    n.update(conf=f(conf * 100, 0), cdiag=f(cdiag * 100, 2), ncov=f(ncov, 0),
+             rule3=f(3 / (1 - cdiag), 0))
     # Q4(b): ASSUMED coverage target 99.5% at the same confidence
     qc = 99.5
     qn_exact = math.log(1 - conf) / math.log(qc / 100)

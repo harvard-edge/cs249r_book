@@ -201,6 +201,32 @@ def test_sampling_model_extreme_logit_gap_no_overflow():
     assert math.isclose(res.sharp_probabilities[0], 1.0, rel_tol=1e-12)
 
 
+def test_sampling_preserves_small_tails_and_the_full_nucleus():
+    result = SamplingModel().solve([0.0, 40.0], 1.0, 0.5, 1.0)
+    base_tail = math.exp(-40.0) / (1 + math.exp(-40.0))
+    sharp_tail = math.exp(-80.0) / (1 + math.exp(-80.0))
+    assert math.isclose(result.base_tail, base_tail)
+    assert math.isclose(result.sharp_tail, sharp_tail)
+    assert math.isclose(result.tail_ratio, base_tail / sharp_tail)
+    assert result.nucleus_size == 2 and result.nucleus_probabilities[-1] > 0
+    # Both component probabilities underflow, but the ratio remains representable.
+    underflow = SamplingModel().solve([0.0, 800.0], 1.0, 0.99, 1.0)
+    assert math.isclose(underflow.tail_ratio, math.exp(800.0 / 0.99 - 800.0))
+    subnormal = SamplingModel().solve([0.0, 740.0], 1.0, 0.999, 1.0)
+    assert math.isclose(subnormal.tail_ratio, math.exp(740.0 / 0.999 - 740.0))
+    shifted = SamplingModel().solve([709.1, 700.0], 1.0, 1.0, 0.9)
+    assert math.isclose(shifted.partition_sum, math.exp(709.1) + math.exp(700.0))
+
+
+def test_nucleus_counts_small_tokens_at_nearly_full_threshold():
+    from fractions import Fraction
+    from mlsysim.physics.agents import calc_nucleus
+    probs = [0.5 - 2**-53] * 2 + [2**-55] * 8
+    threshold = 1 - 2**-53
+    kept, _, _ = calc_nucleus(probs, threshold)
+    assert sum(map(Fraction, probs[:kept-1])) < threshold <= sum(map(Fraction, probs[:kept]))
+
+
 # ---------------------------------------------------------------------------
 # 3. Units & Formatting Guards
 # ---------------------------------------------------------------------------

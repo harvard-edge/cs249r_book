@@ -100,7 +100,7 @@ def calc_transformer_decode_flops(n_params, n_tokens=1):
     return (Literature.Chinchilla.DecodeConstant * p * t) * ureg.flop
 
 
-def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, batch_size=1):
+def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, batch_size=1, *, value_dim=None):
     """Count work in both rectangular attention matrix products.
 
     Parameters
@@ -108,13 +108,15 @@ def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, 
     n_layers : int
         Number of transformer layers evaluated.
     hidden_dim : int
-        Query-head count times head width, in elements.
+        Query-head count times the projected query/key head width, in elements.
     query_tokens : int or float
         Query positions evaluated per request.
     key_tokens : int or float
         Key/value positions visited by each query; may be an expected context.
     batch_size : int, optional
         Independent requests, default one.
+    value_dim : int, optional
+        Query-head count times the projected value head width. Defaults to hidden_dim.
 
     Returns
     -------
@@ -123,11 +125,10 @@ def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, 
 
     Notes
     -----
-    Equation: F = 4 L H Q S B. Each matrix product costs two FLOPs per
-    multiply-accumulate; the two products have the same operation count.
-    Assumptions: every query visits every supplied key position. H is the
-    query width, including grouped-query attention's query heads. Key and value
-    head widths are equal.
+    Equation: F = 2 L Q S B (H_qk + H_v). Each matrix product costs two FLOPs
+    per multiply-accumulate. Equal widths give 4 L H Q S B.
+    Assumptions: every query visits every supplied key position. The projected
+    widths span all query heads, including grouped-query attention's query heads.
     Excludes: projections, softmax, masking, data movement, and overhead.
     A causal prefill that skips the masked triangle applies its own reduction;
     this helper does not silently choose that execution convention.
@@ -149,13 +150,15 @@ def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, 
     """
     validate_nonnegative(n_layers, "n_layers")
     validate_nonnegative(hidden_dim, "hidden_dim")
+    value_dim = hidden_dim if value_dim is None else value_dim
+    validate_nonnegative(value_dim, "value_dim")
     q = _ensure_unit(query_tokens, ureg.count, "query_tokens").magnitude
     k = _ensure_unit(key_tokens, ureg.count, "key_tokens").magnitude
     b = _ensure_unit(batch_size, ureg.count, "batch_size").magnitude
     validate_nonnegative(q, "query_tokens")
     validate_nonnegative(k, "key_tokens")
     validate_at_least(b, 1, "batch_size")
-    return (4 * n_layers * hidden_dim * q * k * b) * ureg.flop
+    return (2 * n_layers * (hidden_dim + value_dim) * q * k * b) * ureg.flop
 
 
 def calc_transformer_prefill_flops(

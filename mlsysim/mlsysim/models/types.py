@@ -1,6 +1,8 @@
+from numbers import Real
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional
-from ..core.units import ureg, BYTES_FP16
+from ..core.units import ureg, BYTES_FP16, resolve_precision
+from ..core._validation import validate_nonnegative, validate_positive
 from ..core.types import (
     Quantity,
     Metadata,
@@ -8,6 +10,22 @@ from ..core.types import (
     require_unit_family,
     require_unit_families,
 )
+
+def _element_width(precision):
+    if isinstance(precision, str):
+        return resolve_precision(precision)[1]
+    if not isinstance(precision, ureg.Quantity):
+        raise ValueError("precision must be a registered format name or a positive data quantity")
+    width = require_unit_family(precision, ureg.byte, "precision", "data").to(ureg.byte)
+    validate_positive(width, "precision")
+    return width
+
+
+def _weight_intensity(ops, weights):
+    if weights.magnitude == 0:
+        return (float("inf") if ops.magnitude > 0 else 0) * ureg.flop / ureg.byte
+    return (ops / weights).to("flop/byte")
+
 
 class ComputationGraph(BaseModel):
     """
@@ -47,6 +65,12 @@ class ComputationGraph(BaseModel):
     @classmethod
     def _validate_arithmetic_intensity(cls, v):
         return require_unit_families(v, ureg.flop / ureg.byte, "arithmetic_intensity", ("operation", "data"))
+
+    @field_validator("total_ops", "parameter_count", "weight_bytes")
+    @classmethod
+    def _check_graph_amount(cls, value, info):
+        validate_nonnegative(value, info.field_name)
+        return value
     
     def __repr__(self):
         return f"ComputationGraph({self.name}, {self.total_ops:~P})"
@@ -120,6 +144,17 @@ class Workload(BaseModel):
     def _validate_data_rate(cls, v):
         return require_unit_family(v, ureg.byte / ureg.second, "data_rate", "data")
 
+    @field_validator(
+        "parameters", "model_size", "embedding_entries", "inference_flops", "inference_energy",
+        "data_rate", "training_dataset_size", "parameter_range_min", "parameter_range_max",
+        "active_parameters", "feature_map_elements", check_fields=False,
+    )
+    @classmethod
+    def _check_workload_amount(cls, value, info):
+        if value is not None:
+            validate_nonnegative(value, info.field_name)
+        return value
+
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         """Project stored workload facts into a computation graph.
 
@@ -139,7 +174,10 @@ class Workload(BaseModel):
         -----
         Equation: W = P * b and I = F / W. F uses inference_flops when supplied; otherwise F = 2 * P. If P is absent but model_size exists, W = model_size, P = 0, and missing FLOPs become zero.
 
-        Assumptions: one graph represents the work unit described by the workload family. With parameter count present, this base implementation computes W from P and b rather than preferring model_size. A zero-byte size-only workload has zero arithmetic intensity by convention.
+        Assumptions: one graph represents the work unit described by the workload family.
+        Weight storage follows size_in_bytes, including the declared reference footprint.
+        With zero weight bytes, positive work has infinite weight-only intensity and an
+        empty graph has zero intensity.
 
         Excludes: activation or cache storage, backward work, hardware efficiency, and precision-dependent operation counts. The 2P fallback is an approximation, not a graph trace.
 
@@ -158,32 +196,15 @@ class Workload(BaseModel):
         >>> graph.weight_bytes == model.parameters.magnitude * Q_(2, 'byte')
         True
         """
-        from ..core.units import resolve_precision
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
-        if self.parameters is None and self.model_size is not None:
-            weight_bytes = self.model_size.to(ureg.byte)
-            ops = self.inference_flops if self.inference_flops else (0 * ureg.flop)
-            return ComputationGraph(
-                name=self.name,
-                total_ops=ops,
-                parameter_count=0 * ureg.count,
-                weight_bytes=weight_bytes,
-                arithmetic_intensity=(ops / weight_bytes).to("flop/byte") if weight_bytes.magnitude > 0 else 0 * ureg.flop / ureg.byte,
-            )
-        if self.parameters is None:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no 'parameters'; override lower() or set parameters."
-            )
-        bpp = prec_qty.to(ureg.byte).magnitude
-        param_count = self.parameters.to(ureg.count).magnitude
-        weight_bytes = (param_count * bpp * ureg.byte).to(ureg.byte)
-        ops = self.inference_flops if self.inference_flops else (2 * param_count * ureg.flop)
+        weight_bytes = self.size_in_bytes(precision).to(ureg.byte)
+        parameters = self.parameters if self.parameters is not None else 0 * ureg.count
+        ops = self.inference_flops if self.inference_flops is not None else 2 * parameters.m_as("count") * ureg.flop
         return ComputationGraph(
             name=self.name,
             total_ops=ops,
-            parameter_count=self.parameters,
+            parameter_count=parameters,
             weight_bytes=weight_bytes,
-            arithmetic_intensity=(ops / weight_bytes).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(ops, weight_bytes),
         )
 
     def size_in_bytes(self, precision: Quantity | str = BYTES_FP16) -> Quantity:
@@ -228,16 +249,12 @@ class Workload(BaseModel):
         >>> model.size_in_bytes('fp16') == 2 * model.size_in_bytes('int8')
         True
         """
-        if self.model_size is not None and precision in (BYTES_FP16, "fp16", "bf16"):
+        width = _element_width(precision)
+        if self.model_size is not None and (self.parameters is None or width == BYTES_FP16):
             return self.model_size
         if self.parameters is not None:
-            from ..core.units import resolve_precision
-            prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
             param_count = self.parameters.to(ureg.count).magnitude
-            bpp = prec_qty.to(ureg.byte).magnitude
-            return (param_count * bpp * ureg.byte).to(ureg.byte)
-        if self.model_size is not None:
-            return self.model_size
+            return param_count * width
         raise NotImplementedError("Workload must define either parameters or model_size to calculate size in bytes.")
 
     @property
@@ -392,12 +409,10 @@ class Workload(BaseModel):
         True
         """
         from ..core._validation import validate_at_least
-        from ..core.units import resolve_precision
 
         validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
         validate_at_least(ops_multiplier, 1, "ops_multiplier")
-        if isinstance(precision, str):
-            resolve_precision(precision)
+        _element_width(precision)
         return 0.0 * ureg.byte
 
 class TransformerWorkload(Workload):
@@ -411,6 +426,8 @@ class TransformerWorkload(Workload):
     # PaLM uses heads of 256 with d_model 18,432 and 48 heads (Chowdhery et al.
     # 2022, Table 1). None keeps the hidden_dim // heads convention.
     head_dim: Optional[int] = None
+    # Projected query/key head width when it differs from the value head.
+    qk_head_dim: Optional[int] = Field(default=None, ge=1)
     # Multi-Head Latent Attention (DeepSeek-V2/V3). When both are present the
     # model caches one compressed latent per token per layer instead of a K and
     # a V tensor per key-value head, so KV sizing takes the MLA path below.
@@ -485,7 +502,7 @@ class TransformerWorkload(Workload):
             )
         return self
 
-    def get_kv_cache_size(self, seq_len: int, batch_size: int, precision: Quantity | str = BYTES_FP16) -> Quantity:
+    def get_kv_cache_size(self, seq_len: int, batch_size: int, precision: Quantity | str | float = BYTES_FP16) -> Quantity:
         """Count cached attention state for a batch of sequences.
 
         Parameters
@@ -495,9 +512,9 @@ class TransformerWorkload(Workload):
             separately in every request; this method does not deduplicate pages.
         batch_size : int
             Nonnegative number of resident sequences.
-        precision : Quantity or str, default: BYTES_FP16
-            Bytes per stored element, or a registered format such as 'fp16'.
-            A byte quantity specifies the width directly; it must be positive.
+        precision : Quantity, str, or float, default: BYTES_FP16
+            Registered format, data quantity, or positive numeric bytes per element.
+            Fractional numeric widths support packed sub-byte cache elements.
 
         Returns
         -------
@@ -511,7 +528,7 @@ class TransformerWorkload(Workload):
 
         Notes
         -----
-        Equation: M_KV = 2 * L * H_KV * d_head * S * B * b for standard
+        Equation: M_KV = L * H_KV * (d_key + d_value) * S * B * b for standard
         multi-head or grouped-query attention. When both MLA ranks are present,
         M_MLA = L * (kv_lora_rank + qk_rope_head_dim) * S * B * b.
 
@@ -537,9 +554,10 @@ class TransformerWorkload(Workload):
         >>> model.get_kv_cache_size(128, 2) == 2 * model.get_kv_cache_size(128, 1)
         True
         """
-        from ..core.units import resolve_precision
         from ..physics import calc_kv_cache_size, calc_mla_cache_size
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
+        if isinstance(precision, Real) and not isinstance(precision, bool):
+            precision = precision * ureg.byte
+        prec_qty = _element_width(precision)
 
         if self.kv_lora_rank is not None and self.qk_rope_head_dim is not None:
             return calc_mla_cache_size(
@@ -555,16 +573,19 @@ class TransformerWorkload(Workload):
         n_heads = self.heads or 32
         head_dim = self.head_dim or h_dim // n_heads
         n_kv_heads = self.kv_heads or n_heads
-        return calc_kv_cache_size(n_layers=self.layers, n_heads=n_kv_heads, head_dim=head_dim, seq_len=seq_len, batch_size=batch_size, bytes_per_elem=prec_qty)
+        return calc_kv_cache_size(
+            self.layers, n_kv_heads, head_dim, seq_len, batch_size, prec_qty, key_head_dim=self.qk_head_dim
+        )
 
     @property
     def head_width(self) -> int:
-        """Return the number of components in one attention head.
+        """Return the number of components in one projected value head.
 
         Returns
         -------
         int
-            Feature count per query/key head; a count without physical units.
+            Features per value head. Query and key heads have the same width
+            unless the registry supplies qk_head_dim.
 
         Notes
         -----
@@ -598,13 +619,13 @@ class TransformerWorkload(Workload):
 
     @property
     def kv_width(self) -> int:
-        """Return the expanded key or value feature width per layer.
+        """Return the expanded value feature width per layer.
 
         Returns
         -------
         int
-            Components in one expanded key tensor, or one value tensor, per
-            token and layer. This is a feature count, not bytes.
+            Components in one expanded value tensor per token and layer.
+            This also describes keys when their projected width equals the value width.
 
         Notes
         -----
@@ -669,6 +690,14 @@ class TransformerWorkload(Workload):
             raise ValueError(f"{self.name}: queries_per_kv_head requires heads")
         n_kv = self.kv_heads if self.kv_heads is not None else self.heads
         return self.heads // n_kv
+
+    def _lora_trainable_fraction(self, rank: int, tp_size: int = 1, pp_size: int = 1, ep_size: int = 1) -> float:
+        """Fraction of each rank's weights trained by four attention adapters per layer."""
+        # Attention projections are shared across expert ranks. Only tensor
+        # and pipeline parallelism partition these adapters.
+        adapter_params = 2 * rank * (self.hidden_dim or 4096) * 4 * self.layers / (tp_size * pp_size)
+        resident_params = self.sharded_parameter_count(tp_size, pp_size, ep_size).m_as("count")
+        return min(adapter_params / resident_params, 1.0)
 
     def training_memory(self, batch_size: int, seq_len: int, precision: str = "fp16", optimizer: str = "adam", strategy: str = "selective", zero_stage: int = 0, dp_size: int = 1, is_lora: bool = False, lora_rank: int = 16) -> Quantity:
         """Estimate per-device weights, gradients, optimizer state, and activations.
@@ -744,7 +773,6 @@ class TransformerWorkload(Workload):
         >>> sharded < local
         True
         """
-        from ..core.units import resolve_precision
         from ..physics import calc_activation_memory
         from ..physics.memory import optimizer_state_bytes
         from ..core._validation import validate_at_least
@@ -767,15 +795,8 @@ class TransformerWorkload(Workload):
         # 2. Shared mixed-precision optimizer accounting.
         opt_mem = n_params * optimizer_state_bytes(optimizer)
             
-        # LoRA: trainable fraction ≈ 2 * r * d_model * n_adapted_layers / total_params
-        # For typical configs (all linear layers in attention + MLP):
-        #   n_adapted = 4 * layers (Q, K, V, O projections)
-        #   trainable = 2 * r * d_model * 4 * layers / total_params
         if is_lora:
-            d_model = self.hidden_dim or 4096
-            n_adapted = 4 * self.layers  # Q, K, V, O per layer
-            lora_params = 2 * lora_rank * d_model * n_adapted
-            lora_fraction = min(lora_params / n_params, 1.0)
+            lora_fraction = self._lora_trainable_fraction(lora_rank)
             grad_mem = grad_mem * lora_fraction
             opt_mem = opt_mem * lora_fraction
 
@@ -840,15 +861,63 @@ class TransformerWorkload(Workload):
         """
         from ..physics.transformer import calc_transformer_decode_flops
 
-        ops = self.inference_flops or calc_transformer_decode_flops(self.parameters)
+        ops = self.inference_flops if self.inference_flops is not None else calc_transformer_decode_flops(self.parameters)
         weights = self.size_in_bytes(precision)
         return ComputationGraph(
             name=self.name,
             total_ops=ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(ops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(ops, weights),
             layers=self.layers
+        )
+
+    def attention_matmul_flops(self, query_tokens, key_tokens, batch_size=1) -> Quantity:
+        """Count QK and probability-times-value products across all model layers.
+
+        Parameters
+        ----------
+        query_tokens, key_tokens : int or float
+            Query positions and key positions visited per query. A caller can
+            supply the mean visited length for causal or chunked execution.
+        batch_size : int
+            Independent sequences, default one.
+
+        Returns
+        -------
+        Quantity
+            FLOPs for both products in expanded query/key and value head space.
+
+        Notes
+        -----
+        Equation: F = 2 * layers * batch * queries * keys * heads * (d_qk + d_v).
+        Assumptions: projected tensors use all query heads. Dense and grouped-query
+        models default to equal head widths. MLA requires explicit projected
+        widths, while its compressed cache is sized by get_kv_cache_size.
+        Excludes: projection work, softmax, and latent-space (absorbed) MLA kernels.
+
+        References
+        ----------
+        Vaswani et al. (2017), Attention Is All You Need, section 3.2.1,
+        https://arxiv.org/abs/1706.03762. DeepSeek-AI (2024), DeepSeek-V3
+        Technical Report, section 2.1.1, https://arxiv.org/abs/2412.19437.
+
+        Examples
+        --------
+        >>> from mlsysim import Models
+        >>> model = Models.Language.DeepSeek_V3
+        >>> model.attention_matmul_flops(1, 2) == 2 * model.attention_matmul_flops(1, 1)
+        True
+        """
+        from ..physics.transformer import calc_attention_matmul_flops
+
+        if self.kv_lora_rank is not None and (self.qk_head_dim is None or self.head_dim is None or self.heads is None):
+            raise ValueError(f"{self.name}: MLA attention FLOPs require heads, qk_head_dim, and head_dim")
+        heads = self.heads or 32
+        value_width = self.head_dim or (self.hidden_dim or 4096) // heads
+        key_width = self.qk_head_dim or value_width
+        return calc_attention_matmul_flops(
+            self.layers, heads * key_width, query_tokens, key_tokens, batch_size, value_dim=heads * value_width
         )
 
     def training_forward_ops(
@@ -900,7 +969,7 @@ class TransformerWorkload(Workload):
         True
         """
         from ..core._validation import validate_at_least
-        from ..physics.transformer import calc_attention_matmul_flops, calc_transformer_decode_flops
+        from ..physics.transformer import calc_transformer_decode_flops
 
         validate_at_least(seq_len, 1, "seq_len")
         reference_tokens = self.inference_flops_tokens
@@ -913,15 +982,13 @@ class TransformerWorkload(Workload):
         if not include_attention_flops:
             return work
 
-        heads = self.heads or 32
-        width = heads * (self.head_dim or (self.hidden_dim or 4096) // heads)
-        attention = calc_attention_matmul_flops(self.layers, width, seq_len, seq_len)
+        attention = self.attention_matmul_flops(seq_len, seq_len)
         if reference_tokens == 1:
             return work + attention / 2
         if reference_tokens is not None:
             # The linearly scaled reference already includes a share of
             # bidirectional attention; replace that share with the quadratic term.
-            work -= calc_attention_matmul_flops(self.layers, width, seq_len, reference_tokens)
+            work -= self.attention_matmul_flops(seq_len, reference_tokens)
         return work + attention
 
     def activation_traffic_bytes(
@@ -976,14 +1043,13 @@ class TransformerWorkload(Workload):
         True
         """
         from ..core._validation import validate_at_least
-        from ..core.units import resolve_precision
 
         validate_at_least(ops_multiplier, 1, "ops_multiplier")
         if tokens_per_sample is None:
             tokens_per_sample = self.inference_flops_tokens
         if tokens_per_sample is not None:
             validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
+        prec_qty = _element_width(precision)
         if self.hidden_dim is None or tokens_per_sample is None:
             return 0.0 * ureg.byte
         bpp = prec_qty.to(ureg.byte).magnitude
@@ -1158,14 +1224,14 @@ class SparseTransformerWorkload(TransformerWorkload):
         """
         from ..physics.transformer import calc_transformer_decode_flops
 
-        ops = self.inference_flops or calc_transformer_decode_flops(self.active_parameters)
+        ops = self.inference_flops if self.inference_flops is not None else calc_transformer_decode_flops(self.active_parameters)
         weights = self.size_in_bytes(precision) # uses self.parameters (total params)
         return ComputationGraph(
             name=self.name,
             total_ops=ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(ops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(ops, weights),
             layers=self.layers
         )
 
@@ -1237,11 +1303,10 @@ class CNNWorkload(Workload):
         True
         """
         from ..core._validation import validate_at_least
-        from ..core.units import resolve_precision
 
         validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
         validate_at_least(ops_multiplier, 1, "ops_multiplier")
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
+        prec_qty = _element_width(precision)
         if self.feature_map_elements is None:
             return 0.0 * ureg.byte
         elems = self.feature_map_elements.to(ureg.count).magnitude
@@ -1291,7 +1356,7 @@ class CNNWorkload(Workload):
             total_ops=self.inference_flops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(self.inference_flops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(self.inference_flops, weights),
             layers=self.layers
         )
 
@@ -1348,8 +1413,7 @@ class SSMWorkload(Workload):
         >>> model.get_state_cache_size(2) == 2 * model.get_state_cache_size(1)
         True
         """
-        from ..core.units import resolve_precision
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
+        prec_qty = _element_width(precision)
         bpp = prec_qty.to(ureg.byte).magnitude
         size_bytes = self.layers * batch_size * self.hidden_dim * self.state_size * bpp
         return (size_bytes * ureg.byte).to(ureg.byte)
@@ -1393,14 +1457,14 @@ class SSMWorkload(Workload):
         """
         from ..physics.transformer import calc_transformer_decode_flops
 
-        ops = self.inference_flops or calc_transformer_decode_flops(self.parameters)
+        ops = self.inference_flops if self.inference_flops is not None else calc_transformer_decode_flops(self.parameters)
         weights = self.size_in_bytes(precision)
         return ComputationGraph(
             name=self.name,
             total_ops=ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(ops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(ops, weights),
             layers=self.layers
         )
 
@@ -1452,11 +1516,10 @@ class SSMWorkload(Workload):
         True
         """
         from ..core._validation import validate_at_least
-        from ..core.units import resolve_precision
 
         validate_at_least(tokens_per_sample, 1, "tokens_per_sample")
         validate_at_least(ops_multiplier, 1, "ops_multiplier")
-        prec_qty = resolve_precision(precision)[1] if isinstance(precision, str) else precision
+        prec_qty = _element_width(precision)
         bpp = prec_qty.to(ureg.byte).magnitude
         total_bytes = 2.0 * self.layers * tokens_per_sample * self.hidden_dim * bpp * ops_multiplier
         return (total_bytes * ureg.byte).to(ureg.byte)
@@ -1507,7 +1570,7 @@ class DiffusionWorkload(Workload):
         >>> model.lower().total_ops == model.denoising_steps * model.inference_flops
         True
         """
-        base_ops = self.inference_flops or (2 * self.parameters.to(ureg.count).magnitude * ureg.flop)
+        base_ops = self.inference_flops if self.inference_flops is not None else (2 * self.parameters.to(ureg.count).magnitude * ureg.flop)
         total_ops = base_ops * self.denoising_steps
         weights = self.size_in_bytes(precision)
         return ComputationGraph(
@@ -1515,7 +1578,7 @@ class DiffusionWorkload(Workload):
             total_ops=total_ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(total_ops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(total_ops, weights),
             layers=None
         )
 
@@ -1567,14 +1630,14 @@ class EmbodiedWorkload(Workload):
         >>> model.lower().weight_bytes == model.size_in_bytes()
         True
         """
-        base_ops = self.inference_flops or (2 * self.parameters.to(ureg.count).magnitude * ureg.flop)
+        base_ops = self.inference_flops if self.inference_flops is not None else (2 * self.parameters.to(ureg.count).magnitude * ureg.flop)
         weights = self.size_in_bytes(precision)
         return ComputationGraph(
             name=self.name,
             total_ops=base_ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=(base_ops / weights).to("flop/byte"),
+            arithmetic_intensity=_weight_intensity(base_ops, weights),
             layers=self.layers,
         )
 

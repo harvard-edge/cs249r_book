@@ -604,24 +604,27 @@ def fmt(
     return out
 
 
+def _integer_display_magnitude(quantity):
+    """Keep exact integer magnitudes out of the floating-point presentation path."""
+    from decimal import Decimal
+    from numbers import Integral
+
+    value = quantity.magnitude if isinstance(quantity, ureg.Quantity) else quantity
+    if isinstance(value, Integral):
+        return int(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return int(value) if value == value.to_integral_value() else value
+    return _numeric_magnitude(value)
+
+
 def _round_half_away_from_zero(val):
-    """Round to the nearest integer with .5 ties going away from zero.
+    """Round a scalar to the nearest integer, with half ties away from zero."""
+    from decimal import Decimal, ROUND_HALF_UP
 
-    Python's built-in ``round()`` uses banker's rounding (2.5 → 2, 3.5 → 4),
-    which renders adjacent half-values inconsistently in prose. Decimal
-    ``ROUND_HALF_UP`` rounds ties away from zero for both signs
-    (2.5 → 3, -2.5 → -3) and works on the decimal repr, so near-integer
-    float noise (7.9999999999) still lands on the intended integer (8).
-    """
-    import decimal
-
-    with decimal.localcontext() as ctx:
-        ctx.prec = 60
-        return int(
-            decimal.Decimal(repr(float(val))).quantize(
-                decimal.Decimal("1"), rounding=decimal.ROUND_HALF_UP
-            )
-        )
+    if isinstance(val, int):
+        return val
+    decimal_value = val if isinstance(val, Decimal) else Decimal(repr(float(val)))
+    return int(decimal_value.to_integral_value(rounding=ROUND_HALF_UP))
 
 
 def fmt_int(
@@ -638,8 +641,8 @@ def fmt_int(
     Format a value as an integer for narrative text.
 
     Explicit source-level opt-in for integer display of computed values.
-    Rounds half away from zero (2.5 → 3, -2.5 → -3) and delegates to
-    ``fmt(..., precision=0, ...)`` so commas and approx markers still apply.
+    Exact integers retain every digit. Fractional values round half away from
+    zero (2.5 → 3, -2.5 → -3); commas and display markers apply to the result.
 
     Safety: a nonzero value that would round to ``0`` raises instead of
     silently rendering as zero (same contract as ``fmt``'s precision guard).
@@ -647,7 +650,7 @@ def fmt_int(
     if unit:
         if isinstance(quantity, ureg.Quantity):
             quantity = quantity.to(unit)
-    val = _numeric_magnitude(quantity)
+    val = _integer_display_magnitude(quantity)
     rounded = _round_half_away_from_zero(val)
     if rounded == 0 and abs(val) > 1e-12:
         raise ValueError(
@@ -656,16 +659,9 @@ def fmt_int(
             f"precision=...) with enough precision to show the magnitude, "
             f"or change units so integer display is meaningful."
         )
-    return fmt(
-        rounded,
-        precision=0,
-        commas=commas,
-        prefix=prefix,
-        suffix=suffix,
-        approx=approx,
-        lower_bound=lower_bound,
-        upper_bound=upper_bound,
-    )
+    marker = _display_prefix(prefix, approx=approx, lower_bound=lower_bound, upper_bound=upper_bound)
+    digits = format(rounded, ",d" if commas else "d")
+    return MarkdownStr(f"{marker}{digits}{suffix}")
 
 
 _USD_MARKERS = {"*"}
@@ -891,16 +887,37 @@ def fmt_percent(
             f"fmt_percent style must be 'number', 'prose', or 'symbol', " f"got {style!r}."
         )
     glyph = {"number": "", "prose": " percent", "symbol": "%"}[style]
-    pct_val = r * 100
-    auto_precision = precision is None
-    p = _resolve_display_precision(pct_val, precision)
-    return fmt(
-        pct_val,
-        precision=p,
-        commas=commas,
-        suffix=glyph,
-        trim_trailing_zeros=auto_precision,
-    )
+    number = _percent_number(r, precision, commas, style)
+    return MarkdownStr(f"{number}{glyph}")
+
+
+def _percent_number(ratio, precision, commas, style):
+    """Keep the distance from zero or full scale visible at automatic precision."""
+    from decimal import Decimal
+
+    pct = ratio * 100
+    p = _resolve_display_precision(pct, precision)
+    rounded = _formatted_number(pct, p)
+    if precision is None:
+        # Use the decimal spelling of the input so 0.9999 remains 99.99 even
+        # when binary multiplication would leave extra digits at the endpoint.
+        value = Decimal(str(ratio)).scaleb(2)
+        distance = min(abs(value), abs(abs(value) - 100))
+        if 0 < distance < 1 and abs(Decimal(rounded) - value) > distance / 100:
+            if abs(value) < Decimal("1e-6") and style != "number":
+                from .quantities import fmt_sci
+
+                return fmt_sci(pct)
+            # Three significant digits in the tail are sufficient here. A bare
+            # number can be interpolated into LaTeX, so keep it decimal.
+            digits = 2 - distance.adjusted()
+            return format(round(value, digits).normalize(), "f")
+    elif (pct != 0 and float(rounded) == 0) or (abs(ratio) != 1 and abs(float(rounded)) == 100):
+        raise ValueError(
+            f"Formatting Precision Error: {pct} percent was formatted as '{rounded}'. "
+            "Increase precision or use automatic precision to distinguish it from the endpoint."
+        )
+    return fmt(pct, precision=p, commas=commas, trim_trailing_zeros=precision is None)
 
 
 def _percent_ratio_value(ratio, *, max_ratio=1.5, allow_negative=False, what="fmt_percent"):

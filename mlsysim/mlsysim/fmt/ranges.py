@@ -1,20 +1,26 @@
 """Range, multiple, count, token/parameter scale, rate, and ratio formatters."""
 
+from decimal import Decimal
+
 from ..core.units import ureg
 from .core import (
     MarkdownStr,
     _DECIMAL_SCALE_FACTORS,
     _USD_DENOMINATORS,
     _auto_decimal_scale,
+    _check_fmt_precision,
     _clean_text_atom,
     _coerce_unit,
     _denominator_suffix,
     _dimensionless_magnitude,
     _display_prefix,
+    _integer_display_magnitude,
     _label_suffix,
     _numeric_magnitude,
     _parse_formatted_number,
+    _percent_number,
     _percent_ratio_value,
+    _range_precisions,
     _range_endpoint_precisions,
     _require_finite,
     _resolve_decimal_scale,
@@ -68,25 +74,9 @@ def fmt_percent_range(
         raise ValueError(
             f"fmt_percent_range style must be 'number', 'prose', or 'symbol', " f"got {style!r}."
         )
-    lo_p, hi_p = _range_endpoint_precisions(
-        lo_r * 100,
-        hi_r * 100,
-        precision,
-        what="fmt_percent_range precision",
-    )
-    auto_precision = precision is None
-    a = fmt(
-        lo_r * 100,
-        precision=lo_p,
-        commas=commas,
-        trim_trailing_zeros=auto_precision,
-    )
-    b = fmt(
-        hi_r * 100,
-        precision=hi_p,
-        commas=commas,
-        trim_trailing_zeros=auto_precision,
-    )
+    lo_p, hi_p = _range_precisions(precision, what="fmt_percent_range precision")
+    a = _percent_number(lo_r, lo_p, commas, style)
+    b = _percent_number(hi_r, hi_p, commas, style)
     suffix = {"number": "", "prose": " percent", "symbol": "%"}[style]
     return MarkdownStr(f"{a}\u2013{b}{suffix}")
 
@@ -262,7 +252,7 @@ def fmt_count(
     For a currency amount use ``fmt_usd``; for a physical quantity use
     ``fmt_qty``. ``fmt_count`` is for pure tallies only.
     """
-    raw_v = _numeric_magnitude(value)
+    raw_v = _integer_display_magnitude(value) if scale is None else _numeric_magnitude(value)
     require_integer = label is not None or plural_label is not None or attributive
     _validate_count_value(
         raw_v,
@@ -295,6 +285,11 @@ def fmt_count(
         )
         v = v / divisor
     suffix = suffix or _label_suffix(raw_v, label, plural_label)
+    if scale is None and precision in (0, None) and isinstance(v, int):
+        return fmt_int(v, commas=commas, suffix=suffix, approx=approx, lower_bound=lower_bound)
+    if isinstance(v, Decimal) and precision == 0:
+        # A fractional Decimal beyond binary64 precision can look whole after float().
+        _check_fmt_precision(v, 0, format(v, ".0f"))
     return fmt(
         v,
         precision=precision,
@@ -485,6 +480,37 @@ _RATE_UNITS = {
 }
 
 
+def _rate_magnitude(value, unit):
+    """Convert a Pint rate before labeling it. Bare numerics are already in display units."""
+    if not isinstance(value, ureg.Quantity):
+        return _numeric_magnitude(value)
+    if unit == "km/h":
+        return _numeric_magnitude(value.to("kilometer/hour"))
+
+    denominator = unit.partition("/")[2]
+    if unit in {"QPS", "FPS", "IOPS", "MIPS"}:
+        denominator = "s"
+    temporal = denominator in {"s", "min", "hour", "day", "week", "month", "year"}
+    target = ureg.count / ureg.Unit(denominator) if temporal else ureg.dimensionless
+
+    # Bytes and currencies are dimensionless in this registry. Pint alone
+    # would happily convert GB/s or dollars/hour to counts/second.
+    token_units = {"token", "Ktoken", "Mtoken", "Btoken", "Ttoken"}
+    if not value.check(target):
+        raise ValueError(f"Expected a count rate for {unit}, got {value.units}.")
+    for name, exponent in value.units._units.items():
+        is_count = name == "count" or (unit.startswith("tokens/") and name in token_units)
+        if is_count and exponent == 1:
+            continue
+        if temporal and (
+            ureg.Unit(name).dimensionality == ureg.second.dimensionality or name.endswith("hertz")
+        ):
+            continue
+        raise ValueError(f"Expected a count rate for {unit}, got {value.units}.")
+    magnitude = _numeric_magnitude(value.to(target))
+    return magnitude / 1e6 if unit == "MIPS" else magnitude
+
+
 def fmt_rate(
     value,
     unit,
@@ -502,12 +528,13 @@ def fmt_rate(
     Physical rates (``GB/s``, ``TFLOP/s``, ``W``) remain ``fmt_qty`` values.
     This helper is for named service/data rates whose numerator is a counted
     event rather than a Pint physical unit. ``scale=`` accepts the same checked
-    decimal scales as ``fmt_count``.
+    decimal scales as ``fmt_count``. Bare numbers are in the named display unit.
+    Pint rates are converted to that unit before applying the scale.
     """
     unit = _clean_text_atom(unit, what="rate unit")
     if unit not in _RATE_UNITS:
         raise ValueError(f"fmt_rate unit must be one of {sorted(_RATE_UNITS)}, got {unit!r}.")
-    v = _numeric_magnitude(value)
+    v = _rate_magnitude(value, unit)
     if v < 0 and not allow_negative:
         raise ValueError(
             f"fmt_rate expects a non-negative rate, got {v}. Pass "
@@ -542,7 +569,7 @@ def fmt_fps(
     allow_negative=False,
 ):
     """Format frames per second for vision/video workloads."""
-    v = _numeric_magnitude(value)
+    v = _rate_magnitude(value, "FPS")
     if v < 0 and not allow_negative:
         raise ValueError(
             f"fmt_fps expects a non-negative rate, got {v}. Pass "

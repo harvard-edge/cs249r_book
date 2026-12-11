@@ -33,7 +33,7 @@ from ...core.units import ureg
 from ...physics.agents import calc_unchecked_success
 from ...physics.robotics.actuation import calc_quasistatic_spill_acceleration, calc_seam_acceleration_torque_jump
 from ...physics.robotics.actuation import calc_smoothstep_blend_window
-from ...physics.robotics.kinematics import calc_dls_joint_rate, calc_two_link_singular_values
+from ...physics.robotics.kinematics import _two_link_spectrum, calc_dls_joint_rate
 from ...physics.robotics.stopping import (
     calc_c2_stop_suffix,
     calc_scurve_max_permitted_velocity,
@@ -98,7 +98,9 @@ class TwoLinkJointRateModel(ForwardModel):
         -------
         TwoLinkJointRateResult
             Jacobian singular values in meters, joint rates in rad/s, realized motion fraction,
-            and rate-limit comparison flags. These flags do not certify reachability of an
+            and rate-limit flags comparing the largest joint component with the
+            common per-joint limit. The reported norm/sqrt(2) remains a lower
+            bound on that component. These flags do not certify reachability of an
             arbitrary trajectory.
 
         See Also
@@ -141,16 +143,16 @@ class TwoLinkJointRateModel(ForwardModel):
         >>> 0 < result.realized_fraction < 1
         True
         """
-        s_max, s_min = calc_two_link_singular_values(upper_arm, forearm, elbow_angle)
+        s_max, s_min, component = _two_link_spectrum(upper_arm, forearm, elbow_angle)
         norm = (tool_speed / s_min).to(1 / ureg.second).magnitude * _RAD_S
         one = norm / math.sqrt(2)
         damped, realized = calc_dls_joint_rate(tool_speed, s_min, damping)
         ceiling = (tool_speed / (2 * damping)).to(1 / ureg.second).magnitude * _RAD_S
         return TwoLinkJointRateResult(
             reach=(upper_arm + forearm).to(ureg.meter), sigma_max=s_max, sigma_min=s_min,
-            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=bool(one > joint_speed_limit),
+            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=bool(component * norm > joint_speed_limit),
             damped_joint_rate=damped.to(_RAD_S), realized_fraction=realized, damped_ceiling=ceiling,
-            damped_exceeds_joint_limit=bool(damped > joint_speed_limit),
+            damped_exceeds_joint_limit=bool(component * damped > joint_speed_limit),
         )
 
 

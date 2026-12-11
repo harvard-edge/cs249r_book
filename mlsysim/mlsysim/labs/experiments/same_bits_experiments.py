@@ -356,8 +356,11 @@ def _integer_agreement(users, steps, seed) -> dict:
             "identical_sequences": sum(r == s for r, s in zip(ref, q))}
 
 
-def extra_reduction_adds(batch: int, policy: str, outputs: int = 128) -> int:
-    """Additions spent combining split-K partials for one matmul: the price of a fixed split."""
+def extra_reduction_adds(batch: int, policy: str, outputs: int = TinyLM.vocab) -> int:
+    """Count partial-sum additions in one projection, one per extra split per output element.
+
+    The default width is the vocabulary dimension used by the serving experiment.
+    """
     return (splits_for_batch(batch, policy) - 1) * batch * outputs
 
 

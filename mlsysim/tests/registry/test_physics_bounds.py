@@ -114,9 +114,10 @@ EXPECTED_TRANSFORMER_SPECS = {
     "BERT-Large": dict(
         parameters_m=340.0, layers=24, hidden_dim=1024, heads=16,
     ),
-    # DeepSeek-V3 — DeepSeek-AI (2024). 671B params, 61 layers, 7168 hidden, 56 heads.
+    # deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/config.json
+    # Projected head widths and the residual stream have distinct dimensions.
     "DeepSeek-V3": dict(
-        parameters_m=671000.0, layers=61, hidden_dim=7168, heads=56,
+        parameters_m=671000.0, layers=61, hidden_dim=7168, heads=128,
     ),
     # GPT-2 (1.5B) — Radford et al. (2019). 1.5B params, 48 layers, 1600 hidden, 25 heads.
     "GPT-2 (1.5B)": dict(

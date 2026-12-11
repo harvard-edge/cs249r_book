@@ -104,8 +104,20 @@ def import_hf_model(model_id: str, name: Optional[str] = None) -> TransformerWor
     TransformerWorkload
         ``SparseTransformerWorkload`` for Mixture-of-Experts configurations, or
         dense ``TransformerWorkload`` otherwise.
+
+    Raises
+    ------
+    ValueError
+        Multi-head latent attention needs parameter accounting for compressed
+        projections and the model's mix of dense and expert layers. For
+        DeepSeek-V3, use the published registry entry Models.Language.DeepSeek_V3.
     """
     config = fetch_hf_config(model_id)
+    if config.get("kv_lora_rank") is not None:
+        raise ValueError(
+            f"{model_id}: importing multi-head latent attention (MLA) parameter counts is unsupported. "
+            "For DeepSeek-V3, use Models.Language.DeepSeek_V3."
+        )
 
     layers = config.get("num_hidden_layers") or config.get("n_layer") or config.get("num_layers")
     hidden_dim = config.get("hidden_size") or config.get("n_embd") or config.get("d_model")

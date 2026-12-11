@@ -7,6 +7,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 from __future__ import annotations
 
 
+from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile
 from ..results import (
     AmdahlResult,
@@ -53,7 +54,16 @@ class SingleNodeModel(ForwardModel):
         precision: str = "fp16",
         efficiency: float = 0.5,
         raise_errors: bool = False,
-        **kwargs,
+        *,
+        is_training: bool = False,
+        seq_len: int = 2048,
+        zero_stage: int = 0,
+        dp_size: int = 1,
+        is_lora: bool = False,
+        activation_recomputation: bool = False,
+        activation_bytes_per_sample: Quantity | None = None,
+        layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
+        include_attention_flops: bool = False,
     ) -> PerformanceProfile:
         """Calculate the Roofline performance profile for a single hardware node.
 
@@ -78,8 +88,20 @@ class SingleNodeModel(ForwardModel):
             If True, raise ``OOMError`` on memory infeasibility instead of
             returning a profile with ``feasible=False``.
 
-        **kwargs : dict
-            Additional Engine.solve options such as training mode or sequence length.
+        is_training : bool
+            Include backward work and training state.
+        seq_len : int
+            Tokens per training sequence for workloads with token-level work.
+        zero_stage, dp_size : int
+            ZeRO stage and data-parallel group size for training state.
+        is_lora, activation_recomputation : bool
+            Select adapter training or activation recomputation, respectively.
+        activation_bytes_per_sample : Quantity, optional
+            Override activation traffic per sample with a byte quantity.
+        layer_overhead_ms : float
+            Framework overhead per modeled layer in milliseconds.
+        include_attention_flops : bool
+            Include sequence-length-dependent attention in supported training workloads.
 
         Returns
         -------
@@ -123,7 +145,15 @@ class SingleNodeModel(ForwardModel):
             precision=precision,
             efficiency=efficiency,
             raise_errors=raise_errors,
-            **kwargs,
+            is_training=is_training,
+            seq_len=seq_len,
+            zero_stage=zero_stage,
+            dp_size=dp_size,
+            is_lora=is_lora,
+            activation_recomputation=activation_recomputation,
+            activation_bytes_per_sample=activation_bytes_per_sample,
+            layer_overhead_ms=layer_overhead_ms,
+            include_attention_flops=include_attention_flops,
         )
 
 
@@ -348,7 +378,7 @@ class EfficiencyModel(ForwardModel):
         point ``I_peak = F_peak / BW_HBM``, ``mfu = min(eta_comp, I_kernel / I_peak)``,
         ``occupancy_loss = 1 - eta_comp``, and ``memory_stall = eta_comp - mfu``.
         Kernel arithmetic intensity ``I_kernel`` at byte width ``b`` is:
-        unfused causal attention ``2 * S^2 * d_h / ((4 * S * d_h + 4 * S^2) * b)``;
+        unfused causal attention ``S^2 * (d_qk + d_v) / ((2 * S * (d_qk + d_v) + 4 * S^2) * b)``;
         FlashAttention ``2 * S^2 * d_h / (4 * S * d_h * b) = S / (2 * b)``;
         two-projection ``H x 4H`` FFN over ``T = B * S`` tokens
         ``16 * T * H^2 / ((8 * H^2 + 4 * T * H) * b)``;
@@ -404,8 +434,10 @@ class EfficiencyModel(ForwardModel):
             else:
                 # Standard unfused attention materializes S x S score and softmax
                 # matrices in HBM: (4 * S * d_h + 4 * S^2) * b bytes per head.
-                flops_head = 2.0 * (seq_len ** 2) * d_head
-                bytes_head = (4.0 * seq_len * d_head + 4.0 * (seq_len ** 2)) * bpp
+                key_width = getattr(model, "qk_head_dim", None) or d_head
+                projected_width = key_width + d_head
+                flops_head = (seq_len ** 2) * projected_width
+                bytes_head = (2.0 * seq_len * projected_width + 4.0 * (seq_len ** 2)) * bpp
                 kernel_intensity = flops_head / bytes_head
         elif workload_type == "ffn":
             tokens = float(batch_size * seq_len)
@@ -697,9 +729,10 @@ class DecodeBoundModel(ForwardModel):
     """
     Weight-streaming bound on one autoregressive decode step.
 
-    At small batch every new token multiplies every weight once and must read
-    every weight from memory, so a decode step needs ``2P`` FLOPs per request
-    and ``P x bytes_per_param`` of weight traffic. Comparing the two times on
+    For dense models, each decode step costs approximately ``2P`` FLOPs per
+    request and streams ``P x bytes_per_param`` of weights. For a mixture of
+    experts, the solver charges active parameters for compute and assumes the
+    device streams the entire resident weight shard. Comparing the two times on
     one device (one accelerator-equivalent path, capacity assumed) shows which
     resource binds; the weight-only arithmetic intensity places the step on the
     roofline. KV-cache reads and launch overhead are excluded (see
@@ -731,11 +764,13 @@ class DecodeBoundModel(ForwardModel):
         hardware : HardwareNode
             Device supplying peak FLOP/s and memory bandwidth in bytes/s.
         precision : str, optional
-            Storage precision; default FP16. Does not select compute peak here.
+            Weight storage format and hardware compute precision. Defaults to FP16.
         batch_size : int, optional
             Positive requests decoded together; default one.
         peak_flops : Quantity, optional
-            Positive FLOP/s override; otherwise uses the device's generic peak.
+            Positive compute-rate override for mixed-precision execution. By
+            default the solver selects the device rate for the requested format,
+            falling back to the generic peak when that rate is unavailable.
         tp_size : int, optional
             Positive count of ideal equal weight/work shards; default one.
 
@@ -757,8 +792,10 @@ class DecodeBoundModel(ForwardModel):
         T_compute = F/peak and T_memory = W/BW. Attainable rate is
         min(peak, ``BW * F / W``).
 
-        Assumptions: equal sharding, one weight read shared across the batch,
-        full use of supplied peak rates, and active-parameter forward work.
+        Assumptions: equal sharding, one full resident weight read shared across
+        the batch, full use of supplied peak rates, and active-parameter forward
+        work. A routed MoE implementation can skip unselected experts and
+        achieve a shorter memory time than this full-shard estimate.
         Excludes: KV-cache reads, attention over context, communication,
         activations, runtime overhead, and memory-capacity checks.
 
@@ -786,7 +823,7 @@ class DecodeBoundModel(ForwardModel):
         # shard while arithmetic executes effective_compute_parameters (active MoE params).
         weights = model.size_in_bytes(precision) / tp_size
         flops = calc_transformer_decode_flops(model.effective_compute_parameters) * batch_size / tp_size
-        peak = peak_flops if peak_flops is not None else hardware.compute.peak_flops
+        peak = peak_flops if peak_flops is not None else hardware.peak_for_precision(precision)
         bw = hardware.memory.bandwidth
         b = calc_bottleneck(flops, weights, peak, bw)
         compute_time = Q_(b["compute_ms"], "millisecond")

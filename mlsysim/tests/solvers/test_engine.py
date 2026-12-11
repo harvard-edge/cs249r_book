@@ -207,6 +207,44 @@ def test_all_node_rooflines_select_declared_dense_rate_for_equivalent_formats():
         assert (chip.ridge_point(precision) * chip.memory.bandwidth).m_as("flop/s") == pytest.approx(peak.m_as("flop/s"))
 
 
+@pytest.mark.parametrize("training,recompute,passes", [(False, False, 1), (True, False, 3), (True, True, 4)])
+def test_ssm_sequence_training_charges_each_recurrent_step(training, recompute, passes):
+    from mlsysim.solvers import SingleNodeModel
+
+    model, hw = Models.StateSpace.Mamba_130M, Hardware.Cloud.H100
+    batch, length = 3, 2048
+    result = SingleNodeModel().solve(
+        model, hw, batch_size=batch, seq_len=length, is_training=training,
+        activation_recomputation=recompute, precision="fp16",
+    )
+    steps = length if training else 1
+    expected_ops = model.inference_flops.m_as("flop") * steps * batch * passes
+    counted_ops = (result.latency_compute * result.peak_flops_actual).m_as("flop")
+    assert counted_ops == pytest.approx(expected_ops)
+    # Each layer reads and writes a residual of hidden_dim FP16 elements per step.
+    residual_bytes = 2 * model.hidden_dim * 2 * model.layers * steps * batch * passes
+    weight_bytes = model.parameters.m_as("count") * 2
+    transferred = (result.latency_memory * result.peak_bw_actual).m_as("byte")
+    assert transferred == pytest.approx(weight_bytes + residual_bytes)
+
+
+def test_decode_bound_selects_precision_peak_and_honors_explicit_override():
+    from mlsysim.solvers import DecodeBoundModel
+
+    model, hw = Models.Language.Llama3_8B, Hardware.Cloud.H100
+    kwargs = dict(precision="fp32", batch_size=256)
+    native = DecodeBoundModel().solve(model, hw, **kwargs)
+    fp32 = hw.compute.precision_flops["fp32"]
+    assert native.compute_time.m_as("ms") == pytest.approx((native.flops_per_step / fp32).m_as("ms"))
+    assert native.bottleneck == "Compute"
+
+    override = hw.compute.precision_flops["fp16_dense"]
+    mixed = DecodeBoundModel().solve(model, hw, peak_flops=override, **kwargs)
+    assert mixed.compute_time.m_as("ms") == pytest.approx((mixed.flops_per_step / override).m_as("ms"))
+    assert mixed.weight_bytes == native.weight_bytes
+    assert mixed.bottleneck == "Memory"
+
+
 @pytest.mark.parametrize("target,eta", [("-1 ms", .5), ("0 ms", .5), ("1 ms", 0), ("1 ms", 1.01)])
 def test_inverse_roofline_rejects_invalid_latency_and_efficiency(target, eta):
     from mlsysim import Q_

@@ -135,6 +135,8 @@ class PrecisionDividendModel(ForwardModel):
             Positive resident tokens per request.
         kv_heads : int
             Positive key/value-head count in the modeled attention layout.
+            This explicit head-count model requires expanded key/value tensors.
+            Use KvAdmissionModel for a registered compressed MLA cache.
         weight_bytes : Quantity
             Positive baseline bytes per weight element.
         weight_bytes_low : Quantity
@@ -183,10 +185,12 @@ class PrecisionDividendModel(ForwardModel):
         True
         """
         head_dim = model.head_width
+        if model.kv_lora_rank is not None:
+            raise ValueError("PrecisionDividendModel requires an expanded KV layout. Use KvAdmissionModel for MLA.")
         weights = model.size_in_bytes(weight_bytes)
         weights_low = model.size_in_bytes(weight_bytes_low)
-        kv = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes)
-        kv_low = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes_low)
+        kv = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes, key_head_dim=model.qk_head_dim)
+        kv_low = calc_kv_cache_size(model.layers, kv_heads, head_dim, context_tokens, 1, kv_bytes_low, key_head_dim=model.qk_head_dim)
         # Compare whole-replica counts before dividing into equal TP shards.
         # An individual shard can contain a fractional modeled byte.
         total_bytes = tp_size * _storage_bytes(hbm_per_accelerator)

@@ -49,7 +49,7 @@ from ...physics.motors import (
 )
 from ...physics.robotics.actuation import calc_kinetic_energy, calc_reflected_inertia, calc_voltage_droop
 from ...physics.robotics.assurance import (
-    calc_clopper_pearson_zero_failure_bound,
+    _zero_failure_trials_for_rate,
     calc_zero_failure_rate_upper_bound,
     calc_zero_failure_sample_size,
 )
@@ -850,14 +850,14 @@ class ZeroFailureModel(ForwardModel):
         True
         """
         p = calc_zero_failure_rate_upper_bound(trials, confidence)
-        coefficient = -math.log(1 - confidence)
+        coefficient = -math.log1p(-confidence)
         needed = needed_approx = None
         if target_rate is not None:
-            needed = calc_zero_failure_sample_size(1 - target_rate, confidence)
+            needed = _zero_failure_trials_for_rate(target_rate, confidence)
             needed_approx = coefficient / target_rate
         return ZeroFailureResult(
             coefficient=coefficient, rate_upper=p, one_in=1 / p,
-            rate_upper_exact=1 - calc_clopper_pearson_zero_failure_bound(trials, confidence),
+            rate_upper_exact=-math.expm1(-coefficient / trials),
             trials_for_target=needed, trials_for_target_approx=needed_approx,
         )
 
@@ -905,6 +905,8 @@ class ExponentialRareEventModel(ForwardModel):
         Equation: Failure probability p = exp(-threshold/mean). Plain Monte Carlo requires ``(1-p)/(p*relative_error^2)`` draws; importance sampling requires relative_variance/relative_error^2. Proposal means and variances come from the analytic exponential cross-entropy and importance-sampling helpers.
 
         Assumptions: Exponential operational and proposal families with analytic importance weights.
+        The cross-entropy levels must reach the threshold at the specified elite share.
+        The integer zero-failure budget uses the returned per-trial failure probability.
 
         Excludes: Empirical sampling, distribution misspecification, and device measurements.
 
@@ -927,7 +929,7 @@ class ExponentialRareEventModel(ForwardModel):
         best = calc_importance_sampling_exponential(threshold, mean, m_opt)["relative_variance"]
         return ExponentialRareEventResult(
             threshold=threshold, failure_probability=p, monte_carlo_runs=n_mc,
-            zero_failure_runs=calc_zero_failure_sample_size(1.0 - p, confidence),
+            zero_failure_runs=_zero_failure_trials_for_rate(p, confidence),
             levels=ce["levels"], n_levels=ce["n_levels"], proposal_mean=ce["proposal_mean"],
             proposal_failure_share=weighted["proposal_failure_share"],
             relative_variance=weighted["relative_variance"], importance_runs=n_is,

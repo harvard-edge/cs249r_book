@@ -232,3 +232,19 @@ def test_receipt_rejects_nonportable_or_ambiguous_invocation(artifact_bundle, fi
     receipt[field] = value
     (root / "paper/generated/timing_samples.json").write_text(json.dumps(receipt))
     assert integrity.check_timing_receipt(root, records)
+
+
+def test_infeasible_fleet_anchor_fails_even_when_mfu_matches(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import validate_anchors
+
+    original = validate_anchors.ps.anchor_three()
+    capacity = validate_anchors.ps.Hardware.Cloud.H100.memory.capacity.m_as("GB")
+    oversized = {**original, "feasible": False, "memory_gb": capacity + 1,
+                 "mfu": original["reported"], "rel_error": 0.0}
+    monkeypatch.setattr(validate_anchors.ps, "anchor_three", lambda: oversized)
+    assert validate_anchors.main() == 1
+    output = capsys.readouterr()
+    row = next(line for line in output.out.splitlines() if line.startswith("B3 "))
+    assert row.rstrip().endswith("FAIL")
+    assert "layout does not fit" in output.err

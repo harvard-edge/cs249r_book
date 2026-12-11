@@ -232,11 +232,13 @@ $$
 
 ### 2.2 Scaling Efficiency
 
-The solver computes an overall **scaling efficiency**, the fraction of ideal linear speedup actually achieved:
+The solver compares achieved throughput with the aggregate rate of its data-parallel replicas. Let $T_{\text{replica}}$ be one model-parallel replica’s roofline latency for its largest local batch, including dispatch and framework overhead. For equally sized local batches and a unit straggler factor,
 
 $$
-\eta_{\text{scale}} = \frac{T_{\text{compute}}}{T_{\text{compute}} + T_{\text{dp}} + T_{\text{tp}} + T_{\text{ep}} + T_{\text{bubble}}}
+\eta_{\text{scale}} = \frac{T_{\text{replica}}}{T_{\text{replica}} + T_{\text{dp,exposed}} + T_{\text{tp}} + T_{\text{ep}} + T_{\text{bubble}}}.
 $$
+
+If the batch divides unevenly, the largest local batch sets the step time, while only the submitted samples count toward achieved throughput. The configured straggler factor multiplies the whole step.
 
 An efficiency of 80% on 256 GPUs delivers the throughput of ~`{python} f"{int(round(0.80 * 256))}"` GPUs; the rest is lost to communication and pipeline bubbles. For the GPT-3 `{python} f"{_gpt3_params_b:.0f}B"` reference job (eight-way tensor and eight-way pipeline parallelism on HDR InfiniBand, fixed GPT-3 batch of 1,536 sequences), the solver predicts about `{python} f"{_gpt3_eff[64]:.0f}%"` at 64 GPUs, `{python} f"{_gpt3_eff[256]:.0f}%"` at 256, `{python} f"{_gpt3_eff[1024]:.0f}%"` at 1,024, and `{python} f"{_gpt3_eff[8192]:.0f}%"` at 8,192, where the pipeline bubble dominates. Production systems with larger batches and interleaved pipelines retain more. MegaScale's 175B MFU falls only from 59.1% to 55.2% between 3,072 and 12,288 GPUs [@jiang2024megascale].
 
@@ -291,7 +293,7 @@ Upgrading from 100 Gb Ethernet (~`{python} f"{_eth100_bw_gbs:.1f}"` GB/s, ~`{pyt
 **Intuition:** The speed of light is fixed, but the software schedule *can* change. Assigning multiple **virtual stages** ($V$) to each GPU interleaves execution: while a GPU waits for one virtual stage's next microbatch, it computes a different virtual stage's microbatch, hiding latency behind useful work.
 :::
 
-With $P$ pipeline stages, $M$ microbatches, and $V$ virtual stages per GPU:
+For $P$ balanced pipeline stages, $M$ microbatches, and $V$ virtual stages per GPU, the idealized 1F1B schedule leaves a fraction of time idle.
 
 $$
 \text{Bubble Fraction} = \frac{P - 1}{V \times M + P - 1}
@@ -304,7 +306,9 @@ $$
 | $P=8, M=32, V=1$ | $7/39 =$ `{python} f"{_bub_8_32_1:.1f}"`% |
 | $P=16, M=16, V=1$ | $15/31 =$ `{python} f"{_bub_16_16_1:.1f}"`% (unacceptable) |
 
-Keeping the bubble below 5% with standard 1F1B ($V=1$) requires $M \geq 19 \times (P - 1)$ microbatches. Interleaved schedules ($V \geq 2$) cut this requirement proportionally.
+If the idle fraction is $b$, fill and drain add $b/(1-b)$ times the busy-stage time. This includes the replica roofline latency and its serial tensor-parallel collectives. When stage layer counts differ, the solver prices tensor-parallel fill and drain using the layer counts outside the busiest stage. Data-parallel synchronization is charged separately.
+
+Keeping the bubble at or below 5% with standard 1F1B ($V=1$) requires $M \geq 19 \times (P - 1)$ microbatches. Interleaved schedules ($V \geq 2$) cut this requirement proportionally.
 
 ### 2.5 Expert Parallelism (Mixture of Experts) {#sec-moe}
 
@@ -320,17 +324,15 @@ $$
 
 where $N$ is the EP degree. Compared to AllReduce, All-to-All creates $O(N^2)$ point-to-point connections, making it **latency-sensitive**. A 4 KB token routing message is latency-bound, while a 140 GB gradient sync is bandwidth-bound.
 
-MoE routing is rarely perfectly balanced. MLSys·im exposes a single routing-imbalance factor $\gamma \ge 1$:
+Let $E$ denote the total number of equal-sized experts and $k$ the number selected per token. The nominal active parameter count $P_{\text{active}}$ includes the shared layers and the selected experts. The remaining $E-k$ experts account for the difference between the stored and active parameter counts. For $E>k$, the solver estimates the work of a routing imbalance $\gamma\ge1$ as
 
 $$
-E_{\text{active,eff}} = \min(E_{\text{total}}, \gamma \cdot E_{\text{top-k}})
+E_{\text{eff}} = \min(E,\gamma k), \qquad
+P_{\text{eff}} = P_{\text{active}} +
+\frac{E_{\text{eff}}-k}{E-k}\,(P_{\text{total}}-P_{\text{active}}).
 $$
 
-$$
-P_{\text{active,eff}} = P_{\text{active}} \cdot \frac{E_{\text{active,eff}}}{E_{\text{top-k}}}
-$$
-
-`MoERoutingModel` reports the effective active experts, effective active parameters, routed bytes, and optional expert-parallel all-to-all latency. This is a first-order hot-expert proxy, not a router simulation; it is intended to capture the load-balancing concern surfaced by sparsely-gated MoE, GShard, and Switch-style systems [@shazeer2017outrageously; @lepikhin2020gshard; @fedus2022switch].
+The shared layers contribute once. When $E=k$, every expert already participates and the active count stays fixed. The routed payload scales with $E_{\text{eff}}$. Estimating the imbalance factor itself requires routing observations [@shazeer2017outrageously; @lepikhin2020gshard; @fedus2022switch].
 
 ---
 
@@ -339,7 +341,7 @@ $$
 *Used by [`mlsysim.physics.calc_transformer_training_flops`](api/physics.transformer.qmd).*
 **Curriculum:** [Vol I, Ch 8: Model Training](https://mlsysbook.ai/vol1/08_training/08_training.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_training_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-08)
 
-The **6PD rule** estimates total training FLOPs for a Transformer:
+The **6PD rule** estimates the parameter-dependent training FLOPs for a dense Transformer.
 
 $$
 C \approx 6 \times P \times D
@@ -348,8 +350,10 @@ $$
 | Symbol | Meaning |
 |:-------|:--------|
 | $C$ | Total training FLOPs |
-| $P$ | Number of model parameters |
+| $P$ | Parameters active per token (all parameters in a dense model) |
 | $D$ | Number of training tokens |
+
+For a sparse Transformer the same approximation gives $6P_{\text{active}}D$, while the stored parameters determine weight residency. This calculation omits attention work that depends explicitly on context length, routing overhead, and recomputation.
 
 The factor of 6 is 2 FLOPs per parameter per token (forward pass multiply-accumulate) × 3 passes (forward + backward for weights + backward for activations). Combined with the roofline model ([Section 1](#sec-roofline)), this gives training time:
 
@@ -388,6 +392,8 @@ For mixed-precision Adam training, the default per-parameter state is:
 | Gradients | 2 | Stage 2+ |
 | Adam optimizer state | `{python} f"{_adam_opt_bytes}"` | Stage 1+ |
 
+For Transformer LoRA, the distributed solver assumes rank-16 adapters on four square projections per layer. It retains the frozen base weights and synchronizes gradients for the trainable adapters only.
+
 Tensor, pipeline, and expert parallelism first shard the model states across model-parallel ranks. ZeRO then shards data-parallel states [@rajbhandari2020]. Activation memory scales with local microbatch size, sequence length, hidden dimension, and the chosen activation-checkpointing strategy [@korthikanti2023].
 
 ---
@@ -404,10 +410,10 @@ LLM autoregressive inference has two physically distinct phases. Capacity planni
 A prefill pass processes the new prompt tokens together and reads the active weights once. Let $S$ be the number of new tokens, $S_c$ the cached prefix length, and $B$ the number of requests in the batch. Under causal attention, each new token attends to the cached prefix and, on average, half of the new tokens. The modeled work in FLOPs is
 
 $$
-F_{\text{prefill}} = 2 P_{\text{active}} S B + 4 L d_{\text{attn}} B S (S_c+S/2).
+F_{\text{prefill}} = 2 P_{\text{active}} S B + 2 L (H_{\rm qk}+H_{\rm v}) B S (S_c+S/2).
 $$
 
-For bidirectional attention the key length is $S_c + S$. Here $L$ is the number of layers and $d_{\text{attn}}$ is the total width of the query heads. At effective compute rate $\eta R$ and peak memory bandwidth $\beta$, the single-pass time is
+For bidirectional attention the key length is $S_c + S$. Here $L$ is the number of layers. $H_{\rm qk}$ and $H_{\rm v}$ are the projected query/key and value widths across all query heads. Each position contributes a query–key dot product and a weighted value sum. They can have different widths, as in DeepSeek-V3. This counts operations in the expanded head space. An implementation that absorbs the projections into a latent-space kernel can execute a different number of operations. At effective compute rate $\eta R$ and peak memory bandwidth $\beta$, the single-pass time is
 
 $$
 \mathrm{TTFT} = \max\!\left(\frac{F_{\text{prefill}}}{\eta R}, \frac{W_{\text{active}}}{\beta}\right) + T_{\text{dispatch}}.
@@ -424,7 +430,7 @@ $$
 T_m = \frac{|W|+M_{\mathrm{KV}}}{\mathrm{BW}}
 $$
 
-Here $|W|$ is the weight payload, $M_{\mathrm{KV}}$ is filled KV storage,
+Here $|W|$ is one read of all resident weights, including all stored expert weights in a sparse model. Actual expert-weight traffic depends on the routes in the batch. In this expression $M_{\mathrm{KV}}$ is filled KV storage,
 and $\mathrm{BW}$ is memory bandwidth. With compute time $T_c$:
 
 $$
@@ -467,7 +473,7 @@ $$
 | $B$ | Batch size |
 | $b_{\text{elem}}$ | Bytes per element (2 for FP16/BF16) |
 
-The factor of 2 accounts for both the K and V tensors. With **Grouped-Query Attention** (GQA), $H_{\text{kv}} < H$, which reduces cache size. Llama-3 70B uses `{python} f"{_l70_kv_heads}"` KV heads vs. `{python} f"{_l70_heads}"` query heads, an `{python} f"{_l70_gqa_ratio}"`× reduction.
+This expression assumes keys and values have the same head width. If their widths differ, replace $2d_{\text{head}}$ by their sum. A latent KV cache stores one compressed latent vector and its positional-key components per layer and token. Its size follows that stored representation. With **Grouped-Query Attention** (GQA), $H_{\text{kv}} < H$, which reduces cache size. Llama-3 70B uses `{python} f"{_l70_kv_heads}"` KV heads vs. `{python} f"{_l70_heads}"` query heads, an `{python} f"{_l70_gqa_ratio}"`× reduction.
 
 ::: {.callout-tip collapse="true"}
 ## Worked Example: KV-Cache Capacity Planning
@@ -594,7 +600,7 @@ P99_{\text{request}} \approx T_{\text{base}} + P99_{\text{queue}}(Q, Q_{\text{re
 \le T_{\text{target}}
 $$
 
-The per-replica batch size $B$ comes from paged allocation in [KV Allocation and Batch Capacity](#sec-batching), so passing `mean_request_tokens` below `max_seq_len` raises the batch each replica can hold. Base latency is then evaluated at the mean request length. This is deliberately a capacity model. It does not simulate request arrivals, preemption, or scheduler internals.
+Paged KV allocation bounds how many requests can reside on one replica. The planner tests each integer batch width up to that bound and the caller’s batch limit. Each width has its own base latency at the mean request length and its own stable request rate. Among widths that meet the P99 target, the planner selects the fewest replicas and breaks ties in favor of the larger width. A tight latency target can therefore favor a batch smaller than the memory limit. The estimate assumes the stated request mix and queueing model.
 
 ### 4.7 Serving Cost Dominance
 
@@ -660,8 +666,13 @@ Source: Sustainable AI slides (Vol II, Ch 15).
 *Implemented in [`mlsysim.solvers.EconomicsModel`](api/solvers.EconomicsModel.qmd).*
 **Curriculum:** [Vol II, Ch 2: Compute Infrastructure](https://mlsysbook.ai/vol2/02_compute_infrastructure/02_compute_infrastructure.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_compute_infrastructure_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-02)
 
+Let $C$ be the hardware purchase price, $n$ its depreciation period in years, and $y$ the modeled duration in planning years (days divided by 365). For facility energy $E$, electricity price $p$, and annual maintenance rate $r$, the three cost terms are
+
 $$
-\text{TCO} = \underbrace{\frac{\text{Hardware\_Cost}}{\text{Depreciation\_Years}} \times \frac{\text{Duration\_Days}}{365}}_{\text{CapEx (prorated)}} + \underbrace{E \times \text{Electricity\_Rate}}_{\text{OpEx (power)}} + \underbrace{\text{Hardware\_Cost} \times r_{\text{maint}} \times \frac{\text{Duration\_Days}}{365}}_{\text{OpEx (maintenance)}}
+\mathrm{TCO} =
+\underbrace{Cy/n}_{\rm depreciation}
++ \underbrace{Ep}_{\rm electricity}
++ \underbrace{Cry}_{\rm maintenance}.
 $$
 
 ::: {.callout-tip collapse="true"}

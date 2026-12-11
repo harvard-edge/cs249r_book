@@ -60,7 +60,7 @@ from ...models.types import Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
 from ...core.exceptions import OOMError, SLAViolation
-from ..evaluation import SystemEvaluation, EvaluationLevel
+from ..evaluation import SystemEvaluation, EvaluationLevel, _distributed_memory_level
 
 
 class Scenario(BaseScenario):
@@ -139,20 +139,21 @@ class Scenario(BaseScenario):
 
         Notes
         -----
-        Equation: feasible = (weight_bytes <= one_accelerator_capacity) and
-        not data_stalled. Performance passes when no latency SLA is supplied or
-        modeled_latency <= sla_latency. Macro metrics come from EconomicsModel
+        Equation: modeled resident memory must fit and declared data supply must
+        meet demand. Performance requires memory fit and satisfaction of any
+        stated latency SLA. Macro metrics come from EconomicsModel
         with duration_days=365 and its other default assumptions.
 
         Assumptions: a Fleet uses DistributedModel; a HardwareNode uses
-        SingleNodeModel. The initial memory check is weights on one accelerator,
-        even for a Fleet. The single-node accounting branch constructs a one-node
+        SingleNodeModel. For a fleet, the default distributed training profile
+        provides the per-accelerator footprint. A known overflow fails the
+        check; full fleet feasibility is otherwise unassessed. The single-node accounting branch constructs a one-node
         fleet with an Ethernet_10G fabric. Declared data_rate is checked through
         DataModel. Macro status is always PASS because it has no threshold here.
 
         Excludes: validation of target_accuracy or power_budget (stored fields
         not evaluated by this method), KV-aware serving capacity, allocator
-        reserve, an explicit training-memory feasibility test at the first level,
+        reserve, user-selected distributed sharding and gradient accumulation,
         and matching macro utilization to the performance result. Solver defaults
         must be reviewed before treating the combined scorecard as a deployment.
 
@@ -182,7 +183,6 @@ class Scenario(BaseScenario):
         from ..solvers import DataModel
 
         weights = self.workload.size_in_bytes(precision=precision)
-        mem_feasible = weights <= hardware.memory.capacity
 
         # Data Pipeline Check
         data_status = "PASS"
@@ -195,32 +195,12 @@ class Scenario(BaseScenario):
             else:
                 data_summary = f" | Data Pipeline: OK ({ds.utilization * 100:.1f}%)"
 
-        feasible = mem_feasible and (data_status == "PASS")
-        f_status = "PASS" if feasible else "FAIL"
-
-        # Dynamic unit scaling for summary
-        unit = "MB" if weights < Q_("1 GB") else "GB"
-        mem_summary = (
-            f"Model fits in memory ({weights.to(unit):.1f~P} / {hardware.memory.capacity.to(unit):.1f~P})"
-            if mem_feasible
-            else f"OOM: Requires {weights.to(unit):.1f~P} but only has {hardware.memory.capacity.to(unit):.1f~P}"
-        )
-
-        l1 = EvaluationLevel(
-            level_name="Feasibility",
-            status=f_status,
-            summary=mem_summary + data_summary,
-            metrics={
-                "weight_size": weights,
-                "capacity": hardware.memory.capacity,
-                "data_stalled": data_status == "FAIL",
-            },
-        )
-
         # --- LEVEL 2: PERFORMANCE ---
         if self.is_distributed:
             solver = DistributedModel()
             perf = solver.solve(self.workload, self.system, batch_size=batch_size, precision=precision)
+            mem_feasible = perf.node_profile.feasible
+            l1 = _distributed_memory_level(perf.node_profile, hardware.memory.capacity)
             actual_latency = perf.step_latency_total
             throughput = perf.effective_throughput
             perf_metrics = {
@@ -235,6 +215,13 @@ class Scenario(BaseScenario):
             from ..solvers import SingleNodeModel
 
             perf = SingleNodeModel().solve(self.workload, self.system, batch_size=batch_size, precision=precision)
+            mem_feasible = perf.feasible
+            unit = "MB" if weights < Q_("1 GB") else "GB"
+            usage = f"{perf.memory_footprint.to(unit):.1f~P} / {hardware.memory.capacity.to(unit):.1f~P}"
+            l1 = EvaluationLevel(
+                level_name="Feasibility", status="PASS" if mem_feasible else "FAIL",
+                summary=f"Model fits in memory ({usage})" if mem_feasible else f"OOM: {usage}",
+            )
             actual_latency = perf.latency
             throughput = perf.throughput
             perf_metrics = {
@@ -244,11 +231,16 @@ class Scenario(BaseScenario):
                 "sla_latency": self.sla_latency,
             }
 
-        p_status = "PASS"
-        if self.sla_latency and actual_latency > self.sla_latency:
-            p_status = "FAIL"
+        l1.metrics.update(weight_size=weights, capacity=hardware.memory.capacity, data_stalled=data_status == "FAIL")
+        l1.summary += data_summary
+        if data_status == "FAIL":
+            l1.status = "FAIL"
 
+        meets_latency = self.sla_latency is None or actual_latency <= self.sla_latency
+        p_status = "PASS" if mem_feasible and meets_latency else "FAIL"
         p_summary = f"Latency: {actual_latency:.2f~P} (Target: {self.sla_latency or 'N/A'})"
+        if not mem_feasible:
+            p_summary += " (offload estimate; modeled footprint exceeds accelerator capacity)"
         l2 = EvaluationLevel(level_name="Performance", status=p_status, summary=p_summary, metrics=perf_metrics)
 
         # --- LEVEL 3: MACRO ---

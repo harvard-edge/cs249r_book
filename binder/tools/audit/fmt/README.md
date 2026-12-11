@@ -108,3 +108,30 @@ committed. Use the tools above for repeatable audits.
 Thin wrappers remain at the old top-level paths (`fix_fmt_precision.py`,
 `audit_prose_preview.py`, etc.) and delegate here. Prefer the `fmt/` paths for
 new scripts and docs.
+
+## Scope of the numerical checks
+
+`audit_prose.py` and `audit_prose_semantics.py` execute chapter cells and
+substitute inline Python in document order, including figure captions, footnotes, tables,
+and math. Fenced examples stay literal. JSON and text previews both return a
+nonzero exit for unresolved references. The semantic scan also fails when a
+requested source cannot be checked.
+
+`audit_lego_html.py` discovers volume pages that contain inline Python,
+including numbered chapters and front and back matter. It compares their
+computed values with archived HTML, a full-volume build, or Binder's chapter
+build. Missing HTML fails the run. The comparison preserves numeric boundaries,
+unit case, and explicit divisors. Matching text establishes that the value
+appears on the page. Repeated identical values still need a reader to confirm
+their placement. Use `audit_lego_rendered_prose.py` to test each display
+against the words immediately beside its source reference. The report
+distinguishes an absent display, a display in the wrong context, and a
+location the source wording cannot identify. Ambiguous passages and
+specialized rendered math need inspection. Incomplete coverage exits nonzero.
+
+`binder check code --scope lego-equations` checks direct division statements of
+the form `A / B = C` where each operand is a separate inline reference. It
+compares the displayed quantities, converts explicit units with MLSysIM, and
+allows the existing relative tolerance for rounded displays. A dimensional quotient needs a compatible result unit in its formatter or
+immediately after the inline reference. Surrounding verbal claims, compound
+expressions, and equations written entirely in LaTeX require separate review.

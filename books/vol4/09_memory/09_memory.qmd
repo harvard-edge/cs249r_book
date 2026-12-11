@@ -933,7 +933,8 @@ class LatchTransformStaleness:
     omega = STALE.angular_rate  # category: illustrative (wrist rate while aligning the finger)
 
     # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────────
-    R = STALE.result
+    # This first-order example holds the lateral drift rate constant.
+    R = STALE.variant(belief=STALE.belief.variant(growth_acceleration=None)).result
     dt = R.interval
     e_trans = R.drift_term
     e_rot = R.lever_term
@@ -945,7 +946,7 @@ class LatchTransformStaleness:
     check(abs(e_trans.magnitude - 0.2) < 1e-6, f"Lateral drift over one frame should be 0.20 mm, got {e_trans}.")
     check(abs(e_rot.magnitude - 0.75) < 1e-6, f"Lever-arm arc should be 0.75 mm, got {e_rot}.")
     check(e_rot > e_trans, "The lever arm must contribute more than the lateral drift.")
-    check(e_tool > e_max, "One missed frame must exceed the slot tolerance.")
+    check(e_tool > e_max, "The stale-chain error bound must exceed the slot tolerance.")
     check(abs(e_tool.magnitude - 1.05) < 1e-6, f"Total finger error should be 1.05 mm, got {e_tool}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -965,13 +966,13 @@ The vulnerability of high-precision manipulation to transform staleness becomes 
 
 The kinematic lever arm magnifies this displacement substantially. With the fingertip positioned at a distance $\LeverArmLength =$ `{python} LatchTransformStaleness.lever_str` beyond the wrist joint, an alignment rotation at angular rate $\JointAngularRate =$ `{python} LatchTransformStaleness.omega_str` sweeps the tip through an arc of $\LeverArmSweepError \approx \LeverArmLength\,\JointAngularRate\,\FiniteChange \TimeInstant =$ `{python} LatchTransformStaleness.e_rot_str`. The optical encoders register the wrist rotation correctly; the error comes from what the rotation is applied to. The cached camera-to-slot transform states where the slot sat relative to the camera at the previous frame, and the camera rides on the wrist. Application code that chains that cached transform with the current wrist pose therefore swings the computed slot along with the wrist, while the real slot, fixed in the door, stays where it was. The result is a hybrid pose that the arm never occupied.
 
-Unchecked, that stale transform displaces the estimated finger position by $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over three times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop blindly aligns the tool to an invalid target, driving the finger into the surrounding strike plate.
+If the initial offset, lateral drift, and lever-arm displacement all point in the same direction, the stale transform permits a finger-position error of $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over three times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop can accept the invalid target and drive the finger into the surrounding strike plate.
 
-::: {#fig-frame-staleness-error data-explore="original-v4-frame-staleness-error" data-explore-key="vol4:fig-frame-staleness-error" fig-env="figure" fig-pos="t" fig-cap="**Transform staleness and lever-arm error at the latch-release slot**: Illustrative finger error over one frame period, with zero ingestion delay assumed to isolate this contribution. A deployed calculation must use full capture-to-use age. The camera-to-slot edge ages by duration $\\FiniteChange \\TimeInstant$. Lateral drift at the velocity bound $\\DriftSpeedBound$ moves the finger by $\\TranslationalDriftError = \\DriftSpeedBound\\,\\FiniteChange \\TimeInstant$, while the wrist turning at $\\JointAngularRate$ swings the fingertip, a lever arm $\\LeverArmLength$ beyond it, by $\\LeverArmSweepError \\approx \\LeverArmLength\\,\\JointAngularRate\\,\\FiniteChange \\TimeInstant$. Composing the stale edge with the current wrist pose adds both to the initial error $\\InitialTrackingError$, so the finger error $\\ToolPositionError \\approx \\InitialTrackingError + \\TranslationalDriftError + \\LeverArmLength\\,\\FiniteChange\\JointAngle$ exceeds the slot tolerance $\\PositionalTaskTolerance$." fig-alt="Transform staleness at the latch-release slot. A dashed ghost arm shows the wrist and finger as dated by the stale edge at t0, with a dashed circle marking the slot tolerance r_tol around the finger. The current arm at t0 + Δt shows the wrist shifted laterally by e_trans = v_drift Δt and the link of length r_arm turned by Δθ_joint = ω Δt, which swings the finger by e_rot ≈ r_arm Δθ_joint. A red vector from the stale finger position to the current finger, labeled e_tool ≈ e_0 + e_trans + r_arm Δθ_joint, ends well outside the r_tol circle."}
+::: {#fig-frame-staleness-error data-explore="original-v4-frame-staleness-error" data-explore-key="vol4:fig-frame-staleness-error" fig-env="figure" fig-pos="t" fig-cap="**Transform staleness and lever-arm error at the latch-release slot**: Illustrative finger error over one frame period, with zero ingestion delay assumed to isolate this contribution. A deployed calculation must use full capture-to-use age. The camera-to-slot edge ages by duration $\\FiniteChange \\TimeInstant$. Lateral drift at the velocity bound $\\DriftSpeedBound$ moves the finger by $\\TranslationalDriftError = \\DriftSpeedBound\\,\\FiniteChange \\TimeInstant$, while the wrist turning at $\\JointAngularRate$ swings the fingertip, a lever arm $\\LeverArmLength$ beyond it, by $\\LeverArmSweepError \\approx \\LeverArmLength\\,\\JointAngularRate\\,\\FiniteChange \\TimeInstant$. With all three offsets aligned, composing the stale edge with the current wrist pose adds both displacements to the initial error $\\InitialTrackingError$, so the finger error $\\ToolPositionError \\approx \\InitialTrackingError + \\TranslationalDriftError + \\LeverArmLength\\,\\FiniteChange\\JointAngle$ exceeds the slot tolerance $\\PositionalTaskTolerance$." fig-alt="Transform staleness at the latch-release slot. A dashed ghost arm shows the wrist and finger as dated by the stale edge at t0, with a dashed circle marking the slot tolerance r_tol around the finger. The current arm at t0 + Δt shows the wrist shifted laterally by e_trans = v_drift Δt and the link of length r_arm turned by Δθ_joint = ω Δt, which swings the finger by e_rot ≈ r_arm Δθ_joint. A red vector from the stale finger position to the current finger, labeled e_tool ≈ e_0 + e_trans + r_arm Δθ_joint, ends well outside the r_tol circle."}
 ![](images/svg/fig09_frame_staleness_error.svg){width="62%"}
 :::
 
-The red error vector in @fig-frame-staleness-error pierces the tolerance boundary even though every underlying matrix multiplication remains numerically valid. Both the lever-arm sweep and the translational drift grow with the edge's age $\FiniteChange \TimeInstant$, so a faster or more precise clock does not help; the stale chain is wrong at any timestamp resolution. Only composing every edge at the camera frame's capture epoch, or expiring the stale edge outright, removes the error, so systems software must enforce one or the other.
+The red error vector in @fig-frame-staleness-error pierces the tolerance boundary even though every underlying matrix multiplication remains numerically valid. Both the lever-arm sweep and the translational drift grow with the edge's age $\FiniteChange \TimeInstant$, so a faster or more precise clock does not help; the stale chain is wrong at any timestamp resolution. Composing every edge at the capture epoch removes the spurious lever-arm term. The initial error and the motion since capture still count against the tolerance. If the remaining uncertainty exceeds the tolerance, the controller must expire the estimate.
 
 ::: {#psp-memory-leverage-of-staleness .callout-perspective title="The lever arm of staleness"}
 *A transform's admissible age is set at the point it serves, not at the joint it measures. The tool point drifts at roughly $\DriftSpeedBound + \LeverArmLength\JointAngularRate$, so the longer the lever arm, the sooner an edge expires, and an edge still fresh enough to locate the wrist can be too old to locate the tool center point.*
@@ -2343,7 +2344,8 @@ class LatchSlotBelief:
     overshoot = R.overshoot
     t_extra = R.overrun
     dt_frame = LatchTransformStaleness.dt
-    e_one_frame = Scenarios.LatchSlotStaleWristTransform.result.same_epoch_error
+    transform = Scenarios.LatchSlotStaleWristTransform.result
+    e_one_frame = transform.same_epoch_error
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_exp.magnitude - 65.9) < 0.05, f"Latch-slot expiry should be 65.9 ms, got {t_exp}.")
@@ -2352,7 +2354,11 @@ class LatchSlotBelief:
     check(abs(t_linear.magnitude - 75.0) < 1e-9, f"Constant-velocity horizon should be 75 ms, got {t_linear}.")
     check(abs(e_linear.magnitude - 1.1406) < 1e-3, f"Bound at the constant-velocity horizon should be 1.141 mm, got {e_linear}.")
     check(t_extra.magnitude > 0, "The constant-velocity rule must admit the belief past its bounded deadline.")
-    check(e_one_frame < e_max < LatchTransformStaleness.e_tool, "Consistent-epoch composition must fit the slot where the chimeric chain did not.")
+    check(e_one_frame < e_max < transform.total, "Consistent-epoch composition must fit the slot where the chimeric chain did not.")
+    check(
+        abs((transform.total - e_one_frame - transform.lever_term).to("mm").magnitude) < 1e-9,
+        "Both compositions must use the same belief-growth law.",
+    )
     check(
         abs(eps_sync.to(millisecond).magnitude - 0.2) < 1e-9, f"Clock-conversion bound should match the perception contract's 0.2 ms, got {eps_sync}."
     )
@@ -2375,6 +2381,7 @@ class LatchSlotBelief:
     t_extra_str = fmt_qty_int(t_extra, millisecond)
     eps_sync_str = fmt_latency(eps_sync, unit=millisecond, precision=1)
     e_one_frame_str = fmt_length(e_one_frame, unit=millimeter, precision=2)
+    e_stale_str = fmt_length(transform.total, unit=millimeter, precision=2)
 
     _e0 = fmt_magnitude(e0, millimeter, precision=1)
     _v = fmt_magnitude(v_drift, millimeter / second, precision=0)
@@ -2396,7 +2403,7 @@ class LatchSlotBelief:
 
 Throughout that blind insertion, the finger must remain aligned within `{python} LatchSlotBelief.e_max_str` of the slot centerline, defining the mechanical task clearance $\PositionalTaskTolerance$. The other bounds carry over from the missed-frame scenario in @sec-memory-reference-frames: an initial position error $\InitialTrackingError \le$ `{python} LatchSlotBelief.e0_str` and an unobserved velocity drift $\DriftVelocityBound \le$ `{python} LatchSlotBelief.v_drift_str`. During occlusion, dynamic disturbances add an unmodeled acceleration bounded by $\DisturbanceAccelerationBound \le$ `{python} LatchSlotBelief.a_dist_str`. Under these bounds the error grows quadratically from $\InitialTrackingError$ and meets $\PositionalTaskTolerance$ at the invalidation horizon $\BeliefInvalidationHorizon =$ `{python} LatchSlotBelief.t_exp_str` (@fig-uncertainty-growth). A constant-velocity estimate rises more slowly. It continues to admit motion after the bounded model expires, until its own error estimate reaches the clearance at `{python} LatchSlotBelief.t_linear_str`.
 
-Because the belief representation transforms the slot relative to the wrist pose at its exact capture epoch, which resolves the coordinate staleness analyzed in @sec-memory-reference-frames, the growth law in @eq-mem-occlusion-expansion is freed from lever-arm rotational compounding. Position error expands solely through drift velocity and disturbance acceleration. Over a single `{python} LatchTransformStaleness.dt_str` frame interval, this formulation limits position error to `{python} LatchSlotBelief.e_one_frame_str`, compared to `{python} LatchTransformStaleness.e_tool_str` under an uncoordinated coordinate transform chain. Eliminating lever-arm extrapolation error allows the manipulation system to bridge brief sensor dropouts reliably where an unaligned pipeline would fail immediately.
+Transforming the slot relative to the wrist at its capture epoch removes the lever-arm error analyzed in @sec-memory-reference-frames. Both compositions still accumulate drift and disturbance acceleration under @eq-mem-occlusion-expansion. Over one `{python} LatchTransformStaleness.dt_str` frame interval, those terms bring the same-epoch error bound to `{python} LatchSlotBelief.e_one_frame_str`. Pairing the stale camera edge with the current wrist pose adds the lever-arm displacement and raises the bound to `{python} LatchSlotBelief.e_stale_str`, beyond the slot tolerance.
 
 Evaluating this bounded growth model with the scenario parameters yields `{python} LatchSlotBelief.growth_math`, where elapsed time $\FiniteChange \TimeInstant$ is in seconds and error $\BeliefErrorBound(\FiniteChange \TimeInstant)$ is in millimeters. Setting $\BeliefErrorBound(\FiniteChange \TimeInstant) = \PositionalTaskTolerance$ produces the quadratic characteristic equation `{python} LatchSlotBelief.quad_math`. The positive real root establishes an invalidation horizon of $\BeliefInvalidationHorizon =$ `{python} LatchSlotBelief.t_exp_str`. Motion plans relying on this visual estimate must complete or transition to a qualified fallback before this deadline, with deceleration commands dispatched in advance.
 
@@ -2631,7 +2638,7 @@ Every deadline in @tbl-09-belief-decay-horizons comes from a growth law, a toler
 
 - [ ] **Expiry estimate**: If the coworker's tolerance tightened from `{python} ExpiryCheckpoint.cw_e_max_str` to `{python} ExpiryCheckpoint.cw_e_max_new_str`, with the same initial error and walking speed, what would its invalidation horizon be, and where would the row then fall relative to the latch-slot finger?
 - [ ] **Horizon vs. timeout**: Can you explain why a single staleness timeout for every belief must over-admit some rows of the table and under-admit others?
-- [ ] **Common-epoch composition**: Can you explain why the same finger misses the slot after one stale frame on a hand-composed chain yet stays within it for several frames when the slot is chained against the wrist pose of its own capture epoch?
+- [ ] **Common-epoch composition**: Can you explain why the stale chain loses its clearance guarantee after one frame, while the same-epoch error bound fits the slot for several frames?
 - [ ] **Representation choice**: Can you explain why the local snapshot is a Euclidean distance field, and which resource, rather than lookup time, then limits its voxel pitch?
 - [ ] **Map revisions**: Can you explain why a loop closure can misplace a remembered cell whose evidence epoch still passes every age check?
 

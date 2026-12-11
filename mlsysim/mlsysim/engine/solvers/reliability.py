@@ -163,7 +163,8 @@ class FailureIntervalModel(ForwardModel):
         n_components : int
             Positive number of independent components.
         run_duration : Quantity
-            Positive observation duration in time units.
+            Nonnegative observation duration in time units. A zero-duration run
+            has zero expected failures and the same per-day rate.
 
         Returns
         -------
@@ -204,7 +205,7 @@ class FailureIntervalModel(ForwardModel):
         return FailureIntervalResult(
             interval=interval,
             expected_failures=expected,
-            failures_per_day=expected / run.to("day").magnitude,
+            failures_per_day=(Q_(1, "day") / interval).to("").magnitude,
         )
 
 

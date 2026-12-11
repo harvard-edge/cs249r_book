@@ -896,6 +896,20 @@ def test_paired_comparison_and_published_newcombe_examples():
     assert lo == pytest.approx(-0.0351, abs=5e-05) and hi == pytest.approx(0.0351, abs=5e-05)
     assert calc_mcnemar_exact_two_sided(0, 0) == 1.0
 
+@pytest.mark.parametrize("candidate_only, baseline_only", [(12, 18), (12, 15)])
+def test_unchanged_effect_cannot_clear_a_noninferiority_margin(candidate_only, baseline_only):
+    pairs = 150
+    case = Scenarios.RepairCandidatePairedComparison.variant(
+        both=70, candidate_only=candidate_only, baseline_only=baseline_only,
+        neither=pairs - 70 - candidate_only - baseline_only, tolerance=0.02,
+    )
+    r = case.result
+    assert r.difference == (candidate_only - baseline_only) / pairs
+    assert r.difference <= -case.tolerance and not r.noninferior
+    assert r.model_dump()["pairs_if_gain_holds"] is None
+    assert r.pairs_if_no_gain > 0
+
+
 def test_leaderboards_and_selection_cost():
     assert (Scenarios.TwoTaskTypeConsistency.result) is not None
     assert (Scenarios.CappedCandidateSelection.result) is not None
@@ -974,10 +988,40 @@ def test_warehouse_jerk_limited_stop_matches_finished_budget():
     assert base.stop_distance.m_as('mm') == pytest.approx(budget.stop_distance.m_as('mm'))
     assert base.jerk_ramp_travel.m_as('mm') == pytest.approx(budget.jerk_ramp_travel.m_as('mm'))
 
+@pytest.mark.parametrize("joint_limit", [0.25, 0.30])
+def test_weakest_direction_checks_each_joint_component(joint_limit):
+    import numpy as np
+    from mlsysim import Q_
+    from mlsysim.solvers import TwoLinkJointRateModel
+
+    # Direct construction at a right angle with two half-meter links.
+    _, singular, right = np.linalg.svd([[-0.5, -0.5], [0.5, 0.0]])
+    speed, damping = 0.1, 0.05
+    exact = np.abs(right[-1] * speed / singular[-1])
+    damped = np.abs(right[-1] * speed * singular[-1] / (singular[-1]**2 + damping**2))
+    r = TwoLinkJointRateModel().solve(Q_("0.5 m"), Q_("0.5 m"), Q_("90 deg"), Q_(speed, "m/s"),
+                                      Q_(joint_limit, "rad/s"), Q_(damping, "m"))
+    assert r.exceeds_joint_limit == bool(max(exact) > joint_limit)
+    assert r.damped_exceeds_joint_limit == bool(max(damped) > joint_limit)
+
+
+def test_transform_epoch_comparison_holds_the_belief_growth_fixed():
+    from mlsysim import Q_
+    case = Scenarios.LatchSlotStaleWristTransform
+    fixed = case.variant(angular_rate=Q_("0 rad/s")).result
+    assert fixed.total == fixed.same_epoch_error
+    assert fixed.drift_term > case.belief.growth_rate * fixed.interval
+    assert case.result.total == case.variant(angular_rate=-case.angular_rate).result.total
+    assert case.result.total == case.result.same_epoch_error + case.result.lever_term
+
+
 def test_repair_agent_failure_triage():
     r = Scenarios.RepairAgentFailureTriage.result
     assert r.failures == 3000 and r.removed == {'interface': 2100, 'runtime': 600}
     assert r.training_tokens.to('token').magnitude == 36864000
+    split = Scenarios.RepairAgentFailureTriage.variant(runs=10, failure_rate=0.3, probe_shares={"a": 0.5, "b": 0.5}).result
+    assert split.removed == {"a": 2, "b": 1}
+    assert sum(split.removed.values()) == split.system_failures == split.failures - split.residual
 
 def test_trajectory_minhash_screen():
     m = Scenarios.TrajectoryMinHashScreen
@@ -1187,7 +1231,11 @@ def test_fault_campaign_statistics():
     assert r.failure_probability == pytest.approx(1.7652032e-09, rel=1e-06)
     assert r.n_levels == 4 and r.proposal_mean.m_as('ms') == pytest.approx(105.775)
     assert math.ceil(r.importance_runs) == 2709 and round(r.effective_sample_size) == 250
-    assert r.zero_failure_runs == 1697103349 and r.monte_carlo_runs == pytest.approx(56650700000.0, rel=1e-05)
+    # The binomial probability of observing no failures first falls below
+    # the prescribed tail mass at the chosen integer budget.
+    log_survival = math.log1p(-r.failure_probability)
+    assert r.zero_failure_runs * log_survival <= math.log1p(-q.confidence) < (r.zero_failure_runs - 1) * log_survival
+    assert r.monte_carlo_runs == pytest.approx(56650700000.0, rel=1e-05)
     assert 0 <= r.proposal_penalty < 0.001 and r.proposal_failure_share == pytest.approx(0.3856867, rel=1e-06)
     p = Scenarios.WarehouseQueueDelayChargedSpareExhaustion.result.failure_probability
     assert p == pytest.approx(math.exp(-37.46428 / 5), rel=1e-09)

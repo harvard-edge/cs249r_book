@@ -216,3 +216,49 @@ def test_batch_optimizer_rejects_invalid_queue_or_search_inputs(name, bad):
     inputs[name] = bad
     with pytest.raises(ValueError, match=name):
         BatchingOptimizer().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, **inputs)
+
+
+@pytest.mark.parametrize("qps,target_ms,cap,replica_limit", [
+    (0.01, 150, 1, 4), (0.01, 150, 8, 4), (5, 250, 8, 4),
+    (10, 550, 8, 4), (10, 550, 8, 1), (100, 1000, 8, 2), (0.01, 50, 8, 4),
+])
+def test_serving_planner_minimizes_replicas_over_admissible_batches(qps, target_ms, cap, replica_limit):
+    model, hardware = Models.Language.Llama3_8B, Hardware.Cloud.H100
+    length = 2048
+    params = model.parameters.m_as("count")
+    # A one-output request ends at prefill. Count dense linear operations and
+    # the two causal attention products, then compare to one read of all weights.
+    ops = 2 * params * length + 2 * model.layers * model.heads * model.head_width * length**2
+    compute_s = ops / (0.5 * hardware.compute.peak_flops.m_as("flop/s"))
+    read_s = 2 * params / hardware.memory.bandwidth.m_as("byte/s")
+    candidates = []
+    for batch in range(1, cap + 1):
+        base = max(batch * compute_s, read_s) + hardware.dispatch_tax.m_as("s")
+        rate = batch / base
+        load = qps / rate
+        for replicas in range(1, replica_limit + 1):
+            if load >= replicas:
+                continue
+            # Sum the birth-death probabilities through the finite prefix and
+            # geometric tail directly. The queue solver uses an Erlang-B recurrence.
+            tail = load**replicas / (math.factorial(replicas) * (1 - load / replicas))
+            prefix = sum(load**i / math.factorial(i) for i in range(replicas))
+            p_wait = tail / (prefix + tail)
+            wait = max(0, math.log(p_wait / 0.01) / (replicas * rate - qps))
+            p99 = base + wait
+            if p99 <= target_ms / 1000:
+                candidates.append((replicas, -batch, p99, rate))
+
+    result = ServingCapacityModel().solve(
+        model, hardware, qps=qps, target_p99_latency_ms=target_ms,
+        max_seq_len=length, output_tokens=1, max_batch_size=cap, max_replicas=replica_limit,
+    )
+    assert result.feasible == bool(candidates)
+    if candidates:
+        replicas, neg_batch, p99, rate = min(candidates)
+        assert (result.required_replicas, result.active_batch_size) == (replicas, -neg_batch)
+        assert result.estimated_p99_latency.m_as("s") == pytest.approx(p99)
+        assert result.per_replica_qps_capacity == pytest.approx(rate)
+    else:
+        assert result.required_replicas == replica_limit
+        assert result.estimated_p99_latency.m_as("ms") > target_ms

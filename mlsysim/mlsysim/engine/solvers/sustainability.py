@@ -441,7 +441,9 @@ class EmbodiedPaybackModel(ForwardModel):
         -------
         EmbodiedPaybackResult
             Saved power in kW, daily energy in kWh, daily avoided carbon in kg, and per-
-            grid payback times in days.
+            grid payback times in days. A zero manufacturing charge is
+            recovered immediately. Positive manufacturing carbon with zero
+            avoided emissions has infinite payback time.
 
         Notes
         -----
@@ -469,7 +471,15 @@ class EmbodiedPaybackModel(ForwardModel):
         saved_power = (device_power * saved_fraction).to("kW")
         per_day = (saved_power * _DAY).to("kWh")
         avoided = {k: (per_day * g).to("kg") for k, g in intensities.items()}
-        payback = {k: (embodied / a * _DAY).to("day") for k, a in avoided.items()}
+        embodied_kg = embodied.m_as("kg")
+        validate_nonnegative(embodied_kg, "embodied")
+        validate_nonnegative(device_power, "device_power")
+        payback = {}
+        for grid, daily_saving in avoided.items():
+            if daily_saving:
+                payback[grid] = (embodied / daily_saving * _DAY).to("day")
+            else:
+                payback[grid] = _Q(0.0 if embodied_kg == 0 else math.inf, "day")
         return EmbodiedPaybackResult(
             saved_power=saved_power, saved_energy_per_day=per_day, avoided_per_day=avoided, payback=payback
         )

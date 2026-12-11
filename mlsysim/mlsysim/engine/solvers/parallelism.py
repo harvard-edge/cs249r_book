@@ -111,6 +111,7 @@ class ParallelLayoutModel(ForwardModel):
         Equation: T = compute/(1-bubble) + communication - min(overlap_fraction communication, compute); bubble=(PP-1)/(microbatches+PP-1).
 
         Assumptions: a bandwidth-only ring with equal partitions and mixed-precision Adam.
+        Sparse training counts active parameters for compute and all parameters for state and gradient synchronization.
 
         Excludes: Activation memory, runtime workspaces, and detailed pipeline schedules.
 
@@ -144,8 +145,8 @@ class ParallelLayoutModel(ForwardModel):
             validate_positive(device_memory, "device_memory")
         bubble = calc_pipeline_bubble(pp_size, microbatches)
         n = tp_size * pp_size * dp_size
-        p = model.parameters.to(param).magnitude
-        step_flops = Q_(flops_per_param_token * p * batch_tokens, "flop")
+        active_params = model.effective_compute_parameters.to(param).magnitude
+        step_flops = Q_(flops_per_param_token * active_params * batch_tokens, "flop")
         compute = _round_to((step_flops / (n * peak_flops * local_efficiency)).to("second"),
                             window_resolution)
         if compute.magnitude == 0:
@@ -425,7 +426,7 @@ class TensorParallelLayerModel(ForwardModel):
         -----
         Equation: Compute = 2(P/L) tokens/(TP peak efficiency); bytes = collectives tokens hidden_dim FP16_bytes 2(TP-1)/TP.
 
-        Assumptions: Equal parameter share per layer and FP16 activation collectives.
+        Assumptions: Equal active parameter share per layer and FP16 activation collectives.
 
         Excludes: Attention quadratic work, startup, overlap scheduling, and capacity.
 
@@ -442,7 +443,8 @@ class TensorParallelLayerModel(ForwardModel):
         >>> r.transfer_times['link'].m_as('ms') > 0
         True
         """
-        flops = Q_(2 * (model.parameters.to(param).magnitude / model.layers) * tokens, "flop")
+        active_params = model.effective_compute_parameters.to(param).magnitude
+        flops = Q_(2 * (active_params / model.layers) * tokens, "flop")
         compute = (flops / tp_size / (peak_flops * local_efficiency)).to("ms")
         layer_bytes = (collectives_per_layer * tokens * model.hidden_dim * BYTES_FP16
                        * calc_ring_allreduce_data_factor(tp_size))

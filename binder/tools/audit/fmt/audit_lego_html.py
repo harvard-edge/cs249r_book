@@ -7,9 +7,8 @@ For each QMD chapter with archived HTML under ``html-audit/<vol>/``:
 2. Group ``{python} Class.attr`` refs by class (LEGO focal point).
 3. Resolve each output from Python.
 4. Check rendered HTML:
-   - ``*_str`` plain outputs: literal substring in narrative HTML text.
-   - ``*_math`` / ``*_eq`` / ``MarkdownStr``: key numeric tokens appear in HTML
-     (math renders as LaTeX spans, not plain strings).
+   - Match complete plain quantities with their case-sensitive units.
+   - Match math expressions after normalizing Quarto delimiters and common LaTeX glyphs.
 
 Usage (repo root)::
 
@@ -24,6 +23,7 @@ import json
 import re
 import sys
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 try:
@@ -31,68 +31,50 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("audit_lego_html.py requires beautifulsoup4") from exc
 
-from cell_exec import exec_cell_code, make_exec_namespace, setup_headless_matplotlib
+from audit_prose import INLINE_PY as INLINE, evaluate_qmd
+from cell_exec import qmd_blocks, setup_headless_matplotlib
+from visible_text import to_visible
 
 setup_headless_matplotlib()
 
-CELL_START = re.compile(r"^```\{python\}")
-CELL_END = re.compile(r"^```\s*$")
-INLINE = re.compile(r"`\{python\}\s+([A-Za-z_][\w.]*)`")
 CLASS = re.compile(r"^class\s+(\w+)", re.M)
 LEGO_MARK = re.compile(
     r"#\s*[│┌].*LEGO"
     r"|#\s*│\s*(?:Context|Goal|Scope|Show|How):"
     r"|#.*\b4\.\s*OUTPUT\b"
 )
-NUM_TOKEN = re.compile(r"\d[\d,]*\.?\d*")
 
-CHAPTER_LIST = {
-    "vol1": [
-        "introduction", "02_system_paradigms", "ml_lifecycle", "data_engineering", "nn_computation",
-        "nn_architectures", "frameworks", "training", "data_selection", "model_compression",
-        "hw_acceleration", "benchmarking", "model_serving", "ml_ops", "responsible_engr",
-        "conclusion", "appendix_algorithm", "appendix_assumptions",
-        "appendix_data", "appendix_machine",
-    ],
-    "vol2": [
-        "introduction", "compute_infrastructure", "network_fabrics", "data_storage",
-        "collective_communication", "distributed_training", "fault_tolerance",
-        "fleet_orchestration", "performance_engineering", "inference", "edge_intelligence",
-        "ops_scale", "security_privacy", "robust_ai", "sustainable_ai", "responsible_ai",
-        "conclusion", "appendix_dam", "appendix_fleet", "appendix_communication",
-        "appendix_reliability", "appendix_inference", "appendix_c3",
-        "appendix_assumptions",
-    ],
-}
+
+def _chapter_name_matches(vol: str, name: str, slug: str) -> bool:
+    short = re.sub(r"^\d+_", "", name)
+    return slug in (f"{vol}/{name}", f"{vol}/{short}")
 
 
 def _chapter_paths(root: Path) -> list[tuple[str, str, Path, Path]]:
-    """Return ``(vol, name, qmd, html)`` for every chapter in ``CHAPTER_LIST``.
-
-    Appendix QMDs live under ``books/<vol>/backmatter/``. The HTML path prefers
-    ``books/_build/html-audit/<vol>/<name>.html`` and falls back to the Quarto
-    build output under ``books/_build/html-<vol>/contents/``. Existence of the
-    returned paths is not checked.
-    """
-    out: list[tuple[str, str, Path, Path]] = []
-    for vol, names in CHAPTER_LIST.items():
-        for name in names:
-            if name.startswith("appendix_"):
-                qmd = root / f"books/{vol}/backmatter/{name}.qmd"
-            else:
-                qmd = root / f"books/{vol}/{name}/{name}.qmd"
-            html = root / f"books/_build/html-audit/{vol}/{name}.html"
-            if not html.is_file():
-                if name.startswith("appendix_"):
-                    html = (
-                        root
-                        / f"books/_build/html-{vol}/contents/{vol}/backmatter/{name}.html"
-                    )
-                else:
-                    html = (
-                        root
-                        / f"books/_build/html-{vol}/contents/{vol}/{name}/{name}.html"
-                    )
+    """Discover volume pages with inline Python and locate their archived or live HTML."""
+    books = root / "books"
+    out = []
+    for volume in sorted(books.glob("vol[0-9]*")):
+        if not re.fullmatch(r"vol\d+", volume.name) or not volume.is_dir():
+            continue
+        for qmd in sorted(volume.rglob("*.qmd")):
+            # Quarto partials have no standalone HTML page.
+            if qmd.name.startswith("_"):
+                continue
+            lines = qmd.read_text(encoding="utf-8").splitlines()
+            if not any(kind == "prose" and INLINE.search(line) for kind, _, line in qmd_blocks(lines)):
+                continue
+            vol = volume.name
+            name = qmd.stem
+            archive = books / "_build/html-audit" / vol
+            build = books / "_build" / f"html-{vol}"
+            relative_html = qmd.relative_to(books).with_suffix(".html")
+            live = build / relative_html
+            short = re.sub(r"^\d+_", "", name)
+            # Binder places single- and multi-chapter builds under chapters/<selection>.
+            candidates = [archive / f"{name}.html", archive / f"{short}.html", live]
+            candidates.extend((build / "chapters").glob(f"*/{relative_html}"))
+            html = max((p for p in candidates if p.is_file()), key=lambda p: p.stat().st_mtime_ns, default=live)
             out.append((vol, name, qmd, html))
     return out
 
@@ -101,131 +83,99 @@ def _exec_cells(qmd: Path) -> tuple[dict, set[str], str | None]:
     """Exec a chapter's python cells in order in one shared namespace.
 
     Returns ``(namespace, lego_classes, error)``. ``lego_classes`` holds the
-    first top-level class defined in each cell that carries a LEGO marker.
+    top-level classes defined in cells that carry a LEGO marker.
     Execution stops at the first failing cell, whose exception text is
     returned as ``error``; otherwise ``error`` is None.
     """
     lines = qmd.read_text(encoding="utf-8").splitlines()
-    ns = make_exec_namespace()
-    lego: set[str] = set()
-    in_cell = False
-    buf: list[str] = []
-    for line in lines:
-        if CELL_START.match(line):
-            in_cell = True
-            buf = []
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            code = "\n".join(buf)
-            is_lego = bool(LEGO_MARK.search(code))
-            m = CLASS.search(code)
-            cls = m.group(1) if m else None
-            try:
-                exec_cell_code(code, ns)
-            except Exception as exc:
-                return ns, lego, str(exc)
-            if cls and is_lego:
-                lego.add(cls)
-            continue
-        if in_cell:
-            buf.append(line)
-    return ns, lego, None
+    lego = set()
+    try:
+        _, displays = evaluate_qmd(lines)
+        for kind, _, code in qmd_blocks(lines):
+            if kind == "python" and LEGO_MARK.search(code):
+                lego.update(CLASS.findall(code))
+    except RuntimeError as exc:
+        return {}, lego, str(exc)
+    return displays, lego, None
+
+
+def _display_kind(ref: str) -> str:
+    return "math" if re.search(r"(?:_math|_eq|_frac|_eqn_str)(?:\[.*\])?$", ref) else "plain"
 
 
 def _resolve(ref: str, ns: dict) -> tuple[str, str]:
     """Resolve dotted *ref* from *ns* and return ``(str(value), kind)``.
 
     ``kind`` is ``"math"`` for names ending in ``_math``, ``_eq``, ``_frac``, or
-    ``_eqn_str`` and ``"plain"`` otherwise. Raises ``KeyError`` or
-    ``AttributeError`` when the ref does not exist.
+    ``_eqn_str`` and ``"plain"`` otherwise. Evaluation failures propagate.
     """
-    parts = ref.split(".")
-    obj = ns[parts[0]]
-    for part in parts[1:]:
-        obj = getattr(obj, part)
-    kind = "math" if ref.endswith(("_math", "_eq", "_frac", "_eqn_str")) else "plain"
-    return str(obj), kind
+    obj = eval(ref, ns)  # noqa: S307 - the chapter cells run in this namespace
+    return str(obj), _display_kind(ref)
 
 
 def _html_narrative(html: Path) -> str:
     """Return the whitespace-collapsed text of ``<main>`` (or ``<body>``) without script, style, pre, or code."""
     soup = BeautifulSoup(html.read_text(encoding="utf-8"), "html.parser")
     main = soup.find("main") or soup.body
+    if main is None:
+        return ""
     for tag in main(["script", "style", "pre", "code"]):
         tag.decompose()
     return " ".join(main.get_text(separator=" ").split())
 
 
 def _normalize(s: str) -> str:
-    """Reduce *s* to a lowercase comparison key for LaTeX-vs-HTML matching.
-
-    Drops dollar signs, backslashes, braces, commas, tildes, and approximately
-    signs; maps dashes to ``-``, ``×`` to ``x``, ``÷`` to ``/``, and subscript
-    two to ``2``; joins ``co 2`` into ``co2``; and collapses whitespace.
-    """
-    s = (
-        s.replace("\\$", "$")
-        .replace("$", "")
-        .replace("\\", "")
-        .replace("{", "")
-        .replace("}", "")
-        .replace(",", "")
-        .replace("~", "")
-        .replace("--", "-")
-        .replace("–", "-")
-        .replace("—", "-")
-        .replace("\u00d7", "x")
-        .replace("×", "x")
-        .replace("\u2248", "")
-        .replace("≈", "")
-        .replace("÷", "/")
-        .replace("\u2082", "2")  # CO₂ subscript
-        .replace("₂", "2")
-        .lower()
-    )
-    s = re.sub(r"co\s*2", "co2", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+    """Canonicalize grouping, whitespace and Quarto's typographic minus."""
+    s = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", s)
+    return " ".join(s.replace("−", "-").replace(r"\$", "$").split())
 
 
-def _plain_in_html(value: str, ht: str) -> bool:
-    """Return True if a plain output appears in the HTML text.
-
-    Tries the value as given, without commas, without surrounding ``$``, and
-    normalized, each literally and after normalizing both sides. A blank value
-    counts as found.
-    """
-    if not value.strip():
-        return True
-    candidates = [
-        value.strip(),
-        value.strip().replace(",", ""),
-        value.strip().lstrip("$").rstrip("$"),
-        _normalize(value),
-    ]
-    norm_ht = _normalize(ht)
-    return any(c and (c in ht or _normalize(c) in norm_ht) for c in candidates)
+@lru_cache(maxsize=4096)
+def _comparison_text(text: str, math: bool) -> str:
+    if math:
+        for delimiter in (r"\(", r"\)", r"\[", r"\]"):
+            text = text.replace(delimiter, " ")
+        text = to_visible(text)
+    return _normalize(text)
 
 
-def _math_in_html(value: str, ht: str) -> bool:
-    """Math outputs: require key LaTeX fragments or numeric literals in HTML."""
-    norm_ht = _normalize(ht)
-    # Pure-formula outputs (no standalone numbers): match distinctive substrings.
-    stripped = value.strip().lstrip("$").rstrip("$")
-    if stripped and not NUM_TOKEN.findall(stripped.replace(",", "")):
-        for frag in re.split(r"[=\\{}]+", stripped):
-            frag = frag.strip().lower()
-            if len(frag) >= 4 and frag in norm_ht:
-                return True
-    signed = re.findall(r"-?\d+(?:\.\d+)?", value.replace(",", ""))
-    nums = NUM_TOKEN.findall(value.replace(",", ""))
-    sig = list(dict.fromkeys(signed + nums))
-    sig = [n for n in sig if n and (n.lstrip("-") not in {"0", "1", "2"} or len(n.lstrip("-")) > 1 or n.startswith("-"))]
-    if not sig:
-        chunk = re.sub(r"[^a-zA-Z0-9.%+-]", "", _normalize(value))
-        return bool(chunk and chunk[:12] in norm_ht)
-    return all(n.replace(",", "") in norm_ht or n in ht for n in sig)
+def _html_matches(value: str, kind: str, ht: str, tail: str = "", prefix: str = ""):
+    """Find a complete case-sensitive display; respect a divisor supplied by the source."""
+    # "8 GB" must not accidentally match "18 GB", "8 Gb" or "8 GB/s".
+    # If the *source* appends "/month" or divides by another inline value,
+    # that slash belongs to the reader-visible expression.
+    per_unit = re.match(r"/[\w-]+", tail)
+    if per_unit:
+        value += per_unit[0]
+    division = tail.startswith("/`{python}")
+    compound = re.search(r"(\b\w+)-$", prefix)
+    contains_math = kind == "math" or re.search(r"(?<!\\)\$[^$]+(?<!\\)\$", value)
+    for math in ([False, True] if contains_math else [False]):
+        needle = _comparison_text(value, math)
+        if not needle:
+            continue
+        left = r"(?<![\w.+-])" if needle[0].isdigit() else r"(?<!\w)"
+        if compound and needle[0].isdigit():
+            left = rf"(?<={re.escape(compound[1])}-)"
+        right = r"(?=/)" if division else r"(?![\w/]|\.\d)"
+        haystack = _comparison_text(ht, math)
+        for match in re.finditer(left + re.escape(needle) + right, haystack):
+            yield haystack, match
+
+
+def _match_html(value: str, kind: str, ht: str, tail: str = "", prefix: str = "") -> bool:
+    return next(_html_matches(value, kind, ht, tail, prefix), None) is not None
+
+
+def _ref_tails(lines, displays):
+    """Group occurrence-time displays by ref and the source-owned divisor."""
+    by_class = defaultdict(dict)
+    for kind, n, line in qmd_blocks(lines):
+        if kind == "prose":
+            for m in INLINE.finditer(line):
+                key = (m[1], displays[n, m.start()])
+                by_class[m[1].split(".")[0]].setdefault(key, set()).add((line[:m.start()], line[m.end():]))
+    return by_class
 
 
 def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
@@ -233,7 +183,7 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
 
     Refs are grouped by class (first dotted component) together with any
     LEGO-marked classes. Plain refs pass on a plain match (or a math match when
-    the value contains ``$``); math refs pass on ``_math_in_html``. A class with
+    the value contains math delimiters); math refs allow glyph normalization. A class with
     no prose refs is recorded as ``NO_REFS`` and does not fail the chapter.
     Returns a row dict whose ``status`` is ``NO_QMD``, ``NO_HTML``,
     ``EXEC_FAIL`` (with ``error``), ``PASS``, or ``FAIL``, plus per-class blocks.
@@ -246,17 +196,14 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
         row["status"] = "NO_HTML"
         return row
 
-    ns, lego, err = _exec_cells(qmd)
+    displays, lego, err = _exec_cells(qmd)
     if err:
         row["status"] = "EXEC_FAIL"
         row["error"] = err
         return row
 
     ht = _html_narrative(html)
-    refs_by_class: dict[str, set[str]] = defaultdict(set)
-    for m in INLINE.finditer(qmd.read_text(encoding="utf-8")):
-        refs_by_class[m.group(1).split(".")[0]].add(m.group(1))
-
+    refs_by_class = _ref_tails(qmd.read_text(encoding="utf-8").splitlines(), displays)
     classes = sorted(set(lego) | set(refs_by_class.keys()))
     blocks: list[dict] = []
     chapter_ok = True
@@ -275,20 +222,15 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
             continue
 
         block_ok = True
-        for ref in refs:
+        for ref, val in refs:
             entry = {"ref": ref}
-            try:
-                val, kind = _resolve(ref, ns)
-            except Exception as exc:
-                entry.update({"status": "RESOLVE_FAIL", "error": str(exc)})
+            if val.startswith("<MISSING:"):
+                entry.update({"status": "RESOLVE_FAIL", "error": val})
                 block_ok = False
                 block["refs"].append(entry)
                 continue
-
-            if kind == "plain":
-                found = _plain_in_html(val, ht) or ("$" in val and _math_in_html(val, ht))
-            else:
-                found = _math_in_html(val, ht)
+            kind = _display_kind(ref)
+            found = all(_match_html(val, kind, ht, tail, prefix) for prefix, tail in refs_by_class[cls][ref, val])
             entry.update({
                 "kind": kind,
                 "expected_preview": val[:100],
@@ -316,8 +258,7 @@ def main() -> int:
 
     The report always goes to ``--report`` or
     ``books/_build/html-audit/lego_html_verify_report.json``. With ``--json``
-    the full report is printed and the exit code is 0 regardless of results;
-    otherwise returns 1 if any chapter is not ``PASS``, else 0.
+    the full report is printed. Empty coverage and non-passing chapters fail in either mode.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Print full JSON report")
@@ -333,7 +274,7 @@ def main() -> int:
 
     if args.json:
         print(json.dumps(report, indent=2))
-        return 0
+        return int(not report or any(r["status"] != "PASS" for r in report))
 
     total = len(report)
     ch_pass = sum(1 for r in report if r["status"] == "PASS")
@@ -357,7 +298,7 @@ def main() -> int:
         n = r.get("lego_blocks", 0)
         print(f"PASS {r['vol']}/{r['chapter']}: {n} LEGO blocks, all refs found in HTML")
 
-    return 0 if ch_pass == total else 1
+    return 0 if total and ch_pass == total else 1
 
 
 if __name__ == "__main__":

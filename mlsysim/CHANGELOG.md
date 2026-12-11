@@ -65,6 +65,11 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 
 ### Other behavior changes
 
+- Rate formatters convert Pint quantities to the requested output units.
+  Percentage formatters preserve small nonzero probabilities and small gaps
+  from 100 percent. An explicit precision that erases either distinction
+  raises an error. Integer and unscaled count formatters preserve exact
+  integer inputs beyond binary floating-point precision.
 - Data-parallel communication is no longer divided by the number of
   gradient-accumulation steps, because the node step already covers every
   microstep. Step times with accumulation rise accordingly.
@@ -86,6 +91,41 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 - `calc_fleet_tco` treats a Pint duration by its physical length in any
   unit, so `Q_(1, "year")` is a 365.25-day year, the same as 12 months.
   A bare number of years still means 365-day years.
+
+### Training, serving, and capacity estimates
+
+- Sparse Transformer training uses the parameters active per token for
+  arithmetic. All stored parameters still count toward the resident
+  weights. MoE routing counts shared weights once and scales dispatch
+  with the effective expert count. State-space sequence training charges
+  every recurrent step.
+- A pipeline stage spends time on tensor-parallel collectives as well as
+  its local computation. Filling and draining the pipeline counts the
+  layers on each stage. Transformer LoRA gradient synchronization now
+  uses the same adapter count as gradient memory.
+- The DeepSeek-V3 registry entry distinguishes query/key projection width,
+  value projection width, and compressed KV-cache width. Serving estimates
+  use those dimensions. Use the registry entry for DeepSeek-V3 because
+  the generic Hugging Face importer cannot infer MLA parameter counts.
+- Weight-only decode selects the compute peak for the requested precision.
+  An explicit compute-rate override still takes precedence. Serving
+  capacity planning compares admitted batch sizes against the latency
+  target and chooses the fewest replicas that satisfy it.
+
+### Scorecards and statistical estimates
+
+- Distributed scorecards flag modeled per-accelerator training state that
+  exceeds memory capacity. Design-space searches apply the same feasibility
+  check to a scorecard object, its nested dictionary, and its flat export.
+  Solver pipelines pass training options through to single-node estimates.
+- Poisson tails and exponential importance-sampling estimates retain small
+  probabilities across a wider numerical range. Zero-failure trial budgets
+  use the target failure rate directly. A paired comparison reports
+  `pairs_if_gain_holds=None` when the observed difference is at or below
+  the noninferiority margin.
+- Temperature sampling accepts extreme finite logits. Nucleus sampling
+  checks that the supplied probabilities sum to one and preserves the
+  entire distribution when `top_p=1`.
 
 ### Command line and documentation
 

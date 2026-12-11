@@ -154,6 +154,7 @@ and `binder/tests/test_content_structure.py` enforces it.
 | 22 | chapter | `appendices/app_b_tool_design.qmd` |
 | 23 | chapter | `appendices/app_c_failure_taxonomy.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |
+|  | backmatter | `backmatter/references.qmd` |
 
 ## Volume IV: Physical AI Systems (`vol4`)
 
