@@ -1,10 +1,11 @@
 # Public maintenance workflow
 
-The supported interface is `python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]`. Omit `--apply` to inspect the candidate first. Each change requires its exact before record, sources with locators and support, rationale, reviewer identity and kind, and all baseline incident relationship IDs. Application validates the candidate before replacing files and preserves originals for recovery. It does not commit or publish.
+The supported interface is `python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]`. Omit `--apply` to inspect the candidate first. Each change requires its exact baseline, sources with locators and support, rationale, reviewer identity and kind, and all baseline incident relationship IDs. Application validates the candidate before replacing files and preserves originals for recovery. It does not commit or publish.
 
 | Operation | Representation and required decision |
 |---|---|
 | Correct | `operation: update` (the default), with changed fields only. Labels, definitions, alias removals, home, family, scope, and relationship wording, conditions, type, or endpoints are supported. Identity cannot be rewritten. |
+| Correct a reading guide | Use an update with the exact previous field in `before` and the replacement in `fields`. The supported selectors are `subjects` with a subject ID and `book_chapters`, `path_steps` with `path-id/subject-id` and `why`, and `guide_notes` with `symptoms_note` as both ID and field. Supply an empty incident list. These updates preserve path order, membership and classification. |
 | Add | `operation: add`, absent `id`, `before: null`, and the complete new record in `fields`. New aliases require per-term decisions. Evidence must establish a distinct meaning and a useful classification boundary. |
 | Move | Update `home`, with an impact record. Check subject-tagged consumers; an unchanged identifier does not prove that existing subject assignments are correct. |
 | Split | Keep the historical identifier on its principal retained meaning, add the separated concept, and explicitly update affected edges. Record the changed scope and all affected assignments; never automatically duplicate historical tags onto both successors. The coalescing review is the worked example. |

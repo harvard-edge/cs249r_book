@@ -124,6 +124,60 @@ def _apply_draft_release(doc: dict, review: dict, result: dict) -> None:
         result["version"] = release["to"]
 
 
+def _update_reading_guide(doc: dict, change: dict) -> None:
+    """Correct reading pointers and explanations without changing path membership."""
+    collection, ident = change["collection"], change["id"]
+    _require(
+        change.get("operation", "update") == "update"
+        and not {"terms", "impact"}.intersection(change)
+        and change["incident_relationships"] == [],
+        "reading guides only accept updates without concept metadata",
+    )
+    if collection == "subjects":
+        matches = [
+            row for area in doc["areas"] for row in area["rows"] if row["id"] == ident
+        ]
+        key = "book_chapters"
+    elif collection == "path_steps":
+        path_id, _, subject = ident.partition("/")
+        matches = [
+            step
+            for path in doc["guides"]["learning_paths"]
+            if path["id"] == path_id
+            for step in path["steps"]
+            if step["subject"] == subject
+        ]
+        key = "why"
+    else:
+        key = "symptoms_note"
+        matches = [doc["guides"]] if ident == key else []
+
+    _require(len(matches) == 1, f"unknown or duplicate reading guide target {ident}")
+    record = matches[0]
+    # Bind just the edited field. A guide note shares its parent with every path.
+    _require(
+        key in record and change["before"] == {key: record[key]},
+        f"stale baseline for {ident}",
+    )
+    fields = change["fields"]
+    _require(
+        isinstance(fields, dict) and set(fields) == {key} and fields != change["before"],
+        f"expected a correction to {key} on {ident}",
+    )
+    value = fields[key]
+    if key == "book_chapters":
+        _require(
+            isinstance(value, list)
+            and bool(value)
+            and all(isinstance(v, str) and re.fullmatch(r"v[1-4]/[0-9]{2}", v) for v in value)
+            and len(value) == len(set(value)),
+            "expected distinct book chapter references",
+        )
+    else:
+        _require(isinstance(value, str) and bool(value.strip()), f"empty {key} on {ident}")
+    record[key] = deepcopy(value)
+
+
 def apply_review(doc: dict, review: dict) -> dict:
     """Validate and replay a review on a copy; never partially mutate the input."""
 
@@ -173,12 +227,22 @@ def apply_review(doc: dict, review: dict) -> dict:
             operation in {"update", "remove", "add", "retire"}, "unsupported operation"
         )
         collection, ident = change["collection"], change["id"]
+        reading = {"subjects", "path_steps", "guide_notes"}
         _require(
-            collection in {"concepts", "relationships"} and isinstance(ident, str),
+            collection in {"concepts", "relationships"} | reading and isinstance(ident, str),
             "invalid record selector",
         )
         _require((collection, ident) not in seen, f"duplicate change for {ident}")
         seen.add((collection, ident))
+        _require(
+            isinstance(change["rationale"], str)
+            and len(change["rationale"].strip()) >= 15,
+            f"explain {ident}",
+        )
+        _validate_sources(change["sources"], ident)
+        if collection in reading:
+            _update_reading_guide(result, change)
+            continue
         matches = [r for r in result[collection] if r["id"] == ident]
         if operation == "add":
             _require(
@@ -238,12 +302,6 @@ def apply_review(doc: dict, review: dict) -> dict:
                     and fields.get("kind", record.get("kind")) == kinds[relation],
                     "relation and kind must match the controlled vocabulary",
                 )
-        _require(
-            isinstance(change["rationale"], str)
-            and len(change["rationale"].strip()) >= 15,
-            f"explain {ident}",
-        )
-        _validate_sources(change["sources"], ident)
         expected_edges = (
             sorted(
                 e["id"]

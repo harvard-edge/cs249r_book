@@ -178,3 +178,34 @@ def test_entry_term_admission_requires_classification_and_preserves_evidence(exa
     change['terms']['specific method']['kind'] = 'guessed'
     with pytest.raises(ConceptGraphError, match='unknown entry-term'):
         apply_review(doc, review)
+
+
+@pytest.mark.parametrize("collection, ident, key, old, new", [
+    ("subjects", "s", "book_chapters", ["v1/01"], ["v1/01", "v3/13"]),
+    ("path_steps", "p/s", "why", "Before", "After"),
+    ("guide_notes", "symptoms_note", "symptoms_note", "Before", "After"),
+])
+def test_reading_corrections_bind_only_the_selected_field(example, collection, ident, key, old, new):
+    doc, review = example
+    doc["areas"] = [{"rows": [{"id": "s", "book_chapters": ["v1/01"]}]}]
+    doc["guides"] = {"symptoms_note": "Before", "learning_paths": [
+        {"id": "p", "steps": [{"subject": "s", "why": "Before"}]}
+    ]}
+    change = review["changes"][0]
+    change.update(collection=collection, id=ident, before={key: old},
+                  fields={key: new}, incident_relationships=[])
+    expected = deepcopy(doc)
+    record = {
+        "subjects": expected["areas"][0]["rows"][0],
+        "path_steps": expected["guides"]["learning_paths"][0]["steps"][0],
+        "guide_notes": expected["guides"],
+    }[collection]
+    record[key] = new
+    assert apply_review(doc, review) == expected
+    with pytest.raises(ConceptGraphError, match="stale baseline"):
+        apply_review(expected, review)
+    for invalid in ({"fields": {"subject": "elsewhere"}}, {"operation": "add"},
+                    {"sources": []}, {"id": "missing"}, {"fields": {key: old}},
+                    {"terms": {}}, {"fields": {key: ["v1/03", "v1/03"]}}):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
