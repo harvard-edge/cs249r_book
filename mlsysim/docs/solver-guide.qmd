@@ -74,7 +74,7 @@ with [Choosing a Python API](choosing-an-api.qmd).
 | [**SustainabilityModel**](api/solvers.SustainabilityModel.qmd) | `fleet`, `duration_days`, `datacenter` | energy (kWh), carbon (kg CO₂e), water (L) | "Where should I train to minimize carbon?" |
 | [**ReliabilityModel**](api/solvers.ReliabilityModel.qmd) | `fleet`, `job_duration_hours`, `checkpoint_time_s` | MTBF, failure probability, checkpoint interval | "Will my training job complete?" |
 | [**ResponsibleEngineeringModel**](api/solvers.ResponsibleEngineeringModel.qmd) | `base_training_time`, `epsilon`, `delta`, `sample_rate`, `steps` | noise multiplier, clipping slowdown factor | "What overhead does DP-SGD add?" |
-| [**DSE**](api/engine.dse.DSE.qmd) | `pipeline`, `search_space`, `objective`, `constraints` | ranked feasible configurations | "Which multi-knob configuration satisfies my SLA?" |
+| [**DSE**](api/engine.dse.DSE.qmd) | `space`, `objective`, `constraints`, then `search(evaluator_fn)` | best parameters and result, or `ValueError` for an empty feasible set | "Which multi-knob configuration satisfies my SLA?" |
 
 ---
 
@@ -236,7 +236,7 @@ Use MLSys·im results in three passes:
 
 1. **Check feasibility first.** Memory, KV cache, and checkpoint sizes are direct byte counts. If these say the configuration cannot fit, a benchmark will not make it fit.
 2. **Check the binding constraint.** If the result is memory-bound, compare bandwidth-oriented alternatives; if it is compute-bound, compare FLOP/s and efficiency.
-3. **Calibrate before production commitments.** For latency and throughput, measure one representative configuration, back-calculate `efficiency`, then reuse that calibrated value for sweeps. The default `efficiency=0.5` is an informed starting point, not a universal constant.
+3. **Calibrate within a regime.** Estimate compute `efficiency` from a compute-bound case after accounting for overhead. In the memory-bound regime, many compute rates predict the same latency. Check bandwidth there instead. Test the estimate on another configuration before extrapolating.
 
 ### Serving Llama-70B on H100s within budget
 
@@ -245,7 +245,7 @@ Use MLSys·im results in three passes:
 
 ### The most sustainable way to train GPT-3
 
-1. **DistributedModel**: find the optimal parallelism configuration.
+1. **DistributedModel** evaluates one parallelism configuration per call. Compare feasible configurations at a fixed global batch size.
 2. **SustainabilityModel**: compare carbon footprint across regions.
 
 ### A100s or H100s for inference
@@ -295,19 +295,19 @@ MLSys·im is not an empirical profiler (like PyTorch Profiler) or a cycle-accura
 
 ## Solver Architecture
 
-Every solver follows the same three-step pattern:
+Most forward models follow this pattern.
 
 1. **Takes typed registry objects** (`HardwareNode`, `TransformerWorkload`, `Fleet`, `GridProfile`) as input. These carry physical units (`pint.Quantity`), so dimensional errors are caught at runtime.
 2. **Applies first-order equations** from the [Math Foundations](math.qmd) page.
-3. **Returns typed results**: frozen Pydantic result models (`PerformanceProfile` for `SingleNodeModel`, and domain `*Result` subclasses of `AnalyticalResult` for specialized solvers).
+3. **Returns typed results.** For example, `SingleNodeModel` returns a `PerformanceProfile` and `ServingModel` returns a `ServingResult`.
 
-The key principle: every `.solve()` method is a **pure function** of its inputs. No hidden state, no side effects, no network calls.
+Record model and hardware choices, solver arguments, and the installed package version so another reader can reproduce a calculation.
 
 ---
 
 ## Writing a Custom Solver
 
-A custom solver subclasses `ForwardModel` and returns a frozen Pydantic result model so it composes cleanly with `Pipeline`, `DSE`, and differential explainers:
+This custom `ForwardModel` divides the peak compute rate by thermal design power (TDP). The result compares device specifications. To estimate energy per batch, include a workload, its runtime, and a power model.
 
 ```{python}
 import pint
@@ -327,10 +327,10 @@ class PowerEfficiencyModel(ForwardModel):
     """Compare hardware on performance-per-watt."""
 
     def solve(self, hardware: HardwareNode) -> PowerEfficiencyResult:
-        if hardware.tdp is None:
-            raise ValueError(f"{hardware.name}: no TDP specified")
+        if hardware.tdp is None or hardware.tdp.m_as("W") <= 0:
+            raise ValueError(f"{hardware.name} needs a positive TDP.")
 
-        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/kW")
+        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/W")
 
         return PowerEfficiencyResult(
             device=hardware.name,
@@ -345,10 +345,10 @@ solver = PowerEfficiencyModel()
 for hw in [mlsysim.Hardware.Cloud.H100, mlsysim.Hardware.Cloud.A100,
            mlsysim.Hardware.Cloud.T4, mlsysim.Hardware.Edge.JetsonOrinNX]:
     r = solver.solve(hw)
-    print(f"{r.device:25s}  {r.flops_per_watt:>10.1f~}")
+    print(f"{r.device:25s}  {r.flops_per_watt:>10.2f~}")
 ```
 
-Use `pint.Quantity` for all physical calculations so that unit errors are caught at runtime. For more complex solvers, inspect `mlsysim/engine/solvers/` in the [repository]({{< var github_repo >}}).
+Use `pint.Quantity` to catch incompatible dimensions. A quantity in bytes per second cannot convert to seconds. Some quantities share a dimension even though they mean different things. For example, plain Pint can convert `GB/s` to `count/s` in this registry. MLSys·im adds checks to typed fields such as memory bandwidth. In your own calculations, keep track of what each count represents. For more complex solvers, inspect `mlsysim/engine/solvers/` in the [repository]({{< var github_repo >}}).
 
 ---
 

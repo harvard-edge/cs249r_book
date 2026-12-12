@@ -69,6 +69,8 @@ removed or renamed within `0.3.x`.
 Use **nested canonical paths** in Python:
 
 ```python
+import mlsysim
+
 mlsysim.Hardware.Cloud.H100
 mlsysim.Models.Language.Llama3_8B
 mlsysim.Models.Vision.ResNet50
@@ -86,9 +88,10 @@ import from `mlsysim.solvers`. Workload types import from `mlsysim.models.types`
 from mlsysim import ReferenceStats, Scenarios
 ```
 
-`Scenarios.*` is the executable scenario registry: each entry composes an
-existing `Models.*` workload, a `Hardware.*` or `Systems.*` target, and
-scenario-local constraints such as latency or power budget. `ReferenceStats.*`
+`Scenarios.*` holds the inputs to executable examples. Some entries combine a
+workload, hardware, and a latency or power budget. Others compare alternatives.
+For example, `Scenarios.AcceleratorLifeExtension` supplies `short_life` and
+`long_life`. `ReferenceStats.*`
 holds non-executable sourced anchors, such as mobile power envelopes, Waymo
 data-rate ranges, and TinyML case-study measurements.
 
@@ -149,7 +152,7 @@ formatting helpers.
 ### Training Mode Parameter
 
 ```python
-Engine.solve(..., is_training=True)  # experimental on Engine.solve()
+profile = Engine.solve(Models.Language.GPT2, Hardware.Cloud.H100, is_training=True)
 ```
 
 The `is_training` flag on `Engine.solve()` may be complemented or replaced by dedicated
@@ -157,8 +160,9 @@ The `is_training` flag on `Engine.solve()` may be complemented or replaced by de
 
 ### Pipeline Composition API
 
-The API for composing multiple solver stages into a `Pipeline` with `EngineHooks`
-callbacks is functional today, though hook signatures may be refined in `0.4.0`.
+Use `Pipeline.register_callback` to observe the stages in a pipeline. The
+`on_stage_end` callback receives `stage_name` and `result` as keyword arguments.
+Callback signatures may change in `0.4.0`.
 
 ### Design Space Exploration (DSE) API
 

@@ -43,21 +43,22 @@ The returned `PerformanceProfile` reports latency, throughput, bottleneck classi
 
 ## LLM Serving Analysis
 
-The `ServingModel` models the two-phase LLM inference lifecycle ([Vol I · Ch 13: Model Serving](https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_model_serving_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-13)): compute-bound prefill and memory-bound autoregressive decoding on a single device.
+The `ServingModel` models the two-phase LLM inference lifecycle ([Vol I · Ch 13: Model Serving](https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_model_serving_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-13)): prefill and autoregressive decoding on a single device. Either phase can be limited by compute or memory traffic.
 
 ```{python}
 import mlsysim
 from mlsysim.solvers import ServingModel
 
+hardware = mlsysim.Hardware.Cloud.H100
 serving = ServingModel()
 fp16_res = serving.solve(
     model=mlsysim.Models.Language.Llama3_70B,
-    hardware=mlsysim.Hardware.Cloud.H100,
+    hardware=hardware,
     seq_len=4096, batch_size=1, precision="fp16",
 )
 int4_res = serving.solve(
     model=mlsysim.Models.Language.Llama3_70B,
-    hardware=mlsysim.Hardware.Cloud.H100,
+    hardware=hardware,
     seq_len=4096, batch_size=1, precision="int4",
 )
 print(f"FP16 on 1xH100 -> Feasible: {fp16_res.feasible} (Mem util: {fp16_res.memory_utilization:.0%})")
@@ -65,7 +66,7 @@ print(f"INT4 on 1xH100 -> Feasible: {int4_res.feasible} (Mem util: {int4_res.mem
 print(f"INT4 TTFT: {int4_res.ttft.to('ms'):~.1f}, ITL: {int4_res.itl.to('ms'):~.2f}, KV-cache: {int4_res.kv_cache_size.to('GB'):~.2f}")
 ```
 
-`ServingModel` immediately flags that unquantized FP16 `Llama-3.1-70B` exceeds a single 80 GB H100 (`Feasible: False`), whereas INT4 quantization fits comfortably on one H100 (or FP16 can be sharded across a multi-GPU node).
+The FP16 weights alone exceed the H100's modeled `{python} f"{hardware.memory.capacity.to('GiB'):~.0f}"`. At the same context length, the INT4 case fits. Here `precision="int4"` uses four bits for both weights and cached keys and values. A deployment with group scales or a higher-precision cache needs a separate storage estimate.
 
 ---
 
@@ -207,7 +208,7 @@ This solver implements the Young-Daly checkpoint model ([Vol II · Ch 7: Fault T
 
 ## Writing Custom Solvers
 
-Subclass `ForwardModel` and return a frozen Pydantic result model to integrate cleanly with pipelines and differential explainers:
+This `ForwardModel` compares device specifications by dividing the peak compute rate by thermal design power (TDP). Only positive power ratings support that ratio.
 
 ```python
 import pint
@@ -222,7 +223,9 @@ class PowerEfficiencyResult(BaseModel):
 
 class PowerEfficiencyModel(ForwardModel):
     def solve(self, hardware: HardwareNode) -> PowerEfficiencyResult:
-        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/kW")
+        if hardware.tdp is None or hardware.tdp.m_as("W") <= 0:
+            raise ValueError(f"{hardware.name} needs a positive TDP.")
+        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/W")
         return PowerEfficiencyResult(device=hardware.name, flops_per_watt=flops_per_watt)
 ```
 
@@ -264,10 +267,7 @@ for label, attempt in [
         print(f"{label}: {type(err).__name__}")
 ```
 
-Bytes, counts, parameters, and dollars remain dimensionless aliases, so MLSys·im
-additionally enforces **unit-family checks** on typed schema fields
-(`require_unit_family` in `mlsysim.core.types`) to keep those distinct. A
-field declared as memory bandwidth rejects a count rate, and vice versa.
+Bytes, counts, parameters, and dollars are dimensionless in this registry. Plain Pint arithmetic can therefore convert a byte rate to a count rate. MLSys·im adds unit-family checks on typed fields. For example, a device's memory bandwidth rejects a count rate. These checks do not know whether a batch counts samples per replica or across the fleet. Check the [batch convention](choosing-an-api.qmd#which-batch-size-does-the-solver-expect) for each training solver.
 
 ---
 

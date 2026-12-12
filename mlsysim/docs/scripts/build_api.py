@@ -69,7 +69,10 @@ PUBLIC_APIS = {
 
 def result_fields(cls) -> list[str]:
     """Return Pydantic fields declared on this class in source order."""
-    return [name for name in vars(cls).get("__annotations__", {}) if name in getattr(cls, "model_fields", {})]
+    # In Python 3.14 lazy annotations may be absent from vars(cls). The
+    # inspect API returns this class's declarations without inherited fields.
+    fields = getattr(cls, "model_fields", {})
+    return [name for name in inspect.get_annotations(cls, eval_str=False) if name in fields]
 
 
 REGISTRY_PACKAGES = [

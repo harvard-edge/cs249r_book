@@ -76,6 +76,19 @@ def test_scenario_reference_rejects_missing_exact_member_anchor(tmp_path, monkey
     assert API_BUILD.check() == []
 
 
+def test_public_result_fields_include_lazy_annotations_and_exclude_inherited_fields():
+    """A generated attributes table needs an anchor for each declared field."""
+    from mlsysim.engine.engine import PerformanceProfile
+    from mlsysim.engine.evaluation import SystemEvaluation
+    from mlsysim.engine.results import ServingResult
+
+    for result in (PerformanceProfile, SystemEvaluation):
+        assert API_BUILD.result_fields(result) == list(result.model_fields)
+    fields = API_BUILD.result_fields(ServingResult)
+    assert "ttft" in fields
+    assert "constraint_trace" not in fields  # Declared on the shared result base.
+
+
 def test_result_reference_checks_the_field_on_its_own_page(tmp_path, monkeypatch):
     """A similarly named property on another result cannot satisfy the public contract."""
     entry = "engine.results.ServingResult"
