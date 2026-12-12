@@ -226,8 +226,8 @@ Piping top-ranked retrieval hits straight from the search backend into the promp
 Accurate payload accounting must measure the entire serialized envelope, including wrapper tags, source paths, version identifiers, and status headers, alongside the raw text bodies. Underestimating this structural overhead leads directly to context exhaustion. The token count in notebook \ref{nbk-06-retrieval-payload-budget} shows how metadata overhead changes the number of complete records an agent can stage within a fixed prompt allocation.
 
 ```{python}
-#| label: lego-06-retrieval-payload-budget
 #| echo: false
+#| label: lego-06-retrieval-payload-budget
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SERIALIZED RETRIEVAL PAYLOAD BUDGET
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -240,7 +240,8 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int, fmt_math
 
 class RetrievalPayloadBudget:
-    # ┌── 1. LOAD (Scenario assumptions, in serialized tokens) ─────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario assumptions, in serialized tokens
     scenario = Scenarios.RetrievalRecordsInAllowance
     capacity = scenario.window
     output_reserve = scenario.output_reserve
@@ -249,7 +250,7 @@ class RetrievalPayloadBudget:
     body = scenario.body
     metadata = scenario.metadata
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scenario.result
     allowance = r.allowance
     record = r.record
@@ -260,14 +261,14 @@ class RetrievalPayloadBudget:
     body_only_used = r.body_only_used
     overshoot = r.overshoot
 
-    # ┌── 3. GUARD ────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(allowance == 6_144, "retrieval allowance")
     check(record == 576 and records == 10, "complete record capacity")
     check(used == 5_888 and remaining == 256, "complete serialized payload")
     check(used <= allowance < used + record, "one additional record cannot fit")
     check(body_only == 12 and body_only_used == 7_040 and overshoot == 896, "body-only limit overshoots")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     capacity_str = fmt_int(capacity)
     output_reserve_str = fmt_int(output_reserve)
     other_input_str = fmt_int(other_input)
@@ -381,15 +382,25 @@ Here $\LexicalQuery$ contains the query terms, $\LexicalDocument$ is an indexed 
 [^fn-idf-term-rarity]: **Inverse Document Frequency (IDF)**: @sparckjones1972statistical proposed weighting a term by how few documents contain it, on the argument that a term shared by most documents cannot tell them apart. In a repository that argument favors exactly the tokens an agent searches for, such as a unique test name or error string, and discounts keywords every file shares, which is why a rare identifier ranks sharply under BM25 while a vague symptom description does not. \index{Inverse document frequency!origin}
 
 ```{python}
-#| label: ltm-bm25-ranking-calc
 #| echo: false
-# What: Compare two lexical candidates, not their correctness.
-# How: Apply the displayed BM25 variant to a hypothetical one-term query.
+#| label: ltm-bm25-ranking-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BM25 SHORT VS. LONG CANDIDATE RANKING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-long-term-memory-exact-lexical (the BM25 worked scenario
+# │          and analysis).
+# │ Goal:    Compare two lexical candidates, not their correctness.
+# │ Show:    The stipulated corpus statistics, k1 and b, the IDF, both length
+# │          normalizers, and both BM25 scores.
+# │ How:     Apply the displayed BM25 variant to a hypothetical one-term query
+# │          (Scenarios.Bm25ShortAgainstLongFile).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int, fmt_ratio
 
 class BM25Ranking:
-    # 1. LOAD — stipulated corpus statistics, not measured repository data.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated corpus statistics, not measured repository data.
     scenario = Scenarios.Bm25ShortAgainstLongFile
     documents = scenario.documents
     matching_documents = scenario.matching_documents
@@ -398,7 +409,8 @@ class BM25Ranking:
     short_frequency, long_frequency = scenario.short_frequency, scenario.long_frequency
     k1, b = scenario.k1, scenario.b
 
-    # 2. EXECUTE — lengths and frequencies are analyzer-term counts.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Lengths and frequencies are analyzer-term counts.
     r = scenario.result
     idf = r.idf
     short_normalizer = r.short_normalizer
@@ -406,14 +418,19 @@ class BM25Ranking:
     short_score = r.short_score
     long_score = r.long_score
 
-    # 3. GUARD — validate the scenario and the ordering being illustrated.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Validate the scenario and the ordering being illustrated.
     check(0 < matching_documents <= documents, "Document frequencies must be valid")
     check(0 < short_frequency <= short_length, "Short-document counts must be valid")
     check(0 < long_frequency <= long_length, "Long-document counts must be valid")
     check(average_length > 0 and k1 > 0 and 0 <= b <= 1, "BM25 parameters must be valid")
-    check(short_score > long_score > 0, "The example must rank the short candidate first")
+    check(
+        short_score > long_score and long_frequency > short_frequency,
+        "Prose: the short candidate ranks first despite the long candidate's extra occurrences",
+    )
 
-    # 4. OUTPUT — presentation values for all displayed scenario quantities.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Presentation values for all displayed scenario quantities.
     documents_str = fmt_int(documents)
     matching_documents_str = fmt_int(matching_documents)
     average_length_str = fmt_int(average_length)
@@ -492,10 +509,10 @@ The resource requirements of an exact scan follow directly from dimensional arit
 :::
 
 ```{python}
-#| label: lego-06-memory-bandwidth-and-latency-floor
 #| echo: false
+#| label: lego-06-memory-bandwidth-and-latency-floor
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ EXACT VECTOR SCAN: INTENSITY AND BANDWIDTH FLOOR (LEGO)
+# │ EXACT VECTOR SCAN: INTENSITY AND BANDWIDTH FLOOR
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-06-memory-bandwidth-and-latency-floor
 # │ Goal: Show that an exact dot-product scan is bandwidth-bound on a host.
@@ -507,7 +524,8 @@ from mlsysim.core.units import GB, GFLOP, byte, millisecond, second
 from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate, fmt_flops, fmt_int, fmt_memory, fmt_time
 
 class VectorScanLatencyFloor:
-    # ┌── 1. LOAD (Hypothetical corpus; host from the registry) ─────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical corpus; host from the registry
     scenario = Scenarios.ExactScanTenMillionVectors
     host = scenario.host
     n_vectors = scenario.vectors
@@ -517,7 +535,8 @@ class VectorScanLatencyFloor:
     n_filtered = scenario.filtered_vectors  # stipulated eligible set after a selective scope filter
     t_budget = scenario.budget  # stipulated per-search latency budget
 
-    # ┌── 2. EXECUTE (Bytes, FLOPs, intensity, and the two time floors) ────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Bytes, FLOPs, intensity, and the two time floors
     r = scenario.result
     bw = host.memory.bandwidth
     peak = host.compute.peak_flops
@@ -531,7 +550,7 @@ class VectorScanLatencyFloor:
     t_filtered = r.filtered_time
     n_budget = int(r.budget_vectors)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(footprint.to(GB).magnitude - 15.36) < 1e-9, "vector bytes")
     check(abs(flops_total.to(GFLOP).magnitude - 15.36) < 1e-9, "scan FLOPs")
     check(abs(intensity.magnitude - 1.0) < 1e-12, "one FLOP per byte at FP16")
@@ -540,7 +559,7 @@ class VectorScanLatencyFloor:
     check(t_filtered < t_budget < t_mem, "filtered scan meets the budget; full scan does not")
     check(n_filtered < n_budget < n_vectors, "budget crossover lies between the two sets")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_vectors_str = fmt_int(n_vectors)
     d_dim_str = fmt_int(d_dim)
     width_str = fmt_memory(bytes_per_val, unit=byte, precision=0)
@@ -611,10 +630,10 @@ $$ {#eq-vol3-pq-adc}
 :::
 
 ```{python}
-#| label: lego-06-ann-footprint
 #| echo: false
+#| label: lego-06-ann-footprint
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ ANN INDEX FOOTPRINT (LEGO)
+# │ ANN INDEX FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-vol3-ann-tradeoffs and the cost line before it.
 # │ Goal: Size HNSW links and PQ codes for the exact-scan notebook's corpus.
@@ -626,7 +645,8 @@ from mlsysim.core.units import GB, KB
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple
 
 class AnnFootprint:
-    # ┌── 1. LOAD (Corpus from the exact-scan notebook; stipulated index shape) ─
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Corpus from the exact-scan notebook; stipulated index shape
     scenario = Scenarios.AnnIndexesTenMillionVectors
     n = scenario.vectors
     d = scenario.dimension
@@ -638,7 +658,7 @@ class AnnFootprint:
     code_bytes_per_sub = scenario.code_bytes
     lut_entry = scenario.table_entry_bytes
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scenario.result
     graph = r.graph
     codes = r.codes
@@ -646,14 +666,14 @@ class AnnFootprint:
     lut = r.lookup_table
     sub_dim = r.sub_dim
 
-    # ┌── 3. GUARD ────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(d % pq_subvectors == 0, "subvectors tile the dimension")
     check(abs(graph.to(GB).magnitude - 2.56) < 1e-9, "graph links")
     check(abs(codes.to(GB).magnitude - 0.64) < 1e-9, "PQ codes")
     check(ratio == 24, "FP16 vectors to PQ codes")
     check(abs(lut.magnitude - 65.536) < 1e-9, "lookup table size (64 x 256 x 4 bytes)")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     links_str = fmt_int(links_per_node)
     graph_str = fmt_memory(graph, unit=GB, precision=2)
     total_hnsw_str = fmt_memory(raw + graph, unit=GB, precision=2)
@@ -700,20 +720,31 @@ A candidate absent from a given list contributes zero from that source. Increasi
 [^fn-rrf-rank-monotonicity]: **RRF score monotonicity**\index{Reciprocal rank fusion}: With fixed $\RankFusionSmoothingConstant > 0$, moving an item from rank $\FusionInputRank$ to $\PromotedFusionInputRank < \FusionInputRank$ in one input list increases its contribution by $1/(\RankFusionSmoothingConstant+\PromotedFusionInputRank)-1/(\RankFusionSmoothingConstant+\FusionInputRank)>0$ [@cormack2009reciprocal]. If its contributions from other lists do not decrease, its total score increases. This is a property of the item's score, not a guarantee of improved final rank when other candidates also change, or of relevant evidence.
 
 ```{python}
-#| label: lego-06-reciprocal-rank-fusion
 #| echo: false
-# What: Reproduce an explicitly hypothetical pair of truncated candidate lists.
-# How: Sum exact reciprocal ranks, then break score ties by stable candidate ID.
+#| label: lego-06-reciprocal-rank-fusion
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RECIPROCAL RANK FUSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-long-term-memory-rank-fusion (@tbl-vol3-rrf-scoring and
+# │          the prose around it).
+# │ Goal:    Reproduce an explicitly hypothetical pair of truncated candidate
+# │          lists.
+# │ Show:    The constant k and each candidate's fused score and final rank.
+# │ How:     Sum exact reciprocal ranks, then break score ties by stable
+# │          candidate ID.
+# └─────────────────────────────────────────────────────────────────────────────
 from fractions import Fraction
 from mlsysim.fmt import check, fmt_int, fmt_ratio
 
 class HybridRankFusion:
-    # LOAD: Assumed input ranks, not measurements of either retriever's quality.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Assumed input ranks, not measurements of either retriever's quality.
     k = 60
     lexical = {"B": 1, "A": 2, "D": 3}
     dense = {"C": 1, "A": 2, "E": 3}
 
-    # EXECUTE: Missing candidates contribute zero.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Missing candidates contribute zero.
     scores = {}
     for ranking in (lexical, dense):
         for candidate, rank in ranking.items():
@@ -723,13 +754,15 @@ class HybridRankFusion:
     for rank, (candidate, score) in enumerate(ordered, start=1):
         fused_ranks[candidate] = rank
 
-    # GUARD: Check agreement benefit and explicitly deterministic tied pairs.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Check agreement benefit and explicitly deterministic tied pairs.
     check(scores["A"] == Fraction(1, 31), "two second-place contributions")
     check(scores["B"] == scores["C"], "first-place tie")
     check(scores["D"] == scores["E"], "third-place tie")
     check(list(fused_ranks) == ["A", "B", "C", "D", "E"], "stable tie order")
 
-    # OUTPUT: Derived scores and final positions feed the table directly.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Derived scores and final positions feed the table directly.
     k_str = fmt_int(k)
     a_score_str = fmt_ratio(float(scores["A"]), precision=5)
     b_score_str = fmt_ratio(float(scores["B"]), precision=5)
@@ -758,10 +791,10 @@ To see how RRF rewards consensus across divergent retrieval mechanisms, consider
 Dual consensus elevates candidate A for closer inspection, but agreement across two candidate generators remains an incomplete guarantee of relevance when both retrievers share systematic blind spots. To establish higher precision before staging evidence into the agent's context window, systems employ a **cross-encoder reranker**\index{Cross-encoder reranker!definition} [@nogueira2019passage]. Rather than scoring query and document independently, a cross-encoder runs the query and the candidate through the model together as one input, so every query token can attend to every candidate token. Because each score depends on a specific query and candidate pair, nothing can be computed before the query arrives, and this joint pass captures fine-grained token interactions at substantial query-time cost. A reranker can only reorder candidates already surfaced by upstream generators. It cannot retrieve missing records, and its score reflects structural and semantic resemblance rather than verified task applicability.
 
 ```{python}
-#| label: lego-06-rerank-pool
 #| echo: false
+#| label: lego-06-rerank-pool
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CROSS-ENCODER RERANKING WORK (LEGO)
+# │ CROSS-ENCODER RERANKING WORK
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: reranking-cost paragraph in the rank-fusion subsection.
 # │ Goal: Show that reranking work scales with pool size times pair length.
@@ -771,19 +804,20 @@ Dual consensus elevates candidate A for closer inspection, but agreement across 
 from mlsysim.fmt import check, fmt_int
 
 class RerankPool:
-    # ┌── 1. LOAD (Stipulated counts) ─────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated counts
     pool = 50
     passage_tokens = 300
     query_tokens = 100
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pair_tokens = passage_tokens + query_tokens
     total = pool * pair_tokens
 
-    # ┌── 3. GUARD ────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total == 20_000, "tokens processed per reranked query")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pool_str = fmt_int(pool)
     passage_str = fmt_int(passage_tokens)
     query_str = fmt_int(query_tokens)
@@ -837,19 +871,24 @@ Within these operational boundaries, the runtime can prioritize candidate nodes 
 Depth, more than node size, decides whether a neighborhood fits the context budget, because every hop multiplies the expansion frontier by the branching factor. Notebook \ref{nbk-06-graph-neighborhood-expansion-vs-context} counts an exact tree to show how quickly one extra level turns a comfortable payload into an overflow.
 
 ```{python}
-#| label: lego-06-graph-neighborhood-expansion-vs-context
 #| echo: false
+#| label: lego-06-graph-neighborhood-expansion-vs-context
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ Context: notebook nbk-06-graph-neighborhood-expansion-vs-context.
-# │ Goal: Separate a traversal neighborhood from a serialized packing bound.
-# │ Show: 40 reachable nodes require 7,300 tokens; at most 33 fit in 6,144.
-# │ How: Count an exact tree, then apply a hypothetical final-serialization budget.
+# │ GRAPH NEIGHBORHOOD EXPANSION VS. CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-06-graph-neighborhood-expansion-vs-context
+# │          (@sec-vol3-long-term-memory-bounded-expansion).
+# │ Goal:    Separate a traversal neighborhood from a serialized packing bound.
+# │ Show:    40 reachable nodes require 7,300 tokens; at most 33 fit in 6,144.
+# │ How:     Count an exact tree, then apply a hypothetical final-serialization
+# │          budget (Scenarios.TypedTraversalDepthThree).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_int
 
 class GraphNeighborhoodExpansion:
-    # ┌── 1. LOAD (Scenario inputs) ─────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs
     scenario = Scenarios.TypedTraversalDepthThree
     call_tokens = scenario.window
     output_tokens = scenario.output_reserve
@@ -859,7 +898,8 @@ class GraphNeighborhoodExpansion:
     node_tokens = scenario.node_tokens  # fixed serialized size, including local provenance
     edge_envelope_tokens = scenario.envelope_tokens  # stipulated total for either packing considered
 
-    # ┌── 2. EXECUTE (Integer token accounting) ─────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Integer token accounting
     r = scenario.result
     allowance = r.allowance
     nodes = r.nodes
@@ -869,7 +909,7 @@ class GraphNeighborhoodExpansion:
     shallow_nodes = r.shallow_nodes  # one level less
     shallow_required = r.shallow_required
 
-    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(allowance == 6_144, "Match the chapter's retrieval allowance")
     check(nodes == 40 and required == 7_300, "Include seed and every level")
     check(fit == 33 and packed <= allowance, "Packing must fit")
@@ -877,7 +917,7 @@ class GraphNeighborhoodExpansion:
     check(required > allowance, "Full neighborhood exceeds the payload budget")
     check(shallow_nodes == 13 and shallow_required == 2_440 <= allowance, "One level shallower fits")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     children_str = fmt_int(children)
     depth_str = fmt_int(depth)
     nodes_str = fmt_int(nodes)
@@ -1132,10 +1172,10 @@ The appropriate fallback depends on query structure. For an explicit target path
 Where to place this maintenance overhead is an explicit design choice. Synchronous re-indexing moves parsing, chunking, and embedding directly onto the write path, guaranteeing that fresh representations exist before any subsequent tool executes. Background re-indexing acknowledges writes after the required durable source commit and coordinated exclusion, allowing tools to return before rebuilding finishes while relying on the gateway to manage queries during the refresh window. This architectural trade-off depends on workspace edit frequency and whether bounded direct reads can satisfy immediate downstream queries. As notebook \ref{nbk-06-index-maintenance-cost} quantifies, synchronous re-indexing and coordinated exclusion differ by several orders of magnitude in the local work they place on the write path.
 
 ```{python}
-#| label: lego-06-index-maintenance-cost
 #| echo: false
+#| label: lego-06-index-maintenance-cost
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ WHO PAYS FOR INDEX MAINTENANCE (LEGO)
+# │ WHO PAYS FOR INDEX MAINTENANCE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-06-index-maintenance-cost
 # │ Goal: Compare synchronous re-indexing on the write path with exclusion.
@@ -1148,7 +1188,8 @@ from mlsysim.core.units import microsecond, millisecond, nanosecond, second
 from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_time
 
 class IndexMaintenanceCost:
-    # ┌── 1. LOAD (Stipulated edit and per-stage costs) ───────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated edit and per-stage costs
     scenario = Scenarios.RepairEditIndexMaintenance
     files = scenario.files
     chunks_per_file = scenario.chunks_per_file
@@ -1161,7 +1202,7 @@ class IndexMaintenanceCost:
     candidates = scenario.candidates
     t_excl_check = scenario.exclusion_check_time  # local in-memory lookup per candidate
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scenario.result
     chunks = r.chunks
     batches = r.batches
@@ -1172,14 +1213,14 @@ class IndexMaintenanceCost:
     t_read = r.exclusion_check_time
     write_path_ratio = r.write_path_ratio
 
-    # ┌── 3. GUARD ────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(chunks == 16 and batches == 1, "one embedding batch")
     check(abs(t_local.magnitude - 88) < 1e-9, "local synchronous path")
     check(abs(t_remote.magnitude - 210) < 1e-9, "remote batched path")
     check(abs(t_serial.magnitude - 1.26) < 1e-9, "remote per-file path")
     check(t_local.to(microsecond) > 1e4 * t_write, "local metadata work is orders of magnitude cheaper")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     files_str = fmt_int(files)
     chunks_str = fmt_int(chunks)
     candidates_str = fmt_int(candidates)
@@ -1301,10 +1342,10 @@ Storage measurements require equally clear accounting boundaries. Benchmarks sho
 :::
 
 ```{python}
-#| label: lego-06-storage-amplification
 #| echo: false
+#| label: lego-06-storage-amplification
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ STORAGE AMPLIFICATION AND RE-INDEX TIME (LEGO)
+# │ STORAGE AMPLIFICATION AND RE-INDEX TIME
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-06-storage-amplification
 # │ Goal: Show why lexical+graph and lexical+dense stores differ by an order
@@ -1318,7 +1359,8 @@ from mlsysim.core.units import MB, byte, millisecond, second
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_time
 
 class StorageAmplification:
-    # ┌── 1. LOAD (Stipulated corpus, index shapes, throughputs) ──────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated corpus, index shapes, throughputs
     scenario = Scenarios.LexicalGraphAgainstDenseStore
     files = scenario.files
     tokens_per_file = scenario.tokens_per_file
@@ -1335,7 +1377,7 @@ class StorageAmplification:
     parse_rate = scenario.parse_rate  # files per second
     embed_rate = scenario.embed_rate  # chunks per second
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = scenario.result
     raw = r.raw
     postings = r.postings
@@ -1356,7 +1398,7 @@ class StorageAmplification:
     bytes_ratio = r.bytes_ratio
     time_ratio = r.time_ratio
 
-    # ┌── 3. GUARD ────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(chunks == 100_000 and edited_chunks == 30, "chunk counts")
     check(abs((postings + graph - aux_a).to(MB).magnitude) < 1e-9, "Store A auxiliary sum")
     check(abs((postings + vectors + vector_links - aux_b).to(MB).magnitude) < 1e-9, "Store B auxiliary sum")
@@ -1365,7 +1407,7 @@ class StorageAmplification:
     check(abs((t_lex + t_embed - t_b).to(millisecond).magnitude) < 1e-9, "Store B re-index sum")
     check(t_b > 10 * t_a, "dense re-index dominated by embedding")
 
-    # ┌── 4. OUTPUT ──────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     files_str = fmt_int(files)
     tokens_per_file_str = fmt_int(tokens_per_file)
     raw_str = fmt_memory(raw, unit=MB, precision=0)

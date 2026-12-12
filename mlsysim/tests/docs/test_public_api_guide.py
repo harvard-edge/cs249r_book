@@ -44,3 +44,52 @@ def test_code_walkthrough_reaches_the_documented_result_contract():
         assert (engine / path).is_file(), f"Walkthrough source moved: {path}"
     catalog = engine / paths[0]
     assert "Llama3_70B_ServingH100 =" in catalog.read_text()
+
+
+def visible_examples(name):
+    guide = Path(__file__).parents[2] / "docs" / f"{name}.qmd"
+    blocks = re.findall(r"^```(?:python|\{python\})\n(.*?)^```", guide.read_text(), re.M | re.S)
+    namespace = {}
+    for block in blocks:
+        if "#| echo: false" not in block:
+            exec(compile(block, str(guide), "exec"), namespace)
+    return namespace
+
+
+def test_reader_can_follow_the_plotted_tutorials():
+    import pytest
+
+    pyplot = pytest.importorskip("matplotlib.pyplot", reason="Tutorial plotting uses the viz extra.")
+    try:
+        for name in ["tutorials/00_hello_roofline", "tutorials/01_memory_wall"]:
+            assert visible_examples(name)["fig"].axes
+    finally:
+        pyplot.close("all")
+
+
+def test_contributor_guide_runs_its_extension_and_tests():
+    namespace = visible_examples("extending-the-engine")
+    efficiency = namespace["results"]["PowerEfficiencyModel"]
+    assert efficiency.flops_per_watt.m_as("TFLOP/s/W") > 0
+    namespace["test_power_efficiency_h100"]()
+    namespace["test_power_efficiency_no_tdp"]()
+
+
+def test_documented_efficiency_sweep_exercises_both_roofline_regimes(capsys):
+    visible_examples("accuracy")
+    rows = [line.strip("|").split("|") for line in capsys.readouterr().out.splitlines()]
+    compute, memory = rows[2:]
+    assert "ResNet" in compute[0] and "Llama" in memory[0]
+    assert float(compute[1].split()[0]) > float(compute[2].split()[0])
+    assert memory[1].strip() == memory[2].strip()
+
+
+def test_training_search_tutorial_finds_a_feasible_sla_candidate():
+    examples = visible_examples("tutorials/12_design_space_exploration")
+    assert examples["six_second_result"] is None
+    unrestricted = examples["result"]["best_result"]["DistributedModel"]
+    constrained = examples["sla_result"]["best_result"]["DistributedModel"]
+    assert unrestricted.node_profile.feasible and constrained.node_profile.feasible
+    assert constrained.step_latency_total.m_as("s") <= 8 < unrestricted.step_latency_total.m_as("s")
+    assert constrained.scaling_efficiency >= 0.65
+    assert constrained.effective_throughput < unrestricted.effective_throughput

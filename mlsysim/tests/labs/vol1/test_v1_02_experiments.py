@@ -1,12 +1,9 @@
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
-LABS_ROOT = Path(__file__).resolve().parents[4] / "labs"
-if str(LABS_ROOT) not in sys.path:
-    sys.path.insert(0, str(LABS_ROOT))
+from ... import requires_repository
 
 from mlsysim.labs.experiments.v1_02_experiments import (
     FILTERING_ALTERNATIVES,
@@ -18,8 +15,6 @@ from mlsysim.labs.experiments.v1_02_experiments import (
     sustained_operation,
     workload_feasibility,
 )
-pytest.importorskip("marimo", reason="marimo not installed (optional dependency)")
-from mlsysbook_labs.experiment_evidence import capture_evidence
 
 
 def test_every_track_has_valid_baselines_and_reachable_hard_failures():
@@ -208,7 +203,12 @@ def test_invalid_duty_cycle_is_rejected():
 
 
 @pytest.mark.parametrize("track_id", TRACKS)
-def test_actual_notebook_capture_shape_replays_after_json_roundtrip(track_id):
+@requires_repository
+def test_actual_notebook_capture_shape_replays_after_json_roundtrip(track_id, monkeypatch):
+    pytest.importorskip("marimo", reason="marimo not installed (optional dependency)")
+    monkeypatch.syspath_prepend(Path(__file__).resolve().parents[4] / "labs")
+    from mlsysbook_labs.experiment_evidence import capture_evidence
+
     profile = TRACKS[track_id]
     a_base = placement_accounting(
         track_id,

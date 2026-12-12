@@ -64,11 +64,19 @@ def _fmt_unit_factor(alias, base, base_label=None):
 def _fmt_unit_identity(base_label):
     return MarkdownStr("1"), MarkdownStr(base_label)
 
-# ┌── LEGO ───────────────────────────────────────────────
 class UnitConstants:
     """Scale factors for pint unit aliases (1 alias = factor × base)."""
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No separate loads: OUTPUT converts the imported unit aliases directly.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: _fmt_unit_factor does the unit conversion inline.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: each row is a fixed pint unit definition, not a claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
     KB_factor_str, KB_base_str = _fmt_unit_factor(KB, byte, "byte")
     MB_factor_str, MB_base_str = _fmt_unit_factor(MB, byte, "byte")
@@ -181,25 +189,24 @@ def _row(h, low_key, capacity_gb=None):
         fmt_arithmetic_intensity(h.ridge_point(), unit=flop / byte, precision=1, commas=True),
     )
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AcceleratorMatrix:
     """One row per accelerator, all from the hardware registry."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     C = Hardware.Cloud
     gpus = [C.V100, C.T4, C.A100, C.H100, C.H200, C.B200, C.MI300X, C.Gaudi2, C.Gaudi3]
     tpus = [C.TPUv2, C.TPUv3, C.TPUv4, C.TPUv5p, C.TPUv6]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ridges = [h.ridge_point().to(flop / byte).magnitude for h in gpus + tpus]
     in_band = sum(1 for r in ridges if 100 <= r <= 600)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(in_band >= 12, f"Most ridge points should fall between 100 and 600 FLOP/byte; got {in_band} of {len(ridges)}")
     check(C.TPUv1.ridge_point("int8").to(flop / byte).magnitude > 2000, "TPU v1 sits far above the band (INT8 only, DDR3)")
     check(C.Cerebras_CS3.ridge_point().to(flop / byte).magnitude < 10, "Wafer-scale SRAM sits far below the band")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_year_str, v100_fp16_str, v100_low_str, v100_cap_str, v100_bw_str, v100_tdp_str, v100_ridge_str = _row(C.V100, None)
     t4_year_str, t4_fp16_str, t4_low_str, t4_cap_str, t4_bw_str, t4_tdp_str, t4_ridge_str = _row(C.T4, "int8")
     a100_year_str, a100_fp16_str, a100_low_str, a100_cap_str, a100_bw_str, a100_tdp_str, a100_ridge_str = _row(C.A100, "int8")
@@ -283,11 +290,10 @@ from mlsysim.fmt import (
     check,
 )
 
-# ┌── LEGO ───────────────────────────────────────────────
 class H100Reference:
     """Every value the volume reads from its reference machine."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h = Hardware.Cloud.H100
     fp16 = h.compute.peak_flops
     fp16_sparse = h.compute.precision_flops["fp16_sparse"]
@@ -299,17 +305,17 @@ class H100Reference:
     price_lo = h.unit_cost.to("dollar").magnitude
     price_hi = h.unit_cost_max.to("dollar").magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ridge_fp16 = (fp16 / bw).to(flop / byte)
     ridge_low = (fp8 / bw).to(flop / byte)
     ridge_shift = (ridge_low / ridge_fp16).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < ridge_shift < 2.1, f"FP8/INT8 should double the FP16 ridge point; got {ridge_shift:.2f}x")
     check(abs((int8 / fp8).to("").magnitude - 1) < 0.01, "H100 INT8 and FP8 dense peaks should match")
     check(250 < ridge_fp16.magnitude < 350, f"FP16 ridge should be roughly 300 FLOP/byte; got {ridge_fp16}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     year_str = fmt_int(h.release_year, commas=False)
     fp16_str = fmt_flop_rate(fp16, unit=TFLOPs / second, precision=0, commas=True)
     fp16_sparse_str = fmt_flop_rate(fp16_sparse, unit=TFLOPs / second, precision=0, commas=True)
@@ -377,11 +383,19 @@ def _official_capacity_gb(capacity):
     """Return a vendor nameplate capacity for student-facing decimal-GB tables."""
     return capacity.magnitude * units.GB
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AcceleratorConstants:
     """Formatted constants for the per-chip accelerator tables."""
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No separate loads: OUTPUT reads the registry fields directly.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: registry fields are displayed without arithmetic.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_peak_fp16_val_str = fmt_val(Hardware.Cloud.V100.compute.peak_flops)
     v100_peak_fp16_unit_str = fmt_unit(Hardware.Cloud.V100.compute.peak_flops)
     v100_fp32_val_str = fmt_val(Hardware.Cloud.V100.compute.precision_flops["fp32"])
@@ -544,19 +558,21 @@ from mlsysim import Hardware
 from mlsysim.core.units import GB, MiB, TFLOPs, TOPS, second, watt
 from mlsysim.fmt import fmt_flop_rate, fmt_ops_rate, fmt_memory, fmt_memory_capacity, fmt_bandwidth, fmt_power, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TpuSpecs:
     """Per-chip values for TPU v4, v5p, and v6e."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v4 = Hardware.Cloud.TPUv4
     v5p = Hardware.Cloud.TPUv5p
     v6 = Hardware.Cloud.TPUv6
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(v5p.memory.bandwidth > v4.memory.bandwidth, "v5p should out-stream v4")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v4_bf16_str = fmt_flop_rate(v4.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
     v5p_bf16_str = fmt_flop_rate(v5p.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
     v6_bf16_str = fmt_flop_rate(v6.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -625,19 +641,21 @@ Edge and mobile ML examples rely on a different performance baseline (@tbl-assum
 from mlsysim import Hardware
 from mlsysim.fmt import fmt_int, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class PrecisionSupport:
     """Release years for the precision-support exhibit."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     volta = Hardware.Cloud.V100.release_year
     turing = Hardware.Cloud.T4.release_year
     ampere = Hardware.Cloud.A100.release_year
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the release years are displayed as loaded.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(volta < turing < ampere, "Generations must be in release order")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     volta_year_str = fmt_int(volta, commas=False)
     turing_year_str = fmt_int(turing, commas=False)
     ampere_year_str = fmt_int(ampere, commas=False)
@@ -781,11 +799,10 @@ from mlsysim import Hardware
 from mlsysim.core.units import TFLOPs, TFLOP, GB, second, USD
 from mlsysim.fmt import check, fmt_bandwidth, fmt_flop_rate, fmt_usd, fmt_usd_range
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AcceleratorEconomics:
     """Cost-performance comparison across accelerator generations."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_v100 = Hardware.Cloud.V100
     h_a100 = Hardware.Cloud.A100
     h_h100 = Hardware.Cloud.H100
@@ -795,7 +812,7 @@ class AcceleratorEconomics:
     price_h100 = h_h100.unit_cost.to(USD).magnitude
     price_h100_max = h_h100.unit_cost_max.to(USD).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v100_tf = h_v100.compute.peak_flops.to(TFLOPs / second).magnitude
     v100_ratio = price_v100 / v100_tf
 
@@ -806,13 +823,13 @@ class AcceleratorEconomics:
     h100_ratio = price_h100 / h100_tf
     h100_ratio_max = price_h100_max / h100_tf
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(v100_ratio) == 80, f"V100 $/TFLOP/s mismatch: {v100_ratio}")
     check(round(a100_ratio, 1) == 48.1, f"A100 $/TFLOP/s mismatch: {a100_ratio}")
     check(round(h100_ratio, 1) == 50.6, f"H100 $/TFLOP/s mismatch: {h100_ratio}")
     check(round(h100_ratio_max, 1) == 60.7, f"H100 max $/TFLOP/s mismatch: {h100_ratio_max}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tflop_per_s_str = fmt_flop_rate(h_v100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
     v100_bw_gb_per_s_str = fmt_bandwidth(h_v100.memory.bandwidth, unit=GB / second, precision=0, commas=False)
     v100_price_usd_str = fmt_usd(price_v100, precision=0, approx=True)
@@ -875,11 +892,10 @@ from mlsysim import Models, Hardware, BYTES_FP16, BYTES_INT8
 from mlsysim.core.units import flop, param, GB, KB, KiB, millisecond, microsecond, watt, milliwatt, TOPS
 from mlsysim.fmt import check, fmt_time, fmt_memory, fmt_memory_capacity, fmt_power, fmt_int, fmt_ops_rate
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LighthouseRegimes:
     """Regime evidence for the five lighthouses on their reference machines."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     phone = Hardware.Mobile.iPhone15Pro
     mcu = Hardware.Tiny.ESP32_S3
@@ -896,7 +912,7 @@ class LighthouseRegimes:
     train_flop_factor = 3  # forward plus backward costs about three forward passes
     decode_flops_per_param = 2 * flop / param  # one multiply-accumulate per weight per token
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak = h100.compute.peak_flops
     bw = h100.memory.bandwidth
     resnet_compute_t = (train_flop_factor * resnet_batch * resnet.inference_flops / peak).to(millisecond)
@@ -916,7 +932,7 @@ class LighthouseRegimes:
     mobilenet_t = (mobilenet.inference_flops / phone.compute.peak_flops).to(microsecond)
     kws_int8 = kws.size_in_bytes(BYTES_INT8)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((resnet_compute_t / resnet_weight_t).to("").magnitude > 100, "ResNet-50 training must be arithmetic-dominated")
     check((gpt2_weight_t / gpt2_decode_compute_t).to("").magnitude > 100, "GPT-2 XL decode must be weight-read-dominated")
     check((gpt2_train_compute_t / gpt2_weight_t).to("").magnitude > 100, "GPT-2 XL training must cross to arithmetic-dominated")
@@ -929,7 +945,7 @@ class LighthouseRegimes:
     check(dlrm_bytes > h100.memory.capacity, "DLRM tables must exceed one H100's memory")
     check(kws_int8 < mcu.memory.sram_capacity, "KWS INT8 model must fit the microcontroller's SRAM")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_batch_str = fmt_int(resnet_batch, commas=False)
     gpt2_train_batch_str = fmt_int(gpt2_train_batch, commas=False)
     gpt2_train_seq_str = fmt_int(gpt2_train_seq, commas=True)
@@ -988,11 +1004,19 @@ from mlsysim.core import units
 from mlsysim import Models
 from mlsysim.fmt import fmt, fmt_int, fmt_count, fmt_val, fmt_unit, fmt_math, sci_latex, MarkdownStr
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ModelConstants:
     """Formatted constants for Model Specifications."""
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No separate loads: OUTPUT reads the registry fields directly.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: registry fields are displayed without arithmetic.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bert_base_params_val_str = fmt_count(Models.Language.BERT_Base.parameters.to(units.param).magnitude, scale="M", precision=0, commas=False)
     bert_base_params_unit_str = MarkdownStr("parameters")
     gpt2_hidden_dim_val_str = fmt_int(Models.Language.GPT2.hidden_dim, commas=True)
@@ -1084,18 +1108,20 @@ Parameter counts, per-inference FLOP budgets, and published training-scale ancho
 from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE, byte
 from mlsysim.fmt import fmt_val, fmt_unit, fmt_int, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MemoryConstants:
     """Per-parameter byte widths for the mixed-precision Adam convention."""
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No class-level loads: the byte widths come from the mlsysim.core.units imports.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     master_plus_adam = BYTES_FP32 + BYTES_ADAM_STATE
     total = BYTES_FP16 + BYTES_FP16 + master_plus_adam
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total.to(byte).magnitude == 16, f"Mixed-precision Adam should total 16 bytes/param; got {total}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     BYTES_FP16_val_str = fmt_val(BYTES_FP16)
     BYTES_FP16_unit_str = fmt_unit(BYTES_FP16)
     BYTES_FP32_val_str = fmt_val(BYTES_FP32)
@@ -1138,11 +1164,10 @@ from mlsysim import Hardware, Models, Systems
 from mlsysim.fmt import fmt_val, fmt_unit, MarkdownStr, fmt_multiple, fmt_energy, check
 from mlsysim.core.units import pJ
 
-# ┌── LEGO ───────────────────────────────────────────────
 class EnergyConstants:
     """Formatted constants for Energy Constants."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Energy figures sourced from Hardware.Tech (taxonomy refactor; energy-as-property).
     ENERGY_DRAM_ACCESS_PJ = Hardware.Tech.Memory.DRAM.energy_per_access
     ENERGY_DRAM_PJ_PER_BYTE = Hardware.Tech.Memory.DRAM.energy_per_byte
@@ -1157,18 +1182,18 @@ class EnergyConstants:
     ENERGY_ADD_INT8_PJ = Hardware.Tech.Op.AddInt8.energy
     ENERGY_ADD_INT32_PJ = Hardware.Tech.Op.AddInt32.energy
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mul_add_ratios = [
         (ENERGY_FLOP_FP16_PJ / ENERGY_ADD_FP16_PJ).to("").magnitude,
         (ENERGY_FLOP_FP32_PJ / ENERGY_ADD_FP32_PJ).to("").magnitude,
         (ENERGY_OP_INT8_PJ / ENERGY_ADD_INT8_PJ).to("").magnitude,
     ]
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(min(mul_add_ratios) > 2, f"Multiply should cost several times an add at every precision; got {mul_add_ratios}")
     check(ENERGY_OP_INT8_PJ < ENERGY_FLOP_FP16_PJ < ENERGY_FLOP_FP32_PJ, "Multiply energy should fall with bit width")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ENERGY_DRAM_ACCESS_PJ_val_str = fmt_val(ENERGY_DRAM_ACCESS_PJ)
     ENERGY_DRAM_ACCESS_PJ_unit_str = fmt_unit(ENERGY_DRAM_ACCESS_PJ)
     ENERGY_DRAM_ACCESS_PJ_str = fmt_energy(ENERGY_DRAM_ACCESS_PJ, unit=pJ, precision=0)
@@ -1247,11 +1272,10 @@ from mlsysim import Hardware, Systems
 from mlsysim.core.units import nanosecond, microsecond, GB, TB, second
 from mlsysim.fmt import fmt_time, fmt_bandwidth, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TierLatency:
     """Latency and bandwidth of each tier of one H100 node."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     T = Hardware.Tech
     h100 = Hardware.Cloud.H100
     ib = Systems.Fabrics.InfiniBand_NDR
@@ -1265,14 +1289,14 @@ class TierLatency:
     lat_ib = ib.latency
     lat_ssd = T.Storage.NvmeGen4.latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     span_decades = math.floor(math.log10((lat_ssd / lat_reg).to("").magnitude))
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lat_reg < lat_l1 < lat_l2 < lat_hbm < lat_nvlink < lat_pcie < lat_ib < lat_ssd, "Latency must rise with each tier")
     check(span_decades == 5, f"Register-to-NVMe latency should span five orders of magnitude; got {span_decades}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lat_reg_str = fmt_time(lat_reg, unit=nanosecond, precision=1)
     lat_l1_str = fmt_time(lat_l1, unit=nanosecond, precision=0)
     lat_l2_str = fmt_time(lat_l2, unit=nanosecond, precision=0)
@@ -1327,22 +1351,24 @@ from mlsysim import Hardware, Systems
 from mlsysim.core.units import GB, second, nanosecond, microsecond
 from mlsysim.fmt import fmt_bandwidth, fmt_time, MarkdownStr, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class InterconnectConstants:
     """Link families from the hardware and systems registries."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     C = Hardware.Cloud
     F = Systems.Fabrics
     T = Hardware.Tech
     direction_label = {"per_direction": "Per direction", "bidirectional_total": "Bidirectional total"}
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(C.H100.nvlink.bandwidth > 10 * C.H100.interconnect.bandwidth, "NVLink should exceed PCIe by more than an order of magnitude")
     check(F.InfiniBand_NDR.bandwidth > F.InfiniBand_HDR.bandwidth > F.InfiniBand_EDR.bandwidth, "InfiniBand generations must rise")
     check(C.H100.interconnect.bandwidth > F.InfiniBand_NDR.bandwidth, "PCIe Gen5 x16 should exceed one InfiniBand NDR port")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pcie3_bw_str = fmt_bandwidth(C.V100.interconnect.bandwidth, unit=GB / second, precision=2)
     pcie4_bw_str = fmt_bandwidth(C.A100.interconnect.bandwidth, unit=GB / second, precision=0)
     pcie5_bw_str = fmt_bandwidth(C.H100.interconnect.bandwidth, unit=GB / second, precision=0)
@@ -1434,11 +1460,19 @@ On the reference node, NVLink runs more than an order of magnitude faster than t
 from mlsysim import Infrastructure
 from mlsysim.fmt import fmt_val, fmt_unit
 
-# ┌── LEGO ───────────────────────────────────────────────
 class EconomicConstants:
     """Formatted constants for Economic Constants."""
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No separate loads: OUTPUT reads the registry fields directly.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: registry fields are displayed without arithmetic.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cloud_egress_per_gb_val_str = fmt_val(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
     cloud_egress_per_gb_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
     cloud_electricity_per_kwh_val_str = fmt_val(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
@@ -1472,11 +1506,19 @@ from mlsysim.core import units
 from mlsysim import ReferenceStats
 from mlsysim.fmt import fmt_int, fmt_count, fmt_val, fmt_unit, MarkdownStr
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ScaleConstants:
     """Formatted constants for Scale References."""
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No separate loads: OUTPUT reads the registry fields directly.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: registry fields are displayed without arithmetic.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     GOOGLE_SEARCHES_PER_DAY_val_str = fmt_count(ReferenceStats.Workloads.GoogleSearchesPerDay, scale="B", precision=1, commas=False)
     GOOGLE_SEARCHES_PER_DAY_unit_str = MarkdownStr("searches/day")
     VIDEO_1080P_HEIGHT_val_str = fmt_int(units.VIDEO_1080P_HEIGHT, commas=True)
@@ -1529,25 +1571,24 @@ from mlsysim import Hardware, BYTES_FP16
 from mlsysim.core.units import flop, byte, param, second, TFLOPs, TB
 from mlsysim.fmt import fmt, fmt_flop_rate, fmt_bandwidth, fmt_arithmetic_intensity, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class RooflineEstimate:
     """Roofline regime of a large GEMM and a decode step on the reference machine."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     gemm_n = 4096  # scenario assumption: square GEMM dimension
     decode_flops_per_param = 2 * flop / param
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ridge = h100.ridge_point().to(flop / byte)
     gemm_intensity = (gemm_n / 3) * flop / byte
     decode_intensity = (decode_flops_per_param / (BYTES_FP16 / param)).to(flop / byte)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gemm_intensity > ridge, "The large GEMM must sit above the ridge")
     check(abs(decode_intensity.magnitude - 1) < 1e-9, f"FP16 decode intensity should be 1 FLOP/byte; got {decode_intensity}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
     ridge_str = fmt_arithmetic_intensity(ridge, unit=flop / byte, precision=1, commas=False)
@@ -1594,24 +1635,23 @@ from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE, byte, p
 from mlsysim.physics import memory_from_params
 from mlsysim.fmt import fmt_int, fmt_memory, fmt_params, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TrainingMemoryEstimate:
     """Model-state memory of a full Llama 3 8B fine-tune against one H100."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.Llama3_8B
     h100 = Hardware.Cloud.H100
     bytes_per_param_q = BYTES_FP16 + BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE  # BF16 weights + grads, FP32 master + Adam moments
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     state = memory_from_params(model.parameters, bytes_per_param_q / param)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_per_param_q.to(byte).magnitude == 16, "Mixed-precision Adam is 16 bytes/param")
     check(state > h100.memory.capacity, "Llama 3 8B model state should exceed one H100")
     check(120 < state.to(GB).magnitude < 135, f"Expected about 128 GB of model state; got {state.to(GB)}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(model.parameters, scale="B", precision=2, commas=False)
     bytes_per_param_str = fmt_int(bytes_per_param_q.to(byte).magnitude, commas=False)
     state_str = fmt_memory(state, unit=GB, precision=1)
@@ -1657,11 +1697,10 @@ from mlsysim import Hardware, Models, Infrastructure
 from mlsysim.core.units import HOURS_PER_DAY, hour, watt, kilowatt, kWh, MWh, count
 from mlsysim.fmt import fmt, fmt_int, fmt_usd, fmt_math, sci_latex, fmt_power, fmt_time, fmt_energy, fmt_percent, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ElectricityEstimate:
     """Accelerator-only electricity cost of the GPT-3 training run."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v100_tdp_q = Hardware.Cloud.V100.tdp
     gpt3_ops = Models.Language.GPT3.training_ops.magnitude
     gpt3_days = Models.Language.GPT3.training_days_ref.magnitude
@@ -1670,15 +1709,15 @@ class ElectricityEstimate:
     elec_per_kwh = Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.magnitude
     hours_per_day = HOURS_PER_DAY
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     elec_energy = gpt3_days * gpt3_accelerators * hours_per_day * hour * v100_tdp_q
     elec_cost = elec_energy.to(kWh).magnitude * elec_per_kwh
     tdp_share = round((elec_energy / reported_energy_q).to('').magnitude, 2)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.7 < tdp_share < 0.9, f"TDP-only energy should be most, not all, of the reported GPT-3 energy; got {tdp_share}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tdp_w_str = fmt_power(v100_tdp_q, unit=watt, precision=0, commas=False)
     gpt3_ops_math = fmt_math(sci_latex(gpt3_ops, precision=2))
     gpt3_days_str = fmt_time(gpt3_days, "day", precision=1, commas=False, style="word", approx=True)

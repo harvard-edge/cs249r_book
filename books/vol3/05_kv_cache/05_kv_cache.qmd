@@ -129,7 +129,7 @@ from mlsysim import *
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_math
 
 class KvGeometry:
-    # ┌── 1. LOAD ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _short = Scenarios.Llama3_70BShortContextAdmissionDgxH100
     _agent = Scenarios.Llama3_70BAgentContextAdmissionDgxH100
     _long = Scenarios.Llama3_70BLongContextAdmissionDgxH100
@@ -142,7 +142,7 @@ class KvGeometry:
     runtime_reserve = _agent.reserve  # scenario: activations and runtime buffers
     ctx_short, ctx_agent, ctx_long = _short.context_tokens, _agent.context_tokens, _long.context_tokens  # scenario token counts
 
-    # ┌── 2. EXECUTE ──────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _rs, _ra, _rl = _short.result, _agent.result, _long.result
     d_head = _ra.head_dim
     bytes_per_token = _ra.kv_per_token
@@ -156,7 +156,7 @@ class KvGeometry:
     conc_agent = _ra.max_requests
     conc_long = _rl.max_requests
 
-    # ┌── 3. GUARD ────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_per_token.to(byte).magnitude == 327_680, "Registry KV geometry changed")
     check(
         _agent.hbm_per_accelerator == _node.accelerator.memory.capacity and n_acc == _node.accelerators_per_node,
@@ -167,7 +167,7 @@ class KvGeometry:
     check(conc_agent * kv_agent <= kv_pool < (conc_agent + 1) * kv_agent, "Floor bound must bracket pool")
     check(kv_long / kv_short == ctx_long / ctx_short, "Payload must scale linearly with retained tokens")
 
-    # ┌── 4. OUTPUT ───────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_name_str = MarkdownStr(_model.name)
     params_str = fmt_params(_model.parameters, scale="B", precision=1)
     n_acc_str = fmt_int(n_acc)
@@ -235,10 +235,10 @@ Because model weights incur a one-time memory cost amortized across all concurre
 [^fn-latent-kv-compression]: **Latent KV Compression**: Multi-head latent attention compresses keys and values into a single low-rank latent vector per token and dynamically reconstructs per-head tensors during attention, exchanging additional projection arithmetic for a substantially smaller memory footprint [@deepseek2024v2]. Although this technique modifies the calculation of $\KvCacheBytesPerToken$ in @eq-mem-token, it preserves the same system dynamics: latent cache tensors must still be paged, allocated, retained across idle periods, and evicted under memory pressure. \index{Multi-head latent attention!KV footprint}
 
 ```{python}
-#| label: calc-vol3-kv-footprint-by-architecture
 #| echo: false
+#| label: calc-vol3-kv-footprint-by-architecture
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ KV FOOTPRINT BY ATTENTION ARCHITECTURE (LEGO)
+# │ KV FOOTPRINT BY ATTENTION ARCHITECTURE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-kv-footprint-by-architecture and the paragraph after it.
 # │ Goal: Show how much attention architecture, not parameter count, sets
@@ -253,12 +253,12 @@ from mlsysim.core.units import GB, KB
 from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple
 
 class KvFootprintByArchitecture:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.KvBytesPerTokenByAttentionDesign
     mha, gqa, mla = _scenario.mha, _scenario.gqa, _scenario.mla
     session_tokens = _scenario.session_tokens  # the long regime of the worked estimate
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     mha_tok, gqa_tok, mla_tok = _r.per_token[mha.name], _r.per_token[gqa.name], _r.per_token[mla.name]
     mha_over_mla = round(_r.mha_over_mla)  # whole multiple in prose
@@ -266,12 +266,12 @@ class KvFootprintByArchitecture:
     gqa_session = _r.gqa_session
     mla_session = _r.mla_session
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gqa_tok.to("byte").magnitude == 327_680, "Must agree with KvGeometry's reference GQA per-token payload")
     check(mha_over_mla > 50 and 3 < gqa_over_mla < 6, "Prose ratios changed")
     check(mla.parameters > mha.parameters > gqa.parameters, "Caption says the latent-attention model is the largest of the three")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mha_name_str, gqa_name_str, mla_name_str = mha.name, gqa.name, mla.name
     mha_tok_str = fmt_memory(mha_tok, unit=KB, precision=1, commas=True)
     mla_tok_str = fmt_memory(mla_tok, unit=KB, precision=1)
@@ -402,8 +402,8 @@ When the repair agent runs an integration test and receives a compiler traceback
 Provisioning a contiguous memory buffer for the full configured token cap ($\ContextWindow$) the moment a request arrives guarantees that a growing sequence never stalls for reallocation or runs out of memory mid-generation. Yet it locks every unpopulated slot for the entire life of the request, so no concurrent sequence can use that capacity. This upfront policy is **static reservation**\index{Static reservation!definition}: because the maximum buffer is secured at admission, the sequence expands in place within its pre-allocated envelope. The reservation covers only KV cache state; activation tensors and temporary runtime scratchpads draw from separate memory pools.
 
 ```{python}
-#| label: kv-static-reservation-calc
 #| echo: false
+#| label: kv-static-reservation-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ STATIC RESERVATION
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -431,7 +431,7 @@ class StaticReservation:
     mean_doubled = 2 * mean_final_tokens  # checkpoint variation on the same scenario
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(pool.to(byte).magnitude > 0, "The KV pool must be positive")
+    check(abs(pool.to(GB).magnitude - 526.0) < 0.1, "Prose sizes the reservations from a 526.0 GB KV pool")
     check(mean_doubled <= s_max, "The checkpoint variation must respect the cap")
     check(reservations * reservation <= pool < (reservations + 1) * reservation, "The count must be the whole-reservation fit bound")
     check(0 < mean_final_tokens <= s_max, "Final lengths must respect the cap")
@@ -504,8 +504,8 @@ In the ten-token prefix traced in @fig-vol3-pagedattention-mapping, physical blo
 Block size trades allocation granularity against indexing overhead. Smaller blocks (for example, 16 tokens) reduce worst-case tail waste and permit fine-grained prefix sharing and copy-on-write duplication, though they inflate block-table metadata and increase indexing overhead for the attention kernel. Larger blocks (for example, 64 tokens) amortize bookkeeping costs and align more effectively with memory bus transactions and tensor core tile dimensions on modern accelerators, at the cost of greater tail waste and copy overhead during branch forks. Selecting an appropriate block size therefore requires balancing sequence length distributions, tree-search branching patterns, and hardware memory access characteristics.
 
 ```{python}
-#| label: lego-05-physical-block-sizing
 #| echo: false
+#| label: lego-05-physical-block-sizing
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PHYSICAL BLOCK SIZING
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -570,8 +570,8 @@ For a `{python} PhysicalBlockSizing.ctx_agent_str`-token agent context, even the
 :::
 
 ```{python}
-#| label: kv-paged-waste-calc
 #| echo: false
+#| label: kv-paged-waste-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PAGED ALLOCATION PAYOFF
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -632,8 +632,8 @@ That snapshot estimate is not a live admission limit, because it samples a hypot
 ### Copy-on-write prefix sharing {#sec-vol3-kv-cache-cow-prefix-sharing}
 
 ```{python}
-#| label: kv-fork-copy-calc
 #| echo: false
+#| label: kv-fork-copy-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FORK COST UNDER CONTIGUOUS ALLOCATION
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -763,8 +763,8 @@ $$\PrefixHitRate = \frac{\sum_{i} \ReusedPrefixLength^{(\WorkloadRequestIndex)}}
 where $\PromptLength^{(\WorkloadRequestIndex)}$ represents the prompt token count of request $\WorkloadRequestIndex$, and $\ReusedPrefixLength^{(\WorkloadRequestIndex)}$ counts the prompt tokens whose compatible KV activations were attached without recomputation after enforcing availability, security permissions, and block-alignment constraints. In the earlier four-token block example, a request matching ten tokens under a full-block-only caching policy yields $\ReusedPrefixLength = 8$, leaving two tokens to be prefilled. A production telemetry pipeline should also distinguish warm hits (state already resident in accelerator HBM) from cold hits (state that must be restored across PCIe from host memory).
 
 ```{python}
-#| label: kv-prefix-hit-savings-calc
 #| echo: false
+#| label: kv-prefix-hit-savings-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ WHAT A PREFIX HIT AVOIDS
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -777,7 +777,7 @@ where $\PromptLength^{(\WorkloadRequestIndex)}$ represents the prompt token coun
 # │ Note: ChunkedIteration and PausedStateChoice reuse sustained_rate.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_qty_int, MarkdownStr
 
 class PrefixHit:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -814,8 +814,8 @@ class PrefixHit:
     attention_str = fmt_int(attention_ops.to(flop).magnitude / 1e12)
     utilization_pct_str = fmt_percent(utilization, precision=0, style="prose")
     rate_str = fmt_int(sustained_rate.to(TFLOPs / second).magnitude)
-    rebuild_str = MarkdownStr(f"{fmt_int(t_rebuild.magnitude)} ms")
-    weight_read_str = MarkdownStr(f"{fmt_int(t_weight_read.magnitude)} ms")
+    rebuild_str = fmt_qty_int(t_rebuild, ms)
+    weight_read_str = fmt_qty_int(t_weight_read, ms)
 ```
 
 A `{python} PrefixHit.prefix_str`-token prefix of invariant system instructions and tool definitions, smaller than the shared zone of the r18 context, already shows the scale of the prefill work a hit avoids. Retaining this sequence in memory occupies `{python} PrefixHit.state_str` of KV activations distributed across the server node. Reconstructing that state from scratch requires roughly `{python} PrefixHit.linear_str` trillion operations for linear projection layers, plus approximately `{python} PrefixHit.attention_str` trillion operations for causal self-attention (@eq-appdx-prefill-long). If the node sustains `{python} PrefixHit.utilization_pct_str` of its peak 16-bit floating-point throughput (about `{python} PrefixHit.rate_str` trillion operations per second), rebuilding that prefix incurs `{python} PrefixHit.rebuild_str` of prefill latency on every cache miss.
@@ -871,8 +871,8 @@ while ensuring that the admitted combination fits within available accelerator m
 A common scheduling policy prioritizes ongoing decoding requests by reserving $\lvert\DecodeRequestSet\rvert$ slots first, dedicating the remaining capacity $\IterationTokenBudget - \lvert\DecodeRequestSet\rvert$ to prefill chunks. This decoding-first priority ensures steady token generation for active streams without requiring them to wait for an entire multi-thousand-token prompt. However, the arriving request may require several iterations to complete its prefill, particularly if heavy decode traffic restricts the available chunk size. Conversely, allocating too much budget to prefill chunks can starve decode streams and trigger latency spikes. A robust scheduler must balance decode responsiveness against prefill completion progress to avoid both stream stalls and prompt starvation.
 
 ```{python}
-#| label: kv-chunked-iteration-calc
 #| echo: false
+#| label: kv-chunked-iteration-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHUNKED PREFILL: STALL VERSUS CHUNK
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -884,7 +884,7 @@ A common scheduling policy prioritizes ongoing decoding requests by reserving $\
 # │      on the node with 16-bit weights; sustained rate from PrefixHit.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class ChunkedIteration:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -919,11 +919,11 @@ class ChunkedIteration:
     chunk_str = fmt_int(chunk_tokens)
     iter_tokens_str = fmt_int(chunk_tokens + decodes)
     n_chunks_str = "eight" if n_chunks == 8 else fmt_int(n_chunks)
-    t_decode_str = MarkdownStr(f"{fmt_int(t_decode.magnitude)} ms")
-    t_mono_str = MarkdownStr(f"{fmt_int(t_mono.magnitude)} ms")
-    gap_mono_str = MarkdownStr(f"{fmt_int(gap_mono.magnitude)} ms")
-    t_iter_str = MarkdownStr(f"{fmt_int(t_iter.magnitude)} ms")
-    t_done_str = MarkdownStr(f"{fmt_int(t_chunked_done.magnitude)} ms")
+    t_decode_str = fmt_qty_int(t_decode, ms)
+    t_mono_str = fmt_qty_int(t_mono, ms)
+    gap_mono_str = fmt_qty_int(gap_mono, ms)
+    t_iter_str = fmt_qty_int(t_iter, ms)
+    t_done_str = fmt_qty_int(t_chunked_done, ms)
     gap_ratio_mult_str = fmt_multiple(round(gap_ratio))
 ```
 
@@ -980,8 +980,8 @@ When pause durations extend across minutes or hours, as for workflows waiting fo
 ### Comparing reload and recompute during the test wait {#sec-vol3-kv-cache-test-wait-comparison}
 
 ```{python}
-#| label: kv-paused-state-choice-calc
 #| echo: false
+#| label: kv-paused-state-choice-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PAUSED-STATE CHOICE: RELOAD VERSUS RECOMPUTE DURING A TOOL WAIT
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -997,10 +997,10 @@ When pause durations extend across minutes or hours, as for workflows waiting fo
 # │      rate shared with PrefixHit; attention term omitted (weight work only).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_qty, fmt_time, fmt_bandwidth, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_qty, fmt_time, fmt_bandwidth, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class PausedStateChoice:
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.RepairToolWaitPausedState
     model = _scenario.pool.workload
     node = _scenario.prefill.node
@@ -1012,7 +1012,7 @@ class PausedStateChoice:
     rate = PrefixHit.sustained_rate  # scenario sustained prefill rate
     quarter = _scenario.link_fraction  # scenario: links sustain a quarter of rated bandwidth
 
-    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     blocks = _r.blocks
     state = _r.state
@@ -1031,7 +1031,7 @@ class PausedStateChoice:
     released_on_demand = _r.released_on_demand
     released_prefetch = _r.released_prefetch
 
-    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(context_tokens % block_tokens == 0, "No partial-tail waste in this example")
     check(state.to(byte).magnitude == 10_737_418_240, "Registry geometry must give the stated payload")
     check(0 < state < pool, "One state must fit the aggregate pool; shard fit is separate")
@@ -1042,16 +1042,16 @@ class PausedStateChoice:
     check(abs(held_occupancy.to(GB * second).magnitude - 483.1838208) < 1e-6, "Occupancy is capacity times time, not a monetary cost")
     check(released_prefetch < released_on_demand < wait, "Prefetch reserves the destination earlier than on-demand reload")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
     block_str = fmt_int(block_tokens)
     state_str = fmt_memory(state, unit=GB, precision=2)
     wait_str = fmt_time(wait, "second", precision=0)
     link_per_acc_str = fmt_bandwidth(link_per_acc, unit=GB / second, precision=0)
     link_str = fmt_bandwidth(link, unit=GB / second, precision=0)
-    out_str = MarkdownStr(f"{fmt_int(copy_out.magnitude)} ms")
-    in_str = MarkdownStr(f"{fmt_int(copy_in.magnitude)} ms")
-    transfer_str = MarkdownStr(f"{fmt_int(transfer_work.magnitude)} ms")
+    out_str = fmt_qty_int(copy_out, ms)
+    in_str = fmt_qty_int(copy_in, ms)
+    transfer_str = fmt_qty_int(transfer_work, ms)
     reconstruct_str = fmt_time(reconstruct, "second", precision=1)
     ratio_mult_str = fmt_multiple(round(ratio))
     ratio_quarter_mult_str = fmt_multiple(round(ratio_quarter))
@@ -1099,8 +1099,8 @@ External tool runs vary widely in duration: a test suite may fail immediately on
 Return-time variance is compounded when reloads overlap, because transfers rarely occur in isolation. Multiple paused trajectories frequently finish their external tasks in close temporal proximity, triggering a surge of concurrent reloads across shared host-memory buses, PCIe switches, and storage links. Summing nominal per-accelerator link rates is valid only if interconnect topologies and memory controllers maintain non-blocking throughput under concurrent load.
 
 ```{python}
-#| label: kv-return-burst-calc
 #| echo: false
+#| label: kv-return-burst-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CORRELATED-RETURN BURST
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1112,7 +1112,7 @@ Return-time variance is compounded when reloads overlap, because transfers rarel
 # │      shared path; registry host-memory bandwidth is higher, so links bind).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_time, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class ReturnBurst:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1135,7 +1135,7 @@ class ReturnBurst:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     returns_str = fmt_int(returns)
-    burst_str = MarkdownStr(f"{fmt_int(burst.to(GB).magnitude)} GB")
+    burst_str = fmt_qty_int(burst, GB)
     t_burst_str = fmt_time(t_burst, "second", precision=2)
     slowdown_mult_str = fmt_multiple(round(slowdown))
 ```
@@ -1181,19 +1181,26 @@ The resident-fit bound of @sec-vol3-kvcache-geometry, refined for blocks, headro
 Notebook \ref{nbk-05-sizing-hbm-for-multi-turn-agent} grounds these formulations on the same eight-accelerator DGX H100 node serving `{python} KvGeometry.model_name_str`. Rather than optimistically assuming an average generation length, the sizing calculation reserves the full $\OutputLimit$ token allowance, which guarantees that resident requests cannot trigger out-of-memory aborts during decoding, and treats the headroom fraction as a deliberate provisioning reserve.
 
 ```{python}
-#| label: compute-agent-capacity
 #| echo: false
+#| label: compute-agent-capacity
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-05-sizing-hbm-for-multi-turn-agent and resident-time prose.
-# │ Goal: Bound resident requests with unique, block-rounded KV allocation.
-# │ Show: 41 unshared or 138 shared snapshots; memory-only residence constraints.
-# │ How: Registry model/node, explicit reserve/headroom, and whole-block counts.
+# │ AGENT KV CAPACITY WITH BLOCK SHARING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-05-sizing-hbm-for-multi-turn-agent and @nbk-05-residency-tax
+# │          in @sec-vol3-kv-capacity-formulations and
+# │          @sec-vol3-kv-workload-dynamics, plus resident-time prose in
+# │          @sec-vol3-kv-telemetry-metrics and @sec-vol3-kv-cache-fallacies.
+# │ Goal:    Bound resident requests with unique, block-rounded KV allocation.
+# │ Show:    41 unshared or 138 shared snapshots; memory-only residence
+# │          constraints.
+# │ How:     Registry model/node via Scenarios.RepairBlockSharingResidency,
+# │          explicit reserve/headroom, and whole-block counts.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_magnitude, fmt_multiple
 
 class AgentCapacity:
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.RepairBlockSharingResidency
     runtime_reserve = _scenario.pool.reserve  # scenario: aggregate activation/runtime reserve
     headroom = _scenario.headroom  # hypothetical extra fraction withheld from the KV pool
@@ -1204,7 +1211,7 @@ class AgentCapacity:
     generation = _scenario.generation  # hypothetical residence component, not a benchmark
     wait = _scenario.wait  # hypothetical tool wait with retained state
 
-    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     bytes_per_token = _scenario.pool.result.kv_per_token
     pool = _scenario.pool.result.kv_budget
@@ -1228,8 +1235,8 @@ class AgentCapacity:
     share_bound = _r.share_bound  # large-pool limit of the sharing gain
     common_half = common // 2  # checkpoint variation, still block-aligned
 
-    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────
-    check(pool.to(GB).magnitude > 0, "Weights and reserve must leave a positive KV pool")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(pool.to(GB).magnitude - 526.0) < 0.1, "Prose gives a 526.0 GB KV pool after weights and the runtime reserve")
     check(0 <= common <= context and common % block_tokens == 0, "Shared prefix must be valid and block-aligned")
     check(usable <= (1 - headroom) * pool, "Block rounding must not exceed the usable pool")
     check(unshared_blocks == common_blocks + private_blocks, "Aligned shared/private blocks must recover the unshared count")
@@ -1243,7 +1250,7 @@ class AgentCapacity:
     check(abs(share_gain - share_bound) < 0.1, "Prose claims the sharing gain approaches 1/(1 - f)")
     check(common_half % block_tokens == 0, "Checkpoint variation must stay block-aligned")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     precision_bits_str = fmt_int(BYTES_FP16.to(bit).magnitude)
     reserve_str = fmt_memory(runtime_reserve, unit=GB, precision=0)
     pool_str = fmt_memory(pool, unit=GB, precision=1)
@@ -1343,8 +1350,8 @@ Because Little's law fixes only the mean, the residency calculation also hides t
 These dynamics manifest differently across agent architectures. The software repair agent operates in a batch-like regime characterized by deep context windows and prolonged tool waits during test suite runs. By contrast, the customer support agent services numerous concurrent, short sessions where users wait interactively for low-latency responses. These contrasting profiles place divergent demands on the key-value pool and require distinct sharing and retention strategies.
 
 ```{python}
-#| label: kv-residency-archetype-calc
 #| echo: false
+#| label: kv-residency-archetype-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RESIDENCY BY ARCHETYPE: REPAIR AGENT VS. SUPPORT AGENT
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1358,7 +1365,7 @@ These dynamics manifest differently across agent architectures. The software rep
 # │      Agents.Support.CustomerOps workload profile (teaching assumptions).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent, fmt_time, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent, fmt_time, fmt_qty_int, MarkdownStr
 
 class ResidencyByArchetype:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1421,8 +1428,8 @@ class ResidencyByArchetype:
     r_tax_mult_str, s_tax_mult_str = fmt_multiple(r_tax), fmt_multiple(s_tax)
     r_recompute_str = fmt_time(r_recompute, "second", precision=1)
     s_recompute_str = fmt_time(s_recompute, "second", precision=2)
-    r_reload_str = MarkdownStr(f"{fmt_int(r_reload.magnitude)} ms")
-    s_reload_str = MarkdownStr(f"{fmt_int(s_reload.magnitude)} ms")
+    r_reload_str = fmt_qty_int(r_reload, ms)
+    s_reload_str = fmt_qty_int(s_reload, ms)
     r_cycle_str = fmt_time(repair_gen + repair_wait, "second", precision=0)
     r_recompute_share_pct_str = fmt_percent(r_recompute_share, precision=1, style="prose")
     s_private_str = fmt_int(s_private)

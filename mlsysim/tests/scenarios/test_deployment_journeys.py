@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from .. import requires_repository
+
 from mlsysim.engine.deployment_journeys import load_deployment_journeys
 from mlsysim.engine.scenarios import Scenarios
 
@@ -98,6 +100,7 @@ def test_invalid_narrative_catalog_rejected(tmp_path, mutation, message):
         load_deployment_journeys(source)
 
 
+@requires_repository
 def test_authored_focus_matches_each_chapters_primary_concept_map():
     """Keep the narrative tied to chapter ownership, not merely a recurring product."""
     import yaml

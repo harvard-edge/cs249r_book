@@ -16,22 +16,39 @@ This appendix serves as a reference for moving from intuition ("failures happen 
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RELIABILITY FOUNDATIONS—MASTER COMPUTATION (LEGO)
+# │ RELIABILITY FOUNDATIONS—MASTER COMPUTATION
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: PERSISTENT—All values used throughout the Reliability Foundations
 # │          appendix: @tbl-component-fit, @tbl-mtbf-cluster, @tbl-failure-prob,
-# │          @tbl-checkpoint-size, @tbl-recovery-anatomy, @tbl-strategy-comparison,
-# │          @tbl-availability-stacking, and all Young-Daly worked examples.
-# │
-# │ Goal: Provide all reliability constants—FIT rates, MTBF cascade, Young-Daly
-# │       optimal checkpoint interval, recovery anatomy, and availability stacking.
-# │ How: pint Quantities from mlsysim.core.units; calc_mtbf_* from mlsysim.physics.
-# │
+# │          @tbl-checkpoint-size, @tbl-recovery-anatomy,
+# │          @tbl-strategy-comparison, @tbl-availability-stacking, and all
+# │          Young-Daly worked examples; inline in
+# │          @sec-appdx-reliability-foundations,
+# │          @sec-appdx-reliability-foundations-failure-probability,
+# │          @sec-appdx-reliability-foundations-probability-tools,
+# │          @sec-appdx-reliability-foundations-mtbf-cascade,
+# │          @sec-appdx-reliability-foundations-checkpoint-sizing,
+# │          @sec-appdx-reliability-foundations-worked-example,
+# │          @sec-appdx-reliability-foundations-recovery-anatomy,
+# │          @sec-appdx-reliability-foundations-goodput,
+# │          @sec-appdx-reliability-daly-2nd-order, and the Summary.
+# │ Goal:    Provide all reliability constants—FIT rates, MTBF cascade,
+# │          Young-Daly optimal checkpoint interval, recovery anatomy, and
+# │          availability stacking.
+# │ Show:    Cluster sizes, node composition (GPUs, NICs, PSUs, series clocks),
+# │          the 256-GPU MTBF in days, checkpoint bytes per parameter, the
+# │          daily-survival opener, and GPT-3's parameter count; later cells
+# │          format the rest through R.
+# │ How:     pint Quantities from mlsysim.core.units; calc_mtbf_* from
+# │          mlsysim.physics; component MTTFs from Systems.Reliability and node
+# │          counts from Systems.Nodes.DGX_H100.
+# │ Note:    R = ReliabilityFoundations is a module-level alias that every later
+# │          cell in the appendix reads; model_labels is attached after the
+# │          class for the checkpoint table.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
 
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_params, fmt_percent
 from mlsysim.physics import (
@@ -44,11 +61,10 @@ from mlsysim.physics import (
 )
 import math
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ReliabilityFoundations:
     """Namespace for all reliability appendix calculations."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Level 1: Silicon Contract (MTTF)
     gpu_mttf = Systems.Reliability.Gpu.mttf_hours
     hbm_mttf = Systems.Reliability.Hbm.mttf_hours
@@ -94,7 +110,7 @@ class ReliabilityFoundations:
     avail_single = 0.99
     device_daily_survival = 0.9999  # illustrative per-device daily survival (probability-tools opener)
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Level 4: Ratios & Rework (MTBF Cascade)
     node_mtbf = calc_mtbf_node(gpu_mttf, n_gpus_per_node, nic_mttf, n_nics_per_node, psu_mttf, n_series_psus)
 
@@ -138,7 +154,7 @@ class ReliabilityFoundations:
     mtbf_256_days = (node_mtbf / (Systems.Clusters.Research_256.total_accelerators // n_gpus_per_node)).to(day)
     ckpt_bpp_value = ckpt_bpp.to(byte / param).magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_series_psus == 0, "Prose says the DGX H100's redundant PSUs add no clocks to the series sum")
     check(cluster_mtbf_10k < 5.0 * hour, "10K cluster MTBF mismatch")
     check(cluster_mtbf_10k < ch7_cluster_mtbf_10k, "Rail-optimized 8-NIC node model must yield a shorter MTBF than Ch 7's shared-network-path model")
@@ -150,7 +166,7 @@ class ReliabilityFoundations:
     check(mtbf_256_days > 1 * day, "Prose says more than a day passes between failures at 256 GPUs")
     check(p_day_uninterrupted < 0.5, "Prose says the 10K job is unlikely to finish a day uninterrupted")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     canonical_cluster_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators, precision=0, commas=True)
     half_cluster_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators // 2, precision=0, commas=True)
     reference_cluster_gpus_str = fmt(Systems.Clusters.Training_1K.total_accelerators, precision=0, commas=True)
@@ -240,22 +256,23 @@ Reference FIT rates and MTTF values (@tbl-component-fit) characterize component 
 
 ```{python}
 #| echo: false
-
-from mlsysim.fmt import fmt_time
-
-# ┌── LEGO ───────────────────────────────────────────────
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ COMPONENT FIT TABLE—MTTF IN YEARS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-component-fit—per-component MTTF
-# │
-# │ Goal: Format per-component MTTF in years for table.
-# │ Show: ComponentFitTable.gpu_mttf_yr_str, ComponentFitTable.hbm_mttf_yr_str, etc. in table cells.
-# │ How: Convert R (ReliabilityFoundations) hours to years via HOURS_PER_YEAR.
-# │
+# │ Context: @tbl-component-fit (per-component MTTF and FIT) and the prose after
+# │          it (@sec-appdx-reliability-foundations-component-rates).
+# │ Goal:    Format per-component MTTF in hours and years, and FIT rates, for
+# │          the table.
+# │ Show:    ComponentFitTable.gpu_mttf_yr_str,
+# │          ComponentFitTable.hbm_mttf_yr_str, etc. in table cells.
+# │ How:     Read per-component MTTF hours from Systems.Reliability (the values
+# │          R, ReliabilityFoundations, also loads); FIT = 10^9 / MTTF; convert
+# │          hours to years via HOURS_PER_YEAR.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_time
 
 class ComponentFitTable:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf = Systems.Reliability.Gpu.mttf_hours
     hbm_mttf = Systems.Reliability.Hbm.mttf_hours
     nic_mttf = Systems.Reliability.Nic.mttf_hours
@@ -264,6 +281,7 @@ class ComponentFitTable:
     cable_mttf = Systems.Reliability.Cable.mttf_hours
     tor_mttf = Systems.Reliability.TorSwitch.mttf_hours
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpu_fit = BILLION / gpu_mttf
     hbm_fit = BILLION / hbm_mttf
     nic_fit = BILLION / nic_mttf
@@ -272,7 +290,10 @@ class ComponentFitTable:
     cable_fit = BILLION / cable_mttf
     tor_fit = BILLION / tor_mttf
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: FIT and year conversions restate registry MTTFs with no derived prose claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_fit_str = fmt(gpu_fit, precision=0)
     hbm_fit_str = fmt(hbm_fit, precision=0)
     nic_fit_str = fmt(nic_fit, precision=1)
@@ -324,12 +345,32 @@ $$ \SystemMtbf = \frac{\NodeMtbf}{\ClusterNodeCount} $$ {#eq-mtbf-cluster}
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MTBF CASCADE RECAP STRINGS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-reliability-foundations-mtbf-cascade (node and
+# │          10K-cluster MTBF prose) and
+# │          @sec-appdx-reliability-foundations-worked-example.
+# │ Goal:    Format the node MTBF, the 10K-GPU cluster MTBF, and the Young-Daly
+# │          intervals for the MTBF cascade prose.
+# │ Show:    Node MTBF in hours, the 10K-cluster node count and MTBF (with the
+# │          shared-network-path node model as contrast), and both optimal
+# │          checkpoint intervals in minutes.
+# │ How:     fmt_time and fmt on ReliabilityFoundations (R) values.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_time
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ReliabilityStringsMtbfRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: the inputs are ReliabilityFoundations (R) attributes.
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format R's MTBF and Young-Daly results directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the outputs restate ReliabilityFoundations (R) values, whose GUARD already bounds them.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_mtbf_hours_str = fmt_time(R.node_mtbf.to(hour).magnitude, 'hour', precision=1, commas=True, style='word')
     nodes_10k_str = fmt(R.nodes_10k, precision=0)
     cluster_mtbf_10k_hours_str = fmt_time(R.cluster_mtbf_10k.to(hour).magnitude, 'hour', precision=2, commas=True, style='word')
@@ -495,19 +536,34 @@ Here, $\Parameters$ is the number of trainable model parameters whose persistent
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT WRITE BANDWIDTH RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-reliability-foundations-checkpoint-sizing
+# │          (@tbl-checkpoint-size caption and prose).
+# │ Goal:    Format the checkpoint write bandwidth used to price checkpoint
+# │          write times.
+# │ Show:    The aggregate checkpoint write bandwidth in GB/s.
+# │ How:     fmt_bandwidth on ReliabilityFoundations (R).ckpt_write_bw.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ReliabilityStringsCkptRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: the input is ReliabilityFoundations (R).ckpt_write_bw.
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats R's checkpoint write bandwidth directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the output restates one registry-backed R value with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_write_bw_gb_per_s_str = fmt_bandwidth(R.ckpt_write_bw, unit=GB / second, precision=0)
 ```
 
 ```{python}
 #| echo: false
-from mlsysim.fmt import fmt_memory, fmt_time
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHECKPOINT SIZING TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -518,6 +574,7 @@ from mlsysim.fmt import fmt_memory, fmt_time
 # │ How: R.ckpt_size_gb() and R.ckpt_write_bw; domain formatters for display strings.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_memory, fmt_time
 
 ckpt_data = []
 for i, n_params in enumerate(R.model_sizes_params):
@@ -551,9 +608,6 @@ Combining the checkpoint write time with the `{python} ReliabilityFoundations.ca
 ```{python}
 #| echo: false
 #| label: worked-example-young-daly
-from mlsysim.fmt import fmt_bandwidth, fmt_memory, fmt_time
-
-# ┌── LEGO ───────────────────────────────────────────────
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ YOUNG-DALY WORKED EXAMPLE
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -561,14 +615,16 @@ from mlsysim.fmt import fmt_bandwidth, fmt_memory, fmt_time
 # │
 # │ Goal: Compute optimal checkpoint interval τ_opt for 175B model on 10K-GPU cluster;
 # │       show scaling to 20K GPUs.
-# │ Show: ~14 min optimal interval, ~X% checkpoint overhead, shorter interval at 20K GPUs.
+# │ Show: ~14 min optimal interval, the checkpoint overhead percentage, shorter interval at 20K GPUs.
 # │ How: calc_young_daly_interval(T_write_s, MTBF_system_s) from R.ckpt_write_time_s and R.cluster_mtbf_10k_s.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_bandwidth, fmt_memory, fmt_time
 
 class WorkedExampleYoungDaly:
     """Young-Daly optimal checkpoint interval for 175B model on 10K-GPU cluster."""
 
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_gpus = Systems.Clusters.Training_10K.total_accelerators
     n_gpus_20k = 2 * Systems.Clusters.Training_10K.total_accelerators
     # All values already computed in ReliabilityFoundations
@@ -578,6 +634,7 @@ class WorkedExampleYoungDaly:
     yd_tau_s = R.tau_opt_s  # Quantity[second]
     yd_tau_min = R.tau_opt_min  # Quantity[minute]
 
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Overhead from checkpointing alone
     yd_ckpt_overhead = (yd_t_write_s / yd_tau_s).to_base_units().magnitude * 100
 
@@ -587,7 +644,10 @@ class WorkedExampleYoungDaly:
     tau_20k_s = calc_young_daly_interval(yd_t_write_s, mtbf_20k_s)  # Quantity[second]
     tau_20k_min = tau_20k_s.to(minute)  # Quantity[minute]
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No new invariant: ReliabilityFoundations (R) already guards the 10K-GPU MTBF and the Young-Daly interval.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     yd_mtbf_h_str = fmt_time(yd_mtbf_h, hour, precision=2, commas=True, style='word')
     yd_tau_min_str = fmt_time(round(yd_tau_min.to(minute).magnitude), minute, precision=0, commas=True, style='word')  # prose rounds to whole minutes
     # Internal display-math values (no suffix — math adds its own \text{} units)
@@ -654,9 +714,6 @@ The terms are all durations: failure detection, replacement scheduling, checkpoi
 ```{python}
 #| echo: false
 #| label: recovery-anatomy-table
-from mlsysim.fmt import fmt_time
-
-# ┌── LEGO ───────────────────────────────────────────────
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RECOVERY ANATOMY TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -667,9 +724,18 @@ from mlsysim.fmt import fmt_time
 # │ How: fmt_time() on R recovery time values.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_time
 
 class RecoveryAnatomy:
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: the inputs are ReliabilityFoundations (R) recovery values.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format R's recovery phases directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the outputs restate ReliabilityFoundations (R) values, whose GUARD already bounds them.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_detect_s_str = fmt_time(R.t_detect, second, precision=0, commas=False)
     t_reschedule_s_str = fmt_time(R.t_reschedule, second, precision=0, commas=False)
     t_reload_s_str = fmt_time(R.t_reload_s, second, precision=1)
@@ -701,10 +767,28 @@ $$ \RuntimeGoodput \approx \frac{\text{Committed Useful-Step Rate}}{\text{Fault-
 
 ```{python}
 #| echo: false
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RUNTIME GOODPUT RECAP STRINGS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-reliability-foundations-goodput.
+# │ Goal:    Format the checkpoint and failure overhead fractions for the
+# │          goodput prose.
+# │ Show:    The checkpointing overhead and the failure-recovery overhead as
+# │          percentages.
+# │ How:     fmt_percent on ReliabilityFoundations (R).overhead_ckpt and
+# │          overhead_failure.
+# └─────────────────────────────────────────────────────────────────────────────
 class ReliabilityStringsGoodputRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: the inputs are ReliabilityFoundations (R) overhead fractions.
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format R's overheads directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: the outputs restate ReliabilityFoundations (R) values, whose GUARD already bounds them.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     overhead_ckpt_pct_str = fmt_percent(R.overhead_ckpt, precision=1, style='prose')
     overhead_failure_pct_str = fmt_percent(R.overhead_failure, precision=1, style='prose')
 ```
@@ -754,8 +838,6 @@ $$ \RedundantServiceAvailability= 1 - (1 - \ReplicaAvailability)^{\RedundantRepl
 ```{python}
 #| echo: false
 #| label: availability-stacking-table
-from mlsysim.fmt import fmt_time
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ AVAILABILITY STACKING TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -766,6 +848,7 @@ from mlsysim.fmt import fmt_time
 # │ How: R.avail_stacked(k) for k in [1,2,3]; fmt() for display strings.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_time
 
 avail_data = []
 for k in R.avail_replicas:
@@ -798,19 +881,28 @@ Evaluating availability stacking with independent replicas (@tbl-availability-st
 ```{python}
 #| echo: false
 #| label: availability-stacking-prose
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: prose after @tbl-availability-stacking
-# │ Goal: Prose forms of single- and two-replica availability and annual downtime.
-# │ How: R.avail_stacked(k); downtime = (1 - availability) x hours per year.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ AVAILABILITY STACKING PROSE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Prose after @tbl-availability-stacking
+# │          (@sec-appdx-reliability-foundations-availability).
+# │ Goal:    Prose forms of single- and two-replica availability and annual
+# │          downtime.
+# │ Show:    Single- and two-replica availability percentages and their annual
+# │          downtime.
+# │ How:     R.avail_stacked(k); downtime = (1 - availability) x hours per year.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_percent, fmt_time
 
 class AvailabilityProse:
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: single-replica availability comes from ReliabilityFoundations (R).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a_one = R.avail_stacked(1)
     a_two = R.avail_stacked(2)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a_two > a_one, "A second independent replica must raise availability")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     single_pct_str = fmt_percent(R.avail_single, precision=0, commas=False, style='prose')
     two_pct_str = fmt_percent(a_two, precision=2, commas=False, style='prose')
     down_one_str = fmt_time((1 - a_one) * HOURS_PER_YEAR, 'hour', precision=1, commas=False, style='word')
@@ -892,14 +984,25 @@ This is a conditional saturation limit, not an inevitable consequence of a bit f
 ```{python}
 #| echo: false
 #| label: reliability-summary-recap
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: ## Summary — cross-section recap strings
-# │ Goal: Recap GPU MTTF and 10K cluster MTBF for summary callout.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RELIABILITY SUMMARY RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: ## Summary (unnumbered), cross-section recap strings in the summary
+# │          callout.
+# │ Goal:    Recap GPU MTTF and 10K cluster MTBF for the summary callout.
+# │ Show:    The GPU MTTF in years and the 10K-GPU cluster MTBF in hours.
+# │ How:     Recompute the DGX H100 node MTBF with calc_mtbf_node from
+# │          Systems.Reliability MTTFs and divide by the Training_10K node
+# │          count.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_time
 from mlsysim.physics import calc_mtbf_node
 
 class ReliabilitySummaryRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     node_mtbf = calc_mtbf_node(
         Systems.Reliability.Gpu.mttf_hours,
         n_gpus_per_node,
@@ -909,7 +1012,10 @@ class ReliabilitySummaryRecap:
         Systems.Nodes.DGX_H100.series_psus,  # 0: 4+2 redundant PSUs
     )
     cluster_mtbf_10k = node_mtbf / Systems.Clusters.Training_10K.count
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No invariant: this recap recomputes the master cell's 10K-GPU MTBF, which that cell already guards.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_yr_str = fmt_time(Systems.Reliability.Gpu.mttf_hours / HOURS_PER_YEAR, 'year', precision=1, commas=False, style='word')
     cluster_mtbf_10k_hours_str = fmt_time(cluster_mtbf_10k.to(hour).magnitude, 'hour', precision=2, commas=True, style='word')
 ```

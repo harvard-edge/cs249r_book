@@ -44,21 +44,25 @@ pipe = Pipeline([
 ])
 
 # 2. Provide the initial inputs (Demand & Supply; global batch >= 8,192 DP ranks)
-results = pipe.run(
+training_job = dict(
     model=mlsysim.Models.Language.Llama3_8B,
     fleet=mlsysim.Systems.Clusters.Frontier_8K,
     batch_size=8192,
+    zero_stage=1,  # Shard optimizer state across data-parallel replicas.
     precision="fp16",
     efficiency=0.45,
     duration_days=30
 )
 
-# 3. Access results by stage name
+results = pipe.run(**training_job)
+
+# 3. Price the job only when the modeled training state fits.
+assert results["DistributedModel"].node_profile.feasible, "Training state exceeds accelerator memory."
 tco = results["EconomicsModel"].tco_usd
 print(f"Total Cost of Ownership: ${tco:,.2f}")
 ```
 
-For `{python} mlsysim.Models.Language.Llama3_8B.name` on the `{python} f"{mlsysim.Systems.Clusters.Frontier_8K.total_accelerators:,}"`-GPU `{python} mlsysim.Systems.Clusters.Frontier_8K.name` cluster over 30 days, `DistributedModel` computes a scaling efficiency of `{python} f"{results['DistributedModel'].scaling_efficiency:.1%}"` and feeds into `EconomicsModel`, which reports a 30-day TCO of **`{python} f"${tco:,.2f}"`**.
+For `{python} mlsysim.Models.Language.Llama3_8B.name` on `{python} mlsysim.Systems.Clusters.Frontier_8K.name`, `DistributedModel` computes a scaling efficiency of `{python} f"{results['DistributedModel'].scaling_efficiency:.1%}"`. The pipeline multiplies this efficiency by the replica’s model FLOPs utilization (MFU) and passes the resulting fleet MFU to `EconomicsModel` to estimate power consumption. The modeled 30-day TCO is **`{python} f"${tco:,.2f}"`**.
 
 ## 3. Injecting Custom Solvers
 
@@ -104,14 +108,7 @@ pipe.register_callback(WandbLogger())
 
 # Run the pipeline again to see the callback fire
 print("Running Pipeline with Callback:")
-_ = pipe.run(
-    model=mlsysim.Models.Language.Llama3_8B,
-    fleet=mlsysim.Systems.Clusters.Frontier_8K,
-    batch_size=8192,
-    precision="fp16",
-    efficiency=0.45,
-    duration_days=30
-)
+_ = pipe.run(**training_job)
 ```
 
 ---

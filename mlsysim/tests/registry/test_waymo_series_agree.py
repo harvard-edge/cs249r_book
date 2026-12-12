@@ -1,4 +1,3 @@
-from mlsysim.core.series_loader import load_series
 """The two Waymo Safety Impact tables must agree wherever they overlap.
 
 ``load_series("vol4/16_release/data/waymo_safety_impact_headline.csv")`` (reduction by data cut) and
@@ -12,11 +11,11 @@ tables disagreed at the 202606 cut.
 
 import pytest
 
-from mlsysim.literature.registry import Literature
+from mlsysim.core.series_loader import load_series
 
-HEADLINE = load_series("vol4/16_release/data/waymo_safety_impact_headline.csv").entries
-MILES = load_series("vol2/16_responsible_ai/data/waymo_rider_only_miles.csv").entries
-BENCH = load_series("vol2/16_responsible_ai/data/waymo_vs_human_benchmark.csv").entries
+from .. import requires_repository
+
+pytestmark = requires_repository
 
 # Headline outcome name -> benchmark-table row using the same dynamic benchmark.
 DYNAMIC_ROW = {
@@ -30,9 +29,11 @@ DYNAMIC_ROW = {
 
 
 def test_cumulative_miles_agree_at_shared_cuts():
-    by_cut = {r["data_through"].replace("-", ""): r["cumulative_ro_miles_millions"] for r in MILES}
+    miles = load_series("vol2/16_responsible_ai/data/waymo_rider_only_miles.csv").entries
+    headline = load_series("vol4/16_release/data/waymo_safety_impact_headline.csv").entries
+    by_cut = {r["data_through"].replace("-", ""): r["cumulative_ro_miles_millions"] for r in miles}
     shared = 0
-    for r in HEADLINE:
+    for r in headline:
         cut = str(int(r["data_cut"]))
         if cut in by_cut:
             shared += 1
@@ -42,9 +43,11 @@ def test_cumulative_miles_agree_at_shared_cuts():
 
 @pytest.mark.parametrize("outcome", sorted(DYNAMIC_ROW))
 def test_latest_cut_rates_agree(outcome):
-    latest = max(int(r["data_cut"]) for r in HEADLINE)
-    head = [r for r in HEADLINE if int(r["data_cut"]) == latest and r["outcome"] == outcome]
-    bench = [r for r in BENCH if r["benchmark"] == DYNAMIC_ROW[outcome]]
+    headline = load_series("vol4/16_release/data/waymo_safety_impact_headline.csv").entries
+    benchmarks = load_series("vol2/16_responsible_ai/data/waymo_vs_human_benchmark.csv").entries
+    latest = max(int(r["data_cut"]) for r in headline)
+    head = [r for r in headline if int(r["data_cut"]) == latest and r["outcome"] == outcome]
+    bench = [r for r in benchmarks if r["benchmark"] == DYNAMIC_ROW[outcome]]
     assert len(head) == 1 and len(bench) == 1
     h, b = head[0], bench[0]
     assert h["waymo_count"] == b["waymo_count"]

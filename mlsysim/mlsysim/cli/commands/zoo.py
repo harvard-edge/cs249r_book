@@ -26,7 +26,7 @@ def zoo_main(
             raise ValueError(f"Unknown zoo category: '{category}'. Valid options are 'hardware' or 'models'.")
 
         if output_format == "json":
-            print_json({name: zoo_rows(items) for name, items in registries.items()})
+            print_json({name: zoo_rows(name, items) for name, items in registries.items()})
         else:
             for name, items in registries.items():
                 render_zoo_table(name, items, output_format)

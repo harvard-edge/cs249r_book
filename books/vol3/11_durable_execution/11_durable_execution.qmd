@@ -282,10 +282,10 @@ $$ {#eq-vol3-group-commit-latency}
 The first term in @eq-vol3-group-commit-latency captures queueing and batch aggregation delay, while the second term represents the shared physical storage latency. If a batch contains $\CommitBatchRecordCount$ records, dividing the storage duration equally yields an amortized storage cost of $(\DurableAcknowledgmentTime-\BatchFlushStartTime)/\CommitBatchRecordCount$ per event. Amortization, however, does not compress elapsed time. Every member in the batch must wait through the full storage round trip, plus internal scheduling overhead, before its request can be dispatched.
 
 ```{python}
-#| label: calc-vol3-durable-group-commit
 #| echo: false
+#| label: calc-vol3-durable-group-commit
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GROUP COMMIT: AMORTIZED WORK VERSUS ELAPSED WAIT (LEGO)
+# │ GROUP COMMIT: AMORTIZED WORK VERSUS ELAPSED WAIT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-group-commit-latency and the paragraph that closes
 # │          "Share a barrier without dividing its latency".
@@ -301,24 +301,26 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, check
 
 class GroupCommit:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.IntentQuorumGroupCommit
     timer_ms = scenario.batch_timer.to("ms").magnitude  # maximum aggregation wait before the batch starts
     quorum_ack_ms = scenario.flush_time.to("ms").magnitude  # shared storage duration t_ack - t_start for a quorum
     batch = scenario.batch_size  # events covered by one acknowledgment
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     work_per_event_ms = _r.work_per_record.to("ms").magnitude
     first_wait_ms = _r.first_wait.to("ms").magnitude
     last_wait_ms = _r.last_wait.to("ms").magnitude
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(abs(work_per_event_ms - 0.25) < 1e-9, "Amortized work is 0.25 ms")
     check(first_wait_ms > 20 * work_per_event_ms, "Wait dwarfs amortized work")
     check(last_wait_ms == quorum_ack_ms, "Even the last arrival waits the full storage duration")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     timer_str = fmt_int(timer_ms)
     ack_str = fmt_int(quorum_ack_ms)
     batch_str = fmt_int(batch)
@@ -391,10 +393,10 @@ With equal additions at each checkpoint, @eq-vol3-snapshot-bytes gives quadratic
 :::
 
 ```{python}
-#| label: calc-vol3-durable-snapshot-bytes
 #| echo: false
+#| label: calc-vol3-durable-snapshot-bytes
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FULL VERSUS INCREMENTAL SNAPSHOT BYTES (LEGO)
+# │ FULL VERSUS INCREMENTAL SNAPSHOT BYTES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-snapshot-bytes and the prose immediately below it in
 # │          "Choose the snapshot representation".
@@ -409,13 +411,14 @@ from mlsysim import Scenarios, byte, GB
 from mlsysim.fmt import fmt, fmt_int, fmt_memory, check
 
 class SnapshotBytes:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.GrowingTrajectorySnapshots
     turns = scenario.turns  # hypothetical trajectory length
     stride = scenario.stride  # checkpoint every stride turns
     growth_kb = scenario.state_growth.to("kB").magnitude  # state growth per turn, decimal kilobytes
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     n = _r.checkpoints
     growth_bytes = scenario.state_growth.to(byte).magnitude
@@ -423,7 +426,8 @@ class SnapshotBytes:
     delta_bytes = _r.delta_bytes.to(byte).magnitude
     ratio = _r.ratio
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(n == 100, "One hundred checkpoints")
     summed_bytes = 0.0
     for m in range(1, n + 1):
@@ -433,7 +437,7 @@ class SnapshotBytes:
     check(3.0e9 < full_bytes < 3.5e9, "Full snapshots write about 3.2 GB")
     check(abs(delta_bytes - 64e6) < 1, "Deltas write 64 MB")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
     stride_str = fmt_int(stride)
     growth_str = fmt_int(growth_kb)
@@ -463,10 +467,10 @@ Classical checkpointing models address a harsher failure regime: one where a cra
 [^fn-young-restart-dumps]: **Checkpoint Interval Lineage**: Young posed the problem for long batch jobs that saved restart information periodically so that a random failure need not restart the job from the beginning [@young1974]. The derivation assumes that lost work must be computed again; a trajectory whose turns are logged violates that assumption, which is why the interval lengthens once the log absorbs the lost-work term. \index{Young's approximation!origin}
 
 ```{python}
-#| label: calc-vol3-durable-young-interval
 #| echo: false
+#| label: calc-vol3-durable-young-interval
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ YOUNG'S CHECKPOINT INTERVAL AND THE FLAT OPTIMUM (LEGO)
+# │ YOUNG'S CHECKPOINT INTERVAL AND THE FLAT OPTIMUM
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-young-interval, @thrm-11-young-checkpoint-interval, and
 # │          the cadence notebook that follows it.
@@ -484,13 +488,14 @@ from mlsysim.physics.reliability import calc_checkpoint_waste
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class YoungInterval:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.ReexecutedWorkCheckpointInterval
     t_save_s = scenario.t_write.to("second").magnitude  # pause per checkpoint, including durable publication
     mtbf_min = scenario.mtbf.to("minute").magnitude  # mean time between work-losing failures, minutes
     miss_small, miss_big = scenario.miss_factors  # interval off by 2, and by an order of magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mtbf_s = scenario.mtbf.to("second").magnitude
     tau_star_s = scenario.result.interval.to("second").magnitude
 
@@ -502,7 +507,8 @@ class YoungInterval:
     w_big = overhead(tau_star_s / miss_big)
     small_penalty = w_small / w_star - 1
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(48 < tau_star_s < 50, "tau* is about 49 s")
     check(abs(w_star - math.sqrt(2 * t_save_s / mtbf_s)) < 1e-12, "Overhead at optimum is sqrt(2 T/M)")
     check(abs(overhead(tau_star_s / miss_small) - w_small) < 1e-12, "Missing by x or 1/x costs the same")
@@ -512,7 +518,7 @@ class YoungInterval:
     check(w_big / w_star > 5, "Tenfold miss raises overhead more than fivefold")
     check(0.40 < w_big < 0.42, "Tenfold miss gives about 41 percent overhead")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_save_str = fmt_int(t_save_s)
     mtbf_str = fmt_int(mtbf_min)
     tau_star_str = fmt_int(tau_star_s)
@@ -560,19 +566,33 @@ $$\CheckpointRecoveryOverheadTime(\CheckpointStride) = \StrideCheckpointCount_k 
 with every term in seconds. Charging reconstruction per turn simplifies the model, though in production one turn's suffix may span several fine-grained log records.
 
 ```{python}
-#| label: calc-vol3-durable-checkpoint-cadence
 #| echo: false
-# CHECKPOINT AND RECORDED-SUFFIX COST (LEGO)
-# Goal: Compare three cadences on a fixed illustrative failure trace and check
-#       them against the logged square-root balance.
-# Scope: Serial capture pauses and reconstruction only; no resampled model calls.
-# Source: Scenarios.TwoCrashCheckpointTrace (CheckpointTraceModel).
+#| label: calc-vol3-durable-checkpoint-cadence
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT AND RECORDED-SUFFIX COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Checkpoint-cadence notebook in
+# │          @sec-vol3-durable-execution-checkpoint-cadence, the every-turn
+# │          snapshot fallacy in @sec-vol3-durable-execution-fallacies, and the
+# │          summary takeaway in @sec-vol3-durable-execution-summary.
+# │ Goal:    Compare three cadences on a fixed illustrative failure trace and
+# │          check them against the logged square-root balance.
+# │ Show:    Turn and crash counts, per-turn capture, restore, reconstruction,
+# │          and re-execution costs, each policy's checkpoints, reconstructed
+# │          suffixes, recovery and total seconds, the best stride, the logged
+# │          and re-executed balance strides, the stride gain, and the
+# │          every-turn cost.
+# │ How:     Scenarios.TwoCrashCheckpointTrace (CheckpointTraceModel).
+# │ Note:    Scope: serial capture pauses and reconstruction only; no resampled
+# │          model calls.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, check
 
 class CheckpointCadence:
-    # 1. LOAD: hypothetical inputs, not measured system performance.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical inputs, not measured system performance.
     scenario = Scenarios.TwoCrashCheckpointTrace
     turns = scenario.turns
     crashes = tuple(scenario.crashes)  # after these completed turns; independent of cadence
@@ -582,7 +602,8 @@ class CheckpointCadence:
     suffix_turn_s = scenario.rebuild_per_turn.to("second").magnitude  # read/validate/fold/apply per turn's recorded changes
     reexec_turn_s = scenario.reexecute_per_turn.to("second").magnitude  # re-execute one turn's model call and tools if unlogged
 
-    # 2. EXECUTE: checkpoint at each multiple, including final handoff at 100.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Checkpoint at each multiple, including final handoff at 100.
     _r = scenario.result
     rows = []
     for stride in strides:
@@ -607,7 +628,8 @@ class CheckpointCadence:
     # Checkpoint after every turn (used by the fallacies section).
     every_turn_total_s = _r.every_turn_time.to("second").magnitude
 
-    # 3. GUARD: independent arithmetic checks for this finite worksheet.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Independent arithmetic checks for this finite worksheet.
     for stride in strides:
         check(turns % stride == 0, "Final handoff checkpoint included")
     check([row[2] for row in rows] == [(7, 3), (12, 8), (37, 33)], "Correct checkpoint ages")
@@ -619,7 +641,8 @@ class CheckpointCadence:
     check(abs(every_turn_total_s - 52.0) < 1e-9, "Every-turn policy costs 52 s")
     check(every_turn_total_s > 8 * best[5], "Every-turn policy is far worse than the best stride")
 
-    # 4. OUTPUT: all exported strings have inline consumers.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All exported strings have inline consumers.
     turns_str = fmt_int(turns)
     crashes_str = " and ".join(fmt_int(value) for value in crashes)
     capture_str = fmt(checkpoint_s, precision=1)
@@ -740,10 +763,10 @@ which accounts for acquiring the ownership fence, fetching and verifying the che
 :::
 
 ```{python}
-#| label: calc-vol3-durable-resume-prefill
 #| echo: false
+#| label: calc-vol3-durable-resume-prefill
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COLD PREFILL FLOOR ON RESUME (LEGO)
+# │ COLD PREFILL FLOOR ON RESUME
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-resume-time and the prose immediately below it in
 # │          "Admit the next continuation".
@@ -759,19 +782,20 @@ from mlsysim import *
 from mlsysim.core.units import flop, second, count
 
 class ResumePrefill:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ResumedContextColdPrefill  # 8-bit Llama-3 70B floors on one H100
     model = scenario.floors.workload
     accel = scenario.floors.hardware
     context_tokens = scenario.prompt_tokens  # scenario: recovered context of a long trajectory
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_prefill_s = scenario.result.prefill_time.to(second).magnitude
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(2.0 < t_prefill_s < 2.7, f"Prefill floor should be about 2.3 s, got {t_prefill_s:.2f}")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
     t_prefill_str = fmt(t_prefill_s, precision=1)
 ```
@@ -937,10 +961,10 @@ Write ordering between payloads and log envelopes matters for durability. A requ
 Upon retrieval, the runtime validates cryptographic integrity and checks tenant access permissions, because a content digest identifies stored bytes without granting permission to read them. Content addressing naturally deduplicates identical payloads across trajectories, allowing multiple runs on the same repository to share an immutable base workspace. However, task-specific provenance, confidentiality, and retention policies must remain strictly decoupled from storage deduplication. A shared payload can be reclaimed only when no active retention contract across any trajectory requires it, so expiring one task's logs never deletes another task's required dependency. Separating envelopes, per-turn payloads, and workspace snapshots in this way also makes the retention bill straightforward to price, revealing which storage classes actually drive operational costs.
 
 ```{python}
-#| label: calc-vol3-durable-retention-cost
 #| echo: false
+#| label: calc-vol3-durable-retention-cost
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RETENTION COST OF RECOVERY AND REPLAY INPUTS (LEGO)
+# │ RETENTION COST OF RECOVERY AND REPLAY INPUTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "Content-addressed payload storage" and the
 # │          retention notebook that follows it.
@@ -960,7 +984,7 @@ from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
 from mlsysim.core.units import TB, month
 
 class RetentionCost:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RepairTrajectoryRetention
     turns = scenario.turns  # registry: the coding harness's step limit
     rate = scenario.rate  # registry: standard object storage
@@ -970,7 +994,7 @@ class RetentionCost:
     months = scenario.period.to(month).magnitude  # scenario: promised replay horizon
     attempt_usd = scenario.attempt_cost.to(USD).magnitude  # expected cost of one repair attempt
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     usd_per_gb_month = rate.to(USD / (GB * month)).magnitude
     log_mb = _r.log_bytes.to(MB).magnitude
@@ -981,7 +1005,8 @@ class RetentionCost:
     log_share = _r.log_share
     workspace_bytes_share = _r.workspace_share
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(turns == 30, "Reference coding harness runs 30 steps")
     check(abs(usd_per_gb_month - 0.023) < 1e-9, "Standard object storage at 0.023 USD/GB-month")
     check(abs(log_mb - 3.96) < 1e-9, "Log is about 4 MB")
@@ -989,7 +1014,7 @@ class RetentionCost:
     check(log_share < 0.001, "The log alone is under 0.1 percent of an attempt")
     check(workspace_bytes_share > 0.9, "The workspace dominates the bytes")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
     envelope_str = fmt_int(envelope_kb)
     payload_str = fmt_int(payload_kb)
@@ -1063,10 +1088,10 @@ Retention completes the reconstruction contract by guaranteeing that committed e
 Building durable agentic systems demands clarity about what persistent state actually guarantees. The most consequential engineering mistakes confuse a surviving record with evidence it cannot provide, or expend heavy recovery effort where structured logging has already eliminated the need.
 
 ```{python}
-#| label: calc-vol3-durable-fallacy-rerun
 #| echo: false
+#| label: calc-vol3-durable-fallacy-rerun
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RERUN REPRODUCTION OVER A HORIZON (LEGO)
+# │ RERUN REPRODUCTION OVER A HORIZON
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: The temperature-zero fallacy in "Fallacies and Pitfalls".
 # │
@@ -1080,21 +1105,22 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class RerunReproduction:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GreedyRerunReproduction
     q = scenario.step_success  # scenario: chance one greedy call reproduces its recorded reply
     horizon = scenario.short_horizon  # registry: the coding harness's step limit
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     p_all = scenario.result.success[horizon]
     p_diverge = 1 - p_all
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(horizon == 30, "Reference coding harness runs 30 steps")
     check(0.70 < p_all < 0.78, "About three in four reruns reproduce")
     check(p_diverge > 0.2, "More than one rerun in five diverges")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     q_pct_str = fmt_percent(q, style="prose")
     horizon_str = fmt_int(horizon)
     p_all_pct_str = fmt_percent(p_all, style="prose")
@@ -1197,10 +1223,10 @@ For further reading, six works trace the lineage from database recovery to moder
 Each problem states its constraints and ends in a decision about what to record, when to checkpoint, or how to resume. Givens are hypothetical problem inputs unless a lighthouse profile supplies them, and none describes a particular store, model, or service.
 
 ```{python}
-#| label: calc-vol3-durable-exercises
 #| echo: false
+#| label: calc-vol3-durable-exercises
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES (LEGO)
+# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Exercises 6, 7, and 8 in "Exercises".
 # │
@@ -1218,7 +1244,7 @@ from mlsysim.fmt import fmt, fmt_int, check
 from mlsysim.core.units import month
 
 class DurableExercises:
-    # ┌── 1. LOAD (registry) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     support = Agents.Support.CustomerOps
     research = Agents.Research.OrchestratorWorker
     remed = Agents.Remediation.OnCall
@@ -1233,17 +1259,18 @@ class DurableExercises:
     storage = Infrastructure.Pricing.Storage.S3StandardPerTbMonth.rate
     usd_per_gb_month = storage.to(USD / (GB * month)).magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # None: the exercises ask the student for every derived value.
 
-    # ┌── 3. GUARD (the problems need these shapes) ───────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The problems need these shapes
     check(0 < prefix_tok < ctx_tok, "Shared prefix is a proper part of the session context")
     check(think_s > 5, "Customer think time must exceed the per-session resume time")
     check(research_reads > research_turns, "Research reads more pages than it takes turns")
     check(approvals_per_h > 0 and approval_min > 1, "Approval rate and wait are positive")
     check(0 < usd_per_gb_month < 1, "Storage price per GB-month is a small positive rate")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ctx_str = fmt_int(ctx_tok)
     prefix_str = fmt_int(prefix_tok)
     think_str = fmt_int(think_s)

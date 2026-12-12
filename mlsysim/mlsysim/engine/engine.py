@@ -9,10 +9,15 @@ from ..physics.memory import _storage_bytes
 from ..core.exceptions import OOMError
 from ..core._validation import validate_range, validate_at_least, validate_nonnegative
 from ..core.types import require_unit_family, serialize_quantity
-from ..models.types import SSMWorkload, TransformerWorkload, Workload
+from ..models.types import DiffusionWorkload, SSMWorkload, TransformerWorkload, Workload
 from ..hardware.types import HardwareNode, Quantity
 
 __all__ = ["PerformanceProfile", "Engine"]
+
+
+def _training_pass_policy(activation_recomputation: bool) -> tuple[int, str]:
+    """Executed forward-equivalent passes and the corresponding saved activations."""
+    return (4, "full") if activation_recomputation else (3, "none")
 
 
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
@@ -24,37 +29,63 @@ def _training_work_per_sample(model, reference_ops, seq_len, include_attention_f
         return work, seq_len
     if isinstance(model, SSMWorkload):
         return reference_ops * seq_len, seq_len
+    if isinstance(model, DiffusionWorkload):
+        return model._denoising_step_ops(), 1
     return reference_ops, 1
 
 
 class PerformanceProfile(BaseModel):
-    """The resulting performance metrics bounded by hardware limits."""
+    """Roofline and capacity estimates for one batch.
+
+    Engine.solve profiles one accelerator. DistributedModel uses the same
+    fields for a replica’s local batch before fleet communication and pipeline
+    bubbles. Capacity and bandwidth are per accelerator in both cases.
+    Read ``feasible`` before interpreting the latency.
+    """
     model_config = ConfigDict(arbitrary_types_allowed=True)
     latency: Quantity
+    """Milliseconds for the batch, including the larger of compute and memory time plus dispatch and layer overhead."""
     latency_compute: Quantity
+    """Milliseconds of batch arithmetic at the efficiency-adjusted compute ceiling."""
     latency_memory: Quantity
+    """Milliseconds to move the modeled batch traffic through the selected memory tiers."""
     latency_overhead: Quantity
+    """Milliseconds of device dispatch and framework layer overhead for the batch."""
     throughput: Quantity
+    """Samples per second, computed as batch size divided by batch latency. A training sample is one sequence for sequence models."""
     bottleneck: str
+    """Larger of the compute and memory bounds. See overhead_dominated for the separate dispatch and layer costs."""
     arithmetic_intensity: Quantity
+    """Batch FLOPs divided by modeled memory traffic in bytes, in FLOP/byte."""
     energy: Quantity = Field(description="Modeled batch joules, or a NaN joule quantity when unestimated.")
+    """Joules over the full batch latency, summed across accelerators in a model-parallel replica. The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
+    """Resident storage in bytes on one accelerator. Inference counts weights. Training adds the state modeled for the workload."""
     peak_flops_actual: Quantity
+    """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
     peak_bw_actual: Quantity
+    """Bandwidth in bytes/s used for this batch, including the effective rate across memory tiers when offloading."""
     mfu: float # Model FLOPs Utilization
+    """Fraction of peak FLOP/s used by the model’s required work over batch latency. Excludes recomputation."""
     hfu: float # Hardware FLOPs Utilization
+    """Fraction of peak FLOP/s used by all modeled batch work, including recomputation."""
     feasible: bool
+    """True when the modeled footprint fits device memory. When false, returned timings assume host offload. Inference omits KV and runtime workspaces."""
     constraint_trace: Optional[List[str]] = Field(
         default=None,
         description="A trace of physical constraints evaluated during the solve. If feasible=False, this explains why."
     )
+    """Descriptions of the constraints and assumptions evaluated for this batch."""
     # Offload fields — populated when model spills beyond HBM to host memory
     offload_spill_bytes: Optional[Quantity] = None
+    """Bytes of modeled footprint above device capacity, or None when the footprint fits."""
     offload_effective_bw: Optional[Quantity] = None
+    """Effective bytes/s for batch traffic split across resident and spilled storage, or None when the footprint fits."""
     # True when dispatch + framework layer tax exceeds both the compute and
     # memory roofline terms; the bottleneck label reports the larger roofline
     # ceiling, so small models at low batch can be overhead-bound in practice.
     overhead_dominated: bool = False
+    """True when dispatch and framework overhead together exceed both roofline timing terms."""
 
     @computed_field
     @property
@@ -182,7 +213,7 @@ class Engine:
               is_lora: bool = False, activation_recomputation: bool = False,
               activation_bytes_per_sample: Optional[Quantity] = None,
               layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
-              include_attention_flops: bool = False) -> PerformanceProfile:
+              include_attention_flops: bool = False, use_flash_attention: bool = False) -> PerformanceProfile:
         """Estimate one device's compute, memory, and capacity limits.
 
         Parameters
@@ -192,7 +223,8 @@ class Engine:
             autoregressive Transformer graph represents one token; a vision
             graph represents one input. A state-space model graph represents
             one recurrent step. Sequence training resolves the forward work
-            for all tokens before batching.
+            for all tokens before batching. Diffusion training evaluates one
+            sampled noise level per example. Inference runs the denoising schedule.
         hardware : HardwareNode
             Device specification with FLOP/s, byte/s, byte capacity, dispatch
             time, and optional TDP in watts and alternate memory tiers.
@@ -239,6 +271,10 @@ class Engine:
             Decoder-only models use causal attention. For an encoder with
             a complete-sequence reference, replace its included attention
             contribution at the requested length.
+        use_flash_attention : bool, default: False
+            Use tiled attention's saved activation footprint during Transformer training.
+            Both kernels use the same residual-stream traffic floor and pass count.
+            Timing excludes dense attention spills and kernel-internal softmax replay.
 
         Returns
         -------
@@ -331,20 +367,15 @@ class Engine:
         if is_training:
             # Training is roughly 3x FLOPs of inference (1 forward, 2 backward passes)
             # With activation recomputation, it adds another forward pass (+33% total training ops) -> 4x base ops
-            ops_multiplier = 4 if activation_recomputation else 3
+            ops_multiplier, strategy = _training_pass_policy(activation_recomputation)
             base_ops = sample_ops * ops_multiplier
             
             # Calculate training memory footprint
             if hasattr(model, 'training_memory'):
-                # Pair FULL recomputation memory with the 4x ops multiplier above:
-                # full recompute stores only layer inputs and re-runs the forward
-                # pass (+1 forward), which is exactly the 4/3 ops convention.
-                # Selective checkpointing would save less memory AND cost fewer
-                # extra FLOPs; mixing the two charges the worst of both.
-                strategy = "full" if activation_recomputation else "none"
                 memory_footprint = model.training_memory(
                     batch_size=batch_size, seq_len=seq_len, precision=precision, 
-                    strategy=strategy, zero_stage=zero_stage, dp_size=dp_size, is_lora=is_lora
+                    strategy=strategy, zero_stage=zero_stage, dp_size=dp_size, is_lora=is_lora,
+                    **({"use_flash_attention": True} if use_flash_attention else {}),
                 )
             else:
                 # Fallback for non-Transformer workloads (no training_memory
@@ -599,6 +630,10 @@ class Engine:
         for hw in hardware_list:
             for bs in batch_sizes:
                 for prec in precisions:
+                    supported = hw.compute.supported_precisions
+                    if supported is not None and prec.lower() not in {s.lower() for s in supported}:
+                        # Skip formats the silicon cannot execute, as for OOM.
+                        continue
                     try:
                         profile = Engine.solve(
                             model, hw, batch_size=bs, precision=prec,

@@ -216,3 +216,98 @@ def test_shared_moe_attention_adapters_keep_their_bytes_on_expert_ranks(ep, tp, 
     bucket_fraction = 0.05  # TrainingMemoryModel's default gradient staging reserve
     saved_gradients = (zero1.node_profile.memory_footprint - zero2.node_profile.memory_footprint).m_as("byte")
     assert saved_gradients == pytest.approx(gradient.m_as("byte") * (1 + bucket_fraction) / 2)
+
+
+@pytest.mark.parametrize("recompute", [False, True])
+@pytest.mark.parametrize("lora", [False, True])
+def test_one_h100_checkpoint_policy_prices_identical_memory(recompute, lora):
+    from mlsysim import Engine
+    from mlsysim.solvers import TrainingMemoryModel
+
+    model = Models.Language.GPT2
+    base = Systems.Clusters.Research_256
+    node = base.node.model_copy(update={"accelerators_per_node": 1})
+    fleet = base.model_copy(update={"count": 1, "node": node})
+    batch, length = 8, 1024
+    options = dict(batch_size=batch, seq_len=length, activation_recomputation=recompute, is_lora=lora)
+    single = Engine.solve(model, node.accelerator, is_training=True, **options)
+    replica = DistributedModel().solve(model, fleet, **options).node_profile
+
+    # FP16 Korthikanti accounting: full recompute saves one layer-input tensor.
+    # Without it, keep the residual/MLP intermediates and attention matrices.
+    elements = model.layers * batch * length
+    activations = elements * (2 * model.hidden_dim if recompute else 34 * model.hidden_dim + 5 * model.heads * length)
+    params = model.parameters.m_as("count")
+    trainable = min(params, model.layers * 4 * 2 * 16 * model.hidden_dim) if lora else params
+    expected = 2 * params + (2 + 12) * trainable + activations
+    decomposition = TrainingMemoryModel().solve(
+        model, node.accelerator, batch_size=batch, seq_len=length,
+        activation_checkpointing="full" if recompute else "none",
+        trainable_fraction=trainable / params,
+    )
+    assert decomposition.communication_buffers == Q_("0 byte")
+    for profile in (single, replica):
+        assert profile.memory_footprint.m_as("byte") == pytest.approx(expected)
+        assert profile.feasible == (expected <= node.accelerator.memory.capacity.m_as("byte"))
+    assert decomposition.total_memory.m_as("byte") == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("precision,width", [("fp16", 2), ("fp32", 4)])
+def test_tiled_training_attention_saves_softmax_rows_across_training_apis(precision, width):
+    from mlsysim.solvers import SingleNodeModel, TrainingMemoryModel
+
+    model = Models.Language.GPT2
+    fleet = small_fleet(capacity=Q_("80 GiB"))
+    chip = fleet.node.accelerator
+    batch, length = 8, 1024
+    options = dict(batch_size=batch, seq_len=length, precision=precision, use_flash_attention=True)
+    # Two FP32 statistics per query row regardless of activation precision.
+    residual = 34 * batch * length * model.hidden_dim * width / 2
+    rows = 2 * 4 * batch * length * model.heads
+    expected_activations = model.layers * (residual + rows)
+    expected = model.parameters.m_as("count") * (2 * width + 12) + expected_activations
+    memory = TrainingMemoryModel().solve(model, chip, activation_checkpointing="none", **options)
+    single = SingleNodeModel().solve(model, chip, is_training=True, **options)
+    replica = DistributedModel().solve(model, fleet, **options).node_profile
+    assert memory.activations.m_as("byte") == pytest.approx(expected_activations)
+    for profile in (single, replica):
+        assert profile.memory_footprint.m_as("byte") == pytest.approx(expected)
+        assert profile.feasible == (expected <= chip.memory.capacity.m_as("byte"))
+    if precision == "fp16":
+        with pytest.raises(ValueError, match="fits its activations"):
+            ParallelismOptimizer().solve(model, fleet, batch_size=batch, seq_len=length)
+        assert ParallelismOptimizer().solve(model, fleet, **options).best_config["dp"] == 1
+
+
+@pytest.mark.parametrize("strategy", ["selective", "full"])
+def test_checkpointed_intermediates_are_discarded_with_either_attention_kernel(strategy):
+    from mlsysim.solvers import TrainingMemoryModel
+
+    options = dict(batch_size=2, seq_len=128, activation_checkpointing=strategy)
+    model, chip = Models.Language.GPT2, Systems.Clusters.Research_256.node.accelerator
+    solve = TrainingMemoryModel().solve
+    assert solve(model, chip, **options).activations == solve(model, chip, use_flash_attention=True, **options).activations
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_diffusion_training_evaluates_one_noise_level_and_inference_runs_the_schedule(declared):
+    from mlsysim import Engine
+
+    model = Models.GenerativeVision.StableDiffusion_v1_5
+    if not declared:
+        model = model.model_copy(update={"inference_flops": None})
+    per_step = model.inference_flops.m_as("flop") if declared else 2 * model.parameters.m_as("count")
+    fleet = small_fleet(capacity=Q_("80 GiB"), nodes=2)
+    chip = fleet.node.accelerator
+    batch = 2
+    for steps in (1, model.denoising_steps):
+        sample = model.model_copy(update={"denoising_steps": steps})
+        inference = Engine.solve(sample, chip, batch_size=batch)
+        assert (inference.latency_compute * inference.peak_flops_actual).m_as("flop") == pytest.approx(batch * steps * per_step)
+        for recompute, passes in ((False, 3), (True, 4)):
+            options = dict(batch_size=batch, activation_recomputation=recompute)
+            single = Engine.solve(sample, chip, is_training=True, **options)
+            replica = DistributedModel().solve(sample, fleet, tp_size=2, **options).node_profile
+            for profile, ranks in ((single, 1), (replica, 2)):
+                work = (profile.latency_compute * profile.peak_flops_actual * ranks).m_as("flop")
+                assert work == pytest.approx(batch * passes * per_step)

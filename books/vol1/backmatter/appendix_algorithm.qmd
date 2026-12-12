@@ -76,19 +76,30 @@ Evaluating those dot products across every query-key pair at once, or projecting
 
 ```{python}
 #| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GEMM INTENSITY EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d
+# │          (intensity formula and the small-matrix bullet).
+# │ Goal:    Give the GEMM intensity formula and a small-matrix roofline
+# │          example.
+# │ Show:    The FP16 bytes per element, the displayed intensity formula, and
+# │          the intensity of a 64-wide square GEMM against the H100 ridge
+# │          point.
+# │ How:     Intensity of a square GEMM is N/3 FLOP/byte in FP16; compare it
+# │          with the H100 ridge point from the registry (peak FLOP/s over HBM
+# │          bandwidth).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d
-# │ Goal: GEMM intensity formula and small-matrix roofline example
 from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity, fmt_display_math
 
 class GemmIntensityExample:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_small = 64
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bytes_fp16 = int(BYTES_FP16.to(byte).magnitude)
     small_intensity = n_small / 3
     h100_ridge = int(
@@ -96,10 +107,10 @@ class GemmIntensityExample:
     )
     small_efficiency_pct = small_intensity / h100_ridge * 100
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(h100_ridge > 150, f"H100 ridge point ({h100_ridge}) unexpectedly low.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp16_value_str = fmt_int(bytes_fp16, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
     small_intensity_str = fmt_arithmetic_intensity(small_intensity * flop / byte, unit=flop / byte, precision=1, commas=False)
@@ -134,18 +145,27 @@ CSR is useful for sparse feature matrices in recommendation pipelines and for pr
 ```{python}
 #| echo: false
 #| label: sparse-embedding-example
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0 embedding example
-# │ Goal: Dense vs sparse vocabulary embedding footprint at 1% density
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SPARSE EMBEDDING EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0
+# │          (embedding example).
+# │ Goal:    Compare the dense and sparse footprints of a vocabulary embedding
+# │          at 1% density.
+# │ Show:    The matrix shape and parameter count, the dense FP32 size, the CSR
+# │          nonzero count and size, and the reduction factor.
+# │ How:     Dense bytes are elements times FP32 bytes; CSR bytes are nonzeros
+# │          times (FP32 value plus INT32 column index) plus INT32 row pointers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_magnitude, fmt_memory, fmt_percent
 
 class SparseEmbeddingExample:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     vocab_size = 100 * THOUSAND
     embed_dim = 10 * THOUSAND
     sparsity_pct = 1
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total_elements = vocab_size * embed_dim
     dense_bytes_q = total_elements * BYTES_FP32
     dense_bytes = dense_bytes_q.to(byte).magnitude
@@ -156,10 +176,10 @@ class SparseEmbeddingExample:
     sparse_bytes = sparse_bytes_q.to(byte).magnitude
     reduction_factor = round(dense_bytes / sparse_bytes)
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sparse_bytes == 80_400_004, f"CSR footprint should include row pointers, got {sparse_bytes} bytes.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     vocab_size_str = fmt(vocab_size, precision=0)
     embed_dim_str = fmt(embed_dim, precision=0)
     total_elements_str = fmt_count(total_elements, scale="B", commas=False)
@@ -312,22 +332,42 @@ For a standard Adaptive Moment Estimation (Adam) optimizer [@kingma2014adam] in 
 ```{python}
 #| echo: false
 #| label: training-memory-bytes
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING MEMORY BYTES
+# ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-algorithm-foundations-true-cost-training-memory-e54e
-# │ Goal: Per-parameter byte counts for mixed-precision Adam training
-from mlsysim.fmt import fmt_int, fmt, fmt_memory, fmt_range
+# │          (weights and optimizer-state bullets).
+# │ Goal:    Give the per-parameter byte counts for mixed-precision Adam
+# │          training.
+# │ Show:    The FP16 and FP32 bytes per weight, the Adam moment bytes, and the
+# │          per-parameter optimizer-state range with an FP32 master copy.
+# │ How:     Read the byte constants from mlsysim; the range runs from the Adam
+# │          state bytes to that plus one FP32 master copy.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt, fmt_memory, fmt_range, check
 
 class TrainingMemoryBytes:
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _adam_state_bytes = int(BYTES_ADAM_STATE.to(byte).magnitude)
+    _fp32_bytes = int(BYTES_FP32.to(byte).magnitude)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _optimizer_overhead_min = _adam_state_bytes
+    _optimizer_overhead_max = _optimizer_overhead_min + _fp32_bytes
+    optimizer_overhead_min = _optimizer_overhead_min
+    optimizer_overhead_max = _optimizer_overhead_max
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        _optimizer_overhead_min == 8 and _optimizer_overhead_max == 12,
+        f"Expected 8-12 bytes per parameter, got {_optimizer_overhead_min}-{_optimizer_overhead_max}",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp16_str = fmt_memory(BYTES_FP16, unit=byte, precision=0, commas=False)
     bytes_fp32_str = fmt_memory(BYTES_FP32, unit=byte, precision=0, commas=False)
-    _optimizer_overhead_min = int(BYTES_ADAM_STATE.to(byte).magnitude)
-    _optimizer_overhead_max = _optimizer_overhead_min + int(BYTES_FP32.to(byte).magnitude)
     optimizer_overhead_min_str = fmt(_optimizer_overhead_min, precision=0, commas=False)
     optimizer_overhead_str = fmt_range(_optimizer_overhead_min, _optimizer_overhead_max, precision=0, commas=False)
-
-TrainingMemoryBytes.optimizer_overhead_min = TrainingMemoryBytes._optimizer_overhead_min
-TrainingMemoryBytes.optimizer_overhead_max = TrainingMemoryBytes._optimizer_overhead_max
 ```
 
 *   **Weights**: `{python} TrainingMemoryBytes.bytes_fp16_str` (FP16/BF16) or `{python} TrainingMemoryBytes.bytes_fp32_str` (FP32).
@@ -356,7 +396,7 @@ from mlsysim.core.units import GiB, GB
 from mlsysim.physics import calc_activation_memory
 
 class GPT2TrainingMem:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     P = Models.Language.GPT2.parameters.to(param).magnitude
     layers = Models.Language.GPT2.layers
     d = Models.Language.GPT2.hidden_dim
@@ -368,7 +408,7 @@ class GPT2TrainingMem:
     seq_len = 1024
     optimizer_bytes_per_param = int((BYTES_ADAM_STATE + BYTES_FP32).to(byte).magnitude)  # FP32 master + momentum + variance
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights_q = P * bf16 * byte
     grads_q = P * bf16 * byte
     optim_q = P * optimizer_bytes_per_param * byte
@@ -388,14 +428,14 @@ class GPT2TrainingMem:
     full_per_sample_q = calc_activation_memory(layers, seq_len, 1, d, Models.Language.GPT2.heads, bf16, "selective")
     full_max_batch = int((remaining_q / full_per_sample_q).to("").magnitude)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(model_state_q < accel_q, "Model state must fit on accelerator")
     check(total_small_q < accel_q, "Small batch must fit on the accelerator")
     check(act_large_q > remaining_q, "Large batch should exceed remaining capacity")
     check(batch_small < max_batch < batch_large, "Crossover batch must sit between the two examples")
     check(20 <= full_max_batch < 32, f"Full count must match the training chapter's resident limit (20-31), got {full_max_batch}.")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     P_math = fmt_math(sci_latex(P, precision=1))  # LaTeX-safe: 1.5 \times 10^{9} (avoids 1.5e+09)
     layers_str = fmt(layers, precision=0, commas=False)
     d_str = fmt(d, precision=0, commas=False)
@@ -480,16 +520,30 @@ A classifier's forward pass ends in a softmax over the final layer's outputs, an
 ```{python}
 #| echo: false
 #| label: logit-overflow-example
-# ┌── LEGO ───────────────────────────────────────────────
-# │ Context: @sec-appdx-data-foundations-logits-numerical-stability-13e2
-# │ Goal: Example logit value that overflows naive softmax
-from mlsysim.fmt import fmt
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOGIT OVERFLOW EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-data-foundations-logits-numerical-stability-13e2 (naive
+# │          softmax overflow sentence).
+# │ Goal:    Give an example logit value that overflows naive softmax.
+# │ Show:    The example logit value.
+# │ How:     A scenario constant; the guard checks that e to that value exceeds
+# │          the FP32 maximum but not the FP64 maximum, as the prose states.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, check
 
 class LogitOverflowExample:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     logit_val = 100
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the scenario constant directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # ln(FP32 max) is about 88.72 and ln(FP64 max) about 709.78.
+    check(88.73 < logit_val < 709.78, f"Logit {logit_val} must overflow FP32 but not FP64")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     logit_val_str = fmt(logit_val, precision=0, commas=False)
 ```
 
@@ -521,10 +575,10 @@ import math
 from mlsysim.fmt import fmt, check, fmt_math
 
 class LogSumExp:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     z = [100, 101, 102]
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Naive exponentials
     naive_exp = [math.exp(zi) for zi in z]
 
@@ -542,11 +596,11 @@ class LogSumExp:
     for e in stable_exp:
         softmax.append(e / stable_sum)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(sum(softmax) - 1.0) < 1e-10, "Softmax must sum to 1")
     check(all(0 <= s <= 1 for s in softmax), "Softmax values must be in [0,1]")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # fmt_math wraps in $...$ so prose needs no extra delimiters
     # Renamed from z_str → z_math (canonical _math suffix for fmt_math result)
     z_math = fmt_math(f"[{z[0]}, {z[1]}, {z[2]}]")
@@ -706,19 +760,19 @@ from mlsysim.fmt import fmt_math, sci_latex, check
 class ForwardModeGradientCost:
     """Forward-mode gradient cost (P passes of 2P FLOPs) at 175B parameters."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     params = Models.Language.GPT3.parameters.to(param).magnitude
     fwd_flops_per_param = int(Literature.Chinchilla.DecodeConstant)  # 2P forward FLOPs per token
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params_e9 = params / 1e9
     forward_mode_flops = fwd_flops_per_param * params**2
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params == 175e9, f"Prose assumes P = 175 x 10^9, got {params:.3g}")
     check(6.0e22 < forward_mode_flops < 6.2e22, f"Prose says about 6.1 x 10^22 FLOPs, got {forward_mode_flops:.3g}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_math = fmt_math(rf"\Parameters= {params_e9:.0f} \times 10^9")
     forward_mode_flops_math = fmt_math(
         rf"{fwd_flops_per_param} \times ({params_e9:.0f} \times 10^9)^2 \approx {sci_latex(forward_mode_flops, precision=1)}"
@@ -775,19 +829,19 @@ from mlsysim.fmt import fmt, fmt_math, check
 class AttentionScoreBytes:
     """FP16 attention score matrix size for one head of one layer."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     seq_len = 8192  # scenario assumption: sequence length
     elem_bytes = BYTES_FP16
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     score_bytes = (seq_len**2 * elem_bytes).to(MB)
     elem_bytes_value = int(elem_bytes.to(byte).magnitude)
     score_mb_value = round(score_bytes.magnitude)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(score_mb_value == 134, f"Prose says 134 MB per head per layer, got {score_bytes}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=False)
     score_bytes_math = fmt_math(rf"{seq_len}^2 \times {elem_bytes_value} \text{{ B}} = {score_mb_value} \text{{ MB}}")
 ```
@@ -889,23 +943,23 @@ from mlsysim.fmt import fmt_params, fmt_tokens, check
 class ChinchillaGpt3BudgetPair:
     """The undertrained GPT-3 run and the compute-optimal Chinchilla run."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_params = Models.Language.GPT3.parameters
     gpt3_tokens = Models.Language.GPT3.training_tokens
     chin_params = Models.Language.Chinchilla_70B.parameters
     chin_tokens = Models.Language.Chinchilla_70B.training_tokens
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt3_tokens_per_param = gpt3_tokens.to(count).magnitude / gpt3_params.to(param).magnitude
     chin_tokens_per_param = chin_tokens.to(count).magnitude / chin_params.to(param).magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose: GPT-3 is the larger model on fewer tokens, i.e. undertrained
     # relative to Chinchilla.
     check(gpt3_params > chin_params, "Prose says GPT-3 is the larger model.")
     check(gpt3_tokens_per_param < chin_tokens_per_param, "Prose says GPT-3 is undertrained relative to Chinchilla.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_str = fmt_params(gpt3_params, scale="B", scale_style="word", attributive=True)
     gpt3_tokens_str = fmt_tokens(gpt3_tokens, scale="B", scale_style="word")
     chin_params_str = fmt_params(chin_params, scale="B", scale_style="word", attributive=True)
@@ -1002,7 +1056,7 @@ from mlsysim.fmt import fmt_params, fmt_tokens, fmt_ratio, fmt_multiple, check
 class KaplanChinchillaComparison:
     """GPT-3's Kaplan-era token ratio against the compute-optimal Chinchilla run."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3 = Models.Language.GPT3
     chin = Models.Language.Chinchilla_70B
     params = gpt3.parameters
@@ -1010,19 +1064,19 @@ class KaplanChinchillaComparison:
     chin_params = chin.parameters
     chin_tokens = chin.training_tokens
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tokens_per_param = tokens.to(count).magnitude / params.to(param).magnitude
     chin_tokens_per_param = chin_tokens.to(count).magnitude / chin_params.to(param).magnitude
     inference_compute_ratio = (gpt3.inference_flops / chin.inference_flops).to("").magnitude
     weight_memory_ratio = (gpt3.size_in_bytes(BYTES_FP16) / chin.size_in_bytes(BYTES_FP16)).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tokens_per_param - 1.71) < 0.005, f"Prose says D/P = 1.71, got {tokens_per_param:.3f}")
     check(abs(chin_tokens_per_param - 20) < 1e-9, f"Prose says Chinchilla D/P = 20, got {chin_tokens_per_param:.3f}")
     check(abs(inference_compute_ratio - 2.5) < 1e-9, f"Prose says 2.5x less inference compute, got {inference_compute_ratio:.3f}")
     check(abs(weight_memory_ratio - 2.5) < 1e-9, f"Prose says 2.5x lower weight memory, got {weight_memory_ratio:.3f}")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, scale="B")
     tokens_str = fmt_tokens(tokens, scale="B")
     tokens_per_param_str = fmt_ratio(tokens_per_param, precision=2)

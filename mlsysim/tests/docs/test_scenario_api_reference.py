@@ -13,6 +13,25 @@ API_BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(API_BUILD)
 
 
+@pytest.mark.parametrize("context,should_build", [("subset", False), ("full", True), ("standalone", True)])
+def test_api_build_modes(context, should_build, monkeypatch):
+    for key in ("QUARTO_PROJECT_DIR", "QUARTO_PROJECT_INPUT_FILES", "QUARTO_PROJECT_RENDER_ALL"):
+        monkeypatch.delenv(key, raising=False)
+    if context != "standalone":
+        monkeypatch.setenv("QUARTO_PROJECT_DIR", str(API_BUILD.DOCS))
+        monkeypatch.setenv("QUARTO_PROJECT_INPUT_FILES", "blog/index.qmd")
+    if context == "full":
+        monkeypatch.setenv("QUARTO_PROJECT_RENDER_ALL", "1")
+    monkeypatch.setattr(API_BUILD.sys, "argv", ["build_api.py"])
+    calls = []
+    monkeypatch.setattr(API_BUILD, "stamp_version", lambda: calls.append("stamp"))
+    monkeypatch.setattr(API_BUILD, "build", lambda: calls.append("build"))
+    monkeypatch.setattr(API_BUILD, "check", lambda: calls.append("coverage") or [])
+    monkeypatch.setattr(API_BUILD, "documented_anchors", set)
+    assert API_BUILD.main() == 0
+    assert calls == (["stamp", "build", "coverage"] if should_build else ["stamp"])
+
+
 def test_scenario_reference_discovers_classes_and_public_properties(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -35,7 +54,8 @@ def test_scenario_reference_discovers_classes_and_public_properties(tmp_path, mo
 def test_scenario_reference_rejects_missing_exact_member_anchor(tmp_path, monkeypatch):
     monkeypatch.setattr(API_BUILD, "API", tmp_path)
     monkeypatch.setattr(API_BUILD, "scenario_contracts", lambda: {"NewScenario": ["latency"]})
-    # Isolate the scenario check from unrelated registry/solver coverage.
+    # Isolate the scenario check from unrelated entry point, registry, and solver coverage.
+    monkeypatch.setattr(API_BUILD, "PUBLIC_APIS", {})
     monkeypatch.setattr(API_BUILD.importlib, "import_module", lambda name: SimpleNamespace(__all__=[]))
     name = "mlsysim.engine.scenario_types.NewScenario"
     anchors = {name, "mlsysim.engine.scenario_types.OtherScenario.latency"}
@@ -53,6 +73,25 @@ def test_scenario_reference_rejects_missing_exact_member_anchor(tmp_path, monkey
     page.write_text(f"[latency](#{name}.latency)\n")
     assert API_BUILD.check() == [f"example.qmd#{name}.latency"]
     page.write_text(page.read_text() + f"## latency {{ #{name}.latency }}\n")
+    assert API_BUILD.check() == []
+
+
+def test_result_reference_checks_the_field_on_its_own_page(tmp_path, monkeypatch):
+    """A similarly named property on another result cannot satisfy the public contract."""
+    entry = "engine.results.ServingResult"
+    base = f"mlsysim.{entry}"
+    page = tmp_path / f"{entry}.qmd"
+    monkeypatch.setattr(API_BUILD, "API", tmp_path)
+    monkeypatch.setattr(API_BUILD, "PUBLIC_APIS", {entry: ()})
+    monkeypatch.setattr(API_BUILD, "scenario_contracts", dict)
+    result = type("ServingResult", (), {"__annotations__": {"ttft": object}, "model_fields": {"ttft": object()}})
+    module = SimpleNamespace(__all__=[], ServingResult=result)
+    monkeypatch.setattr(API_BUILD.importlib, "import_module", lambda name: module)
+
+    page.write_text(f"# ServingResult {{ #{base} }}\n")
+    (tmp_path / "other.qmd").write_text(f"## ttft {{ #{base}.ttft }}\n")
+    assert API_BUILD.check() == [f"{page.name}#{base}.ttft"]
+    page.write_text(page.read_text() + f"| [`ttft`]{{ #{base}.ttft }} | Milliseconds per prompt. |\n")
     assert API_BUILD.check() == []
 
 

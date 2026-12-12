@@ -31,10 +31,10 @@ Start from the agent-level question in @tbl-appdx-inference-lookup and jump to t
 Prompt processing can reuse a model's weights across many token positions, whereas unbatched generation uses those weights for one new position at a time. That difference can make prefill arithmetic-bound and decode bandwidth-bound. Neither regime follows from the phase name alone. Prompt length, batching, attention traffic, and the serving implementation determine which resource limits an actual call. A weight-only estimate isolates the reuse effect before adding those complications.
 
 ```{python}
-#| label: calc-vol3-appendix-inference-serving-ref
 #| echo: false
+#| label: calc-vol3-appendix-inference-serving-ref
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ REFERENCE SERVING QUANTITIES (LEGO)
+# │ REFERENCE SERVING QUANTITIES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Every derivation in this appendix; the per-call estimate of
 # │          @sec-vol3-foundation-model-cost and the KV geometry of
@@ -57,7 +57,7 @@ from mlsysim.fmt import fmt_memory
 from mlsysim.core.units import byte, count, flop, second
 
 class ServingRef:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.Llama3_70B
     accel = Hardware.Cloud.H100
     node = Systems.Nodes.DGX_H100
@@ -66,7 +66,7 @@ class ServingRef:
     runtime_reserve = 20 * GB  # scenario: activations and runtime buffers per node
     s_agent = 32_768  # scenario: context length of a long agent trajectory
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params = model.parameters.to(count).magnitude
     n_layers = model.layers
     d_model = model.hidden_dim
@@ -98,14 +98,14 @@ class ServingRef:
     pool_gb = node_hbm_gb - weights16_gb - runtime_reserve.to(GB).magnitude
     conc_agent = int(pool_gb // kv_agent_gb)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ratio - b_star) / ratio < 1e-9, "The decode/prefill ratio must equal the compute-bound pass size")
     check(ratio > 100, f"The reference weight-only floor ratio should exceed 100, got {ratio:.0f}")
     check(int(m_token) == 327_680, "KV bytes per token must equal 2 * 80 * 8 * 128 * 2")
     check(conc_agent == 48, f"Node concurrency at 32k must match the KV chapter, got {conc_agent}")
     check(s_cross > s_agent, "Attention arithmetic should stay below weight arithmetic at the agent context length")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_name_str = MarkdownStr(model.name)
     params_b_str = fmt(params / 1e9, precision=1)
     n_layers_str = fmt_int(n_layers)
@@ -275,10 +275,10 @@ per sequence. Without that distributional assumption, the unconditional bound is
 An agent can remain live while it consumes no accelerator execution time. A retained cache, sandbox lease, and harness record can each span a different interval of that trajectory. Capacity estimates therefore begin by choosing the resource and its acquisition-to-release boundary. Little's law relates average occupancy to that boundary; a separate queueing model estimates waiting under stated arrival and service assumptions.
 
 ```{python}
-#| label: calc-vol3-appendix-inference-trajectory-queue
 #| echo: false
+#| label: calc-vol3-appendix-inference-trajectory-queue
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ LIVE TRAJECTORIES AND LOAD SENSITIVITY (LEGO)
+# │ LIVE TRAJECTORIES AND LOAD SENSITIVITY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-appendix-inference-queueing; cited by the capacity
 # │          sections of @sec-vol3-agent-economics and @sec-vol3-sandboxes.
@@ -293,7 +293,7 @@ An agent can remain live while it consumes no accelerator execution time. A reta
 # │       Kingman's approximation for a single queue.
 # └─────────────────────────────────────────────────────────────────────────────
 class TrajectoryQueue:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     arrival_rate = 2.0  # scenario: trajectories started per second
     turns = 15  # scenario: turns per trajectory
     t_model = 4.0  # scenario: seconds of model time per turn (prefill plus decode)
@@ -301,7 +301,7 @@ class TrajectoryQueue:
     kv_gb = ServingRef.kv_agent_gb  # attention state per trajectory at the agent context length
     pool_gb = ServingRef.pool_gb  # attention-state pool per node
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     w_traj = turns * (t_model + t_tool)
     live = arrival_rate * w_traj
     model_share = t_model / (t_model + t_tool)
@@ -311,11 +311,11 @@ class TrajectoryQueue:
     nodes_resident = live * kv_gb / pool_gb
     nodes_in_call = in_call * kv_gb / pool_gb
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(live - 720) < 1e-9, "Little's law example must give 720 live trajectories")
     check(nodes_resident > 5 * nodes_in_call, "Holding state through tool waits must multiply memory demand")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     arrival_str = fmt_int(arrival_rate)
     turns_str = fmt_int(turns)
     t_model_str = fmt_int(t_model)
@@ -332,8 +332,8 @@ class TrajectoryQueue:
 ```
 
 ```{python}
-#| label: calc-vol3-appendix-inference-queue-knee
 #| echo: false
+#| label: calc-vol3-appendix-inference-queue-knee
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ LOAD SENSITIVITY OF WAITING (KINGMAN KNEE)
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -343,21 +343,21 @@ class TrajectoryQueue:
 # │ How: Kingman formula with check() invariant.
 # └─────────────────────────────────────────────────────────────────────────────
 class QueueKnee:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ca2 = 2.0  # scenario: bursty call arrivals
     cs2 = 1.0  # scenario: service times as variable as an exponential
     rho50, rho70, rho90 = 0.5, 0.7, 0.9  # utilizations to compare
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     var = (ca2 + cs2) / 2
     w50 = var * rho50 / (1 - rho50)
     w70 = var * rho70 / (1 - rho70)
     w90 = var * rho90 / (1 - rho90)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(w90 > 3 * w70, "Wait must rise steeply between 70 and 90 percent utilization")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ca2_str = fmt_int(ca2)
     cs2_str = fmt_int(cs2)
     var_str = fmt(var, precision=1)

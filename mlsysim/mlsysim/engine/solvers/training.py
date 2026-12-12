@@ -53,8 +53,9 @@ class CheckpointModel(ForwardModel):
             Device with storage bandwidth in bytes/second. Missing or zero storage
             bandwidth uses the declared fallback in ``engine.calibration``.
         optimizer : str, optional
-            ``"adam"`` selects mixed-precision Adam checkpoint bytes; other names
-            use the SGD convention. Gradients are not persisted.
+            ``"adam"`` and ``"adamw"`` select mixed-precision Adam checkpoint
+            bytes; ``"sgd"`` and ``"none"`` (weights only) select the FP32
+            weight layout; any other name raises ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
             Hours between checkpoints. A nonpositive interval returns a stall
             fraction of one; positive intervals use write time divided by interval.
@@ -109,10 +110,20 @@ class CheckpointModel(ForwardModel):
         # Calculate size based on optimizer states
         # Mixed-precision Adam: 14 bytes/param (FP32 master + FP32 momentum + FP32 variance + FP16 weights)
         # Gradients are ephemeral and not checkpointed.
-        if optimizer.lower() == "adam":
+        # AdamW stores the same two moments as Adam; any name the shared
+        # optimizer table does not know is an error, not silently SGD
+        # (red-team audit, 2026-12-10: "adamw" and typos sized as SGD).
+        from ...physics.memory import optimizer_state_bytes
+        optimizer_state_bytes(optimizer)  # raises ValueError on unknown names
+        key = optimizer.lower()
+        if key in ("adam", "adamw"):
             bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_ADAM
+        elif key in ("sgd", "none"):
+            # Plain SGD keeps no optimizer state beyond the FP32 weights, so a
+            # weights-only checkpoint ("none") has the same 4-byte layout.
+            bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_SGD
         else:
-            bytes_per_param = cal.CHECKPOINT_BYTES_PER_PARAM_SGD  # e.g., SGD
+            raise ValueError(f"CheckpointModel has no checkpoint layout for optimizer '{optimizer}'; use adam, adamw, sgd, or none")
 
         ckpt_size = calc_checkpoint_size(model.parameters, bytes_per_param=bytes_per_param)
 
@@ -172,28 +183,6 @@ class TrainingMemoryModel(ForwardModel):
     requires = ("workload", "hardware")
     produces = TrainingMemoryResult
 
-    def _get_optimizer_bytes(self, optimizer_key: str) -> float:
-        """
-        Retrieves the byte multiplier for the requested optimizer state.
-
-        Parameters
-        ----------
-        optimizer_key : str
-            The name of the optimizer (e.g., 'adam', 'sgd', 'none').
-
-        Returns
-        -------
-        float
-            The number of bytes required per parameter for the optimizer's state.
-
-        Raises
-        ------
-        ValueError
-            If the requested optimizer is not supported.
-        """
-        from ...physics.memory import optimizer_state_bytes
-        return optimizer_state_bytes(optimizer_key).m_as("byte")
-
     def solve(
         self,
         model: TransformerWorkload,
@@ -210,9 +199,10 @@ class TrainingMemoryModel(ForwardModel):
         zero_stage: int = 0,
         gradient_accumulation_steps: int = 1,
         trainable_fraction: float = 1.0,
-        communication_buffer_fraction: float = 0.05,
+        communication_buffer_fraction: Optional[float] = None,
         sequence_parallel: bool = True,
         pipeline_microbatches: int = 1,
+        use_flash_attention: bool = False,
     ) -> TrainingMemoryResult:
         """Estimate per-accelerator training memory from local state and activations.
 
@@ -249,6 +239,7 @@ class TrainingMemoryModel(ForwardModel):
             Fraction in [0, 1] receiving gradients and optimizer state.
         communication_buffer_fraction : float, optional
             Gradient staging buffer as a fraction in [0, 1] of local gradients.
+            Defaults to 0.05 for a data-parallel collective and zero for one DP rank.
         sequence_parallel : bool, optional
             If true, split stored activations across the TP group. If false,
             retain the unsharded activation estimate as a conservative bound.
@@ -257,6 +248,9 @@ class TrainingMemoryModel(ForwardModel):
             one-forward/one-backward schedule (1F1B), the first stage can retain
             activations for up to min(pp_size, pipeline_microbatches) microbatches.
             Its send and receive buffers each hold only the largest microbatch.
+        use_flash_attention : bool, default: False
+            Count two FP32 row statistics in place of dense attention intermediates
+            when activation checkpointing is disabled.
 
         Returns
         -------
@@ -324,11 +318,10 @@ class TrainingMemoryModel(ForwardModel):
         True
         """
         from ...core._validation import validate_at_least, validate_range
-        from ...physics import calc_activation_memory
+        from ...physics.memory import _storage_bytes
 
         precision, precision_bytes = resolve_precision(precision)
         optimizer_key = optimizer.lower()
-        opt_bytes = self._get_optimizer_bytes(optimizer_key)
 
         if activation_checkpointing not in {"none", "selective", "full"}:
             raise ValueError("activation_checkpointing must be 'none', 'selective', or 'full'")
@@ -341,41 +334,12 @@ class TrainingMemoryModel(ForwardModel):
         validate_at_least(gradient_accumulation_steps, 1, "gradient_accumulation_steps")
         validate_at_least(pipeline_microbatches, 1, "pipeline_microbatches")
         validate_range(trainable_fraction, 0.0, 1.0, "trainable_fraction")
+        if communication_buffer_fraction is None:
+            communication_buffer_fraction = 0.05 if dp_size > 1 else 0.0
         validate_range(communication_buffer_fraction, 0.0, 1.0, "communication_buffer_fraction")
         if zero_stage not in {0, 1, 2, 3}:
             raise ValueError("zero_stage must be 0, 1, 2, or 3")
 
-        # Step 1: shard model state across model-parallel dimensions before
-        # applying ZeRO's data-parallel sharding rules. Shared MoE parameters
-        # are replicated across EP and sharded only by TP * PP; routed experts
-        # are sharded across TP * PP * EP.
-        bpp = precision_bytes.to(ureg.byte).magnitude
-        params_per_rank = model.sharded_parameter_count(
-            tp_size=tp_size, pp_size=pp_size, ep_size=ep_size
-        ).to(ureg.count).magnitude
-        trainable_params_per_rank = params_per_rank * trainable_fraction
-
-        weights = params_per_rank * bpp * ureg.byte
-        gradients = trainable_params_per_rank * bpp * ureg.byte
-        optimizer_state = trainable_params_per_rank * opt_bytes * ureg.byte
-
-        # ZeRO stages are cumulative: each stage shards one more state class
-        # across the DP group. Stage 1 = optimizer state only (the biggest win at
-        # 8-12 bytes/param for Adam), stage 2 adds gradients, stage 3 adds the
-        # weights themselves (at the cost of gather traffic every layer).
-        if zero_stage >= 1:
-            optimizer_state = optimizer_state / dp_size
-        if zero_stage >= 2:
-            gradients = gradients / dp_size
-        if zero_stage >= 3:
-            weights = weights / dp_size
-
-        # Step 2: activations scale with the local microbatch and layers owned by
-        # this pipeline stage. bpp is bytes/element; the Korthikanti constants
-        # inside calc_activation_memory are FP16-based and scale by bpp/2.
-        # Global batch -> what one rank holds at once: divide by DP replicas, then
-        # by accumulation steps (each micro-step's activations are freed before
-        # the next), and never below one sample.
         local_samples = math.ceil(batch_size / (dp_size * gradient_accumulation_steps))
         samples_per_microbatch, remainder = divmod(local_samples, pipeline_microbatches)
         largest_microbatch = samples_per_microbatch + int(remainder > 0)
@@ -384,21 +348,12 @@ class TrainingMemoryModel(ForwardModel):
         # saved activations while preserving the replica's sample count.
         in_flight = min(pp_size, pipeline_microbatches)
         live_samples = samples_per_microbatch * in_flight + min(in_flight, remainder)
-        layers_per_stage = max(1, math.ceil(model.layers / pp_size))
-        hidden_dim = model.hidden_dim or 4096
-        activations = calc_activation_memory(
-            n_layers=layers_per_stage,
-            seq_len=seq_len,
-            batch_size=live_samples,
-            hidden_dim=hidden_dim,
-            n_heads=getattr(model, "heads", None),
-            precision_bytes=bpp,
-            strategy=activation_checkpointing,
+        weights, gradients, optimizer_state, activations = model._training_memory_components(
+            live_samples, seq_len, precision_bytes, optimizer_key, activation_checkpointing,
+            zero_stage, dp_size, trainable_fraction=trainable_fraction,
+            tp_size=tp_size, pp_size=pp_size, ep_size=ep_size, sequence_parallel=sequence_parallel,
+            use_flash_attention=use_flash_attention,
         )
-        if tp_size > 1 and sequence_parallel:
-            # (Added 2026-09-15: activations were never sharded by TP, so a
-            # TP=8 Llama-3 70B step reported ~8x its stored activations.)
-            activations = activations / tp_size
 
         # Gradient bucket: the staging buffer the DP allreduce drains from,
         # modeled as a small fraction of the gradient footprint.
@@ -407,13 +362,13 @@ class TrainingMemoryModel(ForwardModel):
         if pp_size > 1:
             # Pipeline boundary activations: one send + one receive buffer, each
             # holding a microbatch's worth of hidden states at the stage boundary.
-            pipeline_buffer = 2 * largest_microbatch * seq_len * hidden_dim * bpp * ureg.byte
+            pipeline_buffer = 2 * largest_microbatch * seq_len * (model.hidden_dim or 4096) * precision_bytes
         communication_buffers = grad_bucket + pipeline_buffer
 
         total_memory = (weights + gradients + optimizer_state + activations + communication_buffers).to("GB")
         available_memory = hardware.memory.capacity.to("GB")
         memory_utilization = (total_memory / available_memory).to_base_units().magnitude if available_memory.magnitude > 0 else float("inf")
-        feasible = total_memory <= available_memory
+        feasible = _storage_bytes(total_memory) <= _storage_bytes(hardware.memory.capacity)
 
         trace = [
             (

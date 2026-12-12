@@ -1,4 +1,3 @@
-from mlsysim.core.series_loader import load_series
 """Published scaling-law fits and landmark-run durations stay self-consistent.
 
 Added 2026-10-15 with the Kaplan et al. (2020) joint fits, the Hoffmann et al.
@@ -9,6 +8,9 @@ same paper, so a typo in one place fails here instead of in a rendered figure.
 
 import math
 
+from .. import requires_repository
+
+from mlsysim.core.series_loader import load_series
 from mlsysim import Models
 from mlsysim.core.units import ureg
 from mlsysim.literature.registry import Literature
@@ -87,6 +89,7 @@ def test_palm_training_days_equal_sum_of_phases():
     assert float(RUNS.Palm540B_Phase2Chips) == chips / 2
 
 
+@requires_repository
 def test_epoch_compute_history_joins_without_overlap():
     pre = load_series("vol2/01_introduction/data/notable_model_compute_pre2012.csv").entries
     post = load_series("vol2/01_introduction/data/notable_model_training_runs.csv").entries
@@ -97,6 +100,7 @@ def test_epoch_compute_history_joins_without_overlap():
     assert not {e["model"] for e in pre} & {e["model"] for e in post}
 
 
+@requires_repository
 def test_robot_trajectory_series_agrees_with_scalar_registries():
     from mlsysim import viz
 
@@ -114,6 +118,7 @@ def test_robot_trajectory_series_agrees_with_scalar_registries():
     assert all("arXiv:" in str(r["source"]) for r in series.entries)
 
 
+@requires_repository
 def test_models_scale_by_domain_agrees_with_vla_and_token_series():
     from mlsysim import viz
 
@@ -139,6 +144,7 @@ def test_models_scale_by_domain_agrees_with_vla_and_token_series():
     assert toks["Qwen3"] == notable_ds["Qwen3-235B-A22B"]
 
 
+@requires_repository
 def test_epoch_training_energy_series_agrees_with_runs_and_registries():
     from mlsysim import Hardware, viz
     from mlsysim.core.units import MWh, hour, watt
@@ -177,6 +183,7 @@ def test_epoch_training_energy_series_agrees_with_runs_and_registries():
     assert energies["Llama 3.1-405B"] > llama31_accel
 
 
+@requires_repository
 def test_epoch_sustainability_provenance_headers_and_manifest_receipt():
     import hashlib
     import json

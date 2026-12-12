@@ -69,21 +69,21 @@ from mlsysim.core.units import *
 from mlsysim.fmt import check, fmt
 
 class FleetStateRule:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     state_bpp_q = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
     ckpt_bpp_q = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
     optim_bpp_q = ReferenceStats.MixedPrecisionAdam.OptimizerStateBytesPerParameter
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     state_bpp = state_bpp_q.to(byte / param).magnitude
     ckpt_bpp = ckpt_bpp_q.to(byte / param).magnitude
     optim_bpp = optim_bpp_q.to(byte / param).magnitude
     weight_bpp = BYTES_FP16.to(byte).magnitude
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ckpt_bpp == weight_bpp + optim_bpp, "Checkpoint = BF16 weights + FP32 optimizer state")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     state_bpp_str = fmt(state_bpp, precision=0, commas=False)
     ckpt_bpp_str = fmt(ckpt_bpp, precision=0, commas=False)
     optim_bpp_str = fmt(optim_bpp, precision=0, commas=False)
@@ -116,6 +116,21 @@ Fleet reasoning depends on a few node-level numbers that directly affect fleet d
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET NUMBERS HIGHLIGHTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-numbers-to-know ("Three fleet numbers
+# │          that matter most" callout and the AllReduce overhead scaling
+# │          paragraph).
+# │ Goal:    Supply the three headline fleet numbers: the NVLink-to-InfiniBand
+# │          bandwidth gap, 100K-GPU cluster MTBF, and 1,024-GPU effective
+# │          utilization.
+# │ Show:    The NVLink/IB ratio, the 100K-GPU count and its MTBF in minutes, the
+# │          1,024-GPU reference cluster, and its effective fraction of peak.
+# │ How:     Per-direction NVLink over IB NDR bandwidth; calc_mtbf_cluster on the
+# │          per-GPU MTTF; calc_effective_flops with MFU, scaling efficiency, and
+# │          operational goodput (Ops.TrainingRunOverheads).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
 
@@ -123,7 +138,10 @@ from mlsysim.fmt import fmt, fmt_count, fmt_percent
 from mlsysim.physics import calc_mtbf_cluster, calc_effective_flops
 
 class FleetNumbersHighlights:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ref_gpus = Systems.Clusters.Training_1K.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvlink_to_ib = int((Hardware.Cloud.H100.nvlink.bandwidth_per_direction / Systems.Fabrics.InfiniBand_NDR.bandwidth).to("").magnitude)
     operational_ratio = 1.0 - (Ops.TrainingRunOverheads.Checkpoint + Ops.TrainingRunOverheads.FailureRecovery + Ops.TrainingRunOverheads.Maintenance)
     eff_fraction = float(
@@ -137,6 +155,11 @@ class FleetNumbersHighlights:
         .magnitude
         / (n_ref_gpus * Hardware.Cloud.H100.compute.peak_flops.to(TFLOPs / second).magnitude)
     )
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the appendix reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib, precision=0, commas=False)
     cl_mega_str = fmt(Systems.Clusters.Mega_100K.total_accelerators, precision=0)
     cluster_1024_gpus_str = fmt_count(n_ref_gpus, label="GPU", commas=True)
@@ -166,17 +189,21 @@ Back-of-envelope checks need only the condensed values in @tbl-fleet-numbers-qui
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET QUICK REFERENCE TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-fleet-numbers-quick-ref—one-page fleet number summary
-# │
-# │ Goal: Format all quick-reference values from FF for the summary table.
-# │ Show: Bandwidth ratios, MTBF, MFU, PUE, rack power in table cells.
-# │ How: fmt() and fmt_percent() on FF (FleetFoundations) attributes.
-# │
+# │ Context: @tbl-fleet-numbers-quick-ref (one-page fleet number summary).
+# │ Goal:    Format all quick-reference values for the summary table.
+# │ Show:    Bandwidth ratios, MTBF, MFU, PUE, rack power in table cells.
+# │ How:     fmt() and fmt_percent() on registry values (Hardware, Systems, Ops,
+# │          ReferenceStats, Literature, Infrastructure); calc_mtbf_cluster and
+# │          calc_checkpoint_size for the derived rows.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_mtbf_cluster, calc_checkpoint_size
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_params, fmt_percent, fmt_percent_range, fmt_power, fmt_qty_int, fmt_time
 
 class FleetQuickRef:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    tenk_gpus = Systems.Clusters.Training_10K.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvlink_ib = int((Hardware.Cloud.H100.nvlink.bandwidth_per_direction / Systems.Fabrics.InfiniBand_NDR.bandwidth).to("").magnitude)
     # Share of wall time left after the four overheads; it mixes a program
     # goodput loss (pipeline bubbles) with losses outside the steps, so it is no single factor.
@@ -189,9 +216,13 @@ class FleetQuickRef:
     mtbf_8192_min = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Frontier_8K.total_accelerators).to(minute).magnitude
     mtbf_100k_min = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Mega_100K.total_accelerators).to(minute).magnitude
     ckpt_175b = calc_checkpoint_size(Models.Language.GPT3.parameters, ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter)
-    gpt3_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
-    tenk_gpus = Systems.Clusters.Training_10K.total_accelerators
     tenk_it_power = tenk_gpus * Hardware.Cloud.H100.tdp
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the table reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gpt3_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
     nvlink_ib_ratio_mult_str = fmt_multiple(nvlink_ib, precision=0, commas=False)
     ib_ndr_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
     ib_ndr_us_str = fmt_time(Systems.Fabrics.InfiniBand_NDR.latency, unit=microsecond, precision=0, commas=False)
@@ -227,11 +258,32 @@ class FleetQuickRef:
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET INVARIANT SCALING RATIOS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-numbers-to-know ("Invariant scaling
+# │          ratios" subsections and the failure-rates paragraph).
+# │ Goal:    Supply the network hierarchy ratio and the MTBF scaling anchors.
+# │ Show:    The NVLink-to-InfiniBand bandwidth ratio, the 100K-GPU count, the
+# │          per-GPU MTTF in hours, and the 100K-GPU cluster MTBF in minutes.
+# │ How:     Per-direction NVLink over IB NDR bandwidth; calc_mtbf_cluster on the
+# │          per-GPU MTTF (Systems.Reliability.Gpu).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, fmt_time
 from mlsysim.physics import calc_mtbf_cluster
 
 class FleetInvariantNumbers:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Registry fields are read inline: Hardware.Cloud.H100, Systems.Fabrics,
+    # Systems.Clusters.Mega_100K, and Systems.Reliability.Gpu.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvlink_to_ib_ratio = Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second) / Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the appendix reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)
     cl_mega_str = fmt(Systems.Clusters.Mega_100K.total_accelerators, precision=0)
     gpu_mttf_hours_str = fmt_time(Systems.Reliability.Gpu.mttf_hours, "hour", precision=0, commas=True, style="word")
@@ -269,29 +321,41 @@ Whether a parallelism strategy can exchange activations on every layer or must a
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET COMMUNICATION BANDWIDTH AND LATENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-fleet-bandwidth-hierarchy, @tbl-fleet-latency-hierarchy, and
+# │          the communication-numbers prose in
+# │          @sec-appdx-fleet-foundations-numbers-to-know.
+# │ Goal:    Format communication bandwidth and latency strings for hierarchy tables.
+# │ Show:    Per-direction NVLink, PCIe, InfiniBand, RoCE, Ethernet, and TPU ICI
+# │          bandwidths and line rates; fabric latencies; the cross-data-center
+# │          fiber floor; and the TCP-to-NDR latency ratios.
+# │ How:     fmt_bandwidth() and fmt_time() on registry fabric values; the
+# │          cross-data-center floor is distance / speed of light in fiber.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_mtbf_cluster, calc_failure_probability, calc_checkpoint_size, calc_effective_flops, calc_amdahls_speedup
 from mlsysim.physics import SPEED_OF_LIGHT_FIBER_KM_S
 from mlsysim.core.units import km, terabit
 from mlsysim.fmt import check
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FLEET COMMUNICATION BANDWIDTH AND LATENCY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-fleet-bandwidth-hierarchy, @tbl-fleet-latency-hierarchy
-# │
-# │ Goal: Format communication bandwidth and latency strings for hierarchy tables.
-# │ Show: FleetCommNumbers.nvlink_bw, FleetCommNumbers.ib_ndr_bw, etc. in table cells.
-# │ How: fmt() on FF (FleetFoundations) bandwidth/latency values.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
 class FleetCommNumbers:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Cross-data-center floor: speed of light in fiber over an intercontinental path.
+    cross_dc_distance = 8_000 * km  # scenario assumption: intercontinental fiber route length
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvlink_to_ib = int((Hardware.Cloud.H100.nvlink.bandwidth_per_direction / Systems.Fabrics.InfiniBand_NDR.bandwidth).to("").magnitude)
+    cross_dc_latency = (cross_dc_distance / SPEED_OF_LIGHT_FIBER_KM_S).to(ms)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         Hardware.Cloud.H100.nvlink.bandwidth_per_direction < Hardware.Cloud.H100.nvlink.bandwidth
         and Hardware.Cloud.TPUv5p.nvlink.bandwidth_per_direction < Hardware.Cloud.TPUv5p.nvlink.bandwidth,
         "All rows in @tbl-fleet-bandwidth-hierarchy must report per-direction bandwidth",
     )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
     pcie5_bw_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.interconnect.bandwidth, unit=GB / second, precision=0, commas=False)
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
@@ -312,9 +376,6 @@ class FleetCommNumbers:
     ib_ndr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
     ib_hdr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_HDR.bandwidth, unit=Gbps, precision=0, commas=False)
     roce_line_str = fmt_bandwidth(Systems.Fabrics.RoCE_100G.bandwidth, unit=Gbps, precision=0, commas=False)
-    # Cross-data-center floor: speed of light in fiber over an intercontinental path.
-    cross_dc_distance = 8_000 * km  # scenario assumption: intercontinental fiber route length
-    cross_dc_latency = (cross_dc_distance / SPEED_OF_LIGHT_FIBER_KM_S).to(ms)
     cross_dc_lat_us_str = fmt_time(cross_dc_latency, unit=microsecond, precision=0, commas=True)
     cross_dc_lat_ms_str = fmt_time(cross_dc_latency, unit=ms, precision=0, commas=False)
     cross_dc_km_str = fmt(cross_dc_distance.to(km).magnitude, precision=0, commas=True)
@@ -358,9 +419,32 @@ These latency differences favor low-latency fabrics for frequent synchronization
 ```{python}
 #| echo: false
 #| label: fleet-computation-numbers
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET COMPUTATION NUMBERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-fleet-scaling-efficiency in
+# │          @sec-appdx-fleet-foundations-numbers-to-know and the compound-loss
+# │          callout in @sec-appdx-fleet-foundations-weak-scaling-fleet.
+# │ Goal:    Format the MFU range and the scaling efficiencies by cluster size.
+# │ Show:    The MFU range, scaling efficiency at 32, 256, 1,024, and 8,192 GPUs,
+# │          and the per-GPU MTTF in hours.
+# │ How:     fmt_percent() on Literature.Training and
+# │          ReferenceStats.TrainingScaleProfiles; fmt_time() on the per-GPU MTTF.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_percent, fmt_percent_range, fmt_time
 
 class FleetComputationNumbers:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Registry fields are read inline: Literature.Training,
+    # ReferenceStats.TrainingScaleProfiles, and Systems.Reliability.Gpu.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the table reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_range_str = fmt_percent_range(Literature.Training.MfuLow, Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
     eff_32_pct_str = fmt_percent(round(ReferenceStats.TrainingScaleProfiles.Eff32Gpu * 100) / 100, precision=0, commas=False, style='symbol')
     eff_256_pct_str = fmt_percent(round(ReferenceStats.TrainingScaleProfiles.Eff256Gpu * 100) / 100, precision=0, commas=False, style='symbol')
@@ -399,21 +483,24 @@ Cluster MTBF scaling (@tbl-fleet-mtbf, calculated for a per-GPU MTTF of `{python
 ```{python}
 #| echo: false
 
-from math import exp
-from mlsysim.fmt import fmt_math, fmt_percent, fmt_time, sci_latex
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET MTBF TABLE FORMATTING
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-fleet-mtbf—cluster MTBF by GPU count
-# │
-# │ Goal: Format MTBF hours, minutes, and failure probabilities for table.
-# │ Show: FleetMtbfTable.mtbf_256, FleetMtbfTable.mtbf_8192_min, etc. in table cells.
-# │ How: fmt() on FF cluster MTBF values; derive minutes and failure-probability strings.
-# │
+# │ Context: @tbl-fleet-mtbf (cluster MTBF by GPU count) and its caption.
+# │ Goal:    Format MTBF hours, minutes, and failure probabilities for table.
+# │ Show:    Cluster MTBF in hours and minutes, 24-hour failure probabilities for
+# │          256 to 100K GPUs, and the 100K-GPU survival probability.
+# │ How:     calc_mtbf_cluster on the per-GPU MTTF; calc_failure_probability over
+# │          24 hours; derive minutes and failure-probability strings.
 # └─────────────────────────────────────────────────────────────────────────────
+from math import exp
+from mlsysim.fmt import fmt_math, fmt_percent, fmt_time, sci_latex
 
 class FleetMtbfTable:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    failure_display_floor = 0.9999  # display the largest fleet as a lower bound at two decimal places
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mtbf_256_h = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Research_256.total_accelerators)
     mtbf_2048_h = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Production_2K.total_accelerators)
     mtbf_8192_h = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Frontier_8K.total_accelerators)
@@ -423,10 +510,13 @@ class FleetMtbfTable:
     pfail_8192_24h = calc_failure_probability(mtbf_8192_h, HOURS_PER_DAY * hour)
     # The chance of no failures remains representable when its complement rounds to one.
     no_failure_100k_24h = exp(-(HOURS_PER_DAY * hour / mtbf_100k_h).to("").magnitude)
-    failure_display_floor = 0.9999  # display the largest fleet as a lower bound at two decimal places
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         0 < no_failure_100k_24h < 1 - failure_display_floor, "The failure probability must exceed the displayed bound while survival remains possible"
     )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mtbf_256_hours_str = fmt_time(mtbf_256_h.to(hour).magnitude, 'hour', precision=1, commas=False)
     mtbf_2048_hours_str = fmt_time(mtbf_2048_h.to(hour).magnitude, 'hour', precision=1, commas=False)
     mtbf_8192_hours_str = fmt_time(mtbf_8192_h.to(hour).magnitude, 'hour', precision=1, commas=False)
@@ -466,34 +556,41 @@ Checkpointing is the primary recovery mechanism, and its storage footprint grows
 ```{python}
 #| echo: false
 
-from mlsysim.fmt import fmt, fmt_bandwidth, fmt_int, fmt_params, fmt_qty_int, fmt_time
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET CHECKPOINT SIZES
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-fleet-checkpoint-sizes—checkpoint sizes by model scale
-# │
-# │ Goal: Format checkpoint sizes in GB/TB for table.
-# │ Show: FleetCheckpointSizes.ckpt_7b, FleetCheckpointSizes.ckpt_175b, etc. in table cells.
-# │ How: fmt() on FF checkpoint size values.
-# │
+# │ Context: @tbl-fleet-checkpoint-sizes (checkpoint sizes by model scale).
+# │ Goal:    Format checkpoint sizes in GB/TB for table.
+# │ Show:    Checkpoint sizes and write times for 7B, 70B, 175B, and 1T models,
+# │          the parameter counts, and the checkpoint write bandwidth.
+# │ How:     calc_checkpoint_size with the mixed-precision Adam bytes per parameter;
+# │          write time = checkpoint size / write bandwidth.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_bandwidth, fmt_int, fmt_params, fmt_qty_int, fmt_time
 
 class FleetCheckpointSizes:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
     params_7b = Models.Language.Llama2_7B.parameters
     params_70b = Models.Language.Llama2_70B.parameters
     params_175b = Models.Language.GPT3.parameters
     params_1t = ReferenceStats.CheckpointArchetypes.TrillionParameterReference
+    write_bw = Systems.Reliability.Recovery.checkpoint_write_bw_gbs * GB / second
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ckpt_7b = calc_checkpoint_size(params_7b, ckpt_bpp)
     ckpt_70b = calc_checkpoint_size(params_70b, ckpt_bpp)
     ckpt_175b = calc_checkpoint_size(params_175b, ckpt_bpp)
     ckpt_1t = calc_checkpoint_size(params_1t, ckpt_bpp)
-    write_bw = Systems.Reliability.Recovery.checkpoint_write_bw_gbs * GB / second
     write_7b = (ckpt_7b / write_bw).to(second)
     write_70b = (ckpt_70b / write_bw).to(second)
     write_175b = (ckpt_175b / write_bw).to(second)
     write_1t = (ckpt_1t / write_bw).to(minute)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the table reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_7b_gb_str = fmt_qty_int(ckpt_7b, GB)
     ckpt_70b_gb_str = fmt_qty_int(ckpt_70b, GB)
     ckpt_175b_gb_str = fmt_qty_int(ckpt_175b, GB, commas=True)
@@ -530,25 +627,32 @@ Failure recovery and checkpointing are only part of the wall-clock budget. At fl
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-fleet-overhead-budgets cells and caption; also the Amdahl
 # │          serial-fraction prose in the comm-comp ratio section.
-# │
-# │ Goal: Format FF.oh_* overheads and the retained wall-time share as percent strings (and
-# │       a math-mode breakdown for the caption) so the table and prose stay
-# │       in sync with the underlying constants.
-# │ Show: Per-category overhead %, retained share %, and the additive caption math.
-# │ How:  fmt_percent() on each FF.oh_* attribute; fmt_math() to assemble the
-# │       additive breakdown expression for the caption.
-# │
+# │ Goal:    Format the training-run overheads and the retained wall-time share as
+# │          percent strings (and a math-mode breakdown for the caption) so the
+# │          table and prose stay in sync with the underlying constants.
+# │ Show:    Per-category overhead %, retained share %, and the additive caption math.
+# │ How:     fmt_percent() on each Ops.TrainingRunOverheads field; fmt_math() to
+# │          assemble the additive breakdown expression for the caption.
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim.fmt import fmt, fmt_math, fmt_percent
 
 class FleetOverheadBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Registry fields are read inline from Ops.TrainingRunOverheads.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     retained_share = 1.0 - (
         Ops.TrainingRunOverheads.PipelineBubble
         + Ops.TrainingRunOverheads.Checkpoint
         + Ops.TrainingRunOverheads.FailureRecovery
         + Ops.TrainingRunOverheads.Maintenance
     )
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the table reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='symbol')
     checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='symbol')
     failure_pct_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='symbol')
@@ -576,13 +680,35 @@ class FleetOverheadBudget:
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET POWER AND COOLING NUMBERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-appendix-fleet-power-cooling-reference and the bandwidth
+# │          rows of @tbl-fleet-hardware-ref, in
+# │          @sec-appdx-fleet-foundations-numbers-to-know.
+# │ Goal:    Format rack power densities, cooling limits, PUE values, and the
+# │          10K-GPU power load for the power and hardware reference tables.
+# │ Show:    Traditional and AI rack power, the air-cooling limit, PUE by cooling
+# │          type, the H100 TDP, the 10K-GPU IT and facility power, and the B200,
+# │          MI300X, and TPU v6 memory and link bandwidths.
+# │ How:     fmt_power(), fmt(), and fmt_bandwidth() on Infrastructure and Hardware
+# │          registry values; IT power = GPU count * H100 TDP.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_power
 
 class FleetPowerNumbers:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tenk_gpus = Systems.Clusters.Training_10K.total_accelerators
     h100_tdp_power = Hardware.Cloud.H100.tdp
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     h100_tdp = int(h100_tdp_power.to(watt).magnitude)
     tenk_it_power = tenk_gpus * h100_tdp_power
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the tables report these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
     rack_ai_kw_str = fmt_power(Infrastructure.Racks.AI_Standard.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
     rack_ai_high_kw_str = fmt_power(Infrastructure.Racks.AI_High.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -630,16 +756,31 @@ Frontier accelerators deployed in 2025--2026 fleets provide the point-in-time pe
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET HARDWARE REFERENCE TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-fleet-hardware-ref—H100, B200, TPU v5p specs
-# │
-# │ Goal: Format accelerator specs for hardware reference table.
-# │ Show: FleetHardwareRef.h100_flops, FleetHardwareRef.b200_cap, etc. in table cells.
-# │ How: fmt() on FF hardware values; use FF string attributes where preformatted.
-# │
+# │ Context: @tbl-fleet-hardware-ref (B200, TPU v6, MI300X specs) and the
+# │          scale-context paragraph after it.
+# │ Goal:    Format accelerator specs for hardware reference table.
+# │ Show:    Peak FLOP/s, memory capacity, TDP, and ICI bandwidth per accelerator,
+# │          plus the SuperPod, Meta GenAI, TPU v5p pod, and 100K-GPU sizes.
+# │ How:     fmt_qty_int(), fmt_memory_capacity(), fmt_power(), and fmt() on
+# │          Hardware.Cloud and Systems registry values.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory_capacity, fmt_power, fmt_qty_int
 
 class FleetHardwareRef:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    meta_genai_gpus = Systems.Clusters.Meta_GenAI_H100_24K_RoCE.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        Hardware.Cloud.B200.nvlink.direction == Hardware.Cloud.TPUv6.nvlink.direction,
+        "B200 and TPU v6e intra-node links must share a direction convention in one table row",
+    )
+    check(meta_genai_gpus == Systems.Clusters.Meta_GenAI_H100_24K_IB.total_accelerators, "Meta's two GenAI clusters are the same size")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     b200_flops_tflop_per_s_str = fmt_qty_int(Hardware.Cloud.B200.compute.peak_flops, TFLOP / second, commas=True)
     b200_cap_gb_str = fmt_memory_capacity(Hardware.Cloud.B200.memory.capacity, unit=GiB, precision=0, commas=True)
     b200_tdp_w_str = fmt_power(Hardware.Cloud.B200.tdp, unit=watt, precision=0, commas=True)
@@ -649,15 +790,9 @@ class FleetHardwareRef:
     mi300x_cap_gb_str = fmt_memory_capacity(Hardware.Cloud.MI300X.memory.capacity, unit=GiB, precision=0, commas=True)
     mi300x_tdp_w_str = fmt_power(Hardware.Cloud.MI300X.tdp, unit=watt, precision=0)
     tpuv6_ici_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.TPUv6.nvlink.bandwidth, unit=GB / second, precision=0, commas=True)
-    check(
-        Hardware.Cloud.B200.nvlink.direction == Hardware.Cloud.TPUv6.nvlink.direction,
-        "B200 and TPU v6e intra-node links must share a direction convention in one table row",
-    )
     # Named production installations for the scale-context paragraph
     superpod_nodes_str = fmt(Systems.Clusters.DgxH100SuperPodSU.count, precision=0, commas=True)
     superpod_gpus_str = fmt(Systems.Clusters.DgxH100SuperPodSU.total_accelerators, precision=0, commas=True)
-    meta_genai_gpus = Systems.Clusters.Meta_GenAI_H100_24K_RoCE.total_accelerators
-    check(meta_genai_gpus == Systems.Clusters.Meta_GenAI_H100_24K_IB.total_accelerators, "Meta's two GenAI clusters are the same size")
     meta_genai_gpus_str = fmt(meta_genai_gpus, precision=0, commas=True)
     tpuv5p_pod_chips_str = fmt(Systems.Pods.TPUv5p_8960.chips, precision=0, commas=True)
     mega_gpus_str = fmt(Systems.Clusters.Mega_100K.total_accelerators, precision=0, commas=True)
@@ -686,31 +821,28 @@ When a training job expands from a single 8-GPU server to thousands of accelerat
 ```{python}
 #| echo: false
 #| label: fleet-roofline
-from mlsysim.fmt import check, fmt_arithmetic_intensity
-
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SINGLE-ACCELERATOR RIDGE POINT (LEGO)
+# │ SINGLE-ACCELERATOR RIDGE POINT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-fleet-foundations-roofline bridge to the fleet ratio.
-# │
-# │ Goal: Recall the H100 ridge point that the network ratio generalizes.
-# │ Show: ~295 FLOP/byte.
-# │ How: I_ridge = peak_flops / HBM bandwidth.
-# │
+# │ Goal:    Recall the H100 ridge point that the network ratio generalizes.
+# │ Show:    ~295 FLOP/byte.
+# │ How:     I_ridge = peak_flops / HBM bandwidth.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_arithmetic_intensity
 
 class FleetRoofline:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     peak_flops = Hardware.Cloud.H100.compute.peak_flops
     hbm_bw = Hardware.Cloud.H100.memory.bandwidth
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ridge_q = (peak_flops / hbm_bw).to(flop / byte)
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ridge_q.magnitude > 100, "H100 ridge point should be hundreds of FLOP/byte")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ridge_str = fmt_arithmetic_intensity(ridge_q, unit=flop / byte, precision=1, commas=False)
 ```
 
@@ -721,18 +853,39 @@ The roofline is a single-accelerator bound, but its logic is what scales. At fle
 ```{python}
 #| echo: false
 #| label: fleet-scaling-callout-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET SCALING CALLOUT RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-roofline (the step-throughput
+# │          paragraph after the ridge-point bridge).
+# │ Goal:    Show how a measured speedup from a scale-up translates into relative
+# │          and overall scaling efficiency.
+# │ Show:    The baseline GPU count and efficiency, the target GPU count, the
+# │          observed speedup, the relative efficiency, and the implied overall
+# │          efficiency.
+# │ How:     relative = observed * baseline / target; implied = baseline efficiency
+# │          * relative (Systems.Clusters.Training_1K,
+# │          ReferenceStats.TrainingScaleProfiles).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt
 
 class FleetScalingCalloutRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     baseline = Systems.Clusters.Training_1K.total_accelerators
     baseline_eff = ReferenceStats.TrainingScaleProfiles.Eff1024Gpu
     target, observed = 4096, 2.5  # scenario assumption: illustrative scale-up and measured speedup
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     relative_eff = (observed * baseline) / target
     implied = baseline_eff * relative_eff
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs(implied - (observed * baseline * baseline_eff) / target) < 1e-12,
         "Overall scaling efficiency must equal baseline efficiency times relative step-up",
     )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     scaling_callout_baseline_gpus_str = fmt(baseline, precision=0)
     scaling_callout_baseline_eff_pct_str = fmt_percent(baseline_eff, precision=0, commas=False, style='prose')
     scaling_callout_target_gpus_str = fmt(target, precision=0)
@@ -755,38 +908,35 @@ When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leav
 ```{python}
 #| echo: false
 #| label: fleet-amdahl-example
-from mlsysim.fmt import fmt_int, fmt_percent
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET AMDAHL EXAMPLE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appdx-fleet-foundations-amdahls-fleet worked example
-# │
-# │ Goal: Compute Amdahl's Law speedup at 32/256/1024/8192 GPUs for 10% serial fraction.
-# │ Show: Speedup values and the Amdahl ceiling for inline prose.
-# │ How: calc_amdahls_speedup() from mlsysim.physics; check() for invariants.
-# │
+# │ Context: @sec-appdx-fleet-foundations-amdahls-fleet worked example.
+# │ Goal:    Compute Amdahl's Law speedup at 32/256/1024/8192 GPUs for 10% serial fraction.
+# │ Show:    Speedup values and the Amdahl ceiling for inline prose.
+# │ How:     calc_amdahls_speedup() from mlsysim.physics; check() for invariants.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_percent
 
 class FleetAmdahlExample:
     """Amdahl's Law speedup at 32/256/1024/8192 GPUs for 10% serial fraction."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     s_fleet = 0.10
     n_values = [32, 256, 1024, 8192]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     speedups = {}
     for _n in n_values:
         speedups[_n] = calc_amdahls_speedup(1 - s_fleet, _n)
 
     max_speedup = 1 / s_fleet
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedups[8192] < max_speedup, "Speedup must be below Amdahl limit")
     check(max_speedup == 10.0, "Max speedup for 10% serial fraction must be 10x")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s_fleet_pct_str = fmt_percent(s_fleet, precision=0, commas=False, style='prose')
     max_speedup_mult_str = fmt_multiple(max_speedup, precision=0, commas=False)
     speedup_32_mult_str = fmt_multiple(speedups[32], precision=1, commas=False)
@@ -809,9 +959,30 @@ With `{python} FleetAmdahlExample.s_fleet_pct_str` serial overhead, no amount of
 ```{python}
 #| echo: false
 #| label: fleet-amdahl-overhead-recap
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET AMDAHL OVERHEAD RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-amdahls-fleet ("The compound overhead
+# │          trap" callout).
+# │ Goal:    Restate the four wall-time overhead shares in prose form beside the
+# │          Amdahl serial fraction.
+# │ Show:    Pipeline-bubble, checkpoint, failure-recovery, and maintenance
+# │          overhead percentages.
+# │ How:     fmt_percent() in prose style on Ops.TrainingRunOverheads fields.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt
 
 class FleetAmdahlOverheadRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Registry fields are read inline from Ops.TrainingRunOverheads.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the callout reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
     checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
     failure_pct_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='prose')
@@ -841,26 +1012,34 @@ $$ \CommunicationComputeRatio\approx \frac{\NetworkTrafficVolume/\NetworkBandwid
 ```{python}
 #| echo: false
 
-from mlsysim.core.units import BILLION
-from mlsysim.fmt import fmt, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FLEET COMM-COMPUTE RATIO
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appdx-fleet-foundations-comm-compute-ratio worked example (@tbl-fleet-comm-comp)
-# │
-# │ Goal: Compute ratios for two data-parallel scenarios and one ideal point-to-point transfer.
-# │ Show: AllReduce times in ms and ratio values for each scenario; ~0.1 for DP 7B, ~3 for DP 350M.
-# │ How: calc_ring_allreduce_time() with IB NDR params; one-way NVLink bandwidth for the lower bound.
-# │
+# │ Context: @sec-appdx-fleet-foundations-comm-compute-ratio worked example
+# │          (@tbl-fleet-comm-comp).
+# │ Goal:    Compute ratios for two data-parallel scenarios and one ideal point-to-point transfer.
+# │ Show:    AllReduce times in ms and ratio values for each scenario; ~0.1 for DP 7B, ~3 for DP 350M.
+# │ How:     calc_ring_allreduce_time() with IB NDR params; one-way NVLink bandwidth for the lower bound.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BILLION
+from mlsysim.fmt import fmt, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time
 from mlsysim.physics import calc_ring_allreduce_time
 
 class FleetCommCompRatio:
     """Communication-to-computation ratio ρ for two collectives and one transfer bound."""
 
-    # ── SCENARIO 1: Data parallelism, large model ──────────────────────────
-    # 7B model, 256 GPUs, IB NDR (canonical single-hop collective launch α)
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario 1: data parallelism, large model (7B, 256 GPUs, IB NDR).
+    comp_time_7b = 5.0 * second  # scenario assumption
+    # Scenario 2: data parallelism, small model (BERT-Large-sized, 256 GPUs, IB NDR).
+    comp_time_350m = 0.010 * second  # scenario assumption: 10 ms for the smaller model
+    # Scenario 3: one 16 MB point-to-point payload over one NVLink direction;
+    # not a collective model.
+    act_payload = 16 * MB  # scenario assumption
+    comp_time_layer = 0.001 * second  # scenario assumption
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Scenario 1 (canonical single-hop collective launch α).
     grad_7b = (Models.Language.Llama2_7B.parameters * BYTES_FP16).to(byte)  # BF16 gradients
     allreduce_time_7b = calc_ring_allreduce_time(
         message_bytes=grad_7b,
@@ -868,12 +1047,9 @@ class FleetCommCompRatio:
         bandwidth_bytes_s=Systems.Fabrics.InfiniBand_NDR.bandwidth,
         latency_s=Systems.SwitchFabric.AlphaNdr,
     )  # Quantity[second]
-
-    comp_time_7b = 5.0 * second  # scenario assumption
     rho_7b = (allreduce_time_7b / comp_time_7b).to("").magnitude
 
-    # ── SCENARIO 2: Data parallelism, small model ──────────────────────────
-    # BERT-Large-sized model, 256 GPUs, IB NDR (canonical single-hop collective launch α)
+    # Scenario 2 (canonical single-hop collective launch α).
     grad_350m = (Models.Language.BERT_Large.parameters * BYTES_FP16).to(byte)  # BF16 gradients
     allreduce_time_350m = calc_ring_allreduce_time(
         message_bytes=grad_350m,
@@ -881,22 +1057,18 @@ class FleetCommCompRatio:
         bandwidth_bytes_s=Systems.Fabrics.InfiniBand_NDR.bandwidth,
         latency_s=Systems.SwitchFabric.AlphaNdr,
     )  # Quantity[second]
-    comp_time_350m = 0.010 * second  # scenario assumption: 10 ms for the smaller model
     rho_350m = (allreduce_time_350m / comp_time_350m).to("").magnitude
 
-    # ── SCENARIO 3: Ideal one-way activation-transfer lower bound ──────
-    # One 16 MB point-to-point payload over one NVLink direction; not a collective model.
-    act_payload = 16 * MB  # scenario assumption
+    # Scenario 3: ideal one-way activation-transfer lower bound.
     # per-direction NVLink rate (one-way beta); datasheet 900 GB/s is bidirectional
     act_transfer_lower_bound = (act_payload / Hardware.Cloud.H100.nvlink.bandwidth_per_direction).to(second)
-    comp_time_layer = 0.001 * second  # scenario assumption
     rho_p2p_lower_bound = (act_transfer_lower_bound / comp_time_layer).to("").magnitude
 
-    # ── INVARIANTS ──────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rho_7b > 0.1, "7B comm ratio must be nontrivial")
     check(rho_350m > 0.01, "350M comm ratio must be nontrivial")
 
-    # ── OUTPUTS ─────────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_gpu_count_str = fmt(Systems.Clusters.Research_256.total_accelerators, precision=0, commas=False)
     ar_7b_ms_str = fmt_time(allreduce_time_7b.to(ms).magnitude, 'millisecond', precision=1, commas=False)
     rho_7b_str = fmt(rho_7b, precision=2, commas=False)
@@ -934,22 +1106,23 @@ Weak scaling reflects how fleets are actually used, not merely a mathematical co
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET EFFECTIVE FLOP/S: 1,024-GPU COMPOUND LOSS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-weak-scaling-fleet compound-loss callout.
+# │ Goal:    Format peak and effective FLOP/s; build display math (vol1 pattern:
+# │          no {python} inside $...$ or $$...$$).
+# │ Show:    FleetEffectiveFlops.effective_eq_math display equation; peak, eff_pct etc. in prose.
+# │ How:     calc_effective_flops with MFU, scaling efficiency, and operational
+# │          goodput; build fmt_display_math() from formatted strings.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_percent, fmt_power, fmt_qty_int
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FLEET EFFECTIVE FLOP/s—1,024-GPU COMPOUND LOSS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appdx-fleet-foundations-weak-scaling-fleet compound-loss callout
-# │
-# │ Goal: Format peak and effective FLOP/s; build display math (vol1 pattern:
-# │       no {python} inside $...$ or $$...$$).
-# │ Show: FleetEffectiveFlops.effective_eq_math display equation; peak, eff_pct etc. in prose.
-# │ How: fmt() on FF values; build fmt_display_math() from formatted strings.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
 class FleetEffectiveFlops:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_gpus = Systems.Clusters.Training_1K.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak_1024_qty = n_gpus * Hardware.Cloud.H100.compute.peak_flops
     peak_1024 = peak_1024_qty.to(TFLOP / second).magnitude
     # Keep the multiplicative scopes disjoint: scaling efficiency owns
@@ -967,6 +1140,11 @@ class FleetEffectiveFlops:
         .magnitude
     )
     eff_fraction = float(eff_flops_1024 / peak_1024)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the callout reports these reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _peak_tflop_per_s_str = fmt_qty_int(peak_1024_qty, TFLOP / second, commas=True)
     _eff_str = fmt(eff_flops_1024, precision=1)
     peak_tflop_per_s_str = _peak_tflop_per_s_str
@@ -1002,15 +1180,50 @@ These losses reflect the physics of fleet-scale computation rather than a failur
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET THERMAL AND POWER RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-fleet-foundations-thermal-power,
+# │          @sec-appdx-fleet-foundations-power-density
+# │          (@tbl-fleet-power-density-fleet), and
+# │          @sec-appdx-fleet-foundations-energy-hierarchy (@tbl-fleet-pue-fleet).
+# │ Goal:    Quantify the AI rack power-density wall, the 10K-GPU power load, and
+# │          what the PUE gap between facility types costs at a reference IT load.
+# │ Show:    Rack power and the AI-to-traditional ratio, the air-cooling limit,
+# │          10K-GPU IT and facility power, PUE by facility type with per-MW
+# │          overheads, the 10 MW facility comparison, and the annual dollar value
+# │          of the legacy-to-liquid PUE gap.
+# │ How:     Infrastructure rack, cooling, and pricing registry values; facility
+# │          power = IT load * PUE; annual value = PUE gap * IT load * hours per
+# │          year * on-premises electricity rate.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import HOURS_PER_YEAR
 from mlsysim.fmt import check, fmt, fmt_percent, fmt_power, fmt_usd
 
 class FleetThermalRecap:
-    rack_ratio = Infrastructure.Racks.AI_Standard.power_kw / Infrastructure.Racks.Traditional.power_kw
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tenk_gpus = Systems.Clusters.Training_10K.total_accelerators
     h100_tdp_power = Hardware.Cloud.H100.tdp
+    ref_it_load = ReferenceStats.FacilityScaleAnchors.ReferenceItLoad
+    onprem_kwh_rate = Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate.m
+    pue_industry_avg = Infrastructure.FacilityCooling.Typical.pue
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    rack_ratio = Infrastructure.Racks.AI_Standard.power_kw / Infrastructure.Racks.Traditional.power_kw
     h100_tdp = int(h100_tdp_power.to(watt).magnitude)
     tenk_it_power = tenk_gpus * h100_tdp_power
+    # Annual electricity value of the legacy-to-liquid PUE gap at the reference IT load,
+    # priced at the on-premises industrial rate (replaces an uncomputed "millions of dollars").
+    pue_savings_annual_usd = (
+        (ref_it_load * (Infrastructure.FacilityCooling.Legacy.pue - Infrastructure.FacilityCooling.LiquidCooled.pue)).to(kilowatt).magnitude
+        * HOURS_PER_YEAR
+        * onprem_kwh_rate
+    )
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(pue_savings_annual_usd > 1e6, "Prose: the PUE gap at the reference IT load is worth millions of dollars per year")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
     rack_ai_kw_str = fmt_power(Infrastructure.Racks.AI_Standard.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
     rack_ai_high_kw_str = fmt_power(Infrastructure.Racks.AI_High.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -1035,7 +1248,6 @@ class FleetThermalRecap:
     )
     pue_legacy_overhead_mw_str = fmt_power((Infrastructure.FacilityCooling.Legacy.pue - 1) * MW, unit=MW, precision=2, commas=False)
     pue_liquid_overhead_mw_str = fmt_power((Infrastructure.FacilityCooling.LiquidCooled.pue - 1) * MW, unit=MW, precision=2, commas=False)
-    ref_it_load = ReferenceStats.FacilityScaleAnchors.ReferenceItLoad
     tenmw_it_load_str = fmt_power(ref_it_load, unit=MW, precision=0, commas=False)
     pue_legacy_facility_10mw_str = fmt_power(ref_it_load * Infrastructure.FacilityCooling.Legacy.pue, unit=MW, precision=1, commas=False)
     pue_liquid_facility_10mw_str = fmt_power(ref_it_load * Infrastructure.FacilityCooling.LiquidCooled.pue, unit=MW, precision=1, commas=False)
@@ -1045,18 +1257,8 @@ class FleetThermalRecap:
         precision=1,
         commas=False,
     )
-    # Annual electricity value of the legacy-to-liquid PUE gap at the reference IT load,
-    # priced at the on-premises industrial rate (replaces an uncomputed "millions of dollars").
-    onprem_kwh_rate = Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate.m
-    pue_savings_annual_usd = (
-        (ref_it_load * (Infrastructure.FacilityCooling.Legacy.pue - Infrastructure.FacilityCooling.LiquidCooled.pue)).to(kilowatt).magnitude
-        * HOURS_PER_YEAR
-        * onprem_kwh_rate
-    )
-    check(pue_savings_annual_usd > 1e6, "Prose: the PUE gap at the reference IT load is worth millions of dollars per year")
     onprem_kwh_rate_usd_str = fmt_usd(onprem_kwh_rate, precision=2, commas=False, per="kWh")
     pue_savings_annual_musd_usd_str = fmt_usd(pue_savings_annual_usd, scale="M", precision=1, commas=False)
-    pue_industry_avg = Infrastructure.FacilityCooling.Typical.pue
     pue_industry_avg_str = fmt(pue_industry_avg, precision=2, commas=False)
     pue_industry_avg_overhead_kw_str = fmt_power((pue_industry_avg - 1) * MW, unit=kilowatt, precision=0, commas=False)
 ```
@@ -1100,18 +1302,28 @@ For fleet-scale cost calculations, PUE directly multiplies the electricity bill.
 ```{python}
 #| echo: false
 
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET SUMMARY RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The appendix Summary section (unnumbered, no @sec- label).
+# │ Goal:    Restate the appendix's headline numbers in the closing summary.
+# │ Show:    The NVLink-to-InfiniBand ratio, the rack power ratio, the
+# │          air-cooling limit, the MFU, scaling, and operational factors with
+# │          the resulting effective fraction, the 1,024-GPU and 8,192-GPU counts,
+# │          and the 8,192-GPU MTBF and daily failure probability.
+# │ How:     Per-direction NVLink over IB NDR bandwidth; calc_effective_flops;
+# │          calc_mtbf_cluster and calc_failure_probability over 24 hours.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, fmt_percent, fmt_power, fmt_time
 from mlsysim.physics import calc_effective_flops, calc_mtbf_cluster, calc_failure_probability
 
 class FleetSummaryRecap:
-    nvlink_to_ib_ratio = Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second) / Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second)
-    nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)
-    rack_ratio_mult_str = fmt_multiple(
-        Infrastructure.Racks.AI_Standard.power_kw / Infrastructure.Racks.Traditional.power_kw, precision=1, commas=False
-    )
-    air_limit_kw_str = fmt_power(Infrastructure.AIR_COOLING_LIMIT_KW * kilowatt, unit=kilowatt, precision=0, commas=False)
-    operational_ratio = 1.0 - (Ops.TrainingRunOverheads.Checkpoint + Ops.TrainingRunOverheads.FailureRecovery + Ops.TrainingRunOverheads.Maintenance)
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ref_gpus = Systems.Clusters.Training_1K.total_accelerators
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    nvlink_to_ib_ratio = Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second) / Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second)
+    operational_ratio = 1.0 - (Ops.TrainingRunOverheads.Checkpoint + Ops.TrainingRunOverheads.FailureRecovery + Ops.TrainingRunOverheads.Maintenance)
     eff_fraction = float(
         calc_effective_flops(
             n_ref_gpus * Hardware.Cloud.H100.compute.peak_flops,
@@ -1124,6 +1336,16 @@ class FleetSummaryRecap:
         / (n_ref_gpus * Hardware.Cloud.H100.compute.peak_flops.to(TFLOPs / second).magnitude)
     )
     mtbf_8192_h = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Frontier_8K.total_accelerators)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No bounded prose claim: the summary restates reference values directly.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)
+    rack_ratio_mult_str = fmt_multiple(
+        Infrastructure.Racks.AI_Standard.power_kw / Infrastructure.Racks.Traditional.power_kw, precision=1, commas=False
+    )
+    air_limit_kw_str = fmt_power(Infrastructure.AIR_COOLING_LIMIT_KW * kilowatt, unit=kilowatt, precision=0, commas=False)
     n_8192_str = fmt(Systems.Clusters.Frontier_8K.total_accelerators, precision=0, commas=True)
     mfu_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
     scaling_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff1024Gpu, precision=0, commas=False, style='prose')

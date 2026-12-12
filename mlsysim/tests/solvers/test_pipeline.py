@@ -94,3 +94,24 @@ def test_single_node_training_in_pipeline_matches_a_direct_call():
                    is_training=True, seq_len=128, activation_recomputation=True)
     solver = SingleNodeModel()
     assert Pipeline([solver]).run(**options)["SingleNodeModel"] == solver.solve(**options)
+
+
+def test_fleet_pipeline_prices_energy_at_achieved_mfu():
+    from mlsysim import Systems
+    from mlsysim.solvers import DistributedModel, EconomicsModel
+
+    fleet = Systems.Clusters.Frontier_8K
+    pipeline = Pipeline([DistributedModel(), EconomicsModel()])
+    costs = []
+    for efficiency in (0.25, 0.5):
+        results = pipeline.run(
+            model=Models.Language.Llama3_8B, fleet=fleet, batch_size=fleet.total_accelerators,
+            efficiency=efficiency, duration_days=30,
+        )
+        distributed = results["DistributedModel"]
+        mfu = distributed.node_profile.mfu * distributed.scaling_efficiency
+        expected = EconomicsModel().solve(fleet, duration_days=30, mfu=mfu)
+        cost = results["EconomicsModel"].opex_energy_usd
+        assert cost == pytest.approx(expected.opex_energy_usd)
+        costs.append(cost)
+    assert costs[0] < costs[1]

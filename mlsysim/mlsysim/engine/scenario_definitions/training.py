@@ -12,6 +12,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from ...systems.types import Fleet
 from ...datasets.types import DatasetProfile
+from ...physics.memory import FLASH_ATTENTION_ROW_STATISTICS
 from ...physics.layers import calc_separable_cost_fraction as _separable_fraction
 from .base import BaseScenario
 from .optimization import SelfContainedReplicaScenario
@@ -3375,7 +3376,7 @@ class AttentionTilingScenario(BaseScenario):
     bytes_per_value: Quantity
     io_tensors: int = 4  # Q, K, V, and the output
     stored_square_matrices: int = 2  # scores and probabilities
-    row_statistics: int = 2  # running maximum and sum
+    row_statistics: int = FLASH_ATTENTION_ROW_STATISTICS
 
     @property
     def score_matrix(self) -> Quantity:

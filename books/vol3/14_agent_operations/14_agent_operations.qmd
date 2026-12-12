@@ -138,16 +138,32 @@ Once intervals and dependencies are aligned, engineers measure the critical path
 [^fn-critical-path-float]: **Critical Path Method**: Critical-path planning was formalized in 1959 for scheduling large engineering projects, computing for each activity the float by which it can slip without delaying completion [@kelley1959critical]. The notebook measures a related quantity, the duration gap between the critical branch and the next-longest parallel path. \index{Critical path!float}
 
 ```{python}
-#| label: calc-vol3-evaluation-observed-critical-path
 #| echo: false
-# OBSERVED SPANS AND A CHANGING CRITICAL PATH (LEGO)
-# Goal: Separate overlapping work, unexplained time, and a conditional speedup.
-# Scope: Hypothetical host-observed intervals in seconds, not benchmark data.
+#| label: calc-vol3-evaluation-observed-critical-path
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OBSERVED SPANS AND A CHANGING CRITICAL PATH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-tracing-latency
+# │          (@fig-vol3-overlapping-trace-intervals and the worked trace
+# │          example).
+# │ Goal:    Separate overlapping work, unexplained time, and a conditional
+# │          speedup.
+# │ Show:    The five span intervals, wall time, leaf-duration sum, accounted
+# │          critical path, unexplained gap, the faster test duration, the
+# │          recomputed elapsed and critical-path times, the saving, and the
+# │          test-time reduction.
+# │ How:     Read the span timeline from Scenarios.RepairTrialSpanTimeline; its
+# │          result gives elapsed, critical-path, and gap times, and the guards
+# │          recompute both paths after the intervention.
+# │ Note:    Scope: hypothetical host-observed intervals in seconds, not
+# │          benchmark data.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import second, Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_qty, check
 
 class ObservedCriticalPath:
-    # 1. LOAD: one clock; parallel checks start together; no other dependencies.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # One clock; parallel checks start together; no other dependencies.
     trial = Scenarios.RepairTrialSpanTimeline
     retrieval = tuple(t.to(second).magnitude for t in trial.intervals["retrieve"])
     planning = tuple(t.to(second).magnitude for t in trial.intervals["propose"])
@@ -156,7 +172,8 @@ class ObservedCriticalPath:
     synthesis = tuple(t.to(second).magnitude for t in trial.intervals["synthesize"])
     faster_test_s = trial.intervention["tests"].to(second).magnitude  # intervention assumption, not an observed improvement
 
-    # 2. EXECUTE: seconds throughout; enclosing span is not added to children.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Seconds throughout; enclosing span is not added to children.
     path = trial.result
     tests_s = tests[1] - tests[0]
     lint_s = lint[1] - lint[0]
@@ -169,10 +186,11 @@ class ObservedCriticalPath:
     saving_s = path.saving.to(second).magnitude
     reduction_s = tests_s - faster_test_s
 
-    # 3. GUARD: boundaries, overlap, and independent path enumeration.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Boundaries, overlap, and independent path enumeration.
     check(retrieval[1] == planning[0], "Serial retrieval-to-planning boundary")
     check(planning[1] == tests[0] == lint[0], "Checks start together")
-    check(gap_s >= 0, "Synthesis follows both checks")
+    check(synthesis[0] >= max(tests[1], lint[1]), "Synthesis follows both checks")
     check(abs(leaf_sum_s - 13.2) < 1e-9, "Overlapping leaf-duration sum")
     check(abs(accounted_s + gap_s - wall_s) < 1e-9, "Complete elapsed accounting")
     check(abs(wall_s - 11.7) < 1e-9 and abs(gap_s - 0.5) < 1e-9, "Declared observation window")
@@ -182,7 +200,8 @@ class ObservedCriticalPath:
     check(abs(changed_accounted_s + gap_s - changed_s) < 1e-9, "Intervened segment holds unattributed gap fixed")
     check(abs(saving_s - 4.0) < 1e-9, "Saving limited by the other branch")
 
-    # 4. OUTPUT: every export is consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed below.
     retrieval_interval_str = f"[{fmt_int(retrieval[0])}, {fmt(retrieval[1], precision=1)}]"
     planning_interval_str = f"[{fmt(planning[0], precision=1)}, {fmt(planning[1], precision=1)}]"
     tests_interval_str = f"[{fmt(tests[0], precision=1)}, {fmt(tests[1], precision=1)}]"
@@ -258,16 +277,32 @@ Diagnostic detail also expands substantially faster than the underlying trajecto
 Even with deduplicated prefixes, fleet volume forces a choice of which traces to keep. **Head sampling**\index{Head sampling!definition} makes that decision at the initial entry point of execution. Drawing a random sample with recorded inclusion probabilities allows engineers to compute unbiased population estimates for metrics such as mean latency or aggregate token consumption. However, uniform head sampling struggles with rare failure modes, as an intermittent defect can easily slip through without leaving a single retained trace.
 
 ```{python}
-#| label: calc-vol3-evaluation-head-sampling-miss
 #| echo: false
-# RARE FAILURES UNDER HEAD SAMPLING (LEGO)
-# Goal: Probability that a failure mode leaves no detailed trace.
-# Scope: Independent retention with fixed probability, decided before outcomes.
+#| label: calc-vol3-evaluation-head-sampling-miss
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RARE FAILURES UNDER HEAD SAMPLING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-budgets-accounting,
+# │          @sec-vol3-evaluation-budgets-replay-fidelity, and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Probability that a failure mode leaves no detailed trace.
+# │ Show:    The head-sampling probability, rare and recurring occurrence
+# │          counts, the checkpoint exercise givens, Dapper's sampling
+# │          denominator, and the probability that each failure mode leaves no
+# │          trace.
+# │ How:     Each occurrence is retained independently with probability theta
+# │          (Scenarios.RareFailureUnderHeadSampling and
+# │          RecurringFailureUnderHeadSampling); the miss probability is (1 -
+# │          theta) to the number of occurrences.
+# │ Note:    Scope: independent retention with fixed probability, decided before
+# │          outcomes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, Literature
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class HeadSamplingMiss:
-    # 1. LOAD: hypothetical head-sampling probability and occurrence counts.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical head-sampling probability and occurrence counts.
     rare = Scenarios.RareFailureUnderHeadSampling
     common = Scenarios.RecurringFailureUnderHeadSampling
     chk = Scenarios.FailureUnderFivePercentHeadSample  # checkpoint exercise givens
@@ -279,16 +314,17 @@ class HeadSamplingMiss:
     # (Sigelman et al. 2010, Google Technical Report dapper-2010-1).
     dapper_denominator = 1024  # Sigelman et al. (2010), Dapper, a Large-Scale Distributed Systems T...
 
-    # 2. EXECUTE: each occurrence retained independently with probability theta.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Each occurrence retained independently with probability theta.
     miss_rare = rare.miss
     miss_common = common.miss
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(miss_rare - 0.59049) < 1e-9, "Five occurrences, ten percent")
     check(miss_common < 0.01, "Fifty occurrences")
     check(common.retention_probability == theta, "One sampling probability")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     theta_pct_str = fmt_percent(theta, precision=0, style="prose")
     rare_count_str = fmt_int(rare_count)
     common_count_str = fmt_int(common_count)
@@ -331,16 +367,29 @@ Physical buffer limits govern this staging architecture. Buffer managers enforce
 Deferred selection does not reduce the network ingress or buffer memory needed to hold traces while verdicts are pending, and privacy rules govern those staging buffers under the same access controls as persistent storage. Its saving appears downstream, once the selector discards routine runs and writes only high-priority and control traces to long-term storage (notebook \ref{nbk-13-telemetry-ingestion-inverted-economics}).
 
 ```{python}
-#| label: lego-13-telemetry-ingestion-inverted-economics
 #| echo: false
-# VERDICT-AWARE RETAINED VOLUME (LEGO)
-# Goal: Compare expected downstream diagnostic bytes under two selections.
-# Scope: Hypothetical disjoint classes, equal trace sizes, no capture loss.
+#| label: lego-13-telemetry-ingestion-inverted-economics
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VERDICT-AWARE RETAINED VOLUME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-budgets-tail-sampling.
+# │ Goal:    Compare expected downstream diagnostic bytes under two selections.
+# │ Show:    The cohort counts by class, trace size, window, head and control
+# │          probabilities, the traces each policy keeps, the full, head, and
+# │          tail daily volumes, the full-to-tail reduction, and the floor and
+# │          per-point volumes.
+# │ How:     Scenarios.VerdictAwareTraceRetention: head sampling keeps a fixed
+# │          share of every class; verdict-aware tail sampling keeps all failed
+# │          and unresolved traces plus a control share of ordinary ones.
+# │ Note:    Scope: hypothetical disjoint classes, equal trace sizes, no capture
+# │          loss.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_memory, fmt_int, fmt_multiple, fmt_percent, check
 
 class TelemetryIngestionInvertedEconomics:
-    # 1. LOAD: one hourly cohort, not measured workload characteristics.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # One hourly cohort, not measured workload characteristics.
     cohort = Scenarios.VerdictAwareTraceRetention
     trials = cohort.trials
     failed = cohort.failed
@@ -351,7 +400,8 @@ class TelemetryIngestionInvertedEconomics:
     head_probability = cohort.head_probability
     control_probability = cohort.control_probability
 
-    # 2. EXECUTE: high-priority classes all fit in the assumed window.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # High-priority classes all fit in the assumed window.
     kept = cohort.result
     head_count = kept.head_count
     head_failed = kept.head_failed
@@ -365,7 +415,8 @@ class TelemetryIngestionInvertedEconomics:
     floor_volume = kept.floor_volume
     per_point_volume = kept.per_point_volume
 
-    # 3. GUARD: conservation and independently stated byte totals.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Conservation and independently stated byte totals.
     check(failed + unresolved + ordinary == trials, "Disjoint complete cohort")
     check(head_count == 500 and tail_count == 690, "Expected selected traces")
     check((head_failed, head_unresolved, tail_ordinary) == (20, 5, 190), "Expected selected classes")
@@ -373,7 +424,8 @@ class TelemetryIngestionInvertedEconomics:
     check(abs(head_volume.to("gigabyte").magnitude - 16.8) < 1e-9, "Head daily decimal GB")
     check(abs(tail_volume.to("gigabyte").magnitude - 23.184) < 1e-9, "Tail daily decimal GB")
 
-    # 4. OUTPUT: every formatted export is consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every formatted export is consumed below.
     trials_str = fmt_int(trials)
     failed_str = fmt_int(failed)
     unresolved_str = fmt_int(unresolved)
@@ -491,16 +543,31 @@ System diagnostics must account for this ambiguity at every layer, because neith
 Testing such a fault-attribution hypothesis requires an isolated experiment, because if an engineer ships an omission marker and pagination together while external service latency drifts between runs, a higher pass rate cannot distinguish whether the marker, the pagination, or the quieter infrastructure fixed the failure. To move from suspicion to actionable diagnosis, a controlled ablation protocol defines five elements before execution: the baseline checkpoint boundary, the specific architectural intervention, all frozen system configurations, allowable sources of stochastic variation, and uniform acceptance criteria. Resetting repository files while allowing external service behaviors to drift introduces confounding variables; interleaving experimental trials across branches helps decouple the intervention effect from infrastructure drift. Disentangling bundled changes such as a partial-result marker and pagination reads requires factorial conditions that vary each mechanism independently, because one-factor-at-a-time designs miss cross-component interactions [@guthrie2020nisthandbook, sec. 5.2.1.2]. Comparing controlled branches from a saved prefix bounds what each tested interface revision achieves on the reproduced failure (example \ref{exmp-13-counterfactual-ablation-of-a-silent}).
 
 ```{python}
-#| label: calc-vol3-evaluation-diagnostic-counts
 #| echo: false
-# DIAGNOSTIC EXPERIMENT COUNTS AND WHAT A CLEAN RUN BOUNDS (LEGO)
-# Goal: Stipulated branch outcomes; Wilson upper failure bound after all-accepted runs.
-# Scope: Hypothetical continuations from one saved prefix; not a task-population sample.
+#| label: calc-vol3-evaluation-diagnostic-counts
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DIAGNOSTIC EXPERIMENT COUNTS AND WHAT A CLEAN RUN BOUNDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-postmortem-ablation,
+# │          @sec-vol3-evaluation-postmortems-regression, and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Stipulated branch outcomes; Wilson upper failure bound after
+# │          all-accepted runs.
+# │ Show:    Runs per branch, accepted and rejected counts for the original,
+# │          warning, and revised branches, the Wilson upper failure bound after
+# │          the clean runs, and the checkpoint target bound.
+# │ How:     Read branch outcomes from Scenarios.InterfaceRepairBranches;
+# │          compute the Wilson upper limit on failure after zero observed
+# │          failures.
+# │ Note:    Scope: hypothetical continuations from one saved prefix; not a
+# │          task-population sample.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class DiagnosticCounts:
-    # 1. LOAD: stipulated outcomes per condition, and a checkpoint target bound.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated outcomes per condition, and a checkpoint target bound.
     branches = Scenarios.InterfaceRepairBranches
     runs = branches.runs("paginated")
     original_accepted = branches.accepted("original")
@@ -508,18 +575,19 @@ class DiagnosticCounts:
     revised_accepted = branches.accepted("paginated")
     target_bound = branches.target_bound  # checkpoint exercise: failure-rate bound to demonstrate
 
-    # 2. EXECUTE: Wilson upper limit on failure after zero observed failures.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Wilson upper limit on failure after zero observed failures.
     revised_fail_upper = branches.failure_upper("paginated")
     runs_for_target = branches.clean_runs_for_target
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(revised_accepted == runs, "Revised condition accepts every run")
     check(0 <= original_accepted < warning_accepted < runs, "Stipulated ordering")
     check(0.15 < revised_fail_upper < 0.17, "Twenty clean runs bound failure near sixteen percent")
     check(list(map(branches.runs, branches.outcomes)) == [runs] * len(branches.outcomes), "Equal runs per branch")
     check(runs_for_target > 3 * runs, "Target bound needs far more runs")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     runs_str = fmt_int(runs)
     original_accepted_str = fmt_int(original_accepted)
     original_rejected_str = fmt_int(runs - original_accepted)
@@ -618,32 +686,45 @@ Once those shadow boundaries are in place, comparing tool selection, token use, 
 $$\JensenShannonDivergence(\BaselineToolCallDistribution\,\|\,\CandidateToolCallDistribution)=\tfrac12 \KlDivergence(\BaselineToolCallDistribution\,\|\,\JensenShannonMixtureDistribution)+\tfrac12 \KlDivergence(\CandidateToolCallDistribution\,\|\,\JensenShannonMixtureDistribution),\qquad \JensenShannonMixtureDistribution=\tfrac12(\BaselineToolCallDistribution+\CandidateToolCallDistribution).$$ {#eq-vol3-eval-tool-drift}
 
 ```{python}
-#| label: calc-vol3-evaluation-tool-drift-scale
 #| echo: false
-# THE SCALE OF TOOL-CALL DRIFT (LEGO)
-# Goal: Give the Jensen-Shannon divergence a worked magnitude for a visible shift.
-# Scope: Hypothetical two-tool call distributions; natural logarithms.
+#| label: calc-vol3-evaluation-tool-drift-scale
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE SCALE OF TOOL-CALL DRIFT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-releases-shadow.
+# │ Goal:    Give the Jensen-Shannon divergence a worked magnitude for a visible
+# │          shift.
+# │ Show:    The baseline test-call share, the divergence, its maximum, and the
+# │          divergence as a share of the maximum.
+# │ How:     Scenarios.TestLintToolDrift computes the divergence through the
+# │          mixture distribution m.
+# │ Note:    Scope: hypothetical two-tool call distributions; natural
+# │          logarithms.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_percent, check
 
 class ToolDriftScale:
-    # 1. LOAD: hypothetical share of tool calls that run tests (the rest run lint).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical share of tool calls that run tests (the rest run lint).
     drift = Scenarios.TestLintToolDrift
     base_test_share = drift.baseline["tests"]
     cand_test_share = drift.candidate["tests"]
 
-    # 2. EXECUTE: divergence through the mixture distribution m.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Divergence through the mixture distribution m.
     js = drift.divergence
     js_max = drift.maximum
     js_share = drift.share_of_maximum
 
-    # 3. GUARD: inside the range and matching hand arithmetic.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Inside the range and matching hand arithmetic.
     check(0 < js < js_max, "Divergence inside its range")
     check(abs(js - 0.0210) < 0.0005, "Worked two-tool divergence")
     check(0.02 < js_share < 0.04, "A visible shift is a few percent of the maximum")
     check(abs(sum(drift.baseline.values()) - 1) < 1e-12 and set(drift.baseline) == set(drift.candidate), "Two tools, complete distributions")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_test_pct_str = fmt_percent(base_test_share, precision=0, style="prose")
     js_str = fmt(js, precision=3)
     js_max_str = fmt(js_max, precision=3)
@@ -709,8 +790,8 @@ $$\mathbb{E}_1[\SprtStoppingSampleCount]\approx\frac{(1-\HypothesisTestFalseNega
 The numerator in @eq-vol3-release-sprt-samples averages both terminal decisions, as in the classical average-sample-number approximation [@wald1945sequential; @hory2004sequential, eq. 24]. @Sec-vol3-appendix-math-sprt derives the approximate decision boundaries and stopping-sample expression while distinguishing target errors from realized errors. Dividing that sample count by the candidate's arrival rate and adding label latency translates the statistical test into calendar time (notebook \ref{nbk-13-sizing-canary-traffic-and-circuit}).
 
 ```{python}
-#| label: lego-13-sizing-canary-traffic-and-circuit
 #| echo: false
+#| label: lego-13-sizing-canary-traffic-and-circuit
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SEQUENTIAL STOPPING SCALE, NOT A HARM BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -723,7 +804,8 @@ The numerator in @eq-vol3-release-sprt-samples averages both terminal decisions,
 from mlsysim import *
 
 class SizingCanaryTrafficCircuitBreaker:
-    # 1. LOAD: hypothetical monitor inputs, not production measurements.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical monitor inputs, not production measurements.
     monitor = Scenarios.AcceptanceCanaryMonitor
     p0, p1 = monitor.p_base, monitor.p_degraded
     alpha, beta = monitor.alpha, monitor.beta
@@ -731,7 +813,8 @@ class SizingCanaryTrafficCircuitBreaker:
     fraction = monitor.fraction
     label_delay = monitor.label_delay
 
-    # 2. EXECUTE: approximate boundary mixture includes BOTH decisions.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Approximate boundary mixture includes BOTH decisions.
     sprt = monitor.result
     upper = sprt.upper
     lower = sprt.lower
@@ -744,7 +827,8 @@ class SizingCanaryTrafficCircuitBreaker:
     doubled = Scenarios.AcceptanceCanaryMonitorDoubled
     doubled_time = doubled.result.decision_time
 
-    # 3. GUARD: numerical scale and distinction between samples and time.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Numerical scale and distinction between samples and time.
     check(0 < p1 < p0 < 1, "Specified degraded Bernoulli alternative")
     check(abs(upper - 4.5538768916) < 1e-9, "Upper approximate log boundary")
     check(abs(lower + 2.9856819377) < 1e-9, "Lower approximate log boundary")
@@ -754,7 +838,8 @@ class SizingCanaryTrafficCircuitBreaker:
     check(label_time > sampling_time, "Labels arrive after admission")
     check(abs(doubled.fraction - 2 * fraction) < 1e-12 and doubled.p_degraded == p1, "Doubled allocation, same monitor")
 
-    # 4. OUTPUT: every export is consumed in the notebook below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed in the notebook below.
     p0_str, p1_str = fmt(p0, precision=2), fmt(p1, precision=2)
     alpha_str, beta_str = fmt(alpha, precision=2), fmt(beta, precision=2)
     arrivals_str = fmt_int(arrival_per_hr)
@@ -786,33 +871,48 @@ Candidate admissions occur at `{python} SizingCanaryTrafficCircuitBreaker.canary
 :::
 
 ```{python}
-#| label: calc-vol3-evaluation-canary-excess-failures
 #| echo: false
-# WHICH HARM THE CANARY FRACTION CONTROLS (LEGO)
-# Goal: Separate excess failures from a measured regression from exposure rate.
-# Scope: Same hypothetical monitor as the sequential-evidence notebook, under p1.
+#| label: calc-vol3-evaluation-canary-excess-failures
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WHICH HARM THE CANARY FRACTION CONTROLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-releases-sequential and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Separate excess failures from a measured regression from exposure
+# │          rate.
+# │ Show:    The excess failures at the canary fraction and at full allocation.
+# │ How:     Reuse the monitor's design inputs from
+# │          SizingCanaryTrafficCircuitBreaker; excess failures equal labeled
+# │          plus pending tasks times the failure-rate gap.
+# │ Note:    Scope: same hypothetical monitor as the sequential-evidence
+# │          notebook, under p1. Reads SizingCanaryTrafficCircuitBreaker from an
+# │          earlier cell of this chapter.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, check
 
 class CanaryExcessFailures:
-    # 1. LOAD: reuse the monitor's design inputs; compare with full allocation.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Reuse the monitor's design inputs; compare with full allocation.
     m = SizingCanaryTrafficCircuitBreaker
     full_fraction = 1.0
 
-    # 2. EXECUTE: tasks admitted by the decision = labeled samples + admitted during label delay.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Tasks admitted by the decision = labeled samples + admitted during label delay.
     pending_canary = m.sprt.pending
     pending_full = m.sprt.full_pending
     excess_canary = m.sprt.excess_failures
     excess_full = m.sprt.full_excess_failures
     exposure_ratio = full_fraction / m.sprt.exposure_share
 
-    # 3. GUARD: the fraction enters only through the label delay.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The fraction enters only through the label delay.
     check(abs(pending_canary - 1.5) < 1e-9 and abs(pending_full - 30) < 1e-9, "Tasks admitted while labels pend")
     check(6.9 < excess_canary < 7.1, "Excess failures at the canary fraction")
     check(11.2 < excess_full < 11.4, "Excess failures at full allocation")
     check(abs(exposure_ratio - 20) < 1e-9, "Admission-rate ratio")
     check(abs(excess_canary - (m.expected_samples + pending_canary) * (m.p0 - m.p1)) < 1e-9, "Labeled plus pending tasks")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     excess_canary_str = fmt_int(round(excess_canary))
     excess_full_str = fmt_int(round(excess_full))
 ```
@@ -883,25 +983,40 @@ The paired comparison, diagnostic experiment, and sequential monitor answer diff
 ## The Release Decision {#sec-vol3-evaluation-synthesis}
 
 ```{python}
-#| label: calc-vol3-operations-paired-comparison
 #| echo: false
-# PAIRED ACCEPTANCE DIFFERENCE, REDECLARED (LEGO)
-# The Agent Evaluation chapter owns this computation; both chapters read the
-# same MLSysIM scenario, since each chapter runs in its own kernel.
-# Goal: Estimate one rate and compare paired configurations at a fixed endpoint.
-# Scope: Illustrative independent task pairs, complete verdicts, fixed protocol.
+#| label: calc-vol3-operations-paired-comparison
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PAIRED ACCEPTANCE DIFFERENCE, REDECLARED
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-synthesis,
+# │          @sec-vol3-evaluation-synthesis-architecture, and
+# │          @sec-vol3-evaluation-synthesis-math.
+# │ Goal:    Estimate one rate and compare paired configurations at a fixed
+# │          endpoint.
+# │ Show:    The number of task pairs and the pairs needed if the observed gain
+# │          holds.
+# │ How:     Scenarios.RepairCandidatePairedComparison: Newcombe
+# │          paired-difference interval and exact conditional test, checked
+# │          against published method-10 examples.
+# │ Note:    The Agent Evaluation chapter owns this computation; both chapters
+# │          read the same MLSysIM scenario, since each chapter runs in its own
+# │          kernel. Scope: illustrative independent task pairs, complete
+# │          verdicts, fixed protocol.
+# └─────────────────────────────────────────────────────────────────────────────
 from statistics import NormalDist
 from mlsysim import Scenarios
 from mlsysim.physics.statistics import calc_newcombe_paired_difference
 from mlsysim.fmt import fmt_int, check
 
 class PairedAcceptance:
-    # 1. LOAD: prespecified illustrative counts, nominal level, and tolerance.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Prespecified illustrative counts, nominal level, and tolerance.
     pair = Scenarios.RepairCandidatePairedComparison
     n11, b, c, n00 = pair.both, pair.baseline_only, pair.candidate_only, pair.neither
     tolerance = pair.tolerance  # acceptable loss chosen before seeing outcomes
 
-    # 2. EXECUTE: two-sided interval and exact conditional equality test.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Two-sided interval and exact conditional equality test.
     paired = pair.result
     z = NormalDist().inv_cdf(0.5 + pair.confidence / 2)
     n = paired.pairs
@@ -913,7 +1028,8 @@ class PairedAcceptance:
     n_if_gain_holds = paired.pairs_if_gain_holds
     n_if_no_gain = paired.pairs_if_no_gain
 
-    # 3. GUARD: arithmetic plus independent published method-10 examples.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Arithmetic plus independent published method-10 examples.
     check(n == 150 and n11 + b == 82 and n11 + c == 88, "Paired totals")
     check(abs(delta - 0.04) < 1e-12, "Candidate-minus-baseline direction")
     check(abs(lower - (-0.032062854)) < 1e-8 and abs(upper - 0.111211210) < 1e-8, "Worksheet interval")
@@ -924,7 +1040,8 @@ class PairedAcceptance:
         _, lo, hi = calc_newcombe_paired_difference(n11_t, c_t, b_t, n00_t, z)
         check(abs(lo - expected[0]) < 0.00005 and abs(hi - expected[1]) < 0.00005, "Newcombe Table III")
 
-    # 4. OUTPUT: only the exports the decision record cites.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Only the exports the decision record cites.
     n_str = fmt_int(n)
     n_if_gain_holds_str = fmt_int(n_if_gain_holds)
 ```

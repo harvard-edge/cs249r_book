@@ -33,7 +33,7 @@ from mlsysim.engine.pipeline import Pipeline
 
 ## 2. Defining the Evaluation Function
 
-The search first needs a function that evaluates a given configuration point. It uses the `Pipeline` from [Composable Pipelines & Callbacks](01_pipeline_callbacks.qmd) to chain distributed performance and economics, rejecting configurations whose per-GPU shard exceeds HBM capacity (`node_profile.feasible == False`).
+The search first needs a function that evaluates a given configuration point. It uses the `Pipeline` from [Composable Pipelines & Callbacks](01_pipeline_callbacks.qmd) to chain distributed performance and economics, rejecting configurations whose per-GPU training state exceeds HBM capacity (`node_profile.feasible == False`). All candidates use full activation recomputation to reduce stored state at the cost of repeating forward work.
 
 ```{python}
 #| warning: false
@@ -51,6 +51,7 @@ def evaluate_config(params):
         tp_size=params["tp"],
         pp_size=params["pp"],
         microbatch_count=16,
+        activation_recomputation=True,
         precision="fp16",
         efficiency=0.45,
         duration_days=30
@@ -98,21 +99,32 @@ Across all `{python} f"{_n_combinations}"` combinations (`{python} f"{len(space[
 
 ## 4. Applying SLA Constraints
 
-Maximizing raw throughput selects `Batch=4096`, pushing per-step latency past 10 seconds. Passing declarative `constraints` to `DSE` enforces hard step-latency (`<= 6000 ms`) and scaling-efficiency (`>= 0.65`) bounds without changing the evaluator:
+The throughput winner uses a global batch of `{python} f"{best_params['batch_size']:,}"` sequences. Suppose the training team requires scaling efficiency of at least 65%. Test two proposed step deadlines on the same grid. A six-second deadline leaves no feasible candidate at that efficiency. The eight-second proposal admits configurations that finish enough sequences per step to meet the efficiency floor.
 
 ```{python}
 #| warning: false
-dse_sla = DSE(
-    space=space,
-    objective="maximize: DistributedModel.effective_throughput",
-    constraints=[
-        "DistributedModel.step_latency_total <= 6000.0",
-        "DistributedModel.scaling_efficiency >= 0.65",
-    ],
-)
-sla_result = dse_sla.search(evaluate_config)
+def search_with_deadline(deadline_ms):
+    search = DSE(
+        space=space,
+        objective="maximize: DistributedModel.effective_throughput",
+        constraints=[
+            f"DistributedModel.step_latency_total <= {deadline_ms}",
+            "DistributedModel.scaling_efficiency >= 0.65",
+        ],
+    )
+    return search.search(evaluate_config)
 
-print("Top SLA-Compliant Configurations (Step <= 6,000 ms, Efficiency >= 65%):")
+
+try:
+    six_second_result = search_with_deadline(6000)
+except ValueError as error:
+    if str(error) != "No valid configurations found in the search space.":
+        raise
+    six_second_result = None
+    print("No candidate meets both the six-second deadline and the efficiency floor.")
+
+sla_result = search_with_deadline(8000)
+print("Top SLA-Compliant Configurations (Step <= 8,000 ms, Efficiency >= 65%):")
 print(f"{'TP':>4} | {'PP':>4} | {'Batch':>6} | {'Throughput':>12} | {'Step Time':>10} | {'Efficiency':>10}")
 print("-" * 62)
 
@@ -126,7 +138,7 @@ for candidate in sla_result["top_candidates"][:3]:
     print(f"{p['tp']:>4} | {p['pp']:>4} | {p['batch_size']:>6} | {throughput:>12,.1f} | {latency:>8,.1f}ms | {dist_res.scaling_efficiency:>9.1%}")
 ```
 
-Enforcing the 6-second step budget shifts the optimal choice to TP=`{python} f"{sla_result['best_params']['tp']}"`, PP=`{python} f"{sla_result['best_params']['pp']}"`, Batch=`{python} f"{sla_result['best_params']['batch_size']}"`, retaining **`{python} f"{sla_result['best_objective']:,.1f}"` samples/sec** while cutting step latency nearly in half.
+The highest-throughput configuration meeting both requirements uses TP=`{python} sla_result["best_params"]["tp"]`, PP=`{python} sla_result["best_params"]["pp"]`, and a global batch of `{python} f"{sla_result['best_params']['batch_size']:,}"`. Its modeled step takes `{python} f"{sla_result['best_result']['DistributedModel'].step_latency_total.m_as('s'):.2f} seconds"` and processes `{python} f"{sla_result['best_objective']:,.1f} sequences/s"`.
 
 ---
 

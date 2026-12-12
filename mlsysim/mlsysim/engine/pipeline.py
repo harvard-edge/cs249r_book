@@ -14,7 +14,7 @@ Example
 >>> from mlsysim import Hardware, Q_
 >>> from mlsysim.solvers import ScalingModel, SingleNodeModel
 >>> pipe = Pipeline([ScalingModel(), SingleNodeModel()])
->>> result = pipe.run(compute_budget=Q_("1e18 FLOP"), hardware=Hardware.Cloud.A100)
+>>> result = pipe.run(compute_budget=Q_("1e18 flop"), hardware=Hardware.Cloud.A100)
 >>> result["SingleNodeModel"].feasible
 True
 """
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 from .solvers import BaseResolver
+from .results import DistributedResult
 
 
 class CompositionError(Exception):
@@ -89,6 +90,8 @@ class Pipeline:
                 produced_concepts.add(produces_name)
                 if hasattr(cls.produces, "model_fields"):
                     produced_concepts.update(cls.produces.model_fields.keys())
+                    if issubclass(cls.produces, DistributedResult):
+                        produced_concepts.add("mfu")
                     if "optimal_parameters" in cls.produces.model_fields:
                         produced_concepts.update({"workload", "model"})
 
@@ -133,8 +136,10 @@ class Pipeline:
         constructor order.
 
         Parameter names represent compatible concepts and units. Workload/model aliases are
-        bridged. A ScalingResult can synthesize a Workload with forward work 2P FLOPs; a
-        required absent duration_days defaults to 30.
+        bridged. A DistributedResult supplies fleet-wide MFU (replica MFU times
+        scaling efficiency) as the mfu input to later stages. A ScalingResult can
+        synthesize a Workload with forward work 2P FLOPs. A required absent
+        duration_days defaults to 30.
 
         The method does not provide automatic dependency sorting, unit reconciliation, callback rollback, or exception
         suppression. Missing required inputs and solver/callback errors propagate; a
@@ -201,6 +206,8 @@ class Pipeline:
                     )
                     accumulated["model"] = synth
                     accumulated["workload"] = synth
+                if isinstance(result, DistributedResult):
+                    accumulated["mfu"] = result.node_profile.mfu * result.scaling_efficiency
 
         return stage_results
 

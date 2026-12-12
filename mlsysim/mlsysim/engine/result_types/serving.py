@@ -28,21 +28,36 @@ __all__ = [
 
 
 class ServingResult(SolverResult):
-    """Result from ServingModel: LLM two-phase inference performance."""
+    """Latency and resident storage for one batch from ServingModel.solve.
+
+    Read ``feasible`` before using the latency estimates. The inherited
+    ``constraint_trace`` records memory checks and decode timing components.
+    """
 
     __module__ = "mlsysim.engine.results"
 
     feasible: bool
+    """True when target weights and batch KV fit on both devices, including draft weights and KV on the decode device when used. A failed check leaves the analytical times available."""
     ttft: Quantity
+    """Milliseconds to the first output token for the batch prompt. Sums prefill chunks and includes KV transfer when prefill and decode run on separate devices. Excludes queueing."""
     itl: Quantity
+    """Milliseconds between successive output tokens for each active request at the modeled context length. Speculative decoding reports time per expected emitted token."""
     kv_cache_size: Quantity
+    """GB of target-model KV across all requests at the full prompt length, including cached prefix tokens."""
     model_weights_size: Quantity
+    """GB of resident target-model weights at the selected precision, shared by the batch."""
     total_memory_required: Quantity
+    """GB required on the decode device for target weights and batch KV, including draft-model weights and KV when used."""
     memory_utilization: float
+    """Decode storage required divided by decode device capacity. A value above one exceeds that device’s modeled memory."""
     prompt_cache_hit_ratio: float = 0.0
+    """Fraction of prompt tokens supplied by the cached prefix in each request."""
     prefill_chunks: int = 1
+    """Number of serial chunks covering the uncached prompt tokens in each request."""
     prefill_chunk_time: Optional[Quantity] = None
+    """Milliseconds for the longest prefill chunk, including dispatch. None when chunking is disabled."""
     decode_stall_bound: Optional[Quantity] = None
+    """Longest single-chunk interference with ongoing decode, in milliseconds. None when chunking is disabled."""
 
 
 class ServingCapacityResult(SolverResult):

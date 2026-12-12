@@ -256,18 +256,13 @@ class EconomicsResult(SolverResult):
 
         Notes
         -----
-        Equation: it_energy = it_energy_kwh, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied it_energy_kwh as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``it_energy = it_energy_kwh``.
+        Assumptions: The energy field covers the modeled operating period.
+        Excludes: facility cooling and power overhead.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing it_energy_kwh field
-        directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``it_energy_kwh`` in its stored unit.
 
         Examples
         --------
@@ -293,18 +288,13 @@ class EconomicsResult(SolverResult):
 
         Notes
         -----
-        Equation: total_energy = total_energy_kwh, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied total_energy_kwh as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``total_energy = total_energy_kwh``.
+        Assumptions: The energy field includes facility overhead over the modeled operating period.
+        Excludes: energy outside that period.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing total_energy_kwh field
-        directly; its value is defined by that field rather than a separate formula.
+        Derivation: the property reads ``total_energy_kwh`` in its stored unit.
 
         Examples
         --------
