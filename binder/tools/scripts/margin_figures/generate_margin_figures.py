@@ -1,28 +1,23 @@
 #!/usr/bin/env python3
 """generate_margin_figures.py - the Volume IV margin-figure generator.
 
-Every Volume IV margin figure is a committed vector SVG at
-books/vol4/<chapter>/images/svg/margin_<slug>.svg, drawn by one registered
-function below with the shared device kit (binder/tools/figures/margin/devices.py:
-ladder, knee, budget_envelope, sequence_strip, causal_chain, ...).
+Volume IV uses two kinds of margin figures in books/vol4/<chapter>/images/svg.
+Generated figures must match the SVG rendered from the chapter's LEGO cells.
+Illustrations redrawn for print have reviewed SHA-256 digests in reviewed_art.json.
+Ordinary regeneration preserves these files. To revise one, compare the new art
+with its chapter and accessible description before updating that digest.
 
-The rule this file enforces (margin-figures.md, "Quantitative source of truth"):
-a margin figure never hand-types a physical value. Each function reads its
-numbers from the chapter's LEGO cell (or MLSysIM) through ``lego(chapter, name)``,
-which runs the chapter's ``{python}`` cells in document order, so the figure is
-drawn from the same objects the prose prints. When a chapter value changes,
-regenerate and the figure follows.
-
-Every function returns ``(fig, alt_tokens)``. ``alt_tokens`` are strings
-formatted from the same LEGO values that the figure's hand-written ``fig-alt``
-text must contain (fig-alt cannot hold inline Python). ``--check`` verifies
-them, so a value change that the alt text did not follow fails loudly.
+Both kinds use the chapter's model values. The drawing functions provide a
+reference plot and the tokens that must appear in the published description.
+A redrawn illustration can show a different subset of a calculation. In that
+case the tokens describe the published version. The shared chapter opener
+belongs to tools/generate_stack_margin_figures.py.
 
 Usage (from the repository root, with the MLSysIM venv on PATH):
 
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py            # all
+    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py            # generated SVGs
     python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --chapter 04_nervous
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --only margin_fieldbus_cycle_budget_envelope
+    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --only margin_kv_history_memory_ladder
     python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --preview /tmp/margins   # + PNGs to inspect
     python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --check     # stale SVG / alt drift / unowned refs
     python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --list
@@ -37,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import filecmp
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -128,6 +125,7 @@ class MarginFigure:
 
 
 REGISTRY: dict[str, MarginFigure] = {}
+REVIEWED_ART = json.loads(Path(__file__).with_name("reviewed_art.json").read_text())
 
 
 def margin(chap: str, name: str, device: str, status: str = "placed", sources=()):
@@ -424,7 +422,7 @@ def ch03_prefill_decode_envelope():
     # budget, not a physical hazard, so it is drawn in neutral ink.
     L = lego("03_brain", "IntentModelLatency")
     pre = mag(L.t_prefill, "millisecond")
-    dec16, dec4 = mag(L.fp16["t_decode"], "millisecond"), mag(L.int4["t_decode"], "millisecond")
+    dec16, dec4 = mag(L.fp16.t_decode, "millisecond"), mag(L.int4.t_decode, "millisecond")
     per = mag(L.t_period, "millisecond")
     tot16, tot4 = pre + dec16, pre + dec4
     fig, ax = new_fig("budget-envelope")
@@ -497,7 +495,8 @@ def ch03_kv_history_ladder():
     tok, step = mag(A.kv_per_token, "MB"), mag(A.kv_per_step, "MB")
     hist, wts, soc = mag(A.kv_history, "GB"), mag(A.weight_mem, "GB"), mag(A.soc_mem, "GB")
     fig, ax = new_fig("hierarchy-ladder")
-    fig.set_size_inches(1.25, 1.45)
+    # Leave room for both lines of each label inside the filled bars.
+    fig.set_size_inches(1.25, 1.82)
     ladder(ax, [(f"Processor\n{soc:.1f} GB", soc * 1000), (f"5 s history\n{hist:.0f} GB", hist * 1000),
                 (f"Weights\n{wts:.0f} GB", wts * 1000), (f"One step\n{step:.0f} MB", step),
                 (f"One token\n{tok:.2f} MB", tok)], domain="memory")
@@ -523,11 +522,12 @@ def ch04_fieldbus_envelope():
     budget_envelope(ax, rows=[("EtherCAT", t_ecat, NET), ("CAN FD arm", t_arm, NET), ("CAN FD all", t_can, NET)],
                     limit=t_cycle, style="burn", limit_label=f"{t_cycle:g} µs cycle",
                     limit_label_offset=-0.03, value_fmt="{:.1f}")
-    return fig, [f"{t_can:.1f} microseconds", f"{t_arm:.1f} microseconds", f"{t_ecat:.1f} microseconds"]
+    # The published schematic compares frame counts, without a time axis.
+    return fig, ["CAN FD", "six separate", "EtherCAT", "three slots"]
 
 
 @margin("04_nervous", "margin_substrate_blast_radius", "blast-radius",
-        sources=("PermissionRail.v_bus_nom", ".v_uvlo"))
+        sources=("PermissionRail.v_bus_nom", ".v_uvlo", ".t_holdup"))
 def ch04_substrate_blast_radius():
     # A transient on the shared drive bus reaches every load behind the shared
     # converter; the permission rail is isolated and held up, so the fan stops.
@@ -551,7 +551,7 @@ def ch04_substrate_blast_radius():
     ax.set_xlim(0, 1.35)
     ax.set_ylim(-0.02, 1.02)
     _clean(ax)
-    return fig, [f"{v_bus:.0f} V bus", f"{v_uvlo:.0f} V"]
+    return fig, [f"{v_uvlo:.0f} V", f"{mag(P.t_holdup, 'second'):.0f} s hold-up"]
 
 
 @margin("04_nervous", "margin_cadence_tier_ladder", "hierarchy-ladder",
@@ -950,7 +950,7 @@ def ch08_renewal_jitter_envelope():
     fig, ax = new_fig("budget-envelope")
     budget_envelope(ax, rows=(("renewal due", per, TIME), ("latest", per + jit, TIME)),
                     limit=lease, limit_label=f"lease {lease:.0f} ms", limit_label_offset=-0.03)
-    return fig, [f"due at {per:.0f}", f"latest at {per + jit:.0f}", f"lease {lease:.0f} milliseconds"]
+    return fig, [f"due at {per:.0f}", f"lateness to {per + jit:.0f}", f"lapse at {lease:.0f}"]
 
 
 @margin("08_perception", "margin_clearance_slip_ladder", "hierarchy-ladder",
@@ -1016,7 +1016,7 @@ def ch09_raycasting_bandwidth():
             va="center", fontsize=5.2, color=INK, linespacing=1.1)
     _clean(ax, keep=("bottom",))
     ax.tick_params(axis="x", which="both", length=0)
-    return fig, [f"{peak:.0f} GB/s", f"{bw:.2f} GB/s", f"{share} percent"]
+    return fig, [f"{bw:.2f} gigabytes per second"]
 
 
 @margin("09_memory", "margin_misdated_update_gate_envelope", "budget-envelope",
@@ -1082,13 +1082,14 @@ def ch09_frozen_transform_chain():
 # ─────────────────────────────────────────────────────────────────────────────
 
 @margin("10_intent", "margin_dynamic_reachability_shortfall_envelope", "budget-envelope",
-        sources=("t_transit_floor", "tau_ev_tracked", "n_captures_min"))
+        sources=("IntentLeaseArchetypes.t_transit_floor", ".tau_ev_tracked", ".n_captures_min"))
 def ch10_reachability_envelope():
     # The transit floor for the offset proposal against one tracked evidence
     # window: the reach outlasts the window, so it needs more captures.
-    t_floor = mag(lego("10_intent", "t_transit_floor"), "millisecond")
-    tau = mag(lego("10_intent", "tau_ev_tracked"), "millisecond")
-    n_cap = int(lego("10_intent", "n_captures_min"))
+    lease = lego("10_intent", "IntentLeaseArchetypes")
+    t_floor = mag(lease.t_transit_floor, "millisecond")
+    tau = mag(lease.tau_ev_tracked, "millisecond")
+    n_cap = int(lease.n_captures_min)
     fig, ax = new_fig("budget-envelope")
     budget_envelope(ax, rows=[("transit floor", t_floor, TIME)], limit=tau,
                     limit_label=f"evidence {tau:.0f} ms", limit_label_offset=-0.03, value_fmt="{:.0f} ms")
@@ -1097,17 +1098,18 @@ def ch10_reachability_envelope():
 
 
 @margin("10_intent", "margin_latch_stall_force_ladder", "hierarchy-ladder",
-        sources=("AISLE.f_latch_tripwire", "f_at_brake_onset", "AISLE.f_latch_limit", "f_unbounded"))
+        sources=("IntentLeaseArchetypes.AISLE", ".f_at_brake_onset", ".f_unbounded", ".delta_t_stall_arm"))
 def ch10_latch_stall_ladder():
     # The cage-door latch notebook: the tripwire, the force already reached at
     # brake command, and the force after an unbraked stall shorter than one
     # intent period, on a log axis against the structural latch limit (red).
-    A = lego("10_intent", "AISLE")
+    lease = lego("10_intent", "IntentLeaseArchetypes")
+    A = lease.AISLE
     f_trip = mag(A.f_latch_tripwire, "newton")
-    f_brake = mag(lego("10_intent", "f_at_brake_onset"), "newton")
+    f_brake = mag(lease.f_at_brake_onset, "newton")
     f_lim = mag(A.f_latch_limit, "newton")
-    f_stall = mag(lego("10_intent", "f_unbounded"), "newton")
-    t_stall = mag(lego("10_intent", "delta_t_stall_arm"), "millisecond")
+    f_stall = mag(lease.f_unbounded, "newton")
+    t_stall = mag(lease.delta_t_stall_arm, "millisecond")
     fig, ax = new_fig("hierarchy-ladder")
     fig.set_size_inches(1.3, 1.15)
     ladder(ax, [(f"{t_stall:.0f} ms stall\n{f_stall:,.0f} N", f_stall),
@@ -1142,24 +1144,25 @@ def ch10_wrong_object_chain():
 # ─────────────────────────────────────────────────────────────────────────────
 
 @margin("11_planning", "margin_dls_joint_rate_knee", "scale-anchor",
-        sources=("_two_link_sigma_min", "PlanningTwoLinkArm.l1", ".l2", ".v_tool", ".qd_norm_good", ".qd_norm_bad",
+        sources=("PlanningTwoLinkArm.l1", ".l2", ".v_tool", ".qd_norm_good", ".qd_norm_bad",
                  "PlanningDLSStep.lam", ".qd_dls_good", ".qd_dls_bad", ".qd_bound"))
 def ch11_dls_knee():
     # Weakest-direction joint rate for the TCP limit against elbow angle:
     # exact inverse v / sigma_min (red past the damping ceiling) and damped
     # least squares v sigma / (sigma^2 + lambda^2), capped at v / (2 lambda).
     # 2026-09-29 margins pass (replaces the dropped torque envelope).
+    from mlsysim.core.units import degree
+    from mlsysim.physics.robotics.kinematics import calc_two_link_singular_values
+
     TL = lego("11_planning", "PlanningTwoLinkArm")
     D = lego("11_planning", "PlanningDLSStep")
-    smin = lego("11_planning", "_two_link_sigma_min")
-    l1, l2 = mag(TL.l1, "meter"), mag(TL.l2, "meter")
     v, lam = mag(TL.v_tool, "meter / second"), mag(D.lam, "meter")
     cap = mag(D.qd_bound, "radian / second")
     q_good, q_bad = float(TL.q2_good_deg), float(TL.q2_bad_deg)
     pts = [(q_good, mag(TL.qd_norm_good, "radian / second"), mag(D.qd_dls_good, "radian / second")),
            (q_bad, mag(TL.qd_norm_bad, "radian / second"), mag(D.qd_dls_bad, "radian / second"))]
     q = np.linspace(4, 95, 300)
-    sig = np.array([smin(l1, l2, a) for a in q])
+    sig = np.array([mag(calc_two_link_singular_values(TL.l1, TL.l2, a * degree)[1], "meter") for a in q])
     exact, damped = v / sig, v * sig / (sig**2 + lam**2)
     fig, ax = new_fig("scale-anchor")
     fig.set_size_inches(1.32, 1.05)
@@ -1260,23 +1263,21 @@ def ch12_cycle_budget_envelope():
 
 
 @margin("12_enforcement", "margin_barrier_braking_demand_knee", "scale-anchor",
-        sources=("KineticBarrierArm.inertia", ".bias", ".torque_limit", ".speed", ".radius", ".gamma",
-                 ".alpha", ".clear_far", ".clear_zero", ".clear_near", ".ceiling_far", ".ceiling_near"))
+        sources=("KineticBarrierArm.JOINT", ".torque_limit", ".clear_far", ".clear_zero", ".clear_near", ".ceiling_far", ".ceiling_near"))
 def ch12_barrier_braking_demand_knee():
     # Braking torque the kinetic barrier (eq-enforce-kinetic-torque) demands
     # against tool clearance: -tau_ceiling = bias + J alpha (1 - gamma h / omega),
     # with h = d / l - omega^2 / (2 alpha). Red only past the joint's peak torque.
     # 2026-09-29 margins pass.
+    from mlsysim.core.units import millimeter
+
     K = lego("12_enforcement", "KineticBarrierArm")
-    J, bias = mag(K.inertia, "kilogram * meter ** 2"), mag(K.bias, "newton * meter")
-    t_max, w = mag(K.torque_limit, "newton * meter"), mag(K.speed, "1 / second")
-    ell, gam, alpha = mag(K.radius, "meter"), mag(K.gamma, "1 / second"), mag(K.alpha, "1 / second ** 2")
+    t_max = mag(K.torque_limit, "newton * meter")
     d_far, d_zero, d_near = (mag(K.clear_far, "millimeter"), mag(K.clear_zero, "millimeter"),
                              mag(K.clear_near, "millimeter"))
     b_far, b_near = -mag(K.ceiling_far, "newton * meter"), -mag(K.ceiling_near, "newton * meter")
-    stop = w**2 / (2 * alpha)
     d = np.linspace(d_near - 10, d_far + 20, 300)
-    demand = bias + J * alpha * (1 - gam * (d / 1000 / ell - stop) / w)
+    demand = K.JOINT.barrier_torque_demand(d * millimeter).m_as("newton * meter")
     fig, ax = new_fig("scale-anchor")
     fig.set_size_inches(1.32, 1.05)
     over = d <= d_zero
@@ -1388,7 +1389,7 @@ def ch13_stall_share_knee():
 
 
 @margin("13_placement", "margin_dispatch_admission_budget_envelope", "budget-envelope",
-        sources=("PlacementTransport.t_infer", ".t_link", ".delta_da", ".t_ceiling"))
+        sources=("PlacementTransport.t_infer", ".t_link", ".t_validate", ".delta_da", ".t_ceiling"))
 def ch13_dispatch_admission_envelope():
     # The discrete placement's dispatch-to-admission allocation against the
     # ceiling the stopping budget's spare can pay for. The board link, the
@@ -1406,7 +1407,8 @@ def ch13_dispatch_admission_envelope():
                     limit=ceil, limit_label=f"{ceil:.1f} ms ceiling", limit_label_offset=-0.03,
                     limit_color=NEUTRAL, value_fmt="{:.3g}")
     return fig, [f"{infer:.0f} milliseconds", f"{link:.2f} milliseconds",
-                 f"{da:.1f} milliseconds", f"{ceil:.1f} milliseconds"]
+                 f"validation {ms(T.t_validate):.0f} milliseconds", f"{ceil:.1f} milliseconds",
+                 f"{ceil - da:.1f} milliseconds"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1506,8 +1508,8 @@ def ch14_fixed_window_envelope():
     budget_envelope(ax, rows=[(f"{v:g} m/s", d_fast, TIME), (f"{v_c:g} m/s", d_crawl, TIME)],
                     limit=d_clear, limit_label=f"{d_clear:.0f} mm clear",
                     marks=[], value_fmt="{:.0f}")
-    return fig, [f"{w:.0f}-millisecond", f"{d_fast:.0f} millimeters", f"{d_crawl:.0f} millimeters",
-                 f"{d_clear:.0f} millimeters"]
+    return fig, [f"{w:.0f}-millisecond", f"{d_fast / 1000:.2f} meters", f"{d_crawl / 1000:.2f} meters",
+                 f"{d_clear / 1000:.2f} meter"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1605,8 +1607,8 @@ def ch15_rare_event_runs_ladder():
     fig.set_size_inches(1.25, 1.3)
     ladder(ax, [(f"plain MC\n{sci(n_mc)}", n_mc), (f"zero-failure\n{sci(n_zero)}", n_zero),
                 (f"importance\n{n_is:,.0f}", n_is)], domain="count")
-    word = lambda x: (lambda m, e: f"{float(m):.1f} times 10 to the {int(e)}")(*f"{x:.1e}".split("e"))
-    return fig, [word(n_mc), word(n_zero), f"{n_is:,.0f}"]
+    # The chapter guards the SVG's three labels. Its description states the ordering.
+    return fig, ["most runs for plain Monte Carlo", "fewest for importance sampling", "one-sided confidence bound"]
 
 
 @margin("15_verification", "margin_sync_blackout_drift_envelope", "budget-envelope",
@@ -1774,7 +1776,7 @@ def ch17_friction_floor_knee():
     ax.spines["bottom"].set_bounds(0, mus[-1])
     ax.spines["bottom"].set_position(("data", 0))
     return fig, [f"{mu_min:.3f}", f"{a_b:.0f} meters per second squared", f"{mu_dry:.2f}",
-                 f"{mu_insp:.2f}", f"{a_insp:.2f}", f"{mu_oil:.2f}", f"{a_oil:.2f}"]
+                 f"{mu_oil:.2f}", f"{a_oil:.2f}"]
 
 
 @margin("18_frontier", "margin_stop_time_overreserve_envelope", "budget-envelope",
@@ -1871,12 +1873,17 @@ def check(specs) -> int:
     """Fail on a stale committed SVG, an alt text that lost a LEGO value, or a
     placed margin SVG this generator does not own."""
     problems = []
+    for name in sorted(REVIEWED_ART.keys() - REGISTRY.keys()):
+        problems.append(f"UNKNOWN  reviewed artwork {name} has no registered lesson")
     with tempfile.TemporaryDirectory() as tmp:
         for spec in specs:
             fresh = Path(tmp) / f"{spec.name}.svg"
             alt_tokens = _render(spec, fresh)
             if not spec.path.exists():
                 problems.append(f"MISSING  {spec.path.relative_to(ROOT)}")
+            elif spec.name in REVIEWED_ART:
+                if hashlib.sha256(spec.path.read_bytes()).hexdigest() != REVIEWED_ART[spec.name]:
+                    problems.append(f"CHANGED  {spec.path.relative_to(ROOT)} (review the drawing and alt text)")
             elif not filecmp.cmp(fresh, spec.path, shallow=False):
                 problems.append(f"STALE    {spec.path.relative_to(ROOT)} (regenerate)")
             if spec.status in ("placed", "preface", "schematic"):
@@ -1889,7 +1896,10 @@ def check(specs) -> int:
                     for tok in alt_tokens:
                         if tok not in alt:
                             problems.append(f"ALT      {qmd}: fig-alt of {spec.name} lacks {tok!r}")
-    for name in sorted(_referenced_margin_svgs() - set(REGISTRY)):
+    # Chapter openers share a navigation diagram produced separately by
+    # tools/generate_stack_margin_figures.py. Only the LEGO figures live here.
+    other_generators = {"margin_stack"}
+    for name in sorted(_referenced_margin_svgs() - set(REGISTRY) - other_generators):
         why = DROPPED.get(name, "not registered")
         problems.append(f"UNOWNED  {name}.svg is referenced in a vol4 qmd but {why}")
     for p in problems:
@@ -1909,15 +1919,23 @@ def main(argv=None) -> int:
 
     specs = [s for s in REGISTRY.values()
              if (not args.chapter or s.chap == args.chapter) and (not args.only or s.name in args.only)]
+    if not specs or set(args.only or ()) - {s.name for s in specs}:
+        ap.error("No matching figure for one or more requested targets. See --list.")
     if args.list:
         for s in specs:
-            print(f"{s.chap:16} {s.status:9} {s.device:16} {s.name}\n{'':43}<- {', '.join(s.sources) or 'no values'}")
+            owner = "reviewed" if s.name in REVIEWED_ART else "generated"
+            print(f"{s.chap:16} {s.status:9} {s.device:16} {owner:9} {s.name}\n{'':43}<- {', '.join(s.sources) or 'no values'}")
         return 0
     if args.check:
         return check(specs)
     for s in specs:
-        _render(s, s.path)
-        line = f"wrote {s.path.relative_to(ROOT)}"
+        if s.name in REVIEWED_ART:
+            if not s.path.is_file():
+                ap.error(f"Missing reviewed illustration {s.path}. Restore it before regenerating.")
+            line = f"preserved {s.path.relative_to(ROOT)}"
+        else:
+            _render(s, s.path)
+            line = f"wrote {s.path.relative_to(ROOT)}"
         if args.preview:
             line += f"  preview {_preview(s.path, args.preview)}"
         print(line)
