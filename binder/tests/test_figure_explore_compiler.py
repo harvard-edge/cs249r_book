@@ -175,3 +175,25 @@ def test_specialized_shared_player_is_part_of_runtime_identity(tmp_path,monkeypa
     (tmp_path/'original-player.js').write_text('new shared runtime')
     compiler.apply_implementations(registry,manifest)
     assert registry['selected']['runtime_sha1']!=original
+
+
+def test_checked_in_lessons_match_manuscript_and_players():
+    count, problems = compiler.check_bindings(ROOT / "books")
+    assert count > 0
+    assert not problems, problems
+
+
+def test_binding_check_respects_selection_and_detects_changed_input(monkeypatch, tmp_path):
+    import json
+
+    registry = json.loads((compiler.EXT / "figure-registry.json").read_text())
+    source = next(iter(registry.values()))["source"]
+    target = tmp_path / source
+    target.parent.mkdir(parents=True)
+    target.write_text((ROOT / source).read_text())
+    monkeypatch.setattr(compiler, "ROOT", tmp_path)
+    assert compiler.check_bindings(target) == (1, [])
+    target.write_text(target.read_text() + "\nChanged example.\n")
+    count, problems = compiler.check_bindings(target)
+    assert count == 1 and problems
+    assert all(path == source and "changed chapter" in reason for path, reason in problems)

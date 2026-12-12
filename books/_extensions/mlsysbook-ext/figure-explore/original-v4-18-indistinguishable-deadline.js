@@ -81,7 +81,7 @@ window.MLSysFigureLessons["original-v4-18-indistinguishable-deadline"]=async(roo
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why does late sensor separation fail to save a high-speed approach on hidden film?",
-  intro:'Advance two matching observation histories through the brake deadline. Then check whether a slower approach can qualify the route.',
+  intro:'Advance two matching observation histories through the brake deadline, then check whether a slower approach can qualify the route.',
   scope:`The chapter’s jerk-limited stop adds delay travel and fixed positional allowances. These are known-component clearance requirements; dispatch-to-admission timing and operating reserve still need qualification. The drawing shows the ${model.aisleSpeed.toFixed(2)} m/s pair throughout. The ${model.restrictedSpeed.toFixed(2)} m/s inspected-floor example assumes an independently maintained friction floor.`,
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},

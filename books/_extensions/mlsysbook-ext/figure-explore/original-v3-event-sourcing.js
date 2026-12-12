@@ -412,7 +412,7 @@ const spec = {
     },
     {
       "label": "Fold the unresolved tool intent",
-      "description": "Event ej (ToolIntent test_r18) folds through R_j = apply(R4, ej) at boundary j. Because the dashed ToolResult cell is empty, the red row marks test_r18 unresolved rather than inventing an outcome or re-dispatching the test.",
+      "description": "Event ej (ToolIntent test_r18) folds through R_j = apply(R4, ej) at boundary j. The empty ToolResult cell leaves test_r18 unresolved. Replay neither infers an outcome nor dispatches the test again.",
       "text": {
         "header": "Reconstructed record",
         "admit": "admission held",

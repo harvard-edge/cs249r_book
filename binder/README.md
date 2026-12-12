@@ -299,6 +299,13 @@ The notation checks validate registered names in chapter math and quizzes.
 Only chapter sources use the per-chapter `notation-local` list. Define any
 quiz-specific symbols in the question so students can solve it on its own.
 
+Run `./binder/binder check figures --scope explore-bindings` after changing
+an interactive chapter or player. A chapter edit invalidates the review
+digest of each enrolled figure in that chapter. Compare the rendered art
+and playback with the revised example before refreshing the registry.
+This check reads source and player files. Inspect the generated figures in
+the HTML build to confirm that the Explore controls still work.
+
 ### Where to change Binder
 
 | Responsibility | Location |

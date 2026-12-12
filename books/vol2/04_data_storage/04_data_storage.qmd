@@ -1429,11 +1429,11 @@ Local NVMe also supports local checkpoint staging\index{Checkpointing!local chec
 # │ Context: "ROI of Local NVMe Caching" .callout-notebook
 # │
 # │ Goal: Quantify GPU utilization gain from local caching.
-# │ Show: util_gain_pct ≈ 15%—inline in notebook result.
-# │ How: T_step_remote = T_compute + T_IO_remote; T_step_local = T_compute.
+# │ Show: Utilization gain in percentage points and equivalent active GPUs.
+# │ How: Divide compute time by compute plus exposed wait for each path.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_count, fmt_time, fmt_usd
+from mlsysim.fmt import check, fmt, fmt_count, fmt_percent, fmt_pp, fmt_time, fmt_usd
 
 class LocalCacheRoi:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1460,27 +1460,27 @@ class LocalCacheRoi:
     lc_local_io_ms_str = fmt_time(t_io_local_ms, 'millisecond', precision=0, commas=False)
     lc_util_remote_pct_str = fmt_percent(util_remote / 100, precision=1, commas=False, style='prose')
     lc_util_local_pct_str = fmt_percent(util_local / 100, precision=1, commas=False, style='prose')
-    lc_util_gain_pct_str = fmt_percent(util_gain / 100, precision=1, commas=False, style='prose')
+    lc_util_gain_pp_str = fmt_pp(util_gain, precision=1)
     lc_cluster_gpus_str = fmt(cluster_gpus, precision=0)
     lc_recovered_gpus_str = fmt_count(recovered_gpus, label='GPU')
     lc_gpu_node_usd_str = fmt_usd(gpu_node_usd, precision=0)
     lc_nvme_drive_usd_str = fmt_usd(nvme_drive_usd, precision=0)
 ```
 
-The same local NVMe tier also pays for itself by recovering utilization lost to remote-read latency. When congestion on a shared file system drains the host prefetch buffer and exposes I/O wait on every step, staging shards onto node-local flash converts that exposed remote wait into reclaimed accelerator compute time.
+Local NVMe can also recover accelerator time lost to remote reads. When congestion on a shared file system drains the host prefetch buffer and exposes I/O wait on every step, staging shards onto node-local flash converts that exposed remote wait into reclaimed accelerator compute time.
 
 ::: {#nbk-data-storage-roi-local-nvme-caching .callout-notebook title="Return on investment of local NVMe caching"}
 
-**Problem**: A vision-model training pipeline, a separate workload from the 175B language model, runs each step in `{python} LocalCacheRoi.lc_compute_ms_str` on the `{python} LocalCacheRoi.lc_cluster_gpus_str`-GPU reference cluster. It reads from a shared parallel file system, and even with prefetching, congestion bursts on that shared service drain the loader's buffer and leave an average of `{python} LocalCacheRoi.lc_remote_io_ms_str` of exposed I/O wait per step. Assume that serving the same shards from local NVMe leaves only `{python} LocalCacheRoi.lc_local_io_ms_str` of exposed wait per step, the residue of local tail latency that the prefetch queue does not cover. How much does adding local NVMe SSDs to each node improve GPU utilization?
+**Problem**: A vision-model training pipeline, a separate workload from the 175B language model, requires `{python} LocalCacheRoi.lc_compute_ms_str` of computation per step on the `{python} LocalCacheRoi.lc_cluster_gpus_str`-GPU reference cluster. It reads from a shared parallel file system, and even with prefetching, congestion bursts on that shared service drain the loader's buffer and leave an average of `{python} LocalCacheRoi.lc_remote_io_ms_str` of exposed I/O wait per step. Assume that serving the same shards from local NVMe leaves only `{python} LocalCacheRoi.lc_local_io_ms_str` of exposed wait per step, the residue of local tail latency that the prefetch queue does not cover. How much does adding local NVMe SSDs to each node improve GPU utilization?
 
 **Math**:
-GPU utilization here means the fraction of step time spent in computation, an active-time fraction rather than model FLOPs utilization.
+GPU utilization here is the fraction of step time spent in computation. Each step takes the compute time plus the exposed I/O wait.
 
 1. **Remote Only**\index{Warm cache!remote-read baseline}: `{python} LocalCacheRoi.lc_compute_ms_str` / (`{python} LocalCacheRoi.lc_compute_ms_str` + `{python} LocalCacheRoi.lc_remote_io_ms_str`) $\approx$ `{python} LocalCacheRoi.lc_util_remote_pct_str`.
 2. **Local Cache**\index{Warm cache!local NVMe cache}: Prefetching from local NVMe removes the congestion bursts of the shared service, leaving the assumed local residue.
    - New Util: `{python} LocalCacheRoi.lc_compute_ms_str` / (`{python} LocalCacheRoi.lc_compute_ms_str` + `{python} LocalCacheRoi.lc_local_io_ms_str`) $\approx$ `{python} LocalCacheRoi.lc_util_local_pct_str`.
 
-**Systems insight**: Local storage can act as a *GPU utilization multiplier*. In this scenario, adding a `{python} LocalCacheRoi.lc_nvme_drive_usd_str` NVMe drive to a node whose accelerators each cost `{python} LocalCacheRoi.lc_gpu_node_usd_str` recovers `{python} LocalCacheRoi.lc_util_gain_pct_str` of the GPU's capacity that was previously wasted on I/O wait. Across the `{python} LocalCacheRoi.lc_cluster_gpus_str`-GPU cluster, that utilization gain is equivalent to adding `{python} LocalCacheRoi.lc_recovered_gpus_str` worth of useful work without buying that many more accelerators. The gain is exactly the exposed remote wait that local reads remove, so it is large only when shared-storage congestion leaves a wait of this size; where it does, local NVMe is not auxiliary but the physical buffer that decouples expensive compute from unpredictable shared storage.
+**Systems insight**: In this scenario, adding a `{python} LocalCacheRoi.lc_nvme_drive_usd_str` NVMe drive to each node raises GPU utilization by `{python} LocalCacheRoi.lc_util_gain_pp_str`. Across the `{python} LocalCacheRoi.lc_cluster_gpus_str`-GPU cluster, the recovered compute time equals the time supplied by roughly `{python} LocalCacheRoi.lc_recovered_gpus_str` running continuously, each priced at `{python} LocalCacheRoi.lc_gpu_node_usd_str`. The return depends on how much wait the cache removes. If prefetching already hides all remote reads, faster storage alone cannot shorten the step.
 
 :::
 

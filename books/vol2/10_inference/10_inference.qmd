@@ -4133,13 +4133,13 @@ On a shared time axis (@fig-speculative-decoding), standard decoding uses four t
 \end{algorithm}
 ```
 
-The draft acceptance rate\index{Speculative decoding!acceptance rate} $\DraftTokenAcceptanceProbability$ determines how much proposed work survives. Under a simplified model in which each drafted position is accepted independently with that probability, a round emits its accepted prefix plus one target-sampled token, either the correction at the first rejection or the extra token after full acceptance. Each draft position contributes a token only if every earlier draft was accepted, so each successive position adds one more factor of $\DraftTokenAcceptanceProbability$ and the expectation is a geometric series over the $\SpeculativeDraftLength+1$ possible emissions. @Eq-speculative-expected-tokens gives its closed form, the expected output of one verification round with $\SpeculativeDraftLength$ drafted tokens:
+The draft acceptance rate\index{Speculative decoding!acceptance rate} $\DraftTokenAcceptanceProbability$ determines how much proposed work survives. Under a simplified model in which each drafted position is accepted independently with that probability, a round emits its accepted prefix plus one target-sampled token, either the correction at the first rejection or the extra token after full acceptance. Each draft position contributes a token only if every earlier draft was accepted, so each successive position adds one more factor of $\DraftTokenAcceptanceProbability$ and the expectation is a geometric series over the $\SpeculativeDraftLength+1$ possible emissions. For $\DraftTokenAcceptanceProbability < 1$, @eq-speculative-expected-tokens gives the expected output of one round with $\SpeculativeDraftLength$ drafted tokens.
 
 $$
 \mathbb{E}[\RoundEmittedTokenCount] = \frac{1-\DraftTokenAcceptanceProbability^{\SpeculativeDraftLength+1}}{1-\DraftTokenAcceptanceProbability}
 $$ {#eq-speculative-expected-tokens}
 
-The target streams its weights once per round whatever the acceptance, so the weight traffic amortized per emitted token falls in proportion to @eq-speculative-expected-tokens. Low acceptance can make generation slower than ordinary decoding, because rejected drafts still cost drafting and verification time. That mechanism belongs to one replica. A serving fleet must decide when to enable speculation, how its memory cost interacts with admission, and whether it improves the endpoint's SLO-compliant capacity.
+At $\DraftTokenAcceptanceProbability = 1$, every draft succeeds and the round emits $\SpeculativeDraftLength+1$ tokens. The target streams its weights once per round whatever the acceptance, so the average weight traffic per emitted token varies inversely with the expected number of tokens per round. Low acceptance can make generation slower than ordinary decoding, because rejected drafts still cost drafting and verification time. That mechanism belongs to one replica. A serving fleet must decide when to enable speculation, how its memory cost interacts with admission, and whether it improves the endpoint's SLO-compliant capacity.
 
 Those decisions start from how steeply the benefit falls with acceptance. The following calculation assumes $\SpeculativeDraftLength= 5$ draft tokens, a draft step 20$\times$ faster than a target decode step, and a verification pass costing one target decode step, which isolates sensitivity to acceptance. A round then costs $\SpeculativeDraftLength$ draft steps plus one verification step, and the speedup divides the expected tokens emitted per round by that round cost, with the round cost measured in target decode steps:
 
@@ -4149,60 +4149,45 @@ Those decisions start from how steeply the benefit falls with acceptance. The fo
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SPECULATIVE DECODING SPEEDUP ANALYSIS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-inference-scale-speculative-decoding-c438 acceptance-sensitivity bullets
-# │
-# │ Goal: Compute expected latency speedup from speculative decoding at K=5 draft
-# │       tokens with a 20x-faster draft model, across three acceptance rates
-# │       (alpha_acc=0.9 high, 0.7 medium, 0.5 low), to show acceptance sensitivity.
-# │ Show: ~3.7x (alpha_acc=0.9), ~2.4x (alpha_acc=0.7), ~1.6x (alpha_acc=0.5).
-# │ How: E[accepted tokens] = sum alpha_acc^i for i in 0..K; speedup =
-# │       (E[tokens] * t_target) / (t_draft_total + t_target).
-# │ Also: the reference-replica instance (alpha_acc = 0.78, K = 5, ~3.5 tokens
-# │       per round) that the 70B decode-budget case study reuses in its
-# │       speculative round (@eq-speculative-expected-tokens).
-# │
+# │ Context: @sec-inference-scale-speculative-decoding-c438 and
+# │          @sec-inference-scale-replica-decode-budget
+# │ Goal:    Isolate the effect of draft acceptance on decoding speedup.
+# │ Show:    Expected tokens per verification round and speedup at each rate.
+# │ How:     Use @eq-speculative-expected-tokens and a fixed verification
+# │          cost of one target step. The replica case supplies the draft
+# │          length and uses its own acceptance probability and step times.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_multiple
+from mlsysim.physics.serving import calc_speculative_expected_tokens, calc_speculative_round_speedup
 
 class SpeculativeSpeedup:
     """Speculative decoding latency speedup across acceptance rates."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    from mlsysim.solvers import ServingModel
-    from mlsysim import Models, Hardware
-
-    alpha_high = 0.9  # acceptance rate for "easy" text
-    alpha_med = 0.7  # medium-difficulty text
-    alpha_low = 0.5  # "hard" text
-    case = Scenarios.Llama3_70B_ReplicaSpeculation  # the 70B decode-budget case study's draft/target pair
+    case = Scenarios.Llama3_70B_ReplicaSpeculation
+    K = case.draft_length
     alpha_case = case.acceptance
-    K = case.draft_length  # draft length
+    # Scenario assumptions for the sensitivity comparison only.
+    alpha_high, alpha_med, alpha_low = 0.9, 0.7, 0.5
+    draft_cost_ratio = 1 / 20  # draft step time divided by target step time
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Use ServingModel to calculate speedup (logic from library)
-    def _speedup(alpha, k):
-        et = sum(alpha**i for i in range(k + 1))
-        # Logic consistent with ServingModel: T = (T_draft*K + T_target) / (E[tokens] * T_target)
-        # Here we use normalized units for simplicity as in original block
-        t_target = 1.0
-        t_draft = 0.05
-        time_per_round = t_draft * k + t_target
-        baseline_time = et * t_target
-        return baseline_time / time_per_round
-
-    sp_high = _speedup(alpha_high, K)
-    sp_med = _speedup(alpha_med, K)
-    sp_low = _speedup(alpha_low, K)
-
-    et_high = (1 - alpha_high ** (K + 1)) / (1 - alpha_high)
-    et_med = (1 - alpha_med ** (K + 1)) / (1 - alpha_med)
-    et_low = (1 - alpha_low ** (K + 1)) / (1 - alpha_low)
+    et_high = calc_speculative_expected_tokens(alpha_high, K)
+    et_med = calc_speculative_expected_tokens(alpha_med, K)
+    et_low = calc_speculative_expected_tokens(alpha_low, K)
     et_case = case.expected_tokens
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    from mlsysim.fmt import check, fmt
+    # The speedup model takes accepted drafts only. Each round also emits
+    # one token from the target, already included in the expected output.
+    sp_high = calc_speculative_round_speedup(et_high - 1, K, draft_cost_ratio)
+    sp_med = calc_speculative_round_speedup(et_med - 1, K, draft_cost_ratio)
+    sp_low = calc_speculative_round_speedup(et_low - 1, K, draft_cost_ratio)
 
-    check(sp_high > 2.0, f"High acceptance speedup should be >2x, got {sp_high:.1f}x")
-    check(1 < et_low < et_case < et_high < K + 1, "Expected output must lie between 1 and K + 1 tokens and rise with acceptance")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(K == 5, "The acceptance comparison assumes five draft tokens.")
+    check(1 < et_low < et_med < et_case < et_high < K + 1, "Expected output must rise with acceptance and stay within the round budget.")
+    check(1 < sp_low < sp_med < sp_high, "All three examples should beat serial decoding, with less gain at lower acceptance.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sp_high_mult_str = fmt_multiple(sp_high, precision=1, commas=False)
@@ -4309,7 +4294,7 @@ In multi-tenant environments, thousands of fine-tuned adapters share a single ba
 
 $$\LayerOutputVector= \LayerInputVector\WeightMatrix_0^T + \frac{\AdapterScalingFactor_k}{\AdapterRank_k} \LayerInputVector\AdapterDownProjectionMatrix_k^T \AdapterUpProjectionMatrix_k^T$$ {#eq-lora-forward}
 
-where $\LayerInputVector\in \mathbb{R}^{1 \times \LayerInputWidth}$ is a row vector, $\LayerOutputVector\in \mathbb{R}^{1 \times \LayerOutputWidth}$, and $\AdapterScalingFactor_k$ is a fixed scaling factor, the hyperparameter usually written $\Glyph{\alpha}$ in LoRA papers and renamed here because $\Glyph{\alpha}$ already denotes startup latency and draft acceptance in this chapter. Each adapted projection adds $\AdapterRank_k(\LayerInputWidth + \LayerOutputWidth)$ parameters instead of a full $\LayerInputWidth\LayerOutputWidth$ weight matrix. The resident adapter budget therefore depends on which layers are adapted, their dimensions and ranks, precision, and the number of simultaneously loaded tenants.
+where $\LayerInputVector\in \mathbb{R}^{1 \times \LayerInputWidth}$ is a row vector, $\LayerOutputVector\in \mathbb{R}^{1 \times \LayerOutputWidth}$, and $\AdapterScalingFactor_k$ is a fixed scaling factor, the hyperparameter usually written $\Glyph{\alpha}$ in LoRA papers. Here $\Glyph{\alpha}$ denotes startup latency, and $\DraftTokenAcceptanceProbability$ denotes draft acceptance probability. Each adapted projection adds $\AdapterRank_k(\LayerInputWidth + \LayerOutputWidth)$ parameters instead of a full $\LayerInputWidth\LayerOutputWidth$ weight matrix. The resident adapter budget therefore depends on which layers are adapted, their dimensions and ranks, precision, and the number of simultaneously loaded tenants.
 
 ::: {.column-margin .margin-pointer}
 ↪ How low-rank adapters are trained, and how their rank is chosen under a device's memory and energy budget, is developed in @sec-edge-intelligence-lowrank-techniques-4570.
@@ -6122,8 +6107,8 @@ where $\ServerRoutingWeight_i$ is the weight, or capacity, of server $\ServerInd
 # │   a100_util_pct_str="68.2 percent",
 # │   a100_util_equal_pct_str="83.3 percent"
 # │   (reduced headroom)—inline in the callout.
-# │ How: Weight each server type by capacity/total_cap; compute per-type load
-# │   and utilization; compare with naive equal-share routing.
+# │ How: Divide each GPU's capacity by total capacity. Compare per-GPU
+# │   utilization under these weights with equal routing.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
@@ -6159,7 +6144,8 @@ class HeterogeneousGpuCluster:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(target_qps <= total_cap, "Target QPS must not exceed total cluster capacity")
-    check(abs(h100_util - a100_util) < 1.0, "Weighted routing must equalize utilization")
+    check(abs(n_h100 * h100_weight + n_a100 * a100_weight - 1) < 1e-9, "Per-GPU routing shares must sum to one")
+    check(abs(h100_util - a100_util) < 1e-9, "Weighted routing must equalize utilization")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_weight_pct_str = fmt_percent(h100_weight, precision=1, commas=False, style='prose')
@@ -6180,9 +6166,9 @@ class HeterogeneousGpuCluster:
 
 **Scenario**: A serving cluster mixes `{python} HeterogeneousGpuCluster.n_h100_str` H100 GPUs (`{python} HeterogeneousGpuCluster.h100_cap_qps_str` each) and `{python} HeterogeneousGpuCluster.n_a100_str` A100 GPUs (`{python} HeterogeneousGpuCluster.a100_cap_qps_str` each), processing `{python} HeterogeneousGpuCluster.target_qps_str` target traffic.
 
-**Diagnosis**: Unweighted round-robin routes equal request counts (`{python} HeterogeneousGpuCluster.equal_load_qps_str`) to all nodes, leaving H100s underutilized (`{python} HeterogeneousGpuCluster.h100_util_equal_pct_str`) while leaving less latency headroom on A100s (`{python} HeterogeneousGpuCluster.a100_util_equal_pct_str`). Weighted routing assigns H100s a weight of `{python} HeterogeneousGpuCluster.h100_weight_pct_str` and A100s a weight of `{python} HeterogeneousGpuCluster.a100_weight_pct_str`, balancing utilization across tiers (`{python} HeterogeneousGpuCluster.h100_util_pct_str` vs. `{python} HeterogeneousGpuCluster.a100_util_pct_str`).
+**Diagnosis**: Unweighted round-robin sends `{python} HeterogeneousGpuCluster.equal_load_qps_str` to each GPU, leaving H100s underutilized (`{python} HeterogeneousGpuCluster.h100_util_equal_pct_str`) while leaving less latency headroom on A100s (`{python} HeterogeneousGpuCluster.a100_util_equal_pct_str`). Capacity-weighted routing sends about `{python} HeterogeneousGpuCluster.h100_weight_pct_str` of the traffic to each H100 and `{python} HeterogeneousGpuCluster.a100_weight_pct_str` to each A100. Using the unrounded shares gives `{python} HeterogeneousGpuCluster.h100_util_pct_str` utilization on each H100 and `{python} HeterogeneousGpuCluster.a100_util_pct_str` on each A100.
 
-**Systems lesson**: Heterogeneous inference clusters require capacity-weighted routing. Equal request volumes produce unbalanced load when hardware tiers have different service rates.
+**Systems lesson**: For requests of comparable cost, routing in proportion to service capacity equalizes utilization. Equal request rates leave the slower devices closer to saturation.
 
 :::
 

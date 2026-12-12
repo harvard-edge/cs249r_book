@@ -12,7 +12,13 @@ function markSlot(completed) {
   currentSlot.setAttribute('visibility', completed ? 'visible' : 'hidden');
   if (completed) currentSlot.setAttribute('x', 98 + 41 * (completed - 1));
 }
-const sticky=el('g',{'aria-hidden':'true'});sticky.append(el('rect',{x:0,y:42,width:99,height:204,fill:'#fff'}));ts.filter(t=>+t.getAttribute('x')===84).forEach(t=>sticky.append(t.cloneNode(true)));art.append(sticky);function pin(){if(stageNode)sticky.setAttribute('transform',`translate(${stageNode.scrollLeft*790/art.getBoundingClientRect().width},0)`);}
+const sticky=el('g',{'aria-hidden':'true'});sticky.append(el('rect',{x:0,y:42,width:99,height:204,fill:'#fff'}));ts.filter(t=>+t.getAttribute('x')===84).forEach(t=>sticky.append(t.cloneNode(true)));art.append(sticky);
+function pin() {
+  if (!stageNode) return;
+  // The Explore tab has no width while the reader views the static diagram.
+  const scale = art.getBoundingClientRect().width / art.viewBox.baseVal.width;
+  sticky.setAttribute('transform', `translate(${scale > 0 ? stageNode.scrollLeft / scale : 0},0)`);
+}
 const board=document.createElement('div');board.className=NAME+'-board';const live=[];for(let s=0;s<4;s++){const row=document.createElement('div'),label=document.createElement('strong');label.textContent=`GPU ${s} · saved activations`;row.append(label);const tiles=[];for(let m=0;m<4;m++){const tile=document.createElement('span');tile.textContent=`m${m+1}`;tile.dataset.activationStage=s;tile.dataset.micro=m;row.append(tile);tiles.push(tile);}board.append(row);live.push(tiles);}const proof=document.createElement('p');proof.className=NAME+'-proof';let stageNode=null,now=0,observer;
 function camera(i){visualCameraIndex=i;root.dataset.visualCameraIndex=String(i);if(stageNode)stageNode.scrollLeft=Math.max(0,(118.5+41*Math.max(0,i-1))*art.getBoundingClientRect().width/790-stageNode.clientWidth/2);pin();}
 const alive=(s,m,i)=>i>s+m&&i<=13-s-m;

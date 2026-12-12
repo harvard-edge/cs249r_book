@@ -1105,9 +1105,8 @@ A real deployment locates its own candidate configurations on a plane like that 
 # │ Show: The NET utility change for Group B (margin on the extra repaid loans
 # │       MINUS losses on the extra defaults) when its TPR is raised to Group
 # │       A's by threshold adjustment.
-# │ How: Rates from LoanFairness (the credit service worked example); loan
-# │      margin, default loss, and the FPR response are scenario assumptions.
-# │      A cost exists only when the marginal approvals skew toward default.
+# │ How: Apply the assumed margins, losses, and rate changes to Group B.
+# │      Weight its loss by its exact share of the LoanFairness cohort.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
@@ -1140,11 +1139,16 @@ class FairnessPrice:
     baseline_utility_per_applicant = price.baseline_utility
     loss_fraction_within_group = price.loss_fraction
     population_average_loss = price.population_average_loss
+    applicant_count = LoanFairness.a_total + LoanFairness.b_total
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(baseline_utility_per_applicant.to(USD).magnitude - 150.0) < 1e-6, "Baseline lending utility per Group B applicant should be $150.")
     check(net_change_per_applicant < 0 * USD, "The cost of fairness exists only when extra default losses exceed extra margin.")
     check(abs(loss_fraction_within_group - 0.50) < 1e-9, "Within-group utility loss should be 50 percent under the stated assumptions.")
+    check(
+        abs(minority_group_share - LoanFairness.b_total / applicant_count) < 1e-9,
+        "The population weight must match Group B's share of all applicants.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     repay_margin_usd_str = fmt_usd(repay_margin, precision=0, commas=True)
@@ -1166,7 +1170,7 @@ class FairnessPrice:
         f" - {group_b_fpr:.2f} \\times {1 - positive_base_rate:.2f} \\times \\${_grp(default_loss)}"
         f" = \\${_grp(baseline_utility_per_applicant)}"
     )
-    minority_share_pct_str = fmt_percent(round(minority_group_share, 2), precision=0, commas=False, style='prose')
+    applicant_count_str = fmt(applicant_count, precision=0, commas=True)
     positive_base_rate_pct_str = fmt_percent(positive_base_rate, precision=0, commas=False, style='prose')
 ```
 
@@ -1190,7 +1194,7 @@ class FairnessPrice:
     - Group B baseline utility evaluates the original expected payoff: `{python} FairnessPrice.baseline_utility_math` per applicant.
     - Evaluating the intervention requires counting both marginal terms: $\FiniteChange\text{Utility} = \FiniteChange\text{TPR} \times \text{Base Rate} \times \text{Loan Margin} - \FiniteChange\text{FPR} \times (1 - \text{Base Rate}) \times \text{Default Loss}$.
     - The added true-positive value is `{python} FairnessPrice.extra_tp_value_usd_str` per Group B applicant, while the added false-positive cost is `{python} FairnessPrice.extra_fp_cost_usd_str`, producing a net loss of `{python} FairnessPrice.net_loss_usd_str`.
-    - Dividing this `{python} FairnessPrice.net_loss_usd_str` net loss by the `{python} FairnessPrice.baseline_utility_usd_str` baseline yields a `{python} FairnessPrice.within_group_loss_pct_str` within-group utility loss. With Group B at `{python} FairnessPrice.minority_share_pct_str` of applicants, the population-average loss is `{python} FairnessPrice.population_average_loss_usd_str` per applicant; calculating an aggregate percentage also requires the other group's baseline utility.
+    - Dividing this `{python} FairnessPrice.net_loss_usd_str` net loss by the `{python} FairnessPrice.baseline_utility_usd_str` baseline yields a `{python} FairnessPrice.within_group_loss_pct_str` within-group utility loss. Only Group B's threshold changes. Multiplying the loss per Group B applicant by the group's share of the population (`{python} LoanFairness.b_total_str` of `{python} FairnessPrice.applicant_count_str` applicants) gives a loss of `{python} FairnessPrice.population_average_loss_usd_str` per applicant overall. Calculating an aggregate percentage also requires Group A's baseline utility.
 
 ```{=latex}
 \vspace*{-1.5ex}

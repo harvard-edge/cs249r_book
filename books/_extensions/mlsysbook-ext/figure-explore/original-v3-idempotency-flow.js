@@ -354,7 +354,7 @@ const spec = {
         "attempt": "Attempt a2",
         "request": "op_A · payload P",
         "timeout": "a1 timed out",
-        "unresolved": "a2 received stored result",
+        "unresolved": "path unused · a2 succeeded",
         "retained": "matched P → return result",
         "effect": "a1 effect committed",
         "result": "result retained",
@@ -429,7 +429,7 @@ const spec = {
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
         "timeout": "a1 timed out",
-        "unresolved": "a2 received stored result",
+        "unresolved": "path unused · a2 succeeded",
         "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
@@ -480,7 +480,7 @@ const spec = {
         "attempt": "Attempt a3",
         "request": "op_A · payload P2",
         "timeout": "a1 timed out",
-        "unresolved": "a2 received stored result",
+        "unresolved": "path unused · a2 succeeded",
         "retained": "available on retry",
         "effect": "a1 effect committed",
         "result": "result retained",
@@ -580,7 +580,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow 1 logical operation across 3 transport attempts to see how endpoint lookup commits once, deduplicates a timed-out retry, and rejects a mismatched payload.',scope:spec.scope,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow 1 logical operation across 3 transport attempts to see how endpoint lookup commits once, returns the stored result on retry, and rejects a mismatched payload.',scope:spec.scope,steps,render,transition});
  const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

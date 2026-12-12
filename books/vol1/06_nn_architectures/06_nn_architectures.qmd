@@ -812,7 +812,7 @@ $$
 
 **Preactivation** $\PreactivationVector^{(1)}$ (the weighted sums before the activation function is applied):
 \begin{gather*}
-\PreactivationVector^{(1)T} = (\HiddenActivation^{(0)}\WeightMatrix^{(1)})^T = \begin{bmatrix} 0.5{\times}0.8 + (-0.3)\times 0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 \\ 0.1{\times}0.8 + 0.8{\times}0.2 + (-0.4)\times 0.9 + 0.3{\times}0.1 \\ (-0.2)\times 0.8 + 0.4{\times}0.2 + 0.6{\times}0.9 + (-0.1)\times 0.1 \end{bmatrix}
+(\PreactivationVector^{(1)})^T = (\HiddenActivation^{(0)}\WeightMatrix^{(1)})^T = \begin{bmatrix} 0.5{\times}0.8 + (-0.3)\times 0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 \\ 0.1{\times}0.8 + 0.8{\times}0.2 + (-0.4)\times 0.9 + 0.3{\times}0.1 \\ (-0.2)\times 0.8 + 0.4{\times}0.2 + 0.6{\times}0.9 + (-0.1)\times 0.1 \end{bmatrix}
 = \begin{bmatrix} 0.59 \\ -0.09 \\ 0.45 \end{bmatrix}
 \end{gather*}
 **After ReLU**: $\HiddenActivation^{(1)} = [0.59, 0, 0.45]$ (negative values zeroed)
@@ -2353,7 +2353,7 @@ The fundamental state transition in @eq-rnn computes the current hidden state $\
 $$
 \RecurrentHiddenState_t = \LayerNonlinearity(\RecurrentStateWeights\RecurrentHiddenState_{t-1} + \RecurrentInputWeights\LayerInputVector_t + \RecurrentHiddenBias)
 $$ {#eq-rnn}
-where $\RecurrentHiddenState_t$ denotes the hidden state at time $\TimeStepIndex$, $\LayerInputVector_t$ denotes the input at time $\TimeStepIndex$, $\RecurrentStateWeights$ contains the recurrent weights, $\RecurrentInputWeights$ contains the input weights, $\RecurrentHiddenBias$ is the hidden-state bias vector, and $\LayerNonlinearity$ is the activation function. The equation uses column vectors; the later listings use row-major batched tensors, so their weight multiplications appear on the right. Unrolled across time (@fig-rnn, right), the loop becomes a chain of transitions $\RecurrentHiddenState_{t-1} \to \RecurrentHiddenState_t \to \RecurrentHiddenState_{t+1}$ in which every link reuses the same recurrent weight matrix $\RecurrentStateWeights$, so no step can begin until the one before it has finished.
+where $\RecurrentHiddenState_t$ denotes the hidden state at time $\TimeStepIndex$, $\LayerInputVector_t$ denotes the input at time $\TimeStepIndex$, $\RecurrentStateWeights$ contains the recurrent weights, $\RecurrentInputWeights$ contains the input weights, $\RecurrentHiddenBias$ is the hidden-state bias vector, and $\LayerNonlinearity$ is the activation function. The equation uses column vectors. The later listings store each example as a row, so they multiply on the right by the transposes of these weight matrices. Unrolled across time (@fig-rnn, right), the loop becomes a chain of transitions $\RecurrentHiddenState_{t-1} \to \RecurrentHiddenState_t \to \RecurrentHiddenState_{t+1}$ in which every link reuses the same recurrent weight matrix $\RecurrentStateWeights$, so no step can begin until the one before it has finished.
 
 ```{python}
 #| echo: false
@@ -2475,11 +2475,11 @@ node[fill=white,pos=0.50,inner sep=1pt]{$\mathbf{W}_{\text{hh}}$}++(180:2.5)|-(2
 
 Unfolding the recurrent loop across $\SequenceLength$ steps reveals the algorithmic properties of recurrence. Parameter count remains independent of sequence length $\SequenceLength$ because the weight matrices $\RecurrentStateWeights$ and $\RecurrentInputWeights$ are shared across all time steps. However, feeding each state into the next establishes a loop-carried dependency: step $\TimeStepIndex$ cannot evaluate $\RecurrentHiddenState_t$ until step $\TimeStepIndex-1$ finishes producing $\RecurrentHiddenState_{t-1}$. This dependency forms a critical path of length $\mathcal{O}(\SequenceLength)$ serial operations that prevents hardware accelerators from parallelizing across the sequence dimension.
 
-This sequential structure produces different memory characteristics in inference and in training. During streaming inference, an RNN evaluates one step at a time, discarding prior raw inputs and retaining only the current hidden state. State memory overhead remains strictly $\mathcal{O}(\HiddenDimension)$ in the hidden dimension $\HiddenDimension$, regardless of whether the sequence spans 10 or 10,000 steps. In contrast, training via backpropagation through time (BPTT)\index{Backpropagation!through time (BPTT)} [@werbos1990backpropagation] unrolls the graph across the entire sequence of length $\SequenceLength$. Computing gradients via the chain rule requires evaluating the Jacobian product across all intermediate transitions:
+This sequential structure produces different memory characteristics in inference and in training. During streaming inference, an RNN evaluates one step at a time, discarding prior raw inputs and retaining only the current hidden state. State memory overhead remains strictly $\mathcal{O}(\HiddenDimension)$ in the hidden dimension $\HiddenDimension$, regardless of whether the sequence spans 10 or 10,000 steps. In contrast, training via backpropagation through time (BPTT)\index{Backpropagation!through time (BPTT)} [@werbos1990backpropagation] unrolls the graph across the entire sequence of length $\SequenceLength$. For a loss that depends only on the final state, we write the loss derivatives as row vectors. The chain rule multiplies the Jacobians in reverse time order, with the last transition on the left and the first on the right.
 $$
 \frac{\partial \LossFunction}{\partial \RecurrentHiddenState_0} = \frac{\partial \LossFunction}{\partial \FinalRecurrentHiddenState} \prod_{t=1}^{\SequenceLength} \frac{\partial \RecurrentHiddenState_t}{\partial \RecurrentHiddenState_{t-1}}
 $$
-Ordinary BPTT retains the intermediate activations $\RecurrentHiddenState_1, \RecurrentHiddenState_2, \dots, \FinalRecurrentHiddenState$ for these Jacobian products. This retained-state scheme converts an $\mathcal{O}(\HiddenDimension)$ runtime state into an $\mathcal{O}(\SequenceLength \cdot \HiddenDimension)$ training footprint; recomputing saved intermediates trades additional work for memory. Because every factor in the product combines activation derivatives with $\RecurrentStateWeights$, the backpropagated signal attenuates or amplifies exponentially over long horizons, preventing a plain RNN from learning dependencies across more than a few dozen time steps unless the recurrence gives the state a selective bypass around $\RecurrentStateWeights$.
+Ordinary BPTT retains the intermediate activations $\RecurrentHiddenState_1, \RecurrentHiddenState_2, \dots, \FinalRecurrentHiddenState$ for these Jacobian products. This retained-state scheme converts an $\mathcal{O}(\HiddenDimension)$ runtime state into an $\mathcal{O}(\SequenceLength \cdot \HiddenDimension)$ training footprint; recomputing saved intermediates trades additional work for memory. Because every factor in the product combines activation derivatives with $\RecurrentStateWeights$, successive transitions can shrink or amplify the gradient, making long-range dependencies difficult to learn. A path that bypasses $\RecurrentStateWeights$ lets the gradient avoid these repeated multiplications.
 
 ### Gated recurrence {#sec-network-architectures-evolution-sequence-processing-d809}
 
@@ -3268,7 +3268,7 @@ class AttentionMemory:
 
 **Math**:
 
-1.  **Matrix size**: The attention score matrix $(\AttentionQueryMatrix\AttentionKeyMatrix^T)$ has dimensions $\SequenceLength{\times}\SequenceLength$ per head, across $\AttentionHeadCount$ heads (`{python} AttentionMemory.num_heads_str` heads in this example).
+1.  **Matrix size**: The unscaled attention score matrix $(\AttentionQueryMatrix\AttentionKeyMatrix^T)$ has dimensions $\SequenceLength{\times}\SequenceLength$ per head, across $\AttentionHeadCount$ heads (`{python} AttentionMemory.num_heads_str` heads in this example).
 2.  **Elements**: `{python} AttentionMemory.seq_len_str` $\times$ `{python} AttentionMemory.seq_len_str` $\times$ `{python} AttentionMemory.num_heads_str` heads = `{python} AttentionMemory.elements_str` elements.
 3.  **Memory**: At FP16 (`{python} AttentionMemory.bytes_per_element_value_str` bytes/element): `{python} AttentionMemory.elements_str` $\times$ `{python} AttentionMemory.bytes_per_element_value_str` bytes = `{python} AttentionMemory.single_layer_gb_str`.
 4.  **Retained layers**: `{python} AttentionMemory.single_layer_gb_str` per layer $\times$ `{python} AttentionMemory.num_layers_str` retained layers = `{python} AttentionMemory.total_gb_str`.
@@ -4438,12 +4438,11 @@ The architecture therefore breaks the single-device assumption that holds for sm
 # │
 # │ Goal: Illustrate the "Capacity Wall" for large-scale recommendation.
 # │ Show: That one embedding table can consume about 60% of A100 memory.
-# │ How: Compare table size to GPU capacity in GB to motivate capacity planning.
+# │ How: Compare table and device bytes before rounding either for display.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim import Hardware
-from mlsysim.fmt import fmt_int, fmt, check, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_qty_int
 
 class CapacityWall:
     """
@@ -4460,26 +4459,29 @@ class CapacityWall:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     table_memory = table.table_bytes
-    # The prose shows the reader `table size / nominal capacity = share`,
-    # dividing decimal GB by the vendor-labeled 80 GB capacity.
-    utilization_pct = table.labeled_share * 100
+    capacity_share = table.capacity_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(50 <= utilization_pct <= 70, f"Capacity-wall example should consume roughly 60% of an 80 GB A100, got {utilization_pct:.1f}%.")
+    check(
+        table.tables == 1 and table_memory <= a100_capacity < 2 * table_memory, "One embedding table must fit while two exceed the device capacity."
+    )
+    check(0.59 < capacity_share < 0.60, f"Expected the item table to occupy just under 60% of modeled capacity, got {capacity_share:.1%}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cw_num_items_str = fmt_count(num_items, scale="M", commas=False)
     cw_embed_dim_str = fmt(embed_dim, precision=0, commas=False)
     cw_bytes_per_param_str = fmt_int(bytes_per_param.to(byte).magnitude)
     cw_table_gb_str = fmt_memory(table_memory, unit=GB, precision=1, commas=False)
-    cw_utilization_pct_str = fmt_percent(round(utilization_pct) / 100, precision=0, commas=False, style='prose')
+    cw_utilization_pct_str = fmt_percent(capacity_share, precision=1, commas=False, style="prose")
     a100_mem_gb_str = fmt_memory_capacity(a100_capacity, unit=GiB, precision=0, commas=False)
+    a100_capacity_bytes_str = fmt_qty_int(a100_capacity, byte)
+    a100_capacity_gb_str = fmt_memory(a100_capacity, unit=GB, precision=1, commas=False)
 
 # Note: Use CapacityWall.cw_num_items_str directly.
 ```
 
 ::: {.column-margin}
-![](images/svg/nn_architectures_capacity_wall.svg){width="100%" fig-alt="Two memory bars against a red 80 GB A100 capacity line: the 51.2 GB item table fits, the 102.4 GB item-plus-user pair crosses it."}
+![](images/svg/nn_architectures_capacity_wall.svg){width="100%" fig-alt="A red line marks the modeled capacity of 85.9 GB for the A100 labeled 80 GB. The 51.2 GB item bar stops short of the line, and the 102.4 GB item-plus-user bar extends past it."}
 
 *One embedding table fits an 80 GB A100; a second breaches the capacity wall.*
 :::
@@ -4494,7 +4496,7 @@ class CapacityWall:
 2.  **Vector size**: `{python} CapacityWall.cw_embed_dim_str` elements.
 3.  **Precision**: FP32 (`{python} CapacityWall.cw_bytes_per_param_str` bytes per element).
 4.  **Table size**: `{python} CapacityWall.cw_num_items_str` items $\times$ `{python} CapacityWall.cw_embed_dim_str` $\times$ `{python} CapacityWall.cw_bytes_per_param_str` bytes ≈ `{python} CapacityWall.cw_table_gb_str`.
-5.  **Capacity share**: `{python} CapacityWall.cw_table_gb_str` $\div$ `{python} CapacityWall.a100_mem_gb_str` = `{python} CapacityWall.cw_utilization_pct_str` of device capacity.
+5.  **Capacity share**: For the A100 labeled `{python} CapacityWall.a100_mem_gb_str`, the model uses `{python} CapacityWall.a100_capacity_bytes_str`, or about `{python} CapacityWall.a100_capacity_gb_str`. Dividing the table size by this capacity in the same units gives `{python} CapacityWall.cw_utilization_pct_str`.
 6.  **Two-table check**: Two tables at `{python} CapacityWall.cw_utilization_pct_str` each exceed 100 percent of device capacity.
 
 **Systems insight**: A single embedding table for one feature (items) already consumes `{python} CapacityWall.cw_utilization_pct_str` of an `{python} CapacityWall.a100_mem_gb_str` A100 GPU. Adding a user table of the same size means the embedding tables no longer fit on a single `{python} CapacityWall.a100_mem_gb_str` accelerator, motivating table compression, off-device memory, or partitioning across devices. Because DLRM is capacity bound, the primary systems question is where the embedding state can physically reside rather than how many FLOP/s the accelerator can deliver.

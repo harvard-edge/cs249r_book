@@ -152,7 +152,7 @@
     const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact',
       title: 'Why does alternating forward and backward reduce saved activations?',
       intro: 'Follow each microbatch through forward and backward, and watch its saved activation remain live until its backward consumer completes.',
-      scope: 'The 4-stage (p = 4), 8-microbatch (m = 8) 1F1B pipeline schedule across 22 equal schematic time slots (6 idle bubble slots per stage, bubble fraction (p − 1)/(m + p − 1) = 3/11 ≈ 27%). Interleaving backward passes in steady state caps peak retained microbatch activations at [4, 3, 2, 1] across GPU 0–GPU 3 instead of 8 per stage under GPipe.',
+      scope: 'The 1F1B schedule uses 4 stages (N_PP = 4) and 8 microbatches (m = 8). Each stage idles for 6 of 22 equal slots, giving a bubble fraction of (N_PP − 1)/(m + N_PP − 1) = 3/11 ≈ 27%. Interleaving backward passes limits peak retained activations to [4, 3, 2, 1] microbatches on GPUs 0–3. GPipe would retain all 8 per stage.',
       steps,
       render(index, {stage, details}) {
         current = index;

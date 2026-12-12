@@ -593,6 +593,8 @@ class ValidateCommand:
         ],
         "figures": [
             Scope("captions", "_run_figures"),
+            Scope("explore-bindings", "_run_explore_bindings", default=False,
+                  note="check Explore enrollments and player digests before rendering"),
             Scope("caption-heads", "_run_mitpress_caption_head_style",
                   note="fig-cap/tbl-cap/lst-cap use **Bold Title**: Explanation"),
             Scope("div-syntax", "_run_figure_div_syntax"),
@@ -3940,6 +3942,19 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
+
+    def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
+        """Report outdated Explore inputs before the book falls back to static figures."""
+        from tools.scripts.compile_figure_explore import check_bindings
+
+        start = time.time()
+        try:
+            count, problems = check_bindings(root.resolve())
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            count = 0
+            problems = [("books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json", str(exc))]
+        issues = [ValidationIssue(path, 1, "explore-binding", message) for path, message in problems]
+        return self._result("explore-bindings", "Explore chapter and player bindings", count, issues, start)
 
     def _run_figures(self, root: Path) -> ValidationRunResult:
         """figures --scope captions: flag figures missing a caption or alt text.

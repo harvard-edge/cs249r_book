@@ -6,16 +6,18 @@ const drafts=Array.from({length:4},(_,j)=>group(140+28*j,150,26,44,153+28*j,176,
 rejected.g.append(art.querySelector('line[x1="350"][y1="222"]'));
 // The source's standard lane and schematic timing comparison remain a reference, not a clock model.
 const moving=svg('g',{'aria-hidden':'true'});art.append(moving);const verifyFill=svg('rect',{x:257,y:151,width:0,height:42,fill:'#1F407A','fill-opacity':.18,'data-motion-object':'true'});target.after(verifyFill);
-const readout=document.createElement('p');readout.className=NAME+'-proof';const formula=document.createElement('p');formula.className=NAME+'-formula';formula.textContent='Exact stochastic verification uses acceptance probability min(1, p(token)/q(token)); at the first rejection, draw from max(p − q, 0) normalized over the vocabulary. The decisions in this example are given. No probability samples are simulated.';let stageNode,now=0,observer;
+const readout=document.createElement('p');readout.className=NAME+'-proof';const formula=document.createElement('p');formula.className=NAME+'-formula';
+formula.textContent='For the same prefix, p_θ is the target distribution and q_φ is the draft distribution. Accept each proposal with probability min(1, p_θ(token)/q_φ(token)). At the first rejection, draw from max(p_θ − q_φ, 0) normalized over the vocabulary. This trace supplies the outcomes without simulating probability draws.';
+let stageNode,now=0,observer;
 const steps=[
 ['Begin with the existing prefix','In the top lane, standard decoding requires 4 sequential target passes (streaming target weights 4 times) to emit 4 tokens. In the bottom lane, speculative decoding starts from the same prefix with 0 new tokens emitted.'],
-['Propose draft T1','The small draft model executes its 1st fast autoregressive step to propose candidate token T1 from draft distribution q(T1 | prefix). A draft is an unverified candidate, not yet an emitted token.'],
+['Propose draft T1','The draft model samples candidate token T1 from its distribution q_φ given the prefix. T1 awaits verification before the server can emit it.'],
 ['Propose draft T2','Conditioned on the prefix and candidate T1, the draft model runs its 2nd fast step to propose candidate token T2 (2 of 4 draft positions proposed).'],
 ['Propose draft T3','Conditioned on the prefix and candidates T1, T2, the draft model runs its 3rd fast step to propose candidate token T3 (3 of 4 draft positions proposed).'],
 ['Propose draft T4','Conditioned on T1–T3, the draft model completes the K = 4 draft window by proposing candidate token T4. All 4 gray draft cells T1–T4 are now ready for parallel verification.'],
-['Verify all four positions','The large target model runs 1 parallel forward pass (target pass: verify T1–T4), streaming target weights once to evaluate target probabilities p across all 4 drafted positions simultaneously.'],
-['Accept the prefix; reject T4','Applying the exact acceptance test min(1, p/q) left to right accepts the 3 green tokens T1, T2, and T3 in order, but rejects red crossed-out draft T4 at position 4.'],
-['Draw the corrected token','Using the target logits already computed at position 4 during the single verification pass, the sampler draws 1 corrected token T4′ from the normalized residual max(p − q, 0) without an extra target pass.'],
+['Verify all four positions','The target model evaluates its distribution p_θ at all 4 drafted positions in one parallel forward pass. Each position uses the prefix and the drafts before it.'],
+['Accept the prefix and reject T4','The sampler checks each proposal from left to right. At each position it accepts with probability min(1, p_θ/q_φ), using the target and draft probabilities of that token. In this round T1, T2 and T3 pass, and T4 fails.'],
+['Draw the corrected token','The sampler uses the target logits already computed at position 4 to draw T4′ from the normalized residual max(p_θ − q_φ, 0). No extra target pass is needed.'],
 ['Continue from the accepted prefix and correction','The speculative round commits 4 exact-distribution tokens (T1, T2, T3, T4′) using 4 draft steps and 1 target verification pass. The green interval illustrates a saving only if drafting, verification, and correction together take less time than 4 sequential target passes. The trace counts passes and supplies no durations.']
 ].map(([label,description])=>({label,description}));
 function camera(i){visualCameraIndex=i;root.dataset.visualCameraIndex=String(i);if(stageNode){const x=i>=5?340:150+28*Math.max(0,i-1);stageNode.scrollLeft=Math.max(0,x*art.getBoundingClientRect().width/760-stageNode.clientWidth/2);}}

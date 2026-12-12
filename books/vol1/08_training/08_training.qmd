@@ -3,7 +3,7 @@ number-offset: [7]
 quiz: training_quizzes.json
 concepts: training_concepts.yml
 engine: jupyter
-notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \ClusterNodeCount, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostPower, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \LayerSavedTensorCount, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StandardNormalCumulativeDistribution, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TensorCoreAccumulatorMatrix, \TensorCoreLeftInput, \TensorCoreOutputMatrix, \TensorCoreRightInput, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroVector]
+notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \ClusterNodeCount, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostPower, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StandardNormalCumulativeDistribution, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TensorCoreAccumulatorMatrix, \TensorCoreLeftInput, \TensorCoreOutputMatrix, \TensorCoreRightInput, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroVector]
 ---
 
 # Model Training {#sec-model-training}
@@ -818,7 +818,7 @@ Each GPT-2 layer performs attention computations that exemplify dense matrix mul
 **Attention matmuls** ($\AttentionQueryMatrix\AttentionKeyMatrix^T$ and the product of the attention probabilities with $\AttentionValuesMatrix$):
 \begin{gather*}
 \AttentionScoreOperations = `{python} GPT2Compute.mac_factor_str` \times \BatchSize \times \AttentionHeadCount \times \SequenceLength \times \SequenceLength \times \AttentionHeadDimension
-= `{python} GPT2Compute.attn_qk_billion_str` \text{ billion FLOPs}
+\approx `{python} GPT2Compute.attn_qk_billion_str` \text{ billion FLOPs}
 \\
 \AttentionValuesOperations = \AttentionScoreOperations;\quad
 \text{pair total} \approx `{python} GPT2Compute.attn_pair_billion_str` \text{ billion FLOPs}
@@ -992,15 +992,15 @@ While momentum smooths gradient direction, it does not address the different sca
 
 ##### Adam optimization {#sec-model-training-adam-optimization-5c42}
 
-Adam\index{Adam optimizer!convergence properties}\index{Adam optimizer!Kingma and Ba}[^fn-adam-optimizer-memory] combines the benefits of both momentum and RMSprop: momentum's gradient smoothing addresses noisy updates, while RMSprop's adaptive scaling handles parameter-specific step sizes. This combination maintains two moving averages for each parameter. Here $\AdamFirstMoment_t$ and $\AdamSecondMoment_t$ are the first- and second-moment buffers, $\AdamMomentDecayRate_1$ and $\AdamMomentDecayRate_2$ are their decay factors, $\LearningRate$ is the learning rate, and $\NumericalStabilityConstant$ is the numerical-stability constant in the denominator:
+Adam\index{Adam optimizer!convergence properties}\index{Adam optimizer!Kingma and Ba}[^fn-adam-optimizer-memory] combines the benefits of both momentum and RMSprop: momentum's gradient smoothing addresses noisy updates, while RMSprop's adaptive scaling handles parameter-specific step sizes. Adam maintains two moving averages per parameter, both initially zero. For one weight $\ModelWeight_t$ at step $\OptimizerStepIndex \ge 1$, let $\LossGradient_t = \partial \LossFunction/\partial \ModelWeight_t$ denote its loss gradient. The first moment $\AdamFirstMoment_t$ averages these gradients and the second moment $\AdamSecondMoment_t$ averages their squares. The decay factors $\AdamMomentDecayRate_1$ and $\AdamMomentDecayRate_2$ lie in $[0,1)$. The learning rate $\LearningRate$ sets the step size, and $\NumericalStabilityConstant > 0$ keeps the denominator positive.
 \begin{gather*}
-\AdamFirstMoment_t = \AdamMomentDecayRate_1 \AdamFirstMoment_{t-1} + (1-\AdamMomentDecayRate_1)\nabla \LossFunction(\ModelParameters_t)
+\AdamFirstMoment_t = \AdamMomentDecayRate_1 \AdamFirstMoment_{t-1} + (1-\AdamMomentDecayRate_1)\LossGradient_t
 \\[0.5ex]
-\AdamSecondMoment_t = \AdamMomentDecayRate_2 \AdamSecondMoment_{t-1} + (1-\AdamMomentDecayRate_2)\big(\nabla \LossFunction(\ModelParameters_t)\big)^2
+\AdamSecondMoment_t = \AdamMomentDecayRate_2 \AdamSecondMoment_{t-1} + (1-\AdamMomentDecayRate_2)\LossGradient_t^2
 \\[0.5ex]
 \AdamBiasCorrectedFirstMoment_t = \frac{\AdamFirstMoment_t}{1-\AdamMomentDecayRate_1^t}, \qquad \AdamBiasCorrectedSecondMoment_t = \frac{\AdamSecondMoment_t}{1-\AdamMomentDecayRate_2^t}
 \\[0.5ex]
-\ModelParameters_{t+1} = \ModelParameters_t - \LearningRate \frac{\AdamBiasCorrectedFirstMoment_t}{\sqrt{\AdamBiasCorrectedSecondMoment_t} + \NumericalStabilityConstant}
+\ModelWeight_{t+1} = \ModelWeight_t - \LearningRate \frac{\AdamBiasCorrectedFirstMoment_t}{\sqrt{\AdamBiasCorrectedSecondMoment_t} + \NumericalStabilityConstant}
 \end{gather*}
 
 ```{python}
@@ -1046,7 +1046,7 @@ class AdamMemory:
 
 Because both buffers begin at zero, their running averages start out too low, and the third line of the update corrects that startup bias by scaling them up, an adjustment that fades as training proceeds.
 
-Maintaining both moment buffers triples the parameter-plus-optimizer-state footprint because the training system must allocate two persistent state tensors ($\AdamFirstMoment_t$ and $\AdamSecondMoment_t$) alongside the parameter tensors. For a `{python} AdamMemory.params_str`-parameter model, those auxiliary vectors alone add `{python} AdamMemory.adam_overhead_mb_str` beyond weight storage.
+Maintaining both moment buffers triples the parameter-plus-optimizer-state footprint because the training system must allocate two persistent state tensors alongside the parameter tensors, one storing each weight's $\AdamFirstMoment_t$ and one storing its $\AdamSecondMoment_t$. For a `{python} AdamMemory.params_str`-parameter model, those auxiliary vectors alone add `{python} AdamMemory.adam_overhead_mb_str` beyond weight storage.
 
 ```{python}
 #| echo: false
@@ -1245,19 +1245,19 @@ Optimizer memory, once quantified, fixes what each update must read and write. I
 #| pdf-right-comment: false
 #| html-comment-delimiter: "▷"
 \begin{algorithm}
-\caption{Adam parameter update (one optimizer step)}
+\caption{Adam update for one weight}
 \begin{algorithmic}
-\Require gradient $\LossGradient_{\OptimizerStepIndex} = \nabla\LossFunction(\ModelParameters_{\OptimizerStepIndex})$; step $\OptimizerStepIndex$; rate $\LearningRate$; decays $\AdamMomentDecayRate_1,\AdamMomentDecayRate_2$; constant $\NumericalStabilityConstant$
-\Ensure updated parameter $\ModelParameters_{\OptimizerStepIndex+1}$; moment buffers $\AdamFirstMoment_{\OptimizerStepIndex}, \AdamSecondMoment_{\OptimizerStepIndex}$ carried to the next step
+\Require weight $\ModelWeight_{\OptimizerStepIndex}$, gradient $\LossGradient_{\OptimizerStepIndex}$, previous moments $\AdamFirstMoment_{\OptimizerStepIndex-1}, \AdamSecondMoment_{\OptimizerStepIndex-1}$; step $\OptimizerStepIndex \ge 1$; rate $\LearningRate$; decays $\AdamMomentDecayRate_1,\AdamMomentDecayRate_2$; constant $\NumericalStabilityConstant$
+\Ensure updated weight $\ModelWeight_{\OptimizerStepIndex+1}$; moments $\AdamFirstMoment_{\OptimizerStepIndex}, \AdamSecondMoment_{\OptimizerStepIndex}$ carried to the next step
 \State $\AdamFirstMoment_{\OptimizerStepIndex} \gets \AdamMomentDecayRate_1 \AdamFirstMoment_{\OptimizerStepIndex-1} + (1-\AdamMomentDecayRate_1)\, \LossGradient_{\OptimizerStepIndex}$ \Comment{first moment (momentum)}
 \State $\AdamSecondMoment_{\OptimizerStepIndex} \gets \AdamMomentDecayRate_2 \AdamSecondMoment_{\OptimizerStepIndex-1} + (1-\AdamMomentDecayRate_2)\, \LossGradient_{\OptimizerStepIndex}^2$ \Comment{uncentered second moment}
 \State $\AdamBiasCorrectedFirstMoment_{\OptimizerStepIndex} \gets \AdamFirstMoment_{\OptimizerStepIndex} / (1-\AdamMomentDecayRate_1^{\OptimizerStepIndex})$; $\AdamBiasCorrectedSecondMoment_{\OptimizerStepIndex} \gets \AdamSecondMoment_{\OptimizerStepIndex} / (1-\AdamMomentDecayRate_2^{\OptimizerStepIndex})$ \Comment{bias correction}
-\State $\ModelParameters_{\OptimizerStepIndex+1} \gets \ModelParameters_{\OptimizerStepIndex} - \LearningRate\, \AdamBiasCorrectedFirstMoment_{\OptimizerStepIndex} / (\sqrt{\AdamBiasCorrectedSecondMoment_{\OptimizerStepIndex}} + \NumericalStabilityConstant)$ \Comment{parameter update}
+\State $\ModelWeight_{\OptimizerStepIndex+1} \gets \ModelWeight_{\OptimizerStepIndex} - \LearningRate\, \AdamBiasCorrectedFirstMoment_{\OptimizerStepIndex} / (\sqrt{\AdamBiasCorrectedSecondMoment_{\OptimizerStepIndex}} + \NumericalStabilityConstant)$ \Comment{parameter update}
 \end{algorithmic}
 \end{algorithm}
 ```
 
-Beyond the 3$\times$ parameter-plus-state capacity footprint established above, Steps 1 and 2 of @algo-adam-update impose a memory-bandwidth bottleneck. The update consists of elementwise operations with an arithmetic intensity below $1\text{ FLOP/byte}$. In FP32, updating each parameter requires reading four tensors ($\LossGradient_t, \ModelParameters_t, \AdamFirstMoment_{t-1}, \AdamSecondMoment_{t-1}$) and writing three ($\AdamFirstMoment_t, \AdamSecondMoment_t, \ModelParameters_{t+1}$), streaming `{python} GPT2Optimizer.adam_update_bytes_str` across the memory bus for roughly a dozen arithmetic operations. Because matrix execution units (such as Tensor Cores) sit idle during this memory-bound phase, high-performance training systems use fused optimizer kernels to combine moment updates, bias correction, and weight writes into a single kernel launch per parameter group, minimizing round-trips through device memory.
+Beyond the 3$\times$ parameter-plus-state capacity footprint established above, Steps 1 and 2 of @algo-adam-update impose a memory-bandwidth bottleneck. The update consists of elementwise operations with an arithmetic intensity below $1\text{ FLOP/byte}$. In FP32, updating each weight requires reading four values ($\LossGradient_t, \ModelWeight_t, \AdamFirstMoment_{t-1}, \AdamSecondMoment_{t-1}$) and writing three ($\AdamFirstMoment_t, \AdamSecondMoment_t, \ModelWeight_{t+1}$), streaming `{python} GPT2Optimizer.adam_update_bytes_str` across the memory bus for roughly a dozen arithmetic operations. Because matrix execution units (such as Tensor Cores) sit idle during this memory-bound phase, high-performance training systems use fused optimizer kernels to combine moment updates, bias correction, and weight writes into a single kernel launch per parameter group, minimizing round-trips through device memory.
 
 #### Reducing optimizer memory {#sec-model-training-optimizer-memory-training-loop-4383}
 
@@ -4535,7 +4535,7 @@ class MixedPrecisionThroughputCost:
 
 ::: {#nbk-training-gpt-2-mixed-precision-throughput-cost .callout-notebook title="GPT-2 mixed precision throughput and cost"}
 
-**Problem**: Holding utilization fixed, how much faster and cheaper is GPT-2 XL's run on one H100 when its matrix products run in BF16 instead of in 32-bit formats?
+**Problem**: Holding utilization fixed, how much time and rental cost could GPT-2 XL save on one H100 by running matrix products in BF16 instead of in 32-bit formats? This estimate assumes a schedule that fits in memory for each precision. Even the mixed-precision run in the preceding example exceeds capacity if the entire batch stays resident at once.
 
 **Peak rates by path**: FP32 on scalar units `{python} MixedPrecisionThroughputCost.rate_fp32_str`; TF32 on Tensor Cores `{python} MixedPrecisionThroughputCost.rate_tf32_str`; BF16 on Tensor Cores `{python} MixedPrecisionThroughputCost.rate_bf16_str`.
 
@@ -4547,7 +4547,7 @@ class MixedPrecisionThroughputCost:
 
 **Quality check**: The comparison is valid only if a controlled validation run shows that the BF16 recipe meets the same acceptance criteria as the 32-bit baseline. The scenario does not assume a particular difference in perplexity, the standard validation measure for language models, which falls as predictions of held-out text improve.
 
-**Systems insight**: The peak ratios, `{python} MixedPrecisionThroughputCost.bf16_over_tf32_mult_str` over TF32 and `{python} MixedPrecisionThroughputCost.bf16_over_fp32_mult_str` over FP32, bound the gain rather than predict it. Holding utilization fixed assumes that every part of the step speeds up with the matrix units, but elementwise kernels, optimizer updates, and input waits do not run on Tensor Cores, so by Amdahl's law the measured speedup is smaller. A real decision requires measured throughput, billing, and quality validation for the target workload.
+**Systems insight**: The peak ratios, `{python} MixedPrecisionThroughputCost.bf16_over_tf32_mult_str` over TF32 and `{python} MixedPrecisionThroughputCost.bf16_over_fp32_mult_str` over FP32, bound the gain under the fixed-utilization assumption. Elementwise kernels, optimizer updates, and input waits do not run on Tensor Cores. By Amdahl's law, the more time these stages take, the smaller the speedup from faster matrix products alone. A deployment decision requires measured throughput, billing, and quality validation for the target workload.
 
 :::
 
@@ -5446,7 +5446,7 @@ Both techniques reduce activation-memory requirements without adding hardware, t
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Infrastructure, Scenarios
 from mlsysim.core.units import GB, GiB, USD, hour
-from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_percent, fmt_time, fmt_usd, MarkdownStr
+from mlsysim.fmt import check, fmt, fmt_count, fmt_display_math, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_percent, fmt_time, fmt_usd
 
 class GradientAccumulation:
     """Resident versus accumulated effective batch for GPT-2 XL on H100s."""
@@ -5502,15 +5502,15 @@ class GradientAccumulation:
     ideal_time_ratio_mult_str = fmt_multiple(round(ideal_time_ratio), precision=0, commas=False)
     accum_steps_count_str = fmt(accum_steps, precision=0, commas=False)
     h100_mem_capacity_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
-    local_grad_eqn_str = MarkdownStr(
-        rf"\frac{{1}}{{{accum_steps}}}\sum_{{j=1}}^{{{accum_steps}}} "
+    local_grad_eq = fmt_display_math(
+        rf"\nabla \BatchLoss = \frac{{1}}{{{accum_steps}}}\sum_{{j=1}}^{{{accum_steps}}} "
         rf"\left[\frac{{1}}{{{micro_batch}}}\sum_{{i=1}}^{{{micro_batch}}} "
-        rf"\nabla \mathcal{{L}}(x_{{ji}})\right]"
+        r"\nabla \LossFunction(\ModelInput_{ji})\right]"
     )
-    global_grad_eqn_str = MarkdownStr(
-        rf"\frac{{1}}{{{gpus_accum}}}\sum_{{r=1}}^{{{gpus_accum}}} "
-        rf"\nabla \mathcal{{L}}_{{\text{{local}}}}^{{(r)}}, \qquad "
-        rf"B = {gpus_accum} \times {batch_per_gpu} = {effective_batch}"
+    global_grad_eq = fmt_display_math(
+        rf"\nabla \FullBatchLoss = \frac{{1}}{{{gpus_accum}}}\sum_{{\text{{accelerators}}}} "
+        r"\nabla \BatchLoss, \qquad "
+        rf"\BatchSize = {gpus_accum} \times {batch_per_gpu} = {effective_batch}"
     )
 ```
 
@@ -5537,15 +5537,13 @@ Each accelerator defers AllReduce, the gradient sum across accelerators, until i
 - Communication: both configurations synchronize once per `{python} GradientAccumulation.effective_batch_str`-sequence update, but participant count and topology differ
 - Equal-work cost: `{python} GradientAccumulation.accum_total_usd_str` either way at `{python} GradientAccumulation.gpu_hourly_rate_usd_per_hr_str` per accelerator, before utilization and communication effects
 
-**Why this works**: Under the equivalence conditions stated above, averaged per-example gradients are additive. Each accelerator first accumulates a local gradient over its `{python} GradientAccumulation.batch_per_gpu_str` examples:
-$$
-`{python} GradientAccumulation.local_grad_eqn_str`
-$$
+**Why this works**: Under the equivalence conditions stated above, averaged per-example gradients are additive. Each accelerator first computes the gradient of its local mean loss $\BatchLoss$ over its `{python} GradientAccumulation.batch_per_gpu_str` examples:
 
-AllReduce then averages those local gradients across `{python} GradientAccumulation.gpus_accum_str`, producing the global effective batch:
-$$
-`{python} GradientAccumulation.global_grad_eqn_str`
-$$
+`{python} GradientAccumulation.local_grad_eq`
+
+Summing the local gradients with AllReduce and dividing by the accelerator count gives the gradient of the full batch loss $\FullBatchLoss$ across `{python} GradientAccumulation.gpus_accum_str`.
+
+`{python} GradientAccumulation.global_grad_eq`
 
 **Operational comparison**
 

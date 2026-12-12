@@ -4,7 +4,7 @@
 const L = {
   title: 'What changes ownership in Ulysses AllToAll?',
   intro: 'Trace how 2 AllToAll transposes switch 16 token-head tiles across 4 ranks from sequence-sharded rows to head-sharded columns and back.',
-  scope: 'DeepSpeed Ulysses context parallelism with S = 4 tokens (t0–t3), h = 4 attention heads (h0–h3), and c = 4 ranks (R0–R3), forming 16 (t, h) tiles. AllToAll transposes per-rank tensor ownership from sequence-sharded [S/c, h, d_head] ([1, 4, d_head], 1 token × 4 heads per rank) to head-sharded [S, h/c, d_head] ([4, 1, d_head], 4 tokens × 1 head per rank) and back. Requires compatible head divisibility (h divisible by c, with no GQA KV-head replication shown).',
+  scope: 'DeepSpeed Ulysses distributes S = 4 tokens (t0–t3) and N_heads = 4 attention heads (h0–h3) across c = 4 ranks (R0–R3). Each of the 16 tiles has a token index t and a head index h. AllToAll changes the shape on each rank from [S/c, N_heads, d_head] (1 token × 4 heads) to [S, N_heads/c, d_head] (4 tokens × 1 head). The inverse exchange restores the original shape. Each head has width d_head. This example assumes that c divides both S and N_heads and that no KV heads are replicated.',
   lanes: ['Sequence-sharded input', 'Head-sharded attention', 'Sequence-sharded output'],
   steps: [
     {
