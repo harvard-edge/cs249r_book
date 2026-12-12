@@ -74,3 +74,23 @@ def test_explicit_volume_must_contain_requested_sources(tmp_path, capsys):
     ok, summary = check(tmp_path, capsys, "json", "--vol1")
     assert not ok
     assert "No .json files" in summary["message"]
+
+
+def test_only_quarto_scaffolding_does_not_count_as_a_chapter(tmp_path, capsys):
+    (tmp_path / "index.qmd").write_text("# Landing")
+    partials = tmp_path / "_includes"
+    partials.mkdir()
+    (partials / "sample.qmd").write_text("Fragment")
+    ok, report = check(tmp_path, capsys, "code", "--scope", "lego-units", str(tmp_path))
+    assert not ok
+    assert "No .qmd files" in report["message"]
+
+
+def test_parent_directory_does_not_hide_manuscript_inputs(tmp_path, capsys):
+    root = tmp_path / "_build" / "books"
+    chapter = root / "vol1" / "01_intro"
+    chapter.mkdir(parents=True)
+    (chapter / "01_intro.qmd").write_text("# Introduction")
+    ok, report = check(root, capsys, "code", "--scope", "lego-units", "--vol1")
+    assert ok
+    assert report["runs"][0]["files_checked"] == 1

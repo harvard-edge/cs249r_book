@@ -289,6 +289,16 @@ volume. A group with only opt-in checks needs `--scope NAME` or `--all-scopes`.
 Empty selections, missing files and unknown scopes return an error. Use
 `./binder/binder check GROUP help` to see the available checks.
 
+Use `./binder/binder format TARGET --check PATH` to preview formatting without
+writing to the manuscript. Use `format TARGET --help` to see available options.
+With no paths, formatters cover the book. A misspelled option or missing file
+stops the command before it edits any files. The Python formatter leaves
+displayed examples alone unless you supply `--include-display`.
+
+The notation checks validate registered names in chapter math and quizzes.
+Only chapter sources use the per-chapter `notation-local` list. Define any
+quiz-specific symbols in the question so students can solve it on its own.
+
 ### Where to change Binder
 
 | Responsibility | Location |
@@ -297,7 +307,8 @@ Empty selections, missing files and unknown scopes return an error. Use
 | Command selection and build arguments | `binder/cli/main.py` |
 | Configuration, chapter discovery and process control | `binder/cli/core/` |
 | Rendering and output checks | `binder/cli/commands/build.py` |
-| Check groups, input selection and reporting | `binder/cli/commands/validate.py` |
+| Check groups and reporting | `binder/cli/commands/validate.py` |
+| Check targets and volume selection | `binder/cli/commands/_validation_targets.py` |
 | Individual source checks and rendered-text comparisons | `binder/cli/checks/` and `binder/tools/audit/fmt/` |
 | Regression tests and sample inputs | `binder/tests/` |
 

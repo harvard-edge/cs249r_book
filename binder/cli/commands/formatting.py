@@ -52,7 +52,7 @@ class FormatCommand:
 
     def run(self, args: List[str]) -> bool:
         """Entry point — parse args and dispatch."""
-        if not args or args[0] in ("help", "-h", "--help"):
+        if not args or args[0] == "help" or any(arg in ("-h", "--help") for arg in args):
             self._print_help()
             return True
 
@@ -62,10 +62,12 @@ class FormatCommand:
             self._print_help()
             return False
 
-        # Remaining args are file paths or flags
-        rest = args[1:]
-        include_display = "--include-display" in rest
-        files, check_only = self._parse_rest(rest)
+        # Reject the entire request before a formatter can fall back to all chapters.
+        try:
+            files, check_only, include_display = self._parse_rest(target, args[1:])
+        except ValueError as exc:
+            console.print(f"[red]{_rich_escape(str(exc))}[/red]")
+            return False
 
         if target == "all":
             return self._run_all(files, check_only)
@@ -90,18 +92,23 @@ class FormatCommand:
     # Argument helpers
     # ------------------------------------------------------------------
 
-    def _parse_rest(self, rest: List[str]) -> tuple:
-        """Parse remaining args into (file_list, check_only)."""
-        check_only = False
-        files: List[str] = []
+    @staticmethod
+    def _parse_rest(target: str, rest: List[str]) -> tuple[List[str], bool, bool]:
+        """Validate flags and explicit paths before dispatching any formatter."""
+        files = []
+        check_only = include_display = False
         for arg in rest:
             if arg in ("--check", "-c"):
                 check_only = True
+            elif arg == "--include-display" and target == "python":
+                include_display = True
             elif arg.startswith("-"):
-                pass  # ignore unknown flags gracefully
+                raise ValueError(f"Unknown option for format {target}: {arg}")
+            elif not arg or not (Path(arg).is_dir() or (arg.endswith(".qmd") and Path(arg).is_file())):
+                raise ValueError(f"Expected an existing QMD file or directory: {arg}")
             else:
                 files.append(arg)
-        return files, check_only
+        return files, check_only, include_display
 
     def _resolve_files(self, file_args: List[str]) -> List[Path]:
         """Resolve file arguments to a list of QMD paths."""
@@ -398,6 +405,8 @@ class FormatCommand:
             return True
 
         cmd = [sys.executable, str(script)]
+        if check_only:
+            cmd.append("--check")
         if include_display:
             cmd.append("--include-display")
         cmd.extend(str(f) for f in qmd_files)
@@ -429,10 +438,10 @@ class FormatCommand:
             console.print("[green]divs: No files to process[/green]")
             return True
 
-        mode = "--check" if check_only else "-f"
+        options = ["--check"] if check_only else []
         modified = [
             path for path in qmd_files
-            if subprocess.run([sys.executable, str(script), mode, str(path)],
+            if subprocess.run([sys.executable, str(script), *options, "-f", str(path)],
                               capture_output=True, text=True).returncode != 0
         ]
         return self._report_modified("divs", modified, check_only)
@@ -449,25 +458,18 @@ class FormatCommand:
             return False
 
         mode = "--check" if check_only else "--fix"
-        if file_args:
-            cmd = [sys.executable, str(script), mode]
-            for f in file_args:
-                cmd.extend(["-f", f])
-        else:
-            content_dir = self.config_manager.book_dir
-            cmd = [sys.executable, str(script), mode, "-d", str(content_dir)]
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode == 0:
-            console.print("[green]tables: All files clean[/green]")
-            return True
-        else:
-            if result.stdout:
-                for line in result.stdout.strip().splitlines()[:10]:
-                    console.print(f"  [yellow]{line}[/yellow]")
-            console.print(f"[yellow]tables: Issues found (exit {result.returncode})[/yellow]")
-            return False
+        # The grid-table script accepts only one file or directory per run.
+        # Repeating -f would silently check just the last path.
+        clean = True
+        for path in map(Path, file_args or [self.config_manager.book_dir]):
+            selector = "-d" if path.is_dir() else "-f"
+            cmd = [sys.executable, str(script), mode, selector, str(path.resolve())]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode:
+                clean = False
+                console.print(f"[yellow]tables: {_rich_escape(str(path))} (exit {result.returncode})[/yellow]")
+                console.print((result.stderr or result.stdout).strip(), markup=False)
+        return clean
 
     def _run_prettify(self, file_args: List[str], check_only: bool) -> bool:
         """Prettify pipe tables (align columns)."""
