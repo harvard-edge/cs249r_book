@@ -24,7 +24,9 @@ except ImportError:  # pragma: no cover - package-relative import path
 
 CELL_START = re.compile(r"^```\{python\}")
 CELL_END = re.compile(r"^```\s*$")
-CLASS_DEF = re.compile(r"\bclass\s+([A-Za-z_]\w*)")
+CLASS_DEF = re.compile(r"^class\s+([A-Za-z_]\w*)", re.MULTILINE)
+# Most chapter cells identify the four stages without a literal LEGO banner.
+LOAD_HEADER = re.compile(r"^\s*#.*\b1\.\s*LOAD\b", re.MULTILINE)
 OUTPUT_HEADER = re.compile(r"#.*\b4\.\s*OUTPUT\b")
 SECTION_HEADER = re.compile(r"^\s*#.*\b\d+\.\s+[A-Z]")
 ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*=")
@@ -76,7 +78,7 @@ def audit_file(path: Path) -> list[Violation]:
 
     for start_line, cell in _python_cells(lines):
         cell_text = "\n".join(line for _, line in cell)
-        if "LEGO" not in cell_text:
+        if "LEGO" not in cell_text and not LOAD_HEADER.search(cell_text):
             continue
 
         class_match = CLASS_DEF.search(cell_text)
