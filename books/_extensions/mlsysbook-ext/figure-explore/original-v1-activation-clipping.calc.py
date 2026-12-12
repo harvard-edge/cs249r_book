@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Provenance and numeric verification for original-v1-activation-clipping.js.
 
-Computes exact UINT8 scale, clipped share, quantization RMSE, clipping RMSE, and
-total RMSE from the canonical Wu et al. (2020) ResNet-50 layer1.0.conv2 post-ReLU
-activation profile (books/vol1/10_model_compression/data/wu2020_resnet50_activation_profile.csv)
-and verifies MLSysIM's affine UINT8 scale formula (Scenarios.Uint8RangeMinusOneToThree).
+Computes the UINT8 scale and estimates clipped share, quantization RMSE,
+clipping RMSE, and total RMSE from the digitized bin centers of Wu et al.
+(2020), ResNet-50 layer1.0.conv2 after ReLU. The check compares the embedded
+profile with the chapter CSV and the scale with MLSysIM's affine UINT8 grid.
 """
 from __future__ import annotations
 
@@ -20,8 +20,6 @@ REPO = HERE.parents[3]
 CSV_PATH = REPO / "books/vol1/10_model_compression/data/wu2020_resnet50_activation_profile.csv"
 JS_PATH = HERE / "original-v1-activation-clipping.js"
 
-sys.path.insert(0, str(REPO / "books/shared/python"))
-sys.path.insert(0, str(REPO / "mlsysim/src"))
 sys.path.insert(0, str(REPO / "mlsysim"))
 
 from mlsysim import Scenarios  # noqa: E402
@@ -54,7 +52,8 @@ def load_profile() -> tuple[list[dict[str, float | int]], dict[str, float]]:
 
 
 def evaluate_threshold(bins: list[dict[str, float | int]], beta: float) -> dict[str, float | int]:
-    ref = Scenarios.Uint8RangeMinusOneToThree.variant(alpha=ALPHA, beta=beta, q_min=Q_MIN, q_max=Q_MAX)
+    ref = Scenarios.Uint8RangeMinusOneToThree.variant(alpha=ALPHA, beta=beta)
+    assert (ref.qmin, ref.qmax) == (Q_MIN, Q_MAX)
     scale = float(ref.scale)
     assert math.isclose(scale, (beta - ALPHA) / (Q_MAX - Q_MIN), rel_tol=1e-12)
     assert int(ref.zero_point) == 0

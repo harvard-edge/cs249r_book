@@ -24,12 +24,13 @@ from .. import calibration as cal
 from ...core.types import Quantity
 from ...models.types import TransformerWorkload
 from ...physics.transformer import calc_transformer_decode_flops
+from ...physics.serving import calc_speculative_expected_tokens
 from ...physics.memory import _storage_bytes
 from ...hardware.types import HardwareNode
 from .base import BaseOptimizer, ForwardModel
 from ._decode import decode_step as _decode_step
 from ...core._validation import (
-    validate_at_least,
+    validate_count,
     validate_nonnegative,
     validate_positive,
     validate_range,
@@ -233,15 +234,15 @@ class ServingModel(ForwardModel):
         for decoder in (model, draft_model):
             if decoder is not None and decoder.inference_flops is not None and decoder.inference_flops_tokens != 1:
                 raise ValueError(f"{decoder.name}: autoregressive serving requires per-token inference_flops")
-        validate_at_least(seq_len, 1, f"seq_len ({seq_len})")
-        validate_at_least(batch_size, 1, f"batch_size ({batch_size})")
+        validate_count(seq_len, f"seq_len ({seq_len})")
+        validate_count(batch_size, f"batch_size ({batch_size})")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
-        validate_at_least(cached_prefix_len, 0, "cached_prefix_len")
+        validate_count(cached_prefix_len, "cached_prefix_len", minimum=0)
         if cached_prefix_len >= seq_len:
             raise ValueError(f"cached_prefix_len ({cached_prefix_len}) must be < seq_len ({seq_len})")
         validate_range(draft_acceptance_rate, 0.0, 1.0, "draft_acceptance_rate")
         if prefill_chunk_tokens is not None:
-            validate_at_least(prefill_chunk_tokens, 1, "prefill_chunk_tokens")
+            validate_count(prefill_chunk_tokens, "prefill_chunk_tokens")
         validate_positive(network_bandwidth.to("B/s"), "network_bandwidth")
         validate_positive(hardware.memory.capacity, "prefill memory capacity")
         validate_positive((decode_hardware or hardware).memory.capacity, "decode memory capacity")
@@ -339,13 +340,7 @@ class ServingModel(ForwardModel):
                 layer_overhead_ms=layer_overhead_ms,
             ).latency
 
-            # Expected tokens per step via geometric series (Leviathan et al., 2023):
-            # E[accepted] = alpha*(1 - alpha^K)/(1 - alpha), plus 1 bonus token
-            alpha = draft_acceptance_rate
-            if alpha < 1.0:
-                expected_tokens = 1 + alpha * (1 - alpha**K) / (1 - alpha)
-            else:
-                expected_tokens = 1 + K  # perfect acceptance
+            expected_tokens = calc_speculative_expected_tokens(draft_acceptance_rate, K)
 
             # Effective ITL
             t_decode_per_token = (t_draft_phase + t_verify) / expected_tokens
@@ -831,12 +826,11 @@ class ContinuousBatchingModel(ForwardModel):
         >>> bool(r.feasible and r.max_active_requests <= 8 and r.throughput_tokens_per_sec > 0)
         True
         """
-        from ...core._validation import validate_at_least, validate_range
         from ...physics import calc_expected_paged_kv_tokens
 
-        validate_at_least(max_seq_len, 1, "max_seq_len")
-        validate_at_least(max_batch_size, 1, "max_batch_size")
-        validate_at_least(page_size, 1, "page_size")
+        validate_count(max_seq_len, "max_seq_len")
+        validate_count(max_batch_size, "max_batch_size")
+        validate_count(page_size, "page_size")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
         if mean_request_tokens is None:
@@ -1073,8 +1067,8 @@ class WeightStreamingModel(ForwardModel):
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")
-        validate_at_least(seq_len, 1, "seq_len")
-        validate_at_least(batch_size, 1, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(batch_size, "batch_size")
         validate_positive(efficiency, "efficiency")
         validate_range(efficiency, 0.0, 1.0, "efficiency")
 
@@ -1369,7 +1363,7 @@ class InferenceScalingModel(ForwardModel):
         >>> bool(b.tokens_generated == 2*a.tokens_generated and b.total_reasoning_time > a.total_reasoning_time)
         True
         """
-        validate_at_least(reasoning_steps, 0, "reasoning_steps")
+        validate_count(reasoning_steps, "reasoning_steps", minimum=0)
         # Use ServingModel internally to get per-step latency
         serving = ServingModel()
         serving_result = serving.solve(

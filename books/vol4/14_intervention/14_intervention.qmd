@@ -1086,6 +1086,7 @@ class InterventionCeilingRoot:
     radicand = (partial.ceiling_root**2).to(second**2)
     v_max = partial.speed_ceiling.to(meter / second)
     v_knee = partial.jerk_plateau_speed.to(meter / second)
+    d_wait = partial.delay_travel.to(meter)  # travel before braking at aisle speed
     v_rigid = partial.rigid_speed_ceiling.to(meter / second)  # ideal zero-distance braking bound
     b_da = complete.ceiling_lead_time.to(second)
     v_max_da = complete.speed_ceiling.to(meter / second)
@@ -1102,6 +1103,8 @@ class InterventionCeilingRoot:
     )
     check(v_max > v_knee, "The design in-loop row must sit on the quadratic branch.")
     check(InterventionTakeoverBudget.ceil_ool < v_knee, "The out-of-loop row must sit on the cubic branch.")
+    check(abs((d_wait - v_aisle * (tau + t_in)).to(meter).magnitude) < 1e-12, "Wait travel must exclude dispatch to admission.")
+    check(d_avail < d_wait < AISLE.d_clear, "Travel exceeds the clearance left after the fixed allowances.")
     check(v_rigid < v_aisle, "Even instantaneous braking must not admit the aisle speed.")
     check(abs(v_rigid.magnitude - 1.232) < 5e-4, f"rigid-braking ceiling: {v_rigid}")
 
@@ -1117,6 +1120,7 @@ class InterventionCeilingRoot:
     root_str = fmt(radicand.magnitude**0.5, precision=4, commas=False)
     v_max_str = fmt_velocity(v_max, unit=meter / second, precision=3)
     v_knee_str = fmt_velocity(v_knee, unit=meter / second, precision=3)
+    d_wait_str = fmt_length(d_wait, unit=meter, precision=2)
     v_rigid_str = fmt_velocity(v_rigid, unit=meter / second, precision=2)
     v_aisle_str = fmt_velocity(v_aisle, unit=meter / second, precision=1)
     v_max_da_str = fmt_velocity(v_max_da, unit=meter / second, precision=3)
@@ -1137,7 +1141,7 @@ class InterventionCeilingRoot:
 
 **Result**: $\SpeedBound =$ `{python} InterventionCeilingRoot.v_max_str`, the design in-loop row of @tbl-14-teleop-stability; instantaneous braking would raise it only to `{python} InterventionCeilingRoot.v_rigid_str`.
 
-**Systems insight**: Even a perfect brake leaves the ceiling below the `{python} InterventionCeilingRoot.v_aisle_str` aisle speed, because the travel during $\PrebrakeDelay + \SupervisoryTakeoverLatency$ alone exceeds the clear distance at that speed. The waiting term of $\StoppingDistance \le \ClearDistance$ sets the request speed, so faster brakes cannot buy back a slow human; adding the `{python} InterventionCeilingRoot.delta_da_str` admission allocation to $\FullSpeedTravelTime$ lowers the root to `{python} InterventionCeilingRoot.v_max_da_str`.
+**Systems insight**: At the `{python} InterventionCeilingRoot.v_aisle_str` aisle speed, the base travels `{python} InterventionCeilingRoot.d_wait_str` during $\PrebrakeDelay + \SupervisoryTakeoverLatency$. Only `{python} InterventionCeilingRoot.d_avail_str` m remains after the fixed allowances, so even instantaneous braking would come too late. Adding the `{python} InterventionCeilingRoot.delta_da_str` admission allocation to $\FullSpeedTravelTime$ lowers the speed ceiling to `{python} InterventionCeilingRoot.v_max_da_str`.
 
 :::
 
@@ -2319,7 +2323,7 @@ These authority rules turn the event log into a checkable contract. The same syn
 ### Causal masking and recovery eligibility {#sec-intervention-recovery-eligibility}
 
 If a training pipeline feeds an entire rescued episode into behavioral cloning without filtering, the policy learns to imitate the autonomous drift that caused the near-miss, the enforcer's synthetic blend spline, and the operator's initial startled oscillations. The curation rules of @sec-data-intervention-recovery prevent that contamination by deciding which logged samples may train a policy: drift commands are quarantined, drift states are relabeled only by an automated expert, and only stabilized, reviewed recovery is admitted. Each rule keys on a timestamp that the authority record supplies, so a logging system that records intervention episodes for downstream policy retraining must preserve controller ownership, target meaning, and declared sample eligibility. This chapter's conservative direct-imitation policy applies **causal intervention masking**\index{Causal intervention masking} to that record. Its optimization objective over recorded trajectories is formulated as:
-$$\MaskedImitationLoss(\ModelParameters) = \mathbb{E}_{(\MechanicalPlantState, \ImitationTargetCommand, \CausalInterventionMask) \sim \MaskedImitationDataset} \left[ \sum_{k=0}^{\BehaviorCloningHorizon} \CausalInterventionMask(\ControlSampleIndex) \cdot \PerSampleLoss\left(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex)\right) \right]$$ {#eq-intervention-causal-masking-loss}
+$$\MaskedImitationLoss(\ModelParameters) = \mathbb{E}_{(\MechanicalPlantState, \ImitationTargetCommand, \CausalInterventionMask) \sim \MaskedImitationDataset} \left[ \sum_{k=0}^{\BehaviorCloningHorizon-1} \CausalInterventionMask(\ControlSampleIndex) \cdot \PerSampleLoss\left(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex)\right) \right]$$ {#eq-intervention-causal-masking-loss}
 where $\PerSampleLoss(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex))$ denotes the policy prediction loss (such as mean squared error across action chunks or score-matching denoising loss for diffusion policies), $\CausalInterventionMask(\ControlSampleIndex) \in \{0, 1\}$ is a binary causal mask, and $\ImitationTargetCommand(\ControlSampleIndex)$ is the supervised training target, each evaluated at that sample's logged hardware timestamp.
 
 The supervision target carries its own symbol because the command admitted and dispatched to the hardware ($\CertifiedControlAction$ of the evidence tuple) is not automatically the training signal. Every logged state keeps its chronological position in $\MaskedImitationDataset$, while its target $\ImitationTargetCommand(\TimeInstant)$ and mask $\CausalInterventionMask(\TimeInstant)$ depend on the physical regime of the recording interval, chosen from the logged fields or supplied by an expert as the interval list below states. Deterministic authority transitions stamped by the safety microcontroller establish controller ownership, while empirical stabilization criteria, task-validity checks, and the availability of expert labels determine which samples receive $\CausalInterventionMask(\TimeInstant) = 1$.

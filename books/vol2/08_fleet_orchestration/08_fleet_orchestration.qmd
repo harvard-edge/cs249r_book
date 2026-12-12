@@ -3438,6 +3438,7 @@ class DebugValueCalc:
 
     allocated_before = a100_80_count * a100_80_alloc_before + a100_40_count * a100_40_alloc_before + v100_count * v100_alloc_before
     allocated_after = a100_80_count * a100_80_alloc_after + a100_40_count * a100_40_alloc_after + v100_count * v100_alloc_after
+    allocation_only_share = allocated_after * a100_80_eff_before / debug_cluster
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -3447,7 +3448,7 @@ class DebugValueCalc:
     check(
         abs(debug_cluster * debug_util_after - allocated_after * a100_80_eff_after) < 1e-8, "After-policy active count must reconcile with the pools."
     )
-    check(0 < debug_util_before < debug_util_after <= 1, "The policy must raise the active share.")
+    check(0 < debug_util_before < allocation_only_share < debug_util_after <= 1, "Both allocation and activity must contribute to the gain.")
     check(abs(debug_recovered * debug_util_before - debug_productive_gain) < 1e-8, "Replacement capacity must supply the same active hours.")
     check(large_job_total_gpus == 1200, "Large-job demand should match scenario")
     check(medium_job_total_gpus == 256, "Medium-job demand should match scenario")
@@ -3479,6 +3480,7 @@ class DebugValueCalc:
     pending_jobs_str = fmt(pending_jobs, precision=0, commas=False)
     large_job_peak_memory_str = fmt_memory(large_job_peak_memory, unit=GB, precision=0, commas=False)
     a100_80_alloc_before_pct_str = fmt_percent(a100_80_alloc_before, precision=0, commas=False, style='symbol')
+    allocation_only_pct_str = fmt_percent(allocation_only_share, precision=2, style="prose")
     active_before_prose_str = fmt_percent(a100_80_eff_before, precision=0, style="prose")
     active_after_prose_str = fmt_percent(a100_80_eff_after, precision=0, style="prose")
     a100_80_eff_before_pct_str = fmt_percent(a100_80_eff_before, precision=0, commas=False, style='symbol')
@@ -3518,7 +3520,9 @@ Across those three pools, only `{python} DebugValueCalc.a100_80_count_str` carry
 
 :::
 
-To isolate the effect of allocation, assume that every pool spends the same fraction of its allocated time active within each period. That fraction rises from `{python} DebugValueCalc.active_before_prose_str` to `{python} DebugValueCalc.active_after_prose_str` with backfilling. For each pool, multiply its GPU count by its allocated fraction and then by that period's active fraction. Sum the resulting active GPU-equivalents and divide by the cluster size to obtain the fleet's active share (@tbl-fleet-orchestration-debug-results).
+The policy changes both allocation and activity. Assume that within each period every pool spends the same fraction of its allocated time active. Multiply each pool's GPU count by its allocated fraction and then by that period's active fraction. Sum the active GPU-equivalents and divide by the cluster size to obtain the fleet's active share (@tbl-fleet-orchestration-debug-results).
+
+To isolate the effect of allocation, apply the new allocations while holding activity at `{python} DebugValueCalc.active_before_prose_str` of allocated time. The fleet's active share would reach `{python} DebugValueCalc.allocation_only_pct_str`. Raising activity to `{python} DebugValueCalc.active_after_prose_str` of allocated time accounts for the rest of the modeled gain.
 
 | **Pool**         |                                                           **Before**                                                          |                                                          **After**                                                          |                       **Change**                       |
 |:-----------------|:-----------------------------------------------------------------------------------------------------------------------------:|:---------------------------------------------------------------------------------------------------------------------------:|:------------------------------------------------------:|

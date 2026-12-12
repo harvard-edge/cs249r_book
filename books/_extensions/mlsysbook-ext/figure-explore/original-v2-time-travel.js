@@ -40,11 +40,6 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
     if (text != null) n.textContent = text;
     return n;
   };
-  const transfers = [
-    [0, 2, 'c1 c2 c3 c4 · available by noon'],
-    [1, 3, 'c5…c10 · later evidence'],
-    [3, 2, '10 rejected for noon']
-  ];
   const board = make('div', 'v2b-board');
   const lanes = L.lanes.map((label, i) => {
     const lane = make('section', 'v2b-lane');
@@ -77,10 +72,15 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
   const overlay = document.createElementNS(NS, 'g');
   const focusGuard = document.createElementNS(NS, 'rect');
   Object.entries({ x: 24, y: 20, width: 632, height: 282, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
-  art.append(overlay, focusGuard);
+  // The source boxes sit inside a translated group. Trace them in that frame.
+  const timeline = art.querySelector('g[transform="translate(0,6)"]');
+  if (!timeline) throw Error('Timeline geometry changed; review required');
+  timeline.append(overlay);
+  art.append(focusGuard);
   let mounted = false;
 
-  const positions = [[[200, 104], [195, 255]], [[465, 104], [455, 255]], [[455, 255], [195, 255]]];
+  // The rejection travels along the click row, below both feature values.
+  const joinRow = 286;
 
   function liveArt(index) {
     overlay.replaceChildren();
@@ -104,7 +104,7 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         const copy = c.cloneNode(true);
         copy.setAttribute('r', '5');
         copy.setAttribute('cx', String(170 + i * 20));
-        copy.setAttribute('cy', '286');
+        copy.setAttribute('cy', joinRow);
         copy.dataset.joinMember = 'noon';
         overlay.append(copy);
       });
@@ -114,7 +114,7 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         const copy = c.cloneNode(true);
         copy.setAttribute('r', '5');
         copy.setAttribute('cx', String(370 + i * 20));
-        copy.setAttribute('cy', '286');
+        copy.setAttribute('cy', joinRow);
         copy.dataset.joinMember = 'midnight';
         copy.dataset.invalidAdditionToNoon = String(i >= 4);
         if (index === 3 && i >= 4) {
@@ -184,34 +184,34 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
           copy.dataset.motionObject = 'true';
           copy.dataset.copyOf = c.dataset.event;
           overlay.append(copy);
-          return { copy, x: +c.getAttribute('cx'), y: +c.getAttribute('cy') + 6, dx: (to === 1 ? 170 : 370) + i * 20 };
+          return { copy, x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), dx: (to === 1 ? 170 : 370) + i * 20 };
         });
         onFrame(p => {
           root.dataset.animationProgress = String(p);
           for (const o of moving) {
             o.copy.setAttribute('cx', String(o.x + (o.dx - o.x) * p));
-            o.copy.setAttribute('cy', String(o.y + (286 - o.y) * p));
+            o.copy.setAttribute('cy', String(o.y + (joinRow - o.y) * p));
           }
           const center = moving.reduce((sum, o) => sum + o.x + (o.dx - o.x) * p, 0) / moving.length;
           source.scrollLeft = Math.max(0, center * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
         });
         return;
       }
-      const transfer = transfers[Math.max(0, to - 1)], pos = positions[Math.max(0, to - 1)];
       overlay.replaceChildren();
       const packet = document.createElementNS(NS, 'g');
       packet.dataset.motionObject = 'true';
       const rect = document.createElementNS(NS, 'rect');
-      Object.entries({ x: -77, y: -16, width: 154, height: 32, rx: 3, fill: '#fee2e2', stroke: '#dc2626', 'stroke-width': 2 }).forEach(([k, v]) => rect.setAttribute(k, v));
+      Object.entries({ x: -77, y: -10, width: 154, height: 20, rx: 3, fill: '#fee2e2', stroke: '#dc2626', 'stroke-width': 2 }).forEach(([k, v]) => rect.setAttribute(k, v));
       const label = document.createElementNS(NS, 'text');
       Object.entries({ x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#991b1b' }).forEach(([k, v]) => label.setAttribute(k, v));
-      label.textContent = transfer[2];
+      label.textContent = '10 rejected for noon';
       packet.append(rect, label);
       overlay.append(packet);
       onFrame(p => {
         root.dataset.animationProgress = String(p);
-        packet.setAttribute('transform', `translate(${pos[0][0] + (pos[1][0] - pos[0][0]) * p},${pos[0][1] + (pos[1][1] - pos[0][1]) * p})`);
-        source.scrollLeft = Math.max(0, (pos[0][0] + (pos[1][0] - pos[0][0]) * p) * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
+        const x = 460 * (1 - p) + 200 * p;
+        packet.setAttribute('transform', `translate(${x},${joinRow})`);
+        source.scrollLeft = Math.max(0, x * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
       });
     }
   });

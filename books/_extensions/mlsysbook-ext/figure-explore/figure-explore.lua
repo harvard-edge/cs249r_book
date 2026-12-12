@@ -25,19 +25,23 @@ local function configure(meta)
   local movement, hold = milliseconds('movement-ms', 1), milliseconds('reading-pause-ms', 0)
   if movement and hold then playback = {movement=movement, hold=hold} end
 end
-local source_valid = {}
+local source_digests = {}
 local function warn(message)
   io.stderr:write('[figure-explore] WARNING: '..message..'; retaining static figure.\n')
 end
 local function current_source(lesson)
-  if source_valid[lesson.source] ~= nil then return source_valid[lesson.source] end
-  local path = extension_dir .. '/../../../' .. lesson.source:gsub('^books/', '')
-  local f = io.open(path, 'r')
-  if not f then source_valid[lesson.source]=false;return false end
-  local text=f:read('*a');f:close()
-  text=text:gsub('%s+data%-explore%-key="[^"]*"',''):gsub('%s+data%-explore="[^"]*"','')
-  source_valid[lesson.source] = pandoc.utils.sha1(text) == lesson.source_sha1
-  return source_valid[lesson.source]
+  -- Cache the chapter digest, not the first figure's verdict. Different
+  -- lessons in one chapter may have been reviewed at different revisions.
+  if not source_digests[lesson.source] then
+    local path = extension_dir .. '/../../../' .. lesson.source:gsub('^books/', '')
+    local f = io.open(path, 'r')
+    if not f then return false end
+    local text = f:read('*a')
+    f:close()
+    text = text:gsub('%s+data%-explore%-key="[^"]*"',''):gsub('%s+data%-explore="[^"]*"','')
+    source_digests[lesson.source] = pandoc.utils.sha1(text)
+  end
+  return source_digests[lesson.source] == lesson.source_sha1
 end
 local function current_bundle(lesson)
   if not lesson.bundle or not lesson.bundle_sha1 or not lesson.lesson_sha1 then return false end

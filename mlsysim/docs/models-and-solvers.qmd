@@ -64,10 +64,10 @@ These models answer the question *"What happens if I run this exact setup?"*
 ### Domain 4: Fleet (Multi-Node Coordination)
 | Model | Key Inputs | Key Outputs | Best For |
 |:------|:-----------|:------------|:---------|
-| [**`DistributedModel`**](api/solvers.DistributedModel.qmd) | model, fleet, tp/pp/dp sizes | scaling efficiency, comm overhead | "How many GPUs do I actually need?" |
-| [**`MoERoutingModel`**](api/solvers.MoERoutingModel.qmd) | sparse model, batch, seq_len, EP | active experts, routed bytes, all-to-all | "How much does hot-expert imbalance cost?" |
-| [**`ReliabilityModel`**](api/solvers.ReliabilityModel.qmd) | fleet, job_duration | MTBF, failure probability | "Will my training job complete?" |
-| [**`OrchestrationModel`**](api/solvers.OrchestrationModel.qmd) | fleet, arrival_rate, avg_duration | avg_wait_time, utilization | "How busy is my cluster?" |
+| [**`DistributedModel`**](api/solvers.DistributedModel.qmd) | model, fleet, tp_size, pp_size, ep_size | parallelism (including derived DP size), scaling_efficiency | "How many GPUs do I actually need?" |
+| [**`MoERoutingModel`**](api/solvers.MoERoutingModel.qmd) | sparse model, batch_size, seq_len, ep_size | active experts, routed bytes, all-to-all | "How much does hot-expert imbalance cost?" |
+| [**`ReliabilityModel`**](api/solvers.ReliabilityModel.qmd) | fleet, job_duration_hours | fleet_mtbf, failure_probability | "Will my training job complete?" |
+| [**`OrchestrationModel`**](api/solvers.OrchestrationModel.qmd) | fleet, arrival_rate_jobs_per_day, avg_job_duration_days | avg_wait_time_days, cluster_utilization | "How busy is my cluster?" |
 
 ### Domain 5: Ops (Economics, Sustainability & Safety)
 | Model | Key Inputs | Key Outputs | Best For |
@@ -93,12 +93,12 @@ Beyond single-node and datacenter fleet models, `mlsysim.solvers` exports specia
 
 ## 2. Analysis Solvers (The Math Engine)
 
-These solvers answer the question *"What exact number do I need to hit my target?"*
+Sensitivity analysis compares changes to one input at a time. Synthesis works backward from a time budget to resource requirements.
 
 | Solver | Key Inputs | Key Outputs | Best For |
 |:-------|:-----------|:------------|:---------|
-| [**`SensitivitySolver`**](api/solvers.SensitivitySolver.qmd) | model, hardware, perturbation_pct | sensitivities, binding_constraint | "Which parameter should I invest in?" |
-| [**`SynthesisSolver`**](api/solvers.SynthesisSolver.qmd) | model, target_latency | required_bw, required_flops | "What hardware do I need for this SLA?" |
+| [**`SensitivitySolver`**](api/solvers.SensitivitySolver.qmd) | model, hardware, perturbation_pct | sensitivities, binding_constraint | "Which input has the largest effect on latency?" |
+| [**`SynthesisSolver`**](api/solvers.SynthesisSolver.qmd) | model, target_latency | required_bw, required_flops | "What rates does one forward pass require?" |
 
 ---
 
@@ -169,7 +169,9 @@ print(f"BW sensitivity:     {sensitivity.sensitivities['memory_bandwidth']:+.3f}
 print(f"FLOPS sensitivity:  {sensitivity.sensitivities['peak_flops']:+.3f}")
 ```
 
-### The hardware a 50ms SLA requires
+### Resource bounds for a 50 ms forward pass
+
+At batch size one, allow the full time budget for a single read of the weights and for compute. A serving estimate needs additional inputs, including context length and KV cache precision.
 
 ```{python}
 from mlsysim import Models
@@ -182,5 +184,5 @@ synthesis = SynthesisSolver().solve(
     precision="fp16"
 )
 print(f"Required bandwidth: {synthesis.required_bw.to('TB/s'):~.2f}")
-print(f"Required FLOPS:     {synthesis.required_flops.to('TFLOPs/s'):~.1f}")
+print(f"Required peak:      {synthesis.required_flops.to('TFLOPs/s'):~.1f}")
 ```

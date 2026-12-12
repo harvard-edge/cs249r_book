@@ -23,7 +23,11 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 28, y: 24, width: 776, height: 284, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
-  art.append(overlay, moving, focusGuard);
+  // Keep highlights and moving gradients in the same coordinates as the lanes.
+  const timeline = art.querySelector('g[transform="translate(0,4)"]');
+  if (!timeline) throw Error('Timeline geometry changed; review required');
+  timeline.append(overlay, moving);
+  art.append(focusGuard);
 
   const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#14294e', attrs = {}) => {
     const g = el('g', { 'data-object': label, ...attrs });
@@ -139,7 +143,11 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
       if (index >= 9) {
         overlay.append(el('rect', { x: 724, y: 54, width: 90, height: 48, rx: 3, fill: index === 10 ? '#dcfce7' : 'none', 'fill-opacity': index === 10 ? '0.35' : '0', stroke: index === 10 ? '#16a34a' : '#1F407A', 'stroke-width': 2.6 }));
       }
-      overlay.append(el('line', { x1: px, y1: 44, x2: px, y2: 180, stroke: '#d97706', 'stroke-width': 2, 'stroke-dasharray': '4 3' }));
+      // Break the time marker around the compute, overhead and transfer labels.
+      overlay.append(el('path', {
+        d: `M${px},38 V66 M${px},90 V102 M${px},121 V132 M${px},160 V177`,
+        fill: 'none', stroke: '#d97706', 'stroke-width': 2, 'stroke-dasharray': '4 3'
+      }));
 
       status.textContent = `GPU: ${root.dataset.compute}. Gradients L4 → L1: ${layers.map((l, i) => `g${l} ${gradientState(index, i)}`).join(' · ')}. Optimizer: ${root.dataset.optimizer}.`;
       camera(px);

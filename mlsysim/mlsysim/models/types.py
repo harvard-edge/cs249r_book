@@ -3,7 +3,7 @@ from numbers import Real
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional
 from ..core.units import ureg, BYTES_FP16, resolve_precision
-from ..core._validation import validate_nonnegative, validate_positive
+from ..core._validation import validate_count, validate_nonnegative, validate_positive, validate_zero_stage
 from ..core.types import (
     Quantity,
     Metadata,
@@ -792,11 +792,10 @@ class TransformerWorkload(Workload):
         >>> sharded < local
         True
         """
-        from ..core._validation import validate_at_least
-
-        validate_at_least(dp_size, 1, "dp_size")
-        if zero_stage not in (0, 1, 2, 3):
-            raise ValueError("zero_stage must be 0, 1, 2, or 3")
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(dp_size, "dp_size")
+        validate_zero_stage(zero_stage)
         _, precision_bytes = resolve_precision(precision)
         weights, gradients, optimizer_state, activations = self._training_memory_components(
             batch_size, seq_len, precision_bytes, optimizer, strategy, zero_stage, dp_size,

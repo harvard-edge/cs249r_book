@@ -66,13 +66,13 @@ In einsum notation, this is `ik,kj->ij`. The same notation handles batched multi
 
 Summing over that shared head dimension $\HeadDimensionAxisLabel$ for a single query vector and a single key vector is a dot product\index{Dot product!appendix refresher}, the primitive that scores how closely two token embeddings or feature vectors align. The sum $\InnerProductLeftVector\cdot \InnerProductRightVector= \sum \InnerProductLeftComponent_i \InnerProductRightComponent_i$ grows when the vectors point in the same direction and vanishes when they are orthogonal because it equals $\|\InnerProductLeftVector\| \|\InnerProductRightVector\| \cos \VectorAngle$. For nonzero vectors, its sign distinguishes acute, right, and obtuse angles, while its magnitude scales with both vector norms.
 
-In attention mechanisms, query ($\AttentionQueryMatrix$) and key ($\AttentionKeyMatrix$) vectors are dot-produced to compute a similarity score that determines how much each token attends to every other token. The resulting attention weights are then used to form a weighted combination of value ($\AttentionValuesMatrix$) vectors, so every token can draw on every other token. @Sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df develops attention itself, including the cost of computing one score for every query-key pair.
+In attention, the dot product of a row of $\AttentionQueryMatrix$ and a row of $\AttentionKeyMatrix$ measures the similarity of one query and one key. Scaling these dot products and applying softmax across each row gives the weights used to combine the rows of $\AttentionValuesMatrix$. @Sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df develops attention itself, including the cost of computing one score for every query-key pair.
 
 ### General matrix multiply (GEMM) {#sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d}
 
 Evaluating those dot products across every query-key pair at once, or projecting a batch of activations through a dense layer, packs individual inner products into a general matrix multiply (GEMM).[^fn-gemm-blas-routines] Whether that GEMM saturates an accelerator's Tensor Cores or stalls on memory bandwidth depends on its three dimensions: for matrices of size $\GemmRowDimension{\times}\GemmInnerDimension$ and $\GemmInnerDimension{\times}\GemmColumnDimension$, a GEMM performs $2\GemmRowDimension \GemmColumnDimension \GemmInnerDimension$ floating-point operations (counting multiply-accumulate as two operations).
 
-[^fn-gemm-blas-routines]: **General matrix multiply (GEMM)**\index{GEMM!appendix refresher}: The BLAS (Basic Linear Algebra Subprograms) family began with vector routines standardized in 1979 [@lawson1979]; GEMM was standardized later as a Level 3 routine [@dongarra1988]. The "GE" prefix stands for "general," as opposed to symmetric or triangular forms. GEMM computes $\GemmOutputMatrix= \GemmProductScale\GemmLeftOperand\GemmRightOperand+ \GemmAccumulatorScale\GemmOutputMatrix$ and is a performance-critical routine in deep learning. @Sec-model-training-matrix-operations-1f21 explains how GEMM shapes determine training throughput.
+[^fn-gemm-blas-routines]: **General matrix multiply (GEMM)**\index{GEMM!appendix refresher}: The BLAS (Basic Linear Algebra Subprograms) family began with vector routines standardized in 1979 [@lawson1979]; GEMM was standardized later as a Level 3 routine [@dongarra1988]. The "GE" prefix stands for "general," as opposed to symmetric or triangular forms. GEMM computes $\GemmOutputMatrix \leftarrow \GemmProductScale\GemmLeftOperand\GemmRightOperand+ \GemmAccumulatorScale\GemmOutputMatrix$ and is a performance-critical routine in deep learning. @Sec-model-training-matrix-operations-1f21 explains how GEMM shapes determine training throughput.
 
 ```{python}
 #| echo: false
@@ -643,12 +643,12 @@ class LogSumExp:
     stable_exp1_math = fmt_math(f"\\exp({shifted[1]}) \\approx {stable_exp[1]:.3f}")
     stable_exp2_math = fmt_math(f"\\exp({shifted[2]}) = {stable_exp[2]:.1f}")
 
-    log_sum_math = fmt_math(f"+ \\log({stable_sum:.3f}) = {lse:.3f}")
+    log_sum_math = fmt_math(f"+ \\log({stable_sum:.3f}) \\approx {lse:.3f}")
 
     sm_math = fmt_math(
         f"[{stable_exp[0]:.3f}/{stable_sum:.3f},\\; "
         f"{stable_exp[1]:.3f}/{stable_sum:.3f},\\; "
-        f"{stable_exp[2]:.1f}/{stable_sum:.3f}] = "
+        f"{stable_exp[2]:.1f}/{stable_sum:.3f}] \\approx "
         f"[{softmax[0]:.3f},\\; {softmax[1]:.3f},\\; {softmax[2]:.3f}]"
     )
 ```
@@ -669,7 +669,7 @@ Shifted logits: $\LogitVector- \SoftmaxRowMaximum =$ `{python} LogSumExp.shifted
 
 Exponentials: `{python} LogSumExp.stable_exp0_math`, `{python} LogSumExp.stable_exp1_math`, `{python} LogSumExp.stable_exp2_math`
 
-Sum = `{python} LogSumExp.sum_str`. LogSumExp = `{python} LogSumExp.a_str` `{python} LogSumExp.log_sum_math`.
+Sum $\approx$ `{python} LogSumExp.sum_str`. LogSumExp $\approx$ `{python} LogSumExp.a_str` `{python} LogSumExp.log_sum_math`.
 
 Softmax: `{python} LogSumExp.sm_math`
 
@@ -798,14 +798,14 @@ Standard self-attention in transformers requires materializing an $\SequenceLeng
 #### Memory traffic of standard attention {#sec-appdx-algorithm-flash-attention-hbm-bottleneck}
 
 Given queries $\AttentionQueryMatrix\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension}$, keys $\AttentionKeyMatrix\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension}$, and values $\AttentionValuesMatrix\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension}$ for sequence length $\SequenceLength$ and head dimension $\AttentionHeadDimension$, standard attention evaluates:
-$$ \AttentionScoreMatrix= \AttentionQueryMatrix\AttentionKeyMatrix^T \in \mathbb{R}^{\SequenceLength\times \SequenceLength}, \qquad \AttentionWeightMatrix= \text{softmax}(\AttentionScoreMatrix) \in \mathbb{R}^{\SequenceLength\times \SequenceLength}, \qquad \AttentionHeadOutput= \AttentionWeightMatrix\AttentionValuesMatrix\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension} $$
+$$ \AttentionScoreMatrix= \frac{\AttentionQueryMatrix\AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}} \in \mathbb{R}^{\SequenceLength\times \SequenceLength}, \qquad \AttentionWeightMatrix= \text{softmax}(\AttentionScoreMatrix) \in \mathbb{R}^{\SequenceLength\times \SequenceLength}, \qquad \AttentionHeadOutput= \AttentionWeightMatrix\AttentionValuesMatrix\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension} $$
 
 To prevent numerical overflow, row-wise softmax subtracts the row maximum (the log-sum-exp shift of @sec-appdx-data-foundations-logits-numerical-stability-13e2) $\SoftmaxRowMaximum_i = \max_{1 \le j \le \SequenceLength} \AttentionScoreEntry$:
 $$ \AttentionWeightEntry = \frac{\exp(\AttentionScoreEntry - \SoftmaxRowMaximum_i)}{\sum_{k=1}^{\SequenceLength}\exp(\AttentionScoreSummand - \SoftmaxRowMaximum_i)} $$
 
 Standard GPU implementations execute this in three discrete kernel launches:
 
-1. Compute $\AttentionScoreMatrix= \AttentionQueryMatrix\AttentionKeyMatrix^T$ in SRAM, then write $\AttentionScoreMatrix\in \mathbb{R}^{\SequenceLength\times \SequenceLength}$ to HBM ($\AsymptoticTightBound(\SequenceLength^2)$ writes).
+1. Compute $\AttentionScoreMatrix= \AttentionQueryMatrix\AttentionKeyMatrix^T/\sqrt{\AttentionHeadDimension}$ in SRAM, then write $\AttentionScoreMatrix\in \mathbb{R}^{\SequenceLength\times \SequenceLength}$ to HBM ($\AsymptoticTightBound(\SequenceLength^2)$ writes).
 2. Read $\AttentionScoreMatrix$ from HBM, compute row max $\SoftmaxRowMaximum$ and row sum $\SoftmaxNormalizer$, compute $\AttentionWeightMatrix= \text{softmax}(\AttentionScoreMatrix)$, write $\AttentionWeightMatrix\in \mathbb{R}^{\SequenceLength\times \SequenceLength}$ to HBM ($\AsymptoticTightBound(\SequenceLength^2)$ reads + writes).
 3. Read $\AttentionWeightMatrix$ and $\AttentionValuesMatrix$ from HBM, compute $\AttentionHeadOutput= \AttentionWeightMatrix\AttentionValuesMatrix$, write $\AttentionHeadOutput\in \mathbb{R}^{\SequenceLength\times \AttentionHeadDimension}$ to HBM ($\AsymptoticTightBound(\SequenceLength^2 + \SequenceLength\AttentionHeadDimension)$ reads + writes).
 
@@ -887,7 +887,7 @@ Let $\SramCapacity$ be the fast SRAM capacity (in words). Following Algorithm 1 
 The algorithm partitions $\AttentionQueryMatrix$ into $\QueryBlockCount = \lceil \SequenceLength/\QueryBlockSize \rceil$ blocks of size $\QueryBlockSize \times \AttentionHeadDimension$. It also partitions $\AttentionKeyMatrix, \AttentionValuesMatrix$ into $\KvTileCount = \lceil \SequenceLength/\KvTileSize \rceil$ blocks of size $\KvTileSize \times \AttentionHeadDimension$. The algorithm then executes two nested loops:
 
 - **Outer loop** over $\KvTileIndex= 1, \dots, \KvTileCount$: Load $\AttentionKeyMatrix_j$ and $\AttentionValuesMatrix_j$ into SRAM.
-- **Inner loop** over $\QueryBlockIndex= 1, \dots, \QueryBlockCount$: Load $\AttentionQueryMatrix_i$, $\AttentionHeadOutput_i$, and its softmax statistics; compute $\AttentionScoreTile = \AttentionQueryMatrix_i \AttentionKeyMatrix_j^T$ in SRAM; then update and write $\AttentionHeadOutput_i$ and the statistics without materializing $\AttentionScoreTile$ in HBM.
+- **Inner loop** over $\QueryBlockIndex= 1, \dots, \QueryBlockCount$: Load $\AttentionQueryMatrix_i$, $\AttentionHeadOutput_i$, and its softmax statistics; compute $\AttentionScoreTile = \AttentionQueryMatrix_i \AttentionKeyMatrix_j^T/\sqrt{\AttentionHeadDimension}$ in SRAM; then update and write $\AttentionHeadOutput_i$ and the statistics without materializing $\AttentionScoreTile$ in HBM.
 
 This loop order is the source of the I/O reduction. A key-value tile remains resident while the algorithm visits every query tile, so each element of $\AttentionKeyMatrix$ and $\AttentionValuesMatrix$ crosses the HBM boundary once. The query and output tiles must be revisited for each key-value block, but the $\QueryBlockSize\times \KvTileSize$ score tile is consumed on chip and discarded. Standard attention instead writes and rereads the full $\SequenceLength\times \SequenceLength$ score and probability matrices.
 

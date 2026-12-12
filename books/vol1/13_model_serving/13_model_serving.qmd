@@ -592,7 +592,7 @@ class ResNetH100Profile:
     eager_fixed_ms_str = fmt_time(eager_fixed, "millisecond", precision=2, commas=False)
     eager_per_image_ms_str = fmt_time(eager_per_image, "millisecond", precision=3, commas=False)
     affine_math = fmt_math(
-        rf"\BatchServiceTime(\BatchSize) = {eager_fixed.magnitude:.2f}\text{{ ms}} + ({eager_per_image.magnitude:.3f}\text{{ ms}})\,\BatchSize"
+        rf"\BatchServiceTime(\BatchSize) \approx {eager_fixed.magnitude:.2f}\text{{ ms}} + ({eager_per_image.magnitude:.3f}\text{{ ms}})\,\BatchSize"
     )
 ```
 
@@ -2837,8 +2837,8 @@ Scenario B (high throughput): Batch size 8.
 # │
 # │ Goal: Quantify the throughput-latency trade-off of batching.
 # │ Show: That batch 32 multiplies throughput while adding little latency on the H100.
-# │ How: Contrast batch-1 to batch-32 performance, with and without the full
-# │      batching window added to inference time.
+# │ How: Compare inference with full-window latency, then limit the supply
+# │      of ready batches to one per window for the batch-8 example.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
@@ -2863,6 +2863,7 @@ class BatchThroughputCalc:
         fixed_share_value.append(S.fixed_share(_b))
     throughput_ratio_value = throughput_value[-1] / throughput_value[0]
     batch8_vs_batch1_ratio_value = throughput_value[2] / throughput_value[0]
+    batch8_window_rate = (batch_sizes[2] / batch_window_ms_value).to(1 / second)
     batch32_total_ms_value = batch_window_ms_value + inference_ms_value[-1]
     window_total_ms_value = [w + t for w, t in zip([batch_window_ms_value] * len(batch_sizes), inference_ms_value)]
     batch8_budget_ms_value = batch_window_ms_value / 2 + inference_ms_value[2]
@@ -2876,6 +2877,7 @@ class BatchThroughputCalc:
     check(throughput_ratio_value > 15, f"Batch 32 should multiply throughput by well over 10x, got {throughput_ratio_value:.1f}.")
     check(inference_ms_value[-1] < 2 * inference_ms_value[0], "Prose: batch 32 costs less than twice batch one's time.")
     check(batch8_headroom_ms_value > 0.4 * slo_ms_value, "Prose: the batch-8 budget leaves about half the SLO as headroom.")
+    check(batch8_window_rate.magnitude < throughput_value[2], "One batch per window must leave the worker idle between batches.")
     check(knee_batch_value > batch_sizes[-1], "Prose: the sweep stays below the knee.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2888,6 +2890,7 @@ class BatchThroughputCalc:
     fixed_share_prose_str = [fmt_percent(round(u, 2), precision=0, commas=False, style='prose') for u in fixed_share_value]
     throughput_ratio_mult_str = fmt_multiple(round(throughput_ratio_value), precision=0, commas=False)
     batch8_vs_batch1_mult_str = fmt_multiple(round(batch8_vs_batch1_ratio_value, 1), precision=None, commas=False)
+    batch8_window_rate_str = fmt_rate(batch8_window_rate.magnitude, 'img/s', precision=0, commas=True)
     batch_window_ms_str = fmt_time(batch_window_ms_value, 'millisecond', precision=0, commas=False)
     half_window_ms_str = fmt_time(batch_window_ms_value / 2, 'millisecond', precision=0, commas=False)
     batch8_inference_ms_str = fmt_time(inference_ms_value[2], 'millisecond', precision=1, commas=False)
@@ -2913,7 +2916,7 @@ The second fixed cost, weight loading\index{Weight loading!memory efficiency}, r
 ↩ Per-kernel launch overhead, and why fusion and graph execution attack it, are established in @sec-ml-frameworks-dispatch-overhead-law-9e0a.
 :::
 
-Larger batches improve hardware efficiency but inflate per-request latency. The engineering objective is to identify the operating point that maximizes sustainable throughput while satisfying the request deadline. For the reference ResNet-50 profile quantified in @tbl-model-serving-batching-throughput-tradeoff below, serving batch size 8 with a `{python} BatchThroughputCalc.batch_window_ms_str` batching window requires a mean formation-plus-inference budget of approximately `{python} BatchThroughputCalc.batch8_budget_ms_str`. An arriving request waits on average half the window (`{python} BatchThroughputCalc.half_window_ms_str`, as derived in @sec-model-serving-queue-waiting-time-analysis-8d5c) and requires `{python} BatchThroughputCalc.batch8_inference_ms_str` of inference. If the service must meet a `{python} BatchThroughputCalc.slo_ms_str` SLO, the remaining `{python} BatchThroughputCalc.batch8_headroom_ms_str` provides headroom for worker backlog and auxiliary pipeline stages, while delivering `{python} BatchThroughputCalc.batch8_vs_batch1_mult_str` higher service throughput than batch 1 on identical hardware. On this accelerator the batching window, not the computation, is most of the batch-8 budget.
+Larger batches improve hardware efficiency but inflate per-request latency. The engineering objective is to identify the operating point that maximizes sustainable throughput while satisfying the request deadline. For the reference ResNet-50 profile quantified in @tbl-model-serving-batching-throughput-tradeoff below, serving batch size 8 with a `{python} BatchThroughputCalc.batch_window_ms_str` batching window requires a mean formation-plus-inference budget of approximately `{python} BatchThroughputCalc.batch8_budget_ms_str`. An arriving request waits on average half the window (`{python} BatchThroughputCalc.half_window_ms_str`, as derived in @sec-model-serving-queue-waiting-time-analysis-8d5c) and requires `{python} BatchThroughputCalc.batch8_inference_ms_str` of inference. If the service must meet a `{python} BatchThroughputCalc.slo_ms_str` SLO, the remaining `{python} BatchThroughputCalc.batch8_headroom_ms_str` provides headroom for worker backlog and auxiliary pipeline stages. With batches ready back to back, this worker has `{python} BatchThroughputCalc.batch8_vs_batch1_mult_str` the service capacity of batch 1 on identical hardware. On this accelerator the batching window, not the computation, is most of the batch-8 budget.
 
 Batch size cannot grow indefinitely, and @fig-throughput-latency-knee shows why by modeling this relationship across batch sizes on a logarithmic axis. To isolate the planning knee under worst-case scheduling conditions, the figure assumes a strictly serialized single worker that waits out the full batching window before executing each batch, without pipelined overlap ($\text{Latency} = \BatchingWindow + \BatchServiceTime(\BatchSize)$). Under this unpipelined assumption, batch-1 throughput is `{python} BatchThroughputCalc.serial_b1_rps_str` rather than the `{python} BatchThroughputCalc.b1_rps_str` sustained when inference runs back to back.
 
@@ -2986,13 +2989,13 @@ plt.close()
 
 :::
 
-The aligned dashed markers near batch size `{python} BatchThroughputCalc.knee_batch_str` in @fig-throughput-latency-knee mark the point where per-image work equals the fixed part of a batch's latency. The knee marks a general systems trade-off, not a fixed operating setting. Under unpipelined serial dispatch, throughput is bounded by $\BatchSize / (\BatchingWindow + \BatchServiceTime(\BatchSize))$. In contrast, when the serving runtime pipelines batch formation with accelerator execution, saturated throughput depends solely on accelerator service time ($\EffectiveServiceRate(\BatchSize) = \BatchSize / \BatchServiceTime(\BatchSize)$), achieving the higher capacities documented in @tbl-model-serving-batching-throughput-tradeoff.
+The aligned dashed markers near batch size `{python} BatchThroughputCalc.knee_batch_str` in @fig-throughput-latency-knee mark the point where per-image work equals the fixed part of a batch's latency. The knee marks a general systems trade-off, not a fixed operating setting. Under unpipelined serial dispatch, throughput is bounded by $\BatchSize / (\BatchingWindow + \BatchServiceTime(\BatchSize))$. If the runtime overlaps batch formation with execution and always has another batch ready, the worker can reach the higher service capacity $\EffectiveServiceRate(\BatchSize) = \BatchSize / \BatchServiceTime(\BatchSize)$ shown in @tbl-model-serving-batching-throughput-tradeoff.
 
 ::: {#nbk-model-serving-resnet-50-batching-efficiency .callout-notebook title="ResNet-50 batching efficiency"}
 
 Across batch sizes one through thirty-two, the reference ResNet-50 profile on the H100 trades latency for throughput (@tbl-model-serving-batching-throughput-tradeoff). The table's last column is the *fixed-cost share*, the fraction of each batch's time spent on costs that do not grow with batch size: kernel issue, the per-kernel device floor, and the weight read. This share differs from the server's queueing utilization ($\ServingUtilization = \ArrivalRate/\ServiceRate$, @sec-model-serving-utilizationlatency-relationship-a2f0) and its wall-clock duty cycle (@eq-system-efficiency), which measure how much of the time the server and the accelerator are busy. The share measures how that busy time is spent. Consider a worker executing batch size 1 continuously. It runs at 100 percent queueing utilization, which leaves it no headroom, and it still spends `{python} BatchThroughputCalc.fixed_share_prose_str[0]` of each forward pass on fixed costs that a larger batch would share.
 
-**Math**: For the batch-`{python} BatchThroughputCalc.batch_size_str[2]` row, dividing batch latency by batch size yields per-image compute: `{python} BatchThroughputCalc.inference_ms_str[2]` ÷ `{python} BatchThroughputCalc.batch_size_str[2]` images ≈ `{python} BatchThroughputCalc.per_image_ms_str[2]` per image. Dividing batch size by batch latency yields throughput: `{python} BatchThroughputCalc.batch_size_str[2]` images ÷ `{python} BatchThroughputCalc.inference_ms_str[2]` ≈ `{python} BatchThroughputCalc.throughput_img_per_s_str[2]`. The same two relations apply to every derived row.
+**Math**: For the batch-`{python} BatchThroughputCalc.batch_size_str[2]` row, dividing batch service time by batch size gives `{python} BatchThroughputCalc.inference_ms_str[2]` ÷ `{python} BatchThroughputCalc.batch_size_str[2]` images ≈ `{python} BatchThroughputCalc.per_image_ms_str[2]` per image. With batches ready back to back, the worker can serve `{python} BatchThroughputCalc.batch_size_str[2]` images ÷ `{python} BatchThroughputCalc.inference_ms_str[2]` ≈ `{python} BatchThroughputCalc.throughput_img_per_s_str[2]`. If only one such batch becomes ready every `{python} BatchThroughputCalc.batch_window_ms_str`, throughput falls to `{python} BatchThroughputCalc.batch8_window_rate_str` because the worker waits between batches.
 
 ```{=latex}
 \begingroup
@@ -3015,7 +3018,7 @@ Across batch sizes one through thirty-two, the reference ResNet-50 profile on th
 
 The inference times exclude queue wait. The window-plus-inference column is the unpipelined worst case for a request that waits out the whole window, and @sec-model-serving-queue-waiting-time-analysis-8d5c derives the average wait a request actually sees.
 
-**Systems insight**: Batch size 32 achieves `{python} BatchThroughputCalc.throughput_ratio_mult_str` higher throughput than batch size 1. However, user-perceived latency includes both queue wait and inference time. With a `{python} BatchThroughputCalc.batch_window_ms_str` batching window and `{python} BatchThroughputCalc.batch32_inference_ms_str` inference, formation plus inference reaches `{python} BatchThroughputCalc.batch32_total_ms_str`, excluding resource backlog and other request stages, vs. `{python} BatchThroughputCalc.batch1_inference_total_ms_str` at batch size 1.
+**Systems insight**: Batch size 32 provides `{python} BatchThroughputCalc.throughput_ratio_mult_str` the service capacity of batch size 1. For a request that waits the full `{python} BatchThroughputCalc.batch_window_ms_str` window, formation plus inference rises from `{python} BatchThroughputCalc.window_total_ms_str[0]` at batch size 1 to `{python} BatchThroughputCalc.batch32_total_ms_str` at batch size 32. Dispatching a single request immediately removes the window and leaves `{python} BatchThroughputCalc.batch1_inference_total_ms_str` of inference. These times exclude worker backlog and other request stages.
 
 :::
 ```{python}
@@ -3297,12 +3300,12 @@ With a fixed `{python} BatchVariability.window_ms_str` window, the count a windo
 
 #### Throughput maximization strategy {#sec-model-serving-throughput-maximization-strategy-27f5}
 
-Throughput optimization requires separating per-request latency from saturated service capacity. A request waits for batch formation, then pays the service time of the formed batch. Under sustained load, however, batch formation can overlap with the previous batch's execution, so capacity is governed by the ready-batch service time:
+Throughput optimization requires separating per-request latency from saturated service capacity. A request waits for batch formation, then pays the service time of the formed batch. If batch formation overlaps execution and the next batch is always ready when the worker finishes, the service time of a ready batch sets the capacity.
 $$\EffectiveServiceRate(\BatchSize) \approx \frac{\BatchSize}{\BatchServiceTime(\BatchSize)}, \qquad \text{throughput} = \min(\ArrivalRate, \EffectiveServiceRate(\BatchSize))$$ {#eq-batch-throughput}
 
 In @eq-batch-throughput, $\ArrivalRate$ is the offered arrival rate and $\EffectiveServiceRate(\BatchSize)$ is the saturated service capacity for batch size $\BatchSize$. The numerator increases linearly with batch size while service time often increases sublinearly over a useful range, because larger batches amortize fixed kernel-launch overheads and DRAM weight transfers. This shifts execution from memory-bandwidth-bound matrix-vector operations toward compute-bound matrix-matrix multiplication. The batching window still appears in request latency and in low-traffic regimes, where the expected batch size is limited by arrivals during the window, roughly $\ArrivalRate \BatchingWindow$.
 
-The reference ResNet-50 profile is affine in batch size, `{python} ResNetH100Profile.affine_math`, so batching strategies can be evaluated across arbitrary batch sizes without interpolating discrete benchmark tables. The model has `{python} ResNetH100Profile.eager_fixed_ms_str` of fixed kernel issue, per-kernel device floor, and weight read, plus `{python} ResNetH100Profile.eager_per_image_ms_str` of device work per image. It is the same model that produced the batching sweep (@tbl-model-serving-batching-throughput-tradeoff), so the sweep and the model describe one service. This analytical service model unifies the queueing, window screening, and dispatch calculations throughout the remainder of this section. The sweep's window-plus-inference column already evaluates it for a `{python} BatchThroughputCalc.batch_window_ms_str` batching window $\BatchingWindow$, pairing formation-plus-service latency with saturated pipelined capacity. The sweep's throughput gains trace back to two fixed costs in the iron law (principle \ref{pri-iron-law}), kernel issue and the per-kernel floor in the latency term $\Latency$ and the weight read in the bandwidth term $\DataVolume/\Bandwidth$, and batching amortizes both across requests.
+The reference ResNet-50 profile is affine in batch size, `{python} ResNetH100Profile.affine_math`, so batching strategies can be evaluated across arbitrary batch sizes without interpolating discrete benchmark tables. The model has `{python} ResNetH100Profile.eager_fixed_ms_str` of fixed kernel issue, per-kernel device floor, and weight read, plus `{python} ResNetH100Profile.eager_per_image_ms_str` of device work per image. The equation shows rounded coefficients. The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision. This analytical service model unifies the queueing, window screening, and dispatch calculations throughout the remainder of this section. The sweep's window-plus-inference column already evaluates it for a `{python} BatchThroughputCalc.batch_window_ms_str` batching window $\BatchingWindow$, pairing formation-plus-service latency with saturated pipelined capacity. The sweep's throughput gains trace back to two fixed costs in the iron law (principle \ref{pri-iron-law}), kernel issue and the per-kernel floor in the latency term $\Latency$ and the weight read in the bandwidth term $\DataVolume/\Bandwidth$, and batching amortizes both across requests.
 
 ```{python}
 #| echo: false

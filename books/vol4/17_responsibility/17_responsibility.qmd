@@ -307,6 +307,7 @@ The engineering consequence is already in the book's design. The machine stops i
 # │          M/M/1 mean wait rho * s / (1 - rho); p99 from the Erlang C tail
 # │          with one server.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import second, minute, hour
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_percent, check
@@ -336,6 +337,10 @@ class SupervisorLoad:
     check(abs(wq_mid.magnitude - 180.0) < 1e-6, "mean wait at 20 machines is 180 s")
     check(abs(wq_large.magnitude - 720.0) < 1e-6, "mean wait at 32 machines is 720 s")
     check(p99_mid > wq_mid, "the tail wait exceeds the mean")
+    check(
+        abs(rho_mid * math.exp(-(1 - rho_mid) * (p99_mid / t_service).to('').magnitude) - 0.01) < 1e-10,
+        "The M/M/1 tail at the reported quantile must contain one percent of all requests.",
+    )
     check(n_max == 20, "a one-half ceiling admits 20 machines")
     check(abs(assist_min_per_hour_mid.magnitude - 30.0) < 1e-9, "20 machines need 30 assist-minutes per operating hour")
 
@@ -359,9 +364,9 @@ class SupervisorLoad:
 
 Even when the machine waits at standstill for that remote assistant, an assistant who serves many machines is a server in a queue, and queueing theory says how busy that person is. If help requests arrive from the whole fleet at rate $\ArrivalRate$ and each holds the assistant for a mean time $\IntervalMean$, the share of time the assistant is busy, the utilization, is
 $$\ServingUtilization = \ArrivalRate\,\IntervalMean.$$ {#eq-responsibility-supervisor-load}
-A request that arrives while the assistant is busy waits. Under the simplest single-server queueing model (Poisson arrivals and exponentially distributed service times, the M/M/1 queue), the mean wait before service begins is
+A request that arrives while the assistant is busy waits. For a stable single-server queue with Poisson arrivals, independent exponential service times, and requests served in order of arrival (the M/M/1 model), the mean wait before service begins is
 $$\QueueWaitTime = \frac{\ServingUtilization\,\IntervalMean}{1-\ServingUtilization}.$$ {#eq-responsibility-supervisor-wait}
-The wait grows without bound as $\ServingUtilization$ approaches one, and more variable, heavy-tailed human rescue times make both the mean and the 99th-percentile wait longer still. Worse, a request arriving while the assistant is busy, which happens with probability $\ServingUtilization$ in this model, gets no human attention at all until every request ahead of it has been served.
+The mean grows without bound as $\ServingUtilization$ approaches one. In this model a fraction $1-\ServingUtilization$ of requests find the assistant idle and start service immediately. Among the requests that wait, the wait time is exponential with mean $\IntervalMean/(1-\ServingUtilization)$. Heavy-tailed service times would require a different model.
 
 ::: {#nbk-responsibility-supervisor-load .callout-notebook title="One assistant, twenty machines"}
 
@@ -372,11 +377,11 @@ The wait grows without bound as $\ServingUtilization$ approaches one, and more v
 * Requests per machine: `{python} SupervisorLoad.assist_rate_str` per operating hour (Illustrative); mean service time $\IntervalMean =$ `{python} SupervisorLoad.t_service_s_str` (Illustrative).
 * Machines served: `{python} SupervisorLoad.n_small_str`, `{python} SupervisorLoad.n_mid_str`, or `{python} SupervisorLoad.n_large_str` (Illustrative).
 
-**Math**: By @eq-responsibility-supervisor-load, `{python} SupervisorLoad.n_mid_str` machines give $\ServingUtilization =$ `{python} SupervisorLoad.rho_mid_str`, and @eq-responsibility-supervisor-wait gives a mean wait $\QueueWaitTime =$ `{python} SupervisorLoad.wq_mid_str`. Under the same M/M/1 model, one request in a hundred waits longer than `{python} SupervisorLoad.p99_mid_min_str`. With `{python} SupervisorLoad.n_small_str` machines the figures are `{python} SupervisorLoad.rho_small_str` and `{python} SupervisorLoad.wq_small_str`; with `{python} SupervisorLoad.n_large_str` they are `{python} SupervisorLoad.rho_large_str` and `{python} SupervisorLoad.wq_large_str`, about `{python} SupervisorLoad.wq_large_min_str`.
+**Math**: By @eq-responsibility-supervisor-load, `{python} SupervisorLoad.n_mid_str` machines give $\ServingUtilization =$ `{python} SupervisorLoad.rho_mid_str`, and @eq-responsibility-supervisor-wait gives a mean wait $\QueueWaitTime =$ `{python} SupervisorLoad.wq_mid_str`. If at most 1 percent of requests had to wait, the 99th percentile would be zero. Here the fraction that waits is larger, so the slowest 1 percent of all requests make up a fraction $0.01/\ServingUtilization$ of those that wait. Inverting the exponential tail gives a 99th percentile of $[\IntervalMean/(1-\ServingUtilization)]\ln(\ServingUtilization/0.01)$, about `{python} SupervisorLoad.p99_mid_min_str`. With `{python} SupervisorLoad.n_small_str` machines the figures are `{python} SupervisorLoad.rho_small_str` and `{python} SupervisorLoad.wq_small_str`. With `{python} SupervisorLoad.n_large_str` they are `{python} SupervisorLoad.rho_large_str` and `{python} SupervisorLoad.wq_large_str`, about `{python} SupervisorLoad.wq_large_min_str`.
 
 **Result**: The assistant is busy `{python} SupervisorLoad.rho_mid_pct_str` of the time, so that share of requests must wait, and the mean wait across all requests is `{python} SupervisorLoad.wq_mid_str`. Adding machines past that point makes the wait grow much faster than the fleet.
 
-**Systems insight**: Every one of these waits is longer than the `{python} OversightTime.t_window_str` a person stepping out at a rack end leaves. The ratio of machines to assistants is therefore a productivity budget and never a safety layer. A staffing plan that caps utilization at `{python} SupervisorLoad.rho_target_str` limits this assistant to `{python} SupervisorLoad.n_max_str` machines, and the approval record lists that cap as the decision of whoever set it.
+**Systems insight**: Each of these mean waits exceeds the `{python} OversightTime.t_window_str` a person stepping out at a rack end leaves. The ratio of machines to assistants is therefore a productivity budget and never a safety layer. A staffing plan that caps utilization at `{python} SupervisorLoad.rho_target_str` limits this assistant to `{python} SupervisorLoad.n_max_str` machines, and the approval record lists that cap as the decision of whoever set it.
 
 :::
 
@@ -1078,7 +1083,7 @@ The approval record has seven blocks, a header that binds it to the release and 
 
 | Block                | What it holds                                                                                                                                                                                                                              | Set in                                                                       |
 |:---------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------|
-| Header               | Record identifier; digests of the release manifest, authority record, enforcement record, and fault records; the permission stage; the validity window                                                                                     | @sec-responsibility-approval-record                                          |
+| Header               | Record identifier; digests of the release manifest, authority record, enforcement record, and fault records; the permission stage; the validity window                                                                                     | This section                                                                 |
 | Decisions            | For each decision behind an admitted action: its type (envelope sign-off, configuration approval, update approval, staffing, protective-function change, permit application, data use), owner, signed approval, evidence, date, and expiry | @sec-responsibility-many-hands                                               |
 | Human roles          | For each role the safety argument cites: the duty, the response time it requires, the time the hazard leaves, the utilization bound, the information and authority channels, and a verdict of `FEASIBLE`, `INFEASIBLE`, or `UNKNOWN`       | @sec-responsibility-meaningful-oversight                                     |
 | Permit and reporting | For each stage: the grantor, the configuration digest, the operating domain, the reporting duties and deadlines, and the disclosure log                                                                                                    | @sec-responsibility-staged-permission                                        |

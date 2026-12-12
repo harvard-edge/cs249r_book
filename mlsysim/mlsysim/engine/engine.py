@@ -7,7 +7,7 @@ from . import calibration as cal
 from ..physics import calc_bottleneck
 from ..physics.memory import _storage_bytes
 from ..core.exceptions import OOMError
-from ..core._validation import validate_range, validate_at_least, validate_nonnegative
+from ..core._validation import validate_count, validate_nonnegative, validate_range, validate_zero_stage
 from ..core.types import require_unit_family, serialize_quantity
 from ..models.types import DiffusionWorkload, SSMWorkload, TransformerWorkload, Workload
 from ..hardware.types import HardwareNode, Quantity
@@ -332,8 +332,10 @@ class Engine:
         """
         # 0. Input validation
         validate_range(efficiency, 1e-9, 1.0, "efficiency")  # >0 to prevent division by zero
-        validate_at_least(batch_size, 1, "batch_size")
-        validate_at_least(seq_len, 1, "seq_len")
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(dp_size, "dp_size")
+        validate_zero_stage(zero_stage)
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
         validate_nonnegative(hardware.memory.capacity, "memory capacity")
         validate_nonnegative(hardware.dispatch_tax, "dispatch_tax")

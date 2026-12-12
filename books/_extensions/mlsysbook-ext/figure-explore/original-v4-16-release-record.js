@@ -48,7 +48,7 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"When can stale calibration still reach COND instead of REFUSE?",
-  intro:"Compare independent release cases. Trace authentication and physical checks to the verdict for each case.",
+  intro:"Trace how authentication and physical checks determine the verdict in each independent release case.",
   scope:"Examples from the fail-closed release gate: Signed release case, key/image/fault-record authentication, physical standing check (calibration, brakes, envelope, age), and separate restricted COND coverage.",
   steps:cases,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i);},

@@ -40,6 +40,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import reference_check
+from ._validation_targets import VOLUME_FLAGS, check_roots, is_chapter_qmd
 
 from core.discovery import VOLUME_DIRS
 
@@ -49,30 +50,6 @@ console = Console()
 SELF_XREF_SPAN_RE = re.compile(
     r"@[Ss]ec(-[a-zA-Z0-9_-]+)\s+(?:through|to)\s+@[Ss]ec(-[a-zA-Z0-9_-]+)"
 )
-
-# Files that live at the Quarto project root but are not chapter content: the
-# per-volume landing pages, the swapped index, and the 404 page. Before the
-# 2026-09 layout change these sat outside contents/ and so were never scanned;
-# now that the project root and the content root are the same directory they
-# have to be excluded explicitly. Directories whose name starts with "_" are
-# Quarto partials and are skipped for the same reason.
-_NON_CHAPTER_STEMS = {"index", "404"}
-
-
-def _is_chapter_qmd(path) -> bool:
-    """True when a .qmd is real chapter content rather than scaffolding."""
-    name = path.name
-    if name.startswith("index-vol") or path.stem in _NON_CHAPTER_STEMS:
-        return False
-    if path.parent.name in VOLUME_DIRS:
-        return False
-    if any(part.startswith("_") for part in path.parts[:-1]):
-        return False
-    if any(part.startswith("vol") and part not in VOLUME_DIRS for part in path.parts[:-1]):
-        return False
-    return "_shelved" not in name
-
-
 
 # Strict notation (2026-10-08). Volumes whose conversion to registry macros is
 # finished. For them, notation rows must be used by a chapter (not only by the
@@ -616,6 +593,8 @@ class ValidateCommand:
         ],
         "figures": [
             Scope("captions", "_run_figures"),
+            Scope("explore-bindings", "_run_explore_bindings", default=False,
+                  note="check Explore enrollments and player digests before rendering"),
             Scope("caption-heads", "_run_mitpress_caption_head_style",
                   note="fig-cap/tbl-cap/lst-cap use **Bold Title**: Explanation"),
             Scope("div-syntax", "_run_figure_div_syntax"),
@@ -1349,7 +1328,7 @@ class ValidateCommand:
             elif method_name == "_run_epub_hygiene":
                 results.append(method(root, fix=getattr(ns, 'fix', False)))
             elif group == "pdf":
-                flags = {flag: getattr(ns, flag, False) for flag in self._PDF_VOLUME_FLAGS}
+                flags = {flag: getattr(ns, flag, False) for flag in VOLUME_FLAGS}
                 if method_name == "_run_pdf_verify":
                     flags["log_path"] = getattr(ns, "pdf_log", None)
                 results.append(method(root, **flags))
@@ -1495,12 +1474,7 @@ class ValidateCommand:
     # ------------------------------------------------------------------
 
     def _check_roots(self, ns: argparse.Namespace) -> List[Path]:
-        """Resolve check targets before running anything.
-
-        Code and JSON checks take paths directly. Figure and source checks
-        interpret their own file lists. PDF checks combine volume flags in
-        their dedicated resolver. Other checks accept one volume at a time.
-        """
+        """Reject unknown check scopes before resolving the manuscript selection."""
         if ns.scope:
             if ns.subcommand == "all":
                 raise ValueError("Select a check group when using --scope")
@@ -1508,68 +1482,7 @@ class ValidateCommand:
             if ns.scope not in valid:
                 raise ValueError(f"Unknown scope '{ns.scope}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
 
-        flags = {flag: getattr(ns, flag, False) for flag in self._PDF_VOLUME_FLAGS}
-        if ns.subcommand != "pdf" and sum(flags.values()) > 1:
-            raise ValueError("Select one volume per check or omit volume flags to scan all volumes")
-
-        direct = ns.subcommand in {"code", "json"}
-        if direct and sum((bool(ns.files), bool(ns.path), any(flags.values()))) > 1:
-            raise ValueError("Use positional paths, --path, or a volume selector separately")
-        if direct and ns.files:
-            roots = list(dict.fromkeys(self._resolve_path(path) for path in ns.files))
-        else:
-            roots = [self._resolve_path(ns.path, **flags)]
-
-        suffix = {"code": ".qmd", "json": ".json"}.get(ns.subcommand)
-        for root in roots:
-            if not root.exists():
-                raise ValueError(f"Path not found: {root}")
-            if suffix and root.is_file() and root.suffix != suffix:
-                raise ValueError(f"Expected a {suffix} file or directory, got {root}")
-            if suffix and root.is_dir() and (ns.path or ns.files or any(flags.values())) and not any(root.rglob(f"*{suffix}")):
-                raise ValueError(f"No {suffix} files found in {root}")
-        return roots
-
-    def _resolve_path(
-        self,
-        path_arg: Optional[str] = None,
-        vol1: bool = False,
-        vol2: bool = False,
-        vol3: bool = False,
-        vol4: bool = False,
-        tinytorch: bool = False,
-        volume: Optional[str] = None,
-        **kwargs,
-    ) -> Path:
-        """Resolve the file or directory a check should scan.
-
-        An explicit path wins and is made absolute against the current directory. Otherwise an
-        existing ``volume`` subdirectory, then the first set flag among vol1 to vol4 and TinyTorch,
-        then any truthy keyword naming an existing subdirectory selects a directory under the book
-        root; the book root itself is the fallback.
-        """
-        if path_arg:
-            path = Path(path_arg)
-            if not path.is_absolute():
-                path = (Path.cwd() / path).resolve()
-            return path
-        base = self.config_manager.book_dir
-        if volume and (base / volume).is_dir():
-            return base / volume
-        if vol1:
-            return base / "vol1"
-        if vol2:
-            return base / "vol2"
-        if vol3:
-            return base / "vol3"
-        if vol4:
-            return base / "vol4"
-        if tinytorch:
-            return base / "tinytorch"
-        for k, v in kwargs.items():
-            if v and (base / k).is_dir():
-                return base / k
-        return base
+        return check_roots(self.config_manager.book_dir, ns)
 
     def _selected_label_types(self, ns: argparse.Namespace) -> Dict[str, List[re.Pattern[str]]]:
         """Return the label-definition patterns selected by the label-type flags.
@@ -1604,7 +1517,7 @@ class ValidateCommand:
         if root.is_file():
             return [root] if root.suffix == ".qmd" else []
         return sorted(
-            p for p in root.rglob("*.qmd") if _is_chapter_qmd(p)
+            p for p in root.rglob("*.qmd") if is_chapter_qmd(p)
         )
 
     def _bib_files(self, root: Path) -> List[Path]:
@@ -4029,6 +3942,19 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
+
+    def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
+        """Report outdated Explore inputs before the book falls back to static figures."""
+        from tools.scripts.compile_figure_explore import check_bindings
+
+        start = time.time()
+        try:
+            count, problems = check_bindings(root.resolve())
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            count = 0
+            problems = [("books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json", str(exc))]
+        issues = [ValidationIssue(path, 1, "explore-binding", message) for path, message in problems]
+        return self._result("explore-bindings", "Explore chapter and player bindings", count, issues, start)
 
     def _run_figures(self, root: Path) -> ValidationRunResult:
         """figures --scope captions: flag figures missing a caption or alt text.
@@ -10668,7 +10594,6 @@ class ValidateCommand:
             return [root.name]
         return ["vol1", "vol2"]
 
-    _PDF_VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4", "tinytorch")
 
     def _pdf_targets(self, root: Path, flags: Dict[str, bool]) -> Tuple[Path, Path, List[str]]:
         """Return ``(repo_root, quarto_dir, volumes)`` for a built-PDF scope."""
@@ -13065,7 +12990,7 @@ class ValidateCommand:
             vol_usage: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
             chapter_usage: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
             for qmd in sorted(v_dir.rglob("*.qmd")):
-                if not _is_chapter_qmd(qmd) and "frontmatter/notation" not in str(qmd):
+                if not is_chapter_qmd(qmd) and "frontmatter/notation" not in str(qmd):
                     continue
                 files_checked += 1
                 qmd_text = qmd.read_text(encoding="utf-8")
@@ -13623,7 +13548,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         files = 0
         for qmd in sorted(books.glob("vol*/**/*.qmd")):
-            if not _is_chapter_qmd(qmd):
+            if not is_chapter_qmd(qmd):
                 continue
             files += 1
             text = qmd.read_text(encoding="utf-8")

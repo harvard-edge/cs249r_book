@@ -6,6 +6,8 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 
 from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile
@@ -522,7 +524,8 @@ class SensitivitySolver(BaseSolver):
         precision : str
             Numerical precision used for both baseline and perturbed solves.
         perturbation_pct : float
-            Perturbation size in percent (default 10.0, i.e. a 1.1x upgrade).
+            Finite percentage change above -100. A negative change reduces the
+            resource, zero keeps it fixed, and the default increases it by 10%.
         efficiency : float
             Software efficiency factor in (0, 1].
 
@@ -565,6 +568,9 @@ class SensitivitySolver(BaseSolver):
         >>> sorted(r.sensitivities)
         ['memory_bandwidth', 'memory_capacity', 'peak_flops']
         """
+        if (isinstance(perturbation_pct, bool) or not isinstance(perturbation_pct, Real)
+                or not math.isfinite(perturbation_pct) or perturbation_pct <= -100):
+            raise ValueError("perturbation_pct must be a finite number greater than -100")
         baseline = Engine.solve(model, hardware, precision=precision, efficiency=efficiency)
         t_base = baseline.latency.to("ms").magnitude
         factor = 1.0 + perturbation_pct / 100.0
@@ -613,7 +619,7 @@ class SensitivitySolver(BaseSolver):
             binding = max(sensitivities, key=lambda k: abs(sensitivities[k]))
             trace = [
                 f"Sensitivity: {binding} is binding "
-                f"({sensitivities[binding]:+.4f} latency change per {perturbation_pct:g}% upgrade)."
+                f"({sensitivities[binding]:+.4f} latency change for a {perturbation_pct:+g}% resource change)."
             ]
         else:
             # Infeasible baseline (fixed 2026-09-15): the model spills out of

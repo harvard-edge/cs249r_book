@@ -1234,17 +1234,17 @@ To limit that blind travel, the safety case pre-certifies three fallback paths, 
 
 Action leases bound how long an admitted trajectory chunk may run without renewal. Checking this lease on every controller tick does not require re-measuring every long-term site condition. Instead, the runtime permission path checks fresh local sensor telemetry alongside the signed validity windows of slower site inspections and maintenance records. If the proposer stalls or its communication drops, task throughput suffers, but safety holds as long as the enforcer and its fallback path remain decoupled, responsive, and intact.
 
-Any standing condition governing physical motion requires an enforcement path with a measured detection and response budget. In this book's architecture, an independent safety enforcer\index{Safety enforcer!hardware interlock} checks trajectory proposals and monitored premises before issuing actuator permissions, re-evaluating system state on every `{python} ReleaseBlindTravel.t_tick_str` control tick. A subsystem failure reaches this enforcer along one of two paths: a silent proposer that stops transmitting is caught only when its existing action lease expires, whereas an actively monitored hardware fault raises an immediate interrupt flag. Because detection delays differ between these paths, so does the distance the base travels blind (notebook \ref{nbk-release-silent-proposer-window}).
+Any standing condition governing physical motion requires an enforcement path with a measured detection and response budget. In this book's architecture, an independent safety enforcer\index{Safety enforcer!hardware interlock} checks trajectory proposals and monitored premises before issuing actuator permissions, re-evaluating system state on every `{python} ReleaseBlindTravel.t_tick_str` control tick. If the proposer falls silent, the enforcer acts when the existing action lease expires. An independent monitor can signal a fault earlier, but only after detecting it and delivering a flag to the enforcer. Because detection delays differ between these paths, so does the distance the base travels blind (notebook \ref{nbk-release-silent-proposer-window}).
 
 ::: {.column-margin}
 ![](images/svg/margin_silent_proposer_response_strip.svg){width="100%" fig-alt="Two horizontal timelines in milliseconds. Silent proposer: a 60-millisecond lease, 2 milliseconds of tick and bus transfer, and 20 milliseconds of brake onset, 82 milliseconds in total. Monitored premise: the same 2 milliseconds and 20 milliseconds, 22 milliseconds in total."}
 
-*The lease dominates: a silent proposer reaches brake onset in `{python} ReleaseBlindTravel.t_renewal_to_onset_str`, a flagged premise in `{python} ReleaseBlindTravel.t_monitor_response_str`.*
+*Brake onset takes `{python} ReleaseBlindTravel.t_renewal_to_onset_str` from the last valid renewal or `{python} ReleaseBlindTravel.t_monitor_response_str` from a readable flag.*
 :::
 
 ::: {#nbk-release-silent-proposer-window .callout-notebook title="The silent-proposer window"}
 
-**Problem**: The base runs the aisle at `{python} ReleaseBlindTravel.v_aisle_str`. How far does it travel before brake onset when the proposer falls silent, how far when a monitored premise fails and its flag reaches the enforcer at once, and how late may that flag arrive before monitoring stops the base no sooner than the lease would?
+**Problem**: The base runs the aisle at `{python} ReleaseBlindTravel.v_aisle_str`. Suppose a fault occurs just after the permission path admits a chunk and no further renewal succeeds. How far does the base travel before brake onset if the proposer falls silent? How much travel could an immediate flag save, and how late can a flag arrive and still initiate braking earlier?
 
 **Variables**:
 
@@ -1256,11 +1256,11 @@ Any standing condition governing physical motion requires an enforcement path wi
 
 1. **Silent proposer**: `{python} ReleaseBlindTravel.t_lease_str` $+$ `{python} ReleaseBlindTravel.t_tick_str` $+$ `{python} ReleaseBlindTravel.t_bus_str` $+$ `{python} ReleaseBlindTravel.t_onset_str` $=$ `{python} ReleaseBlindTravel.t_renewal_to_onset_str`, and `{python} ReleaseBlindTravel.v_aisle_str` $\times$ `{python} ReleaseBlindTravel.t_renewal_to_onset_str` $=$ `{python} ReleaseBlindTravel.d_silent_str`.
 2. **Monitored premise, immediate flag**: `{python} ReleaseBlindTravel.t_tick_str` $+$ `{python} ReleaseBlindTravel.t_bus_str` $+$ `{python} ReleaseBlindTravel.t_onset_str` $=$ `{python} ReleaseBlindTravel.t_monitor_response_str`, and `{python} ReleaseBlindTravel.v_aisle_str` $\times$ `{python} ReleaseBlindTravel.t_monitor_response_str` $=$ `{python} ReleaseBlindTravel.d_monitored_str`.
-3. **Crossover**: $\FailureFlagLatency +$ `{python} ReleaseBlindTravel.t_monitor_response_str` $=$ `{python} ReleaseBlindTravel.t_renewal_to_onset_str` at $\FailureFlagLatency =$ `{python} ReleaseBlindTravel.t_flag_crossover_str`, the length of the lease itself.
+3. **Crossover**: $\FailureFlagLatency +$ `{python} ReleaseBlindTravel.t_monitor_response_str` $=$ `{python} ReleaseBlindTravel.t_renewal_to_onset_str` at $\FailureFlagLatency =$ `{python} ReleaseBlindTravel.t_flag_crossover_str`, the full lease duration in this example.
 
-**Result**: Monitoring can save up to `{python} ReleaseBlindTravel.d_saved_str` of travel, but only for a flag that arrives within `{python} ReleaseBlindTravel.t_flag_crossover_str` of the failure; a slower flag stops the base no sooner than waiting out the lease.
+**Result**: An immediate flag saves `{python} ReleaseBlindTravel.d_saved_str` of travel. The saving falls to zero at `{python} ReleaseBlindTravel.t_flag_crossover_str` of flag latency. For a fault later in the same lease, the flag must arrive before the remaining lease time elapses to advance brake onset.
 
-**Systems insight**: The `{python} ReleaseBlindTravel.t_monitor_response_str` local subtotal is not a complete detection-to-stop time; it reflects only controller cycle delay, communication transfer, and physical brake engagement. The decisive term governing whether an active monitor preserves physical clearance is $\FailureFlagLatency$, the hardware detection latency. If an architectural budget fails to bound $\FailureFlagLatency$, the safety case cannot claim proactive protection. Every millisecond spent detecting a fault carries the loaded vehicle another `{python} ReleaseBlindTravel.travel_per_ms_str` toward whatever the failed premise was protecting against.
+**Systems insight**: The `{python} ReleaseBlindTravel.t_monitor_response_str` local subtotal runs from a readable flag to brake onset. Detection precedes this interval, and braking to rest follows it. The decisive term governing whether an active monitor preserves physical clearance is $\FailureFlagLatency$, the hardware detection latency. If an architectural budget fails to bound $\FailureFlagLatency$, the safety case cannot claim proactive protection. Every millisecond spent detecting a fault carries the loaded vehicle another `{python} ReleaseBlindTravel.travel_per_ms_str` toward whatever the failed premise was protecting against.
 
 :::
 

@@ -14,6 +14,8 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 900 420') throw Error('Source geometry changed; review required');
   root.classList.add('v2c-lesson');
   const art = context.verifiedArtwork.cloneNode(true);
+  // The final state replaces the diagram's two update summaries with live badges.
+  const updateSummaries = art.querySelectorAll('text[y="358"]');
   art.removeAttribute('width');
   art.removeAttribute('height');
   art.setAttribute('role', 'img');
@@ -61,7 +63,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
     { label: 'Classifier backward', description: 'Backpropagation starts at the Classifier: both panels consume and release Classifier input tile A4 to compute Classifier gradients and send activation gradient ∂L upward to Block 3 (3 block-input records remain live).' },
     { label: 'Backward · block 3', description: 'Activation gradient ∂L traverses Block 3 in both models. Panel A consumes wide tile A3 to form backbone weight gradients, while Panel B sums incoming gradients over positions that share a bias and consumes s3 for the lite residual. Frozen W stays unchanged. Each panel has two input records left.' },
     { label: 'Backward · block 2', description: 'The dashed backward pass continues through frozen Block 2 so ∂L can reach earlier trainable biases and lite residuals. Panel A consumes and releases A2 while Panel B consumes and releases s2 (1 record remains live).' },
-    { label: 'Backward · block 1', description: 'Activation gradient ∂L reaches Block 1 at the top of the network, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights shrunk saved inputs without shortening the 3-block backward path.' },
+    { label: 'Backward · block 1', description: 'Activation gradient ∂L reaches Block 1 at the top of the network, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights reduced the size of saved inputs without shortening the 3-block backward path.' },
     { label: 'Optimizer update', description: 'The optimizer commits parameter updates: Panel A updates every backbone weight W and the Classifier, whereas Panel B leaves frozen backbone weights W unchanged and updates only biases b′, lite residuals, and the Classifier ✓.' }
   ];
 
@@ -85,6 +87,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
       }
       overlay.replaceChildren();
       moving.replaceChildren();
+      updateSummaries.forEach(label => label.style.display = index === 9 ? 'none' : '');
       root.dataset.modelState = String(index);
       const live = saved(index);
       root.dataset.saved = JSON.stringify(live);

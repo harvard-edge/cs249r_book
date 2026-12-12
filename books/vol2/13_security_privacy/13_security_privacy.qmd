@@ -3205,11 +3205,11 @@ Memory is the second budget. The protected working set competes for platform-spe
 # │          constraints prose and the fn-intel-sgx-limits footnote).
 # │ Goal:    Quantify ResNet model sizes vs. Intel SGX EPC limits.
 # │ Show:    ResNet-18 and ResNet-50 weight sizes in FP32 and INT8, the SGX EPC
-# │          capacity, and the share of the EPC that ResNet-50 FP32 fills.
+# │          nameplate budget and the weight share under each capacity convention.
 # │ How:     Parameter counts × bytes/weight; compare ResNet-50 FP32 to EPC capacity
 # │          (Scenarios.ResNet*InSgxEnclave).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
+from mlsysim.fmt import check, fmt_memory, fmt_percent
 
 class TEEMemoryFootprint:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3227,27 +3227,35 @@ class TEEMemoryFootprint:
     resnet50_int8_q = r50_int8.weight_bytes
     # Share of the labeled "128 MB", as the prose and margin figure print it (102.2 MB / 128 MB).
     resnet50_fp32_epc_ratio = (resnet50_fp32_q / sgx_epc_labeled_q).to("").magnitude
+    byte_capacity_share = r50_fp32.capacity_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # vol2_security_privacy_margin_001.svg and its fig-alt type this size.
     check(abs(resnet50_fp32_q.to(MB).magnitude - 102.2) < 0.05, "Margin SVG says 102.2 MB.")
-    check(abs(resnet50_fp32_epc_ratio - 0.799) < 0.005, "ResNet-50 EPC share changed")
+    check(abs(resnet50_fp32_epc_ratio - 0.799) < 0.005, "ResNet-50 nameplate budget share changed")
+    check(0 < byte_capacity_share < resnet50_fp32_epc_ratio < 1, "The decimal budget is smaller than the full byte count")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet18_fp32_mb_str = fmt_memory(resnet18_fp32_q, unit=MB, precision=1, commas=False)
     resnet18_int8_mb_str = fmt_memory(resnet18_int8_q, unit=MB, precision=1, commas=False)
     resnet50_fp32_mb_str = fmt_memory(resnet50_fp32_q, unit=MB, precision=1, commas=False)
     resnet50_int8_mb_str = fmt_memory(resnet50_int8_q, unit=MB, precision=1, commas=False)
-    sgx_epc_mb_str = fmt_memory_capacity(sgx_epc_q, unit=MiB, precision=0, commas=False)
+    sgx_epc_mb_str = fmt_memory(sgx_epc_labeled_q, unit=MB, precision=0, commas=False)
+    sgx_epc_bytes_mb_str = fmt_memory(sgx_epc_q, unit=MB, precision=1, commas=False)
+    byte_capacity_pct_str = fmt_percent(byte_capacity_share, precision=1, style='prose')
     resnet50_fp32_epc_pct_str = fmt_percent(resnet50_fp32_epc_ratio, precision=1, commas=False, style='prose')
 ```
 
-Security features scale differently than computational resources. Protected memory capacity, not host memory, sets how much of a model can remain resident inside a TEE without paging. On an older Intel SGX configuration with a `{python} TEEMemoryFootprint.sgx_epc_mb_str` enclave page cache (the protected resident memory), ResNet-50's FP32 weights alone would fill about `{python} TEEMemoryFootprint.resnet50_fp32_epc_pct_str` of it. A ResNet-18 model is about `{python} TEEMemoryFootprint.resnet18_fp32_mb_str` with FP32 weights or `{python} TEEMemoryFootprint.resnet18_int8_mb_str` with INT8 weights, while ResNet-50 is about `{python} TEEMemoryFootprint.resnet50_fp32_mb_str` with FP32 weights or `{python} TEEMemoryFootprint.resnet50_int8_mb_str` with INT8 weights before activations and runtime buffers. The fleet's reference model sits far beyond that scale. The FP16 weights of the Archetype A (GPT-4/Llama-3) model occupy as many bytes as the `{python} ReferenceClusterAttackSurface.grad_total_gb_str` gradient it reduces each step, orders of magnitude more than an enclave page cache. Fleet-scale confidential computing therefore draws its boundary around a whole confidential virtual machine, an entire guest protected from the host, rather than an application enclave.
+The enclave page cache (EPC) limits how much of a model can remain resident inside an Intel SGX enclave without paging. ResNet-18 weights occupy about `{python} TEEMemoryFootprint.resnet18_fp32_mb_str` in FP32 or `{python} TEEMemoryFootprint.resnet18_int8_mb_str` in INT8. ResNet-50 weights occupy about `{python} TEEMemoryFootprint.resnet50_fp32_mb_str` in FP32 or `{python} TEEMemoryFootprint.resnet50_int8_mb_str` in INT8.
+
+For the older SGX configuration shown, the FP32 ResNet-50 weights consume `{python} TEEMemoryFootprint.resnet50_fp32_epc_pct_str` of the `{python} TEEMemoryFootprint.sgx_epc_mb_str` decimal nameplate budget. Counting the full physical capacity in bytes gives about `{python} TEEMemoryFootprint.sgx_epc_bytes_mb_str`, so the same weights occupy `{python} TEEMemoryFootprint.byte_capacity_pct_str` of that capacity. Both estimates exclude activations, runtime buffers, and enclave metadata.
+
+The fleet's reference model sits far beyond that scale. The FP16 weights of the Archetype A (GPT-4/Llama-3) model occupy as many bytes as the `{python} ReferenceClusterAttackSurface.grad_total_gb_str` gradient it reduces each step, orders of magnitude more than an enclave page cache. Fleet-scale confidential computing therefore draws its boundary around a whole confidential virtual machine, an entire guest protected from the host, rather than an application enclave.
 
 ::: {.column-margin}
 ![](images/svg/vol2_security_privacy_margin_001.svg){width="100%" fig-alt="Two blue bars against a red dashed limit line marking the 128 MB EPC: ResNet-50 FP32 weights at 102.2 MB reach about four-fifths of the way to the line, and ResNet-18 INT8 weights at 11.7 MB form a short stub."}
 
-*FP32 ResNet-50 weights alone nearly fill an older enclave page cache.*
+*FP32 ResNet-50 weights alone use most of the enclave page cache's nameplate budget.*
 :::
 
 Beyond capacity, memory protection adds latency whose size depends on which threats are in scope. Encryption and authentication are distinct operations, and AES encryption alone does not verify integrity. An authenticated mode or a separate authentication mechanism is needed when tampering is in scope, and the latency must be measured for the actual data volume and hardware.
@@ -3836,13 +3844,13 @@ class EncryptionOverhead:
 2. **Encrypted transport (AES)**: Model and data are encrypted at rest and in transit.
 3. **Encrypted compute (fully homomorphic encryption [FHE])**: Inference performed on encrypted data\index{Encrypted inference!latency overhead}.
 
-Treat the following overheads as assumed scenario inputs, not universal AES or FHE performance ratios. The comparison is whether these configurations satisfy the application's latency budget.
+The following overheads apply only to this example. What minimum inference latency budget would each configuration require?
 
 **Math**:
-Inference latency scales by the complexity of the security protocol.
+The AES case adds a fixed cost to plaintext inference. The FHE case multiplies the baseline latency by the assumed slowdown.
 
 1. **Plaintext**: `{python} EncryptionOverhead.eo_base_ms_str`.
-2. **AES-256**\index{AES!AES-256}: `{python} EncryptionOverhead.eo_base_ms_str` + `{python} EncryptionOverhead.eo_aes_overhead_ms_str` = `{python} EncryptionOverhead.eo_aes_ms_str` (negligible overhead).
+2. **AES-256**\index{AES!AES-256}: `{python} EncryptionOverhead.eo_base_ms_str` + `{python} EncryptionOverhead.eo_aes_overhead_ms_str` = `{python} EncryptionOverhead.eo_aes_ms_str`.
 3. **FHE**\index{Homomorphic encryption!FHE}: `{python} EncryptionOverhead.eo_base_ms_str` $\times$ `{python} EncryptionOverhead.eo_fhe_factor_str` = `{python} EncryptionOverhead.eo_fhe_sec_str`.
 
 **Systems insight**: Under the assumed overheads, protected computation takes longer than encryption around plaintext execution. Whether FHE fits an application depends on its latency budget and the measured encrypted circuit; the multiplier here does not generalize across models or implementations. Hardware isolation provides a different trust boundary in which computation uses protected plaintext. Comparing that option requires its own measured overhead and an explicit hardware trust assumption.
@@ -4263,12 +4271,12 @@ optimized over $\RenyiOrder$. The moments-accountant and RDP views are closely r
 # │ Show:    The record count, batch size, clipping norm, noise multiplier, epochs,
 # │          target epsilon, sampling rate, and step count, plus the alternate
 # │          epoch and batch-size settings.
-# │ How:     Read the run from Scenarios.Cifar10DpSgdRun; derive the alternate
-# │          step counts and sampling rate from the record count.
+# │ How:     Read the run from Scenarios.Cifar10DpSgdRun and compute the
+# │          alternate sampling rate from the expected lot and record counts.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Datasets
-from mlsysim.core.units import count
-from mlsysim.fmt import check, fmt
+from math import log10
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_math
 
 class PracticalDPBudget:
     """Inputs for accounting a Poisson-sampled CIFAR-10 DP-SGD run."""
@@ -4290,15 +4298,15 @@ class PracticalDPBudget:
     # Accountant inputs
     q = run.sampling_rate  # Poisson inclusion probability
     k_steps = run.steps
-    k_alt_epochs = int(alt_epochs * n_records / batch_size)
+    delta_exp = round(log10(delta))
     q_alt_batch = alt_batch_size / n_records
-    k_alt_batch = int(n_epochs * n_records / alt_batch_size)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Anchors
     check(abs(q - 0.08) < 1e-6, f"q {q}")
     check(k_steps == 750, f"k_steps {k_steps}")
-    check(k_alt_epochs == 312, f"alternate steps {k_alt_epochs}")
+    check(0 < alt_epochs < n_epochs, "The alternate run must train for fewer epochs.")
+    check(delta == 10**delta_exp, "The displayed privacy slack assumes a power of ten.")
     check(abs(q_alt_batch - 0.04) < 1e-6, f"alternate q {q_alt_batch}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4308,6 +4316,7 @@ class PracticalDPBudget:
     sigma_str = fmt(sigma, precision=1, commas=False)
     n_epochs_str = fmt(n_epochs, precision=0, commas=False)
     eps_target_str = fmt(eps_target, precision=0, commas=False)
+    target_math = fmt_math(rf"(\PrivacyBudget, \PrivacyAdditiveSlack) = ({eps_target_str}, 10^{{{delta_exp}}})")
     q_str = fmt(q, precision=2, commas=False)
     k_steps_str = fmt(k_steps, precision=0, commas=False)
     alt_epochs_str = fmt(alt_epochs, precision=0, commas=False)
@@ -4315,7 +4324,7 @@ class PracticalDPBudget:
     alt_q_str = fmt(q_alt_batch, precision=2, commas=False)
 ```
 
-Consider training a CNN on `{python} PracticalDPBudget.n_records_str` CIFAR-10 images with $(\PrivacyBudget, \PrivacyAdditiveSlack) = ($ `{python} PracticalDPBudget.eps_target_str` $, 10^{-5})$ target privacy. DP-SGD groups examples into **lots**\index{DP-SGD!lot}, the randomly sampled sets whose clipped gradients are summed and share one noise draw per step; with Poisson sampling the lot size varies from step to step around its expected value. The run uses DP-SGD with:
+Consider training a CNN on `{python} PracticalDPBudget.n_records_str` CIFAR-10 images with a target privacy budget of `{python} PracticalDPBudget.target_math`. DP-SGD groups examples into **lots**\index{DP-SGD!lot}, the randomly sampled sets whose clipped gradients are summed and share one noise draw per step; with Poisson sampling the lot size varies from step to step around its expected value. The run uses DP-SGD with:
 
 - Poisson sampling with expected lot size $\BatchSize=$ `{python} PracticalDPBudget.batch_size_str` (inclusion probability $\LotSamplingProbability= \BatchSize/\DatasetSize =$ `{python} PracticalDPBudget.q_str`)
 - Per-example gradient clipping norm $\GradientClippingNorm=$ `{python} PracticalDPBudget.clip_norm_str`

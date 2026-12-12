@@ -103,7 +103,8 @@ window.MLSysFigureLessons["original-v2-attestation-key-release"]=async(root,cont
   msg.setAttribute('fill',idx>=4?'#16A34A':idx===3?'#1F407A':'#7C3AED');
   gateBadge.style.setProperty('fill',denied?'#b91c1c':idx>=4?'#166534':'#7C3AED','important');
   gateBadge.textContent=(stale?deniedBadges:validBadges)[idx];
-  readout.textContent=gateBadge.textContent+' · key '+(released?'released':'withheld')+' · worker '+(admitted?'admitted':'outside collective');
+  readout.textContent = 'Key ' + (released ? 'released' : 'withheld') +
+    ' · worker ' + (admitted ? 'admitted' : 'outside collective');
   invariant.textContent='A fresh successful appraisal authorizes protected key delivery. The node must restore its state before it rejoins.';
   root.dataset.values=JSON.stringify({step:idx,evidence:evidence.value,ckpt_tb:2.45,key_released:released,admitted});
  }

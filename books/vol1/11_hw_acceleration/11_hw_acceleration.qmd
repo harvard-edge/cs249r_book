@@ -4512,10 +4512,10 @@ class Gpt2ThroughputCalc:
     gpt2_weight_gb_str = fmt_memory(gpt2_weight, unit=GB, precision=0, commas=False)
     gpt2_decode_gflop_str = fmt_flops(gpt2_decode_flops, unit=GFLOPs, precision=0, commas=False)
     gpt2_decode_ai_str = fmt(gpt2_decode_ai, precision=0, commas=False)
-    gpt2_max_tflop_per_s_str = fmt_flop_rate(gpt2_max_flops, unit=TFLOP / second, commas=False)
-    gpt2_utilization_pct_str = fmt_percent(gpt2_utilization / 100, precision=1, commas=False, style='prose')
+    gpt2_max_tflop_per_s_str = fmt_flop_rate(gpt2_max_flops, unit=TFLOP / second, precision=2, commas=False)
+    gpt2_utilization_pct_str = fmt_percent(gpt2_utilization / 100, precision=2, commas=False, style='prose')
     # "%"-glyph math form for the Actual/Peak worked-calc line; the prose twin (gpt2_utilization_pct_str) keeps the word.
-    gpt2_utilization_pct_math = fmt_math(rf"{gpt2_utilization:.1f}\%")
+    gpt2_utilization_pct_math = fmt_math(rf"{gpt2_utilization:.2f}\%")
     gpt2_token_time_ms_str = fmt_time(gpt2_token_time, 'millisecond', precision=2, commas=False)
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16_flops, unit=TFLOP / second, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bandwidth, unit=TB / second, precision=2, commas=False)
@@ -4560,7 +4560,7 @@ Since the modeled intensity $\ArithmeticIntensity$ (`{python} Gpt2ThroughputCalc
     `{python} Gpt2ThroughputCalc.gpt2_weight_gb_str` / `{python} Gpt2ThroughputCalc.h100_bw_tb_per_s_str` ≈ `{python} Gpt2ThroughputCalc.gpt2_token_time_ms_str` per token.
 
 **Systems insight**:
-Without batching, a `{python} Gpt2ThroughputCalc.h100_cost_usd_str` accelerator cannot exceed `{python} Gpt2ThroughputCalc.gpt2_utilization_pct_str` of its compute peak in this weight-streaming decode scenario. Batching and weight quantization address that gap; key-value caching instead avoids recomputing prior attention states. The ceiling also assumes that the decode step is launched as a captured graph (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954); executed one eager kernel at a time, launch overhead rather than weight streaming would set the floor.
+Without batching, the modeled ceiling for a `{python} Gpt2ThroughputCalc.h100_cost_usd_str` accelerator is about `{python} Gpt2ThroughputCalc.gpt2_utilization_pct_str` of its compute peak in this weight-streaming decode scenario. Batching reuses each weight across requests, and quantization reduces the bytes per weight. Key-value caching avoids recomputing prior attention states. The ceiling also assumes that the decode step is launched as a captured graph (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954). With one eager launch per kernel, launch overhead can set a higher time floor.
 
 :::
 
@@ -5099,7 +5099,7 @@ The systolic array is one instance of a general hierarchy rule. The same blockin
 
 The naïve loop nest of @lst-matmul_data_movement shows the cost of leaving reuse to chance. Written as $\GemmOutputMatrix= \GemmLeftOperand\GemmRightOperand$, with the weights as $\GemmLeftOperand$ and the input batch as $\GemmRightOperand$ (the reverse of the systolic trace above, where the stationary weights formed $\GemmRightOperand$), it references the same elements of both operands again and again. Without tiling, those repeated accesses consume unnecessary bandwidth. Some references can hit in cache, but large matrices and an unfavorable traversal order can still cause excessive lower-tier traffic. Tiling partitions this multiplication across its three principal dimensions ($\GemmRowDimension$, $\GemmInnerDimension$, and $\GemmColumnDimension$) (@fig-tiling-diagram). Each highlighted region represents the working set staged in fast memory at one moment. An $\GemmTileRowDimension{\times}\GemmTileInnerDimension$ block of $\GemmLeftOperand$ (within the green row band) multiplies a $\GemmTileInnerDimension{\times}\GemmTileColumnDimension$ block of $\GemmRightOperand$ (within the pink column band) to accumulate one $\GemmTileRowDimension{\times}\GemmTileColumnDimension$ output tile ($\text{Block}_{\TileRowIndex,\TileColumnIndex}$, shaded blue) of $\GemmOutputMatrix$. Processing all inner-product operations for an active tile before evicting it amortizes off-chip DRAM latency across $\GemmTileRowDimension\cdot \GemmTileColumnDimension\cdot \GemmTileInnerDimension$ arithmetic operations.
 
-::: {#fig-tiling-diagram data-explore="original-v1-tiling-diagram" data-explore-key="vol1:fig-tiling-diagram" fig-env="figure" fig-pos="htb" fig-cap="**Matrix Tiling Mechanics**: Partitioning large matrix multiplication ($\GemmOutputMatrix=\GemmLeftOperand\GemmRightOperand$) into $\GemmTileRowDimension\times \GemmTileInnerDimension$ and $\GemmTileInnerDimension\times \GemmTileColumnDimension$ blocks aligns memory footprints with fast on-chip SRAM/registers. Maximizing register reuse within each tile amortizes slow off-chip DRAM accesses and keeps compute engines operating at peak throughput." fig-alt="Three matrices A, B, C with highlighted tiles showing how matrix multiplication partitions into smaller blocks. Dimensions labeled M, N, K with corresponding tile sizes Mtile, Ntile, Ktile."}
+::: {#fig-tiling-diagram data-explore="original-v1-tiling-diagram" data-explore-key="vol1:fig-tiling-diagram" fig-env="figure" fig-pos="htb" fig-cap="**Matrix Tiling Mechanics**: Partitioning large matrix multiplication ($\GemmOutputMatrix=\GemmLeftOperand\GemmRightOperand$) into $\GemmTileRowDimension\times \GemmTileInnerDimension$ and $\GemmTileInnerDimension\times \GemmTileColumnDimension$ blocks aligns memory footprints with fast on-chip SRAM/registers. Maximizing register reuse within each tile amortizes slow off-chip DRAM accesses and can improve compute utilization." fig-alt="Three matrices A, B, C with highlighted tiles showing how matrix multiplication partitions into smaller blocks. Dimensions labeled M, N, K with corresponding tile sizes Mtile, Ntile, Ktile."}
 
 ```{.tikz}
 \scalebox{0.65}{%
@@ -5272,8 +5272,8 @@ In an NHWC channels-last layout, the channel index varies fastest in a contiguou
 
 Consider an RGB image tensor of shape $(\text{Height}, \text{Width}, \text{Channels}) = (3, 3, 3)$. The elements $\ImageTensorElement(\ImageRowIndex,\ImageColumnIndex,\ImageChannelIndex)$ are laid out in linear memory as follows:
 \begin{gather*}
-X(0,0,0), X(0,0,1), X(0,0,2), X(0,1,0), X(0,1,1), \\
-X(0,1,2), X(0,2,0), X(0,2,1), X(0,2,2), \ldots
+\ImageTensorElement(0,0,0), \ImageTensorElement(0,0,1), \ImageTensorElement(0,0,2), \ImageTensorElement(0,1,0), \ImageTensorElement(0,1,1), \\
+\ImageTensorElement(0,1,2), \ImageTensorElement(0,2,0), \ImageTensorElement(0,2,1), \ImageTensorElement(0,2,2), \ldots
 \end{gather*}
 
 Because all three dimensions have size 3, the listing shows which index changes fastest, not which dimension is longest. The last index, the channel, cycles through 0, 1, and 2 first; the middle index, the column, advances next; and the row index changes last. All channel values for a given pixel are therefore adjacent, and memory addresses advance across width before advancing down height. This layout supports vectorized execution when a compute kernel processes multiple channels simultaneously: CPU SIMD registers and GPU Tensor Cores can load contiguous channel vectors directly without intra-register shuffling.
@@ -5288,8 +5288,8 @@ In a contiguous NCHW channels-first layout, the spatial width index varies faste
 
 Consider the same RGB image tensor with dimensions reordered in channels-first order as $(\text{Channels}, \text{Height}, \text{Width}) = (3, 3, 3)$. Retaining $\ImageTensorElement(\ImageRowIndex,\ImageColumnIndex,\ImageChannelIndex)$ as semantic coordinate notation, the data are stored in channels-first order as follows:
 \begin{gather*}
-X(0,0,0), X(0,1,0), X(0,2,0), X(1,0,0), X(1,1,0), X(1,2,0), \ldots, \\
-X(0,0,1), X(0,1,1), X(0,2,1), \ldots, X(0,0,2), X(0,1,2), X(0,2,2), \ldots
+\ImageTensorElement(0,0,0), \ImageTensorElement(0,1,0), \ImageTensorElement(0,2,0), \ImageTensorElement(1,0,0), \ImageTensorElement(1,1,0), \ImageTensorElement(1,2,0), \ldots, \\
+\ImageTensorElement(0,0,1), \ImageTensorElement(0,1,1), \ImageTensorElement(0,2,1), \ldots, \ImageTensorElement(0,0,2), \ImageTensorElement(0,1,2), \ImageTensorElement(0,2,2), \ldots
 \end{gather*}
 
 Here the column index varies fastest, then the row index, and the channel index changes last. In this format, all red channel values for the entire image are stored first, followed by all green values, and then all blue values. This arrangement allows kernels that parallelize across spatial coordinates $(\ImageHeight, \ImageWidth)$ to issue coalesced reads along image rows, which suited earlier GPU convolution algorithms and SIMD execution pipelines [@chetlur2014cudnn].
@@ -5381,7 +5381,7 @@ MLPs\index{MLP!GEMM-dominated computation} present the most straightforward mapp
 ↪ How GEMM arithmetic intensity scales with matrix dimension is collected for reference in @sec-appdx-algorithm-foundations-general-matrix-multiply-gemm-b55d.
 :::
 
-[^fn-gemm-ml-primitive]: **GEMM**\index{GEMM!ML performance predictor}: The operation $\GemmOutputMatrix= \GemmProductScale\GemmLeftOperand\GemmRightOperand+ \GemmAccumulatorScale\GemmOutputMatrix$, with scalars $\GemmProductScale$ and $\GemmAccumulatorScale$, is the dense linear-algebra primitive that many deep-learning layers lower to. Optimized GEMM libraries such as cuBLAS and oneDNN use register blocking, vectorization, and hierarchical tiling to approach hardware limits on favorable shapes [@nvidia_cublas; @oneDNN2021]. Modern AI accelerators are heavily specialized for GEMM-like tiles: Tensor Cores, systolic arrays, and matrix extensions all exist to accelerate this primitive, which is why GEMM performance is an important predictor of end-to-end throughput across architectures.
+[^fn-gemm-ml-primitive]: **GEMM**\index{GEMM!ML performance predictor}: The operation $\GemmOutputMatrix \leftarrow \GemmProductScale\GemmLeftOperand\GemmRightOperand+ \GemmAccumulatorScale\GemmOutputMatrix$, with scalars $\GemmProductScale$ and $\GemmAccumulatorScale$, is the dense linear-algebra primitive that many deep-learning layers lower to. Optimized GEMM libraries such as cuBLAS and oneDNN use register blocking, vectorization, and hierarchical tiling to approach hardware limits on favorable shapes [@nvidia_cublas; @oneDNN2021]. Modern AI accelerators are heavily specialized for GEMM-like tiles: Tensor Cores, systolic arrays, and matrix extensions all exist to accelerate this primitive, which is why GEMM performance is an important predictor of end-to-end throughput across architectures.
 
 Because MLP layers are typically followed by activation functions and bias additions, GEMM fusion combines these steps into a single kernel, avoiding intermediate memory writes. Blocked tiling partitions the large matrix multiplications into sub-blocks sized for the accelerator's shared memory, ensuring high cache utilization throughout computation. The simplicity of the MLP mapping, dominated by a single primitive with predictable access patterns, is precisely why hardware vendors optimize GEMM libraries so aggressively: gains in GEMM performance translate directly to MLP throughput. DLRM is not purely an MLP workload, however. Its large sparse embedding tables and feature-interaction stage can dominate capacity and memory traffic, so the dense mapping described here applies to its bottom and top MLP towers rather than to the entire model [@naumov2019deep].
 

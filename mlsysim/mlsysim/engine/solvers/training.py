@@ -20,7 +20,7 @@ from ...core.units import ureg, Q_, resolve_precision
 from ...literature.registry import Literature
 from .. import calibration as cal
 from ...core.types import Quantity
-from ...core._validation import validate_positive
+from ...core._validation import validate_count, validate_nonnegative, validate_positive, validate_range, validate_zero_stage
 from ...models.types import Workload, TransformerWorkload, SparseTransformerWorkload
 from ...hardware.types import HardwareNode
 from .base import ForwardModel
@@ -322,7 +322,6 @@ class TrainingMemoryModel(ForwardModel):
         >>> two.communication_buffers * 2 == one.communication_buffers
         True
         """
-        from ...core._validation import validate_at_least, validate_range
         from ...physics.memory import _storage_bytes
 
         precision, precision_bytes = resolve_precision(precision)
@@ -330,20 +329,19 @@ class TrainingMemoryModel(ForwardModel):
 
         if activation_checkpointing not in {"none", "selective", "full"}:
             raise ValueError("activation_checkpointing must be 'none', 'selective', or 'full'")
-        validate_at_least(batch_size, 1, "batch_size")
-        validate_at_least(seq_len, 1, "seq_len")
-        validate_at_least(tp_size, 1, "tp_size")
-        validate_at_least(pp_size, 1, "pp_size")
-        validate_at_least(dp_size, 1, "dp_size")
-        validate_at_least(ep_size, 1, "ep_size")
-        validate_at_least(gradient_accumulation_steps, 1, "gradient_accumulation_steps")
-        validate_at_least(pipeline_microbatches, 1, "pipeline_microbatches")
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(tp_size, "tp_size")
+        validate_count(pp_size, "pp_size")
+        validate_count(dp_size, "dp_size")
+        validate_count(ep_size, "ep_size")
+        validate_count(gradient_accumulation_steps, "gradient_accumulation_steps")
+        validate_count(pipeline_microbatches, "pipeline_microbatches")
         validate_range(trainable_fraction, 0.0, 1.0, "trainable_fraction")
         if communication_buffer_fraction is None:
             communication_buffer_fraction = 0.05 if dp_size > 1 else 0.0
         validate_range(communication_buffer_fraction, 0.0, 1.0, "communication_buffer_fraction")
-        if zero_stage not in {0, 1, 2, 3}:
-            raise ValueError("zero_stage must be 0, 1, 2, or 3")
+        validate_zero_stage(zero_stage)
 
         local_samples = math.ceil(batch_size / (dp_size * gradient_accumulation_steps))
         samples_per_microbatch, remainder = divmod(local_samples, pipeline_microbatches)
@@ -592,7 +590,6 @@ class TrainingRunModel(ForwardModel):
         True
         """
         from ..results import TrainingRunResult
-        from ...core._validation import validate_nonnegative, validate_positive, validate_range
         from ...physics.performance import dTime
         from ...physics.transformer import calc_transformer_training_flops
 

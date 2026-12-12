@@ -21,7 +21,11 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 28, y: 24, width: 656, height: 314, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
-  art.append(overlay, moving, focusGuard);
+  // Align the active request with its tick in the diagram's local coordinates.
+  const lanes = art.querySelector('g[transform="translate(6,6)"]');
+  if (!lanes) throw Error('Request lane geometry changed; review required');
+  lanes.append(overlay, moving);
+  art.append(focusGuard);
 
   const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#7c2d12', attrs = {}) => {
     const g = el('g', { 'data-object': label, ...attrs });

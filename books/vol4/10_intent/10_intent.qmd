@@ -252,7 +252,7 @@ class IntentLeaseArchetypes:
     check(abs(t_renew_age.magnitude - 835.6) < 0.5, "Model-only renewal age is about 836 ms")
     check(abs(v_renew_max.magnitude - 14.36) < 0.05, "Model-only renewal ceiling is about 14.4 mm/s")
     check(v_renew_max < v_drift_slow < AISLE.v_conveyor, "Even the slow-drift case outruns a model-only renewal")
-    check(abs(t_occ_block.magnitude - 812.5) < 1e-6, "One person's growth term spans the aisle after 0.81 s")
+    check(abs(t_occ_block.to(millisecond).magnitude - 812.5) < 1e-6, "One person's growth term spans the aisle at 812.5 ms")
     check(tau_ev_tracked < t_occ_block < t_forecast_long, "Crossover lies between the tracked horizon and the 2 s forecast")
     check(abs(AISLE.k_latch.to(newton / millimeter).magnitude - 400.0) < 1e-9, "Latch stiffness is 400 N/mm")
     check(abs(delta_x_unbounded.magnitude - 6.0) < 1e-9, "Unbraked stall advances 6 mm")
@@ -323,7 +323,7 @@ class IntentLeaseArchetypes:
     d_occ_long_str = fmt_length(d_occ_long, unit=meter, precision=1)
     d_occ_untracked_str = fmt_length(d_occ_untracked, unit=millimeter, precision=0)
     aisle_width_str = fmt_length(AISLE.aisle_width, unit=meter, precision=2)
-    t_occ_block_str = fmt_latency(t_occ_block.to(second), unit=second, precision=2)
+    t_occ_block_str = fmt_latency(t_occ_block, unit=millisecond, precision=1)
     # Cadence gap
     v_conveyor_mm_str = fmt_velocity(AISLE.v_conveyor, unit=millimeter / second, precision=0)
     t_renew_age_str = fmt_latency(round(t_renew_age.magnitude) * millisecond, unit=millisecond, precision=0)
@@ -993,7 +993,7 @@ Spatial and temporal bounds alone cannot guarantee safety if the downstream cont
 
 Downstream of the permission path, an impedance controller\index{Impedance controller} shapes interaction dynamics, answering a position error with the restoring force of the virtual spring-damper established in @sec-body-transmission-compliance [@hogan1985impedance]. Under quasi-static contact, scaling the virtual stiffness along the approach vector directly limits steady-state contact force for a given positional error. Transient impacts, however, demand more than static stiffness modulation; containing peak collision forces requires coordinating approach velocity, passive mechanical compliance, sensor latency, and actuator closed-loop bandwidth.
 
-Omitting spatial, temporal, or dynamic boundaries leaves physical hardware vulnerable during communication dropouts or perception stalls. Stopping distance scales linearly with the reaction delay preceding brake engagement and quadratically with operating velocity (@eq-body-stopping-distance). For a mobile base navigating within physical obstacle clearances, a silent or stalled proposer inflates this reaction window by the entire lifespan of the active command lease. As established in @sec-nervous-lease-sizing, this chunk lease duration directly extends the unbraked latency parameter $\PrebrakeDelay$. The verified safety envelope must therefore maintain obstacle clearance greater than the total stopping distance, factoring in sensor pipeline latency, transport jitter, and state estimation uncertainty. Powered deceleration also requires electrical bus energy and closed-loop control authority to survive an upstream fault, because logic-level power alone cannot generate mechanical braking torque.
+Omitting spatial, temporal, or dynamic boundaries leaves physical hardware vulnerable during communication dropouts or perception stalls. Stopping distance scales linearly with the reaction delay preceding brake engagement and quadratically with operating velocity (@eq-body-stopping-distance). For a mobile base navigating within physical obstacle clearances, a silent or stalled proposer can extend this reaction window by the time remaining on the active command lease. As established in @sec-nervous-lease-sizing, this chunk lease duration directly extends the unbraked latency parameter $\PrebrakeDelay$. The verified safety envelope must therefore maintain obstacle clearance greater than the total stopping distance, factoring in sensor pipeline latency, transport jitter, and state estimation uncertainty. Powered deceleration also requires electrical bus energy and closed-loop control authority to survive an upstream fault, because logic-level power alone cannot generate mechanical braking torque.
 
 The intent lease defines the temporal horizon over which a deliberative goal remains valid. It operates alongside the chunk lease of @sec-nervous-lease-sizing rather than replacing it, because the two hold different kinds of authority even though the Safety MCU's permission path checks both. The chunk lease authorizes motion, allowing an admitted chunk to drive the actuators only for its short lease unless the chunk policy renews it at its own rate. By contrast, the intent lease authorizes a goal, fixing which target that motion may pursue, how hard it may press, and until when, and only newer evidence can renew it. Each lease therefore ends authority from its own side. When the chunk lease lapses, motion stops even though the goal remains valid. When the intent lease lapses, nominal tracking toward the goal ends at once, even if the current chunk still has lease time left, and the MCU engages the validated fallback (@sec-planning-handoff-record). A rejected proposal is the gentler case, because it revokes nothing and leaves already admitted motion running until its own leases lapse.
 
@@ -1002,12 +1002,12 @@ In every case, the physical stopping budget must accommodate the cumulative dela
 ::: {.column-margin}
 ![](images/svg/margin_latch_stall_force_ladder.svg){width="100%" fig-alt="Three orange bars on a log scale against a red dashed vertical line labeled 100 newtons limit. A tripwire bar of 15 newtons and an at-brake bar of 39 newtons end left of the line; a bar for a 200 millisecond stall reaches 2,400 newtons, far past it."}
 
-*A `{python} IntentLeaseArchetypes.t_stall_arm_str` unbraked stall drives the latch to `{python} IntentLeaseArchetypes.f_unbounded_n_str`, far past its limit.*
+*Extrapolating the spring model through a `{python} IntentLeaseArchetypes.t_stall_arm_str` stall gives `{python} IntentLeaseArchetypes.f_unbounded_n_str`, beyond the model's valid range.*
 :::
 
 ::: {#nbk-intent-lease-duration-collision-exposure-tradeoff-across .callout-notebook title="What the latch ceilings buy"}
 
-**Problem**: The intent lease for the cage door requests a `{python} IntentLeaseArchetypes.f_trip_str` tripwire and a `{python} IntentLeaseArchetypes.v_latch_str` approach speed against a `{python} IntentLeaseArchetypes.f_lim_str` latch limit. With the local contact loop in place, what force does the latch see when the arm begins to decelerate, and what would it see in a counterfactual design with no local contact trip, where pressing stops only when the proposer or the intent lease acts?
+**Problem**: The intent lease for the cage door requests a `{python} IntentLeaseArchetypes.f_trip_str` tripwire and a `{python} IntentLeaseArchetypes.v_latch_str` approach speed against a `{python} IntentLeaseArchetypes.f_lim_str` latch limit. What force does the spring model predict when the local contact loop begins to slow the arm? How far would the same model extrapolate beyond the latch limit if the arm kept pressing throughout a proposer stall?
 
 **Variables**:
 
@@ -1019,11 +1019,11 @@ In every case, the physical stopping budget must accommodate the cumulative dela
 
 1. **Force at brake onset**: The plate keeps compressing after the tripwire fires at `{python} IntentLeaseArchetypes.f_trip_str`. The `{python} IntentLeaseArchetypes.t_contact_str` response allowance covers detection, command delivery, and torque rise. It gives the force when the arm begins to decelerate, $\BrakingOnsetContactForce = \ContactTripwireForce + \LatchPlateStiffness\,\LatchApproachSpeed\,\ContactLoopResponseTime =$ `{python} IntentLeaseArchetypes.f_trip_str` $+$ `{python} IntentLeaseArchetypes.k_latch_str` $\times$ `{python} IntentLeaseArchetypes.v_latch_str` $\times$ `{python} IntentLeaseArchetypes.t_contact_str` $=$ `{python} IntentLeaseArchetypes.f_at_brake_onset_n_str`. Finding the force at the earlier instant of command issue would require its timestamp. Only a fraction of a millimeter of compression remains for the stop derived in @sec-enforcement-intentional-contact.
 2. **Stall travel** (counterfactual, no local trip): $\FiniteChange \ApproachPosition = \LatchApproachSpeed\,\FiniteChange \MonotonicClockInstant =$ `{python} IntentLeaseArchetypes.v_latch_str` $\times$ `{python} IntentLeaseArchetypes.t_stall_arm_str` $=$ `{python} IntentLeaseArchetypes.delta_x_unbounded_mm_str` past first contact.
-3. **Stall force**: $\LatchStallForce = \LatchPlateStiffness\,\FiniteChange \ApproachPosition =$ `{python} IntentLeaseArchetypes.k_latch_str` $\times$ `{python} IntentLeaseArchetypes.delta_x_unbounded_mm_str` $=$ `{python} IntentLeaseArchetypes.f_unbounded_n_str`.
+3. **Extrapolated stall force**: $\LatchStallForce = \LatchPlateStiffness\,\FiniteChange \ApproachPosition =$ `{python} IntentLeaseArchetypes.k_latch_str` $\times$ `{python} IntentLeaseArchetypes.delta_x_unbounded_mm_str` $=$ `{python} IntentLeaseArchetypes.f_unbounded_n_str`.
 
-**Result**: The contact loop brakes at `{python} IntentLeaseArchetypes.f_at_brake_onset_n_str`. Without the local trip, a stop that waited on the proposer would let the arm press on, and the spring model predicts `{python} IntentLeaseArchetypes.f_unbounded_n_str`.
+**Result**: The modeled force at brake onset is `{python} IntentLeaseArchetypes.f_at_brake_onset_n_str`. The unbraked extrapolation reaches `{python} IntentLeaseArchetypes.f_unbounded_n_str`, far beyond the `{python} IntentLeaseArchetypes.f_lim_str` limit. The model cannot establish the actual force once the latch leaves its linear range.
 
-**Systems insight**: The predicted force lies far past the `{python} IntentLeaseArchetypes.f_lim_str` limit, beyond the point where the spring model applies at all; the latch has failed. Sizing and arresting transient contact within milliseconds is the duty of the high-rate, low-latency contact loop. The intent lease supplies the operational boundaries (velocity caps and force tripwires) that keep dynamic loads within the contact loop's braking envelope, ensuring physical safety even when upstream deliberative proposers stall across multiple intent cycles.
+**Systems insight**: The local loop can initiate braking without waiting for the proposer. The arm continues to compress the plate while it slows, so the peak force comes after brake onset. To check the approach speed and force tripwire in the intent lease, the engineer must also bound the compression during braking.
 :::
 
 Both the mug grasp and the latch engagement depend on a **privilege separation boundary**\index{Privilege separation!intent boundary}.[^fn-ai-subsumption-intent] While deliberative models propose goal targets and operational bounds, an independent supervisor enforces safety invariants and executes certified fallback maneuvers whenever evidence expires or contact states change unexpectedly. This design decouples deliberative reasoning from real-time physical protection, inverting the classical priority hierarchy found in early reactive control systems [@brooks1986robust].
@@ -1355,7 +1355,7 @@ Full trajectory admission must extend the exclusion check through the response d
 2. **Planning horizon**: `{python} IntentLeaseArchetypes.v_h_str` $\times$ `{python} IntentLeaseArchetypes.t_forecast_long_str` $=$ `{python} IntentLeaseArchetypes.d_occ_long_str`.
 3. **Crossover**: The growth term reaches the aisle width when $\HumanWalkingSpeedBound\,\FiniteChange \MonotonicClockInstant = \AisleWidth$, at $\FiniteChange \MonotonicClockInstant =$ `{python} IntentLeaseArchetypes.aisle_width_str` $/$ `{python} IntentLeaseArchetypes.v_h_str` $=$ `{python} IntentLeaseArchetypes.t_occ_block_str`.
 
-**Result**: Over the evidence horizons the set grows by centimeters to decimeters; past `{python} IntentLeaseArchetypes.t_occ_block_str` a single person's set covers the full aisle before the body envelope and tracking terms are even added.
+**Result**: Over the evidence horizons the set grows by centimeters to decimeters. At `{python} IntentLeaseArchetypes.t_occ_block_str`, the growth term alone spans the aisle width. Body size and tracking uncertainty can close the corridor sooner.
 
 **Systems insight**: The duration of the screening horizon dictates whether the robot can plan feasible motion. Extending a dynamic forecast beyond the admitted motion and its complete stopping fallback can reject a corridor for possible human movements outside the current commitment. In narrow operating aisles, unnecessarily long forecast horizons can block otherwise admissible progress. The shorter screen must still cover response delay and deceleration; evidence expiry does not end physical motion.
 

@@ -411,12 +411,10 @@ from mlsysim.fmt import (
     fmt_percent,
     fmt_bandwidth,
 )
-from mlsysim.core.units import labeled_capacity
 
 def _overflow_ratio(model_mem, device_mem):
-    """How many times a model exceeds a device's labeled memory ("8 GB", "512 KB"), the
-    envelope the table prints, so each ratio is the reader's own division."""
-    return (model_mem / labeled_capacity(device_mem)).to("").magnitude
+    """Compare weight bytes with the modeled byte budget before rounding."""
+    return (model_mem / device_mem).to("").magnitude
 
 class ModelDeviceComparison:
     """The running cases' weight bytes, work, and weight-streaming time against the deployment budget."""
@@ -470,13 +468,13 @@ class ModelDeviceComparison:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dscnn_tiny_overflow < 1, "DS-CNN must fit in TinyML device.")
     check(gpt2_mem < mobile_mem, "GPT-2 XL FP16 weights should fit in phone memory.")
-    check(6 <= mobilenet_int8_tiny_ratio <= 8, "MobileNetV2 INT8 should exceed TinyML by about 7x.")
+    check(6.6 < mobilenet_int8_tiny_ratio < 6.7, "MobileNetV2 INT8 should require about 6.7 times the modeled SRAM.")
     check(mobilenet_stream_share < 0.02, "Prose says MobileNetV2's weights take about 1 percent of the 33 ms frame budget to stream.")
     check(
         55 < gpt2_stream.to(millisecond).magnitude < 62, f"Prose says GPT-2 XL FP16 weights take about 59 ms per token to stream, got {gpt2_stream}."
     )
     check(dlrm_mem > h100_mem, "The reference DLRM weights must exceed the HBM capacity of one H100.")
-    check(dlrm_mobile_overflow > 10, "DLRM reference configuration should exceed phone memory by more than 10x.")
+    check(11.6 < dlrm_mobile_overflow < 11.7, "DLRM should require about 11.6 times the modeled phone RAM.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dlrm_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=False)
@@ -501,13 +499,15 @@ class ModelDeviceComparison:
     phone_bw_gb_per_s_str = fmt_bandwidth(phone_bw, unit=GB / second, precision=1, commas=False)
     mobile_cap_gb_str = fmt_memory_capacity(mobile_mem, unit=GiB, precision=0, commas=False)
     tiny_cap_kb_str = fmt_memory_capacity(tiny_mem, unit=KiB, precision=0, commas=False, approx=True)
+    mobile_budget_gb_str = fmt_memory(mobile_mem, unit=GB, precision=2, commas=False)
+    tiny_budget_kb_str = fmt_memory(tiny_mem, unit=KB, precision=3, commas=False)
     dlrm_mobile_overflow_mult_str = fmt_multiple(dlrm_mobile_overflow)
     dlrm_tiny_overflow_mult_str = fmt_multiple(round(dlrm_tiny_overflow), precision=0, commas=True)  # hundreds and up: whole multiples
     gpt2_tiny_overflow_mult_str = fmt_multiple(round(gpt2_tiny_overflow), precision=0, commas=True)  # hundreds and up: whole multiples
     gpt2_int4_tiny_overflow_mult_str = fmt_multiple(round(gpt2_int4_tiny_overflow), precision=0, commas=True)  # hundreds and up: whole multiples
     mobilenet_stream_share_pct_str = fmt_percent(round(mobilenet_stream_share * 100) / 100, precision=0, commas=False, style='prose')
     resnet_tiny_overflow_mult_str = fmt_multiple(round(resnet_tiny_overflow), precision=0, commas=True)  # hundreds and up: whole multiples
-    mobilenet_tiny_overflow_mult_str = fmt_multiple(round(mobilenet_tiny_overflow), precision=0, commas=False)  # whole multiple: 14 MB / 512 KB = 27
+    mobilenet_tiny_overflow_mult_str = fmt_multiple(round(mobilenet_tiny_overflow), precision=0, commas=False)
     mobilenet_int8_tiny_ratio_mult_str = fmt_multiple(mobilenet_int8_tiny_ratio, precision=1, commas=False)
 ```
 
@@ -571,7 +571,9 @@ The chapter follows that camera pipeline through the structural and hardware tie
 
 Two more lighthouses mark the ends of the memory constraint within the precision tier. DLRM [@naumov2019deep], the capacity-bound lighthouse, shows precision deciding whether embedding tables fit, and keyword spotting (KWS) [@zhang2017hello], the power-bound lighthouse, shows precision deciding whether a model fits a microcontroller's SRAM and energy budget. The fifth, ResNet-50, is the compute-bound lighthouse at full size, and it has two roles. In the structural tier it is the teacher that distills into MobileNetV2, and at the chapter's close it is the subject of an INT8 deployment profile on the H100, the book's reference data center accelerator, because a full-size model is served there rather than on a phone. Rather than running every technique on all five, the chapter returns to each workload where it exposes the limiting resource most clearly.
 
-@Tbl-model-vs-device places the cases' weight bytes and work beside the deployment budget, and two of its rows explain how the chapter divides the work. MobileNetV2's FP32 weights stream across the phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` memory bus in about `{python} ModelDeviceComparison.mobilenet_stream_ms_str`, roughly `{python} ModelDeviceComparison.mobilenet_stream_share_pct_str` of the `{python} ModelDeviceComparison.frame_budget_ms_str` frame budget. The frame is therefore spent on its `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and on activation traffic, so the structural and execution tiers are the levers that matter. GPT-2 XL's FP16 weights fit in the phone's memory but take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` to stream for every generated token, so precision, which shrinks the bytes behind each weight, is the lever that matters. Even MobileNetV2 at INT8 exceeds the TinyML envelope by about `{python} ModelDeviceComparison.mobilenet_int8_tiny_ratio_mult_str`, while the purpose-built depthwise separable convolutional network (DS-CNN) keyword spotter fits it after INT8 quantization.
+@Tbl-model-vs-device places the cases' weight bytes and work beside the deployment budget, and two of its rows explain how the chapter divides the work. MobileNetV2's FP32 weights stream across the phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` memory bus in about `{python} ModelDeviceComparison.mobilenet_stream_ms_str`, roughly `{python} ModelDeviceComparison.mobilenet_stream_share_pct_str` of the `{python} ModelDeviceComparison.frame_budget_ms_str` frame budget. The frame is therefore spent on its `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and on activation traffic, so the structural and execution tiers are the levers that matter. GPT-2 XL's FP16 weights fit in the phone's memory but take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` to stream for every generated token, so precision, which shrinks the bytes behind each weight, is the lever that matters. Even at INT8, MobileNetV2 needs about `{python} ModelDeviceComparison.mobilenet_int8_tiny_ratio_mult_str` the TinyML memory budget. The purpose-built depthwise separable convolutional network (DS-CNN) keyword spotter fits after INT8 quantization.
+
+The column headings give the devices' memory labels. The ratios divide weight bytes by the modeled memory budgets, about `{python} ModelDeviceComparison.mobile_budget_gb_str` for the phone and `{python} ModelDeviceComparison.tiny_budget_kb_str` for the microcontroller in decimal units. They use the unrounded values.
 
 | **Model and precision**       |                   **Weight memory**                    |                      **Work per result**                       |               **Weight streaming on the phone**               |    **Phone (`{python} ModelDeviceComparison.mobile_cap_gb_str`)**   |      **TinyML (`{python} ModelDeviceComparison.tiny_cap_kb_str`)**       |
 |:------------------------------|:------------------------------------------------------:|:--------------------------------------------------------------:|:-------------------------------------------------------------:|:-------------------------------------------------------------------:|:------------------------------------------------------------------------:|
@@ -3825,7 +3827,7 @@ class PrecisionEnergy:
     dram_vs_int8_mac_mult_str = fmt_multiple(round(dram_vs_int8_mac, -2), precision=0, commas=True)
 ```
 
-Precision saves energy in two places, and the larger one is usually movement. The energy-movement principle (\ref{pri-energy-movement}), $\EnergyPerByteMoved \gg \EnergyPerOperation$, says that moving an operand costs far more than operating on it [@horowitz2014]. In the reference technology model, a 32-bit read from off-chip DRAM costs about `{python} PrecisionEnergy.dram_read_pj_str`, roughly `{python} PrecisionEnergy.dram_vs_int8_mac_mult_str` the energy of the INT8 multiply-accumulate that consumes it, and the cost keeps rising as data leaves the chip for storage or the network (@tbl-energy-movement-cost in @sec-data-engineering-feeding-problem). A packed INT8 stream carries one quarter of the raw value bits of an FP32 stream, so each weight or activation that crosses the memory bus costs about a quarter of the movement energy, provided transactions stay full. Caches, metadata, alignment, and transaction size set the realized saving. The reference measurements predate FP8, but an FP8 value moves the same eight bits as an INT8 value, so the movement saving applies to it unchanged.
+Precision saves energy in two places, and the larger one is usually movement. The energy-movement principle (\ref{pri-energy-movement}) compares the cost of moving data with the cost of arithmetic [@horowitz2014]. In the reference technology model, $4\,\EnergyPerByteMoved \gg \EnergyPerOperation$ when we compare a 32-bit DRAM read with one INT8 multiply-accumulate. The read costs about `{python} PrecisionEnergy.dram_read_pj_str`, roughly `{python} PrecisionEnergy.dram_vs_int8_mac_mult_str` the energy of that arithmetic operation. The movement cost keeps rising as data leaves the chip for storage or the network (@tbl-energy-movement-cost in @sec-data-engineering-feeding-problem). A packed INT8 stream carries one quarter of the raw value bits of an FP32 stream, so each weight or activation that crosses the memory bus costs about a quarter of the movement energy, provided transactions stay full. Caches, metadata, alignment, and transaction size set the realized saving. The reference measurements predate FP8, but an FP8 value moves the same eight bits as an INT8 value, so the movement saving applies to it unchanged.
 
 Arithmetic supplies the second saving\index{Quantization!energy saving per operation} (@tbl-model-compression-energy-hierarchy). An FP32 addition costs `{python} PrecisionEnergy.add_fp32_pj_per_op_str` and an INT8 addition `{python} PrecisionEnergy.add_int8_pj_per_op_str`, a ratio of `{python} PrecisionEnergy.add_ratio_mult_str`; an FP32 multiply costs `{python} PrecisionEnergy.mul_fp32_pj_per_op_str` and an INT8 multiply `{python} PrecisionEnergy.mul_int8_pj_per_op_str`, a ratio of `{python} PrecisionEnergy.mul_ratio_mult_str`. Every multiply-accumulate a matrix unit performs combines the two, so the figure that governs a format decision\index{Quantization!energy impact} is their combination. Because INT8 products accumulate in INT32, a full INT8 multiply-accumulate uses roughly `{python} PrecisionEnergy.mac_ratio_mult_str` less energy than its FP32 equivalent, on top of the 4$\times$ cut in bytes moved. @Sec-appdx-machine-foundations-numbers-know-b531 collects the reference energy ratios, and @sec-appdx-machine-foundations-numerical-representations-c889 compares numerical format trade-offs.
 

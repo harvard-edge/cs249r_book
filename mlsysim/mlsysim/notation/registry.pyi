@@ -99,7 +99,7 @@ class NotationRegistry:
     ActuatedJointBiasForces: NotationSymbol  # actuated-joint block of the generalized bias forces of a floating-base robot ($\mathbf{h}_j$)
     ActuatedJointCoordinates: NotationSymbol  # actuated joint angles of a floating-base robot, the joint block of its generalized coordinates ($\mathbf{q}_j$)
     ActuationSelectionBaseBlock: NotationSymbol  # block of the actuation selection matrix belonging to the six floating-base coordinates, identically zero because the base is unactuated ($\mathbf{S}_b$) [dimensionless]
-    ActuationSelectionMatrix: NotationSymbol  # matrix that maps actuator torques onto the actuated joints of a floating-base robot, leaving the six base coordinates unactuated ($\mathbf{S}$) [dimensionless]
+    ActuationSelectionMatrix: NotationSymbol  # matrix selecting the actuated rows of a floating-base system, excluding the six unactuated base coordinates ($\mathbf{S}$) [dimensionless]
     ActuatorAxisCount: NotationSymbol  # number of actuator axes, each with its own drive, sharing one power bus or fieldbus ($N_{\text{axes}}$)
     ActuatorBiasEffort: NotationSymbol  # steady force or torque from gravity, friction or payload that an actuator must overcome before it can brake ($u_{\text{bias}}$) [varies]
     ActuatorCyclePeriod: NotationSymbol  # period of one burst-and-recovery cycle, on-time plus off-time ($t_{\text{cycle}}$) [s]
@@ -314,8 +314,8 @@ class NotationRegistry:
     BarrierConstraintBound: NotationSymbol  # bound on the right side of one affine control-barrier constraint, one entry of the stacked bound vector ($b_{\text{cbf}}$) [varies]
     BarrierConstraintCount: NotationSymbol  # number of control-barrier constraints an enforcement record parameterizes ($K_b$)
     BarrierConstraintNormal: NotationSymbol  # normal vector of a single affine control-barrier constraint on the control input ($\mathbf{a}_{\text{cbf}}$) [varies]
-    BarrierFunction: NotationSymbol  # control-barrier certificate: a margin function of the state that is nonnegative exactly on the safe set ($h$) [m]
-    BarrierFunctionRate: NotationSymbol  # time derivative of the control barrier function along the closed-loop dynamics ($\dot{h}$) [m/s]
+    BarrierFunction: NotationSymbol  # control-barrier certificate: a margin function of the state that is nonnegative exactly on the safe set ($h$) [varies]
+    BarrierFunctionRate: NotationSymbol  # time derivative of the control barrier function along the closed-loop dynamics ($\dot{h}$) [varies]
     BarrierHalfSpaceControlSet: NotationSymbol  # set of control inputs that satisfy the control barrier function inequality at the current state, before actuator limits are imposed ($\mathcal{U}_{\text{safe}}$)
     BarrierMargin: NotationSymbol  # margin a barrier value must keep above zero, in normalized distance ($\delta$) [dimensionless]
     BarrierNormalizationScale: NotationSymbol  # positive scale fixed in the enforcement contract that divides the barrier value to log a dimensionless margin ($h_{\text{scale}}$) [m]
@@ -1902,7 +1902,7 @@ class NotationRegistry:
     GeneralizedBiasForces: NotationSymbol  # generalized bias forces of the equations of motion, the Coriolis, centrifugal and gravity terms together ($\mathbf{h}$)
     GeneralizedCoordinateCount: NotationSymbol  # number of generalized coordinates of a mechanism, its degrees of freedom (joints for a serial arm) ($n$)
     GeneralizedCoordinates: NotationSymbol  # joint angles and prismatic extensions that fix the configuration of a mechanism ($\mathbf{q}$)
-    GeneralizedInertiaMatrix: NotationSymbol  # joint-space mass matrix of an articulated robot, mapping joint accelerations to the joint torques they require ($\mathbf{M}$) [kg*m^2]
+    GeneralizedInertiaMatrix: NotationSymbol  # mass matrix mapping generalized accelerations to inertial forces and torques ($\mathbf{M}$)
     GeneralizedJerk: NotationSymbol  # third time derivative of generalized joint coordinates ($\dddot{\mathbf{q}}$)
     GeneralizedParetoDistribution: NotationSymbol  # generalized Pareto cumulative distribution function of the excess over a high threshold ($H$)
     GeneralizedParetoLikelihood: NotationSymbol  # likelihood of the generalized Pareto scale and shape given the recorded threshold exceedances ($L$)
@@ -2314,7 +2314,7 @@ class NotationRegistry:
     JointPositionUpperLimit: NotationSymbol  # per-joint upper bounds on the generalized coordinates ($\mathbf{q}_{\max}$) [varies]
     JointReflectedRotorInertia: NotationSymbol  # diagonal entry of the reflected rotor inertia matrix: one joint's rotor inertia times the square of its gear ratio ($J_{m}$) [kg*m^2]
     JointSampleTimestamp: NotationSymbol  # timestamp of the joint-angle sample paired with a camera exposure ($t_{\text{joint}}$) [s]
-    JointTorque: NotationSymbol  # vector of torques the actuators apply at the joints ($\boldsymbol{\tau}$) [N*m]
+    JointTorque: NotationSymbol  # vector of actuator efforts at the joints ($\boldsymbol{\tau}$)
     JointTorqueConstant: NotationSymbol  # output torque a joint delivers per ampere of its motor's torque-producing current, including gear ratio and transmission efficiency ($K_t$) [N*m/A]
     JointTorqueLimit: NotationSymbol  # largest torque the actuator of one joint can deliver, indexed by joint ($\tau_{\max}$) [N*m]
     JointTorqueLimits: NotationSymbol  # vector of the largest torques each joint actuator may deliver, its saturation limits ($\boldsymbol{\tau}_{\max}$) [N*m]
@@ -2503,7 +2503,7 @@ class NotationRegistry:
     LidarSweepPeriod: NotationSymbol  # time a spinning lidar takes to complete one full azimuth sweep ($T_{\text{sweep}}$) [s]
     LidarSweepStartTime: NotationSymbol  # instant at which a lidar sweep begins, the reference epoch its returns are de-skewed to ($t_{\text{sweep}}$) [s]
     LieDerivativeAlongControl: NotationSymbol  # sensitivity of the barrier rate to the control input, the barrier gradient applied to the input field ($L_{\mathbf{g}} h$)
-    LieDerivativeAlongDrift: NotationSymbol  # rate at which the barrier value changes under the unforced dynamics alone ($L_{\mathbf{f}} h$) [m/s]
+    LieDerivativeAlongDrift: NotationSymbol  # rate at which the barrier value changes under the unforced dynamics alone ($L_{\mathbf{f}} h$) [varies]
     LieDerivativeOrder: NotationSymbol  # number of times the drift Lie derivative is applied in a repeated Lie derivative, below the relative degree ($k$)
     LikelihoodRatioWeight: NotationSymbol  # importance weight of one draw, the operational density over the proposal density at that draw ($w$) [dimensionless]
     LimitMarginFunction: NotationSymbol  # margin by which a checked trajectory signal stays below its limit at each instant ($M$) [varies]
@@ -2920,7 +2920,7 @@ class NotationRegistry:
     NormalizingKeyIndex: NotationSymbol  # index that runs over every key token in the denominator of an attention softmax ($m$)
     NormalizingNextState: NotationSymbol  # candidate next environment state that the normalizing sum of a belief update ranges over ($\tilde{s}$)
     NoticeByteAllocation: NotationSymbol  # bytes of the observation budget reserved for the notice that reports how many bytes were omitted ($M_{\text{notice}}$) [bytes]
-    NucleusProbabilityMass: NotationSymbol  # cumulative probability mass of the smallest high-probability token set that nucleus sampling draws from ($p$) [dimensionless]
+    NucleusProbabilityMass: NotationSymbol  # target cumulative probability for nucleus sampling ($p$) [dimensionless]
     NullSpaceProjector: NotationSymbol  # projection matrix onto the null space of a task Jacobian, N = I - J^dagger J ($\mathbf{N}$) [dimensionless]
     NumericBitWidth: NotationSymbol  # number of bits used to represent one numeric value, such as an arithmetic operand or a quantized weight or activation ($b$)
     NumericalStabilityConstant: NotationSymbol  # small positive constant added to a denominator or variance so the computation never divides by zero ($\epsilon$) [dimensionless]
@@ -3257,7 +3257,6 @@ class NotationRegistry:
     PlantDynamicsParameters: NotationSymbol  # physical parameters of a plant's dynamics, such as resistances, stiffness and friction, that drift over operating time ($\theta_{\text{plant}}$)
     PlantOutcomeFunction: NotationSymbol  # nonlinear map from an action applied to the plant to the physical outcome it produces ($g$)
     PlantParameters: NotationSymbol  # physical and hardware properties of the machine in one trial or rollout, such as tolerances, wear, payload mass, state of charge and calibration ($m$)
-    PlantStateAcceleration: NotationSymbol  # second time derivative of the mechanical plant state, the acceleration a force produces in a double-integrator plant ($\ddot{\mathbf{x}}$)
     PlantStateComponentCount: NotationSymbol  # number of sampled plant-state components an authority log entry records, fixed by the static manifest ($N_s$)
     PlantStateDimension: NotationSymbol  # number of components of the plant state vector ($n$)
     PlantStateRate: NotationSymbol  # time derivative of the mechanical plant state ($\dot{\mathbf{x}}$)
@@ -3553,7 +3552,6 @@ class NotationRegistry:
     QueryWorkspaceGeneration: NotationSymbol  # workspace generation a memory query requires ($g_q$)
     QueueArrivalTime: NotationSymbol  # time at which one event or record enters a group-commit batching queue ($t_{\text{arr}, i}$) [s]
     QueueServerCount: NotationSymbol  # number of identical servers in an M/M/c queue ($c$)
-    QueueServiceVariationCoefficient: NotationSymbol  # coefficient of variation of a queue's service times, their standard deviation divided by their mean, in the lowercase Kingman notation ($c_{s}$) [dimensionless]
     QueueSystemCapacity: NotationSymbol  # largest number of requests a queueing system can hold at once, waiting plus in service, beyond which arrivals are rejected ($K$)
     QueueWaitTime: NotationSymbol  # mean time a request waits in a queue before its service begins, excluding service time ($W_{q}$) [s]
     QueuedJobCount: NotationSymbol  # number of jobs waiting in a queue, not in service, as an arrival sees it ($N_{\text{queue}}$)
@@ -3876,7 +3874,7 @@ class NotationRegistry:
     RollingShutterFrameSkew: NotationSymbol  # time between the exposures of the first and last rows of one rolling-shutter frame ($\Delta t_{\text{skew}}$) [s]
     RollingShutterRowReadout: NotationSymbol  # time between the exposure of adjacent rows of a rolling-shutter sensor ($t_{\text{row}}$) [s]
     RolloutAction: NotationSymbol  # response the policy samples at a turn of a reinforcement-learning rollout, a proposed tool call or a final answer ($a$)
-    RolloutActionSequence: NotationSymbol  # sequence of actions a policy takes in a rollout from its first step to its horizon ($\mathbf{a}_{0:T}$)
+    RolloutActionSequence: NotationSymbol  # actions taken during the transitions of one rollout, ending before the final state ($\mathbf{a}_{0:T-1}$)
     RolloutAdmissionAge: NotationSymbol  # wall-clock time from sampling a rollout's first prompt token to its admission into the training batch ($\Delta T_{\text{rollout}}$) [s]
     RolloutAssessmentTime: NotationSymbol  # time to run the final assessment of one completed rollout inside its environment slot ($T_{v}$) [s]
     RolloutHorizon: NotationSymbol  # number of control steps in one executed rollout, the index of its final state ($T$)
@@ -3885,7 +3883,7 @@ class NotationRegistry:
     RolloutPolicyTokenCount: NotationSymbol  # number of tokens the policy sampled in one rollout, excluding prompt, tool-output and environment tokens ($N$)
     RolloutStateSequence: NotationSymbol  # sequence of world states a rollout visits from its first step to its horizon ($s_{0:T}$)
     RolloutStepCount: NotationSymbol  # last step index of a simulated rollout, the number of steps after the initial state over which its loss is summed ($N$)
-    RolloutStepIndex: NotationSymbol  # position of one control step in a rollout, counted from zero to the horizon ($k$)
+    RolloutStepIndex: NotationSymbol  # position of one control step in a rollout, counted from zero up to but excluding the horizon ($k$)
     RolloutSurrogateObjective: NotationSymbol  # contribution of one rollout to the GRPO reward surrogate, its coefficient times the mean of its token log probabilities ($\mathcal{L}$) [dimensionless]
     RolloutTurnIndex: NotationSymbol  # position of an agent-environment turn within a reinforcement-learning rollout, counted from zero ($k$)
     RooflineRidgePoint: NotationSymbol  # arithmetic intensity at which a device's memory-bandwidth limit meets its compute limit ($I_{\text{ridge}}$) [FLOP/byte]
@@ -3963,7 +3961,7 @@ class NotationRegistry:
     ScalarTrackingError: NotationSymbol  # tracking error of a single-degree-of-freedom plant, reference minus measured position ($e$) [varies]
     ScalarTrackingErrorAcceleration: NotationSymbol  # second time derivative of the tracking error of a single-degree-of-freedom plant ($\ddot{e}$) [varies]
     ScalarTrackingErrorRate: NotationSymbol  # time derivative of the tracking error of a single-degree-of-freedom plant ($\dot{e}$) [varies]
-    ScaleCoefficient: NotationSymbol  # coefficient of the reducible power-law term of an empirical scaling law ($A_{\mathcal{L}}$) [dimensionless]
+    ScaleCoefficient: NotationSymbol  # coefficient of the reducible power-law term of an empirical scaling law ($A_{\mathcal{L}}$) [varies]
     ScaledBatchSize: NotationSymbol  # batch size a training recipe is scaled to under the linear scaling rule ($B_{\text{new}}$)
     ScaledJointStiffnessMatrix: NotationSymbol  # joint torsional stiffness matrix after nondimensional scaling, of order one, so that the physical stiffness is it divided by the squared time-scale ratio ($\tilde{\mathbf{K}}$) [dimensionless]
     ScaledLearningRate: NotationSymbol  # learning rate used at a new batch size under a batch-size scaling rule (linear or square root) ($\eta_{\text{new}}$) [dimensionless]
@@ -4550,7 +4548,7 @@ class NotationRegistry:
     TemperatureDualObjective: NotationSymbol  # dual objective of automatic entropy tuning, whose gradient with respect to the temperature drives policy entropy toward its target ($\mathcal{L}$)
     TemperatureStepSize: NotationSymbol  # step size of the dual gradient descent update of the entropy temperature ($\lambda_{\alpha}$) [1/nats^2]
     TemplateSharedMemory: NotationSymbol  # memory of the golden template image that all pool instances share copy-on-write ($M_{\text{template}}$) [bytes]
-    TemporalDifferenceResidual: NotationSymbol  # sampled one-step temporal-difference residual: the turn reward plus the next history's value minus the current history's value ($\delta$) [dimensionless]
+    TemporalDifferenceResidual: NotationSymbol  # turn reward plus the discounted value of the next history minus the value of the current history ($\delta$) [dimensionless]
     TemporalEnsemblingWeight: NotationSymbol  # weight given to the prediction of a past chunk at offset i when blending overlapping chunks ($w_i$) [dimensionless]
     TenantIndex: NotationSymbol  # index of one tenant sharing a fleet ($i$)
     TenantResourceAllocation: NotationSymbol  # amount of one resource type allocated to one tenant ($a_{i,r}$) [varies]
@@ -4753,7 +4751,7 @@ class NotationRegistry:
     TrajectoryReturn: NotationSymbol  # discounted sum of the rewards a trajectory collects, a function of the whole trajectory ($R$) [dimensionless]
     TrajectoryReward: NotationSymbol  # reward a verifier assigns to a whole trajectory ($R$) [dimensionless]
     TrajectorySampleCount: NotationSymbol  # number of time samples in a candidate trajectory that a checker evaluates ($N$)
-    TrajectoryState: NotationSymbol  # context state the model saw at one turn of a trajectory, written with an explicit turn index ($s$)
+    TrajectoryState: NotationSymbol  # recorded state of the trajectory at one turn ($s$)
     TrajectoryStateSpace: NotationSymbol  # set of system states that simulated and physical trajectories take values in ($\mathcal{S}$)
     TrajectoryTimeLimit: NotationSymbol  # elapsed wall-clock time a trajectory budget allows, the trajectory deadline ($T_{\max}$) [s]
     TrajectoryTokenCost: NotationSymbol  # total token charge of one trajectory's calls under a declared tariff, fresh input, cached input and output ($C_{\text{session}}$) [USD]

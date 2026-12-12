@@ -148,7 +148,8 @@ The right-hand side represents the theoretical wall-clock time saved by distribu
 # │ Goal:    Find the integer worker count minimizing modeled elapsed time.
 # │ Show:    Normalized times at four, eight, and the best feasible worker count.
 # │ How:     Enumerate (1-f) + f/M + gamma(M-1) under a finite resource ceiling
-# │          (Scenarios.RepairPartitionScreen and its halved-overhead variant).
+# │          (Scenarios.RepairPartitionScreen with separate changes to overhead
+# │          and to the share of work that can run in parallel).
 # │ Note:    Dimensionless hypothetical assumptions, not a measured comparison
 # │          with an already-parallel single-controller runtime.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -173,6 +174,8 @@ class DelegationScreen:
     halved_overhead = halved.overhead_per_extra_worker
     halved_best_workers = halved.best_workers
     halved_best_speedup = halved.best_speedup
+    # Hold total work and overhead fixed and parallelize half the serial work.
+    repartitioned = screen.variant(parallel_fraction=parallel_fraction + (1 - parallel_fraction) / 2)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(isinstance(max_workers, int) and max_workers >= 1, "Worker ceiling must be a positive integer")
@@ -184,6 +187,7 @@ class DelegationScreen:
     check(normalized_times[8] > best_time, "Additional workers should increase time here")
     check(halved_best_workers == 9, "Halved overhead should move the optimum to nine workers")
     check(best_speedup < halved_best_speedup < speedup_cap, "Halved overhead helps but stays under the serial cap")
+    check(repartitioned.best_speedup > halved_best_speedup, "Repartitioning wins for this original split")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fraction_str = fmt_ratio(parallel_fraction, precision=2)
@@ -200,6 +204,8 @@ class DelegationScreen:
     halved_best_speedup_mult_str = fmt_multiple(halved_best_speedup, precision=1)
     added_workers_str = fmt_int(halved_best_workers - best_workers)
     added_speedup_str = fmt_ratio(halved_best_speedup - best_speedup, precision=1)
+    repartitioned_workers_str = fmt_int(repartitioned.best_workers)
+    repartitioned_speedup_mult_str = fmt_multiple(repartitioned.best_speedup, precision=1)
 ```
 
 ::: {#nbk-17-the-amdahl-limits-of-multi-agent .callout-notebook title="Screening a proposed work partition"}
@@ -208,7 +214,7 @@ class DelegationScreen:
 
 **Math**: Evaluating the denominator of @eq-vol3-multiagent-speedup for each permitted count, four workers require `{python} DelegationScreen.four_time_str` of the serial reference time. The minimum occurs at `{python} DelegationScreen.best_workers_str` workers, requiring `{python} DelegationScreen.best_time_str`, a `{python} DelegationScreen.best_speedup_mult_str` speedup. Eight workers increase the ratio to `{python} DelegationScreen.eight_time_str`, because the shrinking parallel term $\ParallelFraction/\WorkerCount$ no longer pays for the added overhead. Halving the overhead coefficient to `{python} DelegationScreen.halved_overhead_str` moves the optimum to `{python} DelegationScreen.halved_best_workers_str` workers and the speedup to `{python} DelegationScreen.halved_best_speedup_mult_str`.
 
-**Systems insight**: The serial fraction sets the ceiling and the overhead sets the useful fleet size. No worker count beats $1/(1-\ParallelFraction)=$ `{python} DelegationScreen.speedup_cap_mult_str` here, and the best count sits near $\sqrt{\ParallelFraction/\WorkerOverheadSlope}$, so halving the per-worker overhead $\WorkerOverheadSlope$ adds `{python} DelegationScreen.added_workers_str` workers but only `{python} DelegationScreen.added_speedup_str` of speedup. Shrinking the serial planning and integration work is the larger lever.
+**Systems insight**: The serial fraction sets the ceiling and the overhead sets the useful fleet size. No worker count beats $1/(1-\ParallelFraction)=$ `{python} DelegationScreen.speedup_cap_mult_str` here, and the best count sits near $\sqrt{\ParallelFraction/\WorkerOverheadSlope}$, so halving the per-worker overhead $\WorkerOverheadSlope$ adds `{python} DelegationScreen.added_workers_str` workers but only `{python} DelegationScreen.added_speedup_str` of speedup. Alternatively, keep the original overhead and make half the serial work parallel without changing total work. The best speedup then reaches `{python} DelegationScreen.repartitioned_speedup_mult_str` at `{python} DelegationScreen.repartitioned_workers_str` workers. Repartitioning helps more for this workload, but the ranking depends on the initial split.
 
 :::
 
@@ -455,7 +461,7 @@ Under either policy, an agentic restart must never continue from the failed work
 
 - [ ] **Dependency vs. routing**: The interface and caller workers communicate only through their supervisor. Why can they still produce interdependent patches, and which of the three structures records that?
 - [ ] **Critical-path estimate**: Using the durations in @tbl-vol3-multiagent-dag-schedule, estimate how much completion changes if $\DependencyGraphVertex_6$ is removed entirely, and how much if $\DependencyGraphVertex_5$ takes 20 s less. Which node should an engineering team speed up?
-- [ ] **Worker-count screen**: With $\ParallelFraction=0.9$ and the notebook's overhead $\WorkerOverheadSlope=$ `{python} DelegationScreen.overhead_str` per extra worker, estimate the best worker count from $\sqrt{\ParallelFraction/\WorkerOverheadSlope}$ and the speedup ceiling $1/(1-\ParallelFraction)$. Is it worth halving $\WorkerOverheadSlope$ or halving $1-\ParallelFraction$?
+- [ ] **Worker-count screen**: With $\ParallelFraction=0.9$ and the notebook's overhead $\WorkerOverheadSlope=$ `{python} DelegationScreen.overhead_str` per extra worker, estimate the best worker count from $\sqrt{\ParallelFraction/\WorkerOverheadSlope}$ and the speedup ceiling $1/(1-\ParallelFraction)$. Recompute the best integer count and speedup after halving $\WorkerOverheadSlope$, then after moving half the serial work to the parallel portion at the original overhead. Which change helps more for this split?
 - [ ] **Aggregate admission**: Why can granting every child less than its parent's remaining budget still oversubscribe the task? What must happen atomically?
 :::
 
