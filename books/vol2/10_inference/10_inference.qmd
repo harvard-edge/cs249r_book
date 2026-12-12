@@ -3,7 +3,7 @@ number-offset: [9]
 quiz: inference_quizzes.json
 concepts: inference_concepts.yml
 engine: jupyter
-notation-local: [\ActiveParameterCount, \ActivePrefillRequestSet, \AdapterIndex, \AdapterScalingFactor, \AutoscalingDecisionTime, \AutoscalingDetectionTime, \AutoscalingResponseTime, \BatchMaxOutputLength, \BatchMaximumDeviationMultiple, \BatchMeanOutputLength, \BlockRangeMaximum, \BlockRangeMinimum, \CoordinationLatency, \DecodeBatchSize, \DecodeRequestSet, \DeploymentDuration, \DraftModelDistribution, \DraftedToken, \EffectiveWasteFraction, \HashRingServer, \HashRingServerCount, \HashRingServerSet, \HighOccupancyBinCount, \HybridIterationTime, \InputCaptureTime, \IterationTokenBudget, \KvCacheHandoffTime, \MaxBatchingWindow, \ModelLifetimeCost, \OccupancyThreshold, \OutputLengthStandardDeviation, \PaddingWasteFraction, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PrefillArithmeticIntensity, \PrefillChunkSize, \PrefillRequestIndex, \PromptLength, \ReplicaColdStartTime, \ReplicaModelLoadTime, \ReplicaProvisioningTime, \ReplicaWarmupTime, \RequestOutputLength, \ResampledReplacementToken, \ResultActionTime, \RoundEmittedTokenCount, \SequenceIterationOperations, \SerializationLatency, \ServerIndex, \ServerRoutingWeight, \ServingCostPerQuery, \StaticBatchingOperations, \StreamingEndToEndLatency, \TargetBatchSize, \TargetModelDistribution, \TensorParallelLayerTime, \WorkloadMeanOutputLength]
+notation-local: [\ActiveParameterCount, \ActivePrefillRequestSet, \AdapterIndex, \AdapterScalingFactor, \AutoscalingDecisionTime, \AutoscalingDetectionTime, \AutoscalingResponseTime, \BatchMaxOutputLength, \BatchMaximumDeviationMultiple, \BatchMeanOutputLength, \BlockRangeMaximum, \BlockRangeMinimum, \CoordinationLatency, \DecodeBatchSize, \DecodeRequestSet, \DeploymentDuration, \DraftModelDistribution, \DraftedToken, \EffectiveWasteFraction, \HashRingServer, \HashRingServerCount, \HashRingServerSet, \HighOccupancyBinCount, \HybridIterationTime, \InputCaptureTime, \IterationTokenBudget, \KvCacheHandoffTime, \MaxBatchingWindow, \ModelLifetimeCost, \OccupancyThreshold, \OutputLengthStandardDeviation, \PaddingWasteFraction, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PrefillArithmeticIntensity, \PrefillChunkSize, \PrefillRequestIndex, \PromptLength, \ReplicaColdStartTime, \ReplicaModelLoadTime, \ReplicaProvisioningTime, \ReplicaWarmupTime, \RequestOutputLength, \ResampledReplacementToken, \ResultActionTime, \RoundEmittedTokenCount, \SequenceIterationOperations, \SerializationLatency, \ServerIndex, \ServerRoutingWeight, \ServingCostPerQuery, \StaticBatchingOperations, \StreamingEndToEndLatency, \TargetBatchSize, \TargetModelDistribution, \TbtLatencySlo, \TensorParallelLayerTime, \WorkloadMeanOutputLength]
 ---
 
 # Serving at Scale {#sec-inference-scale}
@@ -405,7 +405,7 @@ Finally, latency requirements can motivate distribution even when memory is suff
 |:---------------|:------------------------------------------------:|:---------------------------------------------------------------------:|:---------------------------:|
 | **Memory**     | `{python} InferenceSetup.h100_mem_gb_str` (H100) | Illustrative MoE (`{python} InferenceSetup.gpt4_weights_tb_str` FP16) | Tensor/pipeline parallelism |
 | **Throughput** |                ~10K QPS (vision)                 |                            100K QPS RecSys                            |    Horizontal replication   |
-| **Latency**    |           Forward pass $> \text{SLO}$            |         `{python} InferenceSetup.llm_ttft_slo_ms_str` LLM TTFT        |        Model sharding       |
+| **Latency**    |           Forward pass $> \LatencySlo$           |         `{python} InferenceSetup.llm_ttft_slo_ms_str` LLM TTFT        |        Model sharding       |
 
 : **Triggers for Distributed Inference**: Each constraint type indicates different distribution strategies. Memory constraints call for model sharding unless precision or offloading shrinks the footprint; throughput constraints call for replication; a latency constraint calls for sharding when execution time exceeds the target and for replication when queueing delay does. {#tbl-distribution-triggers}
 
@@ -1466,7 +1466,7 @@ The resulting batching efficiency curve\index{Batching!efficiency curve} shows d
 *Throughput saturates toward $1/\MarginalRequestServiceTime$; past the knee, each larger batch buys less.*
 :::
 
-The execution-only feasibility condition is $\BatchServiceTime(\BatchSize) \le \text{SLO}$\index{SLO!batch size trade-off}. In a live service, execution receives only the budget remaining after routing, queueing, batch formation, and response delivery. The batch-size decision must therefore use that remaining budget rather than consume the full SLO. Comparing a vision workload with a relatively high $\MarginalRequestServiceTime$ against an LLM decode workload with a high $\BatchFixedOverheadTime$ from weight loading shows how those measured costs shift the efficiency knee (notebook \ref{nbk-inference-batching-efficiency-curve}).
+The execution-only feasibility condition is $\BatchServiceTime(\BatchSize) \le \LatencySlo$\index{SLO!batch size trade-off}. In a live service, execution receives only the budget remaining after routing, queueing, batch formation, and response delivery. The batch-size decision must therefore use that remaining budget rather than consume the full SLO. Comparing a vision workload with a relatively high $\MarginalRequestServiceTime$ against an LLM decode workload with a high $\BatchFixedOverheadTime$ from weight loading shows how those measured costs shift the efficiency knee (notebook \ref{nbk-inference-batching-efficiency-curve}).
 
 ```{python}
 #| echo: false
@@ -1785,9 +1785,9 @@ Vision models provide the most direct test of these efficiency and queueing curv
 
 Dynamic batching collects requests for a maximum time window $\BatchingWindow$ or until reaching maximum batch size $\MaxBatchSize$, whichever occurs first. For Poisson arrivals with rate $\ArrivalRate$ (requests arriving independently of one another at that constant average rate), @eq-dynamic-batch-latency organizes expected request latency into queueing, formation, and execution contributions:
 
-$$\mathbb{E}[\RequestTimeInSystem] = \mathbb{E}[\QueueingLatency] + \BatchFormationDelay + \BatchServiceTime(\BatchSize)$$ {#eq-dynamic-batch-latency}
+$$\RequestTimeInSystem = \mathbb{E}[\QueueingLatency] + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime(\BatchSize)]$$ {#eq-dynamic-batch-latency}
 
-where $\mathbb{E}[\QueueingLatency]$ is the expected queuing delay, $\BatchFormationDelay$ represents mean batch formation delay (up to $\BatchingWindow$), and $\BatchServiceTime(\BatchSize)$ represents mean inference time over the realized batch sizes $\BatchSize$. Queueing here excludes time already counted as batch formation. The two waiting terms respond differently to load. Under Poisson arrivals the mean inter-arrival gap is $1/\ArrivalRate$, so a higher arrival rate fills a batch faster and reduces formation delay. Queueing for a busy replica can nevertheless grow as arrival rate approaches service capacity; the batching timeout does not cap that queueing delay. Spending a small slice of the latency budget on batch formation can multiply per-GPU capacity while keeping end-to-end latency within target (example \ref{exmp-dynamic-batching-resnet50}).
+where $\mathbb{E}[\QueueingLatency]$ is the expected queuing delay, $\mathbb{E}[\BatchFormationDelay]$ is mean batch formation delay (up to $\BatchingWindow$), and $\mathbb{E}[\BatchServiceTime(\BatchSize)]$ is mean inference time over the realized batch sizes $\BatchSize$. Queueing here excludes time already counted as batch formation. The two waiting terms respond differently to load. Under Poisson arrivals the mean inter-arrival gap is $1/\ArrivalRate$, so a higher arrival rate fills a batch faster and reduces formation delay. Queueing for a busy replica can nevertheless grow as arrival rate approaches service capacity; the batching timeout does not cap that queueing delay. Spending a small slice of the latency budget on batch formation can multiply per-GPU capacity while keeping end-to-end latency within target (example \ref{exmp-dynamic-batching-resnet50}).
 
 ```{python}
 #| echo: false
@@ -1847,7 +1847,7 @@ class DynamicBatchingResNet50:
     twindow_b_ms_str = fmt_time(twindow_b_ms * millisecond, millisecond, precision=0, commas=False)
     twindow_c_ms_str = fmt_time(twindow_c_ms * millisecond, millisecond, precision=0, commas=False)
     rho_a_eq_math = fmt_math(
-        rf"\ServingUtilization = \ArrivalRate \times \BatchServiceTime "
+        rf"\ServingUtilization = \ArrivalRate \times \BatchServiceTime(1) "
         rf"= {int(per_replica_qps)} \times {svc_b1_s} = {fmt_ratio(rho_a, precision=1)}"
     )
     rho_b_eq_math = fmt_math(
@@ -4433,7 +4433,7 @@ In a hybrid iteration, the model weights loaded from HBM into on-chip cache and 
 
 $$\HybridIterationTime\gtrsim \max\left(\frac{\WeightMemory}{\SustainedMemoryBandwidth}, \frac{2 \cdot (\DecodeBatchSize+ \sum_{\PrefillRequestIndex} \PrefillAllocatedTokenCount_{\PrefillRequestIndex}) \cdot \ActiveParameterCount}{\PeakRate}\right)$$ {#eq-chunked-prefill-step-time}
 
-where $\ActiveParameterCount$ is the active parameter count, $\SustainedMemoryBandwidth$ is HBM memory bandwidth, and $\PeakRate$ is peak accelerator compute throughput. These quantities must describe the same device or shard. Balancing the total prefill token allocation against weight streaming can amortize weight-loading cost across both phases, but this lower bound cannot guarantee $\HybridIterationTime\le \text{SLO}_{\text{TBT}}$. Chunk sizing must leave room for the omitted costs and be validated against measured tail latency under the intended workload.
+where $\ActiveParameterCount$ is the active parameter count, $\SustainedMemoryBandwidth$ is HBM memory bandwidth, and $\PeakRate$ is peak accelerator compute throughput. These quantities must describe the same device or shard. Balancing the total prefill token allocation against weight streaming can amortize weight-loading cost across both phases, but this lower bound cannot guarantee $\HybridIterationTime \le \TbtLatencySlo$ (where $\TbtLatencySlo$ is the time-between-tokens latency SLO). Chunk sizing must leave room for the omitted costs and be validated against measured tail latency under the intended workload.
 
 ```{python}
 #| echo: false
@@ -6210,7 +6210,7 @@ $$\text{server}(\text{request}) = \operatorname{arg\,min}_{\HashRingServer\in \H
 
 where $\HashRingServerSet$ is the set of servers mapped onto the ring and distance is measured clockwise from the key's hash.
 
-For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. That benefit must outweigh additional waiting; overload routing, failure, eviction, and remapping can still require repeated prefill. The same stateful routing machinery becomes a correctness boundary when cached state is user-specific.
+For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With $\HashRingServerCount = |\HashRingServerSet|$ servers under balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. That benefit must outweigh additional waiting; overload routing, failure, eviction, and remapping can still require repeated prefill. The same stateful routing machinery becomes a correctness boundary when cached state is user-specific.
 
 ::: {#ws-inference-openai-redis-client-bug .callout-war-story title="When cache state crossed users (2023)"}
 
