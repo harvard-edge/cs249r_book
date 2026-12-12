@@ -378,6 +378,8 @@ class MLSysBookCLI:
             if previous_volume and volume != previous_volume:
                 raise ValueError("Select only one volume for a build")
 
+        if build_all and volume:
+            raise ValueError("Choose --all or one volume for a build")
         if format_type is None:
             format_type = "html"
 
@@ -679,6 +681,11 @@ class MLSysBookCLI:
                 )
             return False
 
+        # Resolve the implicit whole-book target before validation and JSON
+        # reporting. Chapter discovery still infers a volume from its query.
+        if not volume and not build_all and not chapters_arg:
+            volume = "vol1"
+
         if layout_after and (
             format_type != "pdf" or not volume or build_all or chapters_arg
         ):
@@ -753,11 +760,9 @@ class MLSysBookCLI:
                 elif volume and chapters_arg:
                     status_console.print(f"[green]🏗️ Building {format_type.upper()} chapters in {volume}: {chapters_arg}[/green]")
                     ok = self.build_command.build_chapters_with_volume(chapter_list, format_type, volume, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
-                elif chapters_arg:
+                else:
                     status_console.print(f"[green]🏗️ Building {format_type.upper()} chapter(s): {chapters_arg}[/green]")
                     ok = self.build_command.build_chapters(chapter_list, format_type, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
-                else:
-                    ok = self.build_command.build_full(format_type, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
         except Exception as e:
             detail = str(e) if isinstance(e, BuildInProgress) else describe_exception(e)
             status_console.print(f"[red]❌ Build error: {_rich_escape(detail)}[/red]")

@@ -858,7 +858,7 @@ class ValidateCommand:
             Scope("lego-equations", "_run_lego_equations",
                   note="A/B=C prose lines must match computed values", default=False),
             Scope("lego-units", "_run_lego_units",
-                  note="LEGO unit discipline (warning-only + baseline)", default=True),
+                  note="LEGO unit discipline (fail on new findings above baseline)", default=True),
             # Added 2026-08-17 after a pass that hand-tightened stage-3 guards
             # across ~15 chapters (46f6f80d, and the fix(...) run that followed).
             # lego.md forbids a guard that only proves a value exists or is
@@ -1187,41 +1187,36 @@ class ValidateCommand:
             self._print_check_help()
             return True
 
-        root_path = self._resolve_path(ns.path, ns.vol1, ns.vol2, getattr(ns, 'vol3', False), getattr(ns, 'vol4', False), getattr(ns, 'tinytorch', False))
-        if not root_path.exists():
-            self._emit(ns.json, {"status": "error", "message": f"Path not found: {root_path}"}, failed=True)
+        try:
+            roots = self._check_roots(ns)
+        except ValueError as exc:
+            self._emit(ns.json, {"status": "error", "message": str(exc)}, failed=True)
             return False
 
         runs: List[ValidationRunResult] = []
-
-        if ns.subcommand == "all":
-            for group_name in self.GROUPS:
-                runs.extend(self._run_group(group_name, None, root_path, ns))
-        else:
-            group_name = ns.subcommand
-            scope = ns.scope
-            if scope and not any(sc.name == scope for sc in self.GROUPS.get(group_name, [])):
-                valid = [sc.name for sc in self.GROUPS[group_name]]
-                console.print(f"[red]Unknown scope '{scope}' for group '{group_name}'.[/red]")
-                console.print(f"[yellow]Valid scopes: {', '.join(valid)}[/yellow]")
-                return False
-            runs.extend(self._run_group(group_name, scope, root_path, ns))
-            if not runs and not ns.json:
-                opt_in = ", ".join(sc.name for sc in self.GROUPS[group_name])
-                console.print(
-                    f"[yellow]Nothing ran: group '{group_name}' has no default scopes. "
-                    f"Use --all-scopes or --scope <name> (scopes: {opt_in}).[/yellow]")
+        groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
+        for root in roots:
+            for group in groups:
+                runs.extend(self._run_group(group, ns.scope, root, ns))
+        if not runs:
+            options = ", ".join(sc.name for sc in self.GROUPS.get(ns.subcommand, []))
+            message = (f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
+                       f"Use --all-scopes or --scope <name> (scopes: {options}).")
+            self._emit(ns.json, {"status": "error", "message": message, "runs": []}, failed=True)
+            return False
 
         self._fill_catalog_suggestions(runs)
         any_failed = any(not run.passed for run in runs)
         summary = {
             "status": "failed" if any_failed else "passed",
             "command": ns.subcommand,
-            "path": str(root_path),
+            "path": str(roots[0]) if len(roots) == 1 else None,
             "runs": [run.to_dict() for run in runs],
             "total_issues": sum(len(run.issues) for run in runs),
         }
 
+        if len(roots) > 1:
+            summary["paths"] = [str(path) for path in roots]
         if ns.json:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
         else:
@@ -1498,6 +1493,41 @@ class ValidateCommand:
         console.print()
 
     # ------------------------------------------------------------------
+
+    def _check_roots(self, ns: argparse.Namespace) -> List[Path]:
+        """Resolve check targets before running anything.
+
+        Code and JSON checks take paths directly. Figure and source checks
+        interpret their own file lists. PDF checks combine volume flags in
+        their dedicated resolver. Other checks accept one volume at a time.
+        """
+        if ns.scope:
+            if ns.subcommand == "all":
+                raise ValueError("Select a check group when using --scope")
+            valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
+            if ns.scope not in valid:
+                raise ValueError(f"Unknown scope '{ns.scope}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
+
+        flags = {flag: getattr(ns, flag, False) for flag in self._PDF_VOLUME_FLAGS}
+        if ns.subcommand != "pdf" and sum(flags.values()) > 1:
+            raise ValueError("Select one volume per check or omit volume flags to scan all volumes")
+
+        if ns.subcommand in {"code", "json"} and ns.files:
+            if ns.path or any(flags.values()):
+                raise ValueError("Use positional paths, --path, or a volume selector separately")
+            roots = list(dict.fromkeys(self._resolve_path(path) for path in ns.files))
+        else:
+            roots = [self._resolve_path(ns.path, **flags)]
+
+        suffix = {"code": ".qmd", "json": ".json"}.get(ns.subcommand)
+        for root in roots:
+            if not root.exists():
+                raise ValueError(f"Path not found: {root}")
+            if suffix and root.is_file() and root.suffix != suffix:
+                raise ValueError(f"Expected a {suffix} file or directory, got {root}")
+            if suffix and root.is_dir() and (ns.path or ns.files) and not any(root.rglob(f"*{suffix}")):
+                raise ValueError(f"No {suffix} files found in {root}")
+        return roots
 
     def _resolve_path(
         self,
@@ -13938,7 +13968,7 @@ class ValidateCommand:
     def _run_json_syntax(self, root: Path) -> ValidationRunResult:
         """Validate JSON file syntax."""
         t0 = time.time()
-        json_files = sorted(root.rglob("*.json"))
+        json_files = [root] if root.is_file() else sorted(root.rglob("*.json"))
         if not json_files:
             return ValidationRunResult(
                 name="json-syntax", description="Validate JSON file syntax",
@@ -14728,7 +14758,7 @@ class ValidateCommand:
         )
 
     def _run_lego_units(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-units: warning-only LEGO unit discipline linter."""
+        """Report LEGO unit issues above the recorded baseline. New issues fail the check."""
         import json
         from cli.checks.lego_units import lint_file
 
