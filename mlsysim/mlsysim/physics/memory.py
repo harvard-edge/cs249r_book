@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import math
-import pint
 
+from mlsysim.core.types import require_unit_families
 from mlsysim.core.units import ureg, MB, BYTES_FP32
 from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
 
@@ -54,6 +54,23 @@ def optimizer_state_bytes(optimizer: str):
     return copies[key] * BYTES_FP32
 
 
+def _parameter_storage(params, bytes_per_param):
+    """Multiply a parameter count by a width in bytes or bytes per parameter."""
+    count = _ensure_unit(params, ureg.param, "params")
+    validate_nonnegative(count, "params")
+    if (
+        isinstance(bytes_per_param, ureg.Quantity)
+        and bytes_per_param.to_root_units().units == ureg.bit / ureg.count
+    ):
+        width = require_unit_families(
+            bytes_per_param, ureg.byte / ureg.param, "bytes_per_param", ("data", "count")
+        )
+    else:
+        width = _ensure_unit(bytes_per_param, ureg.byte, "bytes_per_param")
+    validate_nonnegative(width, "bytes_per_param")
+    return (count * width).to(ureg.byte)
+
+
 def model_memory(params, bytes_per_param, unit=MB):
     """Calculate weight storage in a requested memory unit.
 
@@ -62,7 +79,7 @@ def model_memory(params, bytes_per_param, unit=MB):
     params : Quantity or int
         Nonnegative parameter count, dimensionless or in param/count units.
     bytes_per_param : Quantity or float
-        Nonnegative bytes per stored parameter; quantities must have byte units.
+        Nonnegative stored width in bytes or bytes per parameter.
     unit : pint.Unit, optional
         Memory unit for the returned magnitude; defaults to decimal MB.
 
@@ -92,32 +109,7 @@ def model_memory(params, bytes_per_param, unit=MB):
     >>> model_memory(1000, 2, unit=ureg.byte) == 1000 * 2
     True
     """
-    if isinstance(params, ureg.Quantity):
-        try:
-            param_count = params.to(ureg.count).magnitude
-        except pint.DimensionalityError:
-            raise pint.DimensionalityError(
-                params.units,
-                ureg.count,
-                extra_msg=(f" in model_memory() — params must be in param/count units, got {params.units}"),
-            )
-    else:
-        param_count = params
-
-    if isinstance(bytes_per_param, ureg.Quantity):
-        try:
-            bpp = bytes_per_param.to(ureg.byte).magnitude
-        except pint.DimensionalityError:
-            raise pint.DimensionalityError(
-                bytes_per_param.units,
-                ureg.byte,
-                extra_msg=(f" in model_memory() — bytes_per_param must be byte units, got {bytes_per_param.units}"),
-            )
-    else:
-        bpp = bytes_per_param
-
-    total_bytes = param_count * bpp * ureg.byte
-    return total_bytes.to(unit).magnitude
+    return _parameter_storage(params, bytes_per_param).m_as(unit)
 
 
 # Korthikanti et al. (2023), Table 2: bytes one transformer layer saves for the
@@ -316,8 +308,7 @@ def calc_checkpoint_size(n_params, bytes_per_param=14):
     >>> calc_checkpoint_size(1000).m_as("byte") == 1000 * 14
     True
     """
-    bpp = _ensure_unit(bytes_per_param, ureg.byte, "bytes_per_param")
-    return (n_params * bpp).to(ureg.byte)
+    return _parameter_storage(n_params, bytes_per_param)
 
 
 def calc_kv_cache_size(
@@ -347,9 +338,9 @@ def calc_kv_cache_size(
     batch_size : int
         Positive number of requests with this same resident length.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cache element; default 2 for FP16/BF16.
+        Positive bytes per cache element; default 2 for FP16/BF16.
     kv_precision_bytes : Quantity or float, optional
-        Cache-specific byte width overriding bytes_per_elem when supplied.
+        Positive cache-specific byte width overriding bytes_per_elem when supplied.
     key_head_dim : int, optional
         Elements per key head. Defaults to the value head width.
 
@@ -387,11 +378,9 @@ def calc_kv_cache_size(
     validate_nonnegative(seq_len, "seq_len")
     validate_at_least(batch_size, 1, "batch_size")
     effective_bpe = kv_precision_bytes if kv_precision_bytes is not None else bytes_per_elem
-    bpe = _ensure_unit(
-        effective_bpe,
-        ureg.byte,
-        "kv_precision_bytes" if kv_precision_bytes is not None else "bytes_per_elem",
-    )
+    width_name = "kv_precision_bytes" if kv_precision_bytes is not None else "bytes_per_elem"
+    bpe = _ensure_unit(effective_bpe, ureg.byte, width_name)
+    validate_positive(bpe, width_name)
     return (n_layers * n_heads * (key_head_dim + head_dim) * seq_len * batch_size * bpe).to(ureg.byte)
 
 
@@ -418,7 +407,7 @@ def calc_mla_cache_size(
     batch_size : int
         Positive request count with the same resident length.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cached element, default 2.
+        Positive bytes per cached element, default 2.
 
     Returns
     -------
@@ -453,6 +442,7 @@ def calc_mla_cache_size(
     validate_nonnegative(seq_len, "seq_len")
     validate_at_least(batch_size, 1, "batch_size")
     bpe = _ensure_unit(bytes_per_elem, ureg.byte, "bytes_per_elem")
+    validate_positive(bpe, "bytes_per_elem")
     latent_dim = kv_lora_rank + qk_rope_head_dim
     return (n_layers * latent_dim * seq_len * batch_size * bpe).to(ureg.byte)
 
@@ -483,7 +473,7 @@ def calc_paged_kv_cache_size(
     page_size_tokens : int, optional
         Positive tokens per physical page, default 16.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cache element, default 2.
+        Positive bytes per cache element, default 2.
 
     Returns
     -------

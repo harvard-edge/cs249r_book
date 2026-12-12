@@ -189,8 +189,12 @@ class PagedAllocationModel(ForwardModel):
         >>> PagedAllocationModel().solve(Q_('1 KB'), Q_('1 GB'), 128, 32, 8, 16).reservations > 0
         True
         """
+        validate_positive(bytes_per_token, "bytes_per_token")
+        validate_positive(cap, "cap")
         reservation = cap * bytes_per_token
         reservations = calc_kv_resident_fit(pool, reservation)
+        if reservations < 1:
+            raise ValueError("pool must hold at least one full reservation")
         small_alloc, small_waste = calc_expected_paged_kv_tokens(mean_final, cap, small_block)
         large_alloc, large_waste = calc_expected_paged_kv_tokens(mean_final, cap, large_block)
         paged_fit = calc_kv_resident_fit(pool, small_alloc * bytes_per_token)
@@ -519,7 +523,8 @@ class KvBlockSharingModel(ForwardModel):
         output : int
             Nonnegative reserved output-token allowance.
         common : int
-            Nonnegative shared prefix shorter than total request length.
+            Common input tokens, leaving a nonempty private suffix including
+            any reserved output. Only complete prefix blocks are shared.
         block_tokens : int
             Positive allocation block length in tokens.
         generation : Quantity
@@ -555,12 +560,24 @@ class KvBlockSharingModel(ForwardModel):
         >>> KvBlockSharingModel().solve(Q_('1 KB'), Q_('1 GB'), 0.1, 16, 8, 4, 4, Q_('1 s'), Q_('1 s')).fit_shared >= 1
         True
         """
+        validate_positive(bytes_per_token, "bytes_per_token")
+        validate_positive(context, "context")
+        validate_nonnegative(output, "output")
+        if not 0 <= headroom < 1:
+            raise ValueError("headroom must be in [0, 1)")
+        if not 0 <= common <= context or common >= context + output:
+            raise ValueError("common must fit the input context and leave a private suffix")
+
+        unshared = calc_kv_block_count(context + output, block_tokens)
+        # The block containing the first private token belongs to each request,
+        # even when the preceding tokens in that block are identical.
+        common_blocks = common // block_tokens
+        private = unshared - common_blocks
         block_bytes = block_tokens * bytes_per_token
         usable_blocks = calc_kv_resident_fit((1 - headroom) * pool, block_bytes)
-        unshared = calc_kv_block_count(context + output, block_tokens)
-        common_blocks = calc_kv_block_count(common, block_tokens)
-        private = calc_kv_block_count(context + output - common, block_tokens)
         fit_unshared = usable_blocks // unshared
+        if fit_unshared < 1:
+            raise ValueError("pool after headroom must hold at least one full request")
         fit_shared = calc_shared_prefix_fit(usable_blocks, common_blocks, private)
         retained = generation + wait
         f = common_blocks / unshared

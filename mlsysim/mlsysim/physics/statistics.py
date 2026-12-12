@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sys
+from decimal import Decimal, localcontext
 from numbers import Integral
 
 
@@ -2616,7 +2617,8 @@ def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_proba
     the fewest frames for which the chance of missing the person in every one,
     (1 - p_frame)^N, is at most ``all_miss_probability``, with misses
     independent from frame to frame (the best case; correlated misses need
-    more frames). A tolerance of 1e-12 keeps an exact ratio from rounding up.
+    more frames). At an integer boundary, use the decimal inputs to check
+    whether one fewer frame would still meet the target.
 
     Parameters
     ----------
@@ -2632,7 +2634,7 @@ def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_proba
 
     Notes
     -----
-    Equation: N = ceil(log(all_miss_probability)/log(1-per_frame_detection)-1e-12).
+    Equation: N = ceil(log(all_miss_probability)/log(1-per_frame_detection)).
 
     Assumptions: Independent frame misses with a constant detection probability.
 
@@ -2653,7 +2655,17 @@ def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_proba
         raise ValueError(f"per_frame_detection must be in (0, 1), got {p}")
     if not 0.0 < q < 1.0:
         raise ValueError(f"all_miss_probability must be in (0, 1), got {q}")
-    return math.ceil(math.log(q) / math.log(1.0 - p) - 1e-12)
+    # A fixed tolerance can round a count below the required minimum. Keep
+    # enough digits to represent 1 - p even for very small detection rates.
+    with localcontext() as context:
+        detection = Decimal(str(p))
+        context.prec = 40 - detection.adjusted()
+        miss = 1 - detection
+        target = Decimal(str(q))
+        n = math.ceil(target.ln() / miss.ln())
+        if n > 1 and miss ** (n - 1) <= target:
+            return n - 1
+        return n + int(miss**n > target)
 
 
 def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float = 0.95):

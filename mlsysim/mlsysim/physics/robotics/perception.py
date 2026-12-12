@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from numbers import Integral
 
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
@@ -198,6 +199,19 @@ def calc_tsdf_voxel_grid_budget(
     """
     validate_positive(workspace_volume, "workspace_volume")
     validate_positive(voxel_size, "voxel_size")
+    for name, value, minimum in (
+        ("bytes_per_voxel", bytes_per_voxel, 1),
+        ("block_size_voxels", block_size_voxels, 1),
+        ("block_header_bytes", block_header_bytes, 0),
+        ("dense_voxels_per_ray", dense_voxels_per_ray, 0),
+        ("sparse_voxels_per_ray", sparse_voxels_per_ray, 0),
+        ("free_voxels_per_ray", free_voxels_per_ray, 0),
+        ("bytes_per_ray_voxel", bytes_per_ray_voxel, 0),
+    ):
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {value}")
+    if not (0.0 <= sparsity_ratio <= 1.0):
+        raise ValueError(f"sparsity_ratio must be in [0, 1], got {sparsity_ratio}")
     if not (0.0 <= cache_hit_rate <= 1.0):
         raise ValueError(f"cache_hit_rate must be in [0, 1], got {cache_hit_rate}")
 
@@ -209,7 +223,7 @@ def calc_tsdf_voxel_grid_budget(
     m_dense = m_dense_bytes.to(ureg.gigabyte)
 
     n_active = int(round(n_dense * sparsity_ratio))
-    n_blocks = math.ceil(n_active / block_size_voxels)
+    n_blocks = (n_active + block_size_voxels - 1) // block_size_voxels
     bytes_per_block = block_size_voxels * bytes_per_voxel + block_header_bytes
     m_sparse_bytes = n_blocks * bytes_per_block * ureg.byte
     m_sparse = m_sparse_bytes.to(ureg.megabyte)
@@ -224,8 +238,8 @@ def calc_tsdf_voxel_grid_budget(
 
     if ray_rate is not None:
         r_rate = ray_rate.to(1 / ureg.second).magnitude if hasattr(ray_rate, "magnitude") else float(ray_rate)
+        validate_nonnegative(r_rate, "ray_rate")
         dense_dram_raw = r_rate * dense_voxels_per_ray * bytes_per_ray_voxel
-        validate_at_least(free_voxels_per_ray, 0, "free_voxels_per_ray")
         sparse_dram_raw = (
             r_rate * (free_voxels_per_ray + sparse_voxels_per_ray) * bytes_per_ray_voxel * (1.0 - cache_hit_rate)
         )

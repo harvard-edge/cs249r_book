@@ -320,10 +320,10 @@ class ProposerTrafficModel(ForwardModel):
     spread over a chunk of H setpoints it is ``t / H`` per setpoint
     (``calc_action_chunk_streaming_amortization``). One sweep per setpoint at
     the setpoint rate would demand ``f_setpoint M``; one per chunk divides that
-    by H. In operation the deployed intent model sweeps its weights once per
-    action token per evaluation (``D M_deployed f_intent``) and the chunk
-    policy once per renewal (``M_chunk f_chunk``); their sum against the
-    sustained bandwidth is the proposers' share of the bus (weight traffic only).
+    by H. The deployed intent model sweeps its weights once during prefill
+    and once per subsequent decode step. A parallel head emits all tokens
+    during prefill. The chunk policy sweeps once per renewal. Their combined
+    weight traffic divided by sustained bandwidth gives their share of the bus.
     """
     requires = ("machine",)
     produces = ProposerTrafficResult
@@ -358,11 +358,11 @@ class ProposerTrafficModel(ForwardModel):
         -----
         Equation: sustained_bandwidth = peak_bandwidth * dram_efficiency;
             sweep_time = weights / sustained_bandwidth. Intent traffic is
-            action_dim * deployed_intent_weights * intent_rate, and chunk traffic
+            (1 + decode_steps) * deployed_intent_weights * intent_rate, and chunk traffic
             is chunk_weights * chunk_rate. Their sum divided by sustained_bandwidth
             is proposer_share. The single-sweep chunk comparison divides reference
             weight traffic at the setpoint rate by chunk_horizon.
-        Assumptions: a full intent-model weight sweep per action dimension and a
+        Assumptions: a full intent-model weight sweep per backbone pass and a
             full chunk-model sweep per renewal. The machine supplies deployed weight
             precision and latency assumptions independently of the FP16 comparison.
         Excludes: KV/activation traffic, vision encoding, other bus clients, cache
@@ -400,7 +400,8 @@ class ProposerTrafficModel(ForwardModel):
         setpoint_rate = (1 / machine.chunk_step).to(hz)
         demand = (setpoint_rate * w16).to(gbs)
         chunked = (demand / H).to(gbs)
-        sweeps = machine.intent_model.action_dim
+        latency = machine.intent_latency_breakdown
+        sweeps = 1 + latency["decode_steps"]
         intent_traffic = (sweeps * w_dep * machine.intent_rate).to(gbs)
         chunk_traffic = (w_chunk * machine.chunk_rate).to(gbs)
         total = (intent_traffic + chunk_traffic).to(gbs)
@@ -423,13 +424,13 @@ class ProposerTrafficModel(ForwardModel):
             single_step_overload=_ratio(demand, sus),
             chunked_demand=chunked,
             chunked_share=_ratio(chunked, sus),
-            renewal_gap=_pure(machine.intent_inference_latency * machine.chunk_rate),
+            renewal_gap=_pure(latency["t_total"] * machine.chunk_rate),
             sweeps_per_evaluation=sweeps,
             intent_traffic=intent_traffic,
             chunk_traffic=chunk_traffic,
             proposer_traffic=total,
             proposer_share=_ratio(total, sus),
-            decode_duty=_pure(machine.intent_latency_breakdown["t_decode"] * machine.intent_rate),
+            decode_duty=_pure(latency["t_decode"] * machine.intent_rate),
         )
 
 

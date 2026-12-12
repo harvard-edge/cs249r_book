@@ -423,14 +423,14 @@ class Workload(BaseModel):
 class TransformerWorkload(Workload):
     """Transformer geometry and compute references for encoder and decoder workloads."""
     parameters: Quantity
-    layers: int
-    hidden_dim: Optional[int] = None
-    heads: Optional[int] = None
-    kv_heads: Optional[int] = None
+    layers: int = Field(ge=1)
+    hidden_dim: Optional[int] = Field(default=None, ge=1)
+    heads: Optional[int] = Field(default=None, ge=1)
+    kv_heads: Optional[int] = Field(default=None, ge=1)
     # Attention head width when it is not hidden_dim // heads (added 2026-10-20):
     # PaLM uses heads of 256 with d_model 18,432 and 48 heads (Chowdhery et al.
     # 2022, Table 1). None keeps the hidden_dim // heads convention.
-    head_dim: Optional[int] = None
+    head_dim: Optional[int] = Field(default=None, ge=1)
     # Projected query/key head width when it differs from the value head.
     qk_head_dim: Optional[int] = Field(default=None, ge=1)
     # Multi-Head Latent Attention (DeepSeek-V2/V3). When both are present the
@@ -457,6 +457,16 @@ class TransformerWorkload(Workload):
     vocab_size: Optional[int] = None
     # Reported training emissions (mass of CO2e, e.g. metric tonnes).
     training_co2e: Optional[Quantity] = None
+
+    @model_validator(mode="after")
+    def _check_head_geometry(self):
+        """Equal query groups and inferred head widths must be integral."""
+        if self.heads is not None:
+            if self.kv_heads is not None and self.heads % self.kv_heads:
+                raise ValueError("heads must be divisible by kv_heads")
+            if self.head_dim is None and self.hidden_dim is not None and self.hidden_dim % self.heads:
+                raise ValueError("hidden_dim must be divisible by heads unless head_dim is explicit")
+        return self
 
     @field_validator("training_co2e", mode="after")
     @classmethod
@@ -516,7 +526,7 @@ class TransformerWorkload(Workload):
             Nonnegative cached tokens per sequence, including any shared prefix
             separately in every request; this method does not deduplicate pages.
         batch_size : int
-            Nonnegative number of resident sequences.
+            Positive number of resident sequences.
         precision : Quantity, str, or float, default: BYTES_FP16
             Registered format, data quantity, or positive numeric bytes per element.
             Fractional numeric widths support packed sub-byte cache elements.
@@ -597,8 +607,8 @@ class TransformerWorkload(Workload):
         Equation: d_head = head_dim when explicitly set, else hidden_dim // heads.
 
         Assumptions: the fallback requires populated hidden_dim and heads with a
-        positive head count. Integer division follows the registered geometry;
-        this property does not check divisibility.
+        positive head count. Construction checks divisibility when inferring
+        the projected width.
 
         Excludes: grouped-query sharing ratios, latent-cache rank, and validation
         of a missing or inconsistent architectural specification.
@@ -676,8 +686,7 @@ class TransformerWorkload(Workload):
         Assumptions: query heads partition evenly across the registered KV
         heads. Missing kv_heads denotes ordinary multi-head attention.
 
-        Excludes: unequal groups, runtime routing, and a divisibility check;
-        integer division preserves the implementation's architectural convention.
+        Excludes: unequal groups and runtime routing.
 
         References
         ----------
@@ -697,7 +706,9 @@ class TransformerWorkload(Workload):
         return self.heads // n_kv
 
     def _lora_trainable_fraction(self, rank: int, tp_size: int = 1, pp_size: int = 1, ep_size: int = 1) -> float:
-        """Fraction of each rank's weights trained by four attention adapters per layer."""
+        """Ratio of trainable adapter elements to frozen weights on each rank."""
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+            raise ValueError("lora_rank must be a positive integer")
         # Attention projections are shared across expert ranks. Only tensor
         # and pipeline parallelism partition these adapters.
         adapter_params = 2 * rank * (self.hidden_dim or 4096) * 4 * self.layers / (tp_size * pp_size)
@@ -727,8 +738,8 @@ class TransformerWorkload(Workload):
         dp_size : int, default: 1
             Positive number of data-parallel ranks sharing the sharded state.
         is_lora : bool, default: False
-            Restrict trainable gradient and optimizer state to an approximate
-            adapter parameter fraction. Full frozen weights remain resident.
+            Add trainable adapters to frozen weights. Only the adapters
+            require gradients and optimizer state.
         lora_rank : int, default: 16
             Positive adapter rank when is_lora is true. The model assumes
             adapters on Q, K, V, and O projections in every layer.
@@ -750,8 +761,9 @@ class TransformerWorkload(Workload):
         -----
         Equation: M = M_weights + M_gradients + M_optimizer + M_activations.
         Weights and gradients initially cost P * b each; optimizer state costs
-        P * optimizer_state_bytes(optimizer). LoRA multiplies gradient and
-        optimizer storage by min(8 * rank * hidden_dim * layers / P, 1).
+        P * optimizer_state_bytes(optimizer). LoRA adds A * b weight bytes
+        to the frozen model and charges gradients and optimizer state only
+        for A = min(8 * rank * hidden_dim * layers, P) adapter parameters.
         ZeRO divides each selected state category by dp_size.
 
         Assumptions: homogeneous data-parallel shards and the selected activation
@@ -785,15 +797,11 @@ class TransformerWorkload(Workload):
         validate_at_least(dp_size, 1, "dp_size")
         if zero_stage not in (0, 1, 2, 3):
             raise ValueError("zero_stage must be 0, 1, 2, or 3")
-        trainable_fraction = 1.0
-        if is_lora:
-            validate_at_least(lora_rank, 1, "lora_rank")
-            trainable_fraction = self._lora_trainable_fraction(lora_rank)
-
         _, precision_bytes = resolve_precision(precision)
         weights, gradients, optimizer_state, activations = self._training_memory_components(
             batch_size, seq_len, precision_bytes, optimizer, strategy, zero_stage, dp_size,
-            trainable_fraction=trainable_fraction, use_flash_attention=use_flash_attention,
+            trainable_fraction=1.0, lora_rank=lora_rank if is_lora else None,
+            use_flash_attention=use_flash_attention,
         )
         return (weights + gradients + optimizer_state + activations).to(ureg.GiB)
 
@@ -801,14 +809,19 @@ class TransformerWorkload(Workload):
         self, live_samples: int, seq_len: int, precision_bytes: Quantity, optimizer: str,
         strategy: str, zero_stage: int, dp_size: int, *, trainable_fraction: float,
         tp_size: int = 1, pp_size: int = 1, ep_size: int = 1, sequence_parallel: bool = True,
-        use_flash_attention: bool = False,
+        use_flash_attention: bool = False, lora_rank: Optional[int] = None,
     ) -> tuple[Quantity, Quantity, Quantity, Quantity]:
         """Weights, gradients, optimizer state, and saved activations on one rank."""
         from ..physics.memory import calc_activation_memory, optimizer_state_bytes
 
         params = self.sharded_parameter_count(tp_size, pp_size, ep_size).m_as("count")
+        if lora_rank is not None:
+            if trainable_fraction != 1.0:
+                raise ValueError("Specify either lora_rank or a partial trainable_fraction")
+            trainable_fraction = self._lora_trainable_fraction(lora_rank, tp_size, pp_size, ep_size)
         trainable = params * trainable_fraction
-        weights = params * precision_bytes
+        # Partial fine-tuning reuses existing weights. LoRA adds new ones.
+        weights = (params + trainable if lora_rank is not None else params) * precision_bytes
         gradients = trainable * precision_bytes
         optimizer_state = trainable * optimizer_state_bytes(optimizer)
         # ZeRO stages successively partition optimizer state, gradients, then weights.

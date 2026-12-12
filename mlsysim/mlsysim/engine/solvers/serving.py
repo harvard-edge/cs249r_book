@@ -134,7 +134,7 @@ class ServingModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            The primary model to be served.
+            Autoregressive model with a per-token work estimate.
         hardware : HardwareNode
             The hardware node for serving (or pre-fill node in disaggregated serving).
         seq_len : int
@@ -229,7 +229,10 @@ class ServingModel(ForwardModel):
         """
         precision, bpp = resolve_precision(precision)
 
-        # 0. Input validation
+        # An encoder pass over a reference sequence cannot price a decode token.
+        for decoder in (model, draft_model):
+            if decoder is not None and decoder.inference_flops is not None and decoder.inference_flops_tokens != 1:
+                raise ValueError(f"{decoder.name}: autoregressive serving requires per-token inference_flops")
         validate_at_least(seq_len, 1, f"seq_len ({seq_len})")
         validate_at_least(batch_size, 1, f"batch_size ({batch_size})")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
@@ -1044,7 +1047,9 @@ class WeightStreamingModel(ForwardModel):
         allowance. Weights stream from external storage.
 
         Assumptions: uniform layers and complete injection/compute overlap.
-        The optimal-batch estimate equates injection and linear compute time.
+        The optimal-batch estimate equates injection and linear compute time,
+        ignoring attention and dispatch. It rounds down to whole requests
+        with a minimum of one, without imposing the SRAM capacity limit.
         Excludes: decode attention work, runtime workspace, detailed communication
         scheduling, and measured injection efficiency. Prefill uses the causal half-square attention convention matching ``ServingModel(causal=True)``.
 
@@ -1068,6 +1073,8 @@ class WeightStreamingModel(ForwardModel):
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")
+        validate_at_least(seq_len, 1, "seq_len")
+        validate_at_least(batch_size, 1, "batch_size")
         validate_positive(efficiency, "efficiency")
         validate_range(efficiency, 0.0, 1.0, "efficiency")
 
@@ -1110,7 +1117,7 @@ class WeightStreamingModel(ForwardModel):
         # the registry entry is missing or zero — a zero injection bandwidth would
         # otherwise make the division below blow up.
         inj_bw = (
-            hardware.interconnect.bandwidth
+            hardware.interconnect.bandwidth_per_direction
             if hardware.interconnect
             else Q_(cal.FALLBACK_INTERCONNECT_BANDWIDTH_GB_S, "GB/s")
         )
@@ -1119,17 +1126,15 @@ class WeightStreamingModel(ForwardModel):
 
         layer_injection_time = (layer_weight_bytes / inj_bw).to("ms")
 
-        # Compute time depends on phase
+        # Each weight injection serves the entire prompt or one new token per request.
+        tokens_per_request = seq_len if phase == "prefill" else 1
+        linear_work_per_request = calc_transformer_decode_flops(layer_active_params, tokens_per_request)
+        layer_flops = linear_work_per_request * batch_size
         if phase == "prefill":
             # Causal attention counts half the full square; query heads govern
             # compute even when GQA shares a smaller set of K/V heads.
-            layer_linear_flops = calc_transformer_decode_flops(layer_active_params, seq_len) * batch_size
-            layer_attention_flops = model.attention_matmul_flops(seq_len, seq_len / 2, batch_size) / model.layers
-            layer_decode_flops = layer_linear_flops + layer_attention_flops
-        else:
-            # This weight-streaming approximation excludes decode attention.
-            layer_decode_flops = calc_transformer_decode_flops(layer_active_params) * batch_size
-        layer_compute_time = (layer_decode_flops / (peak_flops * efficiency)).to("ms") + hardware.dispatch_tax
+            layer_flops += model.attention_matmul_flops(seq_len, seq_len / 2, batch_size) / model.layers
+        layer_compute_time = (layer_flops / (peak_flops * efficiency)).to("ms") + hardware.dispatch_tax
 
         # True layer time is bounded by the slowest process: weight streaming
         # overlaps injection with compute, so per-layer latency is max(), not sum.
@@ -1141,17 +1146,11 @@ class WeightStreamingModel(ForwardModel):
             layer_time = layer_injection_time
 
         total_token_time = layer_time * model.layers
-        # In prefill, we process batch_size * seq_len tokens; in decode, batch_size tokens per step
-        tokens_produced = batch_size * seq_len if phase == "prefill" else batch_size
+        tokens_produced = batch_size * tokens_per_request
         tps = (tokens_produced / total_token_time).to("1/s").magnitude if total_token_time.magnitude > 0 else 0.0
 
-        # 3. Optimal Batch Size Analysis
-        # What batch size perfectly overlaps injection and compute?
-        # Solve: t_inject = (2 * layer_active_params * B) / (peak_flops * efficiency)
-        # => B = t_inject * peak_flops * efficiency / (2 * layer_active_params)
-        optimal_batch = (layer_injection_time * peak_flops * efficiency) / (
-            2 * layer_active_params.to(ureg.count).magnitude * ureg.flop
-        )
+        # 3. Linear-work crossover in requests per batch, before attention and dispatch.
+        optimal_batch = (layer_injection_time * peak_flops * efficiency) / linear_work_per_request
         optimal_batch_int = max(1, int(optimal_batch.to_base_units().magnitude))
 
         # Short-circuit: if infeasible (SRAM overflow), report zero throughput

@@ -510,7 +510,8 @@ class SensitivitySolver(BaseSolver):
         response ``(T_perturbed - T_base) / T_base`` (dimensionless; negative
         means the upgrade helps). The binding constraint is the parameter with
         the largest absolute sensitivity — the resource whose improvement
-        moves latency the most.
+        moves latency the most. If no perturbation changes a feasible baseline,
+        the result reports ``none``.
 
         Parameters
         ----------
@@ -586,9 +587,14 @@ class SensitivitySolver(BaseSolver):
         t_flops = Engine.solve(model, hw_flops, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["peak_flops"] = (t_flops - t_base) / t_base if t_base > 0 else 0.0
 
-        hw_bw = hardware.model_copy(
-            update={"memory": hardware.memory.model_copy(update={"bandwidth": hardware.memory.bandwidth * factor})}
-        )
+        # The forward model selects a memory tier from the working set. Vary
+        # the rates together so the same tier is exercised at both settings.
+        rates = {
+            field: value * factor
+            for field in ("bandwidth", "sram_bandwidth", "flash_bandwidth")
+            if (value := getattr(hardware.memory, field)) is not None
+        }
+        hw_bw = hardware.model_copy(update={"memory": hardware.memory.model_copy(update=rates)})
         t_bw = Engine.solve(model, hw_bw, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["memory_bandwidth"] = (t_bw - t_base) / t_base if t_base > 0 else 0.0
 
@@ -598,7 +604,10 @@ class SensitivitySolver(BaseSolver):
         t_mem = Engine.solve(model, hw_mem, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["memory_capacity"] = (t_mem - t_base) / t_base if t_base > 0 else 0.0
 
-        if baseline.feasible:
+        if baseline.feasible and not any(sensitivities.values()):
+            binding = "none"
+            trace = ["Sensitivity: no latency change at the selected perturbation."]
+        elif baseline.feasible:
             # The binding constraint is the parameter whose upgrade moves latency
             # most (abs() because improvements show up as negative sensitivities).
             binding = max(sensitivities, key=lambda k: abs(sensitivities[k]))

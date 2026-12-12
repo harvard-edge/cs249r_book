@@ -1,6 +1,21 @@
 from __future__ import annotations
 
+from fractions import Fraction
+
+from ...core.types import Quantity
+from ...core.units import Q_
 from ...systems.types import NetworkFabric, Node
+
+
+def _time_fraction_seconds(duration: Quantity) -> Fraction:
+    """Convert a declared decimal time to seconds for exact interval counts.
+
+    Binary rounding in ``0.1 * 3`` must not reject a declared ``0.3 s`` deadline.
+    Keeping the decimal magnitude and unit scale separate preserves smaller
+    budgets as smaller without an arbitrary tolerance.
+    """
+    seconds_per_unit = Q_(1, duration.units).to("second").magnitude
+    return Fraction(str(duration.magnitude)) * Fraction(str(seconds_per_unit))
 
 
 def _intra_node_latency(node: Node):
@@ -53,4 +68,4 @@ def _inter_node_latency(fabric: NetworkFabric):
     return Systems.Fabrics.InfiniBand_NDR.latency
 
 
-__all__ = ["_intra_node_latency", "_inter_node_latency"]
+__all__ = ["_intra_node_latency", "_inter_node_latency", "_time_fraction_seconds"]

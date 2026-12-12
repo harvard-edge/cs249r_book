@@ -16,6 +16,7 @@ across concurrency. None models a particular provider's billing system.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from numbers import Integral
 from typing import Dict, Mapping, Optional, Sequence
 
@@ -39,7 +40,7 @@ from ..results import (
     WorkloadLeverRow,
 )
 from .base import ForwardModel
-from ...core._validation import validate_nonnegative
+from ...core._validation import validate_nonnegative, validate_positive, validate_range
 from ...core.types import Quantity
 from ...core.units import USD as _USD, ureg
 from ...physics.agents import calc_independent_success
@@ -356,7 +357,7 @@ class CompactionPaybackModel(ForwardModel):
         input_price : Quantity
             Fresh input tariff, as a quantity convertible to USD/Mtoken.
         cached_fraction : float
-            Cached-input price divided by fresh-input price, in [0,1].
+            Cached-input price divided by fresh-input price, in (0,1] for finite payback.
         output_price : Quantity
             Output tariff, as a quantity convertible to USD/Mtoken.
         compact_turn : int
@@ -393,34 +394,50 @@ class CompactionPaybackModel(ForwardModel):
         >>> r.per_call_saving > Q_('0 USD')
         True
         """
-        p_in, p_out = _per_mtok(input_price) * _USD, _per_mtok(output_price) * _USD
-        s0, delta, cs = first_prompt, appended, cached_fraction
-        ctx_at = s0 + (compact_turn - 1) * delta
+        if not 1 <= compact_turn <= turns:
+            raise ValueError("compact_turn must be within the trajectory")
+        if not 0 < cached_fraction <= 1:
+            raise ValueError("Finite payback requires cached_fraction in (0, 1]")
+        # Account in USD per token at the stated decimal tariffs. A rounded
+        # quotient just above an integer would delay payback by one call.
+        fresh_rate = Fraction(str(_per_mtok(input_price))) / _MTOK
+        cached_rate = fresh_rate * Fraction(str(cached_fraction))
+        output_rate = Fraction(str(_per_mtok(output_price))) / _MTOK
+        ctx_at = first_prompt + (compact_turn - 1) * appended
         rest = turns - compact_turn + 1
-        first_keep = (delta + (ctx_at - delta) * cs) * p_in / 1_000_000
-        first_comp = compact_to * p_in / 1_000_000
-        summary_cost = first_keep + summary_tokens * p_out / 1_000_000
-        upfront = summary_cost + first_comp - first_keep
-        saving = (ctx_at - compact_to) * cs * p_in / 1_000_000
-        n_star = 1 + math.ceil((upfront / saving).to_base_units().magnitude)
-        keep_sum = rest * ctx_at + delta * rest * (rest - 1) // 2
-        keep_cost = (rest * delta + cs * (keep_sum - rest * delta)) * p_in / 1_000_000
-        comp_sum = rest * compact_to + delta * rest * (rest - 1) // 2
-        comp_fresh = compact_to + (rest - 1) * delta
-        comp_cost = (comp_fresh + cs * (comp_sum - comp_fresh)) * p_in / 1_000_000
-        net = {n: float((upfront - (n - 1) * saving).to(_USD).magnitude) for n in range(1, turns + 1)}
+        if compact_to >= ctx_at or cached_rate <= 0:
+            raise ValueError("Finite payback requires a shorter context and a positive cached price")
+
+        def input_bill(context: int, first_fresh: int, calls: int) -> Fraction:
+            """Charge the initial prompt and each append-only call at the two input rates."""
+            sent = calls * context + appended * calls * (calls - 1) // 2
+            fresh = first_fresh + (calls - 1) * appended
+            return fresh * fresh_rate + (sent - fresh) * cached_rate
+
+        # At turn one there is no cached prefix for the summary call to reuse.
+        first_fresh = first_prompt if compact_turn == 1 else appended
+        first_keep = input_bill(ctx_at, first_fresh, 1)
+        summary_charge = summary_tokens * output_rate
+        summary_cost = first_keep + summary_charge
+        # Both paths read the original context. Only the summary and its first read are extra.
+        upfront = summary_charge + compact_to * fresh_rate
+        saving = (ctx_at - compact_to) * cached_rate
+        n_star = 1 + math.ceil(upfront / saving)
+        keep_cost = input_bill(ctx_at, first_fresh, rest)
+        comp_cost = input_bill(compact_to, compact_to, rest)
+        net = {n: float(upfront - (n - 1) * saving) for n in range(1, turns + 1)}
         return CompactionPaybackResult(
             context_at_compaction=ctx_at,
             remaining_calls=rest,
-            summary_cost=summary_cost,
-            upfront=upfront,
-            per_call_saving=saving,
+            summary_cost=float(summary_cost) * _USD,
+            upfront=float(upfront) * _USD,
+            per_call_saving=float(saving) * _USD,
             breakeven_calls=n_star,
-            keep_cost=keep_cost,
-            compact_cost=comp_cost,
-            compact_total=comp_cost + summary_cost,
-            gap_before=upfront - (n_star - 2) * saving,
-            saving_at=(n_star - 1) * saving - upfront,
+            keep_cost=float(keep_cost) * _USD,
+            compact_cost=float(comp_cost) * _USD,
+            compact_total=float(comp_cost + summary_cost) * _USD,
+            gap_before=float(upfront - (n_star - 2) * saving) * _USD,
+            saving_at=float((n_star - 1) * saving - upfront) * _USD,
             net_by_calls=net,
         )
 
@@ -729,6 +746,8 @@ class ModelCascadeModel(ForwardModel):
         ModelCascadeResult
             Reached/accepted counts, conditional acceptance fractions, USD
             cost floats, mean and worst-path seconds, and optional USD harm costs.
+            The false-accept break-even rate is undefined (None) when the
+            first tier has no exits or each false accept costs zero.
 
         Notes
         -----
@@ -752,17 +771,34 @@ class ModelCascadeModel(ForwardModel):
         True
         """
         n = len(call_costs)
-        reached = [tasks]
-        for j in range(n - 1):
-            reached.append(reached[-1] - accepted_by_tier[j])
+        if not n or len(call_times) != n or len(accepted_by_tier) != n:
+            raise ValueError("Each tier needs a call cost, call time, and accepted count")
+        if any(isinstance(x, bool) or not isinstance(x, Integral) for x in (tasks, direct_accepted, *accepted_by_tier)):
+            raise ValueError("Task and accepted counts must be integers")
+        if not 0 < direct_accepted <= tasks:
+            raise ValueError("direct_accepted must be positive and no larger than tasks")
+        if false_accept_rate is not None:
+            validate_range(false_accept_rate, 0, 1, "false_accept_rate")
+        if harm_per_false_accept is not None:
+            validate_nonnegative(harm_per_false_accept, "harm_per_false_accept")
+        reached = []
+        remaining = tasks
         spend, elapsed = 0.0, 0.0
         conditional, reaches = [], []
-        for j in range(n):
-            conditional.append(accepted_by_tier[j] / reached[j])
-            reaches.append(reached[j] / tasks)
-            spend += reached[j] * (call_costs[j] + gate_cost)
-            elapsed += reached[j] * (call_times[j] + gate_time)
-        accepted = sum(accepted_by_tier)
+        for j, exits in enumerate(accepted_by_tier):
+            if remaining == 0:
+                raise ValueError(f"No tasks reach tier {j + 1} to estimate conditional acceptance")
+            if not 0 <= exits <= remaining:
+                raise ValueError(f"accepted_by_tier[{j}] must be between 0 and {remaining}")
+            reached.append(remaining)
+            conditional.append(exits / remaining)
+            reaches.append(remaining / tasks)
+            spend += remaining * (call_costs[j] + gate_cost)
+            elapsed += remaining * (call_times[j] + gate_time)
+            remaining -= exits
+        accepted = tasks - remaining
+        validate_positive(accepted, "total accepted count")
+        validate_positive(spend, "cascade spend")
         per_accepted = spend / accepted
         direct_spend = tasks * (call_costs[-1] + gate_cost)
         direct_per = direct_spend / direct_accepted
@@ -775,7 +811,7 @@ class ModelCascadeModel(ForwardModel):
             conditional_acceptance=conditional,
             reach_shares=reaches,
             accepted=accepted,
-            unresolved=tasks - accepted,
+            unresolved=remaining,
             spend=spend,
             per_initiated=spend / tasks,
             per_accepted=per_accepted,
@@ -789,10 +825,11 @@ class ModelCascadeModel(ForwardModel):
             saving_per_accepted=direct_per - per_accepted,
         )
         if harm_per_false_accept is not None:
-            saving = direct_per - per_accepted
-            out["false_accept_breakeven"] = saving * accepted / (accepted_by_tier[0] * harm_per_false_accept)
+            exposure = accepted_by_tier[0] * harm_per_false_accept
+            if exposure > 0:
+                out["false_accept_breakeven"] = (direct_per - per_accepted) * accepted / exposure
             if false_accept_rate is not None:
-                harm = accepted_by_tier[0] * false_accept_rate * harm_per_false_accept
+                harm = exposure * false_accept_rate
                 out.update(harm_cost=harm, per_accepted_with_harm=(spend + harm) / accepted)
         return ModelCascadeResult(**out)
 
@@ -1439,10 +1476,10 @@ class WorkloadLeverModel(ForwardModel):
     Cost per accepted task by workload, ``C_eff = C_attempt / p_acc``, and three levers.
 
     Halving the token price saves half the model share; halving the largest
-    term saves half its share; raising acceptance by ``dp`` saves
-    ``dp / (p + dp)`` of every term, and also removes the handoffs charged per
-    rejected attempt. Acceptance beats halving tokens whenever the model share
-    is below ``2 dp / (p + dp)``.
+    term saves half its share. Raising acceptance by ``dp`` saves the fraction
+    ``dp / (p + dp)`` at fixed attempt cost. If each rejection triggers a
+    handoff, fewer rejections also reduce the cost per attempt. Acceptance
+    wins when the model share is below twice the total fractional saving.
     """
 
     requires = ()
@@ -1504,6 +1541,7 @@ class WorkloadLeverModel(ForwardModel):
             big = max(terms["model"], terms["environment"], terms["assessment"], terms["human"])
             p2 = p + dp
             h2 = (1 - p2) * handoff if handoff is not None else human
+            acceptance_saving = 1 - (a - human + h2) / p2 / c
             rows[name] = WorkloadLeverRow(
                 model=terms["model"],
                 environment=terms["environment"],
@@ -1516,7 +1554,7 @@ class WorkloadLeverModel(ForwardModel):
                 largest_term=big_name,
                 halve_tokens=1 - (a - terms["model"] / 2) / p / c,
                 halve_largest=1 - (a - big / 2) / p / c,
-                acceptance_gain=1 - (a - human + h2) / p2 / c,
-                token_threshold=2 * dp / (p + dp),
+                acceptance_gain=acceptance_saving,
+                token_threshold=2 * acceptance_saving,
             )
         return WorkloadLeverResult(rows=rows)

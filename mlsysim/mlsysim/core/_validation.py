@@ -6,6 +6,13 @@ error messages.
 """
 
 import math
+from numbers import Integral
+
+
+def validate_count(val, name: str, *, minimum: int = 1):
+    """Require a discrete count, excluding booleans even though they subclass int."""
+    if isinstance(val, bool) or not isinstance(val, Integral) or val < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {val}")
 
 
 def _finite_magnitude(val, name: str):

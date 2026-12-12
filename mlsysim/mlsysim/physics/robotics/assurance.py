@@ -72,7 +72,7 @@ def calc_empirical_testing_exposure(target_hazard_rate, confidence: float = 0.95
 
     validate_positive(rate_per_hr, "target_hazard_rate")
 
-    factor = -math.log(1.0 - confidence)
+    factor = -math.log1p(-confidence)
     hours = factor / rate_per_hr
     return hours * ureg.hour
 
@@ -528,4 +528,4 @@ def calc_zero_failure_mission_count(target_hazard_rate, mission_time, confidence
     p_mission = (target_hazard_rate * mission_time).to("").magnitude
     if not (0.0 < p_mission < 1.0):
         raise ValueError("target_hazard_rate * mission_time must lie in (0, 1).")
-    return math.log(1.0 - confidence) / math.log(1.0 - p_mission)
+    return math.log1p(-confidence) / math.log1p(-p_mission)

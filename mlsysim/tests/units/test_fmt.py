@@ -1169,6 +1169,16 @@ class TestDomainFormatters:
             fmt_arithmetic_intensity(1 * TFLOP / GB, precision=0, commas=False) == "1000 FLOP/byte"
         )
 
+    def test_nonfloating_intensity_uses_operations_per_byte(self):
+        from mlsysim.core.units import GB, TFLOP, byte, flop
+
+        assert fmt_arithmetic_intensity(1 * TFLOP / GB, operation="OP") == "1000 OP/byte"
+        assert fmt_arithmetic_intensity(0.25 * flop / byte, operation="OP", precision=2) == "0.25 OP/byte"
+        with pytest.raises(ValueError, match="per byte"):
+            fmt_arithmetic_intensity(1 * flop / byte, operation="OP", unit=TFLOP / GB)
+        with pytest.raises(ValueError, match="operation"):
+            fmt_arithmetic_intensity(1 * flop / byte, operation="MAC")
+
     def test_fmt_energy_density_helpers_own_readable_labels(self):
         from mlsysim.core.units import bit, byte, flop, pJ
 

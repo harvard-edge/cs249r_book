@@ -12,8 +12,9 @@ from typing import Dict, Optional
 
 from ..results import (AlignmentMemoryResult, DataParallelScaleOutResult, ParallelLayoutResult,
                        TensorParallelLayerResult, ZeroShardingResult)
-from ...core.types import Quantity
-from ...core.units import BYTES_FP16, Q_, param
+from ...core._validation import validate_count, validate_positive
+from ...core.types import Quantity, require_unit_family
+from ...core.units import BYTES_FP16, Q_, param, ureg
 from ...models.types import TransformerWorkload, Workload
 from ...physics.communication import calc_ring_allreduce_data_factor, calc_ring_allreduce_time
 from ...physics.performance import calc_pipeline_bubble
@@ -128,7 +129,7 @@ class ParallelLayoutModel(ForwardModel):
         >>> r.step_time >= r.compute_time
         True
         """
-        from ...core._validation import validate_at_least, validate_positive, validate_range
+        from ...core._validation import validate_at_least, validate_range
 
         validate_at_least(tp_size, 1, "tp_size")
         validate_at_least(dp_size, 1, "dp_size")
@@ -241,7 +242,7 @@ class ZeroShardingModel(ForwardModel):
         >>> r.stage_state['ZeRO-3'] < r.stage_state['DDP']
         True
         """
-        from ...core._validation import validate_at_least, validate_nonnegative, validate_positive
+        from ...core._validation import validate_at_least, validate_nonnegative
 
         validate_at_least(n_devices, 1, "n_devices")
         if activations is not None:
@@ -515,6 +516,14 @@ class AlignmentMemoryModel(ForwardModel):
         >>> r.ppo_total > r.dpo_total
         True
         """
+        validate_count(tp_size, "tp_size")
+        validate_count(pp_size, "pp_size")
+        validate_count(rollout_sequences, "rollout_sequences", minimum=0)
+        validate_count(rollout_tokens, "rollout_tokens", minimum=0)
+        if device_memory is not None:
+            device_memory = require_unit_family(device_memory, ureg.byte, "device_memory", "data")
+            validate_positive(device_memory, "device_memory")
+
         state_bpp, _ = _adam_bytes()
         infer = BYTES_FP16 / param
         pol = memory_from_params(policy.parameters, state_bpp)
@@ -524,7 +533,9 @@ class AlignmentMemoryModel(ForwardModel):
         ppo = pol + ref + rew + val
         dpo = pol + ref
         n = tp_size * pp_size
-        kv = policy.get_kv_cache_size(rollout_tokens, rollout_sequences, BYTES_FP16)
+        # An idle rollout holds no cache. The per-batch formula requires a resident request.
+        kv = (policy.get_kv_cache_size(rollout_tokens, rollout_sequences, BYTES_FP16)
+              if rollout_sequences else 0 * ureg.byte)
         min_dev = None
         if device_memory is not None:
             min_dev = math.ceil((ppo / device_memory).to("").magnitude)
