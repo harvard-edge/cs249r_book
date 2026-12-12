@@ -67,3 +67,13 @@ def test_default_build_selects_volume_one_index_and_postflight(tmp_path, fmt):
     elif fmt == "epub":
         command._preflight_epub_hygiene.assert_called_once_with(skip=False)
         command._postflight_epub_validation.assert_called_once_with(skip=False, output_dir=output)
+
+
+@pytest.mark.parametrize("fmt", ["pdf", "epub"])
+def test_existing_book_cannot_mask_a_missing_render(tmp_path, fmt):
+    command, output = volume_fixture(tmp_path, fmt)
+    output.mkdir(parents=True)
+    (output / f"Book.Edition.{fmt}").write_bytes(b"previous edition")
+    command._run_command = Mock(return_value=True)
+    assert not command.build_volume("vol1", fmt, skip_hygiene=True, skip_validate=True)
+    command._open_output.assert_not_called()

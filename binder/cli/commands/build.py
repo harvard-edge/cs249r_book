@@ -367,19 +367,34 @@ class BuildCommand:
         return True
 
     @staticmethod
-    def _build_artifact(output_dir: Path, format_type: str, config: dict) -> Optional[Path]:
-        """Require the requested artifact even when content validation is disabled."""
+    def _artifact_path(output_dir: Path, format_type: str, config: dict) -> Optional[Path]:
+        """Use the configured book name even if an older edition shares the directory."""
         name = (config.get("book") or {}).get("output-file")
         if format_type in ("pdf", "epub") and name:
-            # An unrelated PDF or EPUB can coexist in a previous build directory.
             suffix = f".{format_type}"
-            target = output_dir / (name if name.lower().endswith(suffix) else name + suffix)
-        else:
-            target = get_output_file(output_dir, format_type)
+            return output_dir / (name if name.lower().endswith(suffix) else name + suffix)
+        return get_output_file(output_dir, format_type)
+
+    @staticmethod
+    def _previous_book(output_dir: Path, format_type: str) -> dict:
+        """Record existing single-file books. An incremental site may reuse its index."""
+        if format_type not in ("pdf", "epub"):
+            return {}
+        return {p: p.stat() for p in output_dir.iterdir()
+                if p.suffix.lower() == f".{format_type}" and p.is_file()}
+
+    def _build_artifact(self, output_dir: Path, format_type: str, config: dict, previous: dict) -> Optional[Path]:
+        """Require this render to produce the book even when validation is disabled."""
+        target = self._artifact_path(output_dir, format_type, config)
         if target is None or not target.is_file() or not target.stat().st_size:
             console.print(f"Build produced no nonempty {format_type} artifact at {target or output_dir}",
                           style="red", markup=False)
             return None
+        if target in previous:
+            before, after = previous[target], target.stat()
+            if (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size):
+                console.print(f"Renderer left the previous book unchanged at {target}", style="red", markup=False)
+                return None
         return target
 
     def _open_output(self, target: Path) -> None:
@@ -517,12 +532,13 @@ class BuildCommand:
                 console.print(f"[green]Building {volume} ({format_type}):[/green]")
                 for path in files:
                     console.print(f"  {path}")
+                previous = self._previous_book(output_dir, format_type)
                 success = self._run_command(
                     render_command(format_type), cwd=books,
                     description=f"Building {volume}: {', '.join(p.stem for p in chapter_files)}")
             if not success:
                 return False
-            artifact = self._build_artifact(output_dir, format_type, config)
+            artifact = self._build_artifact(output_dir, format_type, config, previous)
             if artifact is None:
                 return False
             console.print(f"[green]Build complete: {artifact}[/green]")
@@ -629,6 +645,7 @@ class BuildCommand:
                         console.print("[dim]✂ Printer camera/trim marks already enabled[/dim]")
                 render_cmd = render_command(format_type)
                 console.print(f"[blue]💻 Command: {' '.join(render_cmd)}[/blue]")
+                previous = self._previous_book(output_dir, format_type)
                 success = self._run_command(
                     render_cmd,
                     cwd=self.config_manager.book_dir,
@@ -647,7 +664,7 @@ class BuildCommand:
             console.print(f"[red]❌ {volume_name} {format_type.upper()} build failed[/red]")
             return False
         config = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
-        artifact = self._build_artifact(output_dir, format_type, config)
+        artifact = self._build_artifact(output_dir, format_type, config, previous)
         if artifact is None:
             return False
         console.print(f"[green]✅ {volume_name} {format_type.upper()} build completed: {output_dir}/[/green]")
