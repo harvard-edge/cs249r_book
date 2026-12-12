@@ -58,3 +58,19 @@ def test_empty_source_folder_is_not_a_success(tmp_path, capsys):
 def test_explicit_volume_excludes_all(target):
     with pytest.raises(ValueError, match="--all"):
         MLSysBookCLI._parse_build_args(None, ["html", target, "--all"])
+
+
+@pytest.mark.parametrize("group", ["json", "code"])
+def test_path_and_volume_cannot_silently_disagree(tmp_path, capsys, group):
+    (tmp_path / "example.json").write_text("[]")
+    (tmp_path / "example.qmd").write_text("# Title")
+    ok, summary = check(tmp_path, capsys, group, "--path", str(tmp_path), "--vol1")
+    assert not ok
+    assert "separately" in summary["message"]
+
+
+def test_explicit_volume_must_contain_requested_sources(tmp_path, capsys):
+    (tmp_path / "vol1").mkdir()
+    ok, summary = check(tmp_path, capsys, "json", "--vol1")
+    assert not ok
+    assert "No .json files" in summary["message"]

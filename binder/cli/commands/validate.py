@@ -1512,9 +1512,10 @@ class ValidateCommand:
         if ns.subcommand != "pdf" and sum(flags.values()) > 1:
             raise ValueError("Select one volume per check or omit volume flags to scan all volumes")
 
-        if ns.subcommand in {"code", "json"} and ns.files:
-            if ns.path or any(flags.values()):
-                raise ValueError("Use positional paths, --path, or a volume selector separately")
+        direct = ns.subcommand in {"code", "json"}
+        if direct and sum((bool(ns.files), bool(ns.path), any(flags.values()))) > 1:
+            raise ValueError("Use positional paths, --path, or a volume selector separately")
+        if direct and ns.files:
             roots = list(dict.fromkeys(self._resolve_path(path) for path in ns.files))
         else:
             roots = [self._resolve_path(ns.path, **flags)]
@@ -1525,7 +1526,7 @@ class ValidateCommand:
                 raise ValueError(f"Path not found: {root}")
             if suffix and root.is_file() and root.suffix != suffix:
                 raise ValueError(f"Expected a {suffix} file or directory, got {root}")
-            if suffix and root.is_dir() and (ns.path or ns.files) and not any(root.rglob(f"*{suffix}")):
+            if suffix and root.is_dir() and (ns.path or ns.files or any(flags.values())) and not any(root.rglob(f"*{suffix}")):
                 raise ValueError(f"No {suffix} files found in {root}")
         return roots
 
