@@ -23,7 +23,7 @@ def test_moves_float_alt_to_sole_static_and_generated_images():
     output, counts = repair_figure_alts(source)
 
     assert counts == {
-        "transferred": 2, "wrappers_cleaned": 2, "fallback_labeled": 0,
+        "titles_shortened": 0, "transferred": 2, "wrappers_cleaned": 2, "fallback_labeled": 0,
     }
     assert '<img src="figure.svg" class="figure-img" alt="A &amp; B">' in output
     assert '<img src="figure.png" alt="Chart slope">' in output
@@ -42,7 +42,7 @@ def test_keeps_existing_image_alt_and_unrelated_markup():
     output, counts = repair_figure_alts(source)
 
     assert counts == {
-        "transferred": 0, "wrappers_cleaned": 1, "fallback_labeled": 0,
+        "titles_shortened": 0, "transferred": 0, "wrappers_cleaned": 1, "fallback_labeled": 0,
     }
     assert '<img src="x.svg" alt="Correct description">' in output
     assert '<div class="quarto-float quarto-figure"><img src="y.svg"></div>' in output
@@ -59,7 +59,7 @@ def test_preserves_description_for_multi_image_and_image_free_floats():
     output, counts = repair_figure_alts(source)
 
     assert counts == {
-        "transferred": 0, "wrappers_cleaned": 2, "fallback_labeled": 2,
+        "titles_shortened": 0, "transferred": 0, "wrappers_cleaned": 2, "fallback_labeled": 2,
     }
     assert "aria-label='Two panels'" in output
     assert 'aria-label="Interactive plot"' in output
@@ -110,3 +110,19 @@ def test_postrender_uses_current_volume_output(tmp_path, monkeypatch):
     assert page.read_text() == ('<div class="quarto-figure"><figure>'
                                 '<img src="plot.png" alt="Authored description">'
                                 '<figcaption>Caption</figcaption></figure></div>')
+
+
+def test_lightbox_title_leaves_math_in_the_caption_and_preserves_alt_text():
+    caption = r'<figcaption>Cost: <span class="math inline">\(\Cost\)</span></figcaption>'
+    source = (
+        r'<a class="lightbox" title="Figure&nbsp;2: Work &amp; cost: Use \Cost.">'
+        '<img alt="Two cost curves"></a>' + caption
+    )
+    output, counts = repair_figure_alts(source)
+    assert counts["titles_shortened"] == 1
+    assert output == (
+        '<a class="lightbox" title="Figure\u00a02: Work &amp; cost">'
+        '<img alt="Two cost curves"></a>' + caption
+    )
+    for stable in (output, source.replace("lightbox", "other"), source.replace(r"\Cost", "cost")):
+        assert repair_figure_alts(stable)[0] == stable

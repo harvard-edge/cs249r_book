@@ -77,63 +77,67 @@ local function register_sections(data, file_path)
   return secs, sections_found
 end
 
--- 3) Render content_md into a callout Div for all formats
-local function create_quiz_div(div_id, div_class, content_md)
-  -- parse the Markdown content
-  local doc = pandoc.read(content_md, "markdown")
-
-  -- return a callout Div with proper attributes
-  return pandoc.Div(
-    doc.blocks,
-    pandoc.Attr(div_id, {"callout", div_class}, {})
-  )
+-- Parse each field in isolation. List markers and emphasis inside a prompt
+-- belong to that prompt and must never close a question or its answer.
+local function markdown(text)
+  return pandoc.read(text, "markdown").blocks
 end
 
--- 4) From a given set of questions, create question + answer divs
+local function question_blocks(q, with_answer)
+  local question = q.question
+  if q.question_type == "ORDER" then
+    -- Legacy prompts put (1) or 1. immediately after the instruction.
+    -- A blank line lets Pandoc recognize the sequence as a nested list.
+    question = question:gsub("([^\n])\n(%(1%)%s)", "%1\n\n%2", 1)
+    question = question:gsub("([^\n])\n(1%.%s)", "%1\n\n%2", 1)
+  end
+  local blocks = markdown(question)
+  local prompt = blocks[1]
+  if with_answer and prompt and (prompt.t == "Para" or prompt.t == "Plain") then
+    prompt.content = {pandoc.Strong(prompt.content)}
+  end
+  if q.question_type == "MCQ" and q.choices and #q.choices > 0 then
+    local choices = {}
+    for _, choice in ipairs(q.choices) do
+      local item = markdown(choice)
+      if #item == 1 and item[1].t == "Para" then
+        item[1] = pandoc.Plain(item[1].content)
+      end
+      table.insert(choices, item)
+    end
+    blocks:insert(pandoc.OrderedList(choices, pandoc.ListAttributes(1, "LowerAlpha", "OneParen")))
+  end
+  if with_answer then
+    blocks:extend(markdown("*Answer*: " .. q.answer))
+    blocks:extend(markdown("*Learning Objective*: " .. q.learning_objective))
+  end
+  return blocks
+end
+
+local function create_quiz_div(div_id, div_class, items, navigation)
+  local blocks = pandoc.Blocks{pandoc.OrderedList(items)}
+  blocks:extend(markdown(navigation))
+  return pandoc.Div(blocks, pandoc.Attr(div_id, {"callout", div_class}, {}))
+end
+
+-- Keep numbering identical on the question and answer sides.
 local function process_quiz_questions(questions, section_id)
   local ql, al = {}, {}
   local clean = section_id:gsub("^#", "")
   local qid   = "quiz-question-" .. clean
   local aid   = "quiz-answer-" .. clean
-
-  local question_num = 0
-  for i, q in ipairs(questions) do
-    -- Skip hidden questions
+  for _, q in ipairs(questions) do
     if not q.hidden then
-      question_num = question_num + 1
-      table.insert(ql, question_num..". "..q.question)
-      if q.question_type == "MCQ" and q.choices then
-        local choices_line = {}
-        for j, c in ipairs(q.choices) do
-          table.insert(choices_line, "   "..string.char(96+j)..") "..c)
-        end
-        table.insert(ql, table.concat(choices_line, "\n"))
-      end
-      -- build answers
-      table.insert(al, question_num..". **"..q.question.."**")
-      if q.question_type == "MCQ" and q.choices then
-        local choices_line = {}
-        for j, c in ipairs(q.choices) do
-          table.insert(choices_line, "   "..string.char(96+j)..") "..c)
-        end
-        table.insert(al, table.concat(choices_line, "\n"))
-        table.insert(al, "")
-      end
-      table.insert(al, "   *Answer*: "..q.answer)
-      table.insert(al, "")
-      table.insert(al, "   *Learning Objective*: "..q.learning_objective)
-      table.insert(al, "")
+      table.insert(ql, question_blocks(q, false))
+      table.insert(al, question_blocks(q, true))
     end
   end
+  if #ql == 0 then return nil, nil end
 
-  -- Only create quiz divs if there are visible questions
-  if question_num == 0 then
-    return nil, nil
-  end
-
+  local next_link, back_link
   if FORMAT == "latex" then
-    table.insert(ql, string.format("\\noindent\\hspace*{1.25em}\\hyperref[%s]{\\textbf{See Answer~$\\rightarrow$}}", aid))
-    table.insert(al, string.format("\\noindent\\hspace*{1.25em}\\hyperref[%s]{\\textbf{$\\leftarrow$~Back to Question}}", qid))
+    next_link = string.format("\\noindent\\hspace*{1.25em}\\hyperref[%s]{\\textbf{See Answer~$\\rightarrow$}}", aid)
+    back_link = string.format("\\noindent\\hspace*{1.25em}\\hyperref[%s]{\\textbf{$\\leftarrow$~Back to Question}}", qid)
   else
     -- Quarto's runtime JS (link-external-newwindow=true) rewrites every
     -- <a> it encounters with target="_blank" at page load — including
@@ -147,12 +151,12 @@ local function process_quiz_questions(questions, section_id)
     local onclick_a = string.format(
       'event.preventDefault();document.getElementById(\'%s\').scrollIntoView({behavior:\'smooth\',block:\'start\'});history.pushState(null,\'\',\'#%s\');',
       qid, qid)
-    table.insert(ql, string.format('[See Answers →](#%s){.question-label onclick="%s"}', aid, onclick_q))
-    table.insert(al, string.format('[← Back to Questions](#%s){.answer-label onclick="%s"}', qid, onclick_a))
+    next_link = string.format('[See Answers →](#%s){.question-label onclick="%s"}', aid, onclick_q)
+    back_link = string.format('[← Back to Questions](#%s){.answer-label onclick="%s"}', qid, onclick_a)
   end
 
-  return create_quiz_div(qid, "callout-quiz-question", table.concat(ql, "\n\n")),
-         create_quiz_div(aid, "callout-quiz-answer",   table.concat(al, "\n\n"))
+  return create_quiz_div(qid, "callout-quiz-question", ql, next_link),
+         create_quiz_div(aid, "callout-quiz-answer",   al, back_link)
 end
 
 -- 5) Meta phase: read one or more paths from meta.quiz
