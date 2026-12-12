@@ -379,7 +379,7 @@ class ReliabilityStringsMtbfRecap:
     ch7_tau_opt_min_str = fmt_time(R.ch7_tau_opt_min.to(minute).magnitude, 'minute', precision=1, commas=False, style='word')
 ```
 
-Reliability degrades linearly with component count at each level, and the levels compound, which is the **MTBF cascade**\index{MTBF cascade}. A node with `{python} ReliabilityStringsMtbfRecap.node_mtbf_hours_str` MTBF sounds reliable. A cluster of `{python} ReliabilityStringsMtbfRecap.nodes_10k_str` such nodes has an MTBF of `{python} ReliabilityStringsMtbfRecap.cluster_mtbf_10k_hours_str`, so a failure every few hours is the expected steady state. This rail-optimized DGX H100 node composition (eight GPUs and eight dedicated NICs in series, omitting separate PCIe links) matches @tbl-fleet-mttf; substituting the four-subsystem composition in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 (eight GPUs, eight PCIe links, and one shared node network path) gives a slightly longer cluster MTBF of `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str`. @Tbl-mtbf-cluster carries the rail-optimized arithmetic across fleet sizes, with aggregate MTBF falling in inverse proportion to GPU count.
+For identical independent components in series, the failure rate grows linearly with component count. The MTBF falls in inverse proportion at each level of the system. This is the **MTBF cascade**\index{MTBF cascade}. A node with `{python} ReliabilityStringsMtbfRecap.node_mtbf_hours_str` MTBF sounds reliable. A cluster of `{python} ReliabilityStringsMtbfRecap.nodes_10k_str` such nodes has an MTBF of `{python} ReliabilityStringsMtbfRecap.cluster_mtbf_10k_hours_str`, so a failure every few hours is the expected steady state. This rail-optimized DGX H100 node composition (eight GPUs and eight dedicated NICs in series, omitting separate PCIe links) matches @tbl-fleet-mttf; substituting the four-subsystem composition in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 (eight GPUs, eight PCIe links, and one shared node network path) gives a slightly longer cluster MTBF of `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str`. @Tbl-mtbf-cluster carries the rail-optimized arithmetic across fleet sizes, with aggregate MTBF falling in inverse proportion to GPU count.
 
 ```{python}
 #| echo: false
@@ -430,9 +430,9 @@ for n_gpus in R.cluster_sizes:
 | **`{python} mtbf_data[4]["gpus"]`** | `{python} mtbf_data[4]["nodes"]` | `{python} mtbf_data[4]["mtbf"]` | `{python} mtbf_data[4]["per_day"]` |
 | **`{python} mtbf_data[5]["gpus"]`** | `{python} mtbf_data[5]["nodes"]` | `{python} mtbf_data[5]["mtbf"]` | `{python} mtbf_data[5]["per_day"]` |
 
-: **Cluster MTBF by Scale**: As cluster size grows, the aggregate MTBF shrinks proportionally. At `{python} ReliabilityFoundations.canonical_cluster_gpus_str` GPUs, failures occur every few hours; at `{python} ReliabilityFoundations.mega_cluster_gpus_str` GPUs, they occur continuously. Node configuration (DGX H100): `{python} ReliabilityFoundations.gpus_per_node_str` GPUs and `{python} ReliabilityFoundations.nics_per_node_str` NICs per node in the series sum; its `{python} ReliabilityFoundations.psus_per_node_str` PSUs are `{python} ReliabilityFoundations.psus_required_str`+`{python} ReliabilityFoundations.psus_redundant_str` redundant and add no term. {#tbl-mtbf-cluster}
+: **Cluster MTBF by Scale**: Cluster MTBF falls in inverse proportion to node count. The mean interval drops from a few hours at `{python} ReliabilityFoundations.canonical_cluster_gpus_str` GPUs to `{python} mtbf_data[5]["mtbf"]` at `{python} ReliabilityFoundations.mega_cluster_gpus_str` GPUs. Node configuration (DGX H100): `{python} ReliabilityFoundations.gpus_per_node_str` GPUs and `{python} ReliabilityFoundations.nics_per_node_str` NICs per node in the series sum; its `{python} ReliabilityFoundations.psus_per_node_str` PSUs are `{python} ReliabilityFoundations.psus_required_str`+`{python} ReliabilityFoundations.psus_redundant_str` redundant and add no term. {#tbl-mtbf-cluster}
 
-The transition from hundreds of GPUs to tens of thousands is a qualitative regime shift. About `{python} ReliabilityFoundations.mtbf_256_days_str` days pass between failures at `{python} ReliabilityFoundations.research_cluster_gpus_str` GPUs. A `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster, in contrast, expects multiple failures per shift. At `{python} ReliabilityFoundations.mega_cluster_gpus_str` GPUs, failures become a continuous background condition in which the system is never fully healthy.
+The transition from hundreds of GPUs to tens of thousands is a qualitative regime shift. About `{python} ReliabilityFoundations.mtbf_256_days_str` days pass between failures at `{python} ReliabilityFoundations.research_cluster_gpus_str` GPUs. A `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster, in contrast, expects multiple failures per shift. At `{python} ReliabilityFoundations.mega_cluster_gpus_str` GPUs, the model predicts `{python} mtbf_data[5]["per_day"]` interruptions per day on average. How often the entire fleet is healthy also depends on how long repairs take.
 
 ### Probability of failure during a job {#sec-appdx-reliability-foundations-job-failure}
 
@@ -580,10 +580,9 @@ ckpt_data = []
 for i, n_params in enumerate(R.model_sizes_params):
     ckpt_gb = R.ckpt_size_gb(n_params)
     write_time = (ckpt_gb / R.ckpt_write_bw).to(second)
-    if write_time < 1 * second:
-        write_s_str = fmt_time(write_time, second, precision=2, commas=False)
-    else:
-        write_s_str = fmt_time(round(write_time.to(second).magnitude) * second, second, precision=0, commas=False)
+    # Preserve hundredths when one decimal place would change the quotient.
+    write_precision = None if round(write_time.magnitude, 1) == round(write_time.magnitude, 2) else 2
+    write_s_str = fmt_time(write_time, second, precision=write_precision, commas=False)
     ckpt_data.append({"label": R.model_labels[i], "ckpt_gb": fmt_memory(ckpt_gb, unit=GB, precision=0, commas=True), "write_time": write_s_str})
 ```
 

@@ -1714,7 +1714,7 @@ class ReleaseControlFootprint:
     flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
 ```
 
-Every control in this section keeps a second version of the model alive, and for a capacity-bound model that second version, not the extra arithmetic, is the dominant cost (@tbl-ml-ops-release-control-footprint). A shadow deployment scores every request twice. A canary, an A/B test, and a blue-green switch divert traffic rather than adding work, yet each must hold the candidate's full embedding tables in accelerator memory whatever share of traffic it serves, because any request in that share can look up any row of those tables. A hot standby for immediate rollback holds the previous version for the same reason. The ranking service's `{python} ReleaseControlFootprint.canary_pct_str` canary therefore doubles the accelerators that hold tables, from `{python} ReleaseControlFootprint.accels_per_copy_str` to `{python} ReleaseControlFootprint.accels_two_copies_str`, while it carries a twentieth of the requests. A compute-bound ResNet-50 service pays the opposite way. Its `{python} ReleaseControlFootprint.resnet_mb_str` of FP16 weights fit beside the serving copy on one accelerator, so its canary costs almost no memory and only its share of compute. The keyword spotter's dual-bank update costs flash instead of accelerator memory, a second `{python} ReleaseControlFootprint.kws_bank_kb_str` bank that brings the model's share of the device's `{python} ReleaseControlFootprint.flash_mb_str` to `{python} ReleaseControlFootprint.two_banks_kb_str`.
+Every control in this section keeps a second version of the model alive, and for a capacity-bound model that second version, not the extra arithmetic, is the dominant cost (@tbl-ml-ops-release-control-footprint). A shadow deployment scores every request twice. A canary, an A/B test, and a blue-green switch divert traffic rather than adding work, yet each must hold the candidate's full embedding tables in accelerator memory whatever share of traffic it serves, because any request in that share can look up any row of those tables. A hot standby for immediate rollback holds the previous version for the same reason. In this example the ranking service reserves separate accelerators for each version. Its `{python} ReleaseControlFootprint.canary_pct_str` canary therefore doubles the accelerators that hold tables, from `{python} ReleaseControlFootprint.accels_per_copy_str` to `{python} ReleaseControlFootprint.accels_two_copies_str`, while it carries a twentieth of the requests. A compute-bound ResNet-50 service pays the opposite way. Its `{python} ReleaseControlFootprint.resnet_mb_str` of FP16 weights fit beside the serving copy on one accelerator, so its canary costs almost no memory and only its share of compute. The keyword spotter's dual-bank update costs flash instead of accelerator memory, a second `{python} ReleaseControlFootprint.kws_bank_kb_str` bank that brings the model's share of the device's `{python} ReleaseControlFootprint.flash_mb_str` to `{python} ReleaseControlFootprint.two_banks_kb_str`.
 
 | **Release control**                                                           | **Extra resident memory**                                                                                                                                                                                       | **Extra inference work**                         | **What it buys**                                    |
 |:------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------|:----------------------------------------------------|
@@ -1810,7 +1810,7 @@ Concept drift\index{Concept drift!changing relationships}, a change in the input
 
 [^fn-drift-types-ops]: **Label-free vs. label-dependent detection**\index{Drift detection delay!label latency}: A change in $\InputDistribution$, or in the model's prediction distribution, can be estimated from sufficient samples without labels, although detection is not immediate. Concept drift generally requires labeled outcomes, which in high-stakes domains (medical diagnosis, fraud detection, legal decisions) can take days, weeks, or months. Proxy metrics such as prediction-confidence distributions and output entropy can provide imperfect early warnings that trade false-alarm rate for detection speed.
 
-[^fn-drift-covariate-shift]: **Covariate shift**\index{Drift!covariate shift}: Reweighting training examples to correct for covariate shift assumes that every deployment input could have appeared in training, just with different probability. When deployment contains genuinely out-of-distribution inputs (new product categories, new demographics, adversarial inputs), the correction can fail and the model can produce confidently wrong outputs with no warning signal. That coverage is the hidden assumption that determines whether drift correction or full retraining may be required.
+[^fn-drift-covariate-shift]: **Covariate shift**\index{Drift!covariate shift}: Reweighting works only if every region of inputs seen in deployment had some probability of appearing in training. A new product category absent from training violates that assumption. No change of weights can supply the missing examples. The model may remain confident even when its predictions are wrong.
 
 Operations adds one distinction that the definitions alone do not make. **Model decay**\index{Model decay!definition} is the observed decline in prediction quality over time while the model code stays unchanged, and data drift is only one possible cause of it, alongside concept drift and changes in the surrounding pipeline. Monitoring model outputs alone can miss input drift or mistake a benign output change for quality loss, so operations also tracks the input feature statistics behind the divergence $\StatisticalDivergence$, using the distance measures of feature distribution monitoring (@sec-ml-operations-feature-distribution-monitoring-b8a0). These statistics can warn earlier than labeled performance because ground-truth feedback is often delayed.
 
@@ -1904,7 +1904,7 @@ The **drift detection delay**\index{Drift detection delay!statistical monitoring
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check
+from mlsysim.fmt import fmt, check, fmt_percent, fmt_pp
 
 class DriftDetectionDelay:
     """Illustrative labeled-example evidence budget for a five-point drop."""
@@ -1931,7 +1931,7 @@ class DriftDetectionDelay:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     baseline_acc_pct_str = fmt_percent(baseline_acc, precision=0, commas=False, style='prose')
-    drop_pp_attr_str = fmt_pp(round(drop * 100), precision=0, commas=False, style="prose", attributive=True)
+    drop_pp_attr_str = fmt_pp(drop * 100, precision=0, commas=False, style="prose")
     qps_high_str = fmt(qps_high, precision=0, commas=False)
     samples_needed_str = fmt(samples_needed, precision=0, commas=True)
     seconds_needed_high_str = fmt_time(seconds_needed_high, "second", precision=0, commas=True, style="word")
@@ -1951,7 +1951,7 @@ class DriftDetectionDelay:
 
 ::: {#nbk-ml-ops-drift-detection-delay .callout-notebook title="The drift detection delay"}
 
-**Problem**: A `{python} DriftDetectionDelay.baseline_acc_pct_str`-accurate model may fall by `{python} DriftDetectionDelay.drop_pp_attr_str`. The monitoring policy budgets `{python} DriftDetectionDelay.samples_needed_str` labeled examples. A power calculation of the same kind as @eq-ab-sample-size sets the minimum such a test needs. The budget is a policy choice above that floor, adding margin for label noise, dependence between outcomes, and per-slice checks. Calculate the collection duration required across high-rate and low-rate arrival scenarios.
+**Problem**: A model starts with an accuracy of `{python} DriftDetectionDelay.baseline_acc_pct_str`. Its accuracy may fall by `{python} DriftDetectionDelay.drop_pp_attr_str`. The monitoring policy budgets `{python} DriftDetectionDelay.samples_needed_str` labeled examples. A power calculation of the same kind as @eq-ab-sample-size sets the minimum such a test needs. The budget is a policy choice above that floor, adding margin for label noise, dependence between outcomes, and per-slice checks. Calculate the collection duration required across high-rate and low-rate arrival scenarios.
 
 **Math**:
 

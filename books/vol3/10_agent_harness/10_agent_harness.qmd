@@ -743,7 +743,7 @@ Credit belongs to the service class rather than to individual trajectories, so a
 
 [^fn-fair-queueing-lineage]: **From Fair Queueing to Deficit Round-Robin**: Fair queueing for packet networks [@demers1989analysis] emulated a bit-by-bit round-robin across flows, ensuring that high-volume sources could not exceed their fair shares, but it required ordering packets by computed finish times. Deficit round-robin reached comparable fairness with constant work per packet by giving each queue a quantum and carrying unspent credit forward [@shreedhar1995efficient]. Because model-call charges span orders of magnitude, deficit carryover, rather than simple queue rotation, is what enforces proportional fairness here. \index{Fair queueing!model-call admission}
 
-For a continuously backlogged class with positive weight $\SchedulingClassWeight$ and fixed call charge $\SequenceLength + \OutputLimit$, when no capacity gate binds and the credit ceiling covers at least one call, carried credit converts the per-round increment $\SchedulingClassWeight \times \text{quantum}$ into a long-run admission rate of
+For a continuously backlogged class with positive weight $\SchedulingClassWeight$ and fixed call charge $\SequenceLength + \OutputLimit$, when no capacity gate binds and no credit is lost to a cap, carried credit converts the per-round increment $\SchedulingClassWeight \times \text{quantum}$ into a long-run admission rate of
 
 $$\text{calls per round} = \frac{\SchedulingClassWeight \times \text{quantum}}{\SequenceLength + \OutputLimit}$$
 
@@ -808,7 +808,7 @@ class DrrShares:
 
 ::: {#nbk-10-drr-charge-vs-calls .callout-notebook title="Charge shares vs. call shares"}
 
-**Problem**: An interactive class has weight `{python} DrrShares.w_int_str` and a maintenance class has weight `{python} DrrShares.w_mnt_str`, with a base quantum of `{python} DrrShares.q_str` charge tokens per unit weight per round. An interactive call carries `{python} DrrShares.in_int_str` input tokens and a `{python} DrrShares.out_int_str`-token output allowance; a maintenance call carries `{python} DrrShares.in_mnt_str` input tokens and a `{python} DrrShares.out_mnt_str`-token output allowance. Assume both classes remain continuously backlogged at these fixed call sizes, no provider or local-capacity gate binds, and carried credit can cover the largest permitted call. Over many rounds, how many calls does each class admit?
+**Problem**: An interactive class has weight `{python} DrrShares.w_int_str` and a maintenance class has weight `{python} DrrShares.w_mnt_str`, with a base quantum of `{python} DrrShares.q_str` charge tokens per unit weight per round. An interactive call carries `{python} DrrShares.in_int_str` input tokens and a `{python} DrrShares.out_int_str`-token output allowance; a maintenance call carries `{python} DrrShares.in_mnt_str` input tokens and a `{python} DrrShares.out_mnt_str`-token output allowance. Assume both classes remain continuously backlogged at these fixed call sizes, no provider or local-capacity gate binds, and unused credit carries over without a cap. Over many rounds, how many calls does each class admit?
 
 **Math**: Each round credits `{python} DrrShares.q_int_str` tokens to the interactive class and `{python} DrrShares.q_mnt_str` tokens to maintenance. Because interactive calls incur a scheduling charge of `{python} DrrShares.c_int_str` tokens each, the interactive class averages `{python} DrrShares.q_int_str` / `{python} DrrShares.c_int_str` = `{python} DrrShares.calls_int_str` calls per round. A maintenance call incurs a charge of `{python} DrrShares.c_mnt_str` tokens, so its class must carry forward credit for `{python} DrrShares.c_mnt_str` / `{python} DrrShares.q_mnt_str` = `{python} DrrShares.rounds_mnt_str` rounds per call.
 
@@ -980,28 +980,31 @@ class Admission:
     spend_headroom = _r.spend_headroom
     true_headroom = _r.headroom
     input_share = _r.input_share
-    n_in_max = _r.max_input_tokens
+    n_in_max = int(_r.max_input_tokens)
     fin_short = _r.finalization_shortfall
     tokens_per_probe = _r.tokens_per_probe
     reserved_share = _r.reservation_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(liability < spend_headroom, "The spend check must admit the call")
-    check(liability > true_headroom > c_output, "The reservation test must refuse; a smaller input must fit")
-    check(abs(fin_short - 0.09) < 0.005, f"Prose says admitting the call leaves finalization about $0.09 short, got {fin_short:.4f}")
+    check(c_input > true_headroom > c_output, "Input alone exceeds headroom while the output allowance fits")
+    check(abs(fin_short - (liability - true_headroom)) < 1e-12, "Shortfall must match the amount above headroom")
+    check(n_in_max == _r.max_input_tokens, "The worked prices must buy a whole number of input tokens")
+    check(adm.variant(input_tokens=n_in_max).result.admitted, "The last affordable token must fit")
+    check(not adm.variant(input_tokens=n_in_max + 1).result.admitted, "One more token must exceed headroom")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     c_max_str, actual_str = fmt_usd(c_max, precision=2), fmt_usd(actual, precision=2)
     reserved_str, fin_str = fmt_usd(reserved, precision=2), fmt_usd(fin, precision=2)
     n_in_str, k_out_str = fmt_int(n_in), fmt_int(k_out)
     p_in_str, p_out_str = fmt_usd(p_in), fmt_usd(p_out)
-    c_input_str, c_output_str = fmt_usd(c_input, precision=2), fmt_usd(c_output, precision=2)
-    liability_usd_str = fmt_usd(liability, precision=2)
+    c_input_str, c_output_str = fmt_usd(c_input, precision=2), fmt_usd(c_output, precision=5)
+    liability_usd_str = fmt_usd(liability, precision=5)
     spend_headroom_usd_str = fmt_usd(spend_headroom, precision=2)
     true_headroom_usd_str = fmt_usd(true_headroom, precision=2)
     input_share_pct_str = fmt_percent(input_share, style="prose")
-    n_in_max_str = fmt_int(round(n_in_max, -2))
-    fin_short_usd_str = fmt_usd(fin_short, precision=2)
+    n_in_max_str = fmt_int(n_in_max)
+    fin_short_usd_str = fmt_usd(fin_short, precision=5)
     probe_usd_str = fmt_usd(probe, precision=2)
     tokens_per_probe_str = fmt_int(round(tokens_per_probe, -2))
     reserved_share_pct_str = fmt_percent(reserved_share, style="prose")
@@ -1013,9 +1016,9 @@ class Admission:
 
 **Math**: The call's bounded liability is `{python} Admission.c_input_str` of input plus `{python} Admission.c_output_str` of output, `{python} Admission.liability_usd_str` in all. A spend check sees `{python} Admission.c_max_str` − `{python} Admission.actual_str` = `{python} Admission.spend_headroom_usd_str` of headroom. @Eq-vol3-bounded-liability-admission subtracts the reservation and the finalization reserve as well, leaving `{python} Admission.true_headroom_usd_str`.
 
-**Result**: The spend check admits the call; bounded-liability admission refuses it. Admitted, the call would leave the final checks `{python} Admission.fin_short_usd_str` short once the test settles in full.
+**Result**: The spend check admits the call. Accounting for outstanding commitments rules it out because the final checks would fall `{python} Admission.fin_short_usd_str` short once the test settles in full.
 
-**Systems insight**: Input is `{python} Admission.input_share_pct_str` of this call's liability, so trimming the output allowance barely helps. The call fits only if its input falls to about `{python} Admission.n_in_max_str` tokens, through compaction, or if the test job settles and releases part of its reservation. Every `{python} Admission.probe_usd_str` of unsettled liability removes about `{python} Admission.tokens_per_probe_str` input tokens from what the next call may carry, which is why settling promptly from usage evidence is worth more than a smaller output cap.
+**Systems insight**: Input alone accounts for `{python} Admission.input_share_pct_str` of the liability and exceeds the available headroom. Even cutting output to zero would leave the call over budget. Keep the output allowance fixed and subtract its cost from `{python} Admission.true_headroom_usd_str`. At `{python} Admission.p_in_str` per million input tokens, the remainder buys exactly `{python} Admission.n_in_max_str` input tokens. The harness can compact the prompt to that limit or wait for the test job to settle. Each `{python} Admission.probe_usd_str` released buys room for about `{python} Admission.tokens_per_probe_str` more input tokens.
 
 :::
 
@@ -1083,6 +1086,7 @@ class HarnessBudget:
     n_in, n_uncached, n_cached = _r.input_tokens, _r.uncached_tokens, _r.cached_tokens
     n_out, n_total = _r.output_tokens, _r.total_tokens
     c_total, c_total_nocache = _r.cost_with_reuse, _r.cost_without_reuse
+    cache_ratio = _r.cost_ratio
     rho_turns, rho_tokens = _r.used_with_reuse["turns"], _r.used_with_reuse["tokens"]
     rho_wall, rho_dollars = _r.used_with_reuse["time"], _r.used_with_reuse["dollars"]
     rho_dollars_nocache = _r.used_without_reuse["dollars"]
@@ -1103,7 +1107,7 @@ class HarnessBudget:
     c_max_usd_str = fmt_usd(c_max, precision=2)
     p_in_str, p_cache_str, p_out_str = fmt_usd(p_in), fmt_usd(p_cache, precision=2), fmt_usd(p_out)
     n_total_str = fmt_int(n_total)
-    c_total_str, c_total_nocache_str = fmt_usd(c_total, precision=2), fmt_usd(c_total_nocache, precision=2)
+    c_total_str, c_total_nocache_str = fmt_usd(c_total, precision=4), fmt_usd(c_total_nocache, precision=4)
     rho_turns_pct_str = fmt_percent(rho_turns, style="prose")
     rho_tokens_pct_str = fmt_percent(rho_tokens, style="prose")
     rho_wall_pct_str = fmt_percent(rho_wall, style="prose")
@@ -1111,7 +1115,7 @@ class HarnessBudget:
     rho_dollars_nocache_pct_str = fmt_percent(rho_dollars_nocache, style="prose")
     s_base_str, delta_str, k_out_str = fmt_int(s_base), fmt_int(delta), fmt_int(k_out)
     n_in_str, n_cached_str = fmt_int(n_in), fmt_int(n_cached)
-    cache_ratio_str = fmt(round(c_total_nocache, 2) / round(c_total, 2), precision=1)  # ratio of displayed values
+    cache_ratio_str = fmt(cache_ratio, precision=1)
 ```
 
 ::: {#nbk-10-multi-dimensional-accounting-and-prefix-cache .callout-notebook title="Metering a trajectory against its budget"}
@@ -1122,7 +1126,7 @@ class HarnessBudget:
 
 **Result**: With reuse, the trajectory has used `{python} HarnessBudget.rho_turns_pct_str` of its turns, `{python} HarnessBudget.rho_tokens_pct_str` of its tokens, `{python} HarnessBudget.rho_wall_pct_str` of its time, and `{python} HarnessBudget.rho_dollars_pct_str` of its dollars, so turns lead. Without reuse, dollars lead at `{python} HarnessBudget.rho_dollars_nocache_pct_str`.
 
-**Systems insight**: The leading dimension changes when caching fails. The token meter counts cached input in full and cannot see the change; the dollar meter rises `{python} HarnessBudget.cache_ratio_str` times for the same tokens. A harness that sizes $\CostCeiling$ from the cached bill will therefore meet its dollar ceiling first on exactly the trajectories that miss the cache. Reserving at the undiscounted rate and sizing the dollar allowance from the no-reuse cost keeps a cache miss from turning into a budget stop; what reuse is worth across a workload is priced in @sec-vol3-agent-economics-prefix-cache-value.
+**Systems insight**: The leading dimension changes when caching fails. The token meter counts cached input in full and cannot see the change. Without reuse the same tokens cost `{python} HarnessBudget.cache_ratio_str` times as much. A harness that sizes $\CostCeiling$ from the cached bill may therefore reach its dollar ceiling first when the cache misses. Reserving at the undiscounted rate and sizing the dollar allowance from the no-reuse cost keeps a cache miss from turning into a budget stop; what reuse is worth across a workload is priced in @sec-vol3-agent-economics-prefix-cache-value.
 
 :::
 
@@ -1540,7 +1544,7 @@ Every given in these exercises is a hypothetical problem input, not a measuremen
 
    Use Little's law to compute the mean number of held trajectories and the memory they retain. What mean decision time would fit the reserved pool? An alternative snapshots each workspace to storage on entering `AWAITING_APPROVAL`, keeping 0.25 GB resident, and restores it in 40 s at dispatch. Compute its resident memory and the restore delay as a fraction of the mean decision time. Recommend one design, and explain why a pool sized from the mean alone would still fail after an incident that produces a burst of review requests.
 
-4. **Three classes under deficit round-robin (Intermediate).** A harness schedules three classes with quantum 10,000 charge tokens per unit weight per round: support calls (weight 4; 3,000 input tokens and a 500-token output allowance), repair calls (weight 2; 30,000 and 4,000), and maintenance calls (weight 1; 60,000 and 4,000). Assume all classes remain continuously backlogged at the stated call sizes, no provider or local-capacity gate binds, and carried credit has a ceiling large enough for the largest permitted call. One round takes 2 s.
+4. **Three classes under deficit round-robin (Intermediate).** A harness schedules three classes with quantum 10,000 charge tokens per unit weight per round: support calls (weight 4; 3,000 input tokens and a 500-token output allowance), repair calls (weight 2; 30,000 and 4,000), and maintenance calls (weight 1; 60,000 and 4,000). Assume all classes remain continuously backlogged at the stated call sizes, no provider or local-capacity gate binds, and unused credit carries over without a cap. One round takes 2 s.
 
    Compute each class's share of the scheduling charge, its long-run calls per round, and the rounds of credit one call needs. What is the mean interval between maintenance-class admissions in seconds? An engineer caps every class's carried credit at 50,000 tokens to limit bursts. Determine which class stops running and why. To increase maintenance-class admission frequency, one proposal raises the maintenance weight to 3; another compacts maintenance inputs to 20,000 tokens. Compute the rounds per call and the support class's charge share under each proposal, and choose the one that leaves support service unchanged.
 

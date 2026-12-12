@@ -1075,7 +1075,7 @@ For placing the unpartitioned running model, the immediate constraint is *capaci
 
 Because HBM capacity is so limited relative to both model size and dataset size, the accelerator processes data in batches. Each batch occupies a fraction of HBM for the duration of one forward-backward pass, then is discarded to make room for the next. The rate at which batches must be supplied sets the bandwidth requirement for all lower tiers.
 
-The razor-thin margin is a defining feature of large model training, visible in the HBM budget that each 80 GB H100 carries while the fleet trains the 175B parameter model (@tbl-hbm-memory-budget). The table treats partitioning as a storage layout, and the chapter keeps this one layout throughout. Tensor parallelism splits each layer `{python} StorageFuelLineContext.tp_degree_str` ways across the GPUs of one node, and pipeline parallelism places successive groups of layers on `{python} StorageFuelLineContext.pp_degree_str` nodes, so one complete replica of the model and its training state spans `{python} StorageFuelLineContext.replica_gpus_str` GPUs, each holding a 1/`{python} StorageFuelLineContext.replica_gpus_digits_str` slice. Data parallelism repeats that replica `{python} StorageFuelLineContext.run_replicas_str` times across the running cluster, and every replica holds an identical copy of the state. Sharding the replicated optimizer and gradient state across data-parallel replicas is the second stage of the Zero Redundancy Optimizer (ZeRO), a training technique in its own right; its third stage also partitions the weights. This layout needs neither, because the unsharded slices already fit. Here only the resulting per-GPU slices matter, because they set the storage pressure HBM sees.
+The HBM headroom on each 80 GB H100 depends on the memory reserved for activations and communication buffers. Varying these two allowances shows how sensitive the budget is to the implementation of the 175B training job (@tbl-hbm-memory-budget). The table treats partitioning as a storage layout, and the chapter keeps this one layout throughout. Tensor parallelism splits each layer `{python} StorageFuelLineContext.tp_degree_str` ways across the GPUs of one node, and pipeline parallelism places successive groups of layers on `{python} StorageFuelLineContext.pp_degree_str` nodes, so one complete replica of the model and its training state spans `{python} StorageFuelLineContext.replica_gpus_str` GPUs, each holding a 1/`{python} StorageFuelLineContext.replica_gpus_digits_str` slice. Data parallelism repeats that replica `{python} StorageFuelLineContext.run_replicas_str` times across the running cluster, and every replica holds an identical copy of the state. Sharding the replicated optimizer and gradient state across data-parallel replicas is the second stage of the Zero Redundancy Optimizer (ZeRO), a training technique in its own right; its third stage also partitions the weights. This layout needs neither, because the unsharded slices already fit. Here only the resulting per-GPU slices matter, because they set the storage pressure HBM sees.
 
 ::: {.column-margin .margin-pointer}
 ↪ Sharded data parallelism (ZeRO and FSDP), which partitions optimizer, gradient, and weight state across workers, is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
@@ -1178,9 +1178,9 @@ class HbmMemoryBudget:
 | Communication Buffers (NCCL)              |        `{python} HbmMemoryBudget.comm_range_str`         |
 | **Total Occupied**                        |      **`{python} HbmMemoryBudget.total_range_str`**      |
 
-: **HBM Memory Budget for 175B-Parameter Training**: Per-GPU allocation when one replica of a 175B model and its unsharded mixed-precision Adam state is split across `{python} StorageFuelLineContext.replica_gpus_str` GPUs, `{python} StorageFuelLineContext.tp_degree_str` ways inside each node and across a pipeline of `{python} StorageFuelLineContext.pp_degree_str` nodes. The weight, optimizer, master-weight, and gradient rows are each GPU's 1/`{python} HbmMemoryBudget.replica_gpus_str` slice. The resulting budget occupies most of an `{python} HbmMemoryBudget.hbm_capacity_gb_str` HBM device, leaving limited buffer for the incoming data pipeline. Any delay in fetching the next batch from host memory risks starving the accelerator. {#tbl-hbm-memory-budget}
+: **HBM Memory Budget for 175B-Parameter Training**: Per-GPU allocation when one replica of a 175B model and its unsharded mixed-precision Adam state is split across `{python} StorageFuelLineContext.replica_gpus_str` GPUs, `{python} StorageFuelLineContext.tp_degree_str` ways inside each node and across a pipeline of `{python} StorageFuelLineContext.pp_degree_str` nodes. The weight, optimizer, master-weight, and gradient rows are each GPU's 1/`{python} HbmMemoryBudget.replica_gpus_str` slice. The activation and communication ranges are illustrative assumptions. The resulting budget occupies most of an `{python} HbmMemoryBudget.hbm_capacity_gb_str` HBM device, leaving limited buffer for the incoming data pipeline. Any delay in fetching the next batch from host memory risks starving the accelerator. {#tbl-hbm-memory-budget}
 
-Even with aggressive partitioning, the total memory footprint reaches `{python} HbmMemoryBudget.total_range_str` in decimal gigabytes, about `{python} HbmMemoryBudget.total_pct_range_str` of the HBM pool (the device's nominal `{python} HbmMemoryBudget.hbm_capacity_gb_str` is a binary capacity, `{python} HbmMemoryBudget.hbm_capacity_decimal_str` in decimal gigabytes). The remaining headroom shrinks further once fragmentation and framework workspaces are included, and that headroom is all the incoming data pipeline has to work with. An input batch and its activations occupy HBM for one training step, while model weights and optimizer state persist across steps. Prefetching the next batch therefore competes with the live training footprint for scarce capacity; a deeper input queue is useful only if the memory budget can accommodate it.
+Under these assumptions, the total memory footprint ranges over `{python} HbmMemoryBudget.total_range_str` in decimal gigabytes, about `{python} HbmMemoryBudget.total_pct_range_str` of the HBM pool (the device's nominal `{python} HbmMemoryBudget.hbm_capacity_gb_str` is a binary capacity, `{python} HbmMemoryBudget.hbm_capacity_decimal_str` in decimal gigabytes). The remaining headroom shrinks further once fragmentation and framework workspaces are included, and that headroom is all the incoming data pipeline has to work with. An input batch and its activations occupy HBM for one training step, while model weights and optimizer state persist across steps. Prefetching the next batch therefore competes with the live training footprint for scarce capacity; a deeper input queue is useful only if the memory budget can accommodate it.
 
 From the data pipeline's perspective, Tier 0 is not a storage tier to be managed but a constraint to be satisfied. The pipeline's purpose is to ensure that the batch the accelerator needs *next* is already resident in HBM before the *current* batch's computation completes. If it arrives late, the accelerator stalls. If it arrives early, it consumes HBM that could hold activations. The tension between "just in time" and "just too late" defines the pipeline's buffer management strategy, quantified in @sec-storage-pipeline-equation.
 
@@ -2406,7 +2406,7 @@ The data stall ratio\index{Data stall ratio!diagnostic metric} measures time los
 # │ How:     GPUs x fleet GPU-hour price x one week x stall-ratio increase.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Systems, Infrastructure
-from mlsysim.fmt import check, fmt, fmt_usd
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_pp, fmt_usd
 
 class StallMonitoringCost:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2415,16 +2415,20 @@ class StallMonitoringCost:
     week_hours = 168  # one week of wall-clock time
     stall_increase = 0.05  # scenario: undetected stall-ratio increase
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    stall_increase_pp = 100 * stall_increase
     idle_cost = (cluster_gpus * gpu_hour_rate * week_hours * hour * stall_increase).to(USD)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(15_000 < idle_cost.magnitude < 20_000, f"Weekly idle cost unexpected: {idle_cost}")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
     gpu_hour_rate_usd_str = fmt_usd(gpu_hour_rate.to(USD / hour).magnitude, precision=0, commas=False, per="GPU-hour")
+    stall_increase_str = fmt_pp(stall_increase_pp, precision=0)
+    stall_fraction_str = fmt_percent(stall_increase, precision=0, style="prose")
+    week_hours_str = fmt(week_hours, precision=0, commas=False)
     idle_cost_usd_str = fmt_usd(idle_cost.magnitude, precision=0)
 ```
 
-A storage pipeline that met its budget at launch can drift out of it as datasets grow, jobs contend, and drives age, so it requires continuous monitoring to keep silent bottlenecks from eroding training efficiency. Key metrics to track in real time include per-tier bandwidth utilization (NVMe, network, object storage), prefetch buffer depth (how many batches are queued and ready), the data stall ratio per GPU, the parallel file system's metadata operation rate, and NVMe drive health indicators (wear level, temperature, error counts). Alert thresholds should trigger before stalls become visible in training loss curves. An undetected 5 percent increase in data stall ratio across the `{python} StallMonitoringCost.cluster_gpus_str`-GPU reference cluster (half the running cluster) for just one week wastes about `{python} StallMonitoringCost.idle_cost_usd_str` in idle compute\index{Idle compute!economic cost of data stalls} (`{python} StallMonitoringCost.cluster_gpus_str` GPUs $\times$ `{python} StallMonitoringCost.gpu_hour_rate_usd_str` $\times$ 168 hours $\times$ 5 percent). Comprehensive storage monitoring is therefore a first-order economic concern rather than an operational nicety.
+A storage pipeline that met its budget at launch can drift out of it as datasets grow, jobs contend, and drives age, so it requires continuous monitoring to keep silent bottlenecks from eroding training efficiency. Key metrics to track in real time include per-tier bandwidth utilization (NVMe, network, object storage), prefetch buffer depth (how many batches are queued and ready), the data stall ratio per GPU, the parallel file system's metadata operation rate, and NVMe drive health indicators (wear level, temperature, error counts). Alert thresholds should trigger before stalls become visible in training loss curves. An undetected increase of `{python} StallMonitoringCost.stall_increase_str` in the data stall ratio across the `{python} StallMonitoringCost.cluster_gpus_str`-GPU reference cluster (half the running cluster) for just one week wastes about `{python} StallMonitoringCost.idle_cost_usd_str` in idle compute\index{Idle compute!economic cost of data stalls} (`{python} StallMonitoringCost.cluster_gpus_str` GPUs $\times$ `{python} StallMonitoringCost.gpu_hour_rate_usd_str` $\times$ `{python} StallMonitoringCost.week_hours_str` hours $\times$ `{python} StallMonitoringCost.stall_fraction_str`). Comprehensive storage monitoring is therefore a first-order economic concern rather than an operational nicety.
 
 Diagnose a storage stall at three levels. The application timeline identifies when the accelerator waits; per-worker rates and queue depth identify the pipeline stage that falls behind; device and shared-server counters show which resource limits that stage. Correlating those observations distinguishes a byte-bandwidth shortage from metadata contention or insufficient decoding capacity. Because a small development dataset may hide the contention and accumulated state of a production run, a pipeline stress test\index{Pipeline stress test!throughput benchmarking} should use representative data volume and concurrency and run long enough to expose queue depletion, resource leaks, and memory pressure before the loader is coupled to an expensive training job.
 
@@ -3358,7 +3362,6 @@ class GDSLatency:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gds_trad_us_str = fmt_time(gds_trad_latency, microsecond, precision=0, commas=False)
     gds_bypass_us_str = fmt_time(gds_bypass_latency, microsecond, precision=0, commas=False)
-    gds_speedup_mult_str = fmt_multiple(gds_speedup_val, precision=0, commas=False)
     gds_latency_reduction_pct_str = fmt_percent(gds_latency_reduction_pct_val / 100, precision=0, commas=False, style='prose')
     gds_total_images_per_s_str = fmt_rate(total_images_per_s, 'images/s', precision=0)
     gds_trad_cpu_seconds_str = fmt_time(gds_trad_cpu_seconds_val, 'second', precision=2, commas=False, style='word')
@@ -3869,7 +3872,7 @@ class CheckpointStormDefinition:
 
 ***Checkpoint storm***\index{Checkpoint storm!definition} is a burst of synchronized network and storage traffic that occurs when all nodes in an ML training fleet save model state simultaneously.
 
-1.  **Significance**: When each replica writes its own full copy, the naive storm takes $\CheckpointWriteTime = \DataParallelDegree \times \text{per-replica state} / \StorageIngestBandwidth$, where $\DataParallelDegree$ is the number of replicas writing at once and $\StorageIngestBandwidth$ is the aggregate rate at which the target storage tier absorbs writes. A coordinated save that writes each unique byte once takes $\text{unique state} / \StorageIngestBandwidth$. Under the chapter's checkpoint contract, a `{python} CheckpointStormDefinition.params_b_str`-parameter model, smaller than the 175B running example, stores `{python} CheckpointStormDefinition.weights_gb_str` of FP16 weights, `{python} CheckpointStormDefinition.master_weights_gb_str` of FP32 master weights, and `{python} CheckpointStormDefinition.adam_moments_gb_str` of Adam moments. With vanilla data parallelism across `{python} CheckpointStormDefinition.replicas_str` (one per GPU of the book's reference cluster, rather than the chapter's `{python} StorageFuelLineContext.run_nodes_str`-node fleet), naively writing that complete state from every replica generates `{python} CheckpointStormDefinition.naive_total_tb_str` of simultaneous traffic. No 80 GB device can hold a `{python} CheckpointStormDefinition.zero3_total_tb_str` replica, so the case is a bound on write volume rather than a deployable layout. At 100 GB/s of aggregate storage ingest bandwidth, the write takes roughly `{python} CheckpointStormDefinition.naive_write_s_str`, or over `{python} CheckpointStormDefinition.naive_write_min_str` of training stall. A coordinated checkpoint protocol writes one logical copy. Replicated data parallelism can select one writer; ZeRO-3 instead spreads that copy across the ranks, each writing the slice it owns. In the sharded example the total is roughly `{python} CheckpointStormDefinition.zero3_total_tb_str`, bringing $\CheckpointWriteTime$ down to roughly `{python} CheckpointStormDefinition.zero3_write_s_str`. Gradients do not appear in either total because recovery recomputes them.
+1.  **Significance**: When each replica writes its own full copy, the naive storm takes $\CheckpointWriteTime = \DataParallelDegree \times \text{per-replica state} / \StorageIngestBandwidth$, where $\DataParallelDegree$ is the number of replicas writing at once and $\StorageIngestBandwidth$ is the aggregate rate at which the target storage tier absorbs writes. A coordinated save that writes each unique byte once takes $\text{unique state} / \StorageIngestBandwidth$. Under the chapter's checkpoint contract, a `{python} CheckpointStormDefinition.params_b_str`-parameter model, smaller than the 175B running example, stores `{python} CheckpointStormDefinition.weights_gb_str` of FP16 weights, `{python} CheckpointStormDefinition.master_weights_gb_str` of FP32 master weights, and `{python} CheckpointStormDefinition.adam_moments_gb_str` of Adam moments. With vanilla data parallelism across `{python} CheckpointStormDefinition.replicas_str` (one per GPU of the book's reference cluster, rather than the chapter's `{python} StorageFuelLineContext.run_nodes_str`-node fleet), naively writing that complete state from every replica generates `{python} CheckpointStormDefinition.naive_total_tb_str` of simultaneous traffic. No 80 GB device can hold a `{python} CheckpointStormDefinition.zero3_total_tb_str` replica, so the case is a bound on write volume rather than a deployable layout. At 100 GB/s of aggregate storage ingest bandwidth, the write takes roughly `{python} CheckpointStormDefinition.naive_write_s_str`, or about `{python} CheckpointStormDefinition.naive_write_min_str` of training stall. A coordinated checkpoint protocol writes one logical copy. Replicated data parallelism can select one writer; ZeRO-3 instead spreads that copy across the ranks, each writing the slice it owns. In the sharded example the total is roughly `{python} CheckpointStormDefinition.zero3_total_tb_str`, bringing $\CheckpointWriteTime$ down to roughly `{python} CheckpointStormDefinition.zero3_write_s_str`. Gradients do not appear in either total because recovery recomputes them.
 2.  **Distinction**: Unlike general I/O contention (which is stochastic and unpredictable), a checkpoint storm is synchronous and periodic: every node writes at the same moment because the training orchestrator triggers checkpoint after a fixed step count. Its predictability makes it both more damaging (all nodes compete simultaneously) and more tractable (it can be prevented by design through staggered scheduling or asynchronous serialization).
 3.  **Common pitfall**: A frequent misconception is that checkpointing every 100 steps is "low overhead" whatever the save protocol. Under the naive protocol at 70B scale, if each training step takes 10 seconds and a checkpoint storm takes `{python} CheckpointStormDefinition.naive_write_s_str`, checkpointing every 100 steps means spending most of the run on checkpoint I/O rather than useful training.
 
@@ -4152,7 +4155,7 @@ With the checkpoint accounting now derived in full, the running example's storag
 # │          Gpt3StorageFootprint scenario.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
-from mlsysim.fmt import fmt, fmt_count, fmt_memory, fmt_ratio
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_ratio
 
 class StorageFootprintTable:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -4174,16 +4177,17 @@ class StorageFootprintTable:
     archive_lineage = footprint.archive_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the totals come from the footprint scenario, guarded in the StorageFuelLineContext cell.
+    check(ckpt_fleet_total == checkpoint_count_val * ckpt_total, "Every save writes one logical checkpoint")
+    check(footprint.write_read_ratio > 1, "Checkpoint writes must exceed one epoch of reads")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
-    ckpt_fleet_total_pb_str = fmt_memory(ckpt_fleet_total, unit=PB, precision=1, commas=True)
+    ckpt_fleet_total_pb_str = fmt_memory(ckpt_fleet_total, unit=PB, precision=3, commas=True)
     archive_lineage_tb_str = fmt_memory(archive_lineage, unit=TB, precision=1, commas=False, approx=True)
-    epochs_str = fmt_count(1, commas=False, label="epoch")
+    saves_str = fmt_count(checkpoint_count_val, commas=True, label="checkpoint")
     ckpt_io_dominance_factor_str = fmt_ratio(
-        int(footprint.write_read_ratio),
+        footprint.write_read_ratio,
         precision=0,
         commas=True,
     )
@@ -4207,7 +4211,7 @@ The running example, a 175B-parameter model trained on `{python} StorageFootprin
 
 : **175B-Parameter Training Storage Footprint**: Volume and primary storage tier for each data category in a `{python} StorageFuelLineContext.training_window_attr_str`, `{python} StorageFuelLineContext.run_nodes_str`-node training run. {#tbl-data-storage-175b-footprint}
 
-The total data moved through the hierarchy\index{Storage!total data movement} is approximately `{python} StorageFootprintTable.ckpt_fleet_total_pb_str` of checkpoint data plus `{python} StorageFootprintTable.tokenized_text_tb_str` per `{python} StorageFootprintTable.epochs_str` of training data reads. For a single-epoch language model training run, checkpoint I/O dominates data loading I/O by a factor of over `{python} StorageFootprintTable.ckpt_io_dominance_factor_str`.
+The fleet writes `{python} StorageFootprintTable.saves_str` totaling `{python} StorageFootprintTable.ckpt_fleet_total_pb_str` and reads `{python} StorageFootprintTable.tokenized_text_tb_str` of training data per epoch. For a single epoch, checkpoint writes\index{Storage!total data movement} therefore exceed training data reads by a factor of `{python} StorageFootprintTable.ckpt_io_dominance_factor_str`.
 
 :::
 
@@ -4492,7 +4496,7 @@ The `{python} ObjectStorageCost.nvme_s3_ratio_mult_str` cost difference between 
 
 Storage cost, however, is only part of the equation. Data transfer costs\index{Data transfer cost!cloud egress} can dominate, especially in cloud environments. When compute runs in a different region (a provider's separate group of data centers) or cloud from the bucket, as assumed here, reading the 100 TB dataset from object storage to compute instances incurs a transfer charge of `{python} ObjectStorageCost.egress_once_usd_str`, called an egress fee because it bills bytes leaving the region or cloud. For multi-epoch training that reads the dataset `{python} StorageIcebergCosts.epochs_str` times, the egress cost alone reaches `{python} StorageIcebergCosts.egress_10epoch_usd_str`, more than the annual storage cost. This inversion, where *reading* data costs more than *storing* it, drives the architecture decision to cache data on local NVMe rather than streaming from object storage each epoch.
 
-The economic analysis changes further when accounting for the opportunity cost of accelerator idle time. The book's reference cluster of `{python} StorageCostExtremes.cluster_size_str`, half the chapter's running cluster, at `{python} StorageCostExtremes.gpu_hour_rate_usd_str` costs `{python} StorageCostExtremes.idle_daily_usd_str` per day. If input stalls reduce its compute-active fraction from `{python} StorageCostExtremes.util_high_pct_str` to `{python} StorageCostExtremes.util_low_pct_str`, the lost compute time is valued at `{python} StorageCostExtremes.idle_loss_daily_usd_str` per day. Over a `{python} StorageCostExtremes.run_days_str` training run, this amounts to `{python} StorageCostExtremes.idle_loss_run_usd_str`. That value sets a budget for evaluating a storage upgrade, but the recoverable benefit depends on how much exposed wait the upgrade removes. Capacity that does not relieve the limiting stage yields no corresponding compute-time saving.
+The economic analysis changes further when accounting for the opportunity cost of accelerator idle time. The book's reference cluster of `{python} StorageCostExtremes.cluster_size_str`, half the chapter's running cluster, at `{python} StorageCostExtremes.gpu_hour_rate_usd_str` costs `{python} StorageCostExtremes.idle_daily_usd_str` per day. If input stalls reduce its compute-active fraction from `{python} StorageCostExtremes.util_high_pct_str` to `{python} StorageCostExtremes.util_low_pct_str`, the lost compute time is valued at `{python} StorageCostExtremes.idle_loss_daily_usd_str` per day. Over a training run of `{python} StorageCostExtremes.run_days_str`, this amounts to `{python} StorageCostExtremes.idle_loss_run_usd_str`. That value sets a budget for evaluating a storage upgrade, but the recoverable benefit depends on how much exposed wait the upgrade removes. Capacity that does not relieve the limiting stage yields no corresponding compute-time saving.
 
 ::: {#psp-data-storage-storage-cost-iceberg .callout-perspective title="The storage cost iceberg"}
 
@@ -4924,7 +4928,7 @@ An inference request that needs supporting documents cannot wait for a sequentia
 # │ How:     count x dimension x 4 bytes for raw vectors; count x 50 to 100
 # │          bytes for graph adjacency (scenario assumptions).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_memory
+from mlsysim.fmt import fmt_text, fmt_int, fmt_memory
 
 class VectorIndexFootprint:
     """Storage footprint for a billion-entry FP32 vector index."""
@@ -4953,8 +4957,17 @@ class VectorIndexFootprint:
     bytes_per_element_str = fmt_int(bytes_per_element, commas=False)
     per_vector_kb_str = fmt_memory(per_vector_storage, unit=KB, precision=1, commas=False)
     raw_vector_tb_str = fmt_memory(raw_vector_storage, unit=TB, precision=1, commas=False)
-    adjacency_bytes_range_str = f"{fmt_int(adjacency_bytes_low, commas=False)} to {fmt_int(adjacency_bytes_high, commas=False)} bytes"
-    adjacency_overhead_range_str = f"{fmt_memory(adjacency_overhead_low, unit=GB, precision=0, commas=False)} to {fmt_memory(adjacency_overhead_high, unit=GB, precision=0, commas=False)}"
+    adjacency_bytes_range_str = fmt_text(
+        fmt_int(adjacency_bytes_low, commas=False),
+        " to ",
+        fmt_int(adjacency_bytes_high, commas=False),
+        " bytes",
+    )
+    adjacency_overhead_range_str = fmt_text(
+        fmt_memory(adjacency_overhead_low, unit=GB, precision=0, commas=False),
+        " to ",
+        fmt_memory(adjacency_overhead_high, unit=GB, precision=0, commas=False),
+    )
     total_high_str = fmt_memory(total_high, unit=TB, precision=1, commas=False)
 ```
 

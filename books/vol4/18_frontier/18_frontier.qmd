@@ -253,7 +253,7 @@ class PackagingCell:
     check(abs(stop_nom.to(mm).magnitude - 171) < 1e-9, "Nominal stop must be 171 mm.")
     check(abs(stop_clamp.to(mm).magnitude - 40.3333333333) < 1e-6, "Restricted stop must be 40.3 mm.")
     check(stop_clamp < stop_budget and remaining > reserve, "Restricted stop must preserve the allocated reserve.")
-    check(abs(v_ceiling.magnitude - 0.5471) < 5e-4, "Carriage speed ceiling must be 0.55 m/s.")
+    check(abs(v_ceiling.magnitude - 0.5471) < 5e-4, "The carriage speed ceiling must round to 0.55 m/s.")
     check(
         abs(calc_safe_stopping_distance(v_ceiling, delay, deceleration).to(mm).magnitude - stop_budget.to(mm).magnitude) < 1e-6,
         "At the ceiling the stop must fill the stop budget exactly.",
@@ -327,10 +327,10 @@ Because the carriage's momentum is already committed, the permission path must a
 **Math**:
 
 1. **Nominal stop** (@eq-body-stopping-distance, margins held in the reserve): $\StoppingDistance = \SpeedAtDetection\PrebrakeDelay + \SpeedAtDetection^2/2\CredibleBrakingDeceleration$ = `{python} PackagingCell.v_nom_str` $\times$ `{python} PackagingCell.delay_str` $+$ (`{python} PackagingCell.v_nom_str`)$^2/(2 \times$ `{python} PackagingCell.deceleration_str`) = `{python} PackagingCell.blind_nom_str` $+$ `{python} PackagingCell.brake_nom_str` = `{python} PackagingCell.stop_nom_str`, a deficit of `{python} PackagingCell.deficit_str`.
-2. **Speed ceiling** (@eq-body-velocity-ceiling with available braking distance $\AvailableBrakingDistance$): $\CredibleBrakingDeceleration\PrebrakeDelay$ = `{python} PackagingCell.a_tau_str` and $2\CredibleBrakingDeceleration{}\AvailableBrakingDistance$ = `{python} PackagingCell.two_a_d_str`, and the square root of (`{python} PackagingCell.a_tau_str`)$^2$ $+$ `{python} PackagingCell.two_a_d_str` is `{python} PackagingCell.root_term_str`. The positive root is $\SpeedBound$ = `{python} PackagingCell.root_term_str` $-$ `{python} PackagingCell.a_tau_str` = `{python} PackagingCell.v_ceiling_str`.
+2. **Speed ceiling** (@eq-body-velocity-ceiling with available braking distance $\AvailableBrakingDistance$): $\CredibleBrakingDeceleration\PrebrakeDelay$ = `{python} PackagingCell.a_tau_str` and $2\CredibleBrakingDeceleration{}\AvailableBrakingDistance$ = `{python} PackagingCell.two_a_d_str`, and the square root of (`{python} PackagingCell.a_tau_str`)$^2$ $+$ `{python} PackagingCell.two_a_d_str` is `{python} PackagingCell.root_term_str`. With the terms rounded for display, the positive root is $\SpeedBound$ = `{python} PackagingCell.root_term_str` $-$ `{python} PackagingCell.a_tau_str` = `{python} PackagingCell.v_ceiling_str`.
 3. **Candidate mode** at `{python} PackagingCell.v_clamp_str`, below the ceiling: `{python} PackagingCell.blind_clamp_str` of delay travel $+$ `{python} PackagingCell.brake_clamp_str` of braking = `{python} PackagingCell.stop_clamp_str`, leaving `{python} PackagingCell.remaining_str` before the stop line. Translational energy $\KineticEnergy = \Mass \SpeedAtDetection^2/2$ falls from `{python} PackagingCell.energy_nom_str` to `{python} PackagingCell.energy_clamp_str`, a reduction of `{python} PackagingCell.energy_reduction_pct_str`.
 
-**Result**: At nominal speed the carriage reaches the gate before braking even begins. The budget admits at most `{python} PackagingCell.v_ceiling_str`, and the `{python} PackagingCell.v_clamp_str` candidate keeps more than the allocated reserve.
+**Result**: At nominal speed the carriage reaches the gate before braking even begins. The speed ceiling rounds to `{python} PackagingCell.v_ceiling_str`. The `{python} PackagingCell.v_clamp_str` candidate lies below the unrounded ceiling and keeps more than the allocated reserve.
 
 **Systems insight**: At these speeds delay travel, not braking, exhausts the clearance. The `{python} PackagingCell.delay_str` chain alone carries the nominal carriage `{python} PackagingCell.blind_nom_str`, farther than the stop line, so the condition $\StoppingDistance \le \ClearDistance$ of principle \ref{pri-vol4-irreversibility} is met first by lowering speed or shortening the chain from closure to braking. The carriage's speed limit belongs to that whole chain, not to its brake alone.
 
@@ -540,6 +540,7 @@ class OilFilm:
 
     # film detector: range needed so the dry-floor stop ends before the film's leading edge
     d_detect_min = (_DETECT.result.required_distance + _DETECT.result.added_delay_travel).to(meter)
+    d_detect_with_admission = (d_detect_min + v_aisle * delta_da).to(meter)
 
     # action deadline, time form vs distance form, for the S-curve stop at the aisle speed
     t_brake_aisle = dry.stop_time.to(ms)
@@ -574,6 +575,7 @@ class OilFilm:
     check(stop_oil > d_clear, f"On the film the incomplete budget from the aisle speed must already exceed the clear distance, got {stop_oil}.")
     check(n_closure == 2995, f"Zero-failure closure test should need 2,995 trials, got {n_closure}.")
     check(abs(d_detect_min.to(millimeter).magnitude - 1098.9925) < 5e-3, f"Film-detector range should be 1.10 m, got {d_detect_min}.")
+    check(d_detect_min < d_clear < d_detect_with_admission, "The detector fits the subtotal but exceeds clearance when admission is charged.")
     check(abs(t_brake_aisle.magnitude - 931.25) < 1e-6, f"S-curve stop from 1.3 m/s should take 931.25 ms, got {t_brake_aisle}.")
     check(abs(d_brake_aisle.magnitude - 605.3125) < 1e-6, f"S-curve stop from 1.3 m/s should cover 605.31 mm, got {d_brake_aisle}.")
     check(abs(t_overreserve.magnitude - 465.625) < 1e-6, f"Time form over-reserves 465.6 ms, got {t_overreserve}.")
@@ -618,7 +620,8 @@ class OilFilm:
     confidence_sym_pct_str = fmt_percent(confidence, precision=0, style="symbol")
     v_h_str = fmt_velocity(v_h, precision=1)
     t_detect_str = fmt_latency(t_detect, unit=ms, precision=0)
-    d_detect_min_str = fmt_length(d_detect_min, unit=meter, precision=2)
+    d_detect_min_str = fmt_length(d_detect_min, unit=meter, precision=3)
+    d_detect_with_admission_str = fmt_length(d_detect_with_admission, unit=meter, precision=3)
     t_brake_aisle_str = fmt_latency(t_brake_aisle, unit=ms, precision=1)
     t_brake_equiv_str = fmt_latency(t_brake_equiv, unit=ms, precision=1)
     t_overreserve_str = fmt_latency(t_overreserve, unit=ms, precision=1)
@@ -944,11 +947,11 @@ New sensors can justify wider operating envelopes only after they pass empirical
 
 An automated floor-film detector can retire the surface-friction restriction only if its coverage, false-alarm rate, and detection latency fit inside the route's stopping budget rather than a standalone model benchmark. In the known-component budget, running at the candidate aisle speed leaves `{python} OilFilm.spare_aisle_str` of physical margin, which corresponds to an allowable delay of `{python} OilFilm.t_latest_str`. Setting aside `{python} OilFilm.delta_da_str` for dispatch-to-admission processing leaves `{python} OilFilm.reserve_da_str` of timing reserve. That reserve is an upper bound on unallocated latency, not a certified budget for new perception pipelines, and it offers no protection against a pedestrian who keeps walking toward the robot during the stop.
 
-A forward-looking fluid detector faces an even tighter spatial deadline. The required detection range, minus the distance the robot travels during sensor integration and neural inference, must cover the full dry-floor stopping distance before the tires reach the leading edge of the film:
+A forward-looking fluid detector faces an even tighter spatial deadline. The required detection range, minus the distance the robot travels during sensor integration and neural inference, must cover at least the known-component dry-floor stopping distance before the tires reach the leading edge of the film:
 $$\RequiredDetectionRange \ge \SpeedAtDetection\,\DetectionInterval + \KnownComponentStopDistance(\SpeedAtDetection),$$ {#eq-frontier-film-detection-range}
-where $\KnownComponentStopDistance(\SpeedAtDetection)$ denotes the known-component dry-floor budget of notebook \ref{nbk-frontier-friction-floor}, the seven rows of @tbl-enforcement-stopping-budget. The detection interval $\DetectionInterval$ covers only the film detector's own work, from the moment the film enters its range to the moment it reports. That report is the observation that starts the pre-brake chain, so the observation age and admission already inside $\KnownComponentStopDistance$ follow it rather than overlap it. Where the two do overlap in a real pipeline, adding them is conservative.
+where $\KnownComponentStopDistance(\SpeedAtDetection)$ denotes the known-component dry-floor budget of notebook \ref{nbk-frontier-friction-floor}, the seven rows of @tbl-enforcement-stopping-budget. The detection interval $\DetectionInterval$ covers only the film detector's own work, from the moment the film enters its range to the moment it reports. The model charges the observation age in $\KnownComponentStopDistance$ after that report. Adding the intervals is conservative if they overlap. The subtotal excludes travel from dispatch to admission.
 
-With a chosen sensing and inference latency of `{python} OilFilm.t_detect_str` at the `{python} OilFilm.v_aisle_str` aisle speed, the detector must see the film at least `{python} OilFilm.d_detect_min_str` ahead. That range is almost exactly the `{python} OilFilm.d_clear_str` clear distance, and not by coincidence. The dry budget and the spare together make up the clear distance, and the detector's `{python} OilFilm.t_detect_str` of travel nearly equals the `{python} OilFilm.t_latest_str` that the spare buys. A detector that sees only as far as the clear distance therefore spends the whole timing allowance by itself, leaving nothing for the `{python} OilFilm.delta_da_str` dispatch-to-admission allocation. To fit beside that allocation, its latency must stay under the `{python} OilFilm.reserve_da_str` reserve, or its range must grow. If classification occurs only after the drive wheels enter the fluid, the stopping distance expands to `{python} OilFilm.stop_oil_str`, far beyond the `{python} OilFilm.d_clear_str` clear distance. A classification received after the wheels cross onto the film can serve incident analysis, but it arrives too late to avert the collision.
+With a chosen sensing and inference latency of `{python} OilFilm.t_detect_str` at the `{python} OilFilm.v_aisle_str` aisle speed, the minimum range before including the dispatch-to-admission interval is approximately `{python} OilFilm.d_detect_min_str`. That range is almost exactly the `{python} OilFilm.d_clear_str` clear distance, and not by coincidence. The dry budget and the spare together make up the clear distance, and the detector's `{python} OilFilm.t_detect_str` of travel nearly equals the `{python} OilFilm.t_latest_str` that the spare buys. Charging the `{python} OilFilm.delta_da_str` dispatch-to-admission allocation raises the required range to approximately `{python} OilFilm.d_detect_with_admission_str`, beyond the clear distance. A detector limited to the clear distance must finish within the remaining reserve of about `{python} OilFilm.reserve_da_str`. If classification occurs only after the drive wheels enter the fluid, the stopping distance expands to `{python} OilFilm.stop_oil_str`, far beyond the `{python} OilFilm.d_clear_str` clear distance. A classification received after the wheels cross onto the film can serve incident analysis, but it arrives too late to avert the collision.
 
 #### Observational indistinguishability and the action deadline {#sec-frontier-observational-indistinguishability-sub}
 
@@ -1090,7 +1093,6 @@ class LatchCompliance:
     v_guarded_str = fmt_velocity(v_guarded, precision=2)
     v_fast_str = fmt_velocity(v_fast, precision=2)
     f_trip_str = fmt_force(f_trip, precision=0)
-    t_resp_str = fmt_latency(t_resp, unit=ms, precision=0)
     f_floor_str = fmt_force(f_floor, precision=0)
     m_eff_str = fmt_mass(m_eff, unit=kg, precision=0)
     a_arm_str = fmt_acceleration(a_arm, precision=2)

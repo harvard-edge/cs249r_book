@@ -2993,9 +2993,9 @@ The batching strategies to this point take each request's work as given, apart f
 ### Test-time compute and the per-request budget {#sec-inference-logic-wall}
 
 ::: {.column-margin}
-![](images/svg/inference_logic_wall_ladder.svg){width="100%" fig-alt="A two-rung latency ladder on a log scale in slate gray. The reasoning response rung is 12.8 seconds; the standard response rung is 100 milliseconds. A bracket between their ends marks the 128 times gap."}
+![](images/svg/inference_logic_wall_ladder.svg){width="100%" fig-alt="A two-rung latency ladder on a log scale in slate gray. The reasoning phase alone takes 12.8 seconds. A direct one-token answer takes 100 milliseconds. A bracket labels the ratio between the two durations as 128 times."}
 
-*Reasoning through 128 serial tokens turns a 100 ms answer into 12.8 s.*
+*Serial reasoning adds its full decode time before the first answer token.*
 :::
 
 Letting a model emit hundreds of serial chain-of-thought (CoT) tokens or sample dozens of candidate solutions per query can turn a 100 ms interactive reply into a multi-second job that pins KV-cache memory and drains replica capacity. Test-time scaling buys answer quality by spending more compute on each query at inference time, which moves the scaling curve out of the training cluster and into the request path. Every increment of quality bought this way is paid on every request for the lifetime of the deployment, the recurring cost that the serving cost dominance principle (\ref{pri-serving-cost-dominance}) already prices. Whether extra generated tokens, internal CoT steps, or search branches actually improve quality on a given task is an empirical question. Capability studies describe abilities that appear abruptly with scale [@wei2022emergent], while later analysis finds some apparent jumps to be artifacts of the metric chosen [@schaeffer2023mirage]. A serving budget should therefore rest on measured quality gains for the workload.
@@ -3032,12 +3032,15 @@ class LogicScaling:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_reasoning = scenario.reasoning_time
     latency_expansion = scenario.expansion
+    t_total = t_reasoning + t_std
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(latency_expansion == 128, f"Exp {latency_expansion} unexpected")
+    check(latency_expansion == 128, "The margin comparison uses 128 reasoning tokens.")
+    check(t_reasoning == reasoning_steps * t_std, "Reasoning time must exclude the answer token.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt_int(reasoning_steps, commas=False)
     t_std_ms_str = fmt_time(t_std, ms, precision=0, commas=False)
     time_s_str = fmt_time(t_reasoning, second, precision=1, commas=False, style='word')
+    total_s_str = fmt_time(t_total, second, precision=1, commas=False, style='word')
 
     @classmethod
     def plot(cls):
@@ -3054,13 +3057,13 @@ class LogicScaling:
 
 ::: {#nbk-inference-napkin-math-scaling-reasoning-depth .callout-notebook title="Scaling reasoning depth"}
 
-**Problem**: Calculate the latency impact of a model that uses `{python} LogicScaling.steps_str` "Thinking Tokens" to solve a complex math proof vs. a standard answer.
+**Problem**: How much decode time does a model add when it generates `{python} LogicScaling.steps_str` internal reasoning tokens before a one-token answer?
 
-1. **Standard response**: 1 token answer = `{python} LogicScaling.t_std_ms_str`.
-2. **Reasoning response**: `{python} LogicScaling.steps_str` tokens of internal search/CoT before the answer.
-3. **The latency**: `{python} LogicScaling.steps_str` $\times$ `{python} LogicScaling.t_std_ms_str` = `{python} LogicScaling.time_s_str`.
+1. **Direct answer**: One token takes `{python} LogicScaling.t_std_ms_str`.
+2. **Added reasoning time**: `{python} LogicScaling.steps_str` $\times$ `{python} LogicScaling.t_std_ms_str` = `{python} LogicScaling.time_s_str`.
+3. **Total decode time**: Including the answer token brings the total to `{python} LogicScaling.total_s_str`.
 
-**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. What the calculation teaches does not depend on it. Serial reasoning tokens multiply latency by the ratio of reasoning tokens to answer tokens, whatever each token costs, so a faster replica shortens both responses in proportion and leaves the `{python} LogicScaling.steps_str`-fold expansion intact. Against a direct answer of many tokens rather than one, the ratio shrinks accordingly; against a one-token answer it is largest. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
+**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. At a constant time per token, reasoning alone takes `{python} LogicScaling.steps_str` times as long as the one-token answer. A faster replica shortens both times in proportion. For a longer answer, the same reasoning budget adds a smaller fraction of the direct decode time. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
 
 :::
 
@@ -3158,13 +3161,15 @@ class KVCacheWallInputs:
     # Vendor nameplate kept in decimal GB, like PrecisionDividend: the axis,
     # weights, and KV lines are decimal GB, so the dashed line must sit at 80.
     hbm = ReferenceStats.ServingProfiles.H100VendorMemoryBudget.to(GiB).magnitude * GB
+    tokens_per_tick_unit = 1_000  # the horizontal axis counts thousands of tokens
     long_context_k = 128  # scenario assumption: x-axis end, in 1,000-token units
     batch_example = 2  # scenario assumption: caption's infeasible batch
     batch_largest = 8  # scenario assumption: largest plotted batch
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights = model.size_in_bytes(BYTES_INT4)
-    kv_per_1k = model.get_kv_cache_size(1000, 1)
+    long_context_tokens = long_context_k * tokens_per_tick_unit
+    kv_per_1k = model.get_kv_cache_size(tokens_per_tick_unit, 1)
     weights_gb = weights.to(GB).magnitude
     hbm_cap_gb = hbm.to(GB).magnitude
     gb_per_1k_tokens = kv_per_1k.to(GB).magnitude
@@ -3173,6 +3178,7 @@ class KVCacheWallInputs:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(weights < hbm, "INT4 70B weights must fit on one H100")
+    check(long_context_tokens == 128_000, "The chart ends at 128 thousand tokens per request.")
     check(weights + batch_example_kv > hbm, "Batch 2 at 128K context must exceed one H100")
     check(15 < batch_largest_wall_k < 20, "fig-alt says batch 8 hits the capacity line near 17K tokens")
 
@@ -3180,13 +3186,14 @@ class KVCacheWallInputs:
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
     batch_example_kv_gb_str = fmt_memory(round(batch_example_kv.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     hbm_gb_str = fmt_memory(hbm, unit=GB, precision=0, commas=False)
+    long_context_tokens_str = fmt_int(long_context_tokens, commas=True)
     batch_largest_str = fmt_int(batch_largest, commas=False)
     batch_largest_wall_k_str = fmt_int(round(batch_largest_wall_k), commas=False)
 ```
 
-Even when a 4-bit quantized 70B model occupies only `{python} KVCacheWallInputs.weights_gb_str` of an `{python} KVCacheWallInputs.hbm_gb_str` H100, admitting a second 128K-token request pushes the combined weight and KV-cache footprint past `{python} KVCacheWallInputs.hbm_gb_str` and exhausts HBM before execution resources saturate. Increasing batch size in LLM serving therefore hits the KV cache wall\index{KV cache!capacity wall} long before compute binds. @Fig-kv-cache-wall leaves the reference replica to show the wall on a single H100. It combines an idealized `{python} KVCacheWallInputs.weights_gb_str` weight payload for a quantized 70B model with its full-attention, eight-KV-head GQA state. The budget reads the nameplate label in decimal gigabytes, slightly less than the device's registered byte capacity, which keeps the plotted wall conservative; the node estimator below uses the registered byte capacity. A batch of `{python} KVCacheWallInputs.batch_largest_str` reaches the memory boundary at roughly `{python} KVCacheWallInputs.batch_largest_wall_k_str`K tokens per sequence; quantization metadata, runtime buffers, and other allocations make the plotted boundary an optimistic sizing limit.
+Even when a 4-bit quantized 70B model occupies only `{python} KVCacheWallInputs.weights_gb_str` of an `{python} KVCacheWallInputs.hbm_gb_str` H100, two requests of `{python} KVCacheWallInputs.long_context_tokens_str` tokens each push the combined weight and KV-cache footprint past `{python} KVCacheWallInputs.hbm_gb_str`. The KV cache wall\index{KV cache!capacity wall} can therefore limit batch size even when compute capacity remains available. @Fig-kv-cache-wall leaves the reference replica to show the wall on a single H100. It combines an idealized `{python} KVCacheWallInputs.weights_gb_str` weight payload for a quantized 70B model with its full-attention, eight-KV-head GQA state. The budget reads the nameplate label in decimal gigabytes, slightly less than the device's registered byte capacity, which keeps the plotted wall conservative; the node estimator below uses the registered byte capacity. A batch of `{python} KVCacheWallInputs.batch_largest_str` reaches the memory boundary at roughly `{python} KVCacheWallInputs.batch_largest_wall_k_str`K tokens per sequence; quantization metadata, runtime buffers, and other allocations make the plotted boundary an optimistic sizing limit.
 
-::: {#fig-kv-cache-wall fig-env="figure" fig-pos="H" fig-cap="**The KV Cache Wall**: Total GPU memory usage for a 4-bit quantized 70B model (`{python} KVCacheWallInputs.weights_gb_str` weights) on an `{python} KVCacheWallInputs.hbm_gb_str` H100. While the model fits easily at small context lengths, the KV cache (sloped lines) eventually consumes all remaining HBM. At 128K context, a batch size of 2 is physically impossible on a single GPU (`{python} KVCacheWallInputs.weights_gb_str` + `{python} KVCacheWallInputs.batch_example_kv_gb_str` exceeds `{python} KVCacheWallInputs.hbm_gb_str`), forcing the system to either reduce batch size, change the state representation, or distribute the state across devices." fig-alt="Memory usage plot against sequence length. A red dashed line at 80 GB marks HBM capacity, with the region above it shaded red. A light blue band at the bottom is the 35 GB of model weights. Sloped lines for batch 1, 2, 4, and 8 rise from the weights line; batches 8, 4, and 2 stop at open circles where they meet the capacity line, batch 8 earliest at about 17K tokens, while batch 1 stays below the line out to 128K tokens."}
+::: {#fig-kv-cache-wall fig-env="figure" fig-pos="H" fig-cap="**The KV Cache Wall**: Total GPU memory usage for a 4-bit quantized 70B model (`{python} KVCacheWallInputs.weights_gb_str` weights) on an `{python} KVCacheWallInputs.hbm_gb_str` H100. While the model fits easily at small context lengths, the KV cache (sloped lines) eventually consumes all remaining HBM. At `{python} KVCacheWallInputs.long_context_tokens_str` tokens per request, a batch of two cannot fit on this GPU (`{python} KVCacheWallInputs.weights_gb_str` + `{python} KVCacheWallInputs.batch_example_kv_gb_str` exceeds `{python} KVCacheWallInputs.hbm_gb_str`), forcing the system to either reduce batch size, change the state representation, or distribute the state across devices." fig-alt="Memory usage plot against sequence length. A red dashed line at 80 GB marks HBM capacity, with the region above it shaded red. A light blue band at the bottom is the 35 GB of model weights. Sloped lines for batch 1, 2, 4, and 8 rise from the weights line; batches 8, 4, and 2 stop at open circles where they meet the capacity line, batch 8 earliest at about 17K tokens, while batch 1 stays below the line out to 128K tokens."}
 
 ```{python}
 #| echo: false
@@ -3347,10 +3354,15 @@ class KVCacheCapacityEstimator:
     available_kv_display = available_kv.to(GB).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(context_tokens == 131_072, "The node estimator uses the full 128K context in the parameter list.")
     check(kv_bytes_per_token == 327_680, "KV bytes/token should match GQA formula")
     # 12 (not 11) since HBM capacity is now read in binary GiB: an 80 GiB H100
     # is 85.9 GB of true bytes, a 7.4% larger KV pool than the old decimal read.
     check(max_batch == 12, f"Expected max batch 12, got {max_batch}")
+    check(
+        max_batch * kv_cache_full <= available_kv < (max_batch + 1) * kv_cache_full,
+        "The KV budget must fit the reported batch but no additional request.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     available_kv_gb_str = fmt_memory(available_kv, unit=GB, precision=1, commas=False)
@@ -3361,6 +3373,7 @@ class KVCacheCapacityEstimator:
     total_hbm_decimal_gb_str = fmt_memory(total_hbm, unit=GB, precision=1, commas=False)
     system_gb_str = fmt_memory(system_reserved, unit=GB, precision=0, commas=False)
     node_gpus_str = fmt_int(node_gpus, commas=False)
+    context_tokens_str = fmt_int(context_tokens, commas=True)
 
     # Display-math expressions for the three step equations (pre-compute LaTeX
     # in Python to avoid `{python}` refs inside $$..$$ — §7 anti-pattern).
@@ -3370,7 +3383,7 @@ class KVCacheCapacityEstimator:
         f"{kv_mb_per_token_display:.2f} \\text{{ MB/token}} "
     )
     step2_cache_per_request_math = fmt_display_math(
-        f" {context_tokens:,} \\text{{ tokens}} \\times {kv_mb_per_token_display:.2f} \\text{{ MB/token}} \\approx "
+        f" {context_tokens:,} \\text{{ tokens}} \\times {kv_bytes_per_token:,} \\text{{ bytes/token}} \\approx "
         f"{kv_gb_per_request_display:.1f} \\text{{ GB/request}} "
     )
     step3_max_batch_math = fmt_display_math(
@@ -3389,7 +3402,7 @@ class KVCacheCapacityEstimator:
 
 Unlike the conservative decimal nameplate budgets used in the illustrative comparisons (@sec-appdx-fleet-unit-conventions), this estimator retains the physical binary byte capacity ($640 \times 2^{30}$ bytes, or `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` in decimal units) when summing the node's HBM. Converting its display units does not change that byte count.
 
-**Problem**: A deployment serves an illustrative 70B-class GQA model with 128K context support (FP16 weights $\approx$ `{python} KVCacheCapacityEstimator.weight_gb_str`) on an `{python} KVCacheCapacityEstimator.node_gpus_str`$\times$ H100 node (vendor-labeled `{python} KVCacheCapacityEstimator.total_hbm_gb_str`, or `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` in decimal units). The goal is to determine the maximum batch size for a context length of 128K tokens.
+**Problem**: A deployment serves an illustrative 70B-class GQA model with 128K context support (FP16 weights $\approx$ `{python} KVCacheCapacityEstimator.weight_gb_str`) on an `{python} KVCacheCapacityEstimator.node_gpus_str`$\times$ H100 node (vendor-labeled `{python} KVCacheCapacityEstimator.total_hbm_gb_str`, or `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` in decimal units). Here 128K means `{python} KVCacheCapacityEstimator.context_tokens_str` tokens per request. How many such requests can the node hold at once?
 
 **Formula**: Bytes per token come from @eq-kv-bytes-per-token, and
 $$ \TotalMemoryFootprint = \WeightMemory + \KvCacheMemory, \qquad \KvCacheMemory = \BatchSize\times \SequenceLength\times \KvCacheBytesPerToken $$
@@ -4018,14 +4031,22 @@ class PrecisionDividend:
         gqa_kv_heads == 8 and abs(gqa_kv_fp16.to(GB).magnitude - 1.34) < 0.05,
         "Reference replica caches ~1.34 GB per 4K-token request with eight KV heads",
     )
-    check(abs(gqa_dividend / mha_dividend - 1) < 0.02, "Prose says both layouts yield the same multiplicative dividend")
+    check(
+        gqa_max_batch_fp16 * gqa_kv_fp16_per_gpu <= avail_kv_fp16 < (gqa_max_batch_fp16 + 1) * gqa_kv_fp16_per_gpu,
+        "The FP16 budget must fit the reported GQA batch but no additional request.",
+    )
+    check(
+        gqa_max_batch_int8 * gqa_kv_int8_per_gpu <= avail_kv_int4 < (gqa_max_batch_int8 + 1) * gqa_kv_int8_per_gpu,
+        "The INT4 weight budget must leave room for exactly the reported INT8 GQA batch.",
+    )
+    check(abs(gqa_dividend / mha_dividend - 1) < 0.02, "Whole-request rounding should keep the dividends within two percent of each other")
     check(7 < gqa_max_batch_fp16 / max_batch_fp16 < 9, "Prose says the MHA replica admits roughly an eighth as many requests")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
     fp16_weight_per_gpu_gb_str = fmt_memory(fp16_weight_per_gpu, unit=GB, precision=1, commas=False)
     avail_kv_fp16_gb_str = fmt_memory(avail_kv_fp16, unit=GB, precision=1, commas=False)
-    int4_weight_per_gpu_gb_str = fmt_memory(int4_weight_per_gpu, unit=GB, precision=2, commas=False)
-    avail_kv_int4_gb_str = fmt_memory(avail_kv_int4, unit=GB, precision=2, commas=False)
+    int4_weight_per_gpu_gb_str = fmt_memory(int4_weight_per_gpu, unit=GB, precision=3, commas=False)
+    avail_kv_int4_gb_str = fmt_memory(avail_kv_int4, unit=GB, precision=3, commas=False)
     kv_fp16_per_gpu_gb_str = fmt_memory(kv_fp16_per_gpu, unit=GB, precision=2, commas=False)
     kv_int8_total_gb_str = fmt_memory(kv_int8_total, unit=GB, precision=1, commas=False)
     kv_int8_per_gpu_gb_str = fmt_memory(kv_int8_per_gpu, unit=GB, precision=2, commas=False)
@@ -4034,8 +4055,8 @@ class PrecisionDividend:
     fp16_weight_total_gb_str = fmt_memory(fp16_weight_total, unit=GB, precision=0, commas=False)
     tensor_parallel_degree_str = fmt_count(tensor_parallel_degree, precision=0, commas=False)
     gqa_kv_fp16_gb_str = fmt_memory(gqa_kv_fp16, unit=GB, precision=2, commas=False)
-    gqa_kv_fp16_per_gpu_gb_str = fmt_memory(gqa_kv_fp16_per_gpu, unit=GB, precision=2, commas=False)
-    gqa_kv_int8_per_gpu_gb_str = fmt_memory(gqa_kv_int8_per_gpu, unit=GB, precision=2, commas=False)
+    gqa_kv_fp16_per_gpu_mb_str = fmt_memory(gqa_kv_fp16_per_gpu, unit=MB, precision=2, commas=False)
+    gqa_kv_int8_per_gpu_mb_str = fmt_memory(gqa_kv_int8_per_gpu, unit=MB, precision=2, commas=False)
     gqa_max_batch_fp16_str = fmt_int(gqa_max_batch_fp16, commas=False)
     gqa_max_batch_int8_str = fmt_int(gqa_max_batch_int8, commas=False)
     dividend_mult_str = fmt_multiple(gqa_dividend, precision=1, commas=False)
@@ -4065,10 +4086,10 @@ This comparison uses a conservative decimal HBM budget of `{python} PrecisionDiv
 
 **The reference replica's GQA cache** (same budgets, eight KV heads):
 
-- KV cache per request at FP16: `{python} PrecisionDividend.gqa_kv_fp16_gb_str`, or `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_gb_str`/GPU, giving a maximum batch of about `{python} PrecisionDividend.gqa_max_batch_fp16_str` requests with FP16 weights
-- KV cache per request at INT8: `{python} PrecisionDividend.gqa_kv_int8_per_gpu_gb_str`/GPU, giving about `{python} PrecisionDividend.gqa_max_batch_int8_str` requests with INT4 weights, a dividend of `{python} PrecisionDividend.dividend_mult_str`
+- KV cache per request at FP16: `{python} PrecisionDividend.gqa_kv_fp16_gb_str`, or `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_mb_str`/GPU, giving a maximum batch of about `{python} PrecisionDividend.gqa_max_batch_fp16_str` requests with FP16 weights
+- KV cache per request at INT8: `{python} PrecisionDividend.gqa_kv_int8_per_gpu_mb_str`/GPU, giving about `{python} PrecisionDividend.gqa_max_batch_int8_str` requests with INT4 weights, a dividend of `{python} PrecisionDividend.dividend_mult_str`
 
-**Systems insight**: The two layouts yield the same multiplicative dividend, because each maximum batch is free memory divided by per-request cache, and precision changes both quantities by the same factors whatever the head count. The layout sets the absolute count, and at either precision the MHA replica admits roughly an eighth as many requests. In both layouts, compressing the cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
+**Systems insight**: Before rounding down to whole requests, the two layouts yield the same multiplicative dividend. Each maximum batch is free memory divided by per-request cache, and precision changes both quantities by the same factors whatever the head count. The layout sets the absolute count, and at either precision the MHA replica admits roughly an eighth as many requests. In both layouts, compressing the cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
 
 :::
 

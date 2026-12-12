@@ -1403,8 +1403,8 @@ Cluster topology is an operating state, not a fixed schematic. Hardware failures
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: The checkpoint-and-restart migration paragraph below.
 # │ Goal: Payback of a migration that removes a sustained throughput loss.
-# │ Show: 10 min cost, 20 percent loss removed, 50 min of later training to repay.
-# │ How: payback = cost / loss share. (Added 2026-11-20; worked in prose before.)
+# │ Show: A 10 min pause and 40 min of healthy training break even at 50 min.
+# │ How: Compare healthy work since restart with degraded work since the pause began.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_percent, fmt_time
 from mlsysim.core.units import minute
@@ -1417,15 +1417,18 @@ class MigrationPayback:
     loss_removed = 0.20  # scenario assumption: sustained throughput loss the move removes
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     payback = (cost / loss_removed).to(minute)
+    resumed = payback - cost
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(payback < 60 * minute, "Prose says the move pays back in less than an hour.")
+    check(0 < loss_removed < 1, "The degraded job must still make progress.")
+    check(abs((resumed / payback).to("").magnitude - (1 - loss_removed)) < 1e-12, "Both placements must complete the same work at break-even.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cost_str = fmt_time(cost, minute, precision=0, commas=False, style="word")
     loss_pct_str = fmt_percent(loss_removed, precision=0, commas=False, style="prose")
     payback_str = fmt_time(payback, minute, precision=0, commas=False, style="word")
+    resumed_str = fmt_time(resumed, minute, precision=0, commas=False, style="word")
 ```
 
-A checkpoint-and-restart migration spends time saving state, releasing the old allocation, obtaining a new one, and restoring execution. Its value depends on measured transition cost and remaining work. If migration takes `{python} MigrationPayback.cost_str` and removes a sustained `{python} MigrationPayback.loss_pct_str` throughput loss, each later minute of training recovers that share of a minute of progress, so the move pays back after `{python} MigrationPayback.payback_str` of subsequent training. That comparison assumes a healthy destination is available and the gain persists. A practical policy also accounts for queue delay and requires evidence that placement causes the slowdown, such as rising collective time on the affected path, before it moves the job.
+A checkpoint-and-restart migration spends time saving state, releasing the old allocation, obtaining a new one, and restoring execution. Its value depends on measured transition cost and remaining work. If migration takes `{python} MigrationPayback.cost_str` and removes a sustained `{python} MigrationPayback.loss_pct_str` throughput loss, the move breaks even `{python} MigrationPayback.payback_str` after the pause begins. In that interval, the degraded job would have completed the same work as `{python} MigrationPayback.resumed_str` of healthy training after the restart. That comparison assumes a healthy destination is available and the gain persists. A practical policy also accounts for queue delay and requires evidence that placement causes the slowdown, such as rising collective time on the affected path, before it moves the job.
 
 ::: {#exmp-fleet-orchestration-health-checks .callout-example title="Performance-aware health checks (2021)"}
 
@@ -2353,7 +2356,7 @@ class SpotTrainingEconomics:
 
 ::: {#psp-fleet-orchestration-spot-vs-demand-training .callout-perspective title="Spot vs. on-demand training"}
 
-Consider training a `{python} SpotTrainingEconomics.model_params_b_str` parameter model, a smaller workload than the chapter's 175B reference, on `{python} SpotTrainingEconomics.spot_gpus_str` for `{python} SpotTrainingEconomics.spot_run_days_str`. The scenario fixes the event budget at `{python} SpotTrainingEconomics.restart_interruptions_str` over the run and treats each as graceful, so no progress is replayed.
+Consider training a `{python} SpotTrainingEconomics.model_params_b_str` parameter model, a smaller workload than the chapter's 175B reference, on `{python} SpotTrainingEconomics.spot_gpus_str` for `{python} SpotTrainingEconomics.spot_run_days_str`. The scenario fixes the event budget at `{python} SpotTrainingEconomics.restart_interruptions_str` over the run. Each interruption stops the full job, but a graceful checkpoint avoids replay. The calculation charges the full allocation during each restart and assumes replacement capacity is available immediately.
 
 **On-Demand**\index{On-demand capacity!cost comparison}: `{python} SpotTrainingEconomics.spot_gpus_str` $\times$ `{python} SpotTrainingEconomics.spot_run_hours_str` $\times$ `{python} SpotTrainingEconomics.on_demand_rate_usd_str` = `{python} SpotTrainingEconomics.on_demand_cost_usd_str`
 
@@ -2373,7 +2376,7 @@ These savings assume fault tolerance infrastructure is already in place. Without
 
 ### Spot instance strategies for ML training {#sec-fleet-orchestration-spot-strategies}
 
-Spot capacity pays off only when an interruption rarely removes the whole job at once, so schedulers that use it diversify where capacity comes from instead of simply retrying on failure. Availability zone diversification reduces the probability of simultaneous fleet-wide reclamation. Cloud providers typically manage spot pools independently per availability zone (AZ). If a training job requires `{python} ClusterEconomicsContext.gang_job_gpus_str` GPUs, allocating them as a single block in one zone exposes the job to a complete stop if that specific zone's spot pool is reclaimed. Diversifying independent jobs or restart destinations across zones reduces exposure to one exhausted pool. Splitting a single synchronous gang across zones also changes its communication paths, so the scheduler must include cross-zone bandwidth, latency, and transfer costs before accepting that placement. The scheduler still must model correlation carefully: independent per-instance interruptions make large simultaneous losses unlikely, but pool-level or AZ-level reclamations can remove hundreds of GPUs at once and must be treated as elastic-shrink or failover events rather than ordinary isolated failures.
+Even a job that stops at every interruption can save money if the discount covers checkpointing, restart, and replay. The job must also meet its deadline. Waiting for replacement capacity can exhaust the available time even when the wait is unbilled. Availability zone diversification reduces the probability of simultaneous fleet-wide reclamation. Cloud providers typically manage spot pools independently per availability zone (AZ). If a training job requires `{python} ClusterEconomicsContext.gang_job_gpus_str` GPUs, allocating them as a single block in one zone exposes the job to a complete stop if that specific zone's spot pool is reclaimed. Diversifying independent jobs or restart destinations across zones reduces exposure to one exhausted pool. Splitting a single synchronous gang across zones also changes its communication paths, so the scheduler must include cross-zone bandwidth, latency, and transfer costs before accepting that placement. The scheduler still must model correlation carefully: independent per-instance interruptions make large simultaneous losses unlikely, but pool-level or AZ-level reclamations can remove hundreds of GPUs at once and must be treated as elastic-shrink or failover events rather than ordinary isolated failures.
 
 Instance type diversification expands the set of capacity pools a job can use, though availability across those pools can remain correlated. A job that requests only one instance type cannot use spare capacity in another pool. Accepting alternatives therefore requires a compatibility list that includes memory capacity, runtime support, communication paths, and measured throughput. An instance with more memory can still be an unsuitable substitute if its runtime support, communication paths, or throughput differ. The scheduler compares each feasible alternative's price and recovery cost per unit of retained progress; mixing devices within a synchronous gang also requires accounting for unequal worker speeds.
 
@@ -3368,10 +3371,9 @@ Each tier narrows the investigation. Low allocated utilization\index{Utilization
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-fleet-orchestration-debugging worked example (callout)
 # │
-# │ Goal: Quantify the annual dollar value recovered by fixing a 1,000-GPU
-# │       cluster from 60% to 84% effective utilization via policy changes.
-# │ Show: 240 fully utilized GPU-equivalents; ~400 equivalent raw GPUs
-# │       recovered at the old utilization; ~$7M/year in equivalent capacity value.
+# │ Goal: Derive the value of a policy change from the allocation of each pool
+# │       and the fraction of allocated time spent active.
+# │ Show: Active GPU-equivalents, raw replacements and annual capacity value.
 # │ How: Scenarios.MixedFleetPolicyFix1K (UtilizationGainScenario). Compute
 # │      productive GPU-equivalent gain from the utilization improvement;
 # │      convert it to recovered raw-GPU capacity at the old utilization;
@@ -3382,10 +3384,10 @@ from mlsysim import *
 from mlsysim.fmt import fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_pp, fmt_usd
 
 class DebugValueCalc:
-    """Annual dollar value recovered by raising a Training_1K cluster from 60% to 84% utilization."""
+    """Annual value of recovered capacity on a mixed fleet."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _fix = Scenarios.MixedFleetPolicyFix1K  # observed pre- and post-fix utilization, pool inventory
+    _fix = Scenarios.MixedFleetPolicyFix1K  # modeled utilization and pool inventory
     debug_cluster = _fix.fleet_gpus
     debug_util_before = _fix.utilization_before
     debug_util_after = _fix.utilization_after
@@ -3434,13 +3436,19 @@ class DebugValueCalc:
     v100_alloc_change_pp = (v100_alloc_after - v100_alloc_before) * 100
     cluster_change_pp = debug_improvement * 100
 
+    allocated_before = a100_80_count * a100_80_alloc_before + a100_40_count * a100_40_alloc_before + v100_count * v100_alloc_before
+    allocated_after = a100_80_count * a100_80_alloc_after + a100_40_count * a100_40_alloc_after + v100_count * v100_alloc_after
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(debug_improvement - 0.24) < 0.01, f"Expected 24 pp utilization improvement, got {debug_improvement}")
-    check(abs(debug_productive_gain - 245.76) < 0.01, f"Expected ~246 productive GPUs, got {debug_productive_gain}")
     check(
-        abs(debug_productive_annual / MILLION - 4.31) < 0.01, f"Expected ~$4.31M active-GPU-equivalent value, got {debug_productive_annual / MILLION}"
+        abs(debug_cluster * debug_util_before - allocated_before * a100_80_eff_before) < 1e-8,
+        "Before-policy active count must reconcile with the pools.",
     )
-    check(abs(debug_recovered - 409.6) < 0.01, f"Expected ~410 recovered GPUs, got {debug_recovered}")
+    check(
+        abs(debug_cluster * debug_util_after - allocated_after * a100_80_eff_after) < 1e-8, "After-policy active count must reconcile with the pools."
+    )
+    check(0 < debug_util_before < debug_util_after <= 1, "The policy must raise the active share.")
+    check(abs(debug_recovered * debug_util_before - debug_productive_gain) < 1e-8, "Replacement capacity must supply the same active hours.")
     check(large_job_total_gpus == 1200, "Large-job demand should match scenario")
     check(medium_job_total_gpus == 256, "Medium-job demand should match scenario")
     check(idle_a100_40_count == 153, f"Idle A100-40 count should follow allocation state, got {idle_a100_40_count}")
@@ -3450,11 +3458,11 @@ class DebugValueCalc:
     debug_productive_gain_str = fmt_int(debug_productive_gain, commas=False)
     debug_productive_annual_usd_str = fmt_usd(debug_productive_annual, scale="M", precision=1, commas=False)
     debug_recovered_str = fmt_int(debug_recovered, commas=False)
-    debug_annual_usd_str = fmt_usd(debug_annual, scale="M", precision=0, commas=False)
+    debug_annual_usd_str = fmt_usd(debug_annual, scale="M", precision=1, commas=False)
     debug_gpu_hour_rate_usd_str = fmt_usd(_gpu_rate, precision=0, commas=False, per="GPU-hour")
     debug_cluster_comma_str = fmt(debug_cluster, precision=0, commas=True)
-    debug_util_before_pct_str = fmt_percent(debug_util_before, precision=0, commas=False, style='prose')
-    debug_util_before_pct_tbl_str = fmt_percent(debug_util_before, precision=0, commas=False, style='symbol')
+    debug_util_before_pct_str = fmt_percent(debug_util_before, precision=2, commas=False, style='prose')
+    debug_util_before_pct_tbl_str = fmt_percent(debug_util_before, precision=2, commas=False, style='symbol')
     a100_80_count_str = fmt_count(a100_80_count, commas=False, label="GPU")
     a100_40_count_str = fmt_count(a100_40_count, commas=False, label="GPU")
     v100_count_str = fmt_count(v100_count, commas=False, label="GPU")
@@ -3471,6 +3479,8 @@ class DebugValueCalc:
     pending_jobs_str = fmt(pending_jobs, precision=0, commas=False)
     large_job_peak_memory_str = fmt_memory(large_job_peak_memory, unit=GB, precision=0, commas=False)
     a100_80_alloc_before_pct_str = fmt_percent(a100_80_alloc_before, precision=0, commas=False, style='symbol')
+    active_before_prose_str = fmt_percent(a100_80_eff_before, precision=0, style="prose")
+    active_after_prose_str = fmt_percent(a100_80_eff_after, precision=0, style="prose")
     a100_80_eff_before_pct_str = fmt_percent(a100_80_eff_before, precision=0, commas=False, style='symbol')
     a100_80_alloc_after_pct_str = fmt_percent(a100_80_alloc_after, precision=0, commas=False, style='symbol')
     a100_80_eff_after_pct_str = fmt_percent(a100_80_eff_after, precision=0, commas=False, style='symbol')
@@ -3481,9 +3491,9 @@ class DebugValueCalc:
     v100_alloc_before_pct_str = fmt_percent(v100_alloc_before, precision=0, commas=False, style='symbol')
     v100_alloc_after_pct_str = fmt_percent(v100_alloc_after, precision=0, commas=False, style='symbol')
     v100_alloc_change_pp_str = fmt_pp(v100_alloc_change_pp, precision=0, commas=False, style="symbol")
-    debug_util_after_pct_str = fmt_percent(debug_util_after, precision=0, commas=False, style='symbol')
-    debug_util_after_pct_prose_str = fmt_percent(debug_util_after, precision=0, commas=False, style='prose')
-    cluster_change_pp_str = fmt_pp(cluster_change_pp, precision=0, commas=False, style="symbol")
+    debug_util_after_pct_str = fmt_percent(debug_util_after, precision=2, commas=False, style='symbol')
+    debug_util_after_pct_prose_str = fmt_percent(debug_util_after, precision=2, commas=False, style='prose')
+    cluster_change_pp_str = fmt_pp(cluster_change_pp, precision=2, commas=False, style="symbol")
 ```
 
 When a cluster adds a new generation of high-memory GPUs alongside older pools, job templates written for the newest hardware can leave the older pools sitting idle while dozens of jobs queue behind the newest partition. Diagnosing this **policy-infrastructure mismatch** requires comparing scheduler state with physical capability and inspecting job requests against each hardware pool. A full queue and idle accelerators can coexist when the scheduler is honoring constraints that the top-level dashboard has aggregated away. Consider a heterogeneous cluster accumulated across three procurement cycles (@tbl-fleet-orchestration-debug-inventory).
@@ -3500,15 +3510,15 @@ Across those three pools, only `{python} DebugValueCalc.a100_80_count_str` carry
 
 ::: {#exmp-fleet-orchestration-debugging-low-gpu-utilization .callout-example title="Debugging low GPU utilization"}
 
-**Scenario**: A `{python} DebugValueCalc.debug_cluster_comma_str`-GPU cluster reports `{python} DebugValueCalc.debug_util_before_pct_str` average utilization despite over `{python} DebugValueCalc.pending_jobs_str` pending jobs in queue.
+**Scenario**: A `{python} DebugValueCalc.debug_cluster_comma_str`-GPU cluster has an active share of `{python} DebugValueCalc.debug_util_before_pct_str` despite `{python} DebugValueCalc.pending_jobs_str` pending jobs in queue.
 
 **Diagnosis**: Over-specification (users copying A100-80 GB templates for `{python} DebugValueCalc.large_job_peak_memory_str` memory jobs), pool fragmentation, and legacy V100 avoidance leave A100-40 GB and V100 nodes idle while large jobs wait for A100-80 GB allocations. The scheduler correctly enforced policies written for a homogeneous fleet that no longer matched the heterogeneous infrastructure.
 
-**Systems lesson**: Surface-level diagnosis often mistakes policy-infrastructure mismatches for scheduling algorithm bugs. Updating scheduler policies to support automatic capability matching, dynamic memory profiling, and backfilling raises cluster utilization to `{python} DebugValueCalc.debug_util_after_pct_prose_str`, avoiding roughly `{python} DebugValueCalc.debug_annual_usd_str` per year in replacement GPU purchases at the old utilization. @Tbl-fleet-orchestration-debug-results breaks that gain out pool by pool, using the allocated and active tiers of @sec-fleet-orchestration-resource-accounting.
+**Systems lesson**: Surface-level diagnosis often mistakes policy-infrastructure mismatches for scheduling algorithm bugs. Updating scheduler policies to support automatic capability matching, dynamic memory profiling, and backfilling raises cluster utilization to `{python} DebugValueCalc.debug_util_after_pct_prose_str`, avoiding roughly `{python} DebugValueCalc.debug_annual_usd_str` per year in equivalent capacity at the old utilization. @Tbl-fleet-orchestration-debug-results breaks that gain out pool by pool, using the allocated and active tiers of @sec-fleet-orchestration-resource-accounting.
 
 :::
 
-Comparing the before-and-after measurements across pools (@tbl-fleet-orchestration-debug-results) shows that the policy fixes act on different utilization tiers. Backfilling raises the active share inside the already saturated A100-80 GB pool, while capability matching and memory profiling lift allocated utilization across the previously bypassed A100-40 GB and V100 pools.
+To isolate the effect of allocation, assume that every pool spends the same fraction of its allocated time active within each period. That fraction rises from `{python} DebugValueCalc.active_before_prose_str` to `{python} DebugValueCalc.active_after_prose_str` with backfilling. For each pool, multiply its GPU count by its allocated fraction and then by that period's active fraction. Sum the resulting active GPU-equivalents and divide by the cluster size to obtain the fleet's active share (@tbl-fleet-orchestration-debug-results).
 
 | **Pool**         |                                                           **Before**                                                          |                                                          **After**                                                          |                       **Change**                       |
 |:-----------------|:-----------------------------------------------------------------------------------------------------------------------------:|:---------------------------------------------------------------------------------------------------------------------------:|:------------------------------------------------------:|
@@ -3517,9 +3527,9 @@ Comparing the before-and-after measurements across pools (@tbl-fleet-orchestrati
 | **V100**         |                                 `{python} DebugValueCalc.v100_alloc_before_pct_str` allocated                                 |                                 `{python} DebugValueCalc.v100_alloc_after_pct_str` allocated                                |  +`{python} DebugValueCalc.v100_alloc_change_pp_str`   |
 | **Cluster-wide** |                                  **`{python} DebugValueCalc.debug_util_before_pct_tbl_str`**                                  |                                    **`{python} DebugValueCalc.debug_util_after_pct_str`**                                   |  **+`{python} DebugValueCalc.cluster_change_pp_str`**  |
 
-: **Utilization Recovery Results**: Before the fix, A100-80 GB GPUs were almost fully allocated but less than fully active, while strict job templates stranded the other pools. Pool rows report allocated utilization, and for the A100-80 GB pool also the active share of its allocated GPUs; the A100-80 GB change is in that active share, the others in allocation. The cluster-wide row is the fleet's separately observed average utilization, so the pool rows are diagnostic signals that locate the loss rather than terms that add up to the total. {#tbl-fleet-orchestration-debug-results}
+: **Utilization Recovery Results**: The first row shows the change in activity within allocated time. The next two rows show changes in allocation. The last row gives the active share of all fleet hours. The capacity calculations use the unrounded shares. {#tbl-fleet-orchestration-debug-results}
 
-For this capacity valuation, assume that each active GPU-hour delivers the same retained useful work before and after the policy change, including across hardware pools. Under that simplifying assumption, the observed utilization gain is equivalent to approximately `{python} DebugValueCalc.debug_productive_gain_str` fully active GPUs of productive work (@tbl-fleet-orchestration-debug-results), or `{python} DebugValueCalc.debug_productive_annual_usd_str` annually on the active-GPU-equivalent basis priced in @sec-fleet-orchestration-introduction. A heterogeneous production fleet must validate that conversion against workload progress and measured throughput in each pool. Procurement planning instead prices the raw hardware the gain replaces, here `{python} DebugValueCalc.debug_recovered_str` additional raw GPUs, because new devices under the old policies would also run at only `{python} DebugValueCalc.debug_util_before_pct_str` utilization. At `{python} DebugValueCalc.debug_gpu_hour_rate_usd_str`, that avoided purchase represents approximately `{python} DebugValueCalc.debug_annual_usd_str` per year in replacement value, achieved through policy changes requiring zero additional hardware investment.
+For this capacity valuation, assume that each active GPU-hour delivers the same retained useful work before and after the policy change, including across hardware pools. Under that simplifying assumption, the modeled utilization gain is equivalent to approximately `{python} DebugValueCalc.debug_productive_gain_str` fully active GPUs of productive work (@tbl-fleet-orchestration-debug-results), or `{python} DebugValueCalc.debug_productive_annual_usd_str` annually on the active-GPU-equivalent basis priced in @sec-fleet-orchestration-introduction. A heterogeneous production fleet must validate that conversion against workload progress and measured throughput in each pool. Procurement planning instead prices the raw hardware the gain replaces, here `{python} DebugValueCalc.debug_recovered_str` additional raw GPUs, because new devices under the old policies would also run at only `{python} DebugValueCalc.debug_util_before_pct_str` utilization. At `{python} DebugValueCalc.debug_gpu_hour_rate_usd_str`, that avoided purchase represents approximately `{python} DebugValueCalc.debug_annual_usd_str` per year in replacement value, achieved through policy changes requiring zero additional hardware investment.
 
 ### Common utilization anti-patterns {#sec-fleet-orchestration-anti-patterns}
 

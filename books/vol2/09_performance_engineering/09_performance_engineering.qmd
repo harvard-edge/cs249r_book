@@ -956,13 +956,14 @@ Diagnosing the eight-GPU serving replica follows the exact same three-rung progr
 # │
 # │ Goal: Name the node-to-cluster scaling step with registry-backed counts.
 # │ Show: 8 GPUs (one DGX H100 node) to 1,024 GPUs (the reference cluster);
-# │       ~512 GB of trace data for one 5-second window across the cluster.
+# │       trace volume per window, sustained bandwidth, and daily storage.
 # │ How: Systems.Nodes.DGX_H100.accelerators_per_node and
 # │      Scenarios.NsightTraceVolume1K (the reference cluster's GPUs, each
 # │      traced for one window), guarded against the fleet of
 # │      Scenarios.DenseLLMPretrainingStep.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_count, fmt_memory
+from mlsysim.core.units import GB, MB, PB, day, second
+from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
 
 class MeasurementScaleBoundary:
     """Node-to-cluster GPU counts for the fleet-measurement opening."""
@@ -976,8 +977,14 @@ class MeasurementScaleBoundary:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nodes_in_cluster = cluster_gpus // node_gpus
     trace_fleet = trace.total
+    trace_rate = (trace_fleet / trace.window).to(GB / second)
+    trace_daily = (trace_rate * day).to(PB)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        round(trace_rate.to(GB / second).magnitude, 1) == 102.4 and round(trace_daily.to(PB).magnitude, 2) == 8.85,
+        "The fleet profiling quiz quotes the sustained trace rate and daily volume.",
+    )
     check(nodes_in_cluster >= 100, "Cluster should span over a hundred nodes, so node-local traces miss fabric effects")
     check(
         cluster_gpus == Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators == 1024,
@@ -988,10 +995,13 @@ class MeasurementScaleBoundary:
     node_gpus_str = fmt_count(node_gpus, label="GPU")
     cluster_gpus_str = fmt_count(cluster_gpus, label="GPU")
     trace_per_gpu_str = fmt_memory(trace_per_gpu, unit=MB, precision=0, commas=False)
-    trace_fleet_str = fmt_memory(round(trace_fleet.magnitude) * GB, unit=GB, precision=0, commas=False)
+    window_attr_str = fmt_time(trace.window, second, precision=0, style="word", attributive=True)
+    trace_fleet_str = fmt_memory(trace_fleet, unit=GB, precision=0, commas=False)
+    trace_rate_str = fmt_bandwidth(trace_rate, unit=GB / second, precision=1)
+    trace_daily_str = fmt_memory(trace_daily, unit=PB, precision=2)
 ```
 
-The first two rungs of the localization ladder scale effortlessly with cluster size because a scheduler log entry or a step-timeline record occupies only a few bytes whether a job spans one node or a thousand. Step traces do not scale in that way. When a job expands from `{python} MeasurementScaleBoundary.node_gpus_str` to `{python} MeasurementScaleBoundary.cluster_gpus_str`, multi-node bottlenecks emerge that no single-node trace can capture—such as fabric-crossing collectives and ranks stalled behind a distant straggler—so profiling must span many ranks at once. Yet if a 5-second Nsight Systems trace on one GPU produces `{python} MeasurementScaleBoundary.trace_per_gpu_str`, capturing that same 5-second window across `{python} MeasurementScaleBoundary.cluster_gpus_str` generates roughly `{python} MeasurementScaleBoundary.trace_fleet_str` of telemetry. No production cluster can ingest or store traces at that rate continuously, and logging every kernel launch perturbs the very step timing under study (perspective \ref{psp-performance-engineering-physics-profiling-heisenberg-effect}). Deciding *which* ranks and time windows to trace is therefore a core part of fleet measurement.
+The first two rungs of the localization ladder scale effortlessly with cluster size because a scheduler log entry or a step-timeline record occupies only a few bytes whether a job spans one node or a thousand. Step traces do not scale in that way. When a job expands from `{python} MeasurementScaleBoundary.node_gpus_str` to `{python} MeasurementScaleBoundary.cluster_gpus_str`, multi-node bottlenecks emerge that no single-node trace can capture—such as fabric-crossing collectives and ranks stalled behind a distant straggler—so profiling must span many ranks at once. If a `{python} MeasurementScaleBoundary.window_attr_str` Nsight Systems trace on one GPU produces `{python} MeasurementScaleBoundary.trace_per_gpu_str`, capturing the same window across `{python} MeasurementScaleBoundary.cluster_gpus_str` generates roughly `{python} MeasurementScaleBoundary.trace_fleet_str` of telemetry. At that rate, continuous tracing would require `{python} MeasurementScaleBoundary.trace_rate_str` of sustained write bandwidth and about `{python} MeasurementScaleBoundary.trace_daily_str` of storage for each day retained, before compression. Even if the fleet can supply both, logging every kernel launch can perturb the step timing under study (perspective \ref{psp-performance-engineering-physics-profiling-heisenberg-effect}). Deciding *which* ranks and time windows to trace is therefore a core part of fleet measurement.
 
 Production fleets resolve this tension through hierarchical profiling\index{Hierarchical profiling!system metrics}, splitting telemetry between lightweight, always-on counters that detect an efficiency drop and targeted traces that diagnose its cause. Within a strict overhead budget, the always-on layer continuously records step duration, retained-step MFU, per-rank step timers, and hardware health telemetry (HBM bandwidth, power draw, and die temperature) across every active job. Once those counters flag that a goodput factor has degraded and narrow down where, targeted profiling\index{Targeted profiling!windowed trace analysis} captures a short trace window from specific ranks chosen to test a hypothesis. Comparing a suspected straggler directly against a healthy peer in the same collective group isolates the stall far more cleanly than tracing an arbitrary rank. ByteDance's MegaScale system[^fn-megascale-straggler-heatmap] exemplifies this workflow. Lightweight CUDA-event timers record critical operations on every rank throughout production training, summarize per-rank latencies as a cluster-wide heat map, and drill into a synchronized timeline only for the parallel group that exhibits an anomaly [@jiang2024megascale]. Below the step-trace rung, diagnosis then descends through framework operators, kernel timelines, and hardware performance counters along the profiling hierarchy of @fig-optimization-hierarchy (@sec-performance-engineering-roofline).
 
@@ -1452,8 +1462,8 @@ class RuntimeGoodputComposition:
     check(failure_side < 0.005, "Notebook: checkpoint and recovery together under half a percent")
     check(startup_term < 0.002 and startup_short > 0.05, "Prose: startup negligible over a week, material for a short job")
     check(
-        abs(round(runtime_goodput, 2) - llama_effective) <= 0.01,
-        f"Prose: example R matches the Llama 3 reference to two places, got {runtime_goodput:.3f}",
+        round(runtime_goodput, 2) == llama_effective,
+        f"The modeled runtime goodput should round to the reported Llama 3 lower bound, got {runtime_goodput:.3f}",
     )
     check(
         preempt_term_unbudgeted > max(input_wait, ckpt_waste, failure_term, startup_term) and preempt_term_unbudgeted > 0.1,
@@ -1752,7 +1762,7 @@ Under this workflow, @eq-perf-runtime-loss-composition serves as an analytical c
 
 Measured on that timeline, the Llama 3 405B training run provides the benchmark for a well-run frontier job. Meta reported more than `{python} RuntimeGoodputComposition.llama_effective_pct_str` effective training time, corresponding to a runtime goodput of at least `{python} RuntimeGoodputComposition.llama_effective_str` [@dubey2024llama], a demanding standard given the hardware failure cadence analyzed in @sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b.
 
-Although our running example's runtime goodput of `{python} RuntimeGoodputComposition.runtime_goodput_str` matches that frontier figure to two decimal places, the agreement masks a difference in mechanism. Running on a dedicated cluster across `{python} RuntimeGoodputComposition.llama_scale_mult_str` as many devices, the Llama 3 job had to fight for its runtime goodput against failure-driven checkpoint and recovery overheads. Our 128-GPU job loses almost nothing to hardware failures and nearly all of its lost tenth to input stalls and preemption. Because the same aggregate factor can point to entirely different owners, a fleet report must record the constituent loss terms alongside their sum.
+Our running example's modeled runtime goodput rounds to `{python} RuntimeGoodputComposition.runtime_goodput_str`, the lower bound Meta reported. The two jobs face different sources of loss. Running on a dedicated cluster across `{python} RuntimeGoodputComposition.llama_scale_mult_str` as many devices, the Llama 3 job had to fight for its runtime goodput against failure-driven checkpoint and recovery overheads. Our 128-GPU job loses almost nothing to hardware failures and nearly all of its lost tenth to input stalls and preemption. Because the same aggregate factor can point to entirely different owners, a fleet report must record the constituent loss terms alongside their sum.
 
 By contrast, a standard benchmark run is short, dedicated, and timed only after initialization completes,[^fn-mlperf-training-clock] so of the five runtime loss terms it experiences at most the steady-state input stall (perspective \ref{psp-performance-engineering-hero-run-tax}). Any capacity plan extrapolated from a benchmark rate must therefore restore the remaining terms of this composition.
 
@@ -2791,7 +2801,7 @@ Tiling\index{FlashAttention!fleet gain} partitions a computation into blocks siz
 ![](images/svg/flashattention-working-set.svg)
 :::
 
-Graph replay\index{CUDA Graphs!fleet gain} captures a fixed sequence of GPU kernel launches once and replays the entire subgraph with a single host API call, compressing the host-dispatch portion of $\Latency$ while leaving kernel execution itself unchanged. In eager execution, dispatching the kernels of a single forward pass of our 70B model consumes roughly `{python} FusionTrafficCalc.launch_pass_range_ms_str` of host CPU overhead—several times longer than the `{python} RooflineDiagnostic.decode_ms_str` weight-streaming floor of the serving replica's decode step (@sec-performance-engineering-roofline). Eager small-batch decode therefore becomes host-dispatch bound long before it saturates HBM bandwidth. Distributed training encounters the same regime under strong scaling: when a job expands across more accelerators at a fixed global batch size, per-device kernel durations shrink while the number of kernel launches per step stays constant. The constraint of graph replay is static structure: tensor shapes, memory addresses, and control flow must remain fixed across replays, requiring serving engines with dynamic batch sizes to capture and cache a separate graph for each padded shape bucket. Success is verified when inter-kernel launch gaps vanish from the kernel timeline (@sec-appdx-dam-taxonomy-kernel-levers-replay).
+Graph replay\index{CUDA Graphs!fleet gain} captures a fixed sequence of GPU kernel launches once and replays the entire subgraph with a single host API call, compressing the host-dispatch portion of $\Latency$ while leaving kernel execution itself unchanged. In eager execution, dispatching the kernels of a single forward pass of our 70B model consumes roughly `{python} FusionTrafficCalc.launch_pass_range_ms_str` of host CPU overhead—several times longer than the `{python} RooflineDiagnostic.decode_ms_str` weight-streaming floor of the serving replica's decode step (@sec-performance-engineering-roofline). Eager small-batch decode can therefore be limited by host dispatch. To establish that it is, look for gaps in the device timeline where the GPU waits for the host to issue the next kernel. Distributed training encounters the same regime under strong scaling: when a job expands across more accelerators at a fixed global batch size, per-device kernel durations shrink while the number of kernel launches per step stays constant. The constraint of graph replay is static structure: tensor shapes, memory addresses, and control flow must remain fixed across replays, requiring serving engines with dynamic batch sizes to capture and cache a separate graph for each padded shape bucket. Success is verified when inter-kernel launch gaps vanish from the kernel timeline (@sec-appdx-dam-taxonomy-kernel-levers-replay).
 
 Graph compilation\index{Graph compilation!fleet gain} traces a region of the model into an intermediate computation graph, rewrites the graph, fuses compatible operators, plans static buffer reuse, and generates or autotunes specialized kernels for each fused subgraph—automating fusion, memory planning, and kernel selection in a single pass. Compilation reduces $\DataVolume$ and host dispatch $\Latency$, and when autotuning selects superior tile shapes it increases hardware compute efficiency $\EfficiencyHw$ as well. Because compilation runs before the first retained step (and, without a persistent compilation cache, again after each restart, preemption, or elastic resize to a new mesh), its build duration is a runtime goodput cost that must be amortized across subsequent execution, a cross-factor trade-off quantified in @sec-performance-engineering-compilation-overhead. A recompilation triggered by new input shapes during steady-state execution instead slows retained steps and lowers program goodput. Success is verified by fewer, larger kernels in the timeline and a shorter steady-state step measured after compilation completes (@sec-appdx-dam-taxonomy-kernel-levers-compilation).
 
@@ -2977,7 +2987,7 @@ class GoodputDecomposition:
     check(s_full_gain < s_share / 2, "S10: perfect S recovers less than half its loss share")
     check(job_rp > llama_rp, "Prose: the 128-GPU job's R x P exceeds Llama 3's on its dedicated cluster")
     check(program > llama_program, "Prose: the example's P sits above the Llama 3 reference")
-    check(abs(r2(runtime) - llama_runtime) <= 0.01, "Prose: the example's R matches the Llama 3 reference to two places")
+    check(r2(runtime) == llama_runtime, "The modeled runtime goodput should round to the Llama 3 lower bound.")
     check(0.35 < llama_rp < 0.40 and 0.22 < llama_shared < 0.26, "Llama 3 layer: ~0.37 dedicated, ~0.24 on the shared pool")
     check(3.0 < cost_mult < 4.0, f"Prose: the running example pays 3-4x the capacity price, got {cost_mult:.2f}")
     check(0.2 < p_ceiling_cost_cut < 0.3, "Prose: program ceiling cuts the price of useful work by about a quarter")
@@ -3279,7 +3289,7 @@ plt.close()
 
 :::
 
-Comparing the running example against the Llama 3 405B column highlights how cluster scale shifts the balance between factors. The running example's program goodput sits above the Llama 3 reference by construction, reflecting the expectation that a job on `{python} FleetCapacityOpening.example_nodes_str` exposes less communication per step than a run across `{python} FleetCapacityOpening.llama3_gpus_str`. Its runtime goodput matches the reference, although a different mix of losses produces it, as @sec-performance-engineering-runtime-evidence analyzes.
+Comparing the running example against the Llama 3 405B column highlights how cluster scale shifts the balance between factors. The running example's program goodput sits above the Llama 3 reference by construction, reflecting the expectation that a job on `{python} FleetCapacityOpening.example_nodes_str` exposes less communication per step than a run across `{python} FleetCapacityOpening.llama3_gpus_str`. Its runtime goodput rounds to the lower bound reported for Llama 3. As @sec-performance-engineering-runtime-evidence shows, the two jobs lose time for different reasons.
 
 Ranked by the share of the pool's capacity lost at each boundary, scheduling comes first, program goodput comes second, and runtime goodput comes a distant third. However, a boundary's loss share is not what an engineering lever recovers, because capacity recovered at an early boundary must still survive the later boundaries.
 

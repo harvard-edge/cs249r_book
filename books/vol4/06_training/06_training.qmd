@@ -240,6 +240,7 @@ class LatchRewardProblem:
     check(abs(horizon_time.magnitude - 2.5) < 1e-9, f"horizon in seconds {horizon_time}")
     check(horizon_time < t_rollout, "the effective horizon must be shorter than one opening")
     check(gamma < gamma_half < 1, "keeping half the terminal weight must need a larger discount")
+    check(abs(gamma_half**n_decisions - 0.5) < 1e-12, "The threshold must retain half the terminal reward.")
     check(abs(f_trip.to(newton).magnitude - 15.0) < 1e-9, f"tripwire {f_trip}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -250,7 +251,7 @@ class LatchRewardProblem:
     w_terminal_str = fmt(w_terminal, precision=2)
     horizon_steps_str = fmt_int(horizon_steps)
     horizon_time_str = fmt_time(horizon_time, second, precision=1)
-    gamma_half_str = fmt(gamma_half, precision=4)
+    gamma_half_str = fmt(gamma_half, precision=6)
     f_trip_str = fmt_force(f_trip, precision=0)
 ```
 
@@ -262,7 +263,7 @@ Even with the force penalty present, the door-open indicator in @eq-training-lat
 
 [^fn-mdp-bellman-origin]: **Markov Decision Process**: @bellman1957dynamic formulated sequential decisions under uncertainty with the dynamic-programming recursion that @eq-training-bellman restates, and @howard1960dynamic supplied policy iteration to solve them. The formalism came from operations research and optimal control decades before reinforcement learning adopted it, which is why the cost-to-go translation below is an identity rather than an analogy, and why a control engineer's tools for that recursion apply to a learned policy's value function. \index{Markov decision process!origin}
 
-A **policy**\index{Policy!stochastic} $\Policy(\ContinuousActionVector \mid \DecisionProcessState)$ is a distribution over actions, and its *return* from step $\ControlStepIndex$ is $\DiscountedReturn_t = \sum_{j \ge 0} \DiscountFactor^{\DiscountedReturnStepOffset} \Reward_{\ControlStepIndex+\DiscountedReturnStepOffset}$ with discount factor $\DiscountFactor \in [0, 1)$. Because $\DiscountFactor$ applies once per decision, its horizon is measured in control steps, not seconds. At $\DiscountFactor =$ `{python} LatchRewardProblem.gamma_str` and one decision every `{python} LatchRewardProblem.t_step_str`, the door-open reward earned at the end of an opening reaches the first decision with weight `{python} LatchRewardProblem.w_terminal_str`, and the effective horizon $1/(1-\DiscountFactor)$ of `{python} LatchRewardProblem.horizon_steps_str` steps spans only `{python} LatchRewardProblem.horizon_time_str`. For the terminal success to keep half its weight across the whole opening, $\DiscountFactor$ must be at least `{python} LatchRewardProblem.gamma_half_str`. Changing the setpoint rate without re-deriving $\DiscountFactor$ therefore changes the task horizon in seconds. Training a policy means choosing $\ModelParameters$ to maximize the *objective* $\ExpectedReturnObjective(\ModelParameters) = \mathbb{E}_{\Policy}[\DiscountedReturn_0]$, the return expected over whole episodes that start from the task's initial states. It is a return to maximize, whereas the cumulative task cost of @eq-data-quadratic-drift was an expected cost to minimize.
+A **policy**\index{Policy!stochastic} $\Policy(\ContinuousActionVector \mid \DecisionProcessState)$ is a distribution over actions, and its *return* from step $\ControlStepIndex$ is $\DiscountedReturn_t = \sum_{j \ge 0} \DiscountFactor^{\DiscountedReturnStepOffset} \Reward_{\ControlStepIndex+\DiscountedReturnStepOffset}$ with discount factor $\DiscountFactor \in [0, 1)$. Because $\DiscountFactor$ applies once per decision, its horizon is measured in control steps, not seconds. At $\DiscountFactor =$ `{python} LatchRewardProblem.gamma_str` and one decision every `{python} LatchRewardProblem.t_step_str`, the door-open reward earned at the end of an opening reaches the first decision with weight `{python} LatchRewardProblem.w_terminal_str`, and the effective horizon $1/(1-\DiscountFactor)$ of `{python} LatchRewardProblem.horizon_steps_str` steps spans only `{python} LatchRewardProblem.horizon_time_str`. The minimum $\DiscountFactor$ that retains half the terminal reward across the opening is approximately `{python} LatchRewardProblem.gamma_half_str`. Changing the setpoint rate without re-deriving $\DiscountFactor$ therefore changes the task horizon in seconds. Training a policy means choosing $\ModelParameters$ to maximize the *objective* $\ExpectedReturnObjective(\ModelParameters) = \mathbb{E}_{\Policy}[\DiscountedReturn_0]$, the return expected over whole episodes that start from the task's initial states. It is a return to maximize, whereas the cumulative task cost of @eq-data-quadratic-drift was an expected cost to minimize.
 
 Two expectations of the return organize every reinforcement learning method. The **state value**\index{Value function!state} $\PolicyRemainingReturn(\DecisionProcessState) = \mathbb{E}_{\LearnerPolicy}[\DiscountedReturn_t \mid \DecisionProcessState_{t} = \DecisionProcessState]$ is the return expected from $\DecisionProcessState$ when following $\LearnerPolicy$. The **action value**\index{Value function!action} $\PolicyHistoryActionReturn(\DecisionProcessState, \ContinuousActionVector) = \mathbb{E}_{\LearnerPolicy}[\DiscountedReturn_t \mid \DecisionProcessState_{t} = \DecisionProcessState, \ContinuousActionVector_t = \ContinuousActionVector]$ is the return expected after taking $\ContinuousActionVector$ first and following $\LearnerPolicy$ thereafter. Both obey the one-step **Bellman relation**\index{Bellman relation}
 $$\PolicyHistoryActionReturn(\DecisionProcessState, \ContinuousActionVector) = \Reward(\DecisionProcessState, \ContinuousActionVector) + \DiscountFactor\, \mathbb{E}_{\NextDecisionProcessState \sim \EnvironmentTransitionDistribution,\ \SuccessorActionVector \sim \LearnerPolicy}\left[ \PolicyHistoryActionReturn(\NextDecisionProcessState, \SuccessorActionVector) \right], \qquad \PolicyRemainingReturn(\DecisionProcessState) = \mathbb{E}_{\ContinuousActionVector \sim \LearnerPolicy}\left[ \PolicyHistoryActionReturn(\DecisionProcessState, \ContinuousActionVector) \right].$$ {#eq-training-bellman}
@@ -1083,8 +1084,8 @@ class ParallelSimBudget:
     n_updates_str = fmt_int(n_updates, commas=True)
     t_train_str = fmt_time(t_train, minute, precision=0)
     f_policy_str = fmt_frequency(f_policy, unit=hertz, precision=0)
-    samples_str = fmt_sci(samples, precision=2)
-    rate_min_str = fmt_sci(rate_min.magnitude, precision=2)
+    samples_str = fmt_int(samples, commas=True)
+    rate_min_str = fmt_int(rate_min.magnitude, commas=True)
     t_sim_experience_str = fmt_time(t_sim_experience, day, precision=1, style="word")
     latch_steps_str = fmt_sci(latch_steps, precision=1)
     t_latch_sim_str = fmt_time(t_latch_sim, minute, precision=1)

@@ -392,7 +392,7 @@ Because the labeling rule stays fixed under covariate shift, the remedy can rewe
 # │
 # │ Goal: Show that even a shift meant to be none at all costs every model.
 # │ Show: 212 ImageNet models (>= 55% val) all lose 7-14 points on
-# │       ImageNet-V2, median 12; the loss tracks accuracy linearly.
+# │       ImageNet-V2, median 12. Some model pairs reverse order.
 # │ How: Gaps and a least-squares fit over
 # │      data/imagenet_testbed_shift.csv, models above the val floor.
 # │
@@ -415,10 +415,15 @@ class ImageNetV2Shift:
     _gap_max = max(_gaps)
     _gap_median = float(np.median(_gaps))
     _model_count = len(rows)
+    _pairs = sorted((r["val"], r["imagenet_v2"]) for r in rows)
     fit_slope, fit_intercept = (float(x) for x in np.polyfit([r["val"] for r in rows], [r["imagenet_v2"] for r in rows], 1))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0.9 < fit_slope < 1.4, "Prose says the loss follows a nearly straight line; the fit must track accuracy.")
+    check(0.9 < fit_slope < 1.4, "ImageNet-V2 accuracy should rise with original validation accuracy.")
+    check(
+        any(a[0] < b[0] and a[1] > b[1] for a, b in zip(_pairs, _pairs[1:])),
+        "The text identifies reversals in the ranking of individual model pairs.",
+    )
     check(6 <= _gap_min and _gap_max <= 15 and 11 <= _gap_median <= 13, "Prose quotes 7 to 14 points, median 12.")
     check(_model_count >= 200, "Prose quotes about 200 models.")
 
@@ -430,9 +435,9 @@ class ImageNetV2Shift:
     gap_median_str = fmt_int(round(_gap_median))
 ```
 
-Even a shift that was designed to be no shift at all costs accuracy. @recht2019imagenet rebuilt the ImageNet validation set a decade after the original by following the original collection and labeling protocol, then evaluated existing models on the new images. In the larger testbed of @taori2020measuring, every one of the `{python} ImageNetV2Shift.model_count_str` models that reach at least `{python} ImageNetV2Shift.val_floor_str` percent on the original set scores lower on the new one, by `{python} ImageNetV2Shift.gap_min_str` to `{python} ImageNetV2Shift.gap_max_str` points with a median of `{python} ImageNetV2Shift.gap_median_str` (@fig-imagenet-v2-shift). The loss follows a nearly straight line, so a model that is better on the original set is better on the new one, yet no architecture, training recipe, or amount of extra data closes the gap. Whatever separates the two sets is not an obvious visual change, yet it is costly to every model. For a fleet, accuracy measured on held-out data from the training distribution is therefore an optimistic estimate of accuracy on the next population of inputs, not a prediction of it.
+Even a shift that was designed to be no shift at all costs accuracy. @recht2019imagenet rebuilt the ImageNet validation set a decade after the original by following the original collection and labeling protocol, then evaluated existing models on the new images. In the larger testbed of @taori2020measuring, every one of the `{python} ImageNetV2Shift.model_count_str` models that reach at least `{python} ImageNetV2Shift.val_floor_str` percent on the original set scores lower on the new one, by `{python} ImageNetV2Shift.gap_min_str` to `{python} ImageNetV2Shift.gap_max_str` points with a median of `{python} ImageNetV2Shift.gap_median_str` (@fig-imagenet-v2-shift). Models with higher original accuracy generally score higher on ImageNet-V2, but some pairs reverse order. A fleet team choosing between two models therefore needs to compare them on inputs representative of the deployment population.
 
-::: {#fig-imagenet-v2-shift fig-env="figure" fig-pos="htb" fig-cap="**Accuracy on a Fresh Test Set from the Same Recipe**: Top-1 accuracy on ImageNet-V2, a test set rebuilt by following the original ImageNet collection protocol, against accuracy on the original ImageNet validation set, for testbed models that reach at least 55 percent on the original. Every point lies below the dashed line of equal accuracy, and the red least-squares line shows that the loss tracks accuracy almost linearly. ImageNet-V2 is from @recht2019imagenet; model evaluations from the testbed of @taori2020measuring." fig-alt="Scatter plot of ImageNet-V2 top-1 accuracy from about 43 to 81 percent against original ImageNet accuracy from about 56 to 88 percent. A dashed diagonal marks equal accuracy; all points lie 7 to 14 points below it. A red fitted line runs through the points. AlexNet near 56.5 and 43, VGG-16 near 72 and 59, ResNet-50 near 76 and 63, and EfficientNet-L2 Noisy Student near 88 and 81 are labeled."}
+::: {#fig-imagenet-v2-shift fig-env="figure" fig-pos="htb" fig-cap="**Accuracy on a Fresh Test Set from the Same Recipe**: Top-1 accuracy on ImageNet-V2, a test set rebuilt by following the original ImageNet collection protocol, against accuracy on the original ImageNet validation set, for testbed models that reach at least 55 percent on the original. Every point lies below the dashed line of equal accuracy, and the red line shows the least-squares fit of ImageNet-V2 accuracy against original accuracy. ImageNet-V2 is from @recht2019imagenet; model evaluations from the testbed of @taori2020measuring." fig-alt="Scatter plot of ImageNet-V2 top-1 accuracy from about 43 to 81 percent against original ImageNet accuracy from about 56 to 88 percent. A dashed diagonal marks equal accuracy; all points lie 7 to 14 points below it. A red fitted line runs through the points. AlexNet near 56.5 and 43, VGG-16 near 72 and 59, ResNet-50 near 76 and 63, and EfficientNet-L2 Noisy Student near 88 and 81 are labeled."}
 
 ```{python}
 #| echo: false
@@ -461,7 +466,7 @@ _lab = {
     "alexnet": ("AlexNet", (34, -12)),
     "vgg16": ("VGG-16", (30, -26)),
     "resnet50": ("ResNet-50", (30, -26)),
-    "efficientnet-l2-noisystudent": ("EfficientNet-L2\n(Noisy Student)", (16, -58)),
+    "efficientnet-l2-noisystudent": ("EfficientNet-L2\n(Noisy Student)", (0, -58)),
 }
 for _r in _C.rows:
     if _r["model"] in _lab:
@@ -505,7 +510,7 @@ Because input monitors can miss concept drift entirely, classic drift-adaptive l
 
 Whereas concept drift alters the conditional mapping for a given input, a hospital's case mix during an epidemic such as the COVID-19 pandemic can change the prevalence of respiratory illness while the radiographic appearance within each diagnosis remains stable. This form is **label shift**\index{Label shift!definition}\index{Label shift!confusion matrix inversion}, in which the label marginal $\ProbabilityFunction(\ExampleLabel)$ changes while the class-conditional input distribution $\ProbabilityFunction(\ModelInput\mid \ExampleLabel)$ remains fixed [@lipton2018detecting]. By Bayes' rule, the posterior probability $\ProbabilityFunction(\ExampleLabel\mid \ModelInput)$ is proportional to $\ProbabilityFunction(\ModelInput\mid \ExampleLabel)\ProbabilityFunction(\ExampleLabel)$, so the probability of a diagnosis given an observed image changes whenever prevalence $\ProbabilityFunction(\ExampleLabel)$ changes, even though each class looks the same inside the scanner. A changed posterior therefore does not by itself indicate concept drift, and the three shifts are best separated by what stays fixed. Covariate shift keeps the input-to-label rule fixed, label shift keeps each class's input distribution fixed, and concept drift changes the input-to-label rule in a way that correcting for the new class frequencies cannot undo, because the inputs typical of each class have themselves changed.
 
-Because the within-class feature distribution $\ProbabilityFunction(\ModelInput\mid \ExampleLabel)$ is unchanged, a fixed classifier's confusion matrix on held-out validation data also remains valid within each true class, which allows operators to estimate the new deployment prevalence from unlabeled predictions. That matrix records, for each true class, how often the classifier predicts each class. On deployment traffic, the observed frequency of each predicted class then matches, up to sampling noise, the matrix applied to the unknown new class frequencies, so inverting the confusion matrix recovers the new prevalence. Multiplying each posterior probability by the ratio of new to old prevalence for its class, then renormalizing, recalibrates the model without retraining. A real clinical population may violate the stable within-class assumption, so prevalence change alone does not establish pure label shift, and confirming that assumption requires outcome labels.
+Because the within-class feature distribution $\ProbabilityFunction(\ModelInput\mid \ExampleLabel)$ is unchanged, a fixed classifier retains the same prediction frequencies within each true class. Each column of its confusion matrix estimates those frequencies for one true class from held-out validation data. Multiplying the matrix by the new class prevalences gives the expected frequencies of predicted classes in deployment. If the matrix is invertible, operators can estimate the new prevalences from unlabeled predictions by solving this system. A classifier that always predicts the same class has identical columns and reveals nothing about prevalence. Even nearly identical columns can amplify sampling noise in the estimate. If every deployment class was present in the original population, operators can adjust the posterior probabilities without retraining. They multiply each probability by the ratio of new to old prevalence for its class and then renormalize. A real clinical population may violate the stable within-class assumption, so prevalence change alone does not establish pure label shift, and confirming that assumption requires outcome labels.
 
 Unlike adversarial attacks that require malicious intent, these three forms of shift emerge organically as language evolves with new slang, sensors age, or market conditions move. When a deployed model actively influences user behavior, as in fraud detection, recommendation engines, or credit underwriting, the shift is not merely exogenous. The sociotechnical feedback invariant (principle \ref{pri-sociotechnical-feedback}) governs these performative environments, in which the model's own predictions change the behavior it later observes. In them, the probability distribution of future inputs $\ProbabilityFunction_{t+1}(\ModelInput)$ depends directly on the model's past decisions $\ModelPredictor_t(\ModelInput)$ through the environment's response function $\EnvironmentResponseFunction(\ProbabilityFunction_t(\ModelInput), \ModelPredictor_t(\ModelInput))$. Deployed predictions can induce user and adversary adaptations that accelerate distribution shift, compressing the model's viable operating window and demanding closed-loop monitoring rather than static validation. @Sec-responsible-ai-system-feedback-loops-36d7 returns to these feedback loops.
 
@@ -756,13 +761,11 @@ class ShiftConfidence:
     baseline_mean_str = fmt(baseline_mean, precision=1, commas=False)
     current_mean_str = fmt(current_mean, precision=2, commas=False)
     ds_mean_diff_str = fmt(mean_diff, precision=2, commas=False)
-    ds_std_error_str = fmt(std_error, precision=3, commas=False)
     ds_z_score_str = fmt(z_score, precision=1, commas=False)
     ds_n_samples_str = fmt(n_samples, precision=0)
     ds_std_dev_str = fmt(std_dev, precision=1, commas=False)
     ds_std_error_math = fmt_math(rf"{std_dev:.1f}/\sqrt{{{n_samples:,}}} \approx {std_error:.3f}")
     ds_p_value_str = fmt(noise_prob_bound, precision=3, commas=False, upper_bound=True)
-    ds_shift_detected_str = MarkdownStr("YES")
     # Systems-insight prose: the noise-probability bound rendered as a percent
     # ("less than 0.1 percent") for the drift-detection callout.
     ds_noise_prob_pct_str = fmt_percent(noise_prob_bound, precision=1, commas=False, style="prose")
@@ -853,13 +856,14 @@ class CountryPSIDecomposition:
     germany_contrib = _s.term("Germany")
     france_contrib = _s.term("France")
     other_contrib = _s.term("Other")
-    psi_total = usa_contrib + uk_contrib + germany_contrib + france_contrib + other_contrib
+    contributions = (usa_contrib, uk_contrib, germany_contrib, france_contrib, other_contrib)
+    psi_total = math.fsum(contributions)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(other_contrib > 0.5 * psi_total, "Caption says the Other bucket drives most of the divergence")
     check(1.7 <= other[1] / other[0] < 2.0, "Prose says the Other bucket nearly doubled its share")
-    check(min(usa_contrib, uk_contrib, germany_contrib, france_contrib, other_contrib) >= 0, "PSI contributions are non-negative")
-    check(0.06 < psi_total < 0.07, "Total PSI should be near 0.065 for this scenario")
+    check(0 <= min(contributions) and math.isclose(psi_total, _s.psi), "The nonnegative table entries must account for the full scenario PSI.")
+    check(round(psi_total, 3) == 0.065, "The scenario PSI should round to 0.065.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     usa_base_str = fmt(usa[0], precision=2, commas=False)
@@ -894,10 +898,10 @@ class CountryPSIDecomposition:
 
     psi_total_str = fmt(psi_total, precision=3, commas=False)
 
-    # Full PSI sum identity for the display-math line (inline {python} refs do
+    # Rounded PSI contributions for the display-math line (inline {python} refs do
     # not evaluate inside $$...$$, so the whole equation is built here as _math).
     psi_sum_math = fmt_math(
-        r"\PopulationStabilityScore = "
+        r"\PopulationStabilityScore \approx "
         + usa_contrib_str
         + " + "
         + uk_contrib_str
@@ -907,7 +911,7 @@ class CountryPSIDecomposition:
         + france_contrib_str
         + " + "
         + other_contrib_str
-        + " = "
+        + r" \approx "
         + psi_total_str
     )
 ```

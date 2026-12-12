@@ -442,7 +442,7 @@ class SnapshotBytes:
     stride_str = fmt_int(stride)
     growth_str = fmt_int(growth_kb)
     n_str = fmt_int(n)
-    full_gb_str = fmt_memory(full_bytes * byte, unit=GB, precision=1)
+    full_gb_str = fmt_memory(full_bytes * byte, unit=GB, precision=3)
     delta_mb_str = fmt_int(delta_bytes / 1e6)
     ratio_str = fmt(ratio, precision=1)
 ```
@@ -527,7 +527,7 @@ class YoungInterval:
     miss_small_str = fmt_int(miss_small)
     miss_big_str = fmt_int(miss_big)
     small_penalty_pct_str = fmt_percent(small_penalty, style="prose")
-    w_big_str = f"{fmt_int(w_big * 100)} percent"
+    w_big_str = fmt_percent(round(w_big, 2), precision=0, style="prose")
 ```
 
 ::: {#thrm-11-young-checkpoint-interval .callout-theorem title="Optimal checkpoint interval (Young's approximation)"}
@@ -676,7 +676,7 @@ CheckpointCadence.trace_strings = CheckpointCadence._trace_strings
 
 **Result**: The `{python} CheckpointCadence.best_str`-turn stride wins on this trace, at `{python} CheckpointCadence.best_total_str` s, next to the balance point of about `{python} CheckpointCadence.k_logged_str` turns.
 
-**Systems insight**: Logging each turn's events and workspace changes lengthens the best stride by $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$, about `{python} CheckpointCadence.stride_gain_mult_str` here, because a crash then costs reconstruction instead of repeated model calls. The stride moves with the square root of each knob: quadrupling the capture pause doubles it, and so does quartering the crash rate. Because the optimum is flat (theorem \ref{thrm-11-young-checkpoint-interval}), a stride within a factor of `{python} YoungInterval.miss_small_str` of the balance point costs at most `{python} YoungInterval.small_penalty_pct_str` extra overhead. Measure $\CheckpointWriteTime$, $\TurnReconstructionTime$, and the crash rate from fault-injection traces before tuning more finely.
+**Systems insight**: Logging each turn's events and workspace changes lengthens the best stride by $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$, about `{python} CheckpointCadence.stride_gain_mult_str` here, because a crash then costs reconstruction instead of repeated model calls. The stride moves with the square root of each knob: quadrupling the capture pause doubles it, and so does quartering the crash rate. Under Young's approximation (theorem \ref{thrm-11-young-checkpoint-interval}), a stride within a factor of `{python} YoungInterval.miss_small_str` of the balance point raises expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`. A particular crash trace can incur a larger penalty. Measure $\CheckpointWriteTime$, $\TurnReconstructionTime$, and the crash rate from fault-injection traces before tuning more finely.
 
 :::
 
@@ -1029,7 +1029,7 @@ class RetentionCost:
     cost_cents_str = fmt(cost_usd * 100, precision=1)
     attempt_share_pct_str = fmt_percent(attempt_share, precision=1, style="prose")
     log_share_pct_str = fmt_percent(log_share, precision=2, style="prose")
-    workspace_share_str = f"{fmt_int(workspace_bytes_share * 100)} percent"
+    workspace_share_str = fmt_percent(round(workspace_bytes_share, 2), precision=0, style="prose")
 ```
 
 ::: {#nbk-11-retention-cost .callout-notebook title="The price of keeping every recovery input"}
@@ -1186,7 +1186,7 @@ Providing these guarantees incurs concrete, quantifiable systems costs: a write 
 
 * **The event log, rather than the LLM context window, serves as the authoritative recovery record**: A deterministic reducer folds recorded decisions, delivered inputs, and resource reservations back into the trajectory's control state. In the event of a crash, recovery incurs the modest CPU cost of local log reconstruction rather than invoking redundant, nondeterministic model turns. The prompt context is merely a transient view assembled from this underlying history, and cannot reconstruct past state on its own.
 * **Durability is meaningful only relative to a declared failure domain**: An acknowledgment guarantees persistence only against the specific faults its underlying storage tier is provisioned to survive. Because the runtime must hold external dispatch until the intent is acknowledged, the write latency of that storage layer establishes the performance floor for every dispatch. An absent intent record proves that no dispatch took place only when the surviving log history can be verified as complete.
-* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. In the worked trace, the stride grows by a factor of `{python} CheckpointCadence.stride_gain_mult_str`. Because the cost curve is broad and flat around this minimum, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` raises the cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`.
+* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. In the worked trace, the stride grows by a factor of `{python} CheckpointCadence.stride_gain_mult_str`. Under the same approximation, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` of the optimum raises the expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`.
 * **Resuming an agent requires acquiring authorization rather than merely restoring memory**: Reconstructed state explains why past decisions occurred, but the ownership lease, the fencing epoch, remaining token allowances, and human approvals govern subsequent actions. Any in-doubt external side effects and financial liabilities transfer intact to the new worker. A worker retaining compatible KV state avoids prefix recomputation, but the placement decision also depends on queueing, transfer delay, and capacity.
 * **Deterministic replay serves a different diagnostic purpose than a live rerun**: In regression replay, the test harness feeds recorded inputs back into the agent logic with live tool execution disabled, isolating the exact state boundary where behavior diverges. Conversely, re-running an agent against live models generates an entirely new trajectory; because model sampling and external environments drift, divergences during a rerun cannot isolate where the original execution went wrong.
 * **Retention policies must reflect operational guarantees rather than raw storage costs**: Fast crash recovery, regression replay, and post-incident auditing require different artifacts over distinct operational lifetimes. Long-term object storage is inexpensive. In the worked estimate, retaining every recovery and replay input for a full year costs about `{python} RetentionCost.attempt_share_pct_str` of a single attempt. Eagerly pruning intermediate artifacts saves negligible budget while permanently forfeiting the ability to verify or reconstruct past runs.

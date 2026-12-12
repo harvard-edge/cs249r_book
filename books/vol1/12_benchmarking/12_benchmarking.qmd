@@ -268,7 +268,7 @@ class LighthouseFootprints:
 | **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` | `{python} LighthouseFootprints.mobilenet_train_str` |
 | **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |    `{python} LighthouseFootprints.kws_train_str`    |
 
-: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, so that every later measurement can be checked against what the workload must compute and move. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
+: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, so that every later measurement can be checked against what the workload must compute and move. The DS-CNN row uses an illustrative keyword spotter. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
 
 The table already separates the halves of the chapter. ResNet-50 does `{python} LighthouseFootprints.flops_ratio_mult_str` MobileNetV2's arithmetic per image, so its training benchmarks are about whether an accelerator sustains its rate; MobileNetV2's INT8 weights fit in a few megabytes, so its deployment benchmarks are about latency, sustained thermal state, and energy on a small board.
 
@@ -703,7 +703,7 @@ When evaluating hardware or software based on vendor-reported benchmarks, check 
 
 MLPerf Tiny's anomaly-detection benchmark shows every component fixed at once on one small embedded model. The multi-stage pipeline in @fig-benchmark-components traces this industrial audio benchmark across nine sequential phases. It carries the task from problem definition in the top chevrons through spectrogram extraction, autoencoder training, and INT8 quantization down to embedded deployment on an ARM mbed OS microcontroller. Each stage fixes boundary conditions for the next, from the input representation (Data) through the feasible models (Algorithm) to the device limits (Machine). On the microcontroller the Machine constraints are unusually tight. SRAM capacity, the energy envelope, and real-time deadlines dictate INT8 quantization and memory-efficient kernel compilation. Because every choice constrains the next, a benchmark that measures only classification accuracy or only raw inference latency misses cross-stage interactions, where an engineering decision at any stage narrows the feasible design space downstream.
 
-::: {#fig-benchmark-components fig-env="figure" fig-pos="htb" fig-cap="**Benchmark Workflow Components**: Read left to right: each stage fixes assumptions for the next, carrying an audio anomaly-detection task from problem definition to a reproducible embedded-device benchmark run. Values from @banbury2021mlperftiny." fig-alt="Nine-stage workflow labeled Problem definition, Dataset selection (public domain), Model selection, Model training code, Derive Tiny version: Quantization, Embedded implementation, Benchmarking harness integration, Deploy on device, and Example benchmark run, with an audio anomaly-detection implementation diagram below."}
+::: {#fig-benchmark-components fig-env="figure" fig-pos="htb" fig-cap="**Benchmark Workflow Components**: Read left to right: each stage fixes assumptions for the next, carrying an audio anomaly-detection task from problem definition to a reproducible embedded-device benchmark run. The example run [@reddi2022tinymlchips] uses the MLPerf Tiny anomaly-detection task [@banbury2021mlperftiny]." fig-alt="Nine-stage workflow labeled Problem definition, Dataset selection (public domain), Model selection, Model training code, Derive Tiny version: Quantization, Embedded implementation, Benchmarking harness integration, Deploy on device, and Example benchmark run, with an audio anomaly-detection implementation diagram below."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\sffamily]
@@ -968,6 +968,7 @@ The dataset also decides which quality metric the benchmark can trust. In indust
 # │ Show:    Parameter count, latency, AUC, and energy per inference.
 # │ How:     Retrieve from Tiny model Digital Twin and anomaly constants.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models, ReferenceStats
 from mlsysim.core.units import ms, uJ
 from mlsysim.fmt import fmt, fmt_energy, fmt_params, fmt_time
 
@@ -976,8 +977,6 @@ class AnomalySpecs:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _anomaly_params = Models.Tiny.AnomalyDetector.parameters
-    from mlsysim import ReferenceStats
-
     _anomaly_latency = ReferenceStats.AnomalyModel.Latency
     _anomaly_auc = ReferenceStats.AnomalyModel.Auc
     _anomaly_energy = ReferenceStats.AnomalyModel.Energy
@@ -995,9 +994,9 @@ class AnomalySpecs:
     anomaly_energy_uj_str = fmt_energy(_anomaly_energy, unit=uJ, precision=0, commas=False)
 ```
 
-The terminal reporting table at the lower right of @fig-benchmark-components records that four-metric profile (@sec-benchmarking-evaluation-metrics-6bac) for the fully connected autoencoder (FC-AE) on the ARM mbed OS target, and each number guards against a distinct microcontroller failure. On computational resources, the model's `{python} AnomalySpecs.anomaly_params_k_str` parameters and runtime buffers must fit in fast on-chip SRAM rather than spilling into off-chip DRAM, while `{python} AnomalySpecs.anomaly_latency_ms_str` per inference keeps pace with streaming audio without dropped frames. At the same operating point, `{python} AnomalySpecs.anomaly_auc_str` AUC\index{AUC!anomaly detection performance} certifies task effectiveness and `{python} AnomalySpecs.anomaly_energy_uj_str` per inference certifies operational efficiency by governing battery life on an untethered device.
+The example run in the lower right of @fig-benchmark-components reports four metrics for the fully connected autoencoder (FC-AE) on the ARM mbed OS target [@reddi2022tinymlchips]. Each metric answers a different deployment question (@sec-benchmarking-evaluation-metrics-6bac). The weights for the model's `{python} AnomalySpecs.anomaly_params_k_str` parameters and its runtime buffers determine whether it fits in on-chip memory. To keep pace with streaming audio, the device must process each new window as fast as windows arrive. The time budget must therefore accommodate feature extraction as well as the `{python} AnomalySpecs.anomaly_latency_ms_str` inference. The quantized model achieved an AUC\index{AUC!anomaly detection performance} of `{python} AnomalySpecs.anomaly_auc_str` [@banbury2021mlperftiny]. Estimating battery life from the `{python} AnomalySpecs.anomaly_energy_uj_str` per inference also requires the inference rate and the power drawn between inferences.
 
-Evaluating all four axes together prevents declaring a model superior when an accuracy gain comes from an architecture too large for on-chip memory or too power-hungry for sustained deployment. Because the metrics trade against one another, shrinking the network below `{python} AnomalySpecs.anomaly_params_k_str` parameters can cut memory traffic and execution time on a supported path at the risk of degrading `{python} AnomalySpecs.anomaly_auc_str` AUC detection accuracy. Whether these measurements constitute a passing result depends on the operational envelope; the benchmark specification standardizes the evaluation protocol, whereas application requirements set the acceptance thresholds.
+Evaluating all four axes together prevents declaring a model superior when an accuracy gain comes from an architecture too large for on-chip memory or too power-hungry for sustained deployment. Because the metrics trade against one another, shrinking the network below `{python} AnomalySpecs.anomaly_params_k_str` parameters can cut memory traffic and execution time on a supported path at the risk of reducing the AUC below `{python} AnomalySpecs.anomaly_auc_str`. Whether these measurements constitute a passing result depends on the operational envelope; the benchmark specification standardizes the evaluation protocol, whereas application requirements set the acceptance thresholds.
 
 The reference flow fixes the task, data, model, and measurement boundary, but it measures one model on one device at one scope. Before choosing that scope, a benchmark should pass three methodological checks.
 
@@ -1667,8 +1666,6 @@ class GoodhartBLEUCalc:
     check(optimized_latency_ms > latency_budget_ms, "Optimized model should violate the latency budget.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    original_bleu_str = fmt(original_bleu, precision=0, commas=False)
-    optimized_bleu_str = fmt(optimized_bleu, precision=1, commas=False)
     bleu_gain_str = fmt(bleu_gain, precision=1, commas=False)
     original_latency_ms_str = fmt_time(original_latency_ms, 'millisecond', precision=0, commas=False)
     optimized_latency_ms_str = fmt_time(optimized_latency_ms, 'millisecond', precision=0, commas=False)
@@ -2823,10 +2820,7 @@ class MobileNetTradeoffCalc:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     latency_fp32_ms_str = fmt_time(latency_fp32, unit="millisecond", precision=0, commas=False)
     latency_int8_ms_str = fmt_time(latency_int8, unit="millisecond", precision=0, commas=False)
-    acc_fp32_pct_str = fmt_percent(acc_fp32 / 100, precision=1, commas=False, style='symbol')
-    acc_int8_pct_str = fmt_percent(acc_int8 / 100, precision=1, commas=False, style='symbol')
     size_fp32_mb_str = fmt_memory(size_fp32, unit=MB, commas=False)
-    size_int8_mb_str = fmt_memory(size_int8, unit=MB, precision=1, commas=False)
     latency_speedup_mult_str = fmt_multiple(latency_speedup, precision=1, commas=False)
     size_reduction_mult_str = fmt_multiple(size_reduction, precision=0, commas=False)
     acc_drop_str = fmt_pp(acc_drop, precision=1)
@@ -3462,7 +3456,7 @@ The three architectural tiers in @fig-power-diagram (Tiny Example, Inference Exa
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: paragraph immediately below, after @fig-power-diagram's tiers.
 # │
-# │ Goal: Show that the boundary alone moves a measured per-request energy.
+# │ Goal: Separate the accounting boundary from the choice of data centers.
 # │ Show: 0.10 Wh accelerator-only vs 0.24 Wh full stack (2.4×); shares
 # │       58 / 25 / 17 percent (accelerators / host / idle plus overhead).
 # │ How: data/gemini_prompt_energy.csv (Elsworth et al. 2025, Table 1).
@@ -3473,7 +3467,7 @@ from mlsysim.core.units import Q_, Wh
 from mlsysim.fmt import check, fmt_energy, fmt_multiple, fmt_percent
 
 class ServingEnergyBoundary:
-    """Same median prompt, two measurement boundaries (Elsworth et al. 2025, Table 1)."""
+    """Median prompt energy by accounting boundary and sample (Elsworth et al. 2025, Table 1)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = viz.load_series("vol1/12_benchmarking/data/gemini_prompt_energy.csv").entries
@@ -3484,26 +3478,29 @@ class ServingEnergyBoundary:
     full = Q_(_full, "Wh")
     accel_only = Q_(_narrow, "Wh")
     ratio = _full / _narrow
-    accel_share = sum(r["comprehensive_wh"] for r in _rows if r["component"].startswith("Active AI")) / _full
+    _fleet_accel = sum(r["comprehensive_wh"] for r in _rows if r["component"].startswith("Active AI"))
+    accel_share = _fleet_accel / _full
     host_share = sum(r["comprehensive_wh"] for r in _rows if r["component"].startswith("Active host")) / _full
     idle_overhead_share = sum(r["comprehensive_wh"] for r in _rows if r["component"].startswith(("Idle", "Data center"))) / _full
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(_full - 0.24) < 1e-9 and abs(_narrow - 0.10) < 1e-9, "Table 1 totals are 0.24 and 0.10 Wh.")
+    check(_narrow < _fleet_accel < _full, "The fleet accelerator figure must lie between the two reported totals.")
     check(accel_share > host_share > idle_overhead_share, "Prose lists the shares from largest to smallest.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_wh_str = fmt_energy(full, unit=Wh, precision=2, commas=False)
     accel_only_wh_str = fmt_energy(accel_only, unit=Wh, precision=2, commas=False)
+    fleet_accel_wh_str = fmt_energy(Q_(_fleet_accel, "Wh"), unit=Wh, precision=2, commas=False)
     ratio_mult_str = fmt_multiple(round(ratio, 1), precision=1, commas=False)
     accel_share_pct_str = fmt_percent(round(accel_share, 2), precision=0, commas=False, style="prose")
     host_share_pct_str = fmt_percent(round(host_share, 2), precision=0, commas=False, style="prose")
     idle_overhead_share_pct_str = fmt_percent(round(idle_overhead_share, 2), precision=0, commas=False, style="prose")
 ```
 
-The excluded components can more than double the reported energy. Google measured the energy of the median text prompt served by its Gemini assistant under two boundaries [@elsworth2025measuring]\index{Measurement boundary!production serving energy}. Counting only the active accelerators, on prompts served by its most efficient data centers, gave `{python} ServingEnergyBoundary.accel_only_wh_str`. Counting everything the service draws to answer that prompt gave `{python} ServingEnergyBoundary.full_wh_str`, about `{python} ServingEnergyBoundary.ratio_mult_str` more. Of that total, the active accelerators drew `{python} ServingEnergyBoundary.accel_share_pct_str` and the host CPUs and DRAM that feed them `{python} ServingEnergyBoundary.host_share_pct_str`. The remaining `{python} ServingEnergyBoundary.idle_overhead_share_pct_str` went to machines held idle in reserve for traffic spikes and to facility overhead such as cooling and power conversion.
+Google's measurements of the median Gemini Apps text prompt show how the energy estimate depends on both the components counted and the machines sampled [@elsworth2025measuring]\index{Measurement boundary!production serving energy}. Across the fleet, active accelerators accounted for `{python} ServingEnergyBoundary.fleet_accel_wh_str` of the `{python} ServingEnergyBoundary.full_wh_str` total. The accelerators drew `{python} ServingEnergyBoundary.accel_share_pct_str` of that total and the host CPUs and DRAM that feed them `{python} ServingEnergyBoundary.host_share_pct_str`. The remaining `{python} ServingEnergyBoundary.idle_overhead_share_pct_str` went to machines held idle in reserve for traffic spikes and to facility overhead such as cooling and power conversion.
 
-The gap between the two boundaries means that an accelerator-only figure understates what a deployed service consumes, and two figures measured under different boundaries are not comparable. Utilization also moves the figure, because the narrow measurement came from the most efficiently used machines. Open benchmark suites such as ML.ENERGY measure energy under realistic serving conditions so that their results reflect deployed utilization rather than an idealized run [@chung2025energy].
+Restricting the sample to the most efficient data centers lowered the accelerator-only figure to `{python} ServingEnergyBoundary.accel_only_wh_str`. The fleet total was about `{python} ServingEnergyBoundary.ratio_mult_str` that figure. To isolate the effect of the measurement boundary, compare the accelerator energy and the total for the same fleet. Open benchmark suites such as ML.ENERGY measure energy under realistic serving conditions so that their results reflect deployed utilization rather than an idealized run [@chung2025energy].
 
 ```{python}
 #| echo: false
@@ -3612,7 +3609,7 @@ class KwsDutyCycle:
     crossover_pct_str = fmt_percent(round(crossover_duty, 2), precision=0, commas=False, style="prose")
 ```
 
-Keyword spotting makes the point concrete. DS-CNN [@zhang2017hello], the MLPerf Tiny keyword-spotting reference at `{python} KwsDutyCycle.kws_mflop_str` per inference, runs here on an ESP32-S3-class microcontroller board with one inference per one-second audio window. At the board's peak INT8 rate an inference takes about `{python} KwsDutyCycle.t_inf_ms_str`, a duty cycle of about `{python} KwsDutyCycle.duty_pct_str`, and costs about `{python} KwsDutyCycle.e_inf_mj_str` at the board's `{python} KwsDutyCycle.active_power_w_str` active power. Between inferences the board idles at `{python} KwsDutyCycle.idle_power_mw_str`. Average power is therefore about `{python} KwsDutyCycle.p_avg_mw_str`, and `{python} KwsDutyCycle.idle_share_pct_str` of it is spent waiting. A benchmark that reports only energy per inference describes the remaining `{python} KwsDutyCycle.active_share_pct_str` of the battery drain. Active energy would overtake the idle floor only if inference occupied more than about `{python} KwsDutyCycle.crossover_pct_str` of the time, and real kernels running below peak raise the active share without changing the conclusion. This is why always-on audio moves to dedicated low-power silicon whose idle draw is microwatts, and why a power benchmark for a duty-cycled device must specify the duty cycle along with the inference.
+Consider an illustrative DS-CNN keyword spotter [@zhang2017hello] on an ESP32-S3-class microcontroller board. Assume `{python} KwsDutyCycle.kws_mflop_str` per inference and one inference per one-second audio window. At the board's peak INT8 rate an inference takes about `{python} KwsDutyCycle.t_inf_ms_str`, a duty cycle of about `{python} KwsDutyCycle.duty_pct_str`, and costs about `{python} KwsDutyCycle.e_inf_mj_str` at the board's `{python} KwsDutyCycle.active_power_w_str` active power. Between inferences the board idles at `{python} KwsDutyCycle.idle_power_mw_str`. Average power is therefore about `{python} KwsDutyCycle.p_avg_mw_str`, and `{python} KwsDutyCycle.idle_share_pct_str` of it is spent waiting. A benchmark that reports only energy per inference describes the remaining `{python} KwsDutyCycle.active_share_pct_str` of the battery drain. Active energy would overtake the idle floor only if inference occupied more than about `{python} KwsDutyCycle.crossover_pct_str` of the time. A kernel that runs below peak takes longer, so the measured duty cycle determines which side of that threshold the board occupies. This is why always-on audio moves to dedicated low-power silicon whose idle draw is microwatts, and why a power benchmark for a duty-cycled device must specify the duty cycle along with the inference.
 
 ### Computational efficiency vs. power consumption {#sec-benchmarking-computational-efficiency-vs-power-consumption-d01e}
 
@@ -4389,7 +4386,6 @@ class CompressionModelSpecs:
     mobilenet_top1_pct_str = fmt_percent(round(_mobilenet_top1) / 100, precision=0, commas=False, style='prose')
     resnet50_top1_pct_str = fmt_percent(round(_resnet50_top1) / 100, precision=0, commas=False, style='prose')
     param_ratio_mult_str = fmt_multiple(_param_ratio, precision=1, commas=False)
-    accuracy_per_param_ratio_mult_str = fmt_multiple(_accuracy_per_param_ratio, precision=1, commas=False)
     top1_gap_pp_str = fmt_pp(_top1_gap_pp, precision=0)  # "4 percentage points"
 ```
 
@@ -4984,10 +4980,12 @@ from mlsysim.fmt import (
     fmt_percent,
     fmt_percent_range,
     fmt_power,
+    fmt_range,
     fmt_rate,
     fmt_time,
 )
 from mlsysim import Scenarios
+from mlsysim.core.units import day, minute, watt
 
 class FallaciesPitfallsSetup:
     """Quantitative backing for all Fallacy/Pitfall items in the benchmarking chapter."""
@@ -5017,7 +5015,6 @@ class FallaciesPitfallsSetup:
     low_throughput_qps = 1000
     high_power = 4.2 * watt  # Illustrative high-throughput edge-system power
     low_power = 1.8 * watt  # Illustrative lower-throughput edge-system power
-    battery_multiplier = 2.3
     # Pitfall 2: Benchmark saturation (ImageNet)
     imagenet_error_2010_pct = 28.2
     imagenet_error_2015_pct = 3.57
@@ -5032,16 +5029,18 @@ class FallaciesPitfallsSetup:
     model_inference_high_ms = 10
     e2e_latency_low_ms = 50
     e2e_latency_high_ms = 100
-    availability_nines = 99.9
-    downtime_minutes_month = 43
+    availability_target = 0.999
+    service_window = 30 * day  # Assumed month for a time-based availability target
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     accuracy_drop_pct = benchmark_accuracy_pct - production_accuracy_high_pct
     latency_multiplier = production_p99_low_ms / benchmark_latency_mean_ms
     power_ratio = (high_power / low_power).to_base_units().magnitude
+    downtime_budget = service_window * (1 - availability_target)
     throughput_loss_pct = round((1 - low_throughput_qps / high_throughput_qps) * 100)
     throughput_degradation_pct = round((1 - production_throughput_high_qps / isolated_throughput_qps) * 100)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < downtime_budget < service_window, "The downtime budget must be a fraction of the service window.")
     check(accuracy_drop_pct == 10, f"Accuracy drop should be 10%, got {accuracy_drop_pct}")
     check(latency_multiplier == 10, f"Latency multiplier should be 10x, got {latency_multiplier}")
     check(round(power_ratio, 1) == 2.3, f"Power ratio should be ~2.3, got {power_ratio:.2f}")
@@ -5055,7 +5054,6 @@ class FallaciesPitfallsSetup:
     )
     benchmark_latency_mean_ms_str = fmt_time(benchmark_latency_mean_ms, 'millisecond', precision=0, commas=False)
     production_p99_range_str = fmt_range(production_p99_low_ms, production_p99_high_ms, precision=0, commas=False, unit="ms")
-    latency_multiplier_mult_str = fmt_multiple(latency_multiplier, precision=0, commas=False)
     pre_quant_latency_ms_str = fmt_time(pre_quant_latency_ms, 'millisecond', precision=0, commas=False)
     post_quant_latency_ms_str = fmt_time(post_quant_latency_ms, 'millisecond', precision=0, commas=False)
     ranking_improvement_str = fmt(ranking_improvement, precision=0, commas=False)
@@ -5071,7 +5069,6 @@ class FallaciesPitfallsSetup:
     low_power_w_str = fmt_power(low_power, unit=watt, precision=1, commas=False)
     power_ratio_mult_str = fmt_multiple(power_ratio, precision=1, commas=False)
     throughput_loss_pct_str = fmt_percent(round(throughput_loss_pct) / 100, precision=0, commas=False, style='prose')
-    battery_mult_str = fmt_multiple(battery_multiplier, precision=1, commas=False)
     imagenet_error_2010_pct_str = fmt_percent(imagenet_error_2010_pct / 100, precision=1, commas=False, style='prose')
     imagenet_error_2015_pct_str = fmt_percent(imagenet_error_2015_pct / 100, precision=2, commas=False, style='prose')
     edge_memory_constraint_mult_str = fmt_multiple(edge_memory_constraint_x, precision=0, commas=False)
@@ -5094,8 +5091,9 @@ class FallaciesPitfallsSetup:
     )
     model_inference_range_str = fmt_range(model_inference_low_ms, model_inference_high_ms, precision=0, commas=False, unit="ms")
     e2e_latency_range_str = fmt_range(e2e_latency_low_ms, e2e_latency_high_ms, precision=0, commas=False, unit="ms")
-    availability_nines_pct_str = fmt_percent(availability_nines / 100, precision=1, commas=False, style='prose')
-    downtime_minutes_month_str = fmt_time(downtime_minutes_month, "minute", precision=0, commas=False, style="word")
+    availability_nines_pct_str = fmt_percent(availability_target, precision=1, commas=False, style="prose")
+    service_window_str = fmt_time(service_window, day, precision=0, style="word", attributive=True)
+    downtime_minutes_month_str = fmt_time(downtime_budget, minute, precision=1, style="word")
 ```
 
 Benchmarking creates false confidence when standardized measurement obscures deployment realities. Teams assume controlled evaluations predict production performance, but real systems face variability, resource constraints, and multi-objective trade-offs that benchmarks cannot capture. The result is engineering effort spent on systems optimized for evaluation rather than deployment.
@@ -5129,7 +5127,7 @@ Benchmark leaderboards incentivize aggressive optimization, but the optimization
 
 **Fallacy**: *Single-metric evaluation provides sufficient insight into system performance.*
 
-A single-number claim\index{Single-metric evaluation!fallacy} appears deceptively simple ("`{python} FallaciesPitfallsSetup.rec_accuracy_pct_str` accurate" or "`{python} FallaciesPitfallsSetup.high_throughput_qps_str` fast"), yet production success requires balancing multiple competing objectives that any single metric obscures. Modern inference systems demand evaluation across accuracy, latency, throughput, energy, and robustness dimensions (@sec-benchmarking-inference-metrics-78d4). In an illustrative trade-off, a recommendation model achieving `{python} FallaciesPitfallsSetup.rec_accuracy_pct_str` accuracy with `{python} FallaciesPitfallsSetup.rec_p99_latency_ms_str` p99 latency fails service-level objectives requiring p99 < `{python} FallaciesPitfallsSetup.slo_p99_requirement_ms_str` despite excellent accuracy. Conversely, a system optimized for `{python} FallaciesPitfallsSetup.high_throughput_qps_str` throughput achieves this rate while consuming `{python} FallaciesPitfallsSetup.high_power_w_str` vs. `{python} FallaciesPitfallsSetup.low_power_w_str` for a slightly slower system at `{python} FallaciesPitfallsSetup.low_throughput_qps_str` (`{python} FallaciesPitfallsSetup.power_ratio_mult_str` power difference). For battery-powered edge devices, the `{python} FallaciesPitfallsSetup.throughput_loss_pct_str` throughput loss enables `{python} FallaciesPitfallsSetup.battery_mult_str` longer operation time. Different stakeholders prioritize different metrics: ML engineers focus on accuracy, infrastructure teams on throughput and cost, product managers on latency percentiles.
+A single-number claim\index{Single-metric evaluation!fallacy} appears deceptively simple ("`{python} FallaciesPitfallsSetup.rec_accuracy_pct_str` accurate" or "`{python} FallaciesPitfallsSetup.high_throughput_qps_str` fast"), yet production success requires balancing multiple competing objectives that any single metric obscures. Modern inference systems demand evaluation across accuracy, latency, throughput, energy, and robustness dimensions (@sec-benchmarking-inference-metrics-78d4). In an illustrative trade-off, a recommendation model achieving `{python} FallaciesPitfallsSetup.rec_accuracy_pct_str` accuracy with `{python} FallaciesPitfallsSetup.rec_p99_latency_ms_str` p99 latency fails service-level objectives requiring p99 < `{python} FallaciesPitfallsSetup.slo_p99_requirement_ms_str` despite excellent accuracy. Conversely, a system optimized for `{python} FallaciesPitfallsSetup.high_throughput_qps_str` throughput achieves this rate while consuming `{python} FallaciesPitfallsSetup.high_power_w_str` vs. `{python} FallaciesPitfallsSetup.low_power_w_str` for a slightly slower system at `{python} FallaciesPitfallsSetup.low_throughput_qps_str` (`{python} FallaciesPitfallsSetup.power_ratio_mult_str` power difference). With the same battery capacity and steady power draw at those levels, the slower device runs `{python} FallaciesPitfallsSetup.power_ratio_mult_str` as long while processing `{python} FallaciesPitfallsSetup.throughput_loss_pct_str` fewer queries per second. Different stakeholders prioritize different metrics: ML engineers focus on accuracy, infrastructure teams on throughput and cost, product managers on latency percentiles.
 
 :::
 
@@ -5153,13 +5151,13 @@ A short, isolated laboratory run can miss the thermal and architectural constrai
 
 **Pitfall**: *Treating passing throughput and accuracy benchmarks as sufficient evidence of operational reliability.*
 
-Standard benchmark runs assume fault-free nodes, warm caches, and uninterrupted serving loops, omitting crash recovery, checkpoint reload, and failover behavior. Even a service engineered for `{python} FallaciesPitfallsSetup.availability_nines_pct_str` availability permits at most `{python} FallaciesPitfallsSetup.downtime_minutes_month_str` of unplanned downtime per month, a budget that a handful of unbenchmarked cold-start weight reloads or cascading retry storms can exhaust in a single afternoon. Predeployment validation must measure cold-start recovery latency, timeout behavior, and degraded-mode fallback alongside steady-state throughput.
+Standard benchmark runs assume fault-free nodes, warm caches, and uninterrupted serving loops, omitting crash recovery, checkpoint reload, and failover behavior. Over a `{python} FallaciesPitfallsSetup.service_window_str` month, a time-based availability target of `{python} FallaciesPitfallsSetup.availability_nines_pct_str` allows at most `{python} FallaciesPitfallsSetup.downtime_minutes_month_str` of downtime. Cold-start weight reloads or cascading retries can exhaust that budget in a single afternoon. Predeployment validation must measure cold-start recovery latency, timeout behavior, and degraded-mode fallback alongside steady-state throughput.
 
 :::
 
 ## Summary {#sec-benchmarking-summary-5b23}
 
-Benchmarking completes Part III's optimization pipeline by validating whether the efficiency gains from data selection, model compression, and hardware acceleration deliver in practice. The three benchmark lenses examine system execution, model behavior, and data representativeness separately, then test whether their assumptions survive when the complete system runs under deployment conditions. Every row of @tbl-benchmarking-chapter-spine began as a claim and now has a test that can settle it. ResNet-50's INT8 claim became a test with stated conditions, a matched pair of MLPerf Inference Offline runs whose result a team can now obtain rather than assume. Its roofline ceiling met an MLPerf throughput that sits `{python} ResNet50RooflineCheck.gap_mult_str` below it. MobileNetV2's accelerator speedup narrowed once the whole frame path on the edge board was timed. Keyword spotting showed that idle power, not inference, sets a duty-cycled device's battery life.
+Benchmarking completes Part III's optimization pipeline by validating whether the efficiency gains from data selection, model compression, and hardware acceleration deliver in practice. The three benchmark lenses examine system execution, model behavior, and data representativeness separately, then test whether their assumptions survive when the complete system runs under deployment conditions. Every row of @tbl-benchmarking-chapter-spine began as a claim and now has a test that can settle it. ResNet-50's INT8 claim became a test with stated conditions, a matched pair of MLPerf Inference Offline runs whose result a team can now obtain rather than assume. For ResNet-50 training, the H100 arithmetic ceiling was `{python} ResNet50RooflineCheck.gap_mult_str` the measured MLPerf Training throughput per accelerator. MobileNetV2's accelerator speedup narrowed once the whole frame path on the edge board was timed. In the keyword-spotting example, idle power dominated at the modeled duty cycle.
 
 The lenses reveal different failure modes: system benchmarks expose underdelivered throughput, tail latency, and thermal behavior; model benchmarks test accuracy, calibration, robustness, and other properties that an optimization may alter; and data benchmarks examine coverage, label quality, leakage, and alignment with deployment. Standardized suites such as MLPerf Training and Inference provide comparable system evidence, whereas model and data protocols supply the quality and representativeness evidence that a hardware result cannot establish.
 
@@ -5194,7 +5192,7 @@ The chapter's measurement formulas fit on one page (@tbl-benchmarking-key-equati
 * **Predictions, measurements, and granularity together locate bottlenecks**: ResNet-50's compute-intensive convolutions sit on the compute roof, yet the MLPerf training run sustains `{python} ResNet50H100Sustained.mfu_pct_str` of peak per accelerator. Kernel profiles and step traces help explain the difference.
 * **Tail latency and production boundaries govern pass or fail**: Fixed laboratory workloads remain proxies whose batch size, thermal state, concurrency, and percentile SLO windows must match deployment so a passing mean never hides failing p99 requests.
 * **Unaccelerated pipeline stages cap component speedups**: In the chapter's vision pipeline, unchanged preprocessing at `{python} AmdahlBenchmarkCalc.preprocess_pct_str` of latency dilutes a `{python} AmdahlBenchmarkCalc.bench_inf_speedup_mult_str` inference speedup to `{python} AmdahlBenchmarkCalc.bench_e2e_improvement_mult_str` end to end, bounded by Amdahl's law (@eq-amdahl) at `{python} AmdahlBenchmarkCalc.amdahl_ceiling_mult_str`.
-* **Energy follows the measurement boundary and duty cycle**: For always-on keyword spotting on a microcontroller board, standby draw accounts for `{python} KwsDutyCycle.idle_share_pct_str` of average power, so energy benchmarks must declare device boundaries, windows, and duty cycles rather than per-inference energy alone.
+* **Energy follows the measurement boundary and duty cycle**: At the modeled duty cycle of the keyword spotter, standby draw accounts for `{python} KwsDutyCycle.idle_share_pct_str` of average power, so energy benchmarks must declare device boundaries, windows, and duty cycles rather than per-inference energy alone.
 * **Statistical resolution bounds every comparison**: Paired per-example tests and repeated-run confidence intervals separate genuine improvements from noise while certifying behavior only on the sampled population at the stated tolerance and confidence.
 * **Efficiency gains require whole-system quality evidence**: INT8 cuts raw weight storage `{python} MobileNetLighthouseSetup.mobilenet_v2_compression_ratio_mult_str` and lowers circuit-level operation energy, yet deployment still depends on whole-device power, calibration, subgroup robustness, and out-of-distribution checks.
 

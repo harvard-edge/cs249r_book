@@ -86,7 +86,7 @@ When batches reliably fill before timeout, this expression approaches $\mathbb{E
 
 #### Optimal batch size derivation {#sec-appdx-inference-scale-optimal-batch-size-derivation-3a3c}
 
-Increasing the batch size $\BatchSize$ pulls the three latency components in opposite directions: a larger batch raises the effective service rate and drains the arrival queue faster, yet it forces every request to wait longer during batch formation and adds $\MarginalRequestServiceTime$ per additional request during execution. The optimal batch size $\BatchSize^*$ minimizes expected response time across those competing terms subject to throughput stability:
+Increasing the batch size $\BatchSize$ pulls the three latency components in opposite directions: a larger batch raises the effective service rate and can shorten the queue, yet it increases the mean time spent waiting for a full batch and adds $\MarginalRequestServiceTime$ per additional request during execution. The optimal batch size $\BatchSize^*$ minimizes expected response time across those competing terms subject to throughput stability:
 
 $$\BatchSize^* = \operatorname{arg\,min}_{\BatchSize} \mathbb{E}[\RequestResponseTime(\BatchSize)] \quad \text{subject to} \quad \EffectiveServiceRate(\BatchSize) > \ArrivalRate$$
 
@@ -221,6 +221,7 @@ class PrefillServing:
     check(rows[b_target]["rho"] <= rho_target, "Target batch meets the utilization target")
     check(b_lo < b_best < b_hi, "Mean-latency minimum must fall inside the tabulated knee band")
     check(rows[table_batches[1]]["rho"] >= 1 and table_batches[1] <= b_last_unstable, "B=4 row is unstable")
+    check(b_last_unstable < b_stab_exact < b_first_stable, "The continuous threshold must lie between the stated integer batch sizes")
     check(abs(rows[b_hi]["total"] - rows[b_lo]["total"]) < 0.010, "B=16 mean latency is within a few ms of B=8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -327,17 +328,15 @@ class GPT3ServingResults:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Prose-facing canonical strings (preserve raw floats for arithmetic above)
-    b8_service_ms_str = fmt_time(b8_service_ms, 'millisecond', precision=0, commas=False)
     b8_util_pct_str = fmt_percent(b8_util_pct / 100, precision=1, commas=False, style='prose')
     b8_wait_ms_str = fmt_time(b8_wait_ms, 'millisecond', precision=1, commas=False)
-    b16_service_ms_str = fmt_time(b16_service_ms, 'millisecond', precision=0, commas=False)
     b16_util_pct_str = fmt_percent(b16_util_pct / 100, precision=1, commas=False, style='prose')
     b16_wait_ms_str = fmt_time(b16_wait_ms, 'millisecond', precision=1, commas=False)
 ```
 
 Four operational regimes emerge across these batch sizes:
 
-1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. The stability boundary of @eq-stability-threshold, $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, falls inside this range.
+1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. The stability boundary of @eq-stability-threshold, $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, lies between the last unstable batch size, `{python} PrefillServing.b_last_unstable_str`, and the first stable one, `{python} PrefillServing.b_first_stable_str`.
 2. **Utilization-target threshold (batch size `{python} PrefillServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} GPT3ServingResults.b8_util_pct_str` utilization, the system meets the `{python} PrefillServing.rho_target_pct_str` target, but queuing delay still contributes substantially to latency (`{python} GPT3ServingResults.b8_wait_ms_str`). The steep occupancy trajectory charted in @fig-queuing-hockey-stick isolates why. Batch sizes between the stability boundary and this threshold run above the utilization target, near or past the $\ServingUtilization \approx 0.80$ hockey-stick knee and into the caution or danger band, where queuing delay surges nonlinearly as the curve approaches saturation.
 3. **Latency knee (batch sizes `{python} PrefillServing.b_lo_str` to `{python} PrefillServing.b_hi_str`)**\index{Batching!latency knee}: Mean latency is lowest in this range, with the model's minimum near $\BatchSize=$ `{python} PrefillServing.b_best_str`. Batch size `{python} PrefillServing.b_hi_str` trades a few milliseconds of additional total latency for lower utilization and queue wait time (`{python} GPT3ServingResults.b16_wait_ms_str` vs. `{python} GPT3ServingResults.b8_wait_ms_str`), while $\BatchSize=$ `{python} PrefillServing.b_top_str` leaves still more utilization headroom but pays too much batch-accumulation delay.
 4. **Diminishing returns (batch sizes beyond `{python} PrefillServing.b_top_str`)**\index{Batching!diminishing returns}: Further batch size increases reduce utilization in this surrogate but increase accumulation delay. The separate KV-cache example below supplies a decode-memory bound; it is not part of this prefill-time calculation.
@@ -404,7 +403,7 @@ ax.axvline(1.00, color=c_danger, linestyle=':', linewidth=1.5, alpha=0.9, zorder
 
 # Asymptote label
 ax.text(
-    1.015, 14.0, r'Asymptote ($\rho_{\mathrm{serv}} \to 1.0$)', fontsize=10.0, fontweight='bold', color=c_danger, rotation=90, va='center', ha='left'
+    1.02, 14.0, r'Asymptote ($\rho_{\mathrm{serv}} \to 1.0$)', fontsize=10.0, fontweight='bold', color=c_danger, rotation=90, va='center', ha='center'
 )
 
 # Plot M/M/1 curve
@@ -567,11 +566,11 @@ Measure $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ empirically 
 
 ##### Step 2 compute stability threshold {.unnumbered}
 
-Find the minimum batch size $\MinimumStableBatchSize$ such that $\EffectiveServiceRate(\MinimumStableBatchSize) > \ArrivalRate$. Substituting the linear service-time model into $\BatchSize / \BatchServiceTime(\BatchSize) = \ArrivalRate$ yields the stability boundary:
+Stability requires $\EffectiveServiceRate(\BatchSize) > \ArrivalRate$. To find the continuous boundary $\MinimumStableBatchSize$, set the service rate equal to the arrival rate and solve for batch size using the linear service-time model.
 
 $$\MinimumStableBatchSize= \frac{\BatchFixedOverheadTime\ArrivalRate}{1 - \MarginalRequestServiceTime\ArrivalRate}$$ {#eq-stability-threshold}
 
-Choose an integer batch size strictly above this boundary, assuming $\ArrivalRate{}\MarginalRequestServiceTime<1$. Equality leaves no stability margin; if the denominator is nonpositive, batching alone cannot sustain the arrival rate.
+When $\ArrivalRate{}\MarginalRequestServiceTime<1$, the smallest stable integer batch size is $\lfloor\MinimumStableBatchSize\rfloor+1$. Equality leaves no stability margin. If the denominator is nonpositive, batching alone cannot sustain the arrival rate.
 
 ##### Step 3 compute latency at candidate batch sizes {.unnumbered}
 
@@ -595,12 +594,12 @@ $$\BatchSize^* = \max\{\BatchSize: \TailRequestLatency(\BatchSize) \leq \text{SL
 
 Operating rules for batch size selection (@tbl-batch-decision-framework) balance stability, latency SLOs, and cost efficiency. These rules generate candidate configurations, and load tests must then verify their latency, capacity, and cost under the actual request distribution:
 
-| **Condition**                         | **Recommended action**                         |       **Rationale**       |
-|:--------------------------------------|:-----------------------------------------------|:-------------------------:|
-| $\BatchSize< \MinimumStableBatchSize$ | Increase batch size or add replicas            |     System is unstable    |
-| $\TailRequestLatency > \text{SLO}$    | Re-evaluate stable batch sizes or add replicas |   Latency exceeds target  |
-| $\ServingUtilization < 0.5$           | Consider reducing replicas to save cost        | System is overprovisioned |
-| $\ServingUtilization > 0.85$          | Add replicas for headroom                      |  Approaching instability  |
+| **Condition**                            | **Recommended action**                         |       **Rationale**       |
+|:-----------------------------------------|:-----------------------------------------------|:-------------------------:|
+| $\BatchSize\leq \MinimumStableBatchSize$ | Increase batch size or add replicas            |     System is unstable    |
+| $\TailRequestLatency > \text{SLO}$       | Re-evaluate stable batch sizes or add replicas |   Latency exceeds target  |
+| $\ServingUtilization < 0.5$              | Consider reducing replicas to save cost        | System is overprovisioned |
+| $\ServingUtilization > 0.85$             | Add replicas for headroom                      |  Approaching instability  |
 
 : **Batch Size Decision Framework**: Systematic approach to selecting batch size based on stability, latency SLO, and utilization targets. {#tbl-batch-decision-framework}
 
@@ -731,7 +730,7 @@ class AppdxKVCacheSizing:
     num_gpus_str = fmt_int(num_gpus)
 ```
 
-During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. A batch of 32 concurrent requests therefore exhausts the remaining memory of an eight-GPU A100 node before compute ever saturates. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
+During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. With the FP16 weights resident, 32 such requests exceed the memory budget of an eight-GPU A100 node under the nameplate convention used below. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
 
 For a standard attention implementation at fixed model width, autoregressive generation without caching requires $\mathcal{O}(\SequenceLength^2)$ computation per token because each transformer layer recomputes the full prefix, including attention among its tokens. The KV cache stores previously computed key and value vectors, allowing each new token to attend to the prefix in $\mathcal{O}(\SequenceLength)$ computation. For serving at scale, this compute saving creates a memory-management challenge, because KV cache memory can exceed model weights for long contexts. The cache size grows linearly with both sequence length and batch size as calculated by @eq-kv-cache-size:
 

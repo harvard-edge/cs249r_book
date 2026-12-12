@@ -422,7 +422,7 @@ class ModelDeviceComparison:
     """The running cases' weight bytes, work, and weight-streaming time against the deployment budget."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    cloud_mem = Platforms.Cloud.ram
+    h100_mem = Hardware.Cloud.H100.memory.capacity
     mobile_mem = Platforms.Mobile.ram
     tiny_mem = Platforms.Tiny.ram
     # Scenarios.*WeightReadPhone: each case's weights read once over the flagship
@@ -475,10 +475,12 @@ class ModelDeviceComparison:
     check(
         55 < gpt2_stream.to(millisecond).magnitude < 62, f"Prose says GPT-2 XL FP16 weights take about 59 ms per token to stream, got {gpt2_stream}."
     )
+    check(dlrm_mem > h100_mem, "The reference DLRM weights must exceed the HBM capacity of one H100.")
     check(dlrm_mobile_overflow > 10, "DLRM reference configuration should exceed phone memory by more than 10x.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dlrm_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=False)
+    h100_cap_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
     gpt2_gb_str = fmt_memory(gpt2_mem, unit=GB, precision=0, commas=False)
     gpt2_int4_gb_str = fmt_memory(gpt2_int4_mem, unit=GB, precision=2, commas=False)
     resnet_mb_str = fmt_memory(resnet_mem, unit=MB, precision=1, commas=False)
@@ -3852,7 +3854,7 @@ Recommendation models show the placement benefit at its largest, at the far extr
 
 ::: {#lhs-model-compression-dlrm-embedding-quantization .callout-lighthouse title="DLRM and embedding quantization"}
 
-In DLRM, memory capacity, rather than compute throughput or memory bandwidth, is the limiting constraint [@naumov2019deep]. Even the reference configuration in @tbl-model-vs-device needs `{python} ModelDeviceComparison.dlrm_gb_str` of weights, more than one accelerator's memory, and production embedding tables can grow to terabytes that must be sharded across many devices.
+In DLRM, memory capacity, rather than compute throughput or memory bandwidth, is the limiting constraint [@naumov2019deep]. Even the reference configuration in @tbl-model-vs-device needs `{python} ModelDeviceComparison.dlrm_gb_str` of weights, more than the reference H100's `{python} ModelDeviceComparison.h100_cap_gb_str` of HBM. Production embedding tables can grow to terabytes that must be sharded across many devices.
 
 For DLRM, quantization targets storage density rather than arithmetic throughput. Reducing embedding-table precision from FP32 to INT8 (or lower) shrinks the memory footprint by 4--8$\times$, allowing larger tables to fit on fewer GPUs when accuracy and lookup kernels tolerate the lower precision. Compressing the lookup tables ensures that physical device memory can accommodate the algorithmic model.
 
@@ -4639,12 +4641,8 @@ class QuantizationMathCalc:
     scale_str = fmt(scale, precision=4, commas=False)
     zp_quotient_str = fmt(zp_quotient, precision=2, commas=False)
     scale_fraction_frac = MarkdownStr(rf"\frac{{{range_str}}}{{{steps_str}}}")
-    scale_fraction_math = fmt_math(scale_fraction_frac)
     steps_math = fmt_math(f"2^{bits} - 1")
     zero_point_str = fmt_int(zero_point, commas=False)
-    x_val_str = fmt_int(x_val, commas=False)
-    x_q_str = fmt_int(x_q, commas=False)
-    x_recon_str = fmt_int(x_recon, commas=False)
     alpha_math = fmt_math(rf"\ClippingRangeLowerBound = {alpha_str}")
     beta_math = fmt_math(rf"\ClippingRangeUpperBound = {beta_str}")
     range_math = fmt_math(rf"\ClippingRangeUpperBound - \ClippingRangeLowerBound = {range_str}")
@@ -5665,22 +5663,22 @@ The read-compute-write cycle of unfused kernels creates memory bandwidth bottlen
 
 #### Convolution-BatchNorm-ReLU fusion {.unnumbered}
 
-The common Conv-BN-ReLU pattern eliminates three separate launches and two intermediate global-memory round-trips through two distinct mechanisms depending on whether normalization statistics are frozen or dynamic. At inference export, batch normalization statistics freeze into fixed per-channel constants: the running mean $\BatchNormRunningMean$ and the stabilized running standard deviation $\BatchNormRunningStandardDeviation$ (the square root of the sum of running variance and the numerical stabilizer). Once frozen, batch normalization is a fixed per-channel affine rescaling that subtracts $\BatchNormRunningMean$, divides by $\BatchNormRunningStandardDeviation$, multiplies by the learned scale $\NormalizationScaleVector$, and adds the learned shift $\NormalizationShiftVector$ directly to the linear output of the convolution. Because composing two linear transformations yields a single linear transformation, distributing $\frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation}$ across the convolution output folds batch normalization offline into the preceding convolution weights ($\FusedConvolutionWeight= \frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation} \WeightMatrix$) and adjusts the convolution bias to $\FusedConvolutionBias = \frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation}(\BiasVector- \BatchNormRunningMean) + \NormalizationShiftVector$, leaving only a fused `Conv + ReLU` kernel at runtime. Compression makes the order of offline folding critical: folding writes per-channel scales into the surviving filters, so a pruned network must be folded after its channel structure stops changing and before the quantizer calibrates weight ranges.
+Fusing Conv-BN-ReLU replaces three kernel launches with one and eliminates two intermediate global-memory round-trips. The mechanism depends on whether normalization statistics are frozen or dynamic. At inference export, batch normalization statistics freeze into fixed per-channel constants: the running mean $\BatchNormRunningMean$ and the stabilized running standard deviation $\BatchNormRunningStandardDeviation$ (the square root of the sum of running variance and the numerical stabilizer). Once frozen, batch normalization is a fixed per-channel affine rescaling that subtracts $\BatchNormRunningMean$, divides by $\BatchNormRunningStandardDeviation$, multiplies by the learned scale $\NormalizationScaleVector$, and adds the learned shift $\NormalizationShiftVector$ directly to the linear output of the convolution. Because composing two linear transformations yields a single linear transformation, distributing $\frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation}$ across the convolution output folds batch normalization offline into the preceding convolution weights ($\FusedConvolutionWeight= \frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation} \WeightMatrix$) and adjusts the convolution bias to $\FusedConvolutionBias = \frac{\NormalizationScaleVector}{\BatchNormRunningStandardDeviation}(\BiasVector- \BatchNormRunningMean) + \NormalizationShiftVector$, leaving only a fused `Conv + ReLU` kernel at runtime. Compression makes the order of offline folding critical: folding writes per-channel scales into the surviving filters, so a pruned network must be folded after its channel structure stops changing and before the quantizer calibrates weight ranges.
 
 When normalization cannot be folded offline into static weights, such as during training when batch statistics are live or in architectures with dynamic per-instance or per-token normalization, a runtime-fused kernel still avoids intermediate HBM writes by keeping the convolution accumulator in registers across normalization and activation (@lst-conv-bn-relu-fusion).
 
-::: {#lst-conv-bn-relu-fusion lst-cap="**Runtime Conv-BN-ReLU Kernel Fusion**: Combining three runtime operations into a single kernel reduces the idealized intermediate-tensor stream from 6 transfers to 2 when normalization runs dynamically; offline inference export goes one step further by folding frozen BN constants into `weight` and `bias` so only `relu(conv2d(input, weight_folded) + bias_folded)` executes."}
+::: {#lst-conv-bn-relu-fusion lst-cap="**Runtime Conv-BN-ReLU Kernel Fusion**: Combining three runtime operations into a single kernel reduces the activation transfers from 6 to 2 when normalization runs dynamically. Offline inference export goes one step further by folding frozen BN constants into `weight` and `bias` so only `relu(conv2d(input, weight_folded) + bias_folded)` executes."}
 
 ```{.python}
 # Pseudocode: runtime APIs and fusion legality are
 # implementation-dependent.
-# === UNFUSED: 3 kernel launches, 6 memory transfers ===
+# === UNFUSED: 3 kernel launches, 6 activation transfers ===
 conv_out = conv2d(input, weight)
 bn_out = batch_norm(conv_out, ...)
 relu_out = relu(bn_out)
 
 
-# === FUSED: 1 kernel launch, 2 memory transfers ===
+# === FUSED: 1 kernel launch, 2 activation transfers ===
 def conv_bn_relu_fused(input, weight, gamma, beta, mean, var):
     # Read input and weight once
     conv = conv2d(input, weight)
@@ -5706,15 +5704,16 @@ def conv_bn_relu_fused(input, weight, gamma, beta, mean, var):
 # │ Context: Operator fusion prose, after @lst-conv-bn-relu-fusion
 # │
 # │ Goal: Demonstrate the memory traffic reduction from Conv-BN-ReLU fusion.
-# │ Show: A 3× reduction in data movement (6 transfers to 2).
+# │ Show: A 3× reduction in activation traffic (6 transfers to 2).
 # │ How: Calculate memory read/write counts for fused vs. unfused execution.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_math
+from mlsysim.fmt import fmt_multiple, check, fmt_math
+from mlsysim.core.units import MB, byte
 
 class ConvFusionCalc:
-    """Demonstrate 3x memory traffic reduction from Conv-BN-ReLU fusion (6 transfers → 2)."""
+    """Demonstrate 3x activation traffic reduction from Conv-BN-ReLU fusion (6 transfers → 2)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50Conv256FusionH100: 256 channels at 28 by 28 in FP32.
@@ -5727,7 +5726,8 @@ class ConvFusionCalc:
     eliminated_traffic_mb = fusion.eliminated_activation_traffic.to(MB).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(transfer_reduction == 3, "Conv-BN-ReLU fusion must yield exactly 3x transfer reduction.")
+    check(fused_transfers == 2, "Only the input read and final output write should remain.")
+    check(transfer_reduction == 3, "Conv-BN-ReLU fusion must reduce activation transfers threefold.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     transfer_reduction_mult_str = fmt_multiple(round(transfer_reduction), precision=0, commas=False)
@@ -5740,10 +5740,10 @@ class ConvFusionCalc:
 ::: {.column-margin}
 ![](images/svg/vol1_model_compression_margin_002.svg){width="100%" fig-alt="A blue bar labeled HBM sits between two rows of orange kernel boxes. Above it, three separate boxes labeled Unfused: 6 each connect to the bar by one up arrow and one down arrow. Below it, one wide box with dashed internal dividers, labeled Fused: 2, connects by a single down arrow and a single up arrow."}
 
-*The idealized intermediate stream falls from six transfers to two.*
+*Activation traffic falls from six transfers to two.*
 :::
 
-Fusion preserves the intended function, although batch-normalization folding changes the order of the arithmetic. The intermediate traffic falls by `{python} ConvFusionCalc.transfer_reduction_mult_str`. Generic bias-activation and attention fusion, by contrast, do not depend on compression and belong to the general fusion toolkit of @sec-ml-frameworks.
+Fusion preserves the intended function, although batch-normalization folding changes the order of the arithmetic. The unfused kernels move `{python} ConvFusionCalc.transfer_reduction_mult_str` as many activation bytes as the fused kernel, which reads the input once and writes the final output once. Generic bias-activation and attention fusion, by contrast, do not depend on compression and belong to the general fusion toolkit of @sec-ml-frameworks.
 
 ::: {.column-margin .margin-pointer}
 ↩ IO-aware attention tiling and its HBM-traffic accounting are established in @sec-model-training-flash-attention-ioaware-attention-optimization-3da0.
@@ -5769,8 +5769,8 @@ Fusion preserves the intended function, although batch-normalization folding cha
 # │          scenario assumptions.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_int, fmt_qty_int, check, fmt_time, fmt_memory
-from mlsysim.core.units import microsecond
+from mlsysim.fmt import fmt_int, check, fmt_time, fmt_memory, fmt_percent, fmt_multiple
+from mlsysim.core.units import KB, MB, microsecond, THOUSAND
 
 class FusionCalc:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -5791,39 +5791,41 @@ class FusionCalc:
     weights = fusion.conv_weights
     bn_params = fusion.norm_params
     unfused_conv = fusion.conv_traffic
-    unfused_conv_display = round(unfused_conv.to(MB).magnitude) * MB
     unfused_bn = fusion.norm_traffic
     unfused_relu = fusion.relu_traffic
     total_unfused = fusion.unfused_traffic
     total_fused = fusion.fused_traffic
-    total_fused_display = round(total_fused.to(MB).magnitude) * MB
-    bandwidth_reduction_pct = fusion.traffic_cut * 100
+    traffic_reduction = fusion.traffic_cut
     saved_latency_ms = (kernels_unfused - kernels_fused) * latency_per_kernel_us / THOUSAND
     unfused_time = fusion.unfused_time
     fused_time = fusion.fused_time
     fusion_speedup = fusion.time_ratio
+    displayed_ratio = round(unfused_time.to(microsecond).magnitude, 2) / round(fused_time.to(microsecond).magnitude, 2)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(bandwidth_reduction_pct > 40, "Fusion should reduce bandwidth by more than 40%.")
-    check(fusion_speedup > 1, "Fused execution must be faster than unfused.")
+    check(traffic_reduction > 0.40, "Fusion should reduce total traffic by more than 40%.")
+    check(
+        round(displayed_ratio, 2) == round(fusion_speedup, 2),
+        "The displayed traffic times must reproduce the stated speedup.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_channels_str = fmt_int(conv_channels, commas=False)
     feat_map_kb_str = fmt_memory(feat_map, unit=KB, precision=1, commas=False)
-    weights_mb_str = fmt_memory(weights, unit=MB, precision=1, commas=False)
-    bn_params_kb_str = fmt_memory(round(bn_params.to(KB).magnitude) * KB, unit=KB, precision=0, commas=False)
-    unfused_conv_mb_str = fmt_qty_int(unfused_conv_display, MB, commas=False)
-    unfused_bn_mb_str = fmt_memory(unfused_bn, unit=MB, precision=1, commas=False)
-    unfused_relu_mb_str = fmt_memory(unfused_relu, unit=MB, precision=1, commas=False)
-    total_unfused_mb_str = fmt_memory(total_unfused, unit=MB, precision=1, commas=False)
-    total_fused_mb_str = fmt_qty_int(total_fused_display, MB, commas=False)
-    bandwidth_reduction_pct_str = fmt_percent(bandwidth_reduction_pct / 100, precision=1, commas=False, style='prose')
-    unfused_time_us_str = fmt_time(round(unfused_time.to(microsecond).magnitude), "microsecond", precision=0, commas=False, style="word")
-    fused_time_us_str = fmt_time(fused_time, "microsecond", precision=1, commas=False, style="word")
+    weights_mb_str = fmt_memory(weights, unit=MB, precision=3, commas=False)
+    bn_params_kb_str = fmt_memory(bn_params, unit=KB, precision=3, commas=False)
+    unfused_conv_mb_str = fmt_memory(unfused_conv, unit=MB, precision=2, commas=False)
+    unfused_bn_mb_str = fmt_memory(unfused_bn, unit=MB, precision=2, commas=False)
+    unfused_relu_mb_str = fmt_memory(unfused_relu, unit=MB, precision=2, commas=False)
+    total_unfused_mb_str = fmt_memory(total_unfused, unit=MB, precision=2, commas=False)
+    total_fused_mb_str = fmt_memory(total_fused, unit=MB, precision=2, commas=False)
+    traffic_reduction_pct_str = fmt_percent(traffic_reduction, precision=1, commas=False, style='prose')
+    unfused_time_us_str = fmt_time(unfused_time, microsecond, precision=2, commas=False, style="word")
+    fused_time_us_str = fmt_time(fused_time, microsecond, precision=2, commas=False, style="word")
     fusion_speedup_mult_str = fmt_multiple(fusion_speedup, precision=2, commas=False)
 ```
 
-A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $28{\times}28$ spatial size puts numbers on Conv-BN-ReLU fusion with offline batch-normalization folding. Its feature map occupies `{python} FusionCalc.feat_map_kb_str`, so the four intermediate transfers that fusion removes amount to `{python} ConvFusionCalc.conv_bn_relu_mem_math` per layer. The full accounting also counts weights and parameters. Without fusion, each operation performs its own memory round-trip: Conv reads input (`{python} FusionCalc.feat_map_kb_str`) plus weights (`{python} FusionCalc.weights_mb_str`) and writes output (`{python} FusionCalc.feat_map_kb_str`), totaling `{python} FusionCalc.unfused_conv_mb_str`. BN then reads that output, adds its per-channel scale and shift parameters (`{python} FusionCalc.bn_params_kb_str`), and writes again, for `{python} FusionCalc.unfused_bn_mb_str`. ReLU repeats the pattern for another `{python} FusionCalc.unfused_relu_mb_str`. The total unfused memory traffic is `{python} FusionCalc.total_unfused_mb_str`. With offline batch-normalization folding and fused ReLU, the entire sequence reads input and folded weights once and writes the final output once, dropping both the four intermediate transfers and the `{python} FusionCalc.bn_params_kb_str` normalization-parameter read to require only `{python} FusionCalc.total_fused_mb_str`, a `{python} FusionCalc.bandwidth_reduction_pct_str` bandwidth reduction. Runtime fusion without offline folding saves the same intermediate feature-map transfers while retaining the normalization-parameter read, a negligible fraction of the `{python} FusionCalc.total_fused_mb_str` total.
+A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $28{\times}28$ spatial size puts numbers on Conv-BN-ReLU fusion with offline batch-normalization folding. Its feature map occupies `{python} FusionCalc.feat_map_kb_str`, so the four intermediate transfers that fusion removes amount to `{python} ConvFusionCalc.conv_bn_relu_mem_math` per layer. The full accounting also counts weights and parameters. Without fusion, each operation performs its own memory round-trip: Conv reads input (`{python} FusionCalc.feat_map_kb_str`) plus weights (`{python} FusionCalc.weights_mb_str`) and writes output (`{python} FusionCalc.feat_map_kb_str`), totaling `{python} FusionCalc.unfused_conv_mb_str`. BN then reads that output, adds its per-channel scale and shift parameters (`{python} FusionCalc.bn_params_kb_str`), and writes again, for `{python} FusionCalc.unfused_bn_mb_str`. ReLU repeats the pattern for another `{python} FusionCalc.unfused_relu_mb_str`. The total unfused memory traffic is `{python} FusionCalc.total_unfused_mb_str`. With offline batch-normalization folding and fused ReLU, the entire sequence reads input and folded weights once and writes the final output once, dropping both the four intermediate transfers and the `{python} FusionCalc.bn_params_kb_str` normalization-parameter read to require only `{python} FusionCalc.total_fused_mb_str`, a `{python} FusionCalc.traffic_reduction_pct_str` reduction in total traffic. Runtime fusion without offline folding saves the same intermediate feature-map transfers while retaining the normalization-parameter read, a negligible fraction of the `{python} FusionCalc.total_fused_mb_str` total.
 
 ```{python}
 #| echo: false
@@ -6719,7 +6721,7 @@ Choosing an individual technique addresses a single bottleneck, but production d
 # │          optimization-strategy example and is recalled in the summary.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Scenarios
-from mlsysim.fmt import check, fmt_multiple, fmt_percent, fmt_qty_int, fmt_params, fmt_memory
+from mlsysim.fmt import check, fmt_multiple, fmt_percent, fmt_pp, fmt_qty_int, fmt_params, fmt_memory
 from mlsysim.core.units import MB, param, BYTES_FP32, BYTES_INT8
 from mlsysim.physics import memory_from_params
 
@@ -6747,12 +6749,13 @@ class BertCompression:
     parameter_reduction = bert.parameter_reduction
     quant_memory_reduction = (bert.float_bytes / bert.int_bytes).magnitude
     compression_ratio = bert.compression_ratio
-    final_accuracy_loss = bert.final_loss
+    final_accuracy_loss_pp = 100 * bert.final_loss
+    wrong_order_loss_pp = 100 * wrong_order_loss
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(full_size > compressed_size, "Compressed model must be smaller than the original.")
     check(compression_ratio == 16, f"BERT raw-weight compression should be 16x, got {compression_ratio}.")
-    check(final_accuracy_loss < wrong_order_loss, "Sequenced compression should lose less accuracy than quantization-first compression.")
+    check(0 < final_accuracy_loss_pp < wrong_order_loss_pp, "Sequenced compression should lose less accuracy than quantization-first compression.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_mb_str = fmt_qty_int(full_size, MB, commas=False)
@@ -6767,10 +6770,8 @@ class BertCompression:
     pruned_accuracy_pct_str = fmt_percent(pruned_accuracy, precision=1, commas=False, style="prose")
     distilled_accuracy_pct_str = fmt_percent(distilled_accuracy, precision=1, commas=False, style="prose")
     final_accuracy_pct_str = fmt_percent(final_accuracy, precision=1, commas=False, style="prose")
-    quant_memory_reduction_mult_str = fmt_multiple(quant_memory_reduction, precision=0, commas=False)
-    mobile_speedup_mult_str = fmt_multiple(mobile_speedup, precision=0, commas=False)
-    final_accuracy_loss_pct_str = fmt_percent(final_accuracy_loss, precision=1, commas=False, style="prose")
-    wrong_order_loss_pct_str = fmt_percent(wrong_order_loss, precision=1, commas=False, style="prose")
+    final_accuracy_loss_pp_str = fmt_pp(final_accuracy_loss_pp, precision=1, style="prose")
+    wrong_order_loss_pp_str = fmt_pp(wrong_order_loss_pp, precision=1, style="prose")
 ```
 
 Quantizing a network before pruning its channels leaves its integer ranges stale, and the reason sets the order of the whole pipeline. Quantization fixes those ranges to the weight and activation distributions it sees at calibration, so it has to wait until those distributions stop moving. Pruning moves them, because removing channels changes what each remaining layer receives. Distillation moves them again, because it is a training phase that adjusts the weights through many small updates. Quantizing before either step therefore leaves ranges fitted to a model that no longer exists. Distillation could not run on the INT8 weights themselves in any case, because an update smaller than one integer step rounds away to nothing. Because each tier changes the weight and activation distributions or tensor shapes that the next tier sees, the sequence governs both final accuracy and hardware utilization.
@@ -6930,9 +6931,9 @@ The FP32 teacher begins at `{python} BertCompression.full_mb_str` with task accu
 
 That pruned graph is the distillation student. Teacher supervision recovers its accuracy to `{python} BertCompression.distilled_accuracy_pct_str` without another parameter-count reduction. Final INT8 quantization leaves the same parameter count, reduces raw weight storage to `{python} BertCompression.compressed_exact_str`, and leaves accuracy at `{python} BertCompression.final_accuracy_pct_str`. The headline ratio uses this unrounded weight payload; scales, zero-points, packing, activations, and runtime workspace remain outside the calculation.
 
-**Diagnosis**: In this modeled comparison, quantization before pruning is assigned an accuracy loss of `{python} BertCompression.wrong_order_loss_pct_str`, standing for the stale-range effect in which pruning shifts the distributions that the earlier calibration fit. Pruning and distillation before quantization let calibration use the final distributions. These modeled values illustrate the mechanism and do not establish a universal ordering.
+**Diagnosis**: In this modeled comparison, quantization before pruning is assigned an accuracy loss of `{python} BertCompression.wrong_order_loss_pp_str`, standing for the stale-range effect in which pruning shifts the distributions that the earlier calibration fit. Pruning and distillation before quantization let calibration use the final distributions. These modeled values illustrate the mechanism and do not establish a universal ordering.
 
-**Systems lesson**: In this modeled pipeline, pruning, then distillation, then post-training INT8 quantization produce a `{python} BertCompression.compression_ratio_mult_str` footprint reduction (`{python} BertCompression.full_mb_str` to `{python} BertCompression.compressed_mb_str`) while limiting task accuracy loss to `{python} BertCompression.final_accuracy_loss_pct_str`. Because tensor distributions and hardware kernel efficiencies vary across architectures, each intermediate artifact must be profiled on the target runtime.
+**Systems lesson**: In this modeled pipeline, pruning, then distillation, then post-training INT8 quantization produce a `{python} BertCompression.compression_ratio_mult_str` footprint reduction (`{python} BertCompression.full_mb_str` to `{python} BertCompression.compressed_mb_str`) while limiting task accuracy loss to `{python} BertCompression.final_accuracy_loss_pp_str`. Because tensor distributions and hardware kernel efficiencies vary across architectures, each intermediate artifact must be profiled on the target runtime.
 
 :::
 

@@ -585,12 +585,9 @@ class ReliabilityConstants:
     node_psus_required_str = fmt(Systems.Nodes.DGX_H100.psus_per_node - Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
     node_psus_redundant_str = fmt(Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
     node_mttf_days_str = fmt_time(node_mttf_hours / HOURS_PER_DAY, 'day', precision=1, commas=False)
-    recovery_checkpoint_gb_str = fmt_memory(recovery_checkpoint, unit=GB, precision=0, commas=False)
     recovery_model_b_str = fmt_params(recovery_model.parameters, scale="B", precision=0, commas=False)
     recovery_ckpt_bpp_str = fmt(recovery_ckpt_bpp.to(byte / param).magnitude, precision=0, commas=False)
     recovery_time_s_str = fmt_time(recovery_time, second, precision=1, commas=False)
-    recovery_failures_per_day_str = fmt_rate(recovery_failures_per_day / day, "failures/day", precision=1, commas=False)
-    recovery_lost_min_per_day_str = fmt_time(recovery_lost_time_per_day, minute, precision=1, commas=False)
 ```
 
 ## Reliability Assumptions {#sec-appdx-fleet-reliability-assumptions}
@@ -706,14 +703,14 @@ A small control message or fine-grained collective pays a per-message software a
 | **Assumption**                                            |                             **Value**                              |                              **Unit**                             |
 |:----------------------------------------------------------|:------------------------------------------------------------------:|:-----------------------------------------------------------------:|
 | InfiniBand NDR startup latency ($\MessageStartupLatency$) |        `{python} CommModelConstants.IB_NDR_LATENCY_US_str`         |      `{python} CommModelConstants.IB_NDR_LATENCY_US_unit_str`     |
-| InfiniBand NDR sustained bandwidth ($\LinkBandwidth$)     |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_value_str`     |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_unit_str`     |
+| InfiniBand NDR nominal bandwidth ($\LinkBandwidth$)       |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_value_str`     |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_unit_str`     |
 | InfiniBand HDR startup latency ($\MessageStartupLatency$) |        `{python} CommModelConstants.IB_HDR_LATENCY_US_str`         |      `{python} CommModelConstants.IB_HDR_LATENCY_US_unit_str`     |
-| InfiniBand HDR sustained bandwidth ($\LinkBandwidth$)     | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_value_str` | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_unit_str` |
+| InfiniBand HDR nominal bandwidth ($\LinkBandwidth$)       | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_value_str` | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_unit_str` |
 | RoCE startup latency ($\MessageStartupLatency$)           |         `{python} CommModelConstants.ROCE_LATENCY_US_str`          |       `{python} CommModelConstants.ROCE_LATENCY_US_unit_str`      |
-| RoCE sustained bandwidth ($\LinkBandwidth$)               |   `{python} CommModelConstants.roce_100g_bw_gb_per_s_value_str`    |    `{python} CommModelConstants.roce_100g_bw_gb_per_s_unit_str`   |
+| RoCE nominal bandwidth ($\LinkBandwidth$)                 |   `{python} CommModelConstants.roce_100g_bw_gb_per_s_value_str`    |    `{python} CommModelConstants.roce_100g_bw_gb_per_s_unit_str`   |
 | TCP startup latency ($\MessageStartupLatency$)            |          `{python} CommModelConstants.TCP_LATENCY_US_str`          |       `{python} CommModelConstants.TCP_LATENCY_US_unit_str`       |
 
-: **Communication Model Parameters ($\MessageStartupLatency$-$\LinkBandwidth$)**: $\MessageStartupLatency$ (startup) and $\LinkBandwidth$ (bandwidth) from fabric specifications and measured cluster studies [@infiniband2000spec; @jiang2024megascale]. Every RDMA $\MessageStartupLatency$ is an effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack), the convention of @tbl-interconnect-parameters; it is therefore smaller than the `{python} CommModelConstants.ib_ndr_multihop_str` multi-hop end-to-end cluster fabric transit across leaf-spine switches in @tbl-fleet-inter-node. The `{python} CommModelConstants.ib_ndr_alpha_str` InfiniBand NDR value is the single-hop collective anchor used in the book's collective models. The TCP row reuses the end-to-end kernel TCP/IP figure, for which no separate single-hop value is tabulated, so kernel TCP/IP is at most roughly `{python} CommModelConstants.tcp_ndr_latency_ratio_mult_str` slower than this single-hop NDR launch latency (versus roughly `{python} CommModelConstants.tcp_multihop_ndr_ratio_mult_str` slower end-to-end across a multi-hop fabric in @tbl-fleet-latency-hierarchy), explaining why RDMA fabrics dominate synchronous training. {#tbl-fleet-alpha-beta}
+: **Communication Model Parameters ($\MessageStartupLatency$-$\LinkBandwidth$)**: $\MessageStartupLatency$ (startup) and $\LinkBandwidth$ (bandwidth) from fabric specifications and measured cluster studies [@infiniband2000spec; @jiang2024megascale]. The model assumes the link sustains its nominal rate in each direction. Every RDMA $\MessageStartupLatency$ is an effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack), following the convention of @tbl-interconnect-parameters. For InfiniBand NDR, the collective models use a single-hop startup of `{python} CommModelConstants.ib_ndr_alpha_str`. End-to-end transit across the leaf-spine fabric takes `{python} CommModelConstants.ib_ndr_multihop_str` for NDR (@tbl-fleet-inter-node). The TCP row reuses the end-to-end kernel TCP/IP figure, for which no separate single-hop value is tabulated, so kernel TCP/IP is at most roughly `{python} CommModelConstants.tcp_ndr_latency_ratio_mult_str` slower than this single-hop NDR launch latency (versus roughly `{python} CommModelConstants.tcp_multihop_ndr_ratio_mult_str` slower end-to-end across a multi-hop fabric in @tbl-fleet-latency-hierarchy), explaining why RDMA fabrics dominate synchronous training. {#tbl-fleet-alpha-beta}
 
 ### AllReduce cost model {.unnumbered}
 
@@ -791,10 +788,7 @@ class SustainabilityConstants:
     pue_legacy_extra_pct_str = fmt_percent(
         Infrastructure.FacilityCooling.Legacy.pue / Infrastructure.FacilityCooling.LiquidCooled.pue - 1, precision=1, commas=False, style='prose'
     )
-    tenk_h100_it_mw_str = fmt_power(tenk_h100_it_power, unit=MW, precision=0, commas=False)
-    pue_extra_overhead_mw_str = fmt_power(pue_extra_overhead_power, unit=MW, precision=1, commas=False)
     wue_example_mw_str = fmt_power(wue_example_power, unit=MW, precision=0, commas=False)
-    wue_evap_lph_l_per_hour_str = fmt_water_rate(wue_evap_rate, unit=L / hour, precision=0)
     wue_evap_lpd_l_per_day_str = fmt_water_rate(wue_evap_rate, unit=L / day, precision=0)
     carbon_low_high_ratio_mult_str = fmt_multiple(
         Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh, precision=0, commas=False
@@ -868,62 +862,45 @@ These sustainability constants quantify the megawatts, water volume, and carbon 
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ECONOMIC ASSUMPTIONS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appdx-fleet-economic-assumptions (@tbl-fleet-economic and its
-# │          worked examples).
-# │ Goal:    Formatted value/unit pairs for GPU-hour, electricity, and egress
-# │          pricing, plus three cost examples.
-# │ Show:    Fleet and cloud GPU-hour prices, electricity and egress prices,
-# │          H100 TDP, PUE, a 30-day 1K-GPU training cost, electricity cost per
-# │          GPU-hour, and a daily egress cost.
-# │ How:     Read prices from Infrastructure.Pricing; multiply GPU count, hours,
-# │          and rate; multiply TDP, PUE, and electricity price.
-# │ Note:    The fleet GPU-hour reference is the volume canon for fleet cost
-# │          examples (release ruling D3).
+# │ Context: @sec-appdx-fleet-economic-assumptions and @tbl-fleet-economic.
+# │ Goal:    Distinguish fleet cost from rental and utility rates.
+# │ Show:    GPU-hour, electricity, and egress rates with their billing units.
+# │ How:     Read each unit price from the infrastructure registry.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core import units
-from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_time, fmt_unit, fmt_usd, fmt_val
-
-def _fmt_plain(val, unit_str=""):
-    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
-    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+from mlsysim.fmt import check, fmt_unit, fmt_val
 
 class EconomicConstants:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    train_example_hours = 30 * HOURS_PER_DAY
+    pricing = Infrastructure.Pricing
+    fleet = pricing.Fleet.GpuHourRef.rate
+    training = pricing.Cloud.GpuTrainingPerHour.rate
+    inference = pricing.Cloud.GpuInferencePerHour.rate
+    cloud_energy = pricing.Cloud.ElectricityPerKwh.rate
+    local_energy = pricing.OnPremises.ElectricityPerKwh.rate
+    egress = pricing.Cloud.EgressPerGB.rate
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    train_example_cost = (
-        Systems.Clusters.Training_1K.total_accelerators * train_example_hours * hour * Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate
-    )
-    electricity_per_gpu_hour = (
-        Hardware.Cloud.H100.tdp.to(kW).magnitude * Infrastructure.FacilityCooling.BestAir.pue * Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.m
-    )
-    egress_day_cost = Infrastructure.Pricing.Cloud.EgressPerGB.rate.m * (1 / MILLION) * 10_000 * 86_400
+    # The table quotes registry rates directly, before multiplying by usage.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry values.
+    check(
+        all(rate.magnitude > 0 for rate in (fleet, training, inference, cloud_energy, local_energy, egress)),
+        "All quoted unit prices must be positive.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Volume canon for fleet cost examples (release ruling D3): price per in-service accelerator-hour.
-    fleet_gpu_hour_ref_str = fmt_val(Infrastructure.Pricing.Fleet.GpuHourRef.rate)
-    fleet_gpu_hour_ref_unit_str = fmt_unit(Infrastructure.Pricing.Fleet.GpuHourRef.rate)
-    cloud_gpu_training_per_hour_str = fmt_val(Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate)
-    cloud_gpu_training_per_hour_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate)
-    cloud_gpu_inference_per_hour_str = fmt_val(Infrastructure.Pricing.Cloud.GpuInferencePerHour.rate)
-    cloud_gpu_inference_per_hour_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.GpuInferencePerHour.rate)
-    cloud_electricity_per_kwh_str = fmt_val(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
-    cloud_electricity_per_kwh_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
-    onprem_electricity_per_kwh_str = fmt_val(Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate)
-    onprem_electricity_per_kwh_unit_str = fmt_unit(Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate)
-    cloud_egress_per_gb_str = fmt_val(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
-    cloud_egress_per_gb_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
-    h100_tdp_str = fmt_val(Hardware.Cloud.H100.tdp)
-    h100_tdp_unit_str = fmt_unit(Hardware.Cloud.H100.tdp)
-    pue_best_air_str, pue_best_air_unit_str = _fmt_plain(Infrastructure.FacilityCooling.BestAir.pue, "(ratio)")
-    train_example_hours_str = fmt_time(train_example_hours, "hour", precision=0, commas=False, style="word")
-    train_example_cost_m_usd_str = fmt_usd(train_example_cost, scale="M", precision=2, commas=False)
-    electricity_per_gpu_hour_usd_str = fmt_usd(electricity_per_gpu_hour, precision=2, commas=False, per="GPU-hour")
-    egress_day_cost_usd_str = fmt_usd(egress_day_cost, precision=1, commas=False)
+    fleet_gpu_hour_ref_str = fmt_val(fleet)
+    fleet_gpu_hour_ref_unit_str = fmt_unit(fleet)
+    cloud_gpu_training_per_hour_str = fmt_val(training)
+    cloud_gpu_training_per_hour_unit_str = fmt_unit(training)
+    cloud_gpu_inference_per_hour_str = fmt_val(inference)
+    cloud_gpu_inference_per_hour_unit_str = fmt_unit(inference)
+    cloud_electricity_per_kwh_str = fmt_val(cloud_energy)
+    cloud_electricity_per_kwh_unit_str = fmt_unit(cloud_energy)
+    onprem_electricity_per_kwh_str = fmt_val(local_energy)
+    onprem_electricity_per_kwh_unit_str = fmt_unit(local_energy)
+    cloud_egress_per_gb_str = fmt_val(egress)
+    cloud_egress_per_gb_unit_str = fmt_unit(egress)
 ```
 
 ## Economic Assumptions {#sec-appdx-fleet-economic-assumptions}
@@ -1043,7 +1020,7 @@ Here $\EffectiveFleetThroughput$ is effective fleet throughput, $\DeviceCount\Pe
 
 ### Model FLOPs utilization {.unnumbered}
 
-Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and non-matmul operations prevent a model from sustaining datasheet peak throughput. MFU measures useful model FLOP/s divided by hardware peak FLOP/s over a stated measurement window, so an MFU of 0.50 means the workload achieves half of peak FLOP/s; synchronization and idle time within that window lower MFU even though they contribute no model FLOPs. @Tbl-fleet-mfu lists the reference MFU ranges used in training time and cost estimates throughout this book.
+Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and non-matmul operations prevent a model from sustaining datasheet peak throughput. MFU measures useful model FLOP/s divided by hardware peak FLOP/s over a stated measurement window, so an MFU of 0.50 means the workload achieves half of peak FLOP/s; synchronization and idle time within that window lower MFU even though they contribute no model FLOPs. @Tbl-fleet-mfu separates the training assumptions from the inference examples.
 
 | **Assumption**               |                       **Value**                        |                           **Unit**                          |
 |:-----------------------------|:------------------------------------------------------:|:-----------------------------------------------------------:|
@@ -1052,7 +1029,7 @@ Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and n
 | Inference MFU (batch size 1) | `{python} CapacityConstants.mfu_inference_batch1_str`  |  `{python} CapacityConstants.mfu_inference_batch1_unit_str` |
 | Inference MFU (batched)      | `{python} CapacityConstants.mfu_inference_batched_str` | `{python} CapacityConstants.mfu_inference_batched_unit_str` |
 
-: **Model FLOPs utilization ranges**: Training MFU `{python} CapacityConstants.mfu_training_low_str`--`{python} CapacityConstants.mfu_training_high_str` from large-model training reports [@chowdhery2022palm; @narayanan2021]; inference batch-1 MFU `{python} CapacityConstants.mfu_inference_batch1_pct_str` from [@pope2023efficiently] (memory-bound decode). {#tbl-fleet-mfu}
+: **Model FLOPs utilization ranges**: The training range of `{python} CapacityConstants.mfu_training_low_str`--`{python} CapacityConstants.mfu_training_high_str` comes from large-model training reports [@chowdhery2022palm; @narayanan2021]. For a batch of one, @pope2023efficiently report `{python} CapacityConstants.mfu_inference_batch1_pct_str` MFU across prefill and decoding combined for MT-NLG 530B on FasterTransformer (TP16). The large-batch value is illustrative. {#tbl-fleet-mfu}
 
 ### Scaling efficiency {.unnumbered}
 
@@ -1218,7 +1195,6 @@ class AssumptionsSummaryRecap:
     # No invariant asserted: the outputs restate registry values.
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    training_10k_gpus_str = fmt_count(Systems.Clusters.Training_10K.total_accelerators)
     frontier_8k_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
     tcp_ndr_latency_ratio_mult_str = fmt_multiple(
         round(Systems.Fabrics.Ethernet_100G.latency_us / ib_ndr_alpha_us), precision=0, commas=False  # prose rounds to a whole multiple
@@ -1255,7 +1231,7 @@ The reference tables in this appendix mix H100 datasheet ceilings, empirical fai
 | Sustainability (PUE/WUE/rack power)                       | Industry surveys                  | [@davis2022uptime; @uptime2024pue; @thegreengrid2007pue]                            |
 | Carbon intensity                                          | Grid statistics                   | [@iea2024emissionsFactors; @canada2026emissionFactors]                              |
 | Cloud and facility economics                              | Illustrative rates                | Editorial (2024–2025 order of magnitude)                                            |
-| MFU                                                       | Published LLM training            | [@chowdhery2022palm; @narayanan2021; @pope2023efficiently]                          |
+| MFU                                                       | LLM training and inference        | [@chowdhery2022palm; @narayanan2021; @pope2023efficiently]                          |
 | Scaling efficiency                                        | MLSysIM model; book convention    | Context: [@jiang2024megascale; @chowdhery2022palm]                                  |
 | Overhead budgets                                          | Book convention                   | Editorial engineering targets (dedicated-cluster baseline; shared-fleet preemption) |
 | Unit conventions                                          | Decimal SI; book notation         | Editorial                                                                           |
