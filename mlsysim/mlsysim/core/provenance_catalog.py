@@ -210,8 +210,13 @@ TINYML_ANOMALY_CASE = _lit(
     "prov:tinyml-anomaly-case",
     "Banbury et al. (2021), 'MLPerf Tiny Benchmark' (arXiv:2106.07597), Anomaly Detection reference benchmark",
     url="https://arxiv.org/abs/2106.07597",
-    verified="2026-11-12",
-    notes="MLPerf Tiny v0.5 ToyADMOS Deep AutoEncoder reference case (0.86 AUC target quality, 10.4 ms latency, and 516 uJ per inference on Cortex-M4 reference hardware).",
+    verified="2026-12-11",
+    notes=(
+        "ToyADMOS autoencoder. Banbury et al. report 0.86 AUC after quantization against "
+        "a 0.85 target. The ARM mbed OS example (10.4 ms and 516 uJ per inference) is "
+        "from V. J. Reddi, Tiny Machine Learning (2022), slide 61, "
+        "https://chips-compilers-mlsys-22.github.io/assets/slides/TinyML%20%40%20Chips%20%26%20Compilers.pdf#page=61"
+    ),
 )
 CLINICAL_IMAGING_WORKFLOW_ANCHORS = Provenance(
     id="prov:clinical-imaging-workflow-anchors",

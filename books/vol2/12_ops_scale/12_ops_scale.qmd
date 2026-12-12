@@ -2068,7 +2068,7 @@ The correction methods are Bonferroni and Benjamini-Hochberg. Apply the family-w
 
 Traditional A/B tests fix sample size in advance and evaluate once. Release teams rarely wait that long without looking, and looking is where the error rate leaks. A fixed-sample test checked after every batch of observations and stopped at the first $|\ProportionTestStatistic| > 1.96$ gets many chances to cross the threshold by chance, so its realized false-positive rate climbs well above the nominal 5 percent. Sequential testing budgets for those looks in advance, allowing monitoring during data collection with principled early stopping rules. Stopping can occur earlier when the evidence is strong, but the gain depends on the hypotheses, effect size, and stopping design.
 
-The sequential probability ratio test, the classic design, updates a likelihood ratio after every observation and stops when the ratio crosses either of two thresholds set from the target error rates. Because it assumes two fully specified hypotheses, release experiments more often use group sequential designs. Group sequential methods divide the experiment into planned analysis stages. At each stage, the test statistic is compared with adjusted thresholds that maintain the overall $\HypothesisTestSignificanceLevel$. The boundary family decides how that error budget is spent across the looks. An O'Brien-Fleming boundary spends almost none of it early, demanding overwhelming evidence to stop at the first looks and keeping the final threshold close to the fixed-sample value. A Pocock boundary spends it evenly, applying the same stricter threshold at every look. For a canary whose guardrail metric is checked every hour, the evaluation contract must prespecify a valid sequential stopping rule, such as one of these boundaries. Comparing each hourly look against the single-look 1.96 reintroduces the inflation the design exists to prevent.
+The sequential probability ratio test, the classic design, updates a likelihood ratio after every observation and stops when the ratio crosses either of two thresholds set from the target error rates. Because it assumes two fully specified hypotheses, release experiments more often use group sequential designs. Group sequential methods divide the experiment into planned analysis stages. At each stage, the test statistic is compared with adjusted thresholds that maintain the overall $\HypothesisTestSignificanceLevel$. The boundary family decides how that error budget is spent across the looks. An O'Brien-Fleming boundary spends almost none of it early, demanding overwhelming evidence to stop at the first looks and keeping the final threshold close to the fixed-sample value. A Pocock boundary applies the same adjusted critical value at every planned look. Because successive looks reuse earlier observations, the probability of crossing that boundary for the first time under the null can differ from one look to the next. For a canary whose guardrail metric is checked every hour, the evaluation contract must prespecify a valid sequential stopping rule, such as one of these boundaries. Comparing each hourly look against the single-look 1.96 reintroduces the inflation the design exists to prevent.
 
 A valid stopping rule still rests on the independence and stationarity assumptions behind these formulas, and production tests can violate both. Carryover occurs when treatment changes behavior after exposure ends, so a design that reassigns users must account for that persistence. Novelty can make early responses differ from later behavior, and no fixed number of weeks guarantees that the effect has settled, so observation windows must cover the relevant behavioral cycles and outcome delays. Surrogate metrics such as clicks can also move in a different direction from long-term objectives such as retention and revenue, which is why a release gate pairs the short-term surrogate with guardrail metrics that may require longer observation. Interference between users is the most consequential violation for social and marketplace products, because it biases the estimated effect itself rather than only its variance.
 
@@ -2174,7 +2174,7 @@ Fleet experimentation must also budget interference across concurrent experiment
 
 ### Staged rollout strategies {#sec-ml-operations-scale-staged-rollout-strategies-2d1f}
 
-Cutting 100 percent of live traffic over to a new ranking model all at once exposes every user to a latent bug until operators can roll back, whereas starting at a 5 percent canary cuts that initial blast radius twentyfold. Experiment design fixes how much evidence a release needs; staged rollout fixes how much live traffic may carry the candidate while that evidence accumulates, turning deployment risk into a controllable exposure budget. Traffic increases only after the model earns each larger blast radius through continued acceptable performance.
+When a team switches all live traffic to a new ranking model at once, every request encounters the new model until the team can roll back. A canary routes only a fraction of requests to the new model. Experiment design fixes how much evidence a release needs; staged rollout fixes how much live traffic may carry the candidate while that evidence accumulates, turning deployment risk into a controllable exposure budget. Traffic increases only after the model earns each larger blast radius through continued acceptable performance.
 
 ```{python}
 #| echo: false
@@ -2198,7 +2198,7 @@ class DeploymentSafety:
     canary_pct = _exposure.canary_share  # 5% canary traffic
     detection_time_h = _exposure.time_to_rollback.to("hour").magnitude  # hours to detect a major crash/bug
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Risk exposure is the expected number of broken requests
+    # Exposure counts requests routed to the candidate, including repeat users.
     # Ratio of exposure: (100% * T) / (5% * T)
     risk_reduction = _exposure.exposure_ratio
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -2215,16 +2215,16 @@ class DeploymentSafety:
 
 ::: {#nbk-ops-scale-safety-staged-rollouts .callout-notebook title="The safety of staged rollouts"}
 
-**Problem**: A team is deploying a new ranking model. A blue-green switch that moves all traffic at once (`{python} DeploymentSafety.ds_full_cutover_pct_str` cutover) exposes all users to any potential bugs. A "Canary" deployment starts at `{python} DeploymentSafety.ds_canary_pct_str` traffic. How much does the canary approach reduce the deployment's "Risk Exposure"?
+**Problem**: A team is deploying a new ranking model. A blue-green switch routes `{python} DeploymentSafety.ds_full_cutover_pct_str` of requests to the new model at once. A canary starts with `{python} DeploymentSafety.ds_canary_pct_str` of requests. By what factor does the canary reduce the number of requests exposed to a bug before rollback?
 
 **Math**:
 Assume the same request rate, per-request harm, and time to effective rollback in both deployments. Under those assumptions, exposure is proportional to the affected traffic share; comparing shares alone would be insufficient if the smaller canary took longer to reveal the failure.
 
-1. **All-at-Once Blue-Green Exposure**\index{Blue-green deployment!blue-green exposure}: `{python} DeploymentSafety.ds_full_cutover_pct_str` of users affected until rollback.
-2. **Canary Exposure**\index{Canary deployment!canary, exposure}: `{python} DeploymentSafety.ds_canary_pct_str` of users affected until rollback.
+1. **All-at-Once Blue-Green Exposure**\index{Blue-green deployment!blue-green exposure}: `{python} DeploymentSafety.ds_full_cutover_pct_str` of requests reach the new model before rollback.
+2. **Canary Exposure**\index{Canary deployment!canary, exposure}: `{python} DeploymentSafety.ds_canary_pct_str` of requests reach the new model before rollback.
 3. **Risk Mitigation**\index{Staged rollout!risk mitigation}\index{Deployment!risk mitigation}: `{python} DeploymentSafety.ds_risk_reduction_eq_math`.
 
-**Systems insight**: Limiting initial exposure to `{python} DeploymentSafety.ds_canary_pct_str` reduces affected traffic by `{python} DeploymentSafety.ds_risk_reduction_mult_str` under the shared observation and rollback assumptions. This limits harm while the platform collects live evidence. It does not guarantee detection of rare failures or delayed quality effects, so the release policy must choose its observation window and containment triggers alongside the traffic share.
+**Systems insight**: Limiting initial exposure to `{python} DeploymentSafety.ds_canary_pct_str` reduces affected traffic by `{python} DeploymentSafety.ds_risk_reduction_mult_str` under the shared observation and rollback assumptions. If the platform routes each request independently, repeat visitors have several chances to encounter the canary. The share of distinct users exposed can therefore exceed the traffic share. A small canary may also miss rare failures or delayed quality effects, so the release policy must choose its observation window and containment triggers alongside the traffic share.
 
 :::
 
@@ -2927,8 +2927,6 @@ class DriftLatency:
     dl_base_acc_pct_str = fmt_percent(p1, precision=0, commas=False, style='prose')
     dl_degraded_acc_pct_str = fmt_percent(p2, precision=0, commas=False, style='prose')
     dl_drop_pp_str = fmt_int(round((p1 - p2) * 100), commas=False)
-    dl_drop_pct_str = fmt_percent(p1 - p2, precision=0, commas=False, style='prose')
-    dl_drop_prose_str = dl_drop_pct_str
     dl_samples_needed_str = fmt_int(n)
     dl_samples_per_hour_str = fmt_rate(dl_samples_per_hour, "samples/hour", precision=0, commas=False)
     dl_detection_hours_str = fmt_time(dl_detection_hours, 'hour', precision=1, commas=False, style='word')
@@ -3962,10 +3960,10 @@ class TenKGpuClusterTco:
     hardware_capex_usd_str = fmt_usd(hardware_capex_usd, precision=1, scale="M")
     network_capex_usd_str = fmt_usd(network_capex_usd, precision=0, scale="M")
     facility_capex_usd_str = fmt_usd(facility_capex_usd, precision=0, scale="M")
-    annual_electricity_usd_str = fmt_usd(annual_electricity_usd, precision=1, scale="M")
+    annual_electricity_usd_str = fmt_usd(annual_electricity_usd, precision=2, scale="M")
     annual_staffing_usd_str = fmt_usd(annual_staffing_usd, precision=0, scale="M")
     upfront_capex_usd_str = fmt_usd(upfront_capex_usd, precision=1, scale="M")
-    annual_opex_usd_str = fmt_usd(annual_opex_usd, precision=1, scale="M")
+    annual_opex_usd_str = fmt_usd(annual_opex_usd, precision=2, scale="M")
     three_year_total_usd_str = fmt_usd(three_year_total_usd, precision=1, scale="M")
     cloud_annual_usd_str = fmt_usd(cloud_annual_usd, precision=1, scale="M")
     cloud_three_year_usd_str = fmt_usd(cloud_three_year_usd, precision=1, scale="M")

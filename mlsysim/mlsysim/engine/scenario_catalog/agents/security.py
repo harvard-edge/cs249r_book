@@ -6,7 +6,7 @@ Inputs are composed here; arithmetic belongs to scenario definitions and solvers
 from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 from ..agents.agents import RepairAttemptCostLevers
-from ..robotics.demonstrations import InvariantPrefixRebuildDgxH100
+from ..serving.kv_cache import InvariantPrefixRebuildDgxH100
 
 
 # --- Agent security: injection exposure and defense evaluation (added 2026-10-20) ---

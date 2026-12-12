@@ -549,9 +549,9 @@ class SingleNodeInferenceScenario(BaseScenario):
 
     @property
     def ridge(self) -> Quantity:
-        """Peak compute-to-bandwidth ratio of the evaluated device profile. Equation:
-        ``result.peak_flops_actual / result.peak_bw_actual``. Units: FLOPs/byte; this is the
-        peak ridge, not an efficiency-adjusted ridge.
+        """Effective compute-to-bandwidth ratio of the evaluated device profile. Equation:
+        ``result.peak_flops_actual / result.peak_bw_actual``. Units: FLOPs/byte.
+        The evaluated compute rate includes the assumed efficiency.
         """
         p = self.result
         return (p.peak_flops_actual / p.peak_bw_actual).to("flop/byte")

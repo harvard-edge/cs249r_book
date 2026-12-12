@@ -5,7 +5,8 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 
 from __future__ import annotations
 import math as _math
-from typing import Any, Dict, List, Optional
+from numbers import Integral
+from typing import Any, Callable, Dict, List, Optional
 from ...core.types import Quantity
 from ...core.units import Q_
 from ...hardware.types import HardwareNode
@@ -356,10 +357,12 @@ class RuntimeGoodputScenario(BaseScenario):
 
     def crossover(self, step: int) -> int:
         """First device count, in positive ``step`` increments, where failure-side waste
-        exceeds input waits.
+        exceeds input waits. Raise ValueError unless the step is a positive integer.
 
         Equation: Follow the crossover calculation below; branch conditions and rounding
         are part of its definition."""
+        if isinstance(step, bool) or not isinstance(step, Integral) or step <= 0:
+            raise ValueError("step must be a positive integer number of devices")
         n = self.failures.n_devices
         while self.at(n).result.failure_side <= self.input_wait:
             n += step
@@ -2265,7 +2268,8 @@ class PausedKvStateScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Host-link bandwidth=``node.accelerators_per_node*accelerator.interconnect.bandwidth``; pause choices delegate to PausedKvStateModel.
+    Equation: Host-link bandwidth equals the number of accelerators times the
+    one-way rate per link. Pause choices delegate to PausedKvStateModel.
 
     Assumptions: Independent host links and the cache geometry inherited from pool/prefill scenarios.
 
@@ -2299,12 +2303,12 @@ class PausedKvStateScenario(BaseScenario):
 
     @property
     def link(self) -> Quantity:
-        """Aggregate host-link bandwidth: accelerators per node times each accelerator's interconnect bandwidth; assumes independent links and excludes contention.
+        """Aggregate one-way bandwidth of independent host links before contention.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: ``node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction``.
         """
         node = self.prefill.node
-        return node.accelerators_per_node * node.accelerator.interconnect.bandwidth
+        return node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction
 
     @property
     def result(self):
@@ -3212,8 +3216,8 @@ class EmbeddingGatherScenario(BaseScenario):
     def host_rate(self) -> Quantity:
         """Requests a second if every row crossed the host link (an upper bound).
 
-        Equation: ``(hardware.interconnect.bandwidth / request_bytes).to('1/s')``."""
-        return (self.hardware.interconnect.bandwidth / self.request_bytes).to("1/s")
+        Equation: ``(hardware.interconnect.bandwidth_per_direction / request_bytes).to('1/s')``."""
+        return (self.hardware.interconnect.bandwidth_per_direction / self.request_bytes).to("1/s")
 
     @property
     def bandwidth_ratio(self) -> float:
@@ -3943,6 +3947,20 @@ class BatchEnergyPerImageScenario(BaseScenario):
         return (self.movement_energy(batch_size) / self.energy(batch_size)).to("").magnitude
 
 
+def _batch_floor(estimate: float, budget: Quantity, required: Callable[[int], Quantity]) -> int:
+    """Check the nearest integer against the forward model in the budget's units.
+
+    Inverting the step equation can leave an exact fit just below an integer.
+    A direct comparison distinguishes equality from a slightly smaller budget.
+    """
+    candidate = round(estimate)
+    if candidate < 0:
+        return _math.floor(estimate)
+    if required(candidate).m_as(budget.units) <= budget.magnitude:
+        return candidate
+    return candidate - 1
+
+
 class KvDecodeBatchScenario(BaseScenario):
     """Batched decode on one accelerator when every sequence also reads its own KV cache.
 
@@ -4070,17 +4088,19 @@ class KvDecodeBatchScenario(BaseScenario):
         Equation: ``_math.floor(((tpot * bandwidth - weights) /
         kv_per_sequence).to('').magnitude)``.
         """
-        return _math.floor(((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).to("").magnitude)
+        estimate = ((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).m_as("")
+        return _batch_floor(estimate, tpot, self.step_time)
 
     @property
     def max_batch_in_memory(self) -> int:
         """Integer weight-plus-cache capacity ceiling; negative values indicate weights already
         exceed capacity.
 
-        Equation: ``_math.floor((free / kv_per_sequence).to('').magnitude)``.
+        Equation: ``floor((hardware.memory.capacity - weights) / kv_per_sequence)``.
         """
-        free = self.hardware.memory.capacity - self.weights
-        return _math.floor((free / self.kv_per_sequence).to("").magnitude)
+        capacity = self.hardware.memory.capacity
+        estimate = ((capacity - self.weights) / self.kv_per_sequence).m_as("")
+        return _batch_floor(estimate, capacity, self.step_bytes)
 
     @property
     def peak_rate(self) -> Quantity:

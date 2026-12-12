@@ -239,11 +239,12 @@ def test_one_h100_checkpoint_policy_prices_identical_memory(recompute, lora):
     activations = elements * (2 * model.hidden_dim if recompute else 34 * model.hidden_dim + 5 * model.heads * length)
     params = model.parameters.m_as("count")
     trainable = min(params, model.layers * 4 * 2 * 16 * model.hidden_dim) if lora else params
-    expected = 2 * params + (2 + 12) * trainable + activations
+    resident = params + trainable if lora else params
+    expected = 2 * resident + (2 + 12) * trainable + activations
     decomposition = TrainingMemoryModel().solve(
         model, node.accelerator, batch_size=batch, seq_len=length,
         activation_checkpointing="full" if recompute else "none",
-        trainable_fraction=trainable / params,
+        lora_rank=16 if lora else None,
     )
     assert decomposition.communication_buffers == Q_("0 byte")
     for profile in (single, replica):

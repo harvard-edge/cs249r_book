@@ -1342,7 +1342,7 @@ In this illustrative schedule, a disturbance immediately after capture can wait 
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_memory, fmt_int, fmt_multiple, check
+from mlsysim.fmt import assert_qty_close, fmt_latency, fmt_memory, fmt_int, fmt_multiple, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
@@ -1359,6 +1359,7 @@ class DecoderFamilies:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = fam.result
     n_binned = r.binned_tokens
+    n_decode = n_binned - 1  # Prefill emits the first token.
     t_prefill = r.t_prefill
     expert_mem = r.expert_weights.to(MB)
     prefix_kv = r.prefix_kv.to(MB)
@@ -1371,6 +1372,7 @@ class DecoderFamilies:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_binned == 112, f"Binned token count drifted: {n_binned}")
+    assert_qty_close(t_binned, t_prefill + n_decode * IntentModelLatency.int4.t_weight_sweep, millisecond)
     check(abs((t_prefill - IntentModelLatency.t_prefill).to(millisecond).magnitude) < 1e-6, "Prefill must match the notebook")
     check(t_step_bw > t_step_compute, "Expert steps must be bandwidth-bound on this processor")
     check(t_binned > t_fast > t_parallel > t_expert > t_prefill, "Family ordering drifted")
@@ -1383,6 +1385,7 @@ class DecoderFamilies:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_binned_str = fmt_int(n_binned)
+    n_decode_str = fmt_int(n_decode)
     fast_tokens_str = fmt_int(fast_tokens)
     t_prefill_str = fmt_latency(round(t_prefill.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
     t_binned_str = fmt_latency(t_binned.to(second), unit=second, precision=1)
@@ -1399,7 +1402,7 @@ class DecoderFamilies:
 [Pricing the decoder families]{.heading-3-inline}
 The three decoder families of @sec-brain-learned-representations differ in how they turn one observation into a chunk, and the machine's processor prices that difference. Suppose the intent-sized backbone, with its deployed INT4 weights, produced one fresh chunk of $\ActionChunkHorizon =$ `{python} ChunkSchedule.horizon_str` setpoints of `{python} IntentModelLatency.d_action_str` values each. Every family first pays the same compute-bound prefill of the observation, about `{python} DecoderFamilies.t_prefill_str`, and then the families part ways:
 
-* Binned autoregressive tokens need `{python} DecoderFamilies.n_binned_str` sequential decode steps, each rereading the backbone weights, for about `{python} DecoderFamilies.t_binned_str`.
+* Binned autoregressive decoding emits `{python} DecoderFamilies.n_binned_str` tokens. Prefill emits the first, and each of the remaining `{python} DecoderFamilies.n_decode_str` tokens requires another sweep of the backbone weights, for about `{python} DecoderFamilies.t_binned_str` in all.
 * FAST tokens cut the sequence to about `{python} DecoderFamilies.fast_tokens_str` tokens, the count its authors report per arm for a one-second chunk and therefore generous for this shorter chunk, about `{python} DecoderFamilies.t_fast_str`, still sequential.
 * A parallel head folds every action into one longer prefill, about `{python} DecoderFamilies.t_parallel_str`.
 * A $\pi_0$-sized action expert of `{python} DecoderFamilies.expert_mem_str` in 16-bit weights integrates `{python} StateOfPractice.pi0_steps_str` steps. Each step rereads the expert and the backbone's `{python} DecoderFamilies.prefix_kv_str` of cached keys and values rather than the backbone weights, about `{python} DecoderFamilies.t_step_str` per step on bandwidth, for about `{python} DecoderFamilies.t_expert_str` in all. @Sec-appendix-ml-diffusion derives the noise-prediction and flow-matching objectives these experts train on.
@@ -1630,7 +1633,7 @@ ax.annotate(
 _vla_pts = [
     (*_S.rob_by_model["PaLM-E"], "PaLM-E (562B)", (-90, -3)),
     (*_S.rob_by_model["RT-2"], "RT-2 (55B)", (-66, -4)),
-    (*_S.rob_by_model["OpenVLA"], "OpenVLA (7B)", (-78, -3)),
+    (*_S.rob_by_model["OpenVLA"], "OpenVLA (7B)", (-87, -3)),
     (*_S.rob_by_model["π0 (pi-zero)"], r"$\pi_0$ (3.3B)", (-54, -18)),
     (*_S.rob_by_model["Helix"], "Helix (7B)", (10, 14)),
     (*_S.rob_by_model["GR00T N1 2B"], "GR00T N1 (2.2B)", (16, -13)),
@@ -1657,7 +1660,7 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_vla_pts):
 
 _fast_pts = [
     (_S.act_year, _S.chunk_params, "ACT (80M)", (-52, 16)),
-    (*_S.rob_by_model["Octo-Base"], "Octo-Base (93M)", (-32, -26)),
+    (*_S.rob_by_model["Octo-Base"], "Octo-Base (93M)", (14, -36)),
     (_S.rob_by_model["π0 (pi-zero)"][0], _S.pi0_expert_params, r"$\pi_0$ Expert (300M)", (14, -3)),
     (_S.rob_by_model["Helix"][0], _S.helix_s1_params, "Helix S1 (80M)", (12, -12)),
 ]
@@ -1838,15 +1841,12 @@ class ActionChunkingLPDDR5:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, precision=0)
     chunk_params_str = fmt_params(chunk_params, precision=0)
-    bytes_per_param_str = fmt_int(bytes_per_param.magnitude)
     weight_mem_str = fmt_memory(weight_mem, unit=GB, precision=0)
     weight_mem_int4_str = fmt_memory(weight_mem_int4, unit=GB, precision=1)
     chunk_weight_mem_str = fmt_memory(chunk_weight_mem, unit=GB, precision=2)
     b_peak_str = fmt_bandwidth(b_peak, unit=GB / second, precision=0)
     b_sustained_str = fmt_bandwidth(b_sustained, unit=GB / second, precision=1)
-    dram_eff_pct_str = fmt_percent(bus_efficiency, precision=0, style="prose")
     t_stream_ms_str = fmt_latency(t_stream, unit=millisecond, precision=1)
-    f_single_str = fmt_frequency(f_single, unit=hertz, precision=1)
     chunk_horizon_str = fmt_int(chunk_horizon)
     chunk_step_str = fmt_latency(chunk_step, unit=millisecond, precision=0)
     chunk_span_str = fmt_latency(chunk_span, unit=millisecond, precision=0)
@@ -1857,7 +1857,6 @@ class ActionChunkingLPDDR5:
     chunk_rate_str = fmt_frequency(chunk_rate, unit=hertz, precision=0)
     chunk_latency_str = fmt_latency(chunk_latency, unit=millisecond, precision=0)
     kv_layers_str = fmt_int(kv_layers)
-    kv_hidden_str = fmt_int(kv_hidden, commas=False)
     cameras_str = fmt_int(cameras)
     patches_per_frame_str = fmt_int(patches_per_frame)
     visual_tokens_str = fmt_int(visual_tokens)
@@ -1866,7 +1865,6 @@ class ActionChunkingLPDDR5:
     history_rate_str = fmt_frequency(history_rate, unit=hertz, precision=0)
     kv_per_token_str = fmt_memory(kv_per_token, unit=MB, precision=2)
     kv_per_frame_str = fmt_memory(kv_per_frame, unit=MB, precision=1)
-    kv_history_visual_str = fmt_memory(kv_history_visual, unit=GB, precision=1)
     kv_per_step_str = fmt_memory(kv_per_step, unit=MB, precision=1)
     kv_history_str = fmt_memory(kv_history, unit=GB, precision=1)
     combined_mem_str = fmt_memory(combined_mem, unit=GB, precision=1)
@@ -1985,7 +1983,9 @@ class ConveyorChunkSizing:
     tau_ev = ev.horizon  # sqrt(2 (r_tol - e_0) / a_slip)
     chunk_period = ev.renewal_period
     open_loop = ev.age_at_replacement  # renewal period + inference
-    h_min = ev.min_supply_setpoints  # ceil(open_loop / step)
+    h_min = ev.min_supply_setpoints  # One setpoint per action interval.
+    min_points = h_min + 1  # Interpolation needs both endpoints.
+    last_waypoint = (chunk_horizon - 1) * chunk_step
     chunk_span = ev.chunk_span  # H x step
     drift_open_loop = ev.drift_at_replacement
     drift_full = ev.drift_at_chunk_end
@@ -1996,6 +1996,7 @@ class ConveyorChunkSizing:
     half = Scenarios.ConveyorMugEvidenceHorizonHalfRenewal.result  # sensitivity: half the renewal rate
     open_half = half.age_at_replacement
     h_min_half = half.min_supply_setpoints
+    min_points_half = h_min_half + 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_conv.to("m/s").magnitude - 0.20) < 1e-9, f"Conveyor speed drifted: {v_conv}")
@@ -2004,7 +2005,9 @@ class ConveyorChunkSizing:
     check(abs(open_loop.magnitude - 90.0) < 1e-9, f"Open-loop span drifted: {open_loop}")
     check(open_loop < tau_ev, "The open-loop span must sit inside the evidence horizon")
     check(h_min == 4, f"Minimum supply horizon drifted: {h_min}")
-    check(h_min * chunk_step >= open_loop, "The minimum supply must bridge the open-loop span")
+    check((h_min - 1) * chunk_step < open_loop <= h_min * chunk_step, "Count the intervals through replacement")
+    check((h_min_half - 1) * chunk_step < open_half <= h_min_half * chunk_step, "Count the half-rate intervals")
+    check(last_waypoint >= open_half > open_loop, "The last waypoint must cover both replacement times")
     check(chunk_horizon == 16, f"Chunk horizon drifted: {chunk_horizon}")
     check(abs(chunk_span.magnitude - 400.0) < 1e-9, f"Chunk span drifted: {chunk_span}")
     check(chunk_span > tau_ev, "The full chunk must outlast the evidence horizon (buffer, not plan)")
@@ -2025,14 +2028,15 @@ class ConveyorChunkSizing:
     chunk_latency_str = fmt_latency(chunk_latency, unit=millisecond, precision=0)
     open_loop_str = fmt_latency(open_loop, unit=millisecond, precision=0)
     h_min_str = fmt_int(h_min)
+    min_points_str = fmt_int(min_points)
+    min_points_half_str = fmt_int(min_points_half)
+    last_waypoint_str = fmt_latency(last_waypoint, unit=millisecond, precision=0)
     chunk_horizon_str = fmt_int(chunk_horizon)
     chunk_step_str = fmt_latency(chunk_step, unit=millisecond, precision=0)
     chunk_span_str = fmt_latency(chunk_span, unit=millisecond, precision=0)
     drift_open_loop_str = fmt_length(drift_open_loop, unit=millimeter, precision=1)
-    drift_full_str = fmt_length(drift_full, unit=millimeter, precision=0)
     margin_str = fmt_length(margin, unit=millimeter, precision=0)
     t_untracked_str = fmt_latency(t_untracked, unit=millisecond, precision=0)
-    err_full_str = fmt_length(err_full, unit=millimeter, precision=0)
     outlast_str = fmt_latency(round(outlast.magnitude) * millisecond, unit=millisecond, precision=0)
     chunk_rate_half_str = fmt_frequency(chunk_rate / 2, unit=hertz, precision=0)
     open_half_str = fmt_latency(open_half, unit=millisecond, precision=0)
@@ -2061,9 +2065,9 @@ ConveyorChunkSizing.tau_ev_rounded = ConveyorChunkSizing._tau_ev_rounded
 
 The split fixes how often each proposer renews. The moving target fixes how long each renewal stays true. At the pick station the arm takes the mug from a moving conveyor, and a chunk is useful only while the mug stays within the grasp tolerance $\PositionalTaskTolerance$ of where the chunk's evidence placed it, starting from the handle estimate's initial error $\InitialTrackingError$. Untracked, the belt's steady speed $\ConveyorSpeed$ uses up the margin $\PositionalTaskTolerance - \InitialTrackingError$ within the freshness deadline $\PositionErrorCeiling/\SpeedBound$ of @sec-body-measurement-freshness, here with $\PositionErrorCeiling = \PositionalTaskTolerance - \InitialTrackingError$ and $\SpeedBound = \ConveyorSpeed$. A tracker removes that steady motion. It is the memory stage of the pipeline, re-estimating the mug's position and velocity from each new frame, and a chunk computed from its estimate aims at where the mug will be if the belt keeps its speed. What that extrapolation cannot foresee is a change of speed after capture, the mug slipping on the belt at a residual acceleration $\SlipAccelerationBound$. The chunk's setpoints were fixed at its capture, so later frames do not correct them, and extrapolation over an evidence age $\Time$ drifts by $\tfrac{1}{2} \SlipAccelerationBound \Time^2$. Setting that drift equal to the margin gives the **evidence horizon**\index{Evidence horizon!definition} of the tracked mug, the longest time the evidence behind a chunk keeps the mug within tolerance, in @eq-brain-evidence-horizon:
 $$\EvidenceHorizon = \sqrt{\frac{2\,(\PositionalTaskTolerance - \InitialTrackingError)}{\SlipAccelerationBound}}$$ {#eq-brain-evidence-horizon}
-When inference meets the stated target and no further admission delay is charged, a chunk is replaced one renewal period plus one inference after the capture it was computed from, the reaction latency $\ChunkRenewalPeriod + \ProposerInferenceTime$ of @sec-brain-action-chunking. That span must fit inside $\EvidenceHorizon$, and the chunk must carry enough setpoints to bridge it, as @eq-brain-min-supply requires:
+When inference meets the stated target and no further admission delay is charged, a chunk is replaced one renewal period plus one inference after the capture it was computed from, the reaction latency $\ChunkRenewalPeriod + \ProposerInferenceTime$ of @sec-brain-action-chunking. That span must fit inside $\EvidenceHorizon$, and the chunk must supply motion throughout it. Counting one setpoint per complete action interval gives the minimum supply in @eq-brain-min-supply.
 $$\MinimumChunkSetpointCount = \left\lceil \frac{\ChunkRenewalPeriod + \ProposerInferenceTime}{\SetpointStepInterval} \right\rceil$$ {#eq-brain-min-supply}
-Together, @eq-brain-evidence-horizon and @eq-brain-min-supply distinguish the setpoint buffer a chunk carries from the duration its evidence remains valid. Notebook \ref{nbk-brain-conveyor-evidence-horizon} applies both bounds to the machine's schedule.
+An interval and a waypoint carry different information. If a setpoint specifies the action over the entire step, the count in @eq-brain-min-supply suffices. If the chunk contains only timestamped waypoints starting at capture, interpolation needs one more point to close the last interval. The permission path stops interpolating at the last waypoint (@sec-nervous-rate-interpolation). Neither representation extends the evidence horizon in @eq-brain-evidence-horizon. Notebook \ref{nbk-brain-conveyor-evidence-horizon} applies both bounds to the machine's schedule.
 
 ::: {#nbk-brain-conveyor-evidence-horizon .callout-notebook title="Buffer, not permission"}
 
@@ -2086,12 +2090,12 @@ Together, @eq-brain-evidence-horizon and @eq-brain-min-supply distinguish the se
 *Age at replacement and supply.* @eq-brain-min-supply and the drift over the evidence age since capture give
 `{python} ConveyorChunkSizing.open_loop_math`
 
-*The whole chunk.* Executed open-loop to its end, one chunk would carry the mug to
+*The whole chunk.* At the end of the nominal supply interval, the tracking error bound would reach
 `{python} ConveyorChunkSizing.full_math`
 
-*Sensitivity.* Renewing at `{python} ConveyorChunkSizing.chunk_rate_half_str` instead raises the age at replacement to `{python} ConveyorChunkSizing.open_half_str`, still inside $\EvidenceHorizon$, and $\MinimumChunkSetpointCount$ to `{python} ConveyorChunkSizing.h_min_half_str`.
+*Sensitivity.* Renewing at `{python} ConveyorChunkSizing.chunk_rate_half_str` instead raises the age at replacement to `{python} ConveyorChunkSizing.open_half_str`, still inside $\EvidenceHorizon$, and the minimum supply to `{python} ConveyorChunkSizing.h_min_half_str` intervals. Interpolation from capture requires `{python} ConveyorChunkSizing.min_points_half_str` waypoints.
 
-**Result**: Untracked, the mug leaves tolerance after `{python} ConveyorChunkSizing.t_untracked_str`, before the first replacement at `{python} ConveyorChunkSizing.open_loop_str`, so this schedule depends on the tracker. Tracked, the evidence holds for about `{python} ConveyorChunkSizing.tau_ev_str`: `{python} ConveyorChunkSizing.h_min_str` setpoints bridge each renewal, and the `{python} ConveyorChunkSizing.open_loop_str` evidence age at replacement permits drift of only `{python} ConveyorChunkSizing.drift_open_loop_str`. The `{python} ConveyorChunkSizing.chunk_span_str` chunk outlasts its evidence by `{python} ConveyorChunkSizing.outlast_str`.
+**Result**: Untracked, the mug leaves tolerance after `{python} ConveyorChunkSizing.t_untracked_str`, before the first replacement at `{python} ConveyorChunkSizing.open_loop_str`, so this schedule depends on the tracker. With tracking, the evidence holds for about `{python} ConveyorChunkSizing.tau_ev_str`. Covering the `{python} ConveyorChunkSizing.open_loop_str` from capture to replacement takes `{python} ConveyorChunkSizing.h_min_str` intervals, or `{python} ConveyorChunkSizing.min_points_str` waypoints for interpolation. The drift bound at replacement is about `{python} ConveyorChunkSizing.drift_open_loop_str`. The nominal `{python} ConveyorChunkSizing.chunk_span_str` supply outlasts its evidence by `{python} ConveyorChunkSizing.outlast_str`. Even the last of the `{python} ConveyorChunkSizing.chunk_horizon_str` waypoints, dated `{python} ConveyorChunkSizing.last_waypoint_str` after capture, lies beyond that evidence horizon.
 
 **Systems insight**: The chunk is sized for supply, not for execution. Its tail beyond $\EvidenceHorizon$ keeps setpoints flowing if a renewal slips, but it is not permission to finish the motion, because the drift it would carry the arm through cannot be taken back once the gripper closes on the wrong place. The permission path therefore ages each chunk's evidence against $\EvidenceHorizon$, and when renewal stops, the chunk lease, not the chunk length, bounds how far the arm may keep going.
 
@@ -2191,7 +2195,7 @@ class ProposerInterface:
     chunk_params_str = fmt_params(chunk_params, precision=0)
 ```
 
-Whether the permission path can audit the slow intent model's goal alongside the fast chunk policy's trajectory depends on what crosses the interface between the two tiers. That two-tier split is not peculiar to this machine. Helix runs a `{python} StateOfPractice.helix_s2_params_str`-parameter vision-language model at `{python} StateOfPractice.helix_s2_lo_num_str` to `{python} StateOfPractice.helix_s2_hi_str` above an `{python} StateOfPractice.helix_s1_params_str`-parameter policy at `{python} StateOfPractice.helix_s1_rate_str` [@figureai2025helix], and GR00T N1 runs its vision-language model at `{python} StateOfPractice.gr00t_s2_rate_str` above a flow-matching transformer at `{python} StateOfPractice.gr00t_s1_rate_str` [@bjorck2025gr00t]. Across these and other published designs (@tbl-03-state-of-practice), the reported rates bracket the machine's own `{python} IntentModelLatency.rate_str` and `{python} ActionChunkingLPDDR5.chunk_rate_str`. What separates them is less their rates than what the slow model hands the fast one, and that choice decides what the permission path can check.
+Whether the permission path can audit the slow intent model's goal alongside the fast chunk policy's trajectory depends on what crosses the interface between the two tiers. That two-tier split is not peculiar to this machine. Helix runs a `{python} StateOfPractice.helix_s2_params_str`-parameter vision-language model at `{python} StateOfPractice.helix_s2_lo_num_str` to `{python} StateOfPractice.helix_s2_hi_str` above an `{python} StateOfPractice.helix_s1_params_str`-parameter policy at `{python} StateOfPractice.helix_s1_rate_str` [@figureai2025helix], and GR00T N1 runs its vision-language model at `{python} StateOfPractice.gr00t_s2_rate_str` above a flow-matching transformer at `{python} StateOfPractice.gr00t_s1_rate_str` [@bjorck2025gr00t]. Both designs report higher rates at each tier than the running machine's `{python} IntentModelLatency.rate_str` intent model and `{python} ActionChunkingLPDDR5.chunk_rate_str` chunk policy (@tbl-03-state-of-practice). What separates them is less their rates than what the slow model hands the fast one, and that choice decides what the permission path can check.
 
 Deployed systems use three kinds of interface between the two tiers. With a *latent vector*, Helix's slow model passes a single continuous latent that conditions the fast policy [@figureai2025helix], and GR00T N1's policy attends to token embeddings taken from an intermediate layer of its vision-language model [@bjorck2025gr00t]. Because a latent is trained end to end, it carries whatever the fast policy finds useful and costs no decoding. Other architectures pass a *language subtask*: $\pi_{0.5}$ first predicts the next subtask as text and then generates actions conditioned on it [@black2025pi05], while the orchestrating model of Gemini Robotics 1.5 sends its action model natural-language step instructions [@geminirobotics2025gemini15]. Still others emit an explicit *geometric target*, as in Gemini Robotics-ER, which predicts points, two- and three-dimensional boxes, trajectories, and grasps with coordinates in the scene [@geminirobotics2025].
 
@@ -2253,7 +2257,7 @@ Before analyzing runtime failure modes, check that you can separate what a chunk
 
 - [ ] **Amortization vs. renewal**: Can you explain why a chunk cuts the intent model's weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str` yet leaves each fresh intent-model chunk several renewal periods late, and why that forces a second proposer?
 - [ ] **KV cache growth**: Can you use @eq-brain-kv-cache to size the cache for a retained history, and explain why reading that cache competes with current sensor transfers on the same bus?
-- [ ] **Supply vs. validity**: Can you explain why a chunk must carry at least $\MinimumChunkSetpointCount$ setpoints to bridge one renewal, why the evidence age of motion from one observation must stay inside $\EvidenceHorizon$, and why the remaining setpoints are a buffer rather than a plan?
+- [ ] **Supply vs. validity**: Can you explain why $\MinimumChunkSetpointCount$ action intervals require an additional endpoint when the chunk supplies only waypoints, why the evidence age of motion from one observation must stay inside $\EvidenceHorizon$, and why the remaining setpoints are a buffer rather than a plan?
 - [ ] **Slip estimate**: If residual slip on the conveyor quadrupled, by what factor would @eq-brain-evidence-horizon shrink $\EvidenceHorizon$, and would the `{python} ConveyorChunkSizing.open_loop_str` age at replacement still fit inside it?
 
 :::
@@ -2468,7 +2472,7 @@ Learned representations give the mobile manipulator what hand-authored geometry 
 | $\ArithmeticIntensity = \text{FLOPs}/\text{bytes transferred}$                                                                                                                                                                   | Arithmetic intensity vs. the processor ridge point, determining whether a workload phase is bandwidth-bound or compute-bound (batch-1 decode sits near one FLOP per byte; prefill approaches $\SequenceLength$ FLOPs per byte) | @eq-brain-arithmetic-intensity |
 | $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | The latency of a complete evaluation, combining compute-bound prefill with bandwidth-bound decode sweeps; weight-only quantization reduces only the second term                                                                | @eq-brain-eval-latency         |
 | $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | The memory capacity occupied and reread by retained context, scaling linearly with the preserved token sequence length                                                                                                         | @eq-brain-kv-cache             |
-| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | The minimum setpoint count an action chunk must deliver to keep actuators supplied across a complete replanning and inference cycle                                                                                            | @eq-brain-min-supply           |
+| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement. Interpolating between waypoints requires one additional endpoint                                                                                                         | @eq-brain-min-supply           |
 | $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | The evidence horizon during which target tracking remains within physical tolerance; the total latency span $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit inside this limit                                          | @eq-brain-evidence-horizon     |
 
 : **Key equations of the cognitive brain**: The bounds that price a learned proposer on the machine's processor and size its chunks against a moving target, with the place each is derived. {#tbl-03-key-equations tbl-colwidths="[36,46,18]"}
@@ -2476,8 +2480,8 @@ Learned representations give the mobile manipulator what hand-authored geometry 
 ::: {.callout-takeaways title="Learned proposers and deliberation limits"}
 
 * **Memory traffic and arithmetic both bound fresh inference**: When an evaluation cycle streams nonresident weights from memory, the total weight footprint and sustained memory bandwidth establish a hard latency floor. Fetching the intent model's `{python} ActionChunkingLPDDR5.weight_mem_str` of FP16 weights requires `{python} ActionChunkingLPDDR5.t_stream_ms_str`. Input token prefill operates in the compute-bound regime, whereas per-token autoregressive decoding is bandwidth-bound. Even with INT4 weights, a single evaluation therefore consumes approximately `{python} IntentModelLatency.total_int4_str`, supporting the selected intent renewal rate of `{python} IntentModelLatency.rate_str`, which is far too slow to drive real-time actuator chunk renewal directly.
-* **Chunking supplies motion without refreshing evidence**: Generating a chunk of `{python} ActionChunkingLPDDR5.chunk_horizon_str` setpoints from one chunk-policy evaluation supplies `{python} ActionChunkingLPDDR5.chunk_span_str` of candidate motion, of which the machine executes only one `{python} ChunkSchedule.t_replan_str` renewal period before the next chunk replaces it. Although chunking amortizes memory bus traffic across waypoints, the robot executes that motion without incorporating new visual evidence until the subsequent policy evaluation completes.
-* **Supply and validity bound different horizons**: In the conveyor pick task, actuator continuity requires a minimum supply horizon of `{python} ConveyorChunkSizing.h_min_str` setpoints to bridge neural renewal intervals, whereas target drift constrains the sensory evidence horizon to approximately `{python} ConveyorChunkSizing.tau_ev_str`. A deeper queue of setpoints cannot extend that validity. A setpoint stays eligible only while the evidence behind it holds and the active chunk lease runs, and when renewal stops, the chunk lease bounds how far the arm continues.
+* **Chunking supplies motion without refreshing evidence**: Generating a chunk of `{python} ActionChunkingLPDDR5.chunk_horizon_str` setpoints from one chunk-policy evaluation gives a nominal supply span of `{python} ActionChunkingLPDDR5.chunk_span_str`, of which the machine executes only one `{python} ChunkSchedule.t_replan_str` renewal period before the next chunk replaces it. Although chunking amortizes memory bus traffic across waypoints, the robot executes that motion without incorporating new visual evidence until the subsequent policy evaluation completes.
+* **Supply and validity bound different horizons**: In the conveyor pick task, the chunk must cover `{python} ConveyorChunkSizing.h_min_str` action intervals through replacement, requiring `{python} ConveyorChunkSizing.min_points_str` waypoints for interpolation, whereas target drift constrains the sensory evidence horizon to approximately `{python} ConveyorChunkSizing.tau_ev_str`. A deeper queue of setpoints cannot extend that validity. A setpoint stays eligible only while the evidence behind it holds and the active chunk lease runs, and when renewal stops, the chunk lease bounds how far the arm continues.
 * **Retained context competes with current sensing**: Retaining the hypothetical five-second history at the stated sampling rate occupies `{python} ActionChunkingLPDDR5.kv_history_str` of key-value cache memory. Because storing and rereading past attention state directly contends for DRAM bandwidth with incoming sensory observations and proposal generation, temporal context retention must be explicitly managed within the system timing and memory budget.
 * **Proposer interfaces dictate runtime verifiability**: An opaque latent embedding passed from a high-level intent model to a low-level policy cannot be cross-referenced with measured workspace geometry or aged against target drift. Conversely, an explicit Cartesian target pose accompanied by an observation timestamp provides a checkable contract. This auditable geometric interface allows the machine's permission path to enforce its intent lease alongside the high-rate chunk lease.
 * **Reported confidence requires independent physical validation**: A softmax probability or normalized confidence score emitted by a learned model cannot guarantee physical execution success under real-world distribution shift. While calibration validates score reliability across known operating regimes, runtime safety demands independent geometric constraints, kinematic limits, and physical contact monitoring.

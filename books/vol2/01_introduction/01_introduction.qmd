@@ -412,7 +412,7 @@ Subsequent landmarks pushed cluster scale still further. PaLM\index{PaLM!TPU sca
 | **AlexNet**              |   2012   |           `{python} LandmarkTrainingRuns.alexnet_gpus_str`          |        `{python} LandmarkTrainingRuns.alexnet_days_range_str`       |       ~`{python} TrainingComputeLandmarks.alexnet_flops_oom_math`       |
 | **BERT-Large**           |   2018   |            `{python} LandmarkTrainingRuns.bert_tpus_str`            |            `{python} LandmarkTrainingRuns.bert_days_str`            |         ~`{python} TrainingComputeLandmarks.bert_flops_oom_math`        |
 | **GPT-3**                |   2020   |   `{python} Gpt3TrainingScenario.gpt3_accelerators_str` (run est.)  |            ~`{python} Gpt3TrainingScenario.gpt3_days_str`           |          `{python} Gpt3TrainingScenario.gpt3_training_ops_str`          |
-| **PaLM**                 |   2022   |            `{python} LandmarkTrainingRuns.palm_tpus_str`            |            ~`{python} LandmarkTrainingRuns.palm_days_str`           |         ~`{python} TrainingComputeLandmarks.palm_flops_oom_math`        |
+| **PaLM**                 |   2022   |         `{python} LandmarkTrainingRuns.palm_tpus_str` (peak)        |            ~`{python} LandmarkTrainingRuns.palm_days_str`           |         ~`{python} TrainingComputeLandmarks.palm_flops_oom_math`        |
 | **GPT-4-class scenario** |   2023   | `{python} Gpt4TrainingScenario.gpt4_gpus_approx_str` (illustrative) | `{python} Gpt4TrainingScenario.gpt4_days_approx_str` (illustrative) | ~`{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` scenario |
 
 : **Training Compute Evolution**: Growth in hardware scale and training duration across published landmarks and an illustrative GPT-4-class scenario, showing why distributed systems become central as training budgets move from `{python} TrainingComputeLandmarks.alexnet_flops_oom_math`-scale to the largest training runs. {#tbl-training-compute-evolution}
@@ -812,7 +812,7 @@ At the scale of thousands of GPUs, failure modes appear that a single GPU never 
 *A 25,000-GPU job fails 25,000 times as often as one GPU.*
 :::
 
-The interruption cadence follows from simple arithmetic. Consider a hypothetical GPT-4-class training run on `{python} Gpt4TrainingScenario.hw_name_str` hardware, a cluster of `{python} Gpt4TrainingScenario.gpt4_gpus_str` running for `{python} Gpt4TrainingScenario.gpt4_days_str`, values that follow a third-party estimate [@semianalysisGPT4] rather than an OpenAI disclosure [@openai2023gpt4]. With an assumed per-GPU mean time to failure (MTTF)\index{MTTF!per component} of `{python} Gpt4TrainingScenario.gpu_mtbf_hours_str` and independent failures, the system mean time between failures (MTBF)\index{MTBF!system} is the per-GPU MTTF divided by the GPU count, about `{python} Gpt4TrainingScenario.mtbf_hours_str`, or roughly `{python} Gpt4TrainingScenario.cluster_fail_day_str` interruptions per day.
+The interruption cadence follows from simple arithmetic. Consider a hypothetical GPT-4-class training run on `{python} Gpt4TrainingScenario.hw_name_str` hardware, a cluster of `{python} Gpt4TrainingScenario.gpt4_gpus_str` running for `{python} Gpt4TrainingScenario.gpt4_days_str`, values that follow a third-party estimate [@semianalysisGPT4] rather than an OpenAI disclosure [@openai2023gpt4]. With an assumed per-GPU mean time to failure (MTTF)\index{MTTF!per component} of `{python} Gpt4TrainingScenario.gpu_mtbf_hours_str` and independent, exponentially distributed GPU lifetimes, the system mean time between failures (MTBF)\index{MTBF!system} is the per-GPU MTTF divided by the GPU count, about `{python} Gpt4TrainingScenario.mtbf_hours_str`, or roughly `{python} Gpt4TrainingScenario.cluster_fail_day_str` interruptions per day of operation.
 
 ::: {.column-margin .margin-pointer}
 ↪ The failure-rate arithmetic that turns a per-device MTTF into a job's interruption cadence, checked against production failure records, is developed in @sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef.
@@ -1679,7 +1679,7 @@ class KaplanFits:
     c_per_ns = flops_per_param_token * batch_tokens / pf_day  # PF-days per parameter-step
     losses = _kaplan_loss(fit, b_fit, batch_tokens, params_grid[:, None], steps[None, :])  # one row per model size
     compute_pf_days = c_per_ns * params_grid[:, None] * steps[None, :]
-    env_c = np.logspace(-5.4, 1.2, 160)
+    env_c = np.geomspace(compute_pf_days.min(), compute_pf_days.max(), 240)
     env_loss = _kaplan_envelope(fit, b_fit, batch_tokens, env_c, np.logspace(2.5, 11, 800), min_steps, max_steps, c_per_ns)
     env_ok = np.isfinite(env_loss) & (env_loss <= 8.8)
     # Fraction of its full run at which each model reaches the envelope.
@@ -1689,7 +1689,8 @@ class KaplanFits:
     check(batch_tokens == 2**19, "Kaplan's default batch is 2^19 tokens")
     check(6.0 < losses[0][-1] < 7.5 and 2.2 < losses[-1][-1] < 2.6, "Plateaus run from about 6.8 nats (10^3) to about 2.5 (10^9)")
     check(losses.max() < 9.0 and losses.min() > 2.0, f"All curve points must fit inside ylim(2.0, 9.0), got [{losses.min():.2f}, {losses.max():.2f}]")
-    check(max(touch_fraction[3:]) < 0.5, f"Larger models reach the envelope well before the end of training, got {touch_fraction}")
+    check(env_ok.all(), "The frontier must cover every model's compute range.")
+    check(max(touch_fraction) < 0.5, f"Every model reaches the envelope well before the end of training, got {touch_fraction}")
     check(abs(pf_day - 8.64e19) < 1e15, f"One PF-day must equal 8.64e19 FLOPs, got {pf_day:.3e}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1937,7 +1938,7 @@ for _v, _c, _lab in (
 ):
     a2.scatter([_F.gopher_flops], [_v], color=COLORS[_c], s=30, zorder=5)
     a2.annotate(_lab, (_F.gopher_flops, _v), textcoords="offset points", xytext=(-8, 2), ha="right", va="bottom", fontsize=9, color=COLORS[_c])
-a2.text(3e18, 6e9, "optimal tokens", ha="left", va="bottom", fontsize=9, color=COLORS["GreenLine"], rotation=0)
+a2.text(3e18, 2.6e10, "optimal tokens", ha="left", va="bottom", fontsize=9, color=COLORS["GreenLine"], rotation=0)
 a2.text(3e19, 2.5e8, "optimal parameters", ha="left", va="top", fontsize=9, color=COLORS["BlueLine"], rotation=0)
 a2.set_xscale("log")
 a2.set_yscale("log")
@@ -2494,7 +2495,7 @@ Scaling laws set how much work a frontier run must perform, but a cluster sized 
 
 ### The reliability gap {#sec-vol2-introduction-reliability-gap}
 
-A server node that is unavailable for less than an hour a year seems dependable in isolation, yet an unreplicated synchronous job spanning `{python} Gpt4TrainingScenario.gpt4_gpus_count_str` GPUs can advance only while every required device is healthy at the same instant. This divergence opens the **reliability gap**\index{Reliability gap!definition}: high component reliability in isolation does not ensure that every component required by an unreplicated job will be available simultaneously. The scale moment measured the gap as a rate, how often the job is interrupted; availability measures it as a probability, how likely it is that every required component is up at a given instant. Both views rest on the same independence assumption and degrade the same way as the job grows. For an unreplicated job of any size, @eq-reliability-gap multiplies the component availabilities under an independence assumption to give the probability that all required components are available at the same instant ($\JobAvailability$):
+A server node that is unavailable for less than an hour a year seems dependable in isolation, yet an unreplicated synchronous job spanning `{python} Gpt4TrainingScenario.gpt4_gpus_count_str` GPUs can advance only while every required device is healthy at the same instant. This divergence opens the **reliability gap**\index{Reliability gap!definition}: high component reliability in isolation does not ensure that every component required by an unreplicated job will be available simultaneously. The scale moment measured the gap as a rate, how often the job is interrupted; availability measures it as a probability, how likely it is that every required component is up at a given instant. Under the model of independent devices with identical constant failure rates, the interruption rate grows linearly with device count, while the probability of simultaneous availability falls exponentially. For an unreplicated job of any size, @eq-reliability-gap multiplies the component availabilities under an independence assumption to give the probability that all required components are available at the same instant ($\JobAvailability$):
 
 $$ \JobAvailability= (\ComponentAvailability)^{\RequiredComponentCount}$$ {#eq-reliability-gap}
 
@@ -2646,7 +2647,7 @@ ax.annotate(
     f'{y_large_lo:.4f}%',
     (n_large, y_large_lo),
     textcoords='offset points',
-    xytext=(0, 9),
+    xytext=(-8, 9),
     ha='center',
     va='bottom',
     fontsize=9.5,

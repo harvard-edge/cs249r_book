@@ -1606,11 +1606,11 @@ class CNNSharing:
     check(reduction > 5000, f"Narrative claim: ~5000x parameter reduction, got {reduction:.1f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mlp_input_pixels_str = fmt_count(mlp_img_params, label="input pixel")
+    mlp_input_pixels_str = fmt_count(mlp_img_params, label="input channel value")
     cnn_filter_params_str = fmt_count(cnn_filter_params, label="parameter", commas=False)
 ```
 
-Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a $224{\times}224$ RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a $3{\times}3$ filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all $224{\times}224$ spatial positions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
+Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a $224{\times}224$ RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a $3{\times}3$ filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all $224{\times}224$ spatial positions with unit stride and padding that preserves the image dimensions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
 
 Equivariance also increases sample efficiency, reducing training pipeline overhead. When a network updates a filter to recognize a feature at one coordinate, parameter sharing ensures that the feature is recognized across all spatial coordinates simultaneously. The model does not require separate training examples to learn the same feature at different pixel offsets, functioning as structural data augmentation. This sample efficiency reduces the total training iterations, dataset storage, and host-to-device I/O bandwidth required to reach target accuracy.
 
@@ -1919,6 +1919,7 @@ CNNs succeed because they match the structure of image data. Verify you understa
 
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, fmt, fmt_flops, fmt_params, check, fmt_percent
+from mlsysim.physics.layers import calc_resnet_bottleneck_macs
 
 class CNNLighthouseProfile:
     """Local quantitative recap for ResNet-50 and MobileNetV2 profile tables."""
@@ -1936,14 +1937,20 @@ class CNNLighthouseProfile:
     mobilenet_fp32 = mobilenet.size_in_bytes(BYTES_FP32)
     mobilenet_size_ratio = resnet.parameters.to(param).magnitude / mobilenet.parameters.to(param).magnitude
     mobilenet_flops_ratio = (resnet.inference_flops / mobilenet.inference_flops).to("").magnitude
-    resnet_3x3_share_pct = Scenarios.ResNet50ConvKernelShare.share * 100
+    # Match the registry's torchvision variant, which downsamples in the 3x3 convolution.
+    resnet_macs = calc_resnet_bottleneck_macs(stride_on_3x3=True)
+    resnet_1x1_share = resnet_macs["1x1"] / resnet_macs["total"]
+    resnet_3x3_share = resnet_macs["3x3"] / resnet_macs["total"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(resnet_gflops - 8.2 * GFLOPs) <= 0.1 * GFLOPs, f"Expected ResNet-50 around 8.2 GFLOPs, got {resnet_gflops.to(GFLOPs).magnitude:.1f}.")
     check(
         10 <= mobilenet_flops_ratio <= 20, f"Expected MobileNetV2 to use roughly an order of magnitude fewer FLOPs, got {mobilenet_flops_ratio:.1f}x."
     )
-    check(45 <= resnet_3x3_share_pct <= 50, f"Expected 3x3 convolutions to be about half of ResNet-50 MACs, got {resnet_3x3_share_pct:.1f}%.")
+    check(
+        abs(2 * resnet_macs["total"] * flop - resnet_gflops) < 0.05 * GFLOPs, "Kernel counts must reproduce the displayed FLOPs at two FLOPs per MAC."
+    )
+    check(resnet_1x1_share > 0.5 > resnet_3x3_share, "The 1x1 convolutions should account for most of the MACs.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
@@ -1954,7 +1961,8 @@ class CNNLighthouseProfile:
     mobilenet_fp32_mb_str = fmt_memory(mobilenet_fp32, unit=MB, commas=True)
     mobilenet_size_ratio_mult_str = fmt_multiple(mobilenet_size_ratio, precision=1, commas=True)
     mobilenet_flops_ratio_mult_str = fmt_multiple(mobilenet_flops_ratio, precision=1, commas=True)
-    resnet_3x3_share_pct_str = fmt_percent(round(resnet_3x3_share_pct) / 100, precision=0, commas=False, style='symbol')
+    resnet_1x1_share_pct_str = fmt_percent(resnet_1x1_share, precision=1, commas=False, style='symbol')
+    resnet_3x3_share_pct_str = fmt_percent(resnet_3x3_share, precision=1, commas=False, style='symbol')
 ```
 
 These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016]\index{ResNet-50}, which anchors the chapter's compute-intensive vision lighthouse. The Residual Network (ResNet) addressed the degradation problem in deep plain networks, where adding layers could increase training error despite sufficient capacity. By introducing skip connections\index{Skip connection!gradient flow}, shortcut paths that add a block's input directly to its output and so give gradients a route around each block (developed in @sec-network-architectures-making-depth-trainable), it enabled networks of 50, 100, or even 1,000 layers. The ResNet architecture won the ImageNet 2015 competition (with 152-layer models), and ResNet-50 has become a widely used backbone and benchmark workload for computer vision.
@@ -1968,13 +1976,13 @@ These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016
 \renewcommand{\arraystretch}{1.2}
 ```
 
-| **Property**    | **Value**                                                           | **System Implication**                                                                                                                     |
-|:----------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|
-| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                 | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                     |
-| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` $(224{\times}224)$ | $3{\times}3$ convolutions are the largest single kernel class at roughly `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str` of MACs. |
-| **Constraint**  | Compute-heavy when batched                                          | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.           |
-| **Bottleneck**  | FP Throughput                                                       | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                           |
-| **Profile**     | High effective arithmetic intensity under reuse                     | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                        |
+| **Property**    | **Value**                                                           | **System Implication**                                                                                                                                                                                                                                 |
+|:----------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                 | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                                                                                                                                 |
+| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` $(224{\times}224)$ | With the downsampling stride on the $3{\times}3$ convolution, $1{\times}1$ kernels account for `{python} CNNLighthouseProfile.resnet_1x1_share_pct_str` of MACs and $3{\times}3$ kernels for `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str`. |
+| **Constraint**  | Compute-heavy when batched                                          | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.                                                                                                                       |
+| **Bottleneck**  | FP Throughput                                                       | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                                                                                                                                       |
+| **Profile**     | High effective arithmetic intensity under reuse                     | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                                                                                                                                    |
 
 : **ResNet-50 Systems Profile**: Quantitative properties of the vision lighthouse and their system consequences. Under batched convolutional reuse, ResNet-50 has high effective arithmetic intensity and is typically compute-bound, so peak FP throughput on Tensor Cores often sets the ceiling before memory bandwidth does. {#tbl-nn-architectures-resnet50-profile tbl-colwidths="[14,22,64]"}
 
@@ -2112,9 +2120,9 @@ The chain rule, whose layer-by-layer Jacobian form appears in @sec-neural-comput
 $$
 \frac{\partial \LossFunction}{\partial \WeightMatrix^{(1)}} = \frac{\partial \LossFunction}{\partial \ActivationVector^{(\LayerCount)}} \cdot \frac{\partial \ActivationVector^{(\LayerCount)}}{\partial \PreactivationVector^{(\LayerCount)}} \cdot \frac{\partial \PreactivationVector^{(\LayerCount)}}{\partial \ActivationVector^{(\LayerCount-1)}} \cdot \ldots \cdot \frac{\partial \PreactivationVector^{(2)}}{\partial \ActivationVector^{(1)}} \cdot \frac{\partial \ActivationVector^{(1)}}{\partial \PreactivationVector^{(1)}} \cdot \frac{\partial \PreactivationVector^{(1)}}{\partial \WeightMatrix^{(1)}}
 $$
-where $\PreactivationVector^{(\LayerIndex)}$ represents the preactivation and $\ActivationVector^{(\LayerIndex)} = \SigmoidFunction(\PreactivationVector^{(\LayerIndex)})$ the postactivation output of layer $\LayerIndex$, written here with the sigmoid activation $\SigmoidFunction$. Each layer contributes both a weight transformation and an activation derivative $\SigmoidFunction'(\PreactivationVector^{(\LayerIndex)})$. With sigmoid activations, whose derivative peaks at 0.25 (@sec-neural-computation-sigmoid-a98f), the activation-derivative factors alone contribute at most $(0.25)^{\LayerCount}$ along a path. The full gradient also depends on the intervening weight matrices; when their transformations do not offset this attenuation, early layers receive negligible updates. Exploding gradients\index{Exploding gradient problem} are the destabilizing counterpart, in which per-layer gains above one compound exponentially with depth and training diverges rather than stalls (@sec-neural-computation-parameter-initialization-5d1a).
+where $\PreactivationVector^{(\LayerIndex)}$ represents the preactivation and $\ActivationVector^{(\LayerIndex)} = \SigmoidFunction(\PreactivationVector^{(\LayerIndex)})$ the postactivation output of layer $\LayerIndex$, written here with the sigmoid activation $\SigmoidFunction$. Each layer contributes both a weight transformation and an activation derivative $\SigmoidFunction'(\PreactivationVector^{(\LayerIndex)})$. With sigmoid activations, whose derivative peaks at 0.25 (@eq-sigmoid), the activation-derivative factors alone contribute at most $(0.25)^{\LayerCount}$ along a path. The full gradient also depends on the intervening weight matrices; when their transformations do not offset this attenuation, early layers receive negligible updates. Exploding gradients\index{Exploding gradient problem} are the destabilizing counterpart, in which per-layer gains above one compound exponentially with depth and training diverges rather than stalls (@sec-neural-computation-parameter-initialization-5d1a).
 
-ReLU\index{ReLU} removes the activation's share of this decay, since its derivative is one on active paths (@sec-neural-computation-relu-7184), and that change made networks of 10–20 layers trainable. Even so, units can still die\index{Dead neuron}\index{ReLU!dead neuron}, the dying ReLU problem of that section, and ReLU does nothing to control how much each weight matrix shrinks or stretches the gradient vector passing through it, so the weights continue to attenuate or amplify gradients across depth. On CIFAR-10, the original ResNet study showed that a 56-layer plain network had higher training and test error than a 20-layer plain network throughout training [@he2016]. Because the deeper network was worse on the *training* set, the failure was an optimization barrier, not overfitting.
+ReLU\index{ReLU} removes the activation's share of this decay, since its derivative is one on active paths (@eq-relu), and that change made networks of 10–20 layers trainable. Even so, units can still die\index{Dead neuron}\index{ReLU!dead neuron}, the dying ReLU problem of that section, and ReLU does nothing to control how much each weight matrix shrinks or stretches the gradient vector passing through it, so the weights continue to attenuate or amplify gradients across depth. On CIFAR-10, the original ResNet study showed that a 56-layer plain network had higher training and test error than a 20-layer plain network throughout training [@he2016]. Because the deeper network was worse on the *training* set, the failure was an optimization barrier, not overfitting.
 
 A residual block\index{Residual learning} gives the gradient a direct path back through its input\index{Gradient!flow in residual networks}. @Eq-residual adds the identity path $\LayerInputVector$ to the residual mapping $\ResidualFunction(\LayerInputVector)$:
 $$
@@ -3874,7 +3882,7 @@ class ContextMemoryCrossings:
     score_crossing_tokens_str = fmt_count(round(score_crossing, -3), precision=0, commas=True, label="token")
 ```
 
-For one model shape, the three memory regimes diverge sharply as context grows (@fig-context-memory). The weights do not grow with context at all, the KV cache grows linearly with every token a request keeps, and materialized attention scores grow with the square of the context. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill an accelerator near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why serving systems size the cache per request and training kernels never materialize the scores.
+For one model shape, the three memory regimes diverge sharply as context grows (@fig-context-memory). The weights do not grow with context at all, the KV cache grows linearly with every token a request keeps, and materialized attention scores grow with the square of the context. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill an accelerator near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why serving systems size the cache per request. For long contexts, tiled attention kernels compute scores in blocks and avoid storing the full score matrix in device memory.
 
 ::: {#fig-context-memory fig-env="figure" fig-pos="htb" fig-cap="**Three Memory Regimes of a Long Context**: Memory against context length for a model with GPT-2 XL's shape (48 layers, width 1,600, 25 heads) in FP16, evaluated past its trained context to expose the scaling. The weights are fixed, the KV cache that serving keeps for one request grows linearly, and a single layer's materialized attention scores grow quadratically. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill one accelerator's device memory near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why tiled attention avoids materializing them." fig-alt="Log-log plot of memory in gigabytes against context length from 512 to 128K tokens. A flat blue line marks FP16 weights near 3 GB. An orange line for one request's KV cache rises linearly and crosses the weights near 10K tokens. A dashed red line for one layer's materialized scores rises quadratically and crosses a dotted line for one accelerator's device memory near 41K tokens."}
 
@@ -4743,7 +4751,7 @@ The parameter and activation columns of @tbl-nn-architectures-machine-demands de
 
 Random access\index{Memory access!random}, the third pattern, characterizes the DLRM row. Sparse IDs index arbitrary rows across multi-gigabyte tables, so the next row cannot be predicted from the last, the memory system cannot fetch it early, and each lookup waits out the full memory latency unless many concurrent requests are in flight. Caching the popular rows is what reduces those off-chip waits. Attention is not random access despite its content-dependent weights, because its queries, keys, and values sit in contiguous tensors that tiled kernels stream through on-chip SRAM.
 
-Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the $784{\times}128$ reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Production-width layers of tens of megabytes do not, which is why unbatched MLP inference and transformer decode stream their weights from off-chip memory on every request. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
+Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the $784{\times}128$ reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
 
 ::: {.column-margin}
 ![](images/svg/vol1_nn_architectures_margin_004.svg){width="100%" fig-alt="Two horizontal log-scale energy bars labeled DRAM 640 pJ and FP32 multiply 3.7 pJ, with the DRAM bar much longer."}
@@ -5240,6 +5248,7 @@ class WildlifeModelSizing:
     resnet_latency = (resnet.inference_flops / edge_int8_rate).to(second)
     mnv1_fp32 = mnv1.size_in_bytes(BYTES_FP32)
     mnv1_int8 = mnv1.size_in_bytes(BYTES_INT8)
+    mnv1_latency = (mnv1.inference_flops / edge_int8_rate).to(millisecond)
     mnv2_fp32 = mnv2.size_in_bytes(BYTES_FP32)
     mnv2_int8 = mnv2.size_in_bytes(BYTES_INT8)
     single_feature_map_memory = (act_dim * act_dim * activation_channels * BYTES_INT8).to(byte)
@@ -5250,6 +5259,7 @@ class WildlifeModelSizing:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(compute_latency < target_latency, "MobileNetV2 estimated latency must meet the 500 ms target.")
+    check(mnv1_int8 < model_budget and mnv1_latency > target_latency, "MobileNetV1 must fit the weight budget but miss the deadline.")
     check(resnet_latency > target_latency, "ResNet-50 should miss the latency target on this SoC.")
     check(mnv2_int8 < model_budget, "MobileNetV2 INT8 weights must fit the weight budget.")
     check(memory_screen_subtotal < edge_ram, "Single-tensor memory screen must fit in RAM.")
@@ -5264,6 +5274,7 @@ class WildlifeModelSizing:
     mnv1_mflop_str = fmt_flops(mnv1.inference_flops, unit=MFLOPs, precision=0, commas=False)
     mnv1_fp32_mb_str = fmt_memory(mnv1_fp32, unit=MB, precision=1, commas=False)
     mnv1_int8_mb_str = fmt_memory(mnv1_int8, unit=MB, precision=1, commas=False)
+    mnv1_latency_ms_str = fmt_time(mnv1_latency, unit=millisecond, precision=0, commas=False)
     mnv2_params_str = fmt_params(mnv2.parameters, scale="M", precision=1, commas=False)
     mnv2_mflop_str = fmt_flops(mnv2.inference_flops, unit=MFLOPs, precision=0, commas=False)
     mnv2_mflop_value_str = fmt_magnitude(mnv2.inference_flops, unit=MFLOPs, precision=0, commas=False)
@@ -5323,10 +5334,10 @@ The second step, constraint profiling, translates the deployment environment int
 With physical constraints established, the third step evaluates candidate architectures against reference model baselines. The planning scenario reserves `{python} WildlifeModelSizing.model_budget_mb_str` of the available RAM for model weights, leaving the rest for activations, system software, and runtime buffers:
 
 - **ResNet-50** (`{python} WildlifeModelSizing.resnet_params_str` parameters, `{python} WildlifeModelSizing.resnet_gflop_str`): A costly starting point for the 2 W envelope. Its weights fit once quantized (`{python} WildlifeModelSizing.resnet_int8_mb_str` in INT8 against `{python} WildlifeModelSizing.resnet_fp32_mb_str` in FP32), but its arithmetic does not: at the platform's `{python} WildlifeModelSizing.edge_int8_gops_str` of sustained INT8 throughput assumed below, one frame takes about `{python} WildlifeModelSizing.resnet_latency_s_str` against a `{python} WildlifeModelSizing.target_latency_ms_str` target.
-- **MobileNetV1** (`{python} WildlifeModelSizing.mnv1_params_str` parameters, `{python} WildlifeModelSizing.mnv1_mflop_str`): The original MobileNet, built from depthwise separable layers, with a viable footprint and operation count. Its low arithmetic intensity, which can leave a data center GPU's matrix units idle, costs far less on a batch-one edge CPU whose much smaller compute peak is easier to keep busy. Storing weights in INT8 reduces model footprint to `{python} WildlifeModelSizing.mnv1_int8_mb_str` (`{python} WildlifeModelSizing.mnv1_fp32_mb_str` in FP32), and factorized depthwise separable convolutions reduce arithmetic operations.
+- **MobileNetV1** (`{python} WildlifeModelSizing.mnv1_params_str` parameters, `{python} WildlifeModelSizing.mnv1_mflop_str`): The weights fit in `{python} WildlifeModelSizing.mnv1_int8_mb_str` at INT8 (`{python} WildlifeModelSizing.mnv1_fp32_mb_str` at FP32). Depthwise separable convolutions reduce the arithmetic, but at the same sustained rate the arithmetic alone takes `{python} WildlifeModelSizing.mnv1_latency_ms_str` per frame, exceeding the `{python} WildlifeModelSizing.target_latency_ms_str` target.
 - **KWS DS-CNN** (`{python} WildlifeModelSizing.kws_example_params_str` parameters, `{python} WildlifeModelSizing.kws_example_mflop_str`): An unmatched baseline. This model targets audio keyword spotting, so its reported size and task results do not establish accuracy on visual species classification. An adapted compact vision model would require training and evaluation on the camera-trap task.
 
-While MobileNetV1 demonstrates the viability of depthwise separable convolutions, MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at $224{\times}224$ input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
+MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at $224{\times}224$ input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
 
 The fourth step, hardware sizing, checks the candidate against physical platform budgets. INT8 weights occupy `{python} WildlifeModelSizing.mnv2_int8_mb_str`, the network's largest activation tensor, a $112{\times}112{\times}72$ expansion inside its second bottleneck block, occupies `{python} WildlifeModelSizing.single_feature_map_mb_str` in INT8, and the scenario reserves `{python} WildlifeModelSizing.os_buffers_mb_str` for OS and runtime buffers. Their `{python} WildlifeModelSizing.memory_screen_subtotal_mb_str` subtotal is only a single-tensor screen. Peak memory must instead include the weights, the maximum sum of simultaneously live tensor bytes, kernel workspace, and OS and runtime buffers. Inputs and outputs can coexist, and a residual path retains its input while the branch executes. The scenario has not yet established that live-tensor peak or the required workspace, so the small subtotal supports candidacy without confirming a fit in `{python} WildlifeModelSizing.edge_ram_mb_str` of RAM.
 
@@ -5471,7 +5482,6 @@ class A100ClusterMemory:
     a100_8x_mem_gb_str = fmt_memory_capacity(a100_8x_mem, unit=GiB, precision=0, commas=False)
     edge_device_name_str = MarkdownStr(edge_device.name)
     edge_mem_gb_str = fmt_memory_capacity(edge_mem, unit=GiB, precision=0, commas=False)
-    memory_reduction_mult_str = fmt_multiple(round(memory_reduction), precision=0, commas=False)
     n_gpus_mult_str = fmt_multiple(n_gpus, precision=0, commas=False)
 ```
 

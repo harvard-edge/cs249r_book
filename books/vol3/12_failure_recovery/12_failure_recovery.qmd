@@ -730,7 +730,7 @@ Where workspace digests and verification metrics track candidate state after exe
 *Re-sent input grows with the square of turns; late stops pay for it.*
 :::
 
-Once those progress signals distinguish a genuine stall from a legitimate wait, every extra turn a detector waits before flagging an execution loop costs more than the turn before it, because stateless foundation model APIs re-submit the accumulated conversation history, tool inputs, and environment responses on each call. If an agent loops without context pruning or prefix cache reuse, input tokens accumulate quadratically with the number of turns, the append-only resend of @eq-vol3-trajectory-resend applied from the loop's first turn. Notebook \ref{nbk-12-loop-cost} prices this compounding overhead by contrasting a trajectory governed solely by a generous turn ceiling with one terminated promptly by a semantic watchdog.
+Once those progress signals distinguish a genuine stall from a legitimate wait, every extra turn a detector waits before flagging an execution loop costs more than the turn before it, because stateless foundation model APIs re-submit the accumulated conversation history, tool inputs, and environment responses on each call. If each turn appends a fixed number of tokens without context pruning, each prompt grows linearly and the cumulative input grows quadratically with the number of turns, the append-only resend of @eq-vol3-trajectory-resend applied from the loop's first turn. Notebook \ref{nbk-12-loop-cost} prices this compounding overhead by contrasting a trajectory governed solely by a generous turn ceiling with one terminated promptly by a semantic watchdog.
 
 ::: {.column-margin .margin-pointer}
 ↩ Prefix cache reuse across turns is established in @sec-vol3-kvcache-radix-tree.
@@ -812,12 +812,12 @@ class LoopCost:
     price_out_usd_str = fmt_usd(price_out.to(USD / Mtoken).magnitude, precision=0)
     in_cap_str = fmt_int(in_cap)
     in_det_str = fmt_int(in_det)
-    charge_cap_usd_str = fmt_usd(charge_cap, precision=2)
-    charge_det_usd_str = fmt_usd(charge_det, precision=3)
+    charge_cap_usd_str = fmt_usd(charge_cap, precision=4)
+    charge_det_usd_str = fmt_usd(charge_det, precision=4)
     min_cap_str = fmt_qty(time_cap, minute, precision=2)
     s_det_str = fmt_qty(time_det, second, precision=0)
     ratio_mult_str = fmt_multiple(ratio, precision=1)
-    avoided_usd_str = fmt_usd(avoided_charge, precision=2)
+    avoided_usd_str = fmt_usd(avoided_charge, precision=4)
     cap_m1_str, detect_m1_str = fmt_int(cap - 1), fmt_int(detect - 1)
     half_str = fmt_int(half)
     half_ratio_mult_str = fmt_multiple(half_ratio, precision=1)
@@ -833,7 +833,7 @@ class LoopCost:
 
 **Result**: The ceiling case costs about `{python} LoopCost.ratio_mult_str` as much, so earlier stopping avoids `{python} LoopCost.avoided_usd_str` of gross model charges.
 
-**Systems insight**: Append-only re-sending makes a loop's input grow with the square of the turns it runs, so detection latency is the primary engineering control; a static budget ceiling serves merely as an ultimate backstop. Stopping this loop at turn `{python} LoopCost.half_str` instead of `{python} LoopCost.cap_str` already cuts its input `{python} LoopCost.half_ratio_mult_str`. In an end-to-end deployment, every dollar spent on an undetected looping attempt is absorbed into $\mathbb{E}[\AttemptCost]$ in @eq-vol3-cost-per-accepted-task. Because that expected attempt cost is divided by task acceptance probability, uncontained loops aggressively inflate the effective cost per completed task across the entire fleet. The saving is gross; detector inference overhead, false alarms on useful work, and compensating cleanup actions must be debited against these savings, while prompt caching and context compaction mitigate the steepness of the quadratic curve.
+**Systems insight**: With a fixed append per turn, the cumulative input grows quadratically, so detection latency is the primary engineering control; a static budget ceiling serves merely as an ultimate backstop. Stopping this loop at turn `{python} LoopCost.half_str` instead of `{python} LoopCost.cap_str` already cuts its input `{python} LoopCost.half_ratio_mult_str`. In an end-to-end deployment, every dollar spent on an undetected looping attempt is absorbed into $\mathbb{E}[\AttemptCost]$ in @eq-vol3-cost-per-accepted-task. Because that expected attempt cost is divided by task acceptance probability, uncontained loops aggressively inflate the effective cost per completed task across the entire fleet. The saving is gross; detector inference overhead, false alarms on useful work, and compensating cleanup actions must be debited against these savings. Prefix caching reduces the work of processing repeated tokens, while compaction reduces the number of tokens sent.
 
 :::
 
@@ -1376,7 +1376,7 @@ Observing an identical state digest does not necessarily indicate an unproductiv
 ::: {.fallacy-pitfall}
 **Fallacy**: *A cumulative budget ceiling is enough to catch a looping trajectory.*
 
-While a cumulative financial ceiling caps catastrophic expenditure, an agent trapped in an append-only context loop typically exhausts nearly the entire allocation before the threshold trips. In notebook \ref{nbk-12-loop-cost}, running an errant trajectory until it hits the `{python} LoopCost.cap_str`-turn ceiling costs `{python} LoopCost.charge_cap_usd_str`, roughly `{python} LoopCost.ratio_mult_str` the `{python} LoopCost.charge_det_usd_str` incurred when halting at turn `{python} LoopCost.detect_str`, because quadratic context accumulation inflates token volume on every turn. A cumulative ceiling functions merely as an emergency backstop, whereas active progress detectors with low detection latency provide the operational control.
+While a cumulative financial ceiling caps catastrophic expenditure, an agent trapped in an append-only context loop typically exhausts nearly the entire allocation before the threshold trips. In notebook \ref{nbk-12-loop-cost}, running an errant trajectory until it hits the `{python} LoopCost.cap_str`-turn ceiling costs `{python} LoopCost.charge_cap_usd_str`, roughly `{python} LoopCost.ratio_mult_str` the `{python} LoopCost.charge_det_usd_str` incurred when halting at turn `{python} LoopCost.detect_str`, because each call resends the entire growing prompt. A cumulative ceiling functions merely as an emergency backstop, whereas active progress detectors with low detection latency provide the operational control.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1411,7 +1411,7 @@ Every quantitative comparison in the chapter weighs acting on imperfect evidence
 * **Cleanup is owed before the effect exists**: The runtime must persist the compensation template (forward operation identity, blast-radius scope, dependencies, and identifier-binding rules) to durable storage before dispatching the forward action. Compensations are full operations with their own failure modes and outcomes, governed by an explicit cleanup dependency graph rather than an oversimplified reverse stack.
 * **Repair pays only above its threshold**: At any given endpoint, attempting a bounded in-place repair outperforms unwinding and rebuilding from scratch only when the measured success probability exceeds $\RepairAttemptCost/\FallbackCost$, evaluated independently across latency and financial cost budgets. Expected statistical benefit must never bypass the admission gate, and every proposed repair action requires its own fresh evidence.
 * **Irreversible loss is set before the pivot**: Because compensation cannot undo the commitment in this scenario, moving the same validation check before the pivot allows it to avert loss that detecting the defect afterward cannot undo. In the remediation scenario, deploying a canary check prior to the pivot cut expected loss `{python} PivotLoss.reduction_mult_str`. Both forward cleanup and residual obligations survive past the pivot.
-* **Detection latency sets a loop's cost**: In an append-only agent conversation, prompt tokens grow quadratically with the turn count; allowing a cycling agent to reach turn `{python} LoopCost.cap_str` cost `{python} LoopCost.ratio_mult_str` as much as halting it at turn `{python} LoopCost.detect_str`. Because intermediate progress signals are fallible evidence, the admission gate, not an advisory message to the model, must enforce the hold.
+* **Detection latency sets a loop's cost**: With a fixed append per turn, each prompt grows linearly while cumulative input grows quadratically. Allowing a cycling agent to reach turn `{python} LoopCost.cap_str` cost `{python} LoopCost.ratio_mult_str` as much as halting it at turn `{python} LoopCost.detect_str`. Because intermediate progress signals are fallible evidence, the admission gate, not an advisory message to the model, must enforce the hold.
 * **Retries need exactly one owner**: Uncoordinated retry loops across layered subsystems multiply traffic exponentially just when a downstream dependency is failing. Containing a fault requires a single designated retry owner, circuit breakers scoped to a dependency boundary, bounded probe requests fenced by the breaker generation, and per-dependency concurrency bulkheads. Randomized jitter lowers the expected arrival rate and concurrency caps bound worker occupancy, but only an admission rate limiter bounds the peak request rate.
 * **Stopping a trajectory is not recovering it**: Halting an execution trajectory does not eliminate active side effects, dangling external leases, or unsettled transactions. True containment maintains isolated, narrowly authorized cleanup routines, while robust fault injection tests evaluate residual duties and unverified outcomes rather than mistaking an idle process for a recovered system.
 

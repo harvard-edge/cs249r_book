@@ -46,7 +46,7 @@ _LORA_RANK = 16
 def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
                      local_batch: int, precision: str, efficiency: float,
                      seq_len: int, tp_size: int, pp_size: int, ep_size: int,
-                     dp_size: int, zero_stage: int, is_lora: bool, trainable_fraction: float,
+                     dp_size: int, zero_stage: int, is_lora: bool,
                      activation_recomputation: bool, microbatch_count: int,
                      gradient_accumulation_steps: int,
                      layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
@@ -96,7 +96,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
             zero_stage=zero_stage,
             gradient_accumulation_steps=gradient_accumulation_steps,
             pipeline_microbatches=microbatch_count,
-            trainable_fraction=trainable_fraction, use_flash_attention=use_flash_attention,
+            lora_rank=_LORA_RANK if is_lora else None, use_flash_attention=use_flash_attention,
         )
         memory_footprint = memory.total_memory
         feasible = memory.feasible
@@ -236,8 +236,8 @@ class DistributedModel(ForwardModel):
       training state deciding feasibility.
     - exposed communication = DP gradient collective + TP activation
       collectives (2 forward and 2 backward AllReduces per layer per
-      microbatch, plus 2 for full forward recomputation) + EP token
-      all-to-all, optionally reduced by overlap.
+      microbatch, plus 2 for full forward recomputation) + EP dispatch and
+      return AllToAlls on each pass. Only DP can overlap with compute.
     - total step latency = local compute + exposed communication + pipeline
       bubble, adjusted by explicit congestion and straggler multipliers.
     """
@@ -296,13 +296,14 @@ class DistributedModel(ForwardModel):
             Pipeline Parallelism degree. Chains model layers across multiple
             nodes, introducing 'pipeline bubbles' while saving memory.
         ep_size : int
-            Expert Parallelism degree for MoE models. Introduces All-to-All
-            communication overhead across nodes.
+            Expert Parallelism degree for MoE models. The replica's tokens
+            split evenly across EP ranks. Every layer routes over the fleet
+            fabric, even when the EP group could fit within a node.
         v_stages : int
             Number of virtual stages for interleaved pipeline schedules.
         microbatch_count : int
             Pipeline schedule slots per replica. More slots reduce the modeled
-            pipeline bubble. Each slot incurs tensor-parallel collective startup,
+            pipeline bubble. Each slot incurs TP and EP collective startup,
             including slots beyond the number of local samples.
         topology_override : str, optional
             Reserved for topology selection. Supplying this parameter currently
@@ -361,14 +362,19 @@ class DistributedModel(ForwardModel):
         -----
         Equation: step time adds replica Roofline latency, pipeline idle time
         and exposed DP/TP/EP communication. For balanced pipeline stages,
-        idle time is ``(T_replica + T_stage_TP) * bubble / (1 - bubble)``.
-        With uneven layer counts, TP fill/drain counts the actual remaining layers.
+        idle time is ``(T_replica + T_stage_TP + T_stage_EP) * bubble / (1 - bubble)``.
+        With uneven layer counts, fill/drain counts the actual remaining layers.
         Data parallelism is ``N / (TP * PP * EP)``; transformer work counts tokens.
         Assumptions: homogeneous accelerators, ideal model partitioning, analytic
         collective traffic, and declared overlap/congestion factors. Transformer LoRA
         synchronizes rank-16 adapters on four square projections per layer, as in
         the gradient-memory model. Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
+        Each TP lane sends full hidden vectors for its EP rank's tokens, with
+        one copy per selected expert. Dispatch and return have equal volume.
+        The backward pass reverses both exchanges. Full replay repeats the
+        forward pair. Saved activation memory retains the conservative replica
+        batch estimate from ``TrainingMemoryModel``.
         Excludes: measured kernel scheduling, interleaved activation deallocation,
         and network contention traces. ``topology_override`` is currently accepted
         but does not alter the calculation. Inspect ``node_profile.feasible``;
@@ -447,7 +453,7 @@ class DistributedModel(ForwardModel):
             model, fleet, batch_size=batch_size, local_batch=local_batch,
             precision=precision, efficiency=efficiency, seq_len=seq_len,
             tp_size=tp_size, pp_size=pp_size, ep_size=ep_size, dp_size=dp_size,
-            zero_stage=zero_stage, is_lora=is_lora, trainable_fraction=trainable_fraction,
+            zero_stage=zero_stage, is_lora=is_lora,
             activation_recomputation=activation_recomputation,
             microbatch_count=microbatch_count,
             gradient_accumulation_steps=gradient_accumulation_steps,
@@ -518,22 +524,16 @@ class DistributedModel(ForwardModel):
         else:
             t_comm_dp = Q_("0 ms")
 
-        # Each layer runs Megatron's forward and backward collectives for every
-        # microbatch. Full recomputation repeats the forward collectives too.
-        # Split the payload across microbatches but charge ring startup on each
-        # call. The model serializes these collectives within a pipeline stage.
+        # The longest pipeline stage processes every microbatch. Split the
+        # replica's tokens over EP ranks and launches, charging startup each time.
         bubble_fraction = calc_pipeline_bubble(pp_size, microbatch_count, v_stages=v_stages)
-        tp_fill_drain = Q_("0 ms")
+        total_layers = getattr(model, 'layers', None) or pp_size
+        n_layers = math.ceil(total_layers / pp_size)
+        launches = microbatch_count * gradient_accumulation_steps
+        hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
+        activation_bytes = local_batch * seq_len * hidden_dim * precision_bytes / (ep_size * launches)
+
         if tp_size > 1:
-            _, bpp = resolve_precision(precision)
-            hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
-            # Each pipeline stage's TP group all-reduces only its own layers,
-            # and the stages run concurrently, so a step's wall-clock TP
-            # communication covers one stage's layers (fixed 2026-09-15; it
-            # charged every layer of the model to every stage).
-            total_layers = getattr(model, 'layers', None) or pp_size
-            n_layers = math.ceil(total_layers / pp_size)
-            activation_bytes = local_batch * seq_len * hidden_dim * bpp
             # Select bandwidth: NVLink if TP fits within a node, IB if it spans nodes
             if tp_size <= fleet.node.accelerators_per_node:
                 tp_bw = fleet.node.intra_node_bw
@@ -544,55 +544,38 @@ class DistributedModel(ForwardModel):
             collectives_per_layer = TP_ALLREDUCES_PER_LAYER_TRAINING
             if activation_recomputation:
                 collectives_per_layer += TP_ALLREDUCES_PER_LAYER_FORWARD
-            launches = microbatch_count * gradient_accumulation_steps
             t_comm_tp = calc_ring_allreduce_time(
-                activation_bytes / launches,
+                activation_bytes,
                 tp_size,
                 tp_bw,
                 tp_lat
             ) * launches * collectives_per_layer * n_layers
-            # The bottleneck stage processes every microbatch. Filling and
-            # draining the pipeline adds the other stages' layer collectives
-            # once per accumulation schedule, even when stages differ by a layer.
-            other_stage_layers = total_layers - n_layers
-            tp_fill_drain = t_comm_tp * other_stage_layers / (n_layers * microbatch_count * v_stages)
         else:
             t_comm_tp = Q_("0 ms")
 
-        # EP Communication (All-to-All token routing for MoE)
-        # EP exchanges routed tokens, not the full model. Volume depends on
-        # batch_size, seq_len, hidden_dim, and routing factor (top_k / num_experts).
-        # Source: Fedus et al. (2022), "Switch Transformers"
         if ep_size > 1:
-            _, bpp = resolve_precision(precision)
-            hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
-            top_k = getattr(model, 'active_experts_per_token', 1) or 1
-            # Each token sends hidden_dim activations to its assigned expert(s)
-            # Approximate: each GPU sends (ep_size-1)/ep_size of its tokens to others
-            token_volume = (
-                local_batch
-                * seq_len
-                * hidden_dim
-                * bpp.magnitude
-                * top_k
-                * moe_routing_imbalance_factor
-                * ureg.byte
-            )
-            t_comm_ep = calc_all_to_all_time(
-                message_bytes=token_volume,
+            # The exchange formula already excludes the local destination.
+            # Dispatch and return occur once each in forward, backward and any replay.
+            top_k = getattr(model, 'active_experts_per_token', 1)
+            routing_passes = 3 if activation_recomputation else 2
+            exchange = calc_all_to_all_time(
+                message_bytes=activation_bytes * top_k * moe_routing_imbalance_factor,
                 n_gpus=ep_size,
                 bandwidth_bytes_s=fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio,
                 latency_s=_inter_node_latency(fleet.fabric)
             )
+            t_comm_ep = exchange * 2 * routing_passes * launches * n_layers
         else:
             t_comm_ep = Q_("0 ms")
 
         # 4. Pipeline Parallelism (PP) Bubble
         # Source: Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism"
-        # At each fill/drain slot a stage performs both local work and its TP
-        # collectives. DP gradients synchronize once after the pipeline schedule.
+        # Fill/drain adds the remaining layers' collectives once per accumulation
+        # schedule. DP gradients synchronize outside the pipeline.
         t_bubble = node_perf.latency * bubble_fraction / (1 - bubble_fraction)
-        t_bubble += tp_fill_drain * congestion_factor
+        other_stage_layers = total_layers - n_layers
+        fill_drain = (t_comm_tp + t_comm_ep) * other_stage_layers / (n_layers * microbatch_count * v_stages)
+        t_bubble += fill_drain * congestion_factor
 
         # 5. Total Latency and Scaling Efficiency
         # Apply congestion factor to all communication

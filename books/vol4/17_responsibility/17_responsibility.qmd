@@ -182,7 +182,6 @@ class DecisionChain:
     p_good_str = fmt(p_good, precision=2)
     p_mid_str = fmt(p_mid, precision=2)
     p_poor_str = fmt(p_poor, precision=2)
-    c_good_str = fmt(c_good, precision=2)
     c_mid_str = fmt(c_mid, precision=2)
     c_poor_str = fmt(c_poor, precision=2)
     c_poor_pct_str = fmt_percent(round(c_poor, 2), precision=0, style="prose")  # rounded to whole percent on purpose
@@ -523,7 +522,7 @@ A warehouse has its own groups. A detector trained mostly on people walking upri
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
-from mlsysim.core.units import meter, second, millimeter, millisecond, joule, kilogram
+from mlsysim.core.units import meter, second, millimeter, millisecond, joule, kilogram, hertz
 from mlsysim.fmt import (
     fmt,
     fmt_int,
@@ -532,6 +531,7 @@ from mlsysim.fmt import (
     fmt_energy,
     fmt_latency,
     fmt_mass,
+    fmt_frequency,
     fmt_acceleration,
     fmt_math,
     fmt_percent,
@@ -553,7 +553,8 @@ class DetectionShortfall:
     v = SHORTFALL.speed  # category: chosen (the aisle speed)
     a_brake = AISLE.a_brake  # category: illustrative (credible loaded deceleration)
     m = RM.loaded_mass  # category: derived (registry loaded mass)
-    t_frame = SHORTFALL.frame_period  # category: datasheet (navigation camera frame rate)
+    f_frame = SHORTFALL.site.machine.nav_camera.frame_rate  # category: datasheet
+    t_frame = SHORTFALL.frame_period  # category: derived (reciprocal of the frame rate)
     tau_delay = AISLE.tau_delay  # category: derived (the machine's pre-brake delay)
     p_miss = SHORTFALL.all_miss_probability  # category: chosen (allowed probability of missing a person in every frame)
     p_ref = SHORTFALL.reference  # category: illustrative (per-frame detection, best-detected group)
@@ -573,6 +574,7 @@ class DetectionShortfall:
         energy_forms_agree = energy_forms_agree and abs(half_m_v2 - row.impact_energy.to(joule).magnitude) < 1e-6
     # The notebook works the middle row.
     p_low, n_low, dn, dr, v_imp, e_imp = rows[1]
+    dt = dn * t_frame
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_frame.magnitude - 16.667) < 1e-3, "60 Hz navigation camera, 16.7 ms frames")
@@ -588,6 +590,7 @@ class DetectionShortfall:
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     a_brake_str = fmt_acceleration(a_brake, precision=0)
     m_str = fmt_mass(m, unit=kilogram, precision=0)
+    f_frame_str = fmt_frequency(f_frame, unit=hertz, precision=0)
     t_frame_str = fmt_latency(t_frame, unit=millisecond, precision=1)
     tau_delay_str = fmt_latency(tau_delay, unit=millisecond, precision=1)
     p_miss_math = fmt_math(f"10^{{{round(math.log10(p_miss))}}}")
@@ -598,19 +601,19 @@ class DetectionShortfall:
     n_ref_str = fmt_int(n_ref)
     n_low_str = fmt_int(n_low)
     dn_str = fmt_int(dn)
-    dt_str = fmt_latency(t_frame * dn, unit=millisecond, precision=1)
+    dt_str = fmt_latency(dt, unit=millisecond, precision=1)
     dr_mm_str = fmt_length(_whole(dr, millimeter), unit=millimeter, precision=0)
     v_imp_str = fmt_velocity(v_imp, unit=meter / second, precision=2)
     e_imp_str = fmt_energy(_whole(e_imp, joule), unit=joule, precision=0)
     d_brake_str = fmt_length(d_brake, unit=meter, precision=2)
-    table_p = [fmt(r[0], precision=2) for r in rows]
+    row_p_str = [fmt(r[0], precision=2) for r in rows]
     worst_p_pct_str = fmt_percent(rows[2][0], precision=0, style="prose")
     worst_n_str = fmt_int(rows[2][1])
-    table_n = [fmt_int(r[1]) for r in rows]
-    table_dn = [fmt_int(r[2]) for r in rows]
-    table_dr = [fmt_length(_whole(r[3], millimeter), unit=millimeter, precision=0) for r in rows]
-    table_v = [fmt_velocity(r[4], unit=meter / second, precision=2) for r in rows]
-    table_e = [fmt_energy(_whole(r[5], joule), unit=joule, precision=0) for r in rows]
+    row_n_str = [fmt_int(r[1]) for r in rows]
+    row_dn_str = [fmt_int(r[2]) for r in rows]
+    row_dr_str = [fmt_length(_whole(r[3], millimeter), unit=millimeter, precision=0) for r in rows]
+    row_v_str = [fmt_velocity(r[4], unit=meter / second, precision=2) for r in rows]
+    row_e_str = [fmt_energy(_whole(r[5], joule), unit=joule, precision=0) for r in rows]
     worst_e_str = fmt_energy(_whole(rows[2][5], joule), unit=joule, precision=0)
     worst_v_str = fmt_velocity(rows[2][4], unit=meter / second, precision=2)
 ```
@@ -630,9 +633,9 @@ The machine's kinetic energy at contact grows in direct proportion to the brakin
 **Variables**:
 
 * $\DetectorMissProbability =$ `{python} DetectionShortfall.p_miss_math` (Chosen); $\PerFrameDetectionProbability =$ `{python} DetectionShortfall.p_ref_str` and `{python} DetectionShortfall.p_low_str` (Illustrative).
-* $\CameraFramePeriod =$ `{python} DetectionShortfall.t_frame_str` (Datasheet, navigation camera); $\SpeedAtDetection =$ `{python} DetectionShortfall.v_str` (Chosen); $\CredibleBrakingDeceleration =$ `{python} DetectionShortfall.a_brake_str` (Illustrative); $\Mass =$ `{python} DetectionShortfall.m_str` (Derived, loaded).
+* $\CameraFramePeriod =$ `{python} DetectionShortfall.t_frame_str` (rounded period of the `{python} DetectionShortfall.f_frame_str` navigation camera, Datasheet); $\SpeedAtDetection =$ `{python} DetectionShortfall.v_str` (Chosen); $\CredibleBrakingDeceleration =$ `{python} DetectionShortfall.a_brake_str` (Illustrative); $\Mass =$ `{python} DetectionShortfall.m_str` (Derived, loaded).
 
-**Math**: By @eq-responsibility-detection-frames, the first group needs `{python} DetectionShortfall.n_ref_str` frames and the second `{python} DetectionShortfall.n_low_str`, so $\FiniteChange\ReliableDetectionFrameCount =$ `{python} DetectionShortfall.dn_str`, or `{python} DetectionShortfall.dt_str`. By @eq-responsibility-range-shortfall, $\DetectionRangeShortfall =$ `{python} DetectionShortfall.dr_mm_str`, well inside the `{python} DetectionShortfall.d_brake_str` braking distance. By @eq-responsibility-impact, $\ImpactSpeed =$ `{python} DetectionShortfall.v_imp_str` and $\KineticEnergy =$ `{python} DetectionShortfall.e_imp_str`.
+**Math**: By @eq-responsibility-detection-frames, the first group needs `{python} DetectionShortfall.n_ref_str` frames and the second `{python} DetectionShortfall.n_low_str`, so $\FiniteChange\ReliableDetectionFrameCount =$ `{python} DetectionShortfall.dn_str`, or `{python} DetectionShortfall.dt_str` using the unrounded frame period. By @eq-responsibility-range-shortfall, $\DetectionRangeShortfall =$ `{python} DetectionShortfall.dr_mm_str`, well inside the `{python} DetectionShortfall.d_brake_str` braking distance. By @eq-responsibility-impact, $\ImpactSpeed =$ `{python} DetectionShortfall.v_imp_str` and $\KineticEnergy =$ `{python} DetectionShortfall.e_imp_str`.
 
 **Result**: The machine comes to rest at the standing worker's position. It reaches the kneeling worker at `{python} DetectionShortfall.v_imp_str`.
 
@@ -640,14 +643,14 @@ The machine's kinetic energy at contact grows in direct proportion to the brakin
 
 :::
 
-Evaluating that shortfall across three lower per-frame detection rates (@tbl-17-detection-shortfall) shows how steeply the penalty climbs at the low end: a group seen in `{python} DetectionShortfall.worst_p_pct_str` of frames needs `{python} DetectionShortfall.table_dn[2]` extra frames and receives a `{python} DetectionShortfall.worst_v_str` impact carrying `{python} DetectionShortfall.worst_e_str`.
+Evaluating that shortfall across three lower per-frame detection rates (@tbl-17-detection-shortfall) shows how steeply the penalty climbs at the low end: a group seen in `{python} DetectionShortfall.worst_p_pct_str` of frames needs `{python} DetectionShortfall.row_dn_str[2]` extra frames and receives a `{python} DetectionShortfall.worst_v_str` impact carrying `{python} DetectionShortfall.worst_e_str`.
 
-|                                 Per-frame detection |                            Frames needed |                              Extra frames |                             Distance lost |                             Impact speed |                            Impact energy |
-|----------------------------------------------------:|-----------------------------------------:|------------------------------------------:|------------------------------------------:|-----------------------------------------:|-----------------------------------------:|
-| `{python} DetectionShortfall.p_ref_str` (reference) |  `{python} DetectionShortfall.n_ref_str` |                                         0 |                                      0 mm |                                    0 m/s |                                      0 J |
-|            `{python} DetectionShortfall.table_p[0]` | `{python} DetectionShortfall.table_n[0]` | `{python} DetectionShortfall.table_dn[0]` | `{python} DetectionShortfall.table_dr[0]` | `{python} DetectionShortfall.table_v[0]` | `{python} DetectionShortfall.table_e[0]` |
-|            `{python} DetectionShortfall.table_p[1]` | `{python} DetectionShortfall.table_n[1]` | `{python} DetectionShortfall.table_dn[1]` | `{python} DetectionShortfall.table_dr[1]` | `{python} DetectionShortfall.table_v[1]` | `{python} DetectionShortfall.table_e[1]` |
-|            `{python} DetectionShortfall.table_p[2]` | `{python} DetectionShortfall.table_n[2]` | `{python} DetectionShortfall.table_dn[2]` | `{python} DetectionShortfall.table_dr[2]` | `{python} DetectionShortfall.table_v[2]` | `{python} DetectionShortfall.table_e[2]` |
+|                                 Per-frame detection |                              Frames needed |                                Extra frames |                               Distance lost |                               Impact speed |                              Impact energy |
+|----------------------------------------------------:|-------------------------------------------:|--------------------------------------------:|--------------------------------------------:|-------------------------------------------:|-------------------------------------------:|
+| `{python} DetectionShortfall.p_ref_str` (reference) |    `{python} DetectionShortfall.n_ref_str` |                                           0 |                                        0 mm |                                      0 m/s |                                        0 J |
+|          `{python} DetectionShortfall.row_p_str[0]` | `{python} DetectionShortfall.row_n_str[0]` | `{python} DetectionShortfall.row_dn_str[0]` | `{python} DetectionShortfall.row_dr_str[0]` | `{python} DetectionShortfall.row_v_str[0]` | `{python} DetectionShortfall.row_e_str[0]` |
+|          `{python} DetectionShortfall.row_p_str[1]` | `{python} DetectionShortfall.row_n_str[1]` | `{python} DetectionShortfall.row_dn_str[1]` | `{python} DetectionShortfall.row_dr_str[1]` | `{python} DetectionShortfall.row_v_str[1]` | `{python} DetectionShortfall.row_e_str[1]` |
+|          `{python} DetectionShortfall.row_p_str[2]` | `{python} DetectionShortfall.row_n_str[2]` | `{python} DetectionShortfall.row_dn_str[2]` | `{python} DetectionShortfall.row_dr_str[2]` | `{python} DetectionShortfall.row_v_str[2]` | `{python} DetectionShortfall.row_e_str[2]` |
 
 : **A Detection Gap Measured in Meters and Joules**: Each row is a group of people the detector reports with the given probability per frame. The reference stop reaches zero speed at the person's position. All rows use the running machine's aisle speed, loaded mass, and credible deceleration, with an allowed all-frames miss probability of one in a thousand and independent frames. The rows evaluate detection at the end of each group's allowed window: the longer windows consume the distance shown and leave the displayed speed and energy at contact. These are conditional stop profiles, not expected collision outcomes. {#tbl-17-detection-shortfall tbl-colwidths="[18,15,14,17,17,19]"}
 
@@ -781,7 +784,7 @@ class SubgroupIntervals:
     share_needed_pct_str = fmt_percent(round(share_needed, 2), precision=0, style="prose")  # whole percent
 ```
 
-A detection gap can be managed only if it can be measured, and measuring it per group takes more data than measuring it overall. Suppose an evaluation set holds `{python} SubgroupIntervals.n_total_str` people, of whom `{python} SubgroupIntervals.share_small_pct_str` belong to a smaller group, `{python} SubgroupIntervals.n_small_str` people, and the detector finds `{python} SubgroupIntervals.recall_str` of both groups. The exact 95 percent interval for the larger group runs from `{python} SubgroupIntervals.lo_l_str` to `{python} SubgroupIntervals.hi_l_str`. For the smaller group it runs from `{python} SubgroupIntervals.lo_s_str` to `{python} SubgroupIntervals.hi_s_str`, about `{python} SubgroupIntervals.width_ratio_mult_str` wider, too wide to tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str`. A pooled detection rate reported for "pedestrians" or "workers" hides exactly the group the machine serves worst.
+A detection gap can be managed only if it can be measured, and measuring it per group takes more data than measuring it overall. Suppose an evaluation set holds `{python} SubgroupIntervals.n_total_str` people, of whom `{python} SubgroupIntervals.share_small_pct_str` belong to a smaller group, `{python} SubgroupIntervals.n_small_str` people, and the detector finds `{python} SubgroupIntervals.recall_str` of both groups. The exact 95 percent interval for the larger group runs from `{python} SubgroupIntervals.lo_l_str` to `{python} SubgroupIntervals.hi_l_str`. For the smaller group it runs from `{python} SubgroupIntervals.lo_s_str` to `{python} SubgroupIntervals.hi_s_str`, about `{python} SubgroupIntervals.width_ratio_mult_str` wider, too wide to tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str`. Pooling the two groups leaves the observed detection rate unchanged but hides the greater uncertainty in the smaller group's estimate.
 
 ::: {.column-margin .margin-pointer}
 ↩ The exact binomial bound, and why a few observed failures drop it sharply, are established in @sec-evaluation-bounds-with-failures.
@@ -822,8 +825,8 @@ If per-group detection rates live only in a research benchmark report, the relea
 # │ Context: @sec-responsibility-who-bears-risk.
 # │ Goal:    Show that a site-wide encounter rate can hide a group exposed many
 # │          times the average.
-# │ Show:    Share of encounters at three crossings, share of workers who use
-# │          them, and the ratio of their per-person exposure to the average.
+# │ Show:    Share of encounters involving users of three crossings, share of
+# │          workers who use them, and their exposure relative to the average.
 # │ How:     ratio = encounter share / worker share.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
@@ -834,7 +837,7 @@ class ExposureConcentration:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     CROSSINGS = Scenarios.WarehouseCrossingExposure
-    encounter_share = CROSSINGS.encounter_share  # category: illustrative (machine-person encounters at three crossings)
+    encounter_share = CROSSINGS.encounter_share  # category: illustrative (all machine-person encounters involving users of three crossings)
     worker_share = CROSSINGS.user_share  # category: illustrative (workers whose routes use those crossings)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -844,6 +847,7 @@ class ExposureConcentration:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ratio - 8.0) < 1e-9, "the crossing users carry eight times the average exposure")
     check(rest_ratio < 0.25, "everyone else carries under a quarter of the average")
+    check(abs(worker_share * ratio + (1 - worker_share) * rest_ratio - 1) < 1e-12, "The two groups must account for all encounters.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     encounter_pct_str = fmt_percent(encounter_share, precision=0, style="prose")
@@ -858,7 +862,7 @@ Measuring detection across groups still leaves a broader question, because the p
 ↩ Fleet crash rates reported outcome by outcome, each with its own interval, are established in @sec-release-fleet-exposure-liability.
 :::
 
-Choices that look purely operational move that risk around. The site crossing rule, which lets people enter the aisle only at marked points, buys the machine its speed by asking pedestrians to wait and to comply. Suppose `{python} ExposureConcentration.encounter_pct_str` of the encounters between machines and people happen at three crossings used by `{python} ExposureConcentration.worker_pct_str` of the workforce. Those workers then carry `{python} ExposureConcentration.ratio_mult_str` the site's average exposure per person, while everyone else carries `{python} ExposureConcentration.rest_ratio_pct_str` of it, and the site-wide encounter rate looks the same either way. Routing, the boundaries of the operating domain, and the hours a machine runs all shift exposure among groups in the same way.
+Choices that look purely operational move that risk around. The site crossing rule, which lets people enter the aisle only at marked points, buys the machine its speed by asking pedestrians to wait and to comply. Suppose `{python} ExposureConcentration.worker_pct_str` of the workforce uses three busy crossings. Over the same period, this group accounts for `{python} ExposureConcentration.encounter_pct_str` of all encounters with machines across the site. Those workers then carry `{python} ExposureConcentration.ratio_mult_str` the site's average exposure per person, while everyone else averages about `{python} ExposureConcentration.rest_ratio_pct_str` of it, and the site-wide encounter rate looks the same either way. Routing, the boundaries of the operating domain, and the hours a machine runs all shift exposure among groups in the same way.
 
 ::: {.column-margin .margin-pointer}
 ↩ The site crossing rule, and the access restriction it places on pedestrians, are established in @sec-release-verdicts-ssm.
@@ -1141,7 +1145,7 @@ A pooled rate is dominated by the largest group. At `{python} SubgroupIntervals.
 ::: {.fallacy-pitfall}
 **Pitfall**: *Justifying a deployment for everyone exposed with a favorable fleet-wide comparison.*
 
-An aggregate injury rate can fall while risk concentrates on the people who never chose the machine. When `{python} ExposureConcentration.encounter_pct_str` of encounters happen at crossings used by `{python} ExposureConcentration.worker_pct_str` of workers, those workers carry `{python} ExposureConcentration.ratio_mult_str` the average exposure, and the site-wide rate does not show it.
+An aggregate injury rate can fall while risk concentrates on the people who never chose the machine. When the `{python} ExposureConcentration.worker_pct_str` of workers who use the busiest crossings account for `{python} ExposureConcentration.encounter_pct_str` of all encounters, those workers carry `{python} ExposureConcentration.ratio_mult_str` the average exposure, and the site-wide rate does not show it.
 
 **Architect's countermeasure:** Report exposure per group and per location, record whether each group chose it, and treat routing and operating-domain choices as decisions about who bears the risk.
 :::

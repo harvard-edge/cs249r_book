@@ -540,6 +540,7 @@ class PhysicalBlockSizing:
     check(small_block * large_tokens == large_block * small_tokens, "Both block sizes must use the same KV geometry")
     check(large_tail_share < 0.005, "Prose claims the worst tail is a fraction of a percent at agent length")
     check(_scenario.cap == ctx_agent, "The tail share is taken over the agent context")
+    check(ctx_agent % large_tokens == 0, "At the context limit the last large block is full")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_per_token_str = fmt_memory(bytes_per_token, unit=byte, precision=0)
@@ -563,7 +564,7 @@ class PhysicalBlockSizing:
 
 The maximum unused tail contains one fewer slot than a full block. A `{python} PhysicalBlockSizing.small_tokens_str`-token block can therefore leave at most `{python} PhysicalBlockSizing.small_tail_tokens_str` slots (`{python} PhysicalBlockSizing.small_tail_mb_str`) unused, while a `{python} PhysicalBlockSizing.large_tokens_str`-token block can leave at most `{python} PhysicalBlockSizing.large_tail_tokens_str` slots (`{python} PhysicalBlockSizing.large_tail_mb_str`) unused.
 
-For a `{python} PhysicalBlockSizing.ctx_agent_str`-token agent context, even the larger block's worst-case tail waste represents only `{python} PhysicalBlockSizing.large_tail_share_pct_str` of the sequence's total memory footprint.
+At the `{python} PhysicalBlockSizing.ctx_agent_str`-token context limit, the sequence fills the last `{python} PhysicalBlockSizing.large_tokens_str`-token block exactly. A shorter sequence can leave slots unused, but even the largest possible tail occupies only `{python} PhysicalBlockSizing.large_tail_share_pct_str` of the KV memory of a full-length sequence.
 
 **Systems insight**: Because tail slack is bounded by at most one block per unshared sequence, its relative overhead diminishes as sequence length increases. At multi-thousand-token agent context lengths, tail waste ceases to be the governing constraint. Engineers should select block sizes primarily to optimize attention kernel throughput and sharing granularity, revisiting tail waste only when serving workloads dominated by short sequences.
 
@@ -625,7 +626,7 @@ class PagedWaste:
 
 Translating these worst-case bounds into expected memory overhead requires evaluating the workload's sequence length distribution. Consider final sequence lengths modeled as a capped exponential distribution with a mean of `{python} StaticReservation.mean_final_tokens_str` tokens, bounded by the `{python} StaticReservation.s_max_str`-token ceiling established for static reservation. Under this distribution, `{python} PhysicalBlockSizing.small_tokens_str`-token blocks leave `{python} PagedWaste.frag_small_pct_str` of allocated KV memory unused, whereas `{python} PhysicalBlockSizing.large_tokens_str`-token blocks leave `{python} PagedWaste.frag_large_pct_str`.
 
-Dividing the same pool, which accommodated only `{python} StaticReservation.reservations_str` static worst-case reservations, by the expected paged footprint gives a planning estimate of approximately `{python} PagedWaste.fit_paged_str` final-length request snapshots, a `{python} PagedWaste.gain_mult_str` increase over full-cap reservation. This capacity multiplier represents the core payoff of paging: memory allocation expands incrementally as tokens are generated, rather than reserving buffer space for an upper bound that most requests never reach. Because the gain is close to the ratio of the cap to the mean final length (`{python} StaticReservation.s_max_str` to `{python} StaticReservation.mean_final_tokens_str`), it measures how far the population falls short of the cap.
+Dividing the same pool, which accommodated only `{python} StaticReservation.reservations_str` static worst-case reservations, by the expected paged footprint with `{python} PhysicalBlockSizing.small_tokens_str`-token blocks gives a planning estimate of approximately `{python} PagedWaste.fit_paged_str` final-length request snapshots, a `{python} PagedWaste.gain_mult_str` increase over full-cap reservation. This capacity multiplier represents the core payoff of paging: memory allocation expands incrementally as tokens are generated, rather than reserving buffer space for an upper bound that most requests never reach. Because the gain is close to the ratio of the cap to the mean final length (`{python} StaticReservation.s_max_str` to `{python} StaticReservation.mean_final_tokens_str`), it measures how far the population falls short of the cap.
 
 That snapshot estimate is not a live admission limit, because it samples a hypothetical population at completion. In a running service, the resident length distribution also depends on growth and residence time, and actual admission must account for current unique blocks and promised generation growth. An individual request like r18 that actually grows to the cap therefore gains no final-length capacity from paging, yet paging still buys it growth without relocation, memory claimed only as tokens arrive rather than at admission, and block-level sharing with forked candidates.
 

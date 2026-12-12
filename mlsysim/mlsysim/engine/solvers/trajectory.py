@@ -429,7 +429,8 @@ class JerkLimitedStopModel(ForwardModel):
             speed=speed, deceleration=a, jerk=j, jerk_plateau_speed=plateau,
             reaches_deceleration_bound=bool(speed >= plateau),
             braking_travel=braking, braking_time=(speed / a).to(_MS),
-            jerk_ramp_travel=increment, ramp_time=(a / j).to(_MS), ramp_delay=(a / (2 * j)).to(_MS),
+            jerk_ramp_travel=increment, ramp_time=min((a / j).to(_MS), t_stop / 2),
+            ramp_delay=(increment / speed).to(_MS),
             scurve_travel=stop, stop_time=t_stop,
             polynomial_distance=poly["distance"].to(_MM), polynomial_time=poly["duration"].to(_MS),
             delay=tau, delay_travel=delay_travel, stop_distance=(delay_travel + stop).to(_MM), overhead=overhead,
@@ -898,15 +899,19 @@ class ShoulderSwingModel(ForwardModel):
         move = calc_scurve_rest_to_rest_time(swing.to(ureg.radian), a, j)
         t_jerk = move["duration"].to(ureg.second)
         v_jerk = move["peak_velocity"].to(_RAD_S)
-        ramp = (am / j.magnitude) * ureg.second
+        # Each half has two ramps bracketing a constant-acceleration hold.
+        # A short swing never reaches the acceleration limit and has only four ramps.
+        reaches_plateau = bool(move["reaches_max_acceleration"])
+        ramp = a / j if reaches_plateau else t_jerk / 4
+        hold = t_jerk / 2 - 2 * ramp
         return ShoulderSwingResult(
             holding_torque=tau_g, holding_share=_ratio(tau_g, torque_limit), effective_inertia=j_eff,
             accel_up=a_up, accel_down=a_dn, binding_acceleration=a, bang_bang_time=t_opt.to(_MS),
             peak_speed=v_peak, switch_torque_step=step, switch_step_time=(step / torque_rate_limit).to(_MS),
             jerk_bound=j, jerk_limited_time=t_jerk.to(_MS), jerk_limited_peak_speed=v_jerk,
-            reaches_plateau=bool(move["reaches_max_acceleration"]), penalty=(t_jerk - t_opt).to(_MS),
+            reaches_plateau=reaches_plateau, penalty=(t_jerk - t_opt).to(_MS),
             penalty_share=_ratio(t_jerk - t_opt, t_opt), ramp_time=ramp.to(_MS),
-            hold_time=(t_jerk / 2 - ramp).to(_MS),
+            hold_time=hold.to(_MS),
             within_velocity_limit=bool(v_peak < velocity_limit and v_jerk < velocity_limit),
         )
 
@@ -946,7 +951,7 @@ class DynamicWindowModel(ForwardModel):
         -------
         DynamicWindowResult
             Reachable speed-window half-width and admissible speed in meters per second, plus
-            whether the admissible speed exceeds the drive rating.
+            whether the admissible speed reaches or exceeds the drive rating.
 
         Notes
         -----
@@ -981,7 +986,7 @@ class DynamicWindowModel(ForwardModel):
         v_ok = ((2 * clear_distance * deceleration) ** 0.5).to(ureg.meter / ureg.second)
         return DynamicWindowResult(
             half_width=(max_acceleration * window).to(ureg.meter / ureg.second),
-            admissible_speed=v_ok, admits_drive_limit=bool(v_ok > drive_limit),
+            admissible_speed=v_ok, admits_drive_limit=bool(v_ok >= drive_limit),
         )
 
 

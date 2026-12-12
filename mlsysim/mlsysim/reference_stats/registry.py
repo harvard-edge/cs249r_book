@@ -82,7 +82,7 @@ class AnomalyModel(Registry):
         name="Anomaly model latency", description="Inference latency of the TinyML anomaly detector.")
     Auc = sourced(
         0.86, pc.TINYML_ANOMALY_CASE,
-        name="Anomaly model AUC", description="Area under the ROC curve for the TinyML anomaly detector.")
+        name="Anomaly model AUC", description="Area under the ROC curve achieved by the quantized TinyML anomaly detector.")
     Energy = sourced_qty(
         516 * ureg.microjoule, pc.TINYML_ANOMALY_CASE,
         name="Anomaly model energy", description="Per-inference energy of the TinyML anomaly detector.")

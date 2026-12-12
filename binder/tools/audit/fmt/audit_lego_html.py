@@ -82,7 +82,8 @@ def _chapter_paths(root: Path) -> list[tuple[str, str, Path, Path]]:
 def _exec_cells(qmd: Path) -> tuple[dict, set[str], str | None]:
     """Exec a chapter's python cells in order in one shared namespace.
 
-    Returns ``(namespace, lego_classes, error)``. ``lego_classes`` holds the
+    Returns ``(displays, lego_classes, error)``. Displays are indexed by
+    source line and column at the point of use. ``lego_classes`` holds the
     top-level classes defined in cells that carry a LEGO marker.
     Execution stops at the first failing cell, whose exception text is
     returned as ``error``; otherwise ``error`` is None.
@@ -125,14 +126,20 @@ def _html_narrative(html: Path) -> str:
 
 
 def _normalize(s: str) -> str:
-    """Canonicalize grouping, whitespace and Quarto's typographic minus."""
+    """Canonicalize grouping, whitespace, numeric ranges and typographic minus."""
+    s = re.sub(r"(?<=\d)--(?=\d)", "–", s)
     s = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", s)
     return " ".join(s.replace("−", "-").replace(r"\$", "$").split())
 
 
 @lru_cache(maxsize=4096)
-def _comparison_text(text: str, math: bool) -> str:
+def _comparison_text(text: str, math: bool, *, rendered: bool = False) -> str:
+    """Keep currency dollars when simplifying math in the rendered narrative."""
     if math:
+        # Quarto consumes the Markdown escape in prices. Math delimiters in
+        # HTML are parentheses or brackets, so bare dollars here are literal.
+        if rendered:
+            text = re.sub(r"(?<!\\)\$", lambda _: r"\$", text)
         for delimiter in (r"\(", r"\)", r"\[", r"\]"):
             text = text.replace(delimiter, " ")
         text = to_visible(text)
@@ -144,9 +151,10 @@ def _html_matches(value: str, kind: str, ht: str, tail: str = "", prefix: str = 
     # "8 GB" must not accidentally match "18 GB", "8 Gb" or "8 GB/s".
     # If the *source* appends "/month" or divides by another inline value,
     # that slash belongs to the reader-visible expression.
-    per_unit = re.match(r"/[\w-]+", tail)
-    if per_unit:
-        value += per_unit[0]
+    divisor = re.match(r"(?:/[\w-]+)+", tail)
+    if divisor:
+        value += divisor[0]
+    suffix = re.match(r"(?:st|nd|rd|th|K|M|B|T)\b", tail)
     division = tail.startswith("/`{python}")
     compound = re.search(r"(\b\w+)-$", prefix)
     contains_math = kind == "math" or re.search(r"(?<!\\)\$[^$]+(?<!\\)\$", value)
@@ -157,8 +165,15 @@ def _html_matches(value: str, kind: str, ht: str, tail: str = "", prefix: str = 
         left = r"(?<![\w.+-])" if needle[0].isdigit() else r"(?<!\w)"
         if compound and needle[0].isdigit():
             left = rf"(?<={re.escape(compound[1])}-)"
+        elif prefix.endswith(("+", "−")) and needle[0].isdigit():
+            # A sign or an operator can belong to the prose, as in 4+2.
+            left = rf"(?<={re.escape(_normalize(prefix[-1]))})"
         right = r"(?=/)" if division else r"(?![\w/]|\.\d)"
-        haystack = _comparison_text(ht, math)
+        if suffix:
+            # Math spans can introduce a gap before a prose ordinal.
+            gap = r"\s*" if math else ""
+            right = gap + re.escape(suffix[0]) + right
+        haystack = _comparison_text(ht, math, rendered=True)
         for match in re.finditer(left + re.escape(needle) + right, haystack):
             yield haystack, match
 

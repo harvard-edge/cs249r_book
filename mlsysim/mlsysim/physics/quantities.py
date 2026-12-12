@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pint
 
+from mlsysim.core._validation import validate_nonnegative, validate_positive
 from mlsysim.core.units import (
     byte,
     count,
@@ -11,11 +12,13 @@ from mlsysim.core.units import (
     joule,
     kilogram,
     kWh,
-    param,
     second,
     ureg,
     watt,
 )
+
+from ._units import _ensure_unit
+from .memory import _parameter_storage
 
 __all__ = [
     "transfer_time",
@@ -27,10 +30,10 @@ __all__ = [
 ]
 
 
-def _require_quantity(value, *, name: str) -> pint.UnitRegistry.Quantity:
+def _require_quantity(value, *, name: str, unit=None) -> pint.UnitRegistry.Quantity:
     if not isinstance(value, ureg.Quantity):
         raise TypeError(f"{name} must be a Pint Quantity.")
-    return value
+    return value if unit is None else _ensure_unit(value, unit, name)
 
 
 def transfer_time(payload, bandwidth):
@@ -67,8 +70,10 @@ def transfer_time(payload, bandwidth):
     >>> transfer_time(Q_(4, "GB"), Q_(2, "GB/s")) == Q_(2, "s")
     True
     """
-    payload = _require_quantity(payload, name="transfer_time payload").to(byte)
-    bandwidth = _require_quantity(bandwidth, name="transfer_time bandwidth").to(byte / second)
+    payload = _require_quantity(payload, name="transfer_time payload", unit=byte)
+    bandwidth = _require_quantity(bandwidth, name="transfer_time bandwidth", unit=byte / second)
+    validate_nonnegative(payload, "payload")
+    validate_positive(bandwidth, "bandwidth")
     return (payload / bandwidth).to(second)
 
 
@@ -200,7 +205,7 @@ def memory_from_params(parameters, bytes_per_param):
     parameters : Quantity
         Nonnegative parameter count in param-compatible units.
     bytes_per_param : Quantity
-        Nonnegative storage width in byte/param units.
+        Nonnegative storage width in bytes or bytes per parameter.
 
     Returns
     -------
@@ -227,9 +232,9 @@ def memory_from_params(parameters, bytes_per_param):
     >>> memory_from_params(Q_(3, "param"), Q_(2, "byte/param")) == Q_(6, "byte")
     True
     """
-    parameters = _require_quantity(parameters, name="memory_from_params parameters").to(param)
-    bytes_per_param = _require_quantity(bytes_per_param, name="memory_from_params bytes_per_param").to(byte / param)
-    return (parameters * bytes_per_param).to(byte)
+    parameters = _require_quantity(parameters, name="memory_from_params parameters")
+    bytes_per_param = _require_quantity(bytes_per_param, name="memory_from_params bytes_per_param")
+    return _parameter_storage(parameters, bytes_per_param)
 
 
 def token_throughput(tokens, duration):
@@ -267,6 +272,8 @@ def token_throughput(tokens, duration):
     >>> token_throughput(Q_(6, "count"), Q_(2, "s")) == Q_(3, "count/s")
     True
     """
-    tokens = _require_quantity(tokens, name="token_throughput tokens").to(count)
+    tokens = _require_quantity(tokens, name="token_throughput tokens", unit=count)
     duration = _require_quantity(duration, name="token_throughput duration").to(second)
+    validate_nonnegative(tokens, "tokens")
+    validate_positive(duration, "duration")
     return (tokens / duration).to(count / second)

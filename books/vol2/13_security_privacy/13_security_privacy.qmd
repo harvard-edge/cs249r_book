@@ -2087,30 +2087,31 @@ Each of these controls spends capacity through reserved partitions, fragmentatio
 # │ How: Throughput_shared = Throughput_peak * (1 - Isolation_Overhead).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
+from mlsysim.fmt import check, fmt_percent, fmt_token_rate
 
 class MultiTenantIsolation:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     isolation = Scenarios.SecureMultiTenantServing
-    peak_throughput = isolation.baseline_rate.to("1/s").magnitude  # tokens/sec, fixed workload and budget
-    secure_throughput = isolation.controlled_rate.to("1/s").magnitude  # tokens/sec with security controls
+    peak_throughput = isolation.baseline_rate
+    secure_throughput = isolation.controlled_rate
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    throughput_loss = isolation.rate_lost.to("1/s").magnitude
-    overhead_pct = isolation.overhead * 100
+    throughput_loss = isolation.rate_lost
+    overhead = isolation.overhead
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(overhead_pct - 15.0) < 0.01, f"Overhead {overhead_pct}% unexpected")
+    check(peak_throughput - secure_throughput == throughput_loss, "The loss must equal the difference in rates.")
+    check(abs(overhead - 0.15) < 0.0001, f"Unexpected throughput loss of {overhead:.2%}")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mt_peak_tokens_str = fmt_count(peak_throughput, label="token")
-    mt_secure_tokens_str = fmt_count(secure_throughput, label="token")
-    mt_throughput_loss_str = fmt_count(throughput_loss, label="token")
-    mt_overhead_pct_str = fmt_percent(overhead_pct / 100, precision=0, commas=False, style='prose')
+    mt_peak_tokens_str = fmt_token_rate(peak_throughput)
+    mt_secure_tokens_str = fmt_token_rate(secure_throughput)
+    mt_throughput_loss_str = fmt_token_rate(throughput_loss)
+    mt_overhead_pct_str = fmt_percent(overhead, precision=0, commas=False, style='prose')
 ```
 
 ::: {#psp-security-privacy-tax-secure-multi-tenancy .callout-perspective title="The cost of secure multi-tenancy"}
 
-Consider a hypothetical comparison of two serving configurations with the same allocated accelerator capacity, models, request mix, and latency target. Assume the baseline sustains `{python} MultiTenantIsolation.mt_peak_tokens_str` per second and the configuration with additional security controls sustains `{python} MultiTenantIsolation.mt_secure_tokens_str` per second. These are scenario inputs for a capacity calculation, not measured overheads for MIG or another isolation mechanism.
+Consider a hypothetical comparison of two serving configurations with the same allocated accelerator capacity, models, request mix, and latency target. Assume the baseline sustains `{python} MultiTenantIsolation.mt_peak_tokens_str` and the configuration with additional security controls sustains `{python} MultiTenantIsolation.mt_secure_tokens_str`. These are scenario inputs for a capacity calculation, not measured overheads for MIG or another isolation mechanism.
 
-For this matched comparison, the throughput loss\index{Throughput!loss} is `{python} MultiTenantIsolation.mt_peak_tokens_str` - `{python} MultiTenantIsolation.mt_secure_tokens_str` = `{python} MultiTenantIsolation.mt_throughput_loss_str` per second, or (`{python} MultiTenantIsolation.mt_throughput_loss_str`/`{python} MultiTenantIsolation.mt_peak_tokens_str`) = `{python} MultiTenantIsolation.mt_overhead_pct_str`. Spatial partitioning does not inherently require tenant context switches. Its capacity cost may instead arise from fragmentation or idle reserved resources, which should be recorded separately from execution overhead.
+For this matched comparison, the throughput loss\index{Throughput!loss} is `{python} MultiTenantIsolation.mt_peak_tokens_str` $-$ `{python} MultiTenantIsolation.mt_secure_tokens_str` = `{python} MultiTenantIsolation.mt_throughput_loss_str`. Dividing the loss of `{python} MultiTenantIsolation.mt_throughput_loss_str` by the baseline rate of `{python} MultiTenantIsolation.mt_peak_tokens_str` gives `{python} MultiTenantIsolation.mt_overhead_pct_str`. Spatial partitioning does not inherently require tenant context switches. Its capacity cost may instead arise from fragmentation or idle reserved resources, which should be recorded separately from execution overhead.
 
 **Systems insight**: The assumed controls reduce useful throughput by `{python} MultiTenantIsolation.mt_overhead_pct_str` under the stated comparison. In a measured deployment that loss would split among the mechanisms of this section. Hardware partitions strand capacity whenever a tenant's load falls below its slice, memory scrubbing between tenants takes time out of every reassignment, and tenant-scoped prefix caches give up the hits that cross-tenant reuse would have supplied. Each source has a different remedy. Right-sizing partitions recovers stranded capacity, while cache scoping is the price of closing a timing channel and cannot be tuned away without reopening it. Fleet planning must therefore record each source separately; none can be inferred from comparing a whole accelerator with a smaller partition.
 
@@ -3800,7 +3801,7 @@ This property supports inference over encrypted inputs in an untrusted computing
 # │ How: total time = inference time × overhead multiplier.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_multiple, fmt_time
+from mlsysim.fmt import check, fmt_int, fmt_time
 
 class EncryptionOverhead:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3818,7 +3819,7 @@ class EncryptionOverhead:
     eo_aes_overhead_ms_str = fmt_time(overhead_aes_q, ms, precision=1, commas=False)
     eo_aes_ms_str = fmt_time(t_aes_q, ms, precision=1, commas=False)
     eo_fhe_sec_str = fmt_time(t_fhe_q, second, precision=0, commas=False, style='word')
-    eo_fhe_mult_str = fmt_multiple(multiplier_fhe, precision=0, commas=True)
+    eo_fhe_factor_str = fmt_int(multiplier_fhe, commas=True)
 ```
 
 ::: {.column-margin}
@@ -3842,7 +3843,7 @@ Inference latency scales by the complexity of the security protocol.
 
 1. **Plaintext**: `{python} EncryptionOverhead.eo_base_ms_str`.
 2. **AES-256**\index{AES!AES-256}: `{python} EncryptionOverhead.eo_base_ms_str` + `{python} EncryptionOverhead.eo_aes_overhead_ms_str` = `{python} EncryptionOverhead.eo_aes_ms_str` (negligible overhead).
-3. **FHE**\index{Homomorphic encryption!FHE}: `{python} EncryptionOverhead.eo_base_ms_str` $\times$ `{python} EncryptionOverhead.eo_fhe_mult_str` = `{python} EncryptionOverhead.eo_fhe_sec_str`.
+3. **FHE**\index{Homomorphic encryption!FHE}: `{python} EncryptionOverhead.eo_base_ms_str` $\times$ `{python} EncryptionOverhead.eo_fhe_factor_str` = `{python} EncryptionOverhead.eo_fhe_sec_str`.
 
 **Systems insight**: Under the assumed overheads, protected computation takes longer than encryption around plaintext execution. Whether FHE fits an application depends on its latency budget and the measured encrypted circuit; the multiplier here does not generalize across models or implementations. Hardware isolation provides a different trust boundary in which computation uses protected plaintext. Comparing that option requires its own measured overhead and an explicit hardware trust assumption.
 

@@ -809,12 +809,12 @@ The cached key-value tensors of that fourth state tier can leak private context 
 # │
 # │ Goal: Size the hit-versus-miss gap an attacker times, consistent with the
 # │       prefix-hit estimate of @sec-vol3-kvcache-radix-tree.
-# │ Show: Prefill time a miss pays at two prefix lengths, and the weight-read
-# │       pass a hit pays instead.
+# │ Show: Extra prefix prefill on a miss at two prefix lengths, plus the
+# │       weight-read floor for the new suffix on either path.
 # │ How:  Scenarios.PrefixCacheProbe2K and InvariantPrefixRebuildDgxH100
 # │       (PrefixRebuildModel): the same registry model, node, and sustained
 # │       rate as that estimate; prefill ops = 2NS + 2LdS^2
-# │       (@eq-appdx-prefill-long); hit floor = 16-bit weights / node memory
+# │       (@eq-appdx-prefill-long); suffix floor = 16-bit weights / node memory
 # │       bandwidth.
 # │
 # │ Note: Prefix lengths are scenario inputs; the 4,096-token case matches the
@@ -839,7 +839,7 @@ class PrefixProbe:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(150 < t_miss_long.magnitude < 190, "Must match the earlier ~170 ms prefix-hit estimate")
-    check(t_hit < t_miss_short / 10, "A hit must be an order of magnitude faster than a miss")
+    check(t_hit < t_miss_short / 10, "The prefix rebuild exceeds ten suffix weight-read floors")
     check(t_miss_short < t_miss_long, "The gap must grow with the probed prefix")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -850,7 +850,7 @@ class PrefixProbe:
     hit_str = fmt_qty_int(t_hit, ms)
 ```
 
-The practical resolution of this timing channel depends on the serving environment. Variations in tokenization boundaries, key-value block chunking, partial prefix matches, cache eviction policies, request scheduling, and network jitter all introduce measurement noise. Even against that noise, the underlying latency gap is large. On the same reference node used for the prefix-caching estimate, a probe whose `{python} PrefixProbe.prefix_short_str`-token prefix misses waits about `{python} PrefixProbe.miss_short_str` of prefill before its first token, while a hit replaces that work with a weight-read pass of about `{python} PrefixProbe.hit_str`. The gap is the prefill the hit skipped, so it grows with the probed prefix, reaching about `{python} PrefixProbe.miss_long_str` at `{python} PrefixProbe.prefix_long_str` tokens. While no single latency threshold holds across different hardware configurations or cluster loads, the timing differential remains easily detectable under statistical aggregation. Robust system defense cannot rely on network noise or scheduling jitter to conceal these disparities.
+The practical resolution of this timing channel depends on the serving environment. Variations in tokenization boundaries, key-value block chunking, partial prefix matches, cache eviction policies, request scheduling, and network jitter all introduce measurement noise. On the reference node, both paths process the new suffix, with a weight-read floor of about `{python} PrefixProbe.hit_str`. A miss also requires rebuilding the prefix. The model estimates this extra prefill at about `{python} PrefixProbe.miss_short_str` for `{python} PrefixProbe.prefix_short_str` tokens and `{python} PrefixProbe.miss_long_str` for `{python} PrefixProbe.prefix_long_str` tokens. A hit skips that prefill. How much of the estimated saving appears in end-to-end latency depends on the serving conditions. Robust system defense cannot rely on network noise or scheduling jitter to conceal these disparities.
 
 Instead, the serving layer must enforce strict **sharing domains**\index{Sharing domain!definition}, which define the exact boundary of callers permitted to share cached attention states. The inference engine incorporates the security domain identifier directly into the cache lookup key and eviction logic, preventing requests from one domain from hitting or evicting cache entries belonging to another. Coarse boundaries, such as sharing caches across an entire cloud tenant, fail whenever individual users within that tenant require mutual isolation. Narrowing the sharing domain to individual user sessions or authenticated task boundaries eliminates the cross-domain timing channel, though it trades away some prefix reuse efficiency. Systems can safely share immutable, public system prompts by placing them in an explicitly designated public sharing domain with its own cache partition. This mechanism isolates cross-domain prefix reuse, though comprehensive defense still requires addressing other shared-hardware side channels such as batch scheduling contention.
 
@@ -1463,7 +1463,7 @@ a. Compute prefill tokens per session and replica-hours of prefill per `{python}
 b. Explain what a customer can learn under the first design by timing candidate prefixes, and why the split design removes that channel at no prefill cost relative to the first.
 c. Name one condition under which the split design still leaks, and the serving-side control that closes it.
 
-**Problem 7 (Advanced): Paying for conservative labels.** Under the conservative invocation rule, a planner that has read the private fixture taints every later query, so every subsequent search fails the release check. Without the rule, a repair attempt is accepted with probability `{python} SecurityExercises.p7_p0_pct_str`. In `{python} SecurityExercises.p7_frac_pct_str` of tasks the planner reads the fixture before it needs a search, and blocking all searches causes an otherwise accepted attempt to fail with probability `{python} SecurityExercises.p7_fail_pct_str`. An attempt costs `{python} SecurityExercises.p7_attempt_usd_str`.
+**Problem 7 (Advanced): Paying for conservative labels.** Under the conservative invocation rule, a planner that has read the private fixture taints every later query, so every subsequent search fails the release check. Without the rule, a repair attempt is accepted with probability `{python} SecurityExercises.p7_p0_pct_str`. Among attempts that would otherwise succeed, the planner reads the fixture before it needs a search in `{python} SecurityExercises.p7_frac_pct_str` of cases. Blocking all searches in those cases causes failure with probability `{python} SecurityExercises.p7_fail_pct_str`. An attempt costs `{python} SecurityExercises.p7_attempt_usd_str`.
 
 a. Compute $\AcceptanceProbability$ under the conservative rule and the resulting rise in $\CostPerAcceptedTask$.
 b. A redesign routes search construction through a trusted query adapter that reads only public manifest fields and receives no planner output. It adds `{python} SecurityExercises.p7_adapter_usd_str` per search and a task makes `{python} SecurityExercises.p7_searches_str` searches on average. Assuming it restores the original acceptance probability, compute its $\CostPerAcceptedTask$ and compare the three designs.

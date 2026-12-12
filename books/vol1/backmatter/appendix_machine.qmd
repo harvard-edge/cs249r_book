@@ -93,7 +93,7 @@ class NumbersToKnow:
 
     # Step 2: Reference energy ratios. DRAM and arithmetic use Horowitz's
     # 45 nm measurements; L1/register is an illustrative hierarchy anchor.
-    dram_vs_compute = int((ENERGY_DRAM_ACCESS_PJ / ENERGY_FLOP_FP16_PJ).to_base_units().magnitude)
+    dram_vs_compute = (ENERGY_DRAM_ACCESS_PJ / (ENERGY_FLOP_FP16_PJ * flop)).to("").magnitude
     fp32_vs_int8 = int((ENERGY_FLOP_FP32_PJ / ENERGY_OP_INT8_PJ).to_base_units().magnitude)
     fp32_vs_fp16 = round((ENERGY_FLOP_FP32_PJ / ENERGY_FLOP_FP16_PJ).to_base_units().magnitude, 1)
     l1_vs_reg = int((ENERGY_SRAM_L1_PJ / ENERGY_REG_PJ).to_base_units().magnitude)
@@ -111,7 +111,7 @@ class NumbersToKnow:
     training_flops = calc_transformer_training_flops(sizing_model_params, sizing_training_tokens).to(flop)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(dram_vs_compute == 581, f"Expected 581x DRAM vs compute ratio, got {dram_vs_compute}")
+    check(round(dram_vs_compute) == 582, f"Expected the DRAM to FP16 energy ratio to round to 582, got {dram_vs_compute}")
     check(training_state_bytes_per_param == 16, f"Expected 16 bytes/param training state, got {training_state_bytes_per_param}")
     check(round(training_state_footprint.to(GB).magnitude) == 128, f"Expected 128 GB training state footprint, got {training_state_footprint}")
     check(round(inference_fp16_footprint.to(GB).magnitude) == 16, f"Expected 16 GB FP16 weights, got {inference_fp16_footprint}")
@@ -120,7 +120,7 @@ class NumbersToKnow:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     speed_of_light_km_per_ms_str = fmt_qty(speed_of_light, unit=km / ms, precision=0, commas=False)
 
-    dram_vs_compute_ratio_mult_str = fmt_multiple(dram_vs_compute, precision=0, commas=False)
+    dram_vs_compute_ratio_mult_str = fmt_multiple(round(dram_vs_compute), precision=0, commas=False)
     fp32_vs_int8_ratio_mult_str = fmt_multiple(fp32_vs_int8, precision=0, commas=False)
     fp32_vs_fp16_ratio_mult_str = fmt_multiple(fp32_vs_fp16, precision=1, commas=False)
     l1_vs_reg_ratio_mult_str = fmt_multiple(l1_vs_reg, precision=0, commas=False)
@@ -450,12 +450,12 @@ Doubling $\BatchSize$ doubles FLOPs while weight traffic stays nearly constant w
 # │
 # │ Goal: H100 ridge point; GEMM vs ReLU intensity; INT8 ridge shift.
 # │ Show: ~295 FLOP/byte FP16 ridge, GEMM ~1,365 FLOP/byte vs ReLU 0.25,
-# │       ReLU at a small fraction of a percent of peak, INT8 ridge ~591.
+# │       ReLU bandwidth ceiling in comparisons per second, INT8 ridge ~591.
 # │ How: Registry peak rates and bandwidth; ridge = peak / bandwidth.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
-from mlsysim.core.units import flop, byte, second, TFLOPs, TB, TOPS, BYTES_FP16
+from mlsysim.core.units import flop, byte, second, GOPS, TFLOPs, TB, TOPS, BYTES_FP16
 from mlsysim.fmt import fmt, fmt_int, fmt_count, fmt_math, fmt_arithmetic_intensity, fmt_flop_rate, fmt_bandwidth, fmt_ops_rate, fmt_percent, check
 
 class H100RooflineExample:
@@ -476,15 +476,15 @@ class H100RooflineExample:
     h100_bw = h100.memory.bandwidth
     ridge_point = (h100_fp16 / h100_bw).to(flop / byte)
     int8_ridge = (h100_int8 / h100_bw).to(flop / byte)
-    gemm_intensity = int(n_gemm / 3) * (flop / byte)
-    relu_achieved = (relu_intensity * h100_bw).to(TFLOPs / second)
-    relu_utilization = (relu_achieved / h100_fp16).to("").magnitude
+    gemm_intensity = (n_gemm / 3) * (flop / byte)
+    relu_ceiling = (relu_intensity * h100_bw).to(GOPS)
+    relu_peak_ratio = (relu_ceiling / h100_fp16).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gemm_intensity > ridge_point, "GEMM must be compute-bound on H100")
     check(relu_intensity < ridge_point, "ReLU must be memory-bound on H100")
-    check(abs(relu_intensity.magnitude - 0.25) < 1e-9, f"Prose says ReLU intensity is 1/4 FLOP/byte, got {relu_intensity}")
-    check(0.0005 < relu_utilization < 0.001, f"Expected ReLU near 0.08% of peak, got {relu_utilization:.5f}")
+    check(abs(relu_intensity.magnitude - 0.25) < 1e-9, f"Prose says ReLU intensity is 1/4 OP/byte, got {relu_intensity}")
+    check(0.0005 < relu_peak_ratio < 0.001, f"Unexpected ReLU bandwidth ceiling relative to FP16 peak: {relu_peak_ratio:.5f}")
     check(1.9 < (int8_ridge / ridge_point).to("").magnitude < 2.1, "INT8 should double the H100 ridge point")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -494,24 +494,25 @@ class H100RooflineExample:
     n_gemm_str = fmt(n_gemm, precision=0, commas=False)
     ridge_point_flops_per_byte_str = fmt_arithmetic_intensity(ridge_point, commas=False)
     int8_ridge_value_str = fmt_int(round(int8_ridge.to(flop / byte).magnitude), commas=False)
-    gemm_intensity_str = fmt_arithmetic_intensity(gemm_intensity, commas=True)
-    relu_intensity_str = fmt_arithmetic_intensity(relu_intensity, precision=2, commas=False)
+    gemm_intensity_str = fmt_arithmetic_intensity(round(gemm_intensity), precision=0, commas=True)
+    relu_intensity_str = fmt_arithmetic_intensity(relu_intensity, unit=flop / byte, operation="OP", precision=2, commas=False)
     relu_read_bytes_str = fmt_count(int(relu_read_bytes.to(byte).magnitude), label="byte")
     relu_write_bytes_str = fmt_count(int(relu_write_bytes.to(byte).magnitude), label="byte")
     relu_bytes_str = fmt_count(int(relu_bytes.to(byte).magnitude), label="byte")
     relu_intensity_frac_math = fmt_math(f"{int(relu_ops.magnitude)}/{int(relu_bytes.to(byte).magnitude)} =")
-    relu_util_pct_str = fmt_percent(relu_utilization, precision=2, commas=False, style='prose')
+    relu_ceiling_str = fmt_ops_rate(relu_ceiling, unit=GOPS, precision=1, commas=False)
+    relu_util_pct_str = fmt_percent(relu_peak_ratio, precision=2, commas=False, style='prose')
 ```
 
 Consider an NVIDIA H100\index{H100!roofline analysis}, the book's reference machine, with dense FP16 Tensor Core performance of `{python} H100RooflineExample.h100_fp16_tflop_per_s_str` and HBM3 bandwidth of `{python} H100RooflineExample.h100_bw_tb_per_s_str`. The ridge point is `{python} H100RooflineExample.h100_fp16_tflop_per_s_str`/`{python} H100RooflineExample.h100_bw_tb_per_s_str` = `{python} H100RooflineExample.ridge_point_flops_per_byte_str` (the Tera prefixes cancel, yielding FLOP/byte).
 
-Two common operations fall on opposite sides of that ridge. General matrix multiply (GEMM)\index{GEMM!arithmetic intensity} on two square matrices of size `{python} H100RooflineExample.n_gemm_str` by `{python} H100RooflineExample.n_gemm_str` has arithmetic intensity of approximately `{python} H100RooflineExample.gemm_intensity_str`, so `{python} H100RooflineExample.gemm_intensity_str` > `{python} H100RooflineExample.ridge_point_flops_per_byte_str` and the operation is compute bound. An element-wise ReLU\index{ReLU!arithmetic intensity} on an FP16 tensor performs 1 comparison while reading `{python} H100RooflineExample.relu_read_bytes_str` and writing `{python} H100RooflineExample.relu_write_bytes_str` (`{python} H100RooflineExample.relu_bytes_str` total), yielding an arithmetic intensity of only `{python} H100RooflineExample.relu_intensity_frac_math` `{python} H100RooflineExample.relu_intensity_str`. Because `{python} H100RooflineExample.relu_intensity_str` $\ll$ `{python} H100RooflineExample.ridge_point_flops_per_byte_str`, the operation is severely bandwidth-bound, achieving only about `{python} H100RooflineExample.relu_util_pct_str` of peak FLOP/s. This contrast is why frameworks fuse an element-wise operation into the preceding matrix multiply, so the intermediate result never makes a round trip through memory. @Sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 develops fusion and the launch overhead it removes.
+Two common operations fall on opposite sides of that ridge. General matrix multiply (GEMM)\index{GEMM!arithmetic intensity} on two square matrices of size `{python} H100RooflineExample.n_gemm_str` by `{python} H100RooflineExample.n_gemm_str` has arithmetic intensity of approximately `{python} H100RooflineExample.gemm_intensity_str`, so `{python} H100RooflineExample.gemm_intensity_str` > `{python} H100RooflineExample.ridge_point_flops_per_byte_str` and the operation is compute bound. An element-wise ReLU\index{ReLU!arithmetic intensity} on an FP16 tensor performs one comparison per element, reading `{python} H100RooflineExample.relu_read_bytes_str` and writing `{python} H100RooflineExample.relu_write_bytes_str` (`{python} H100RooflineExample.relu_bytes_str` total), yielding an arithmetic intensity of only `{python} H100RooflineExample.relu_intensity_frac_math` `{python} H100RooflineExample.relu_intensity_str`. Multiplying this intensity by the peak transfer rate of high-bandwidth memory (HBM) gives an upper bound of `{python} H100RooflineExample.relu_ceiling_str` (billions of comparisons per second) for a standalone ReLU that reads and writes HBM. That ceiling is numerically about `{python} H100RooflineExample.relu_util_pct_str` of the dense FP16 Tensor Core peak. The numerator counts comparisons and the denominator counts tensor arithmetic. Measuring GPU utilization requires a kernel profile. Fusing ReLU into the preceding matrix multiply avoids the intermediate round trip through HBM. @Sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 develops fusion and the launch overhead it removes.
 
 Precision moves the ridge. At INT8 the H100's peak rate doubles to `{python} H100RooflineExample.h100_int8_tops_str` while its memory bandwidth stays fixed, so the ridge rises to about `{python} H100RooflineExample.int8_ridge_value_str` operations per byte. A convolution layer that sits above the FP16 ridge and whose activations also move at 8 bits doubles its own intensity and stays above the INT8 ridge, but a layer whose INT8 kernel still reads and writes FP16 activations gains less intensity than the ridge rises and can turn bandwidth bound on the same chip. @Sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0 works this crossing for a ResNet-50 convolution.
 
 ### Dimensional analysis {#sec-appdx-machine-foundations-dimensional-analysis-76b3}
 
-In the roofline calculation, dividing peak throughput ($\text{FLOP/s}$) by memory bandwidth ($\text{bytes/s}$) cancels seconds and leaves $\text{FLOP/byte}$. Dividing byte volume directly by $\text{FLOP/s}$, by contrast, produces a quantity whose units do not reduce to time, turning a back-of-envelope estimate into a silent category error. Before plugging numbers into any performance equation, **dimensional analysis** verifies that the equation is **dimensionally homogeneous**\index{Dimensional homogeneity!appendix refresher}, meaning every additive or equated term resolves to the same units. Adding milliseconds of network delay to seconds of compute passes this check, because both terms are time, but is wrong by a factor of 1,000 unless the units are converted first.
+In the roofline calculation, dividing peak throughput ($\text{FLOP/s}$) by memory bandwidth ($\text{bytes/s}$) cancels seconds and leaves $\text{FLOP/byte}$. Dividing byte volume directly by $\text{FLOP/s}$, by contrast, produces a quantity whose units do not reduce to time, turning a back-of-envelope estimate into a silent category error. Before plugging numbers into any performance equation, **dimensional analysis** verifies that the equation is **dimensionally homogeneous**\index{Dimensional homogeneity!appendix refresher}, meaning every additive or equated term resolves to the same units. Network delay in milliseconds and compute time in seconds pass this check because both terms measure time. Treating the millisecond value as seconds inflates the network term by a factor of 1,000. The error in the total depends on how much of the original time the network accounts for.
 
 Consider both levels of the iron law of ML systems\index{Iron law of ML systems!appendix refresher} (principle \ref{pri-iron-law}) introduced in @sec-introduction-iron-law-ml-systems-c32a. First, in the multiplicative D·A·M form (@eq-intro-dam-iron-law), intermediate units cancel across the three factors to leave seconds per task:
 $$ \Time[\text{s/Task}] = \frac{\text{Samples}}{\text{Task}} \times \frac{\text{FLOPs}}{\text{Sample}} \times \frac{\text{s}}{\text{FLOP}} = \frac{\text{s}}{\text{Task}} $$

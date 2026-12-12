@@ -141,7 +141,7 @@ Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!
 | **RoCE v2 (`{python} CommAlphaBeta.roce_line_str`)**          |  `{python} CommAlphaBeta.roce_alpha_range_str`  |  `{python} CommAlphaBeta.roce_beta_gb_per_s_str`  | Inter-node (Ethernet clusters)   |
 | **TCP/IP (Ethernet)**                                         |    `{python} CommAlphaBeta.tcp_alpha_us_str`    |                       Varies                      | Control plane, non-RDMA fallback |
 
-: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: Effective single-hop startup latency and sustained bandwidth for interconnects used in ML clusters. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack; distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node), which is why it reaches microseconds even on NVLink. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside that table's NDR range. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
+: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: The model pairs effective startup latency with nominal per-direction bandwidth. Using the full link rate as sustained bandwidth gives an optimistic transfer time. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack; distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node), which is why it reaches microseconds even on NVLink. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside that table's NDR range. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
 
 ### Latency-dominated vs. bandwidth-dominated regimes {#sec-appdx-comm-foundations-regimes}
 
@@ -398,10 +398,10 @@ class CommAlgorithmSelection:
 Modern clusters have a two-level topology: GPUs within a node are connected by NVLink (`{python} CommAlgorithmSelection.nvlink_bw_gb_per_s_str`), while nodes are connected by InfiniBand (`{python} CommAlgorithmSelection.ib_ndr_beta_gb_per_s_str` per port). On multi-rail servers such as a DGX H100 (one dedicated network interface card per GPU), hierarchical AllReduce (@sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338) exploits both the intra-node bandwidth advantage and all `{python} CommAlgorithmSelection.gpus_per_host_str` external rails in three phases:
 
 1. **Intra-node ReduceScatter** (NVLink): Each node runs a local ReduceScatter across its `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs ($\AcceleratorsPerNode$) over NVLink's `{python} CommAlgorithmSelection.nvlink_bw_gb_per_s_str` per-direction bandwidth—`{python} CommAlgorithmSelection.nvlink_to_ndr_ratio_mult_str` that of an InfiniBand NDR port—leaving each local GPU with its node-reduced $\CollectivePayloadSize/\AcceleratorsPerNode$ shard.
-2. **Inter-node shard AllReduce** (InfiniBand, one rail per GPU): Each local GPU runs an inter-node AllReduce across the $\ClusterNodeCount = \DeviceCount/\AcceleratorsPerNode$ corresponding ranks on other nodes over its dedicated InfiniBand rail, exchanging only its $\CollectivePayloadSize/\AcceleratorsPerNode$ shard. Because all `{python} CommAlgorithmSelection.gpus_per_host_str` rails operate concurrently across $\ClusterNodeCount$ nodes instead of a single flat $\DeviceCount$-rank ring, both the per-port inter-node payload and the inter-node ring latency steps shrink by $\AcceleratorsPerNode$.
+2. **Inter-node shard AllReduce** (InfiniBand, one rail per GPU): Each local GPU runs an inter-node AllReduce across the $\ClusterNodeCount = \DeviceCount/\AcceleratorsPerNode$ corresponding ranks on other nodes over its dedicated InfiniBand rail, exchanging only its $\CollectivePayloadSize/\AcceleratorsPerNode$ shard. All `{python} CommAlgorithmSelection.gpus_per_host_str` rails operate concurrently. Each inter-node ring takes $2(\ClusterNodeCount-1)$ steps, compared with $2(\DeviceCount-1)$ for a flat ring. For many nodes, the step count falls by a factor of about $\AcceleratorsPerNode$.
 3. **Intra-node AllGather** (NVLink): Each node runs a local AllGather over NVLink so all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs reconstruct the full globally reduced $\CollectivePayloadSize$-byte tensor.
 
-That per-port bandwidth multiplier depends on multi-rail provisioning. On a node where all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs share a single uplink—or in a single-leader Reduce, inter-node AllReduce, and Broadcast schedule that routes the full $\CollectivePayloadSize$-byte tensor through one representative per node—hierarchical execution still cuts inter-node latency steps by $\AcceleratorsPerNode$, whereas the shared link must still carry the full tensor without an $\AcceleratorsPerNode$-fold bandwidth gain. NCCL selects among topology-aware algorithms such as Ring, Tree, CollNet variants, NVLS/NVLSTree, and PAT based on the collective, message size, topology, architecture, and version. Hierarchical communication is common on multi-node systems but is not a universal default. Together, these collective cost models let an engineer reason about data-parallel overhead. Pipeline parallelism, in contrast, introduces a different kind of overhead, idle time caused by the sequential dependency between pipeline stages.
+Dividing the tensor across independent ports requires multi-rail provisioning. On a node where all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs share a single uplink—or in a single-leader Reduce, inter-node AllReduce, and Broadcast schedule that routes the full $\CollectivePayloadSize$-byte tensor through one representative per node—the inter-node ring still has fewer steps, but the shared link must carry the full tensor without an $\AcceleratorsPerNode$-fold bandwidth gain. NCCL selects among topology-aware algorithms such as Ring, Tree, CollNet variants, NVLS/NVLSTree, and PAT based on the collective, message size, topology, architecture, and version. Hierarchical communication is common on multi-node systems but is not a universal default. Together, these collective cost models let an engineer reason about data-parallel overhead. Pipeline parallelism, in contrast, introduces a different kind of overhead, idle time caused by the sequential dependency between pipeline stages.
 
 ## Pipeline Arithmetic {#sec-appdx-comm-foundations-pipeline-arithmetic}
 
@@ -436,7 +436,7 @@ The bubble fraction depends on the ratio of stages to microbatches, so adding mo
 # │ How:     calc_pipeline_bubble for each (stages, microbatches) pair;
 # │          interleaved bubble = (p - 1) / (p - 1 + m x v).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
 from mlsysim.physics import calc_pipeline_bubble
 
 class CommPipeline:
@@ -457,14 +457,21 @@ class CommPipeline:
     bubble_p8_m32 = calc_pipeline_bubble(8, 32)
     bubble_p8_m64 = calc_pipeline_bubble(8, 64)
     interleaved_bubble_reduction = bubble_std / bubble_interleaved
+    boundaries_std = p_stages - 1
+    boundaries_interleaved = p_stages * v_interleave - 1
+    transfer_ratio = boundaries_interleaved / boundaries_std
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < interleaved_bubble_reduction < 3.2, "Interleaved bubble reduction should be about 3.1x")
+    check(transfer_ratio > v_interleave, "The last virtual stage has no outgoing activation transfer")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bubble_std_pct_str = fmt_percent(bubble_std, precision=1, commas=False, style='prose')
     bubble_interleaved_pct_str = fmt_percent(bubble_interleaved, precision=1, commas=False, style='prose')
     interleaved_bubble_reduction_mult_str = fmt_multiple(interleaved_bubble_reduction, precision=1, commas=False)
+    boundaries_std_str = fmt_int(boundaries_std)
+    boundaries_interleaved_str = fmt_int(boundaries_interleaved)
+    transfer_ratio_mult_str = fmt_multiple(transfer_ratio, precision=2, commas=False)
     bubble_p4_m8_pct_str = fmt_percent(bubble_p4_m8, precision=1, commas=False, style='symbol')
     bubble_p4_m16_pct_str = fmt_percent(bubble_p4_m16, precision=1, commas=False, style='symbol')
     bubble_p4_m32_pct_str = fmt_percent(bubble_p4_m32, precision=1, commas=False, style='symbol')
@@ -490,7 +497,7 @@ When the global batch size, or the kernel efficiency lost to ever-smaller microb
 
 $$ \InterleavedPipelineBubbleFraction= \frac{\PipelineParallelDegree - 1}{\PipelineParallelDegree - 1 + \MicrobatchCount\times \VirtualPipelineStagesPerDevice} $$ {#eq-interleaved-bubble}
 
-The microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction that costs $\VirtualPipelineStagesPerDevice$ times as many stage-boundary transfers, each still carrying one microbatch's activations, so pipeline communication volume grows by the same factor.
+The microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction. Each microbatch crosses one fewer boundary than there are stages. Interleaving therefore increases the number of forward transfers from `{python} CommPipeline.boundaries_std_str` to `{python} CommPipeline.boundaries_interleaved_str` per microbatch. If each boundary carries the same activation volume, the interleaved schedule transfers about `{python} CommPipeline.transfer_ratio_mult_str` as many activation bytes per microbatch.
 
 Interleaved scheduling highlights a recurring theme in distributed ML: communication granularity is a tunable knob. More frequent transfers improve overlap and reduce idle time, but they multiply the per-message startup cost and the bytes moved. Gradient compression strikes a related bargain from the other side, spending codec computation to move fewer bytes.
 

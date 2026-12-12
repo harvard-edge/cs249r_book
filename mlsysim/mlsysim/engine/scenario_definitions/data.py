@@ -2596,8 +2596,8 @@ class CoresetRunScenario(BaseScenario):
         """Seconds for the full decoded epoch to traverse the host-device link.
 
         Equation:
-            return (self.link_bytes / self.hardware.interconnect.bandwidth).to('second')"""
-        return (self.link_bytes / self.hardware.interconnect.bandwidth).to("second")
+            return (self.link_bytes / self.hardware.interconnect.bandwidth_per_direction).to('second')"""
+        return (self.link_bytes / self.hardware.interconnect.bandwidth_per_direction).to("second")
 
     @property
     def host_epoch_time(self) -> Quantity:

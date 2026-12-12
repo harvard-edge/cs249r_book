@@ -343,7 +343,7 @@ Series composition is the training job's problem, because a synchronous step nee
 # │       mean time to the first raw error.
 # │ How: 250 FIT/Mbit x (1,024 x H100 HBM) megabits -> aggregate FIT -> mean time to first error.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_memory_capacity, fmt_time
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_memory_capacity, fmt_time
 
 class HbmSerBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -361,12 +361,13 @@ class HbmSerBudget:
     fit_per_mbit_str = fmt(ser_fit_per_mbit, precision=0, commas=False)
     time_to_error_str = fmt_time(round(time_to_error_s), 'second', precision=0, commas=False, style='word')
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
-    hbm_per_gpu_gb_str = fmt_memory_capacity(hbm_per_gpu, unit=GiB, precision=0, commas=False)
+    nameplate_str = fmt_memory_capacity(hbm_per_gpu, unit=GiB, precision=0, commas=False)
+    hbm_per_gpu_gb_str = fmt_memory(hbm_per_gpu, unit=GB, precision=1, commas=False)
 ```
 
 ::: {#lhs-fault-tolerance-archetype-a-gpt-4-llama-3-memory-soft-error .callout-lighthouse title="Archetype A (GPT-4/Llama-3): Memory soft-error scale"}
 
-Composition makes the distinction between raw faults and job interruptions essential. Memory soft-error rates are quoted per megabit of storage rather than per device, so the exposure grows with memory capacity. As an illustrative raw-bit-error budget, assume `{python} HbmSerBudget.fit_per_mbit_str` FIT per megabit across `{python} HbmSerBudget.cluster_gpus_str` GPUs with `{python} HbmSerBudget.hbm_per_gpu_gb_str` each, the size of the Archetype A reference cluster. The resulting interval between raw memory errors is roughly `{python} HbmSerBudget.time_to_error_str`. This figure is not a measured job-failure interval. Error-correcting code (ECC) protection can correct covered error patterns before they affect computation, while detected uncorrectable errors and escaped corruption require different recovery paths. At that raw rate, unprotected memory in the reference cluster would corrupt training state many times per hour, so ECC is a precondition for large-scale training rather than an option. A fleet reliability budget therefore needs the residual job-interrupting and silent-corruption rates under its actual protection scheme; raw bit-error rates alone cannot establish whether memory, logic, or interconnect dominates.
+Composition makes the distinction between raw faults and job interruptions essential. Memory soft-error rates are quoted per megabit of storage rather than per device, so the exposure grows with memory capacity. As an illustrative raw-bit-error budget, assume `{python} HbmSerBudget.fit_per_mbit_str` FIT per megabit across `{python} HbmSerBudget.cluster_gpus_str` GPUs in the Archetype A reference cluster. Each GPU has a nameplate capacity of `{python} HbmSerBudget.nameplate_str`. To count exposed bits, the model uses the underlying binary capacity, about `{python} HbmSerBudget.hbm_per_gpu_gb_str` in decimal units per GPU. The resulting interval between raw memory errors is roughly `{python} HbmSerBudget.time_to_error_str`. This figure is not a measured job-failure interval. Error-correcting code (ECC) protection can correct covered error patterns before they affect computation, while detected uncorrectable errors and escaped corruption require different recovery paths. At that raw rate, unprotected memory in the reference cluster would corrupt training state many times per hour, so ECC is a precondition for large-scale training rather than an option. A fleet reliability budget therefore needs the residual job-interrupting and silent-corruption rates under its actual protection scheme; raw bit-error rates alone cannot establish whether memory, logic, or interconnect dominates.
 
 :::
 
@@ -2690,7 +2691,7 @@ Straggler mitigation strategies\index{Straggler!mitigation strategies}\index{Str
 # │          share of GPUs, the throughput loss, and the hourly fleet cost
 # │          attributed to the lost throughput.
 # │ How:     Scenarios.HalfSpeedStraggler1K: the synchronous step waits for the
-# │          slowest worker; idle cost = GPUs x GPU-hour rate x lost throughput
+# │          slowest worker; lost capacity cost = GPUs x GPU-hour rate x lost throughput
 # │          fraction for one hour.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_usd
@@ -2747,7 +2748,7 @@ class StragglerTax:
 
 - Normal step time: `{python} StragglerTax.normal_step_str` second; straggler step time: `{python} StragglerTax.straggler_step_str` seconds
 - Effective cluster speed: 1 step $\div$ `{python} StragglerTax.straggler_step_str` s = `{python} StragglerTax.effective_speed_str` steps/sec (`{python} StragglerTax.throughput_loss_str` percent throughput loss from `{python} StragglerTax.straggler_frac_pct_str` of the hardware)
-- Hourly idle compute waste: `{python} StragglerTax.n_gpus_str` GPUs $\times$ `{python} StragglerTax.throughput_loss_str`% $\times$ `{python} StragglerTax.gpu_cost_usd_str` = `{python} StragglerTax.wasted_cost_usd_per_hr_str`
+- Hourly cost of lost throughput across the full allocation: `{python} StragglerTax.n_gpus_str` GPUs $\times$ `{python} StragglerTax.throughput_loss_str`% $\times$ `{python} StragglerTax.gpu_cost_usd_str` = `{python} StragglerTax.wasted_cost_usd_per_hr_str`
 
 **Systems insight**: Replacement is worthwhile only when the expected time saved exceeds recovery and replay costs. Suppose the slowdown is expected to persist for the next $\SlowdownPersistenceUpdateCount$ useful updates, whose step times are $\DegradedStepTime$ on the degraded allocation and $\HealthyStepTime$ after replacement. Once the straggler is detected (so $\FailureDetectionTime$ is already sunk), the simplified break-even condition is $\SlowdownPersistenceUpdateCount(\DegradedStepTime - \HealthyStepTime) > \JobRestartTime + \CheckpointLoadTime + \RecoveryWarmupTime + \LostWorkReplayTime$, combining the post-detection recovery terms of @eq-recovery-time with $\LostWorkReplayTime$, the time to replay uncheckpointed steps. If the job writes a graceful checkpoint before draining the slow rank, $\CheckpointWriteTime$ replaces $\LostWorkReplayTime$. A short-lived slowdown may clear before replacement pays off; false-positive detection and uncertain persistence also affect the decision. MTBF describes failure recurrence, not how long this slowdown will last.
 

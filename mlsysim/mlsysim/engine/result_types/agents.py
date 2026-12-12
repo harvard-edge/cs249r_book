@@ -795,7 +795,7 @@ class BoundedLiabilityAdmissionResult(SolverResult):
     headroom: float  # allowance - settled - reserved - finalization reserve
     spend_check_admits: bool
     admitted: bool
-    finalization_shortfall: float  # reserve left unfunded if the call were admitted
+    finalization_shortfall: float  # signed deficit after admission (negative means surplus)
     input_share: float  # input liability / liability
     max_input_tokens: float  # largest input that fits beside the output allowance
     tokens_per_probe: float  # input tokens one probe amount of unsettled spend costs

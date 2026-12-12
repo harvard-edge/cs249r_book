@@ -4,7 +4,7 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
 
 from __future__ import annotations
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BaseScenario(BaseModel):
@@ -41,10 +41,14 @@ class BaseScenario(BaseModel):
     description: str
 
     def variant(self, **changes) -> "BaseScenario":
-        """Return a shallow scenario copy with the supplied field replacements. Equation: Pydantic
-        ``model_copy(update=changes)``; replacements are not revalidated. Units: unchanged
-        fields retain their original quantities.
+        """Return a shallow copy, raising ValueError for unknown field names.
+
+        Equation: Pydantic ``model_copy(update=changes)`` after checking field
+        names. Replacement values are not revalidated.
         """
+        unknown = changes.keys() - type(self).model_fields.keys()
+        if unknown:
+            raise ValueError(f"Unknown {type(self).__name__} fields: {', '.join(sorted(unknown))}")
         return self.model_copy(update=changes)
 
 
@@ -84,6 +88,7 @@ class Scenario(BaseScenario):
 
     # Constraints (SLAs)
     sla_latency: Optional[Quantity] = None
+    target_scope: str = Field(default="profile", pattern="^(profile|training_step|ttft)$")
     target_accuracy: Optional[float] = None
     power_budget: Optional[Quantity] = None
 
@@ -136,16 +141,18 @@ class Scenario(BaseScenario):
             feasibility, latency/SLA performance, and annual carbon/TCO estimates.
             Results include quantities with units; carbon_kg and tco_usd are scalars
             in kilograms and USD. A FAIL level does not stop later calculations.
+            WARNING indicates that the profile cannot assess the requested task.
 
         Notes
         -----
         Equation: modeled resident memory must fit and declared data supply must
         meet demand. Performance requires memory fit and satisfaction of any
-        stated latency SLA. Macro metrics come from EconomicsModel
+        latency SLA for the same unit of work. Macro metrics come from EconomicsModel
         with duration_days=365 and its other default assumptions.
 
         Assumptions: a Fleet uses DistributedModel; a HardwareNode uses
-        SingleNodeModel. For a fleet, the default distributed training profile
+        SingleNodeModel. A target scoped to the profile uses the corresponding
+        training step or forward pass. For a fleet, the default distributed training profile
         provides the per-accelerator footprint. A known overflow fails the
         check; full fleet feasibility is otherwise unassessed. The single-node accounting branch constructs a one-node
         fleet with an Ethernet_10G fabric. Declared data_rate is checked through
@@ -236,9 +243,28 @@ class Scenario(BaseScenario):
         if data_status == "FAIL":
             l1.status = "FAIL"
 
-        meets_latency = self.sla_latency is None or actual_latency <= self.sla_latency
-        p_status = "PASS" if mem_feasible and meets_latency else "FAIL"
-        p_summary = f"Latency: {actual_latency:.2f~P} (Target: {self.sla_latency or 'N/A'})"
+        profile_scope = "training_step" if self.is_distributed else "forward_pass"
+        if self.target_scope in ("profile", profile_scope):
+            meets_latency = self.sla_latency is None or actual_latency <= self.sla_latency
+            p_status = "PASS" if mem_feasible and meets_latency else "FAIL"
+            p_summary = f"Latency: {actual_latency:.2f~P} (Target: {self.sla_latency or 'N/A'})"
+        else:
+            # A forward pass omits training state and prompt processing. Keep its
+            # reference metrics without treating them as evidence for the task.
+            reference = profile_scope.replace("_", " ")
+            perf_metrics.update(latency_scope=profile_scope, target_scope=self.target_scope)
+            if l1.status != "FAIL":
+                l1.status = "WARNING"
+            l1.summary = f"Reference {reference} only. {l1.summary}. Task memory is unassessed."
+            p_status = "WARNING"
+            p_summary = f"Reference {reference} takes {actual_latency:.2f~P}. "
+            if self.target_scope == "ttft":
+                p_summary += "Time to first token (TTFT) is unassessed. Use ServingModel.solve with the prompt length."
+            else:
+                p_summary += (
+                    "Training-step latency is unassessed. Use SingleNodeModel.solve "
+                    "with is_training=True, sequence length and a fine-tuning strategy."
+                )
         if not mem_feasible:
             p_summary += " (offload estimate; modeled footprint exceeds accelerator capacity)"
         l2 = EvaluationLevel(level_name="Performance", status=p_status, summary=p_summary, metrics=perf_metrics)
@@ -281,7 +307,7 @@ class Scenario(BaseScenario):
         Returns
         -------
         bool
-            True when the feasibility and performance levels do not report FAIL.
+            True when the implemented checks pass and the latency scope matches.
 
         Raises
         ------
@@ -290,11 +316,13 @@ class Scenario(BaseScenario):
             as well as insufficient single-accelerator weight capacity.
         SLAViolation
             The modeled latency exceeds the supplied SLA after feasibility passes.
+        ValueError
+            The generic profile cannot assess the requested unit of work.
 
         Notes
         -----
-        Equation: validate returns True iff evaluate's feasibility and
-        performance statuses are not FAIL; feasibility failures are raised first.
+        Equation: validate requires a nonfailing feasibility level and a PASS
+        performance level. Feasibility failures are raised first.
 
         Assumptions: evaluate defines the entire check scope. This method reruns
         that evaluation, including annual accounting, rather than using a cache.
@@ -325,5 +353,7 @@ class Scenario(BaseScenario):
         # Level 2: Performance
         if eval_res.performance.status == "FAIL":
             raise SLAViolation(f"Performance Failure: {eval_res.performance.summary}")
+        if eval_res.performance.status == "WARNING":
+            raise ValueError(eval_res.performance.summary)
 
         return True

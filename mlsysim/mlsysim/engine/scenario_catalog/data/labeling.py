@@ -14,7 +14,7 @@ from ....core.units import VIDEO_1080P_WIDTH as _VIDEO_1080P_WIDTH, VIDEO_1080P_
 
 KeywordSpotterTargets = _st.AlwaysOnDetectorTargetsScenario(
     name="A smart-speaker keyword spotter's product targets",
-    description="Catch 98 percent of spoken wake words, wake falsely less than once a month, answer within "
+    description="Catch 98 percent of spoken wake words, average at most one false wake per month, answer within "
     "200 ms, fit a 256 KB always-on model and 16 KB of preprocessing state, on a $150K data "
     "budget in six months.",
     detection_target=0.98,  # scenario assumption: share of spoken wake words caught

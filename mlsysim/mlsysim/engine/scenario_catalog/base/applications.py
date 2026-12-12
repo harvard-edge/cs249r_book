@@ -103,6 +103,7 @@ LocalTraining = Scenario(
     application="Local Fine-tuning",
     workload=_Models.Language.Llama3_8B,
     system=_Hardware.Workstation.MacBookM3Max,
+    target_scope="training_step",
     sla_latency=Q_("100 ms"),
 )
 
@@ -131,7 +132,7 @@ FrontierTraining = Scenario(
 # while the book describes the reference cluster on NDR.
 DenseLLMPretrainingReference = Scenario(
     name="Dense LLM Pretraining (175B, 1,024 H100)",
-    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU reference cluster.",
+    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU HDR cluster. Volume II uses NDR for its worked communication budget.",
     application="Dense LLM pretraining",
     workload=_Models.Language.GPT3,
     system=_Clusters.Training_1K,
@@ -145,7 +146,8 @@ ChatbotServing = Scenario(
     application="Chatbot Serving",
     workload=_Models.Language.Llama3_8B,
     system=_Hardware.Cloud.H100,
-    sla_latency=Q_("500 ms"),  # TTFT target
+    target_scope="ttft",
+    sla_latency=Q_("500 ms"),
 )
 
 

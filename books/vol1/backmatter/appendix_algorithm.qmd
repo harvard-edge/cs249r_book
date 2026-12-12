@@ -451,7 +451,6 @@ class GPT2TrainingMem:
     remaining_gb_str = fmt_memory(remaining_q, unit=GB, precision=1, commas=False)
     batch_small_str = fmt(batch_small, precision=0, commas=False)
     seq_len_str = fmt(seq_len, precision=0, commas=False)
-    act_small_gb_str = fmt_memory(act_small_q, unit=GB, precision=1, commas=False)
     act_small_gb_value_str = fmt(act_small_q.to(GB).magnitude, precision=1, commas=False)
     total_small_gb_str = fmt_memory(total_small_q, unit=GB, precision=1, commas=False, approx=True)
     batch_large_str = fmt(batch_large, precision=0, commas=False)
@@ -461,7 +460,6 @@ class GPT2TrainingMem:
     max_batch_str = fmt(max_batch, precision=0, commas=False)
     full_max_batch_str = fmt(full_max_batch, precision=0, commas=False)
     accel_class_gb_str = fmt_memory_capacity(accel_q, unit=GiB, precision=0, commas=False)
-    grad_ckpt_overhead_pct_str = fmt_percent(33 / 100, precision=0, commas=False, style='prose')
     act_small_display_math = fmt_display_math(
         rf"{layers_str} \times {act_factor_str} \times {batch_small_str} \times {seq_len_str} \times "
         rf"{d_str} \times {bf16_bytes_value_str}\text{{ bytes }} \approx {act_small_gb_value_str}\text{{ GB}}"
@@ -926,19 +924,21 @@ Tiling changes how many bytes cross the memory boundary for a fixed model. The l
 #| echo: false
 #| label: chinchilla-gpt3-budget-pair
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-3 VS. CHINCHILLA AT A MATCHED BUDGET
+# │ GPT-3 AND CHINCHILLA TRAINING BUDGETS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Opening paragraph of @sec-appdx-algorithm-chinchilla-derivation
 # │
 # │ Goal:    Name the two training runs the compute-optimal derivation explains.
 # │ Show:    175-billion-parameter GPT-3 on 300 billion tokens vs. 70-billion-
-# │          parameter Chinchilla on 1.4 trillion tokens.
+# │          parameter Chinchilla on 1.4 trillion tokens, plus the token count
+# │          for the smaller model at the GPT-3 compute budget.
 # │ How:     Parameter and training-token counts from the registry
 # │          (Models.Language.GPT3, Models.Language.Chinchilla_70B).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
 from mlsysim.core.units import param, count
 from mlsysim.fmt import fmt_params, fmt_tokens, check
+from mlsysim.physics.transformer import calc_transformer_training_flops
 
 class ChinchillaGpt3BudgetPair:
     """The undertrained GPT-3 run and the compute-optimal Chinchilla run."""
@@ -952,10 +952,15 @@ class ChinchillaGpt3BudgetPair:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt3_tokens_per_param = gpt3_tokens.to(count).magnitude / gpt3_params.to(param).magnitude
     chin_tokens_per_param = chin_tokens.to(count).magnitude / chin_params.to(param).magnitude
+    matched_tokens = gpt3_tokens * (gpt3_params / chin_params).to("")
+    gpt3_budget = calc_transformer_training_flops(gpt3_params, gpt3_tokens)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Prose: GPT-3 is the larger model on fewer tokens, i.e. undertrained
-    # relative to Chinchilla.
+    check(
+        calc_transformer_training_flops(chin_params, matched_tokens) == gpt3_budget,
+        "The smaller model must use the GPT-3 compute budget in the fixed-cost comparison.",
+    )
+    check(gpt3_tokens < matched_tokens < chin_tokens, "Chinchilla used more tokens than the matched budget permits.")
     check(gpt3_params > chin_params, "Prose says GPT-3 is the larger model.")
     check(gpt3_tokens_per_param < chin_tokens_per_param, "Prose says GPT-3 is undertrained relative to Chinchilla.")
 
@@ -964,9 +969,10 @@ class ChinchillaGpt3BudgetPair:
     gpt3_tokens_str = fmt_tokens(gpt3_tokens, scale="B", scale_style="word")
     chin_params_str = fmt_params(chin_params, scale="B", scale_style="word", attributive=True)
     chin_tokens_str = fmt_tokens(chin_tokens, scale="T", scale_style="word", precision=1)
+    matched_tokens_str = fmt_tokens(matched_tokens, scale="B", scale_style="word")
 ```
 
-Spending a fixed FLOP budget $\Operations$ on a `{python} ChinchillaGpt3BudgetPair.gpt3_params_str`-parameter model trained on `{python} ChinchillaGpt3BudgetPair.gpt3_tokens_str` tokens leaves the model undertrained compared with a `{python} ChinchillaGpt3BudgetPair.chin_params_str`-parameter model trained on `{python} ChinchillaGpt3BudgetPair.chin_tokens_str` tokens at the same compute cost. Minimizing parametric training loss under a fixed $\Operations = 6\Parameters\DatasetSize$ constraint via Lagrange multipliers explains why, and it separates the earlier fit of @kaplan2020scaling from the compute-optimal scaling of @hoffmann2022chinchilla. @Sec-data-selection-computeoptimal-frontier-24ba uses the resulting frontier to test whether a training run is starved of data or of compute.
+The `{python} ChinchillaGpt3BudgetPair.gpt3_params_str`-parameter GPT-3 trained on `{python} ChinchillaGpt3BudgetPair.gpt3_tokens_str` tokens. Under the approximation $\Operations = 6\Parameters\DatasetSize$, the same compute budget would let a `{python} ChinchillaGpt3BudgetPair.chin_params_str`-parameter model train on `{python} ChinchillaGpt3BudgetPair.matched_tokens_str` tokens. Chinchilla used that smaller model size but trained on `{python} ChinchillaGpt3BudgetPair.chin_tokens_str` tokens, so its training budget was larger. To isolate the trade-off between parameters and tokens, the derivation holds $\Operations$ fixed and minimizes the fitted loss with a Lagrange multiplier. The result distinguishes the earlier fit of @kaplan2020scaling from the compute-optimal scaling of @hoffmann2022chinchilla. @Sec-data-selection-computeoptimal-frontier-24ba uses the resulting frontier to test whether a training run is starved of data or of compute.
 
 To match the rest of the book, the derivation writes model parameters as $\Parameters$, dataset size in tokens as $\DatasetSize$, and the training compute budget as $\Operations$ total FLOPs, whereas Kaplan et al. [-@kaplan2020scaling] and Hoffmann et al. [-@hoffmann2022chinchilla] write $\Glyph{N}$ for parameters and $\Glyph{C}$ for compute. The fitted constants $\ChinchillaIrreducibleLoss$, $\ParameterScaleCoefficient$, $\DataScaleCoefficient$, $\ParameterScalingExponent$, and $\DataScalingExponent$ and the Lagrange multiplier $\ComputeConstraintMultiplier$ keep the papers' letters and are local to this section, so $\ChinchillaIrreducibleLoss$ is a loss rather than an energy and $\DataScaleCoefficient$ is a fitted constant rather than batch size.
 
@@ -1098,7 +1104,7 @@ The difference between @kaplan2020scaling and @hoffmann2022chinchilla shows how 
 
 :::
 
-Together, the three derivations bound the algorithmic costs that govern training at scale: reverse-mode differentiation keeps gradient compute within a small constant factor of the forward pass, tiled online softmax keeps attention memory traffic from growing quadratically in HBM, and constrained loss minimization balances parameter count against training tokens for a fixed FLOP budget.
+Together, the three derivations bound the algorithmic costs that govern training at scale: reverse-mode differentiation keeps gradient compute within a small constant factor of the forward pass, tiled online softmax avoids storing the full attention score matrix in HBM, and constrained loss minimization balances parameter count against training tokens for a fixed FLOP budget. For fixed head dimension and SRAM capacity, the repeated tile reads still make HBM traffic grow quadratically with sequence length.
 
 ## Summary {.unnumbered}
 

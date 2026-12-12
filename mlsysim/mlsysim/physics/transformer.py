@@ -15,9 +15,9 @@ def calc_transformer_training_flops(n_params, n_tokens, activation_checkpointing
     Parameters
     ----------
     n_params : Quantity or int
-        Parameter count P, as a count or a quantity in param.
+        Nonnegative parameter count P, as a count or a quantity in param.
     n_tokens : Quantity or int
-        Total training tokens D, including repeated passes through the data.
+        Nonnegative training token count D, including repeated passes through the data.
     activation_checkpointing : bool, optional
         Include one recomputed forward pass when True; default False.
 
@@ -56,6 +56,8 @@ def calc_transformer_training_flops(n_params, n_tokens, activation_checkpointing
     """
     p = _ensure_unit(n_params, ureg.param, "n_params").to(ureg.count).magnitude
     d = _ensure_unit(n_tokens, ureg.count, "n_tokens").magnitude
+    validate_nonnegative(p, "n_params")
+    validate_nonnegative(d, "n_tokens")
     factor = 8.0 if activation_checkpointing else float(Literature.Chinchilla.ComputeConstant)
     return (factor * p * d) * ureg.flop
 
@@ -97,6 +99,8 @@ def calc_transformer_decode_flops(n_params, n_tokens=1):
     """
     p = _ensure_unit(n_params, ureg.param, "n_params").to(ureg.count).magnitude
     t = _ensure_unit(n_tokens, ureg.count, "n_tokens").magnitude
+    validate_nonnegative(p, "n_params")
+    validate_nonnegative(t, "n_tokens")
     return (Literature.Chinchilla.DecodeConstant * p * t) * ureg.flop
 
 

@@ -160,7 +160,10 @@ class Nodes(Registry):
         name="8x MI300X Server",
         accelerator=Hardware.Cloud.MI300X,
         accelerators_per_node=8,
-        intra_node_bw=896 * (GB / ureg.second),
+        # The eight-device baseboard provides seven full-duplex links per
+        # accelerator. AMD quotes send plus receive. Node uses injection only.
+        # https://www.amd.com/en/products/accelerators/instinct/mi300/platform.html
+        intra_node_bw=896 * (GB / ureg.second) / 2,
         nics_per_node=8,
         host_memory=1.5 * TiB,
         max_power=10.0 * kilowatt,

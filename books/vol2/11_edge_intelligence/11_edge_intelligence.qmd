@@ -96,12 +96,12 @@ from mlsysim.fmt import check, fmt
 # │ Goal: Keep edge device-class range anchors sourced from MLSysIM.
 # │ Scope: chapter-anchor — device-spectrum endpoints recur across heterogeneity prose.
 # │ Show: Memory endpoints from microcontroller SRAM to flagship phone RAM.
-# │ How: Pull ReferenceStats.EdgeDeviceSpectrum values and format for prose.
+# │ How: Budget the registry's memory labels in decimal units.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import (
     check,
-    fmt_memory_capacity,
+    fmt_memory,
     fmt_multiple,
 )
 
@@ -110,22 +110,23 @@ class EdgeDeviceSpectrum:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     profile = ReferenceStats.EdgeDeviceSpectrum
-    mcu_sram = profile.MicrocontrollerSram
-    mcu_sram_high = profile.MicrocontrollerSramHigh
-    arduino_flash = profile.ArduinoNano33BleFlash
-    flagship_ram = profile.FlagshipSmartphoneRamHigh
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Use decimal nameplate budgets, excluding binary headroom.
+    mcu_sram = profile.MicrocontrollerSram.to(KiB) * (KB / KiB)
+    mcu_sram_high = profile.MicrocontrollerSramHigh.to(MiB) * (MB / MiB)
+    arduino_flash = profile.ArduinoNano33BleFlash.to(MiB) * (MB / MiB)
+    flagship_ram = profile.FlagshipSmartphoneRamHigh.to(GiB) * (GB / GiB)
     memory_ratio = (flagship_ram / mcu_sram).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mcu_sram < mcu_sram_high < flagship_ram, "Device memory endpoints should be ordered.")
-    check(50_000 < memory_ratio < 70_000, f"MCU-to-phone memory ratio drifted: {memory_ratio:.0f}x")
+    check(memory_ratio == 62_500, f"Expected the decimal nameplate ratio, got {memory_ratio:.0f}x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mcu_sram_kb_str = fmt_memory_capacity(mcu_sram, unit=KiB, precision=0, commas=False)
-    arduino_flash_mb_str = fmt_memory_capacity(arduino_flash, unit=MiB, precision=0, commas=False)
-    flagship_ram_gb_str = fmt_memory_capacity(flagship_ram, unit=GiB, precision=0, commas=False)
+    mcu_sram_kb_str = fmt_memory(mcu_sram, unit=KB, precision=0, commas=False)
+    arduino_flash_mb_str = fmt_memory(arduino_flash, unit=MB, precision=0, commas=False)
+    flagship_ram_gb_str = fmt_memory(flagship_ram, unit=GB, precision=0, commas=False)
     memory_ratio_mult_str = fmt_multiple(memory_ratio, precision=0, commas=True)
 ```
 
@@ -754,7 +755,7 @@ from mlsysim.fmt import (
     check,
     fmt_int,
     fmt_math,
-    fmt_memory_capacity,
+    fmt_memory,
     fmt_percent,
     fmt_qty_int,
 )
@@ -763,7 +764,6 @@ class EdgeMobilenetSizing:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     mobilenetv2_alpha10_params = int(Models.Vision.MobileNetV2.parameters.to(param).magnitude)
     stm32 = Hardware.Tiny.STM32F4
-    stm32_sram = stm32.memory.sram_capacity
     stm32_clock = stm32.compute.clock_rate
     stm32_hidden_inputs = 1_000  # scenario assumption: dense-layer input features
     stm32_hidden_outputs = 10  # scenario assumption: hidden units
@@ -774,18 +774,19 @@ class EdgeMobilenetSizing:
     bytes_per_channel = BYTES_INT8
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    stm32_sram = stm32.memory.sram_capacity.to(KiB) * (KB / KiB)  # Decimal nameplate budget.
     alpha10 = mobilenetv2_alpha10_params * BYTES_FP32
     imagenet_rgb_image = imagenet_width_px * imagenet_height_px * imagenet_channels * bytes_per_channel
     stm32_hidden_params = stm32_hidden_inputs * stm32_hidden_outputs + stm32_hidden_outputs
     stm32_hidden = stm32_hidden_params * BYTES_FP32
     imagenet_rgb_sram_pct = (imagenet_rgb_image / EdgeDeviceSpectrum.mcu_sram).to("").magnitude
-    imagenet_rgb_sram_pct_rounded = round(imagenet_rgb_sram_pct * 10) / 10
+    imagenet_rgb_sram_pct_rounded = round(imagenet_rgb_sram_pct * 100) / 100
     stm32_hidden_sram_pct = (stm32_hidden / stm32_sram).to_base_units().magnitude * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(imagenet_width_px == 224 and imagenet_height_px == 224 and imagenet_channels == 3, "ImageNet RGB input shape should remain 224x224x3.")
-    check(0.55 <= imagenet_rgb_sram_pct <= 0.60, f"ImageNet RGB SRAM share drifted: {imagenet_rgb_sram_pct:.2f}.")
-    check(20 <= stm32_hidden_sram_pct <= 21, f"STM32 hidden-layer SRAM share drifted: {stm32_hidden_sram_pct:.1f}%")
+    check(0.58 < imagenet_rgb_sram_pct < 0.59, f"ImageNet RGB SRAM share drifted: {imagenet_rgb_sram_pct:.2f}.")
+    check(20.5 < stm32_hidden_sram_pct < 21, f"STM32 hidden-layer SRAM share drifted: {stm32_hidden_sram_pct:.1f}%")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mobilenetv2_alpha10_mb_str = fmt_qty_int(alpha10, MB, commas=False)
@@ -796,7 +797,7 @@ class EdgeMobilenetSizing:
     stm32_hidden_kb_str = fmt_qty_int(stm32_hidden, KB, commas=False)
     stm32_hidden_sram_pct_str = fmt_percent(round(stm32_hidden_sram_pct) / 100, precision=0, commas=False, style='prose')
     stm32_hidden_outputs_str = fmt_int(stm32_hidden_outputs, commas=False)
-    stm32_sram_kb_str = fmt_memory_capacity(stm32_sram, unit=KiB, precision=0, commas=False)
+    stm32_sram_kb_str = fmt_memory(stm32_sram, unit=KB, precision=0, commas=False)
     stm32_clock_mhz_str = fmt_qty_int(stm32_clock, MHz, commas=False)
 ```
 
@@ -833,7 +834,7 @@ class EdgeFeatureMapBytes:
 
 A model that fits comfortably on a smartphone can fail before a single backward pass on a smaller edge tier. MobileNetV2 requires approximately `{python} EdgeMobilenetSizing.mobilenetv2_alpha10_mb_str` of storage in its standard configuration. That fits easily in smartphone RAM yet far exceeds the `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of SRAM and `{python} EdgeDeviceSpectrum.arduino_flash_mb_str` of flash storage on microcontrollers\index{Microcontroller!memory constraints} such as the Arduino Nano 33 BLE Sense.[^fn-arduino-memory-wall] On such severely constrained platforms, even a single convolutional layer may exceed available RAM during training due to intermediate feature maps and gradient storage. Cloud-deployed models can span billions of parameters across multi-gigabyte memory budgets. Models intended for on-device learning must conform to tight limits on memory, storage, and compute, each tightened further by the factors of @tbl-training-amplification.
 
-[^fn-arduino-memory-wall]: **Arduino Nano 33 BLE Sense**\index{Arduino Nano 33 BLE Sense!definition}\index{Arduino!memory constraint}: With `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` SRAM, roughly `{python} EdgeDeviceSpectrum.memory_ratio_mult_str` smaller than a flagship smartphone's `{python} EdgeDeviceSpectrum.flagship_ram_gb_str`, a single `{python} EdgeMobilenetSizing.imagenet_rgb_shape_math` RGB image occupies `{python} EdgeMobilenetSizing.imagenet_rgb_image_kb_str` and consumes roughly `{python} EdgeMobilenetSizing.imagenet_rgb_sram_pct_str` of available memory; activation and gradient storage add several more live tensors, and optimizer state can push the training footprint far beyond the inference footprint. A convolutional neural network (CNN) layer can therefore exceed SRAM during backpropagation even when its weights fit. Quantization can reduce this footprint, but feasibility also depends on input size, saved activations, and which parameters are updated.
+[^fn-arduino-memory-wall]: **Arduino Nano 33 BLE Sense**\index{Arduino Nano 33 BLE Sense!definition}\index{Arduino!memory constraint}: Using decimal nameplate capacities, the flagship phone's `{python} EdgeDeviceSpectrum.flagship_ram_gb_str` of RAM is `{python} EdgeDeviceSpectrum.memory_ratio_mult_str` the microcontroller's `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of SRAM. A single `{python} EdgeMobilenetSizing.imagenet_rgb_shape_math` RGB image occupies `{python} EdgeMobilenetSizing.imagenet_rgb_image_kb_str` and consumes roughly `{python} EdgeMobilenetSizing.imagenet_rgb_sram_pct_str` of the SRAM budget. Activation and gradient storage add several more live tensors, and optimizer state can push the training footprint far beyond the inference footprint. A convolutional neural network (CNN) layer can therefore exceed SRAM during backpropagation even when its weights fit. Quantization can reduce this footprint, but feasibility also depends on input size, saved activations, and which parameters are updated.
 
 Training adds state whose size cannot be inferred from layer count alone. Backpropagation retains or recomputes intermediate activations, with storage determined by tensor shapes, precision, batch size, and the update schedule. The arithmetic grows quickly. A 10-layer convolutional model processing $64{\times}64$ images saves feature maps of $64{\times}64$ values per channel when its layers keep the input resolution. At FP32, every channel of every retained map then costs `{python} EdgeFeatureMapBytes.channel_bytes_str` bytes, about `{python} EdgeFeatureMapBytes.channel_kb_str`. Ten layers of even a few channels each therefore outgrow the `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of microcontroller SRAM before a single gradient or optimizer value is stored. The relevant comparison is that peak against the memory available to learning after runtime and application reserves, which is why the techniques later in this chapter attack saved activations as well as trainable parameters.
 
@@ -2441,7 +2442,7 @@ where the download distributes model state, the upload carries client updates, p
 # │ How: Ratio = Data_Raw/Data_One_Model_Update.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_qty_int
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_qty_int
 
 class FederatedSavings:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2450,12 +2451,21 @@ class FederatedSavings:
     raw_data = uplink.raw_volume
     update = uplink.update_size
     reduction = uplink.reduction
+    break_even = uplink.break_even_rounds
+    daily = uplink.rounds_per_week["daily"]
+    hourly = uplink.rounds_per_week["hourly"]
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(70 < reduction < 90, f"Reduction {reduction:.1f}x unexpected")
+    check(break_even == round(break_even) and break_even * update == raw_data, "The stated whole number of updates must equal the weekly raw upload.")
+    check(daily < break_even < hourly, "Only the daily schedule saves uplink traffic.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fs_raw_data_mb_str = fmt_qty_int(raw_data, MB, commas=False)
+    fs_params_str = fmt_int(uplink.update_params, commas=True)
+    fs_bits_str = fmt_int(uplink.update_bits_per_param)
     fs_update_mb_str = fmt_memory(update, unit=MB, precision=1, commas=False)
     fs_reduction_mult_str = fmt_multiple(reduction, commas=False, precision=0)
+    fs_break_even_str = fmt_int(break_even)
+    fs_daily_str = fmt_int(daily)
+    fs_hourly_str = fmt_int(hourly)
 ```
 
 ::: {.column-margin}
@@ -2472,10 +2482,10 @@ class FederatedSavings:
 Bandwidth efficiency is the ratio of raw data volume to model update size.
 
 1. **Raw data upload**: `{python} FederatedSavings.fs_raw_data_mb_str`/week.
-2. **One federated uplink round**: A compressed model update (5M params) is `{python} FederatedSavings.fs_update_mb_str`.
+2. **One federated uplink round**: At `{python} FederatedSavings.fs_bits_str` bits per parameter, packing `{python} FederatedSavings.fs_params_str` parameters into bytes gives a payload of `{python} FederatedSavings.fs_update_mb_str`.
 3. **One-round uplink reduction**: `{python} FederatedSavings.fs_raw_data_mb_str`/`{python} FederatedSavings.fs_update_mb_str` = `{python} FederatedSavings.fs_reduction_mult_str`.
 
-**Systems insight**: For this scenario, one `{python} FederatedSavings.fs_update_mb_str` uplink is `{python} FederatedSavings.fs_reduction_mult_str` smaller than one `{python} FederatedSavings.fs_raw_data_mb_str` raw-data upload. That ratio is not the end-to-end communication saving of a training run: after roughly `{python} FederatedSavings.fs_reduction_mult_str` uplink rounds, cumulative update uploads alone equal the raw-data volume, before counting global-model downloads, retries, or protocol overhead. The verdict therefore turns on the round schedule. A deployment that runs one round per day uploads seven updates per week of data, far below the break-even count, and saves most of the uplink traffic. One that runs a round every hour uploads 168 updates per week, more than the break-even count, and moves more bytes than shipping the images would. Per-round traffic must be multiplied by the expected round count before federation can claim a bandwidth saving.
+**Systems insight**: For this scenario, one `{python} FederatedSavings.fs_update_mb_str` uplink is `{python} FederatedSavings.fs_reduction_mult_str` smaller than one `{python} FederatedSavings.fs_raw_data_mb_str` raw-data upload. After `{python} FederatedSavings.fs_break_even_str` uplink rounds, cumulative update uploads alone equal the raw-data volume, before counting global-model downloads, retries, or protocol overhead. The verdict therefore turns on the round schedule. A deployment that runs one round per day uploads `{python} FederatedSavings.fs_daily_str` updates per week of data, far below the break-even count, and saves most of the uplink traffic. One that runs a round every hour uploads `{python} FederatedSavings.fs_hourly_str` updates per week, more than the break-even count, and moves more bytes than shipping the images would. Per-round traffic must be multiplied by the expected round count before federation can claim a bandwidth saving.
 
 :::
 
@@ -2755,7 +2765,7 @@ class MobileAISpread:
     gen_hi_year_str = fmt_int(int(gen_hi["year"]), commas=False)
 ```
 
-Measured scores show a spread of the same order among phones alone, without counting microcontrollers. The AI Benchmark from ETH Zurich runs a fixed suite of quantized and floating-point inference workloads on each phone processor through its Android acceleration path [@ignatov2019aibenchmark; @ethz2026aibenchmark]. Among processors released from `{python} MobileAISpread.fleet_first_str` on, which a client fleet can still contain, the scores span about `{python} MobileAISpread.fleet_spread_mult_str`, from the `{python} MobileAISpread.fleet_lo_name_str` (`{python} MobileAISpread.fleet_lo_year_str`) to the `{python} MobileAISpread.fleet_hi_name_str` (`{python} MobileAISpread.fleet_hi_year_str`), and @fig-mobile-ai-spread plots all `{python} MobileAISpread.row_count_str` processor-delegate configurations in the October 2026 ranking snapshot. Even recent 2024--2025 flagships differ by `{python} MobileAISpread.gen_spread_mult_str`, with the `{python} MobileAISpread.gen_lo_year_str` `{python} MobileAISpread.gen_lo_name_str` scoring that far below the `{python} MobileAISpread.gen_hi_year_str` `{python} MobileAISpread.gen_hi_name_str`, largely because each score reflects the processor's software path as well as its silicon. The Tensor G4 result runs through Android's generic neural-network interface, while the leaders use their vendors' own runtimes. These are inference scores, not training speeds, but they bound the problem from the side that matters for scheduling. No single local-work quota fits devices that differ by two orders of magnitude in measured throughput.
+Measured scores show a spread of the same order among phones alone, without counting microcontrollers. The AI Benchmark from ETH Zurich runs a fixed suite of quantized and floating-point inference workloads on each phone processor through its Android acceleration path [@ignatov2019aibenchmark; @ethz2026aibenchmark]. Among processors released from `{python} MobileAISpread.fleet_first_str` on, which a client fleet can still contain, the scores span about `{python} MobileAISpread.fleet_spread_mult_str`, from the `{python} MobileAISpread.fleet_lo_name_str` (`{python} MobileAISpread.fleet_lo_year_str`) to the `{python} MobileAISpread.fleet_hi_name_str` (`{python} MobileAISpread.fleet_hi_year_str`), and @fig-mobile-ai-spread plots all `{python} MobileAISpread.row_count_str` processor-delegate configurations in the October 2026 ranking snapshot. Even recent 2024--2025 flagships differ by `{python} MobileAISpread.gen_spread_mult_str`, with the `{python} MobileAISpread.gen_lo_year_str` `{python} MobileAISpread.gen_lo_name_str` scoring that far below the `{python} MobileAISpread.gen_hi_year_str` `{python} MobileAISpread.gen_hi_name_str`, largely because each score reflects the processor's software path as well as its silicon. The Tensor G4 result runs through Android's generic neural-network interface, while the leaders use their vendors' own runtimes. These inference scores cannot tell a scheduler how long a local training update will take. A common work quota may leave faster clients idle or cause slower clients to miss the round deadline. To choose a quota, the scheduler needs timings for representative training updates on each device tier.
 
 ::: {#fig-mobile-ai-spread fig-env="figure" fig-pos="htb" fig-cap="**Measured AI Performance across Phone Processors**: Aggregate AI Benchmark score of mobile systems-on-chip by release year on a logarithmic axis, colored by processor family. The shaded window marks processors from 2020 onward that a client fleet can still contain; the bracket gives the spread of scores within it. Scores measure inference through each processor's software acceleration path, not training speed. Data from @ethz2026aibenchmark, method of @ignatov2019aibenchmark." fig-alt="Log-scale scatter of AI Benchmark score from about 1 to 23,000 against release years 2010 to 2026, colored by family: Snapdragon, MediaTek Dimensity, Exynos, Google Tensor, Kirin, and others. Scores rise by more than four orders of magnitude over the period. A shaded window from 2020 to 2026 contains scores from about 55 to about 22,600, labeled as roughly 400 times. Google Tensor G4 in 2024 sits far below the Snapdragon and Dimensity flagships of the same years."}
 
@@ -3207,7 +3217,7 @@ Teams design on-device learning systems assuming uniform hardware capabilities a
 
 **Fallacy**: *A compressed federated update guarantees lower network traffic than uploading raw data.*
 
-Comparing a single `{python} FederatedSavings.fs_update_mb_str` quantized update against `{python} FederatedSavings.fs_raw_data_mb_str` of weekly user images shows an `{python} FederatedSavings.fs_reduction_mult_str` one-round uplink reduction (notebook \ref{nbk-edge-intelligence-model-updates-vs-raw-data}), which tempts teams to treat federated learning as an automatic bandwidth saving. Yet @eq-edge-federated-communication-volume sums download, upload, protocol, and retry bytes on every round, and cumulative traffic scales with round frequency. Running hourly rounds (168 rounds per week) exceeds the `{python} FederatedSavings.fs_reduction_mult_str` uplink break-even count before global-model downloads or secure-aggregation setup are even counted, moving more bytes than shipping the raw images once. To test for an uplink saving over the week, add the bytes each round sends upstream, including protocol messages and retries, and compare that total with the raw-image upload.
+Comparing a single `{python} FederatedSavings.fs_update_mb_str` quantized update against `{python} FederatedSavings.fs_raw_data_mb_str` of weekly user images shows an `{python} FederatedSavings.fs_reduction_mult_str` one-round uplink reduction (notebook \ref{nbk-edge-intelligence-model-updates-vs-raw-data}), which tempts teams to treat federated learning as an automatic bandwidth saving. Yet @eq-edge-federated-communication-volume sums download, upload, protocol, and retry bytes on every round, and cumulative traffic scales with round frequency. Running hourly rounds (`{python} FederatedSavings.fs_hourly_str` rounds per week) exceeds the uplink break-even count of `{python} FederatedSavings.fs_break_even_str` rounds before global-model downloads or secure-aggregation setup are even counted, moving more bytes than shipping the raw images once. To test for an uplink saving over the week, add the bytes each round sends upstream, including protocol messages and retries, and compare that total with the raw-image upload.
 
 :::
 

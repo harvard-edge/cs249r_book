@@ -203,6 +203,7 @@ class TrainingMemoryModel(ForwardModel):
         sequence_parallel: bool = True,
         pipeline_microbatches: int = 1,
         use_flash_attention: bool = False,
+        lora_rank: Optional[int] = None,
     ) -> TrainingMemoryResult:
         """Estimate per-accelerator training memory from local state and activations.
 
@@ -251,6 +252,9 @@ class TrainingMemoryModel(ForwardModel):
         use_flash_attention : bool, default: False
             Count two FP32 row statistics in place of dense attention intermediates
             when activation checkpointing is disabled.
+        lora_rank : int, optional
+            Add adapters of this rank on four square projections per layer.
+            Leave trainable_fraction at its default. The base model is frozen.
 
         Returns
         -------
@@ -280,7 +284,8 @@ class TrainingMemoryModel(ForwardModel):
         Assumptions: balanced parameter sharding and uniform layer geometry.
         The precision byte count rescales the activation model's FP16 baseline.
         ZeRO stages are cumulative. Trainable fraction affects gradients and
-        optimizer state but not resident weights.
+        optimizer state for a subset of existing weights. LoRA instead adds
+        adapter weights and trains only those adapters.
 
         Excludes: allocator reserves, implementation workspaces, fragmentation,
         uneven expert placement, and detailed interleaved pipeline lifetimes.
@@ -350,7 +355,7 @@ class TrainingMemoryModel(ForwardModel):
         live_samples = samples_per_microbatch * in_flight + min(in_flight, remainder)
         weights, gradients, optimizer_state, activations = model._training_memory_components(
             live_samples, seq_len, precision_bytes, optimizer_key, activation_checkpointing,
-            zero_stage, dp_size, trainable_fraction=trainable_fraction,
+            zero_stage, dp_size, trainable_fraction=trainable_fraction, lora_rank=lora_rank,
             tp_size=tp_size, pp_size=pp_size, ep_size=ep_size, sequence_parallel=sequence_parallel,
             use_flash_attention=use_flash_attention,
         )

@@ -679,13 +679,13 @@ def _horizon_log2_fit(points):
 class MeasuredHorizon:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = load_series("vol3/01_introduction/data/metr_time_horizon_v1_1.csv").entries
-    _cap_min = Q_(16, "hour").to("minute").magnitude  # the source's own fit rule
+    _cap = Q_(16, "hour")  # the source's own fit rule
     _recent_from = "2023-01-01"
     published_recent_days = float(Literature.Benchmarks.AgentHorizonDoublingDays2023On)  # the source's own 2023-on doubling time
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _frontier = [r for r in _rows if r["is_sota"]]
-    _fit = (lambda fr=_frontier, cm=_cap_min: [r for r in fr if r["p50_min"] <= cm])()
+    _fit = (lambda fr=_frontier, cm=_cap.to("minute").magnitude: [r for r in fr if r["p50_min"] <= cm])()
     _recent = (lambda fit=_fit, rf=_recent_from: [r for r in fit if r["release_date"] >= rf])()
     _slope_all, _ = _horizon_log2_fit(_fit)
     recent_slope_per_day, recent_intercept = _horizon_log2_fit(_recent)
@@ -705,17 +705,18 @@ class MeasuredHorizon:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(recent_days - published_recent_days) < 1, f"Refit must reproduce the source's doubling time, got {recent_days:.1f} d")
     check(recent_days < all_days, "Prose says the recent trend is faster than the whole-period trend")
-    check(first_s < 10 and last_h > 8, "Prose spans seconds to more than a working day")
+    check(first_s < 10 and last_h > _cap.to("hour").magnitude, "The final point must exceed the fit cutoff")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     all_months_str = fmt(_doubling_all.to("month").magnitude, precision=1)
     recent_months_str = fmt(_doubling_recent.to("month").magnitude, precision=1)
+    cap_h_str = fmt_int(_cap.to("hour").magnitude)
     first_s_str = fmt_int(round(first_s))
     last_h_str = fmt_int(round(last_h))
     growth_str = fmt_int(round(growth, -3))
 ```
 
-::: {#fig-vol3-measured-task-horizon fig-env="figure" fig-pos="htb" fig-cap="**Measured Task Horizon**: Each point is one model's 50 percent time horizon, the expert-time length of task its agent completes in half its attempts, against the model's release date. The vertical axis is logarithmic, so the straight dashed fit to frontier models released since 2023 is exponential growth, doubling about every `{python} MeasuredHorizon.recent_months_str` months. Filled points were the frontier at release, open points were not, bars are 95 percent confidence intervals, and the top tick (1 wk) marks a 40-hour expert workweek. Data from @kwa2025measuring (Time Horizon v1.1)." fig-alt="Scatter plot on a logarithmic vertical axis labeled from 1 second to 1 week (40 expert hours) against model release dates from 2019 to 2026. Filled blue points with vertical error bars rise from a few seconds in 2019 to above 8 hours in 2026, with model names labeled beside selected points. Gray open points sit near the filled ones. A gray dashed straight line runs through the points from 2023 onward."}
+::: {#fig-vol3-measured-task-horizon fig-env="figure" fig-pos="htb" fig-cap="**Measured Task Horizon**: Each point is one model's 50 percent time horizon, the expert-time length of task its agent completes in half its attempts, against the model's release date. The dashed line fits frontier models released since 2023 with horizons of at most `{python} MeasuredHorizon.cap_h_str` expert hours. The straight line on the logarithmic scale represents a doubling about every `{python} MeasuredHorizon.recent_months_str` months. Filled points were the frontier at release, open points were not, bars are 95 percent confidence intervals, and the top tick (1 wk) marks a 40-hour expert workweek. Data from @kwa2025measuring (Time Horizon v1.1)." fig-alt="Scatter plot on a logarithmic vertical axis labeled from 1 second to 1 week (40 expert hours) against model release dates from 2019 to 2026. Filled blue points with vertical error bars rise from a few seconds in 2019 to above 8 hours in 2026, with model names labeled beside selected points. Gray open points sit near the filled ones. A gray dashed straight line runs through the points from 2023 onward."}
 
 ```{python}
 #| echo: false
@@ -856,7 +857,7 @@ plt.close()
 
 :::
 
-Among the frontier models in @fig-vol3-measured-task-horizon, the 50 percent horizon grew from about `{python} MeasuredHorizon.first_s_str` seconds to about `{python} MeasuredHorizon.last_h_str` hours, a factor of roughly `{python} MeasuredHorizon.growth_str`. That is a doubling every `{python} MeasuredHorizon.all_months_str` months across the whole period and every `{python} MeasuredHorizon.recent_months_str` months since 2023.
+Among the frontier models in @fig-vol3-measured-task-horizon, the 50 percent horizon grew from about `{python} MeasuredHorizon.first_s_str` seconds to about `{python} MeasuredHorizon.last_h_str` hours, a factor of roughly `{python} MeasuredHorizon.growth_str`. Both trend fits exclude estimates above `{python} MeasuredHorizon.cap_h_str` expert hours, so the latest point contributes to the growth factor but falls outside the fit. The fitted doubling time is `{python} MeasuredHorizon.all_months_str` months over the whole period and `{python} MeasuredHorizon.recent_months_str` months since 2023.
 
 @Eq-vol3-horizon-compounding turns that growth into an engineering obligation. Expert time measures task scope rather than converting at a fixed rate into agent turns, which also depend on tool granularity and runtime design. Even so, a task that occupies an expert for hours instead of minutes spans many more dependent steps, and at a fixed per-step error, doubling the unchecked turn horizon squares the probability of success. Each doubling of that turn horizon therefore requires either halving the per-step error or inserting checks that halve the unchecked segment between them. Model improvement supplies the first lever, while only the runtime can supply the second. Even at that frontier, the 50 percent definition means that half the attempts at the measured horizon still fail.
 

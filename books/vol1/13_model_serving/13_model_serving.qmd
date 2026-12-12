@@ -584,13 +584,11 @@ class ResNetH100Profile:
     eager_kernels_str = fmt(eager_kernels, precision=0, commas=False)
     fused_kernels_str = fmt(fused_kernels, precision=0, commas=False)
     per_image_fp16_us_str = fmt_time(round(per_image_fp16.magnitude) * microsecond, "microsecond", precision=0, commas=False)
-    per_image_int8_us_str = fmt_time(round(per_image_int8.magnitude) * microsecond, "microsecond", precision=0, commas=False)
     kernel_floor_us_str = fmt_time(kernel_floor, "microsecond", precision=0, commas=False)
     dispatch_us_str = fmt_time(python_dispatch, "microsecond", precision=0, commas=False)
     launch_us_str = fmt_time(kernel_launch, "microsecond", precision=0, commas=False)
     sustained_pct_str = fmt_percent(round(sustained_fraction, 2), precision=0, commas=False, style="prose")
     int8_offline_str = fmt_rate(round(int8_offline_img_s, -2), "images/s", precision=0, commas=True)
-    eager_ceiling_str = fmt_rate(round(eager_ceiling_img_s, -2), "images/s", precision=0, commas=True)
     eager_fixed_ms_str = fmt_time(eager_fixed, "millisecond", precision=2, commas=False)
     eager_per_image_ms_str = fmt_time(eager_per_image, "millisecond", precision=3, commas=False)
     affine_math = fmt_math(
@@ -717,6 +715,7 @@ class ResNetServingSpectrum:
     # TinyML (Cortex-M7) Performance
     tiny_inf_ms = 120.0
     tiny_energy = 12.0 * mJ  # scenario assumption: per-image TinyML energy
+    tiny_arena = 320 * KB  # scenario assumption: MobileNetV2 working memory
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Calculate sizes using the Digital Twins
@@ -725,14 +724,9 @@ class ResNetServingSpectrum:
     tiny_original = m_resnet.size_in_bytes(BYTES_INT8)
     tiny_alt = m_mobilenet.size_in_bytes(BYTES_INT8)
 
-    # Step 2: TinyML feasibility check
-    tiny_feasibility = tiny_original < s_tiny.ram
-
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        not tiny_feasibility,
-        f"ResNet-50 ({fmt_memory(tiny_original, unit=MB, precision=1, commas=False)}) should NOT fit on TinyML (<{fmt_memory(s_tiny.ram, unit=MB, precision=1, commas=False)}).",
-    )
+    check(tiny_alt <= s_tiny.storage < tiny_original, "Flash must hold the INT8 MobileNetV2 weights but exclude ResNet-50.")
+    check(tiny_arena <= s_tiny.ram, "The MobileNetV2 arena must fit in SRAM.")
     check(mobile_energy_cpu >= mobile_energy_npu * 3, "NPU should be significantly more energy efficient than CPU.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -759,7 +753,8 @@ class ResNetServingSpectrum:
     tiny_alt_mb_str = fmt_memory(tiny_alt, unit=MB, precision=1, commas=True)
     tiny_inf_ms_str = fmt_time(tiny_inf_ms, 'millisecond', precision=0, commas=False)
     tiny_throughput_str = fmt_rate(8, "img/s", precision=0, commas=False)
-    tiny_arena_kb_str = fmt_memory(320 * KB, unit=KB, precision=0, commas=False)
+    tiny_flash_mb_str = fmt_memory(s_tiny.storage, unit=MB, precision=1, commas=False)
+    tiny_arena_kb_str = fmt_memory(tiny_arena, unit=KB, precision=0, commas=False)
     tiny_sram_kb_str = fmt_memory_capacity(s_tiny.ram, unit=s_tiny.ram.units, precision=0, commas=True)
     tiny_energy_mj_str = fmt_energy(tiny_energy, unit=mJ, precision=0, commas=False)
 ```
@@ -787,7 +782,7 @@ The deployment tiers differ first in their operating envelopes (latency targets,
 \endgroup
 ```
 
-Reading @tbl-resnet-serving-spectrum as a single model deployed three ways would miss the engineering work behind each column: cloud and mobile share the ResNet-50 graph under different precisions and runtimes, whereas TinyML cannot fit ResNet-50 at all and substitutes an architecture built for its SRAM ceiling. Temporal and spatial placement therefore fix when predictions are computed and which form of the model fits the target hardware tier's memory and power envelope. On the networked tiers where this chapter's ResNet-50 and LLM services run, each model replica still has to accept live client traffic inside a server process.
+Reading @tbl-resnet-serving-spectrum as a single model deployed three ways would miss the engineering work behind each column: cloud and mobile share the ResNet-50 graph under different precisions and runtimes. On the TinyML device, the INT8 weights of ResNet-50 exceed the `{python} ResNetServingSpectrum.tiny_flash_mb_str` of flash. The INT8 weights of MobileNetV2 fit in flash, and its working memory fits in SRAM. Temporal and spatial placement therefore fix when predictions are computed and which form of the model fits the target hardware tier's memory and power envelope. On the networked tiers where this chapter's ResNet-50 and LLM services run, each model replica still has to accept live client traffic inside a server process.
 
 ## Serving System Architecture {#sec-model-serving-serving-system-architecture-4879}
 
@@ -1323,7 +1318,7 @@ class LatencyTableCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(8 < l_total_value.to(ms).magnitude < 9, f"Expected about 8.6 ms total latency, got {l_total_value}")
-    check(p_inf_value < 50, f"Prose and captions say the accelerator is busy for less than half the request, got {p_inf_value:.1f}%")
+    check(p_inf_value < 50, f"The forward stage must take less than half of the request, got {p_inf_value:.1f}%")
     check(p_jpeg_value + p_resize_value + p_norm_value > p_inf_value, "Preprocessing must exceed the forward pass.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1426,9 +1421,9 @@ The forward pass in the breakdown below comes from the chapter's reference profi
 
 :::
 
-Laid on the node's hardware, the same budget occupies three resources in turn, and the accelerator is busy for less than half of the request (@fig-model-serving-request-timeline). While a host CPU core decompresses the JPEG, resizes the image, and normalizes pixel values before copying the tensor across PCIe, the GPU waits completely idle for work to arrive.
+The forward pass takes less than half the time of this isolated request (@fig-model-serving-request-timeline). Before it can begin, a host CPU core decompresses the JPEG, resizes the image, and normalizes pixel values. The input tensor then crosses PCIe. Even during the forward pass, the GPU waits for the host to issue kernels.
 
-::: {#fig-model-serving-request-timeline fig-env="figure" fig-pos="htb" fig-cap="**One Request on One Node**: The reference ResNet-50 request drawn on the three resources it crosses. JPEG decode, resize, and normalization occupy a host CPU core, the input crosses PCIe, and the forward pass occupies the accelerator; softmax and top-5 selection are drawn on the host. Durations follow @tbl-model-serving-resnet50-latency-budget, so the accelerator is busy for `{python} LatencyTableCalc.p_inf_prose_pct_str` of the `{python} LatencyTableCalc.l_total_ms_str` request and idle while the host prepares the input. Network transfer, serialization, and batching delay lie outside this budget and are not drawn." fig-alt="Three horizontal lanes labeled host CPU, PCIe, and GPU along a millisecond axis from 0 to about 9. The CPU lane holds consecutive bars for JPEG decode, resize, and normalize. A short bar on the PCIe lane follows, then a long forward-pass bar on the GPU lane, then a very short postprocessing bar back on the CPU lane. A hatched band on the GPU lane covers the time before the forward pass and is labeled accelerator idle."}
+::: {#fig-model-serving-request-timeline fig-env="figure" fig-pos="htb" fig-cap="**One Request on One Node**: In the modeled ResNet-50 budget of @tbl-model-serving-resnet50-latency-budget, inference accounts for `{python} LatencyTableCalc.p_inf_prose_pct_str` of the `{python} LatencyTableCalc.l_total_ms_str` request. The orange bar includes host dispatch and launch time as well as GPU execution, so its duration sets an upper bound on GPU busy time. The timeline excludes network transfer, serialization, and batching delay." fig-alt="Three horizontal lanes labeled Host CPU, PCIe, and Inference share a millisecond axis. CPU bars for JPEG decode, resize, and normalization precede a short PCIe copy. A hatched waiting interval on the inference lane ends where the orange host and GPU bar begins. A short softmax and top-5 bar on the CPU lane follows."}
 
 ```{python}
 #| echo: false
@@ -1438,14 +1433,13 @@ Laid on the node's hardware, the same budget occupies three resources in turn, a
 # │ Context: @fig-model-serving-request-timeline in
 # │          @sec-model-serving-latency-distribution-analysis-b0f8.
 # │
-# │ Goal: Show the latency budget as occupancy of the node's resources, so
-# │       the accelerator's idle time during host preprocessing is visible.
-# │ Show: CPU, PCIe, and GPU lanes on a millisecond axis with one bar per
-# │       phase; a hatched idle band on the GPU lane.
+# │ Goal: Distinguish the full inference stage from GPU execution time.
+# │ Show: Host preprocessing, PCIe copy, host and GPU inference, and
+# │       postprocessing on a shared millisecond axis.
 # │ How:  Phase durations from LatencyTableCalc laid end to end;
 # │       book_style.setup_plot().
 # │ Provenance: Modeled (serialized host-CPU preprocessing, PCIe transfer, and
-# │             GPU forward-pass phase durations from LatencyTableCalc).
+# │             combined host and GPU forward pass from LatencyTableCalc).
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
@@ -1456,14 +1450,14 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 L = LatencyTableCalc
-lanes = {'Host CPU': 2, 'PCIe': 1, 'GPU': 0}
+lanes = {'Host CPU': 2, 'PCIe': 1, 'Inference': 0}
 # (lane, duration, label, fill, line); phases run back to back in table order
 phases = [
     ('Host CPU', L.l_jpeg_value, f'JPEG decode, {L.l_jpeg_ms_str}', COLORS['GreenL'], COLORS['GreenLine']),
     ('Host CPU', L.l_resize_value, f'resize\n{L.l_resize_ms_str}', COLORS['GreenL'], COLORS['GreenLine']),
     ('Host CPU', L.l_norm_value, f'normalize\n{L.l_norm_ms_str}', COLORS['GreenL'], COLORS['GreenLine']),
     ('PCIe', L.l_transfer_value, f'copy to GPU, {L.l_transfer_ms_str}', COLORS['VioletL'], COLORS['VioletLine']),
-    ('GPU', L.l_inf_value, f'ResNet-50 forward pass\n(batch 1), {L.l_inf_ms_str}', COLORS['OrangeL'], COLORS['OrangeLine']),
+    ('Inference', L.l_inf_value, f'ResNet-50, batch 1\nhost + GPU, {L.l_inf_ms_str}', COLORS['OrangeL'], COLORS['OrangeLine']),
     ('Host CPU', L.l_post_value, f'softmax + top-5, {L.l_post_ms_str}', COLORS['GreenL'], COLORS['GreenLine']),
 ]
 total = L.l_total_value.to(ms).magnitude
@@ -1473,13 +1467,13 @@ bar_h = 0.56
 for y in lanes.values():
     ax.axhspan(y - 0.38, y + 0.38, color=COLORS['grid'], alpha=0.25, zorder=0, linewidth=0)
 t = 0.0
-gpu_start = None
+inference_start = None
 for lane, dur, label, fill, line in phases:
     d = dur.to(ms).magnitude
     y = lanes[lane]
     ax.broken_barh([(t, d)], (y - bar_h / 2, bar_h), facecolors=fill, edgecolors=line, linewidth=1.2, zorder=2)
-    if lane == 'GPU' and gpu_start is None:
-        gpu_start = t
+    if lane == 'Inference' and inference_start is None:
+        inference_start = t
     if d >= 2.5:
         ax.text(t + d / 2, y, label, ha='center', va='center', fontsize=9, zorder=3)
     elif d >= 0.9:
@@ -1491,12 +1485,18 @@ for lane, dur, label, fill, line in phases:
     t += d
 
 ax.broken_barh(
-    [(0, gpu_start)], (lanes['GPU'] - bar_h / 2, bar_h), facecolors='white', edgecolors=COLORS['RedLine'], linewidth=1.0, hatch='///', zorder=1
+    [(0, inference_start)],
+    (lanes['Inference'] - bar_h / 2, bar_h),
+    facecolors='white',
+    edgecolors=COLORS['RedLine'],
+    linewidth=1.0,
+    hatch='///',
+    zorder=1,
 )
 ax.text(
-    gpu_start / 2,
-    lanes['GPU'],
-    f"accelerator idle, {fmt_time(gpu_start * ms, 'millisecond', precision=0, commas=False)}",
+    inference_start / 2,
+    lanes['Inference'],
+    f"waiting for input, {fmt_time(inference_start * ms, 'millisecond', precision=0, commas=False)}",
     ha='center',
     va='center',
     fontsize=9,
@@ -1521,7 +1521,7 @@ plt.close()
 
 :::
 
-Once the tensor crosses PCIe in @fig-model-serving-request-timeline, the GPU's batch-one ResNet-50 forward pass becomes the reference profile that later sections vary one mechanism at a time. The capacity plan in @sec-model-serving-tail-latency-5376 uses that forward pass as the worker service time, the batching sweep in @sec-model-serving-batching-helps-f1dc starts from it at batch one, and the cold-start timeline in @sec-model-serving-model-loading-initialization-cc5a assumes its warm steady state. The runtime and precision comparisons in @sec-model-serving-inference-runtime-selection-5eef then change one term of that latency profile at a time, so the effect of each optimization stays visible.
+Once the tensor crosses PCIe in @fig-model-serving-request-timeline, the batch-one ResNet-50 forward pass becomes the reference profile that later sections vary one mechanism at a time. The capacity plan in @sec-model-serving-tail-latency-5376 uses that forward pass as the worker service time, the batching sweep in @sec-model-serving-batching-helps-f1dc starts from it at batch one, and the cold-start timeline in @sec-model-serving-model-loading-initialization-cc5a assumes its warm steady state. The runtime and precision comparisons in @sec-model-serving-inference-runtime-selection-5eef then change one term of that latency profile at a time, so the effect of each optimization stays visible.
 
 Inside that ResNet-50 forward pass, dense convolutional arithmetic dominates the model stage's work. That does not make the stage compute bound at every batch size. At batch size one on the reference H100, issuing the kernels takes `{python} ResNetH100Profile.eager_issue_ms_str`, `{python} ResNetH100Profile.overhead_share_pct_str` of the forward pass, so the stage is overhead-bound and runs far below peak arithmetic throughput. Reading the weights, the other fixed cost named in the chapter's opening, costs far less in this eager profile than issuing the kernels. Batching amortizes both fixed costs and fills the machine (@sec-model-serving-batching-helps-f1dc). Changing the model architecture can move the dominant cost out of dense arithmetic entirely, and recommendation systems make this shift concrete.
 
@@ -2635,8 +2635,6 @@ class BlackFridayCalc:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    bf_latency_ms_str = fmt_time(bf_latency_ms_value, 'millisecond', precision=0, commas=False)
-    bf_qps_normal_str = fmt_rate(bf_qps_normal_value, "QPS")
     bf_qps_spike_str = fmt_rate(bf_qps_spike_value, "QPS")
     bf_spike_factor_mult_str = fmt_multiple(bf_spike_factor_value, precision=0, commas=False)
     bf_collapse_latency_s_str = fmt_time(bf_collapse_latency_s_value, 'second', precision=0, commas=False)
@@ -2735,7 +2733,6 @@ class BatchingIntroCalc:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rate1_str = fmt_rate(round(rate1, -1), "images/s", precision=0, commas=False)
     rate32_str = fmt_rate(round(rate32, -2), "images/s", precision=0, commas=True)
-    rate1_rps_str = fmt_rate(round(rate1, -1), "requests/s", precision=0, commas=False)
     fixed1_pct_str = fmt_percent(round(fixed1, 2), precision=0, commas=False, style="prose")
     gain_mult_str = fmt_multiple(round(gain), precision=0, commas=False)
 ```
@@ -3454,11 +3451,8 @@ class SloViolationCalc:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     qps_str = fmt_rate(qps_value, "QPS", commas=False)
     T_slo_ms_str = fmt_time(T_slo_value, 'millisecond', precision=0, commas=False)
-    mean_wait_ms_str = fmt_time(mean_wait_value, 'millisecond', precision=0, commas=False)
     mean_batch_str = fmt_int(round(mean_batch_value), commas=False)
-    mean_service_ms_str = fmt_time(mean_service_value, 'millisecond', precision=1, commas=False)
     mean_latency_ms_str = fmt_time(mean_latency_value, 'millisecond', precision=1, commas=False)
-    p99_service_ms_str = fmt_time(p99_service_value, 'millisecond', precision=1, commas=False)
     tail_envelope_ms_str = fmt_time(tail_envelope_value, 'millisecond', precision=1, commas=False)
     envelope_ratio_mult_str = fmt_multiple(round(envelope_to_mean_value.to('').magnitude, 1), precision=None, commas=False)
     p99_batch_str = fmt(p99_batch_count_value, precision=0, commas=False)
@@ -4613,7 +4607,6 @@ class SafetensorsLoadingSpeed:
     checkpoint_size_gb_str = fmt_memory(checkpoint_size, unit=GB, precision=0, commas=False)
     pickle_load_s_str = fmt_time(pickle_load, unit=second, precision=0, commas=False)
     safetensors_load_s_str = fmt_time(safetensors_load, unit=second, precision=1, commas=False)
-    nvme_bw_gb_per_s_str = fmt_bandwidth(nvme_bw, unit=GB / second, precision=1, commas=False)
     load_speedup_mult_str = fmt_multiple(load_speedup, precision=0, commas=False)
 ```
 
@@ -4623,13 +4616,13 @@ A tensor-oriented format[^fn-safetensors-zerocopy-loading] bypasses interpreter-
 
 Mapping shortens apparent startup, but a dense model eventually touches nearly all of its weights, so deferred page faults can move loading latency into early requests. The benefit is greater for sparsely accessed components or model repositories that load subsets on demand; latency-sensitive services still prefault or warm the pages needed on the request path. On systems with discrete accelerators, transferring these tensors across PCIe or NVLink is still required before computation begins, so memory-mapped host loading reduces CPU reconstruction costs without eliminating page faults, storage reads, or device initialization.
 
-[^fn-safetensors-zerocopy-loading]: **Safetensors**\index{Safetensors!secure model loading}: The name emphasizes safety: unlike unrestricted pickle deserialization, the format does not encode executable Python objects [@huggingface_safetensors]. It stores tensors as contiguous raw bytes with a small header and supports memory-mapped loading. In the local benchmark example, that path is `{python} SafetensorsLoadingSpeed.load_speedup_mult_str` faster than the compared PyTorch checkpoint path; the result is workload- and storage-specific and does not include transfer to a discrete accelerator.
+[^fn-safetensors-zerocopy-loading]: **Safetensors**\index{Safetensors!secure model loading}: The name emphasizes safety: unlike unrestricted pickle deserialization, the format does not encode executable Python objects [@huggingface_safetensors]. It stores tensors as contiguous raw bytes with a small header and supports memory-mapped loading. The example assumes load times that give this path a `{python} SafetensorsLoadingSpeed.load_speedup_mult_str` speedup over the PyTorch checkpoint path. Both times exclude transfer to a discrete accelerator.
 
 ::: {#exmp-model-serving-loading-speed-safetensors-vs-pickle .callout-example title="Loading speed: Safetensors vs. Pickle"}
 
 **Scenario**: A serverless inference replica loads a `{python} SafetensorsLoadingSpeed.checkpoint_size_gb_str` model checkpoint during cold-start scaling events.
 
-**Diagnosis**: PyTorch `torch.load()` (Pickle) requires CPU object reconstruction, taking `{python} SafetensorsLoadingSpeed.pickle_load_s_str` to initialize. Safetensors memory-mapping bypasses CPU parsing, loading weights in `{python} SafetensorsLoadingSpeed.safetensors_load_s_str` (`{python} SafetensorsLoadingSpeed.load_speedup_mult_str` faster).
+**Diagnosis**: Assume that loading the checkpoint takes `{python} SafetensorsLoadingSpeed.pickle_load_s_str` with PyTorch `torch.load()` (Pickle) and `{python} SafetensorsLoadingSpeed.safetensors_load_s_str` with Safetensors. Avoiding Python object reconstruction through memory mapping gives a `{python} SafetensorsLoadingSpeed.load_speedup_mult_str` speedup in this scenario.
 
 **Systems lesson**: Tensor-oriented, memory-mapped formats can reduce CPU reconstruction and eager-copy overhead during cold start. Storage throughput, page faults, runtime initialization, and accelerator transfer still remain in the scale-out budget.
 
@@ -4722,7 +4715,7 @@ For serving, pinning adds a capacity trade-off. Pinned memory cannot be paged ou
 ↩ Training-serving skew and the consistency imperative it violates are established in @sec-data-engineering-ensuring-trainingserving-consistency-c683.
 :::
 
-Loading the exact checkpoint that training produced still does not guarantee that the server computes the same function if the host pipeline transforms raw inputs differently before those weights ever run. A model that performed well during validation degrades silently in production whenever training-serving skew\index{Training-serving skew!silent accuracy degradation} causes the two paths to compute different features from the same raw input while every latency and error-rate dashboard stays green. The consistency requirement belongs to the data pipeline; serving is where a violation surfaces, and because the divergence is measurable on identical inputs without labels (principle \ref{pri-training-serving-skew}), it is also one of the most preventable failures. @Sec-ml-operations-trainingserving-skew-diagnosis-prevention-9dc1 catalogs the skew categories and the method that detects each.
+Loading the exact checkpoint that training produced still does not guarantee that the server computes the same function if the host pipeline transforms raw inputs differently before those weights ever run. A model that performed well during validation degrades silently in production whenever training-serving skew\index{Training-serving skew!silent accuracy degradation} causes the two paths to compute different features from the same raw input while every latency and error-rate dashboard stays green. The consistency requirement belongs to the data pipeline; serving is where a violation surfaces, and because the divergence is measurable on identical inputs without labels (principle \ref{pri-training-serving-skew}), it is also one of the most preventable failures. @Tbl-training-serving-skew catalogs the skew categories and the method that detects each.
 
 The serving-specific manifestation of skew is **preprocessing divergence**\index{Preprocessing!divergence, training vs. serving}: the real-time inference pipeline processes raw data differently than the batch training pipeline, a common failure mode when training uses Python/Pandas while serving uses C++/Java or optimized inference servers.
 
@@ -5037,13 +5030,13 @@ class SpeculativeDecoding:
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
 ```
 
-Continuous batching and chunked prefill keep decode batches full and their cadence steady, but at small batch each generated token still pays for one full weight stream. Speculative decoding[^fn-speculative-decoding-verification]\index{Speculative decoding!latency reduction}\index{Speculative decoding!draft model verification} attacks that bound directly by exploiting the arithmetic units that sit idle during bandwidth-bound batch-one decode. A small, fast **draft model** runs $\DraftTokenCount$ sequential decode steps to propose a block of $\DraftTokenCount$ candidate tokens, and the large **target model** then evaluates all $\DraftTokenCount$ candidates at once in a single forward pass, much like a short prefill step.
+Continuous batching and chunked prefill keep decode batches full and their cadence steady, but at batch size one each generated token still pays for one full weight stream. Speculative decoding[^fn-speculative-decoding-verification]\index{Speculative decoding!latency reduction}\index{Speculative decoding!draft model verification} attacks that bound directly by exploiting the arithmetic units that sit idle during bandwidth-bound batch-one decode. A small, fast **draft model** runs $\DraftTokenCount$ sequential decode steps to propose a block of $\DraftTokenCount$ candidate tokens, and the large **target model** then evaluates all $\DraftTokenCount$ candidates at once in a single forward pass, much like a short prefill step.
 
-Because the target model computes next-token probability distributions at the last confirmed position and after each of the $\DraftTokenCount$ draft tokens simultaneously, it can check each draft choice in order. At the first position where a draft token is rejected, the target model substitutes a token sampled from its own distribution at that position and discards the remaining draft tokens. If all $\DraftTokenCount$ draft tokens are accepted, the target model's distribution at the final position yields one additional $(\DraftTokenCount+1)$-th token at no extra cost. A single target weight stream therefore always produces at least one valid token and up to $\DraftTokenCount+1$ tokens, while preserving the exact output distribution of the target model alone. Evaluated T5-XXL workloads achieved roughly 2--3$\times$ speedups [@leviathan2023speculative], though the gain depends on how often the target model accepts the draft.
+Because the target model computes next-token probability distributions at the last confirmed position and after each of the $\DraftTokenCount$ draft tokens simultaneously, it can check each draft choice in order. The verifier accepts each proposed token with probability equal to the ratio of its target probability to its draft probability, capped at one. At the first rejection, it discards that token and the rest of the draft. To sample a replacement, it subtracts the draft probability from the target probability for each token in the vocabulary, sets negative differences to zero, and normalizes the remaining probabilities. If all $\DraftTokenCount$ draft tokens are accepted, the target model's distribution at the final position yields one additional $(\DraftTokenCount+1)$-th token at no extra cost. A single target weight stream therefore always produces at least one valid token and up to $\DraftTokenCount+1$ tokens, while preserving the exact output distribution of the target model alone. Evaluated T5-XXL workloads achieved roughly 2--3$\times$ speedups [@leviathan2023speculative], though the gain depends on how often the target model accepts the draft.
 
 [^fn-speculative-decoding-verification]: **Speculative decoding**\index{Speculative decoding!throughput}: Parallel verification is possible because the draft has already committed to all $\DraftTokenCount$ candidate tokens, so the target can score the whole block in one causal-attention forward pass, as it scores a prompt during prefill, rather than in $\DraftTokenCount$ sequential steps [@leviathan2023speculative]. The technique removes serial steps at the runtime layer without changing the model architecture.
 
-If the draft proposes $\DraftTokenCount$ tokens and the target accepts each with probability $\DraftAcceptanceRate$, independently of the others [@leviathan2023speculative], the number of tokens emitted in one verification round is the accepted prefix of length $0$ to $\DraftTokenCount$ plus the one guaranteed token from the target model's own distribution. Summing that geometric series gives the expected tokens per target pass in @eq-speculative-tokens:
+If the draft proposes $\DraftTokenCount$ tokens and the target accepts each with probability $\DraftAcceptanceRate$, independently of the others [@leviathan2023speculative], the number of tokens emitted in one verification round is the accepted prefix of length $0$ to $\DraftTokenCount$ plus one token, either the replacement after a rejection or the extra token after full acceptance. Summing that geometric series gives the expected tokens per target pass in @eq-speculative-tokens:
 $$\mathbb{E}[\text{tokens per target pass}] = \frac{1-\DraftAcceptanceRate^{\DraftTokenCount+1}}{1-\DraftAcceptanceRate}$$ {#eq-speculative-tokens}
 
 Verifying $\DraftTokenCount+1$ positions in parallel multiplies the target pass's arithmetic by $\DraftTokenCount+1$, but at batch one its arithmetic intensity starts two orders of magnitude below the H100's ridge point, so the verification pass remains memory-bandwidth bound and still costs about one weight stream. For the GPT-2 XL service, a GPT-2 Small draft with `{python} SpeculativeDecoding.draft_weights_mb_str` of FP16 weights proposes `{python} SpeculativeDecoding.draft_tokens_str` tokens per round, spending `{python} SpeculativeDecoding.draft_cost_ms_str` on draft reads against `{python} SpeculativeDecoding.target_step_ms_str` for the target's verification pass. At an assumed acceptance rate of `{python} SpeculativeDecoding.acceptance_pct_str`, a round yields `{python} SpeculativeDecoding.expected_tokens_str` tokens on average, so the time per generated token falls from `{python} SpeculativeDecoding.target_step_ms_str` to `{python} SpeculativeDecoding.per_token_ms_str`, a `{python} SpeculativeDecoding.speedup_mult_str` speedup. The gain shrinks as acceptance falls or as the batch grows. A full batch already shares each weight stream across many sequences, and verifying several positions per sequence then consumes arithmetic that a batch-one step left idle but a full batch does not.
@@ -5247,12 +5240,13 @@ ax.axhline(limit_gb, color=COLORS['RedLine'], linestyle='--', linewidth=2)
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
 ax.text(
-    27000,
+    0.98,
     limit_gb + 2,
     f"KV Budget after INT4 Weights ({limit_gb:.0f} GB)",
+    transform=ax.get_yaxis_transform(),
     color=COLORS['RedLine'],
     fontweight='bold',
-    ha='center',
+    ha='right',
     fontsize=9,
     bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
 )
@@ -5681,7 +5675,7 @@ ax.text(
     2023.5,
     0.05,
     "Prices Decline by\nOrders of Magnitude",
-    color=COLORS['grid'],
+    color=COLORS['primary'],
     fontsize=9,
     ha='center',
     style='italic',
@@ -5711,7 +5705,7 @@ Choosing serving instances by hourly rental price alone, or by peak throughput a
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_multiple, fmt_rate, fmt_usd
+from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_rate, fmt_usd
 
 class CostAnalysisCalc:
     """ResNet-50 cost analysis: unit cost per million images on CPU, T4, and H100 instances."""
@@ -5731,12 +5725,19 @@ class CostAnalysisCalc:
     ca_t4_cpm_value = _s.cost_per_million("T4")
     ca_h100_cpm_value = _s.cost_per_million("H100")
     ca_h100_price_increase_value = _s.price_ratio
-    # Traffic below which one H100's hourly rate costs more per image than saturated T4 capacity
-    ca_breakeven_value = _s.breakeven_rate.to(count / second)
+    ca_t4_instances = _s.small_within_large_price
+    ca_t4_capacity = _s.small_fleet_rate.to(count / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ca_h100_cpm_value < ca_t4_cpm_value < ca_cpu_cpm_value, "Prose: at full utilization the H100 has the lowest unit cost, then T4, then CPU.")
-    check(ca_breakeven_value < ca_h100_throughput_value, "Break-even traffic must sit below the H100's saturated rate.")
+    check(
+        ca_t4_instances * ca_t4_cost_value < ca_h100_cost_value <= (ca_t4_instances + 1) * ca_t4_cost_value,
+        "One more T4 must exhaust the hourly cost advantage.",
+    )
+    check(
+        ca_t4_capacity == ca_t4_instances * ca_t4_throughput_value < ca_h100_throughput_value,
+        "The H100 must serve more images per second than the lower-cost T4 instances together.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ca_cpu_cost_usd_str = fmt_usd(ca_cpu_cost_value * hour, precision=2, commas=False)
@@ -5749,7 +5750,8 @@ class CostAnalysisCalc:
     ca_h100_throughput_img_per_s_str = fmt_rate(round(ca_h100_throughput_value.magnitude, -1) * (count / second), 'img/s', precision=0, commas=True)
     ca_h100_cpm_usd_str = fmt_usd(ca_h100_cpm_value, precision=2, commas=False)
     ca_h100_price_increase_mult_str = fmt_multiple(round(ca_h100_price_increase_value, 1), precision=None, commas=False)
-    ca_breakeven_img_per_s_str = fmt_rate(round(ca_breakeven_value.magnitude, -2) * (count / second), 'img/s', precision=0, commas=True)
+    ca_t4_instances_str = fmt_count(ca_t4_instances, label="T4 instance")
+    ca_t4_capacity_str = fmt_rate(ca_t4_capacity, 'img/s', precision=0, commas=True)
 ```
 
 Hardware selection for model serving trades hourly rental price against parallel throughput\index{GPU vs. CPU!economics}. Although GPU instances cost several times as much per hour as commodity CPU instances, their matrix units can process enough requests per second to cut the cost per completed query several-fold at saturation. Whether CPUs or dedicated accelerators win economically depends on arithmetic intensity, batchability, and the latency deadline.
@@ -5772,7 +5774,7 @@ When accelerator replicas have a long readiness delay, predictive scaling or a w
 
 : **Illustrative ResNet-50 cloud inference cost comparison**: Assumed hourly cost and saturated throughput, with derived cost per one million images for CPU, T4, and H100 instances. {#tbl-model-serving-resnet-cloud-cost tbl-colwidths="[31,22,22,25]"}
 
-**Systems insight**: At full utilization the H100 has the lowest unit cost, but its hourly rate is `{python} CostAnalysisCalc.ca_h100_price_increase_mult_str` the T4's\index{T4!serving economics}, so it wins only while traffic keeps it busy. Below about `{python} CostAnalysisCalc.ca_breakeven_img_per_s_str` of sustained traffic, T4 capacity sized to the load costs less per image than one partly idle H100. Cloud pricing varies by region and changes over time; consult current pricing for production planning.
+**Systems insight**: At full utilization the H100 has the lowest unit cost, but its hourly rate is `{python} CostAnalysisCalc.ca_h100_price_increase_mult_str` the T4's\index{T4!serving economics}. At these prices, up to `{python} CostAnalysisCalc.ca_t4_instances_str` cost less per hour than one H100. Together they can serve `{python} CostAnalysisCalc.ca_t4_capacity_str` at saturation. Above that rate, adding another T4 eliminates the cost advantage. Cloud pricing varies by region and changes over time; consult current pricing for production planning.
 
 :::
 
@@ -6169,10 +6171,8 @@ class FallacyUtilizationCalc:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fu_util_high_pct_str = fmt_percent(fu_util_high_value, precision=0, commas=False, style='prose')
     fu_util_mod_pct_str = fmt_percent(fu_util_mod_value, precision=0, commas=False, style='prose')
-    fu_wait_high_factor_mult_str = fmt_multiple(round(fu_wait_high_factor_value), precision=0, commas=False)
     fu_total_high_factor_mult_str = fmt_multiple(round(1 / (1 - fu_util_high_value)), precision=0, commas=False)
     fu_cost_reduction_pct_str = fmt_percent(fu_cost_reduction_pct_value / 100, precision=1, commas=False, style='prose')
-    fu_latency_increase_mult_str = fmt_multiple(round(fu_latency_increase_factor_value), precision=0, commas=False)
     fu_service_ms_str = fmt_time(fu_service_ms_value, 'millisecond', precision=1, commas=False)
     fu_p99_mod_ms_str = fmt_time(fu_p99_mod_value, 'millisecond', precision=1, commas=False)
     fu_p99_high_ms_str = fmt_time(round(fu_p99_high_value), 'millisecond', precision=0, commas=False)
@@ -6221,7 +6221,6 @@ class FallacySkewCalc:
     fs_val_acc_pct_str = fmt_percent(fs_val_acc_pct_value / 100, precision=0, commas=False, style='prose')
     fs_prod_acc_pct_str = fmt_percent(fs_prod_acc_pct_value / 100, precision=0, commas=False, style='prose')
     fs_acc_drop_str = fmt_pp(round(fs_acc_drop_value), precision=0, attributive=True)
-    fs_resize_drop_str = fmt_range(fs_resize_drop_min_pct_value, fs_resize_drop_max_pct_value, precision=None, commas=False, unit="percentage points")
 ```
 
 ::: {.fallacy-pitfall}
@@ -6339,8 +6338,6 @@ class FallacyBatchingCalc:
     fb_wait_small_ms_str = fmt_time(round(fb_wait_small_ms_value.magnitude) * ms, 'millisecond', precision=0, commas=False)
     fb_wait_large_ms_str = fmt_time(round(fb_wait_large_ms_value.magnitude) * ms, 'millisecond', precision=0, commas=False)
     fb_qps_str = fmt_rate(fb_qps * (count / second), 'QPS', precision=0, commas=False)
-    fb_padding_waste_min_pct_str = fmt_percent(fb_padding_waste_min_pct_value / 100, precision=0, commas=False, style='prose')
-    fb_padding_waste_max_pct_str = fmt_percent(fb_padding_waste_max_pct_value / 100, precision=0, commas=False, style='prose')
 ```
 
 ::: {.fallacy-pitfall}
@@ -6438,7 +6435,6 @@ class FallacyColdstartCalc:
     cs_parallel_warm_s_str = fmt_time(cs_parallel_warm_s_value, 'second', precision=0, commas=False)
     cs_steady_latency_ms_str = fmt_time(cs_steady_latency_ms_value, 'millisecond', precision=0, commas=False)
     cs_cold_latency_ms_str = fmt_time(cs_cold_latency_ms_value, 'millisecond', precision=0, commas=False)
-    cs_cold_mult_str = fmt_multiple(cs_cold_multiplier_value, precision=0, commas=False)
 ```
 
 ::: {.fallacy-pitfall}

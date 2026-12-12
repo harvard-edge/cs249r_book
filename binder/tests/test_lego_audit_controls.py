@@ -174,3 +174,24 @@ def test_source_hyphen_cannot_turn_an_unrelated_negative_into_a_match(tmp_path):
     assert rendered.audit_chapter("vol1", "model", qmd, page)["status"] == "PASS"
     page.write_text("<main><p>The TP--8 group.</p></main>")
     assert rendered.audit_chapter("vol1", "model", qmd, page)["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(("value", "prefix", "tail", "visible", "wrong"), [
+    ("24 pp", "+", "", "+24 pp", "−24 pp"),
+    ("2", "4+", "", "4+2", "4−2"),
+    ("10 N·m", "−", "", "−10 N·m", "+10 N·m"),
+    ("2017--2024", "", "", "2017–2024", "2017–2025"),
+    (r"\$3", "", "/Gb/s", "$3/Gb/s", "$3/Gb"),
+    ("621", "", "K samples", "621K samples", "621M samples"),
+    ("1", "", "T-parameter model", "1T-parameter model", "1B-parameter model, batch 1"),
+    ("991", "", "st smallest", "991st smallest", "991th smallest"),
+    (r"\$10 $\times$ 3", "", "", r"$10 \(\times\) 3", r"10 \(\times\) 3"),
+])
+def test_match_preserves_source_signs_units_and_suffixes(value, prefix, tail, visible, wrong):
+    assert html._match_html(value, "plain", visible, tail, prefix)
+    assert not html._match_html(value, "plain", wrong, tail, prefix)
+
+
+def test_math_ordinal_across_an_inline_boundary():
+    assert html._match_html("$1/4096$", "math", r"\(1/4096\)th", "th")
+    assert not html._match_html("$1/4096$", "math", r"\(1/4096\)st", "th")

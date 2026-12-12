@@ -448,7 +448,7 @@ The three cases below run the four-step workflow on an H100, the book's referenc
 # │ Context: @sec-appdx-dam-taxonomy-case-1-starving-accelerator-data-9a56.
 # │
 # │ Goal:    Show that a host-bound input pipeline caps training throughput, so
-# │          a faster accelerator lowers utilization instead of raising speed.
+# │          a faster accelerator lowers utilization and barely shortens an epoch.
 # │ Show:    Accelerator demand (A100, H100), pipeline supply, utilization on
 # │          each, and the worker count that would balance the H100.
 # │ How:     MLPerf per-accelerator ResNet-50 training throughput anchors;
@@ -478,6 +478,7 @@ class DamStarvingAccelerator:
     h100_ceiling = h100.compute.peak_flops.to(flop / second).magnitude / train_flops
     h100_demand = h100_ceiling * (a100_demand / a100_ceiling)
     supply = per_worker * workers
+    epoch_reduction = 1 - min(a100_demand, supply) / min(h100_demand, supply)
     h100_util = min(1.0, supply / h100_demand)
     a100_util = min(1.0, supply / a100_demand)
     workers_needed = math.ceil(h100_demand / per_worker)
@@ -486,19 +487,21 @@ class DamStarvingAccelerator:
     check(supply >= a100_demand, f"Prose says the configured pipeline keeps the A100 fully busy, got {supply} vs {a100_demand}.")
     check(9_800 < h100_demand < 10_400, f"Prose says the H100 needs about 10,100 images/s, got {h100_demand:.0f}.")
     check(a100_util == 1.0, "The configured pipeline must fully feed the A100.")
+    check(0 < epoch_reduction < 0.1, "The fixed loader should cut epoch time by less than a tenth after the upgrade.")
     check(0.30 < h100_util < 0.36, f"Prose says the H100 is busy about a third of the time, got {h100_util:.3f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_demand_str = fmt_rate(round(h100_demand), "images/s", precision=0, commas=True)
     a100_demand_str = fmt_rate(a100_demand, "images/s", precision=0, commas=True)
     supply_str = fmt_rate(supply, "images/s", precision=0, commas=True)
+    epoch_reduction_pct_str = fmt_percent(epoch_reduction, precision=1, style="prose")
     per_worker_str = fmt_rate(per_worker, "images/s", precision=0, commas=True)
     workers_str = fmt_count(workers, precision=0)
     workers_needed_str = fmt_count(workers_needed, precision=0)
     h100_util_pct_str = fmt_percent(round(h100_util * 100) / 100, precision=0, style="prose")
 ```
 
-A team moves ResNet-50 training from an A100 to an H100 and sees no change in epoch time. A well-tuned A100 sustains about `{python} DamStarvingAccelerator.a100_demand_str`. At the same fraction of its higher peak the H100 would train about `{python} DamStarvingAccelerator.h100_demand_str`, yet `nvidia-smi` on the new machine shows utilization oscillating far below full. Screening flags low utilization, and the trace confirms the hypothesis, showing the accelerator idle in gaps while every loader process is saturated decoding JPEGs. With `{python} DamStarvingAccelerator.workers_str` workers each decoding and augmenting about `{python} DamStarvingAccelerator.per_worker_str`, the pipeline delivers `{python} DamStarvingAccelerator.supply_str` regardless of the accelerator, a rate that kept the A100 fully busy while leaving the H100 busy only about `{python} DamStarvingAccelerator.h100_util_pct_str` of the time. Because the upgrade was the hardware crutch, the useful intervention lies upstream of the model. Keeping the H100 fed at the stated per-worker rate requires at least `{python} DamStarvingAccelerator.workers_needed_str` workers. The team can add loader parallelism where host cores allow or move decoding onto the accelerator, as the supply-and-demand pipeline model in @sec-model-training-data-pipeline-8e71 develops.
+A team moves ResNet-50 training from an A100 to an H100 and sees little change in epoch time. A well-tuned A100 sustains about `{python} DamStarvingAccelerator.a100_demand_str`. At the same fraction of its higher peak the H100 would train about `{python} DamStarvingAccelerator.h100_demand_str`, yet `nvidia-smi` on the new machine shows utilization oscillating far below full. Screening flags low utilization, and the trace confirms the hypothesis, showing the accelerator idle in gaps while every loader process is saturated decoding JPEGs. With `{python} DamStarvingAccelerator.workers_str` workers each decoding and augmenting about `{python} DamStarvingAccelerator.per_worker_str`, the pipeline delivers `{python} DamStarvingAccelerator.supply_str` regardless of the accelerator, a rate that kept the A100 fully busy while leaving the H100 busy only about `{python} DamStarvingAccelerator.h100_util_pct_str` of the time. With the same number of images per epoch, the ratio of the old throughput to the new gives the fraction of epoch time that remains. The upgrade cuts epoch time by only `{python} DamStarvingAccelerator.epoch_reduction_pct_str`. Keeping the H100 fed at the stated per-worker rate requires at least `{python} DamStarvingAccelerator.workers_needed_str` workers. The team can add loader parallelism where host cores allow or move decoding onto the accelerator, as the supply-and-demand pipeline model in @sec-model-training-data-pipeline-8e71 develops.
 
 ### Case 2: The latency cliff (cross-axis) {#sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2}
 

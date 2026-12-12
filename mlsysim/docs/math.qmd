@@ -226,7 +226,7 @@ $$
 | Dimension | What It Splits | Communication Pattern |
 |:----------|:---------------|:---------------------|
 | **Data Parallelism (DP)** | Batch across replicas | AllReduce (gradients) |
-| **Tensor Parallelism (TP)** | Individual layers across GPUs | Point-to-point (intra-node NVLink) |
+| **Tensor Parallelism (TP)** | Individual layers across GPUs | Ring AllReduce (activations and gradients) |
 | **Pipeline Parallelism (PP)** | Layer groups across stages | Forward/backward activations |
 | **Expert Parallelism (EP)** | MoE experts across GPUs | All-to-All (token routing) |
 
@@ -306,30 +306,49 @@ $$
 | $P=8, M=32, V=1$ | $7/39 =$ `{python} f"{_bub_8_32_1:.1f}"`% |
 | $P=16, M=16, V=1$ | $15/31 =$ `{python} f"{_bub_16_16_1:.1f}"`% (unacceptable) |
 
-If the idle fraction is $b$, fill and drain add $b/(1-b)$ times the busy-stage time. This includes the replica roofline latency and its serial tensor-parallel collectives. When stage layer counts differ, the solver prices tensor-parallel fill and drain using the layer counts outside the busiest stage. Data-parallel synchronization is charged separately.
+For balanced stages with idle fraction $b$, fill and drain add $b/(1-b)$ times the busy-stage time. This includes the replica roofline latency and the serial tensor-parallel and expert-parallel collectives. When stage layer counts differ, the solver counts the layers outside the busiest stage to estimate the extra collective time. Data-parallel synchronization occurs separately.
 
 Keeping the bubble at or below 5% with standard 1F1B ($V=1$) requires $M \geq 19 \times (P - 1)$ microbatches. Interleaved schedules ($V \geq 2$) cut this requirement proportionally.
 
 ### 2.5 Expert Parallelism (Mixture of Experts) {#sec-moe}
 
 ::: {.callout-note appearance="simple" icon=false}
-**Intuition:** Dense Transformers obey a strict "Iron Law": doubling parameters doubles both memory *and* compute. Mixture of Experts (MoE) breaks this law by routing tokens to specific expert subnetworks. The **memory bound** is set by the *total* parameters, but the **compute bound** is set by the much smaller *active* parameters. The physical tradeoff is a network bandwidth tax (All-to-All communication) to route tokens across the cluster.
+**Intuition.** A mixture-of-experts layer stores every expert's weights but uses only the selected experts for each token. Placing experts on different devices spreads the storage cost across the group. The devices must then exchange token activations and results.
 :::
 
-When $\text{EP} > 1$, the solver adds an **All-to-All** communication penalty for token routing:
+Each layer dispatches tokens to the selected experts and returns the results. With $N$ expert-parallel ranks, each **All-to-All** exchange splits a rank's send buffer of $D$ bytes evenly across the destinations. One share stays local. The other $N-1$ shares each incur startup time $\alpha$ and travel over the fabric at effective bandwidth $\beta$.
 
 $$
-T_{\text{all-to-all}} = (N-1) \cdot \alpha \;+\; \frac{N-1}{N} \cdot \frac{M}{\beta}
+T_{\text{exchange}} = (N-1)\alpha + \frac{N-1}{N}\frac{D}{\beta}.
 $$
 
-where $N$ is the EP degree. Compared to AllReduce, All-to-All creates $O(N^2)$ point-to-point connections, making it **latency-sensitive**. A 4 KB token routing message is latency-bound, while a 140 GB gradient sync is bandwidth-bound.
-
-Let $E$ denote the total number of equal-sized experts and $k$ the number selected per token. The nominal active parameter count $P_{\text{active}}$ includes the shared layers and the selected experts. The remaining $E-k$ experts account for the difference between the stored and active parameter counts. For $E>k$, the solver estimates the work of a routing imbalance $\gamma\ge1$ as
+In `DistributedModel`, the busiest replica splits $U$ tokens across $N$ ranks and $J$ launches per layer, one per microbatch in each gradient accumulation step. Each token sends a vector of $H$ elements of $w$ bytes to each of $k$ selected experts. The imbalance factor $\gamma \ge 1$ scales traffic on the busiest rank. Each tensor-parallel lane sends full vectors, so its buffer size per exchange is
 
 $$
-E_{\text{eff}} = \min(E,\gamma k), \qquad
-P_{\text{eff}} = P_{\text{active}} +
-\frac{E_{\text{eff}}-k}{E-k}\,(P_{\text{total}}-P_{\text{active}}).
+D = \frac{U}{NJ} H w k \gamma.
+$$
+
+Forward and backward each require a dispatch and a return. Full activation recomputation repeats the forward pair. For $r$ passes through each of the busiest stage's $L$ layers, the routing time before congestion and pipeline fill and drain is
+
+$$
+T_{\text{ep}} = 2rJL\,T_{\text{exchange}}.
+$$
+
+Increasing $J$ at fixed $U$ leaves the total bytes unchanged but incurs more startups.
+
+The separate `MoERoutingModel` estimates how imbalance changes the work of a single dispatch. It caps the effective number of selected experts at the total number $E$.
+
+$$
+E_{\text{eff}} = \min(E,\gamma k).
+$$
+
+The nominal active parameter count $P_{\text{active}}$ includes the shared layers and the selected experts. For $E>k$, dividing the inactive parameters among the remaining $E-k$ equal-sized experts gives the parameter count $A$ per expert. Each additional active expert adds $A$ parameters to the work estimate.
+
+$$
+\begin{aligned}
+A &= \frac{P_{\text{total}}-P_{\text{active}}}{E-k},\\
+P_{\text{eff}} &= P_{\text{active}} + (E_{\text{eff}}-k) A.
+\end{aligned}
 $$
 
 The shared layers contribute once. When $E=k$, every expert already participates and the active count stays fixed. The routed payload scales with $E_{\text{eff}}$. Estimating the imbalance factor itself requires routing observations [@shazeer2017outrageously; @lepikhin2020gshard; @fedus2022switch].
