@@ -25,42 +25,45 @@
 #let total = single + dual + staff + retry
 
 #title[ML Systems Performance Labs]
-A student replaces an attention routine with a fused kernel. The model still gives the right answer. Did the change help the person waiting for the result? Answering that question requires a workload, a trace, and a defensible comparison.
+An ML systems student can ask a coding assistant to replace an attention routine. Did the expected kernel run? Did it preserve the answer and improve the time a user waits? Students in our proposed labs would learn to defend that decision on a workload they have never seen.
 
-#sub[The teaching opportunity]
-The Machine Learning Systems books teach readers to predict where a system will spend time. Slides and browser-based Co-Labs help instructors teach those predictions. TinyTorch students build a framework and a profiler. MLPerf EDU supplies executable workloads, quality checks, and assignments on controlled benchmarking. We propose a companion series in which students use those foundations to diagnose an unfamiliar running system and decide which change to ship.
+#sub[Who would use them, and why now?]
+For instructors teaching undergraduate or early graduate ML systems, the book already supplies chapter readings, browser-based predictions, and executable workloads through TinyTorch and MLPerf EDU. The proposed labs bridge prediction and deployment. Students start with a running system, change one thing, and decide from the evidence whether to ship it. A learner who knows Python and tensor operations can start with a laptop. Faculty can adopt a single case alongside its chapter.
 
-#sub[Four investigations for a first course trial]
+#sub[Four decisions for the first course]
 #set table(inset: (x: 7pt, y: 5pt), stroke: (x: none, top: none, bottom: 0.45pt + rgb("#C5D2D3")))
-#table(columns: (1.12fr, 2.45fr), align: (left, left),
-  table.header([*Book and case*], [*What the student must establish*]),
-  [I · Feed the GPU], [Find the gap between batches in an image workload. Change a loader or transfer step and retime the entire run.],
-  [I · Attention memory], [Compare explicit and fused attention on the same inputs. Identify which backend ran and when a kernel gain matters to a transformer block.],
-  [II · A late worker], [Use per-worker timelines and a bare collective to distinguish a late input batch from a slow interconnect. Check that the training update survives the repair.],
-  [II · A delivery deadline], [Replay the same arrivals through an inference service. Choose a batching window by counting correct responses that reached the caller on time.],
+#table(columns: (1.02fr, 2.5fr), align: (left, left),
+  table.header([*Book and case*], [*Decision and evidence*]),
+  [I · Feed the GPU], [Should we change the input pipeline? Compare a tagged loader with a resident-input control. Check for a shorter idle gap and more correct examples processed per second.],
+  [I · FlashAttention], [Should we change attention backends? Identify the executed operator, check the output, and time both the kernel path and its enclosing encoder block at two workload shapes.],
+  [I · Quantization], [Should we deploy INT8? Compare against a floating-point classifier using held-out labels. Require evidence of low-precision execution, acceptable quality, and lower latency at the caller.],
+  [II · A late worker], [Should we tune communication or fix an upstream delay? Compare rank timelines with a bare AllReduce at the same payload, then verify the repaired training update.],
 )
 
-#sub[What students turn in]
-A prediction, the original and changed code, the raw run record, an annotated trace, and a recommendation on a second workload. An unchanged system can earn full credit if the measurements justify keeping it. A coding assistant may suggest the patch. The student must identify where its effect appears and what evidence would reverse the decision.
+#sub[Where the investment starts]
+The attention notebook already has paired timings and an archived Apple Metal trace. A laptop worksheet uses a published eight-H100 NCCL sweep. These provide a place to start. The pilot would add a qualified CUDA path, the remaining assignments, and a matched trace set that students can analyze without booking a GPU.
 
-#sub[What NVIDIA would make possible]
-A class needs access to comparable GPUs at the same time, with permission to collect timelines. An engineer who knows Nsight and NCCL can help instructors interpret a surprising result and publish a reference trace other universities can teach. The result would give NVIDIA’s university partners a short assignment they can adopt alongside a textbook chapter.
+#sub[What a student hands in]
+Pairs may submit AI-assisted patches. Each learner must also diagnose a fresh trace independently, name a competing explanation, and choose a test that could reverse the recommendation. A sound decision to retain the baseline earns full credit. The instructor scores the prediction, controlled comparison, trace interpretation, and judgment.
 
 #pagebreak()
-#title[What the partnership would deliver]
-#boxnote[*Decision requested.* Sponsor a one-term pilot in the first two volumes. We seek funding for a teaching fellow, reserved GPU access for custom notebooks, and technical review from an NVIDIA performance engineer. We would welcome an introduction to the Deep Learning Institute’s university curriculum team.]
+#title[One term, from prototype to classroom]
+#sub[What each partner would provide]
+#boxnote[*We ask NVIDIA* to fund a teaching fellow for one term, reserve #total GPU-hours for custom student code, and nominate technical and university curriculum reviewers. The proposed fellow appointment is eight hours a week for twelve weeks at the host institution’s approved rate.]
 
-#sub[Classroom compute]
-Students open a Jupyter notebook on a laptop, run correctness checks, and inspect traces there. A scheduled GPU session supplies CUDA measurements. Pairs rotate through single-GPU slots and one shared dual-GPU node. Public readers can bring their own GPU or try a hosted notebook. Course staff retain a downloadable reference run for students whose hardware cannot execute a case.
+*MLSysBook* would supply a faculty lead, chapter material, and baseline workloads. The fellow would own the notebooks, reference runs, student support, and grading keys. We request a two-hour NVIDIA technical review before class and a one-hour curriculum review after the trial. The handoff gives university instructors assignments they can teach on their own equipment or with a trace archive.
 
-For planning, assume #learners students working in pairs, one GPU-hour per pair for each of three single-GPU investigations, and one hour per pair on two GPUs for the collective investigation. This gives #single single-GPU hours and #dual GPU-hours on the dual-GPU node. Allowing #staff hours for staff qualification and #retry for repeats gives a provisional *#total GPU-hours*. A dry run would establish actual time, peak seats, profiler access, and hosting costs before reservation.
+#sub[The compute request]
+For planning, #learners students work in #pairs pairs. Each pair gets one hour on one GPU for each of three cases (#single GPU-hours) and one hour on a two-GPU node for collectives (#dual GPU-hours). Staff qualification (#staff GPU-hours) and repeats (#retry GPU-hours) bring the request to *#total GPU-hours*. These are allocation assumptions. The dry run would establish device eligibility, reservation concurrency, and actual consumption before the class books its slots.
 
-#sub[Work and handoff]
-*Before class,* the MLSysBook team would author and test the assignments, pin the environment, and build the evidence checks. An NVIDIA reviewer would help qualify kernel dispatch, profiler permissions, and the dual-GPU topology. The design includes a path that needs no student cloud account.
+CPU or Metal covers local correctness checks. A shared archive supports trace interpretation on any laptop. We would reserve CUDA hardware for backend and timing claims, and a documented pair of GPUs on the same node for NCCL. Students can complete the course with a laptop and the scheduled laboratory sessions.
 
-*During class,* the teaching fellow would run the pilot and record setup failures, time on hardware, and student diagnoses. An unfamiliar trace before and after instruction would test whether students can locate the limiting stage, rule out an alternative, and preserve correctness. Both missed diagnoses and ineffective optimizations belong in the report.
+#sub[Milestones and release decision]
+*Prepare.* The fellow and technical reviewer pin the runtime, qualify shapes and profiler permissions, and collect a reference run and a deliberately ambiguous case. A second instructor must reopen the evidence and reproduce each graded result or select the documented replay path.
 
-*After class,* we would deliver the notebooks, instructor keys, reusable traces with redistribution permissions, and a report on learning and resource use. Results would guide expansion to agent workloads and the existing physical AI studio. Publication would use terms agreed for the original lab materials.
+*Teach.* Students record predictions, compare controlled alternatives, then defend an individual decision on an unseen workload. Staff record baseline and exit performance, missing submissions, setup failures, and GPU use. The report distinguishes live runs from supplied traces.
+
+*Hand off.* Deliver four assignments, reference bundles with redistribution clearance, grading keys, and a cohort report including null results and access failures. Recommend expansion if at least 75 percent of assigned students demonstrate all four criteria on the unseen case and the TA can complete the offline route. Later investigations would follow prefix reuse through a complete agent task, and observation age through a physical AI control cycle.
 
 #v(3pt)
-#text(size: 9pt, fill: muted)[The proposed teaching collaboration builds on #cite("https://mlsysbook.ai/")[MLSysBook], NVIDIA’s faculty #cite("https://developer.nvidia.com/teaching-kits")[Teaching Kits] and its #cite("https://www.nvidia.com/en-us/training/open-source/")[Open Source Courses].]
+#text(size: 9pt, fill: muted)[NVIDIA’s #cite("https://developer.nvidia.com/teaching-kits")[DLI Teaching Kits] already pair university courses with hands-on labs. Its #cite("https://www.nvidia.com/en-us/training/open-source/")[Open Source Courses] provide a precedent for reusable materials. Custom compute, sponsorship, and distribution terms would be agreed for this project.]
