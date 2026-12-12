@@ -55,3 +55,13 @@ def test_triangular_ramps_fill_the_stop():
     assert 2 * result.ramp_time == result.stop_time
     extra = result.scurve_travel - result.braking_travel
     assert (result.ramp_delay * result.speed).m_as("mm") == pytest.approx(extra.m_as("mm"))
+
+
+def test_embedding_residency_uses_bytes_even_above_the_nameplate():
+    case = Scenarios.HundredMillionItemTableOnA100
+    rows = int(case.hardware.memory.capacity.to("byte").magnitude // case.row_bytes.m_as("byte"))
+    full = case.variant(rows=rows, tables=1)
+    assert full.labeled_share > 1
+    assert full.capacity_share == pytest.approx(1)
+    assert full.fits
+    assert not full.variant(rows=rows + 1).fits

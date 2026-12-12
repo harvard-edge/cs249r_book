@@ -3062,7 +3062,7 @@ class EmbeddingTableScenario(BaseScenario):
     -----
     Equation: Row bytes are ``width*value_width``; total storage multiplies by rows and table count.
 
-    Assumptions: Fully allocated equal-shaped tables and labeled memory capacity.
+    Assumptions: Fully allocated equal-shaped tables and the device memory capacity in bytes.
 
     Excludes: Index metadata, replicas, allocator reserve, and cached or compressed tables.
 
@@ -3070,7 +3070,8 @@ class EmbeddingTableScenario(BaseScenario):
     ----------
     Derivation: A dense embedding table contains ``rows*width`` values. Multiplying by
     bytes_per_value and table count gives allocated storage. Comparing that storage with
-    labeled capacity tests only table residency, not the rest of the serving process.
+    the modeled byte budget tests table residency alone. The separate labeled share
+    compares the same storage with the device nameplate for catalog comparisons.
 
     Examples
     --------
@@ -3116,11 +3117,20 @@ class EmbeddingTableScenario(BaseScenario):
         return (self.total_bytes / _labeled_capacity(self.hardware)).to("").magnitude
 
     @property
-    def fits(self) -> bool:
-        """Whether table storage alone fits labeled device capacity; runtime reserve is excluded.
+    def capacity_share(self) -> float:
+        """Fraction of modeled memory required by the tables.
 
-        Equation: ``labeled_share <= 1``."""
-        return self.labeled_share <= 1
+        Equation: Divide the total table bytes by the device capacity in bytes.
+        """
+        return (self.total_bytes / self.hardware.memory.capacity).to("").magnitude
+
+    @property
+    def fits(self) -> bool:
+        """Whether the tables fit before reserving memory for the runtime.
+
+        Equation: The required capacity share is at most one.
+        """
+        return self.total_bytes <= self.hardware.memory.capacity
 
 
 class EmbeddingGatherScenario(BaseScenario):

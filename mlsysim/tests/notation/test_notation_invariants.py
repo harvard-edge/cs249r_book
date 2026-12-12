@@ -55,3 +55,16 @@ def test_all_symbols_render_in_matplotlib():
             failures.append((s.macro, s.latex, str(e)))
 
     assert not failures, f"Matplotlib failed to parse {len(failures)} symbols: {failures[:5]}"
+
+
+def test_explanations_reference_registered_macros():
+    """Renaming a symbol must also update references in other entries' notes."""
+    latex_commands = set(r"\Pr \Gamma \Delta \Theta \Lambda \Xi \Pi \Sigma \Upsilon \Phi \Psi \Omega".split())
+    known = {entry.macro for entry in Notation} | set(Notation.aliases()) | latex_commands
+    missing = {}
+    for entry in Notation:
+        text = f"{entry.definition} {entry.notes or ''}"
+        unknown = set(re.findall(r"\\[A-Z][A-Za-z0-9]*", text)) - known
+        if unknown:
+            missing[entry.macro] = sorted(unknown)
+    assert not missing, missing

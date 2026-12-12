@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from mlsysim.core.units import ureg
-from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive
 
 from ._units import _ensure_unit
 
@@ -322,8 +322,7 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     Parameters
     ----------
     acceptance : float
-            Independent per-token acceptance probability alpha in [0, 1); the alpha=1
-        limit is not accepted by this implementation.
+        Independent per-token acceptance probability alpha in [0, 1].
     draft_length : int
         Nonnegative number K of draft proposals; caller must supply an integer count.
 
@@ -334,7 +333,8 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
 
     Notes
     -----
-    Equation: E[tokens] = ``sum(alpha**i``, i=0..K) = ``(1-alpha**(K+1))/(1-alpha)``.
+    Equation: Sum the survival probabilities alpha^i for i from 0 through K.
+    At perfect acceptance all K proposals and the bonus token are emitted.
 
     Assumptions: Identical independent acceptance probabilities; verification stops at
     the first rejected draft, and the target supplies one additional token.
@@ -356,11 +356,15 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     True
     """
     a = float(acceptance)
-    if not 0 <= a < 1:
-        raise ValueError("acceptance must be in [0, 1)")
-    if draft_length < 0:
-        raise ValueError("draft_length must be nonnegative")
-    return (1 - a ** (draft_length + 1)) / (1 - a)
+    if not 0 <= a <= 1:
+        raise ValueError("acceptance must be in [0, 1]")
+    validate_count(draft_length, "draft_length", minimum=0)
+    if a == 1:
+        return float(draft_length + 1)
+    if a == 0 or draft_length == 0:
+        return 1.0
+    # Evaluate the geometric sum without subtracting nearly equal powers.
+    return -math.expm1((draft_length + 1) * math.log(a)) / (1 - a)
 
 
 # --- Residence time and turn rate (added 2026-10-20) --------------------------

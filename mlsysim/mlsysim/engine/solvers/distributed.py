@@ -9,6 +9,9 @@ from __future__ import annotations
 import math
 from typing import Optional
 
+from ...core._validation import (
+    validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range, validate_zero_stage,
+)
 from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile, _training_pass_policy, _training_work_per_sample
 from ..results import (
@@ -397,13 +400,15 @@ class DistributedModel(ForwardModel):
         True
         """
         # 0. Input validation
-        from ...core._validation import validate_at_least, validate_range, validate_nonnegative
-        validate_at_least(tp_size, 1, "tp_size")
-        validate_at_least(pp_size, 1, "pp_size")
-        validate_at_least(ep_size, 1, "ep_size")
-        validate_at_least(batch_size, 1, "batch_size")
-        validate_at_least(microbatch_count, 1, "microbatch_count")
-        validate_at_least(gradient_accumulation_steps, 1, "gradient_accumulation_steps")
+        validate_count(seq_len, "seq_len")
+        validate_count(v_stages, "v_stages")
+        validate_zero_stage(zero_stage)
+        validate_count(tp_size, "tp_size")
+        validate_count(pp_size, "pp_size")
+        validate_count(ep_size, "ep_size")
+        validate_count(batch_size, "batch_size")
+        validate_count(microbatch_count, "microbatch_count")
+        validate_count(gradient_accumulation_steps, "gradient_accumulation_steps")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_range(overlap_efficiency, 0.0, 1.0, "overlap_efficiency")
         validate_at_least(congestion_factor, 1.0, "congestion_factor")
@@ -719,12 +724,11 @@ class MoERoutingModel(ForwardModel):
         >>> result.token_dispatch_bytes.m_as("byte") == 0
         True
         """
-        from ...core._validation import validate_at_least, validate_positive, validate_range
 
         precision, precision_bytes = resolve_precision(precision)
-        validate_at_least(batch_size, 1, "batch_size")
-        validate_at_least(seq_len, 1, "seq_len")
-        validate_at_least(ep_size, 1, "ep_size")
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(ep_size, "ep_size")
         validate_range(routing_imbalance_factor, 1.0, float("inf"), "routing_imbalance_factor")
 
         top_k = model.active_experts_per_token
@@ -998,17 +1002,15 @@ class ParallelismOptimizer(BaseOptimizer):
         n_gpus = fleet.total_accelerators
         gpus_per_node = fleet.node.accelerators_per_node
 
-        from ...core._validation import validate_at_least, validate_range
 
         precision, bpp = resolve_precision(precision)
-        validate_at_least(batch_size, 1, "batch_size")
-        validate_at_least(seq_len, 1, "seq_len")
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         limit_tp = gpus_per_node if max_tp is None else max_tp
         limit_pp = n_gpus if max_pp is None else max_pp
         for name, limit in (("max_tp", limit_tp), ("max_pp", limit_pp)):
-            if not isinstance(limit, int) or limit < 1:
-                raise ValueError(f"{name} must be a positive integer")
+            validate_count(limit, name)
         if isinstance(model, TransformerWorkload):
             limit_pp = min(limit_pp, model.layers)
 
