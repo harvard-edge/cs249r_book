@@ -57,11 +57,11 @@ The effective rate increases with batch size, approaching the asymptotic limit $
 
 Amortizing fixed launch and weight-loading overhead raises server throughput, but a client experiences end-to-end latency rather than kernel throughput alone. Before a request ever executes on the accelerator, it must wait for prior batches to clear and pause in the staging buffer while peer requests arrive to complete its own batch, splitting total response time $\RequestResponseTime$ into three sequential components:
 
-$$ \mathbb{E}[\RequestResponseTime] = \mathbb{E}[\QueueWaitTime] + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime] $$
+$$ \mathbb{E}[\RequestResponseTime] = \QueueWaitTime + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime] $$
 
 where:
 
-- $\mathbb{E}[\QueueWaitTime]$ is the expected waiting time in queue before joining a batch
+- $\QueueWaitTime$ is the expected waiting time in queue before joining a batch
 - $\mathbb{E}[\BatchFormationDelay]$ is the expected per-request batch-accumulation delay before dispatch
 - $\mathbb{E}[\BatchServiceTime]$ is the expected inference time once the batch executes
 
@@ -94,17 +94,17 @@ The constraint ensures system stability so that the effective service rate stric
 
 For a high-traffic regime in which batches of size $\BatchSize$ reliably fill before timeout, substituting the response time components gives a closed-form objective. Each term in the sum responds differently as $\BatchSize$ increases:
 
-$$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \mathbb{E}[\QueueWaitTime(\BatchSize)] + \frac{\BatchSize-1}{2\ArrivalRate} + \BatchServiceTime(\BatchSize)$$
+$$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \QueueWaitTime(\BatchSize) + \frac{\BatchSize-1}{2\ArrivalRate} + \BatchServiceTime(\BatchSize)$$
 
 For a tractable waiting-time estimate, use an M/G/1 surrogate that treats batches as Poisson "super-requests." If the request arrival rate is $\ArrivalRate$ and the average batch size is $\BatchSize$, this surrogate uses batch arrival rate $\BatchArrivalRate=\ArrivalRate/\BatchSize$. That Poisson-batch approximation is not the exact process produced by grouping Poisson request arrivals, because fixed-size grouping yields Erlang inter-batch times; finite $\QueueSystemCapacity$ or $\QueueServerCount>1$ requires a bulk-service model or simulation. Within the explicit surrogate, the Pollaczek-Khinchine formula gives:
 
-$$\mathbb{E}[\QueueWaitTime] = \frac{\BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime^2]}{2(1 - \ServingUtilization)}$$
+$$\QueueWaitTime = \frac{\BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime^2]}{2(1 - \ServingUtilization)}$$
 
 where $\ServingUtilization = \BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime] = \ArrivalRate \cdot \mathbb{E}[\BatchServiceTime]/\BatchSize$ is the server utilization. The second moment $\mathbb{E}[\BatchServiceTime^2]$ captures service time variability.
 
 For the linear service time model with deterministic service in this surrogate, the second moment simplifies to $\BatchServiceTime(\BatchSize)^2$. Substituting that deterministic service time into the Pollaczek-Khinchine relation gives the explicit waiting-time curve:
 
-$$\mathbb{E}[\QueueWaitTime(\BatchSize)] = \frac{\ArrivalRate \cdot \BatchServiceTime(\BatchSize)^2}{2\BatchSize(1 - \ArrivalRate \cdot \BatchServiceTime(\BatchSize)/\BatchSize)}$$
+$$\QueueWaitTime(\BatchSize) = \frac{\ArrivalRate \cdot \BatchServiceTime(\BatchSize)^2}{2\BatchSize(1 - \ArrivalRate \cdot \BatchServiceTime(\BatchSize)/\BatchSize)}$$
 
 For production sizing, teams often first enforce a utilization headroom target rather than solving the full latency minimization problem. With $\BatchServiceTime(\BatchSize)=\BatchFixedOverheadTime+\MarginalRequestServiceTime \BatchSize$, the constraint $\ServingUtilization=\ArrivalRate \BatchServiceTime(\BatchSize)/\BatchSize\leq \TargetServingUtilization$ yields the target-utilization batch bound (@eq-optimal-batch-approx):
 
@@ -282,7 +282,7 @@ Applying @eq-optimal-batch-approx yields the minimum batch size that meets the `
 
 Rounding up gives $\BatchSize=$ `{python} PrefillServing.b_target_str` as the smallest batch size that meets the target utilization headroom. Evaluating the surrogate response-time expression under the full-batch assumption then shows how larger batches reduce utilization and queuing delay but add batch-accumulation delay (@tbl-batch-size-comparison).
 
-| **Size $\BatchSize$** |  **$\BatchServiceTime(\BatchSize)$ (ms)**  |                  **req/s**                  |         **$\ServingUtilization$**          |    **$\mathbb{E}[\QueueWaitTime]$ (ms)**    |  **$(\BatchSize-1)/(2\ArrivalRate)$ (ms)**   | **$\mathbb{E}[\RequestResponseTime]$ (ms)**  |
+| **Size $\BatchSize$** |  **$\BatchServiceTime(\BatchSize)$ (ms)**  |                  **req/s**                  |         **$\ServingUtilization$**          |          **$\QueueWaitTime$ (ms)**          |  **$(\BatchSize-1)/(2\ArrivalRate)$ (ms)**   | **$\mathbb{E}[\RequestResponseTime]$ (ms)**  |
 |:----------------------|:------------------------------------------:|:-------------------------------------------:|:------------------------------------------:|:-------------------------------------------:|:--------------------------------------------:|:--------------------------------------------:|
 | **1**                 | `{python} PrefillServing.cells[1]["svc"]`  |  `{python} PrefillServing.cells[1]["thru"]` | `{python} PrefillServing.cells[1]["rho"]`  |  `{python} PrefillServing.cells[1]["wait"]` | `{python} PrefillServing.cells[1]["accum"]`  | `{python} PrefillServing.cells[1]["total"]`  |
 | **4**                 | `{python} PrefillServing.cells[4]["svc"]`  |  `{python} PrefillServing.cells[4]["thru"]` | `{python} PrefillServing.cells[4]["rho"]`  |  `{python} PrefillServing.cells[4]["wait"]` | `{python} PrefillServing.cells[4]["accum"]`  | `{python} PrefillServing.cells[4]["total"]`  |
@@ -588,16 +588,16 @@ where $\ResponseTimeStandardDeviation$ is the standard deviation of response tim
 
 ##### Step 5 select optimal batch size {.unnumbered}
 
-When the objective is maximum throughput under the increasing service-rate model, choose the largest stable, memory-feasible integer batch size whose p99 latency meets the SLO. Writing that constraint as an optimization problem over the candidate grid gives:
+When the objective is maximum throughput under the increasing service-rate model, choose the largest stable, memory-feasible integer batch size whose p99 latency meets the latency target $\LatencySlo$. Writing that constraint as an optimization problem over the candidate grid gives:
 
-$$\BatchSize^* = \max\{\BatchSize: \TailRequestLatency(\BatchSize) \leq \text{SLO}\}$$
+$$\BatchSize^* = \max\{\BatchSize: \TailRequestLatency(\BatchSize) \leq \LatencySlo\}$$
 
 Operating rules for batch size selection (@tbl-batch-decision-framework) balance stability, latency SLOs, and cost efficiency. These rules generate candidate configurations, and load tests must then verify their latency, capacity, and cost under the actual request distribution:
 
 | **Condition**                            | **Recommended action**                         |       **Rationale**       |
 |:-----------------------------------------|:-----------------------------------------------|:-------------------------:|
 | $\BatchSize\leq \MinimumStableBatchSize$ | Increase batch size or add replicas            |     System is unstable    |
-| $\TailRequestLatency > \text{SLO}$       | Re-evaluate stable batch sizes or add replicas |   Latency exceeds target  |
+| $\TailRequestLatency > \LatencySlo$      | Re-evaluate stable batch sizes or add replicas |   Latency exceeds target  |
 | $\ServingUtilization < 0.5$              | Consider reducing replicas to save cost        | System is overprovisioned |
 | $\ServingUtilization > 0.85$             | Add replicas for headroom                      |  Approaching instability  |
 
@@ -607,7 +607,7 @@ Operating rules for batch size selection (@tbl-batch-decision-framework) balance
 
 Batch execution sets two pressures against each other. As batch size $\BatchSize$ grows from 1 to 128, throughput climbs with diminishing returns as fixed overheads are amortized. Batch service time expands steadily, so a latency budget caps how much of the throughput gain a server can take (@fig-batch-tradeoff-curves).
 
-::: {#fig-batch-tradeoff-curves fig-env="figure" fig-pos="htb" fig-cap="**Batch Size Trade-Off Curves**: Dimensionless schematic with batch service time t(B) = 1 + 0.15(B − 1) and throughput B/t(B), each normalized to its batch-1 value. Larger batches amortize fixed work but take longer to complete. These hypothetical curves are not a benchmark, exclude queuing and batch-formation delay, and establish neither a memory-capacity boundary nor an optimal batch size." fig-alt="Schematic normalized throughput and batch service time versus batch size. Throughput rises toward a ceiling while service time continues to increase. No optimal point or memory boundary is asserted."}
+::: {#fig-batch-tradeoff-curves fig-env="figure" fig-pos="htb" fig-cap="**Batch Size Trade-Off Curves**: Dimensionless schematic with normalized batch service time $\BatchServiceTime(\BatchSize)/\BatchServiceTime(1) = 1 + 0.15(\BatchSize - 1)$ and normalized throughput $\EffectiveServiceRate(\BatchSize)/\EffectiveServiceRate(1) = \BatchSize / (\BatchServiceTime(\BatchSize)/\BatchServiceTime(1))$. Larger batches amortize fixed work but take longer to complete. These hypothetical curves are not a benchmark, exclude queuing and batch-formation delay, and establish neither a memory-capacity boundary nor an optimal batch size." fig-alt="Schematic normalized throughput and batch service time versus batch size. Throughput rises toward a ceiling while service time continues to increase. No optimal point or memory boundary is asserted."}
 
 ```{python}
 #| echo: false
@@ -719,7 +719,7 @@ class AppdxKVCacheSizing:
     s_elem_str = fmt_int(s_elem)
     gpt3_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
     kv_per_req_display_math = fmt_display_math(
-        f" \\KvCacheMemory = 2 \\times {n_layers_str} \\times {hidden_dim_str} \\times {seq_len_str} \\times {s_elem_str} \\text{{ B}}"
+        f" \\KvCacheMemory / \\BatchSize = 2 \\times {n_layers_str} \\times {hidden_dim_str} \\times {seq_len_str} \\times {s_elem_str} \\text{{ B/request}}"
         f" \\approx {kv_gb_per_req_str} \\text{{ GB/request}} "
     )
     max_batch_size_str = fmt_int(max_batch_size)

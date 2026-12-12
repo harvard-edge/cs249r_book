@@ -106,7 +106,7 @@ A 1,024-GPU cluster that pauses every thirty minutes to flush a multi-terabyte c
 
 When a single GPU or network link drops packets or throttles its clock during an AllReduce collective, every other rank in the group must wait at the dependency boundary before the next step can proceed. This intersection captures the synchronization cost embedded in network communication. A collective operation (AllReduce, AllGather, ReduceScatter) moves data over physical wires ($\FleetCommunicationTaxonomyAxis$) while creating dependencies among its participating ranks ($\FleetCoordinationTaxonomyAxis$). It need not impose a separate cluster-wide barrier, but a delayed contribution can prevent dependent outputs from becoming ready.
 
-The governing failure mode is that one slow participant paces the whole collective\index{Straggler!appendix refresher}. If a single GPU or link experiences packet drops, thermal throttling, or ECC retry delays, every other GPU in the collective waits, transforming a localized degradation into a cluster-wide halt. At fleet scale ($\DeviceCount\ge 10{,}000$), tail latency dominates the barrier time, because the probability that at least one node straggles approaches unity ($1 - (1 - \NodeStragglerProbability)^{\DeviceCount}\to 1$). Engineering at this intersection focuses on decoupling synchronization from raw communication. Hierarchical collectives isolate high-bandwidth intra-node NVLink domains from inter-node InfiniBand fabrics. Bounded-staleness asynchronous training absorbs transient tail latency. Topology-aware gang scheduling aligns collective communication rings with physical spine-leaf switch rails (@sec-collective-communication, @sec-fault-tolerance-reliability).
+The governing failure mode is that one slow participant paces the whole collective\index{Straggler!appendix refresher}. If a single GPU or link experiences packet drops, thermal throttling, or ECC retry delays, every other GPU in the collective waits, transforming a localized degradation into a cluster-wide halt. At fleet scale ($\DeviceCount\ge 10{,}000$), tail latency dominates the barrier time: if each participant straggles independently with probability $\NodeStragglerProbability$, the probability that at least one rank straggles approaches unity ($1 - (1 - \NodeStragglerProbability)^{\DeviceCount}\to 1$). Engineering at this intersection focuses on decoupling synchronization from raw communication. Hierarchical collectives isolate high-bandwidth intra-node NVLink domains from inter-node InfiniBand fabrics. Bounded-staleness asynchronous training absorbs transient tail latency. Topology-aware gang scheduling aligns collective communication rings with physical spine-leaf switch rails (@sec-collective-communication, @sec-fault-tolerance-reliability).
 
 ### Fleet-scale ML systems engineering {#sec-appdx-c3-taxonomy-triple-intersection}
 
@@ -496,7 +496,7 @@ The gap between scaling-law predictions and observed training outcomes is, in la
 # │          terms).
 # │ Note:    C3SummaryRecap reads eff_fraction and n_gpus_eff from this class.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_flop_rate
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_flop_rate, fmt_int
 
 class C3EffectiveFlops:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -521,7 +521,6 @@ class C3EffectiveFlops:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     peak_pflop_per_s_str = fmt_flop_rate(peak_flops, unit=PFLOPs / second, precision=0, commas=True)
-    effective_pflop_per_s_str = fmt_flop_rate(effective_flops, unit=PFLOPs / second, precision=1, commas=False)
     eff_fraction_pct_str = fmt_percent(eff_fraction, precision=1, commas=False, style='prose')
     c3_tax_mult_str = fmt_multiple(c3_tax, precision=1, commas=False)
     compute_efficiency_pct_str = fmt_percent(compute_phase_efficiency, precision=0, commas=False, style='prose')
@@ -532,12 +531,14 @@ class C3EffectiveFlops:
     n_gpus_str = fmt(n_gpus_eff, precision=0)
     scaling_ref_gpus_str = fmt(Systems.Clusters.Frontier_8K.total_accelerators, precision=0)
 
+    _peak_pflop_fmt = fmt_int(round(peak_flops.to(PFLOPs / second).magnitude), commas=True).replace(",", "{,}")
+    _effective_pflop_fmt = fmt(effective_flops.to(PFLOPs / second).magnitude, precision=1, commas=True).replace(",", "{,}")
     _compute_efficiency_fmt = fmt(compute_phase_efficiency, precision=2, commas=False)
     _scaling_fmt = fmt(scaling_efficiency, precision=2, commas=False)
     _operational_goodput_fmt = fmt(operational_goodput, precision=2, commas=False)
     effective_eq_math = fmt_display_math(
-        f"\\text{{Effective}} = {peak_pflop_per_s_str} \\times {_compute_efficiency_fmt} \\times {_scaling_fmt} \\times {_operational_goodput_fmt} "
-        f"\\approx {effective_pflop_per_s_str}"
+        f"\\EffectiveFleetThroughput = {_peak_pflop_fmt}\\text{{ PFLOP/s}} \\times {_compute_efficiency_fmt} \\times {_scaling_fmt} \\times {_operational_goodput_fmt} "
+        f"\\approx {_effective_pflop_fmt}\\text{{ PFLOP/s}}"
     )
 ```
 
