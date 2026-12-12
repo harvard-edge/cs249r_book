@@ -1734,7 +1734,9 @@
     }
 
     const kList = [...(sym.checks || [])];
-    const cList = [...(sym.quantities || []), ...(sym.causes || [])];  // the measured quantity sits with the causes in the middle column
+    const quantities = sym.quantities || [];
+    const cList = [...quantities, ...(sym.causes || [])];
+    const middleLabel = quantities.length ? 'Quantities & likely causes' : 'Likely causes';
     const lList = [...(sym.levers || [])];
     const kSet = new Set(kList), cSet = new Set(cList), lSet = new Set(lList);
     const allSet = new Set([...kList, ...cList, ...lList]);
@@ -1758,7 +1760,6 @@
     const maxRows = Math.max(orderedK.length, orderedC.length, orderedL.length, 3);
     const rowStep = 46;
     const topPad = 46;
-    const H = Math.max(250, topPad + maxRows * rowStep + 22);
     const W = 960;
 
     const colX = { K: 20, C: 366, L: 712 };
@@ -1790,14 +1791,6 @@
       }
       return best;
     };
-
-    // Identify which nodes in Column C are directly measured by a Check (`measures` relation).
-    const measuredByCheck = new Set();
-    for (const r of directEdges) {
-      if (r.relation === 'measures' && kSet.has(r.source) && cSet.has(r.target)) {
-        measuredByCheck.add(r.target);
-      }
-    }
 
     // Determine active node and its truthful chain (direct edges + 1-hop onward across C to opposite outer column).
     const activeNode = state.activeDiagNode && allSet.has(state.activeDiagNode) ? state.activeDiagNode : null;
@@ -1838,16 +1831,26 @@
 
     // Compute per-port vertical offsets so multiple curves at the same box side fan out cleanly.
     const portSlots = new Map();
+    const labelStep = 14;
+    const bridges = [];
     for (const rel of directEdges) {
       const pts = resolveEndpoints(rel);
       if (!pts) continue;
       const [u, v] = pts;
       if (u.col === v.col) continue;
+      if (u.col !== 'C' && v.col !== 'C') bridges.push({ rel, depth: Math.max(u.y, v.y) });
       const uSide = u.x < v.x ? 'R' : 'L';
       const vSide = u.x < v.x ? 'L' : 'R';
       push(portSlots, `${u.col}:${rel.source}__${uSide}`, { rel, otherY: v.y });
       push(portSlots, `${v.col}:${rel.target}__${vSide}`, { rel, otherY: u.y });
     }
+    // Give each link between checks and changes its own row above the middle
+    // column. The longest links go outside so their labels stay on their lines.
+    bridges.sort((a, b) => b.depth - a.depth);
+    const bridgeRows = new Map(bridges.map(({ rel }, i) => [rel, i]));
+    const extraTop = Math.max(0, bridges.length - 1) * labelStep;
+    for (const pt of nodeCoords.values()) pt.y += extraTop;
+    const H = Math.max(250, topPad + extraTop + maxRows * rowStep + 22);
     const portOffset = new Map();
     for (const [pk, list] of portSlots) {
       list.sort((a, b) => a.otherY - b.otherY);
@@ -1870,9 +1873,9 @@
       const isVia = viaSet.has(rel);
       const isEdgeActive = isDirect || isVia;
 
-      const isLeverEdge = u.col === 'L' || v.col === 'L' || relInFamily(rel, 'levers');
+      // Line styles identify columns. Only the directed predicate states the effect.
       const sameCol = u.col === v.col;
-      const skipMiddle = !sameCol && u.col !== 'C' && v.col !== 'C';
+      const isLeverEdge = !sameCol && (u.col === 'L' || v.col === 'L');
       let d = '';
       let vx = 0, vy = 0;
       if (sameCol) {
@@ -1881,16 +1884,16 @@
         vx = sideX;
         vy = (u.y + v.y) / 2;
         d = `M${anchorX},${u.y} Q${sideX},${vy} ${anchorX},${v.y}`;
-      } else if (skipMiddle) {
+      } else if (bridgeRows.has(rel)) {
         const leftFirst = u.x < v.x;
         const x1 = leftFirst ? u.x + colW : u.x;
         const x2 = leftFirst ? v.x : v.x + colW;
-        const xm = (x1 + x2) / 2;
-        const apexY = 34;
-        const ym = 2 * apexY - 0.5 * (u.y + v.y);
-        vx = xm;
-        vy = apexY;
-        d = `M${x1.toFixed(1)},${u.y.toFixed(1)} Q${xm.toFixed(1)},${ym.toFixed(1)} ${x2.toFixed(1)},${v.y.toFixed(1)}`;
+        const row = bridgeRows.get(rel);
+        const gap = colX.C - colX.K - colW;
+        const bend = (leftFirst ? 1 : -1) * (gap / 2 + (row * labelStep - extraTop / 2));
+        vx = (x1 + x2) / 2;
+        vy = 34 + row * labelStep;
+        d = `M${x1},${u.y} C${x1 + bend},${u.y} ${x1},${vy} ${x1 + bend},${vy} H${x2 - bend} C${x2},${vy} ${x2 - bend},${v.y} ${x2},${v.y}`;
       } else {
         const leftFirst = u.x < v.x;
         const uSide = leftFirst ? 'R' : 'L';
@@ -1917,7 +1920,7 @@
       edgesHtml += `<path class="${cls}" d="${d}" marker-end="${markerUrl}"><title>${esc(concepts.get(rel.source)?.label)} ${esc(verb(rel))} ${esc(concepts.get(rel.target)?.label)}</title></path>`;
       if (isEdgeActive && !sameCol) {
         const hubId = cSet.has(rel.source) ? rel.source : rel.target;
-        const gk = `${u.col}__${v.col}__${hubId}__${vStr}`;
+        const gk = `${u.col}__${v.col}__${hubId}__${verb(rel)}`;
         push(activeVerbGroups, gk, { vx, vy, vStr });
       }
     }
@@ -1927,8 +1930,8 @@
       const labelStr = grp.length > 1 ? `${mid.vStr} (×${grp.length})` : mid.vStr;
       const boxW = Math.max(52, labelStr.length * 5.3 + 10);
       let vx = mid.vx, vy = mid.vy;
-      while (placedVerbs.some((p) => Math.abs(p.x - vx) < (p.w + boxW) / 2 + 6 && Math.abs(p.y - vy) < 14)) {
-        vy += 14;
+      while (placedVerbs.some((p) => Math.abs(p.x - vx) < (p.w + boxW) / 2 + 6 && Math.abs(p.y - vy) < labelStep)) {
+        vy += labelStep;
       }
       placedVerbs.push({ x: vx, y: vy, w: boxW });
       verbLabelsHtml += `<g transform="translate(${vx.toFixed(1)},${vy.toFixed(1)})">
@@ -1939,15 +1942,15 @@
 
     let nodesHtml = `
       <text x="${colX.K}" y="18" class="bok-svg-group-label">1. What to check (${orderedK.length})</text>
-      <text x="${colX.C}" y="18" class="bok-svg-group-label">2. Symptom metric &amp; likely causes (${orderedC.length})</text>
-      <text x="${colX.L}" y="18" class="bok-svg-group-label">3. What to change (${orderedL.length})</text>
+      <text x="${colX.C}" y="18" class="bok-svg-group-label">2. ${esc(middleLabel)} (${orderedC.length})</text>
+      <text x="${colX.L}" y="18" class="bok-svg-group-label">3. Possible changes (${orderedL.length})</text>
       <g transform="translate(${colX.L - 36}, 33)" aria-hidden="true">
         <line x1="0" y1="-3" x2="15" y2="-3" stroke="var(--bok-ink)" stroke-width="1.4"/>
-        <text x="19" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">measures / limits</text>
+        <text x="19" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">check link</text>
         <line x1="98" y1="-3" x2="113" y2="-3" stroke="var(--bok-ink)" stroke-width="1.4" stroke-dasharray="4 2.5"/>
-        <text x="117" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">reduces / mitigates</text>
+        <text x="117" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">change link</text>
         <line x1="204" y1="-3" x2="219" y2="-3" stroke="var(--bok-ink)" stroke-width="1.4" stroke-dasharray="1.5 2"/>
-        <text x="223" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">same-stage</text>
+        <text x="223" y="0" class="bok-svg-label" style="font-size:8.5px;fill:var(--bok-faint)">same column</text>
       </g>`;
 
     for (const [, pt] of nodeCoords) {
@@ -1957,7 +1960,7 @@
       const lbl = c?.label || id;
       const shortLbl = lbl.length > 30 ? lbl.slice(0, 29) + '…' : lbl;
       const subjShort = r?.display_label || r?.label || '';
-      const metricTag = pt.col === 'C' && measuredByCheck.has(id) ? ' · Metric' : '';
+      const metricTag = pt.col === 'C' && quantities.includes(id) ? ' · Qty' : '';
       const isAct = activeNode === id;
       const isNbr = activeNeighbors.has(id);
       const isDim = activeNode && !isNbr;
@@ -1972,7 +1975,7 @@
 
     stage.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="diag-title diag-desc">
       <title id="diag-title">Diagnostic diagram for ${esc(sym.label)}</title>
-      <desc id="diag-desc">Connects ${orderedK.length} checks, ${orderedC.length} likely causes, and ${orderedL.length} changes across ${directEdges.length} relationships.</desc>
+      <desc id="diag-desc">Checks (${orderedK.length}), ${esc(middleLabel.toLowerCase())} (${orderedC.length}), and possible changes (${orderedL.length}). Read each relationship in the direction of the arrow.</desc>
       <defs>
         <marker id="bok-diag-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="6.5" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto">
           <path d="M0,1.2 L7.5,4 L0,6.8 Z" fill="var(--bok-ink)" fill-opacity="0.65"/>
@@ -1990,7 +1993,7 @@
       const renderRelItem = (rel) => `<li style="break-inside:avoid">${conceptLink(rel.source)} <span class="bok-verb">${esc(verb(rel))}</span> ${conceptLink(rel.target)}${rel.conditions ? `<p class="bok-cond">${esc(rel.conditions)}</p>` : ''}</li>`;
       if (!activeNode) {
         detailEl.innerHTML = `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--bok-line);font-size:0.82rem">
-          <span><strong>${esc(sym.label)}:</strong> ${esc(sym.signal)} (${directEdges.length} relationships connecting checks, causes, and changes; select any box above to trace its connections)</span>
+          <span><strong>${esc(sym.label)}:</strong> ${esc(sym.signal)} Select a box to explore the ${directEdges.length} relationships.</span>
         </div>
         <ul class="bok-viz-prop-list" style="columns:2 320px;column-gap:24px;margin-top:6px !important">${directEdges.map(renderRelItem).join('')}</ul>`;
       } else {
@@ -2000,7 +2003,7 @@
           <ul class="bok-viz-prop-list" style="columns:2 320px;column-gap:24px">${list.map(renderRelItem).join('')}</ul>
         </div>`).join('');
         detailEl.innerHTML = `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--bok-line);font-size:0.82rem">
-          <span>Showing connections for <strong>${conceptLink(activeNode)}</strong> (${directArr.length} direct${viaSet.size ? ` · ${viaSet.size} through a connected cause` : ''})</span>
+          <span>Showing connections for <strong>${conceptLink(activeNode)}</strong> (${directArr.length} direct${viaSet.size ? ` · ${viaSet.size} through the middle column` : ''})</span>
           <button type="button" class="bok-viz-clear" data-clear-diag="1">Show all ${directEdges.length} relationships</button>
         </div>
         <div class="bok-viz-prop-group">
@@ -2097,7 +2100,7 @@
         <td>${list(byGroupCode(r.core), subj)}</td><td>${list(byGroupCode(r.working), subj)}</td></tr>`).join('');
     const symptoms = g.symptoms.map((s) => `<tr id="guide-symptom-${esc(s.id)}"><td><strong>${esc(s.label)}</strong><span class="bok-alias">${esc(s.signal)}</span>
         <span style="display:block;margin-top:4px;font-size:0.76rem"><button type="button" class="bok-viz-clear" data-symptom-pick="${esc(s.id)}">Open in triage diagram &uarr;</button></span>
-        ${s.quantities && s.quantities.length ? `<span class="bok-alias" style="display:block;margin-top:4px">Measured by: ${s.quantities.map((id) => conceptLink(id)).join(', ')}</span>` : ''}</td>
+        ${s.quantities && s.quantities.length ? `<span class="bok-alias" style="display:block;margin-top:4px">Track ${s.quantities.map((id) => conceptLink(id)).join(', ')}</span>` : ''}</td>
         <td>${list(s.causes, conceptLink)}</td><td>${list(s.checks, conceptLink)}</td><td>${list(s.levers, conceptLink)}</td></tr>`).join('');
     const paths = g.learning_paths.map((lp) => `<section class="bok-guide-path" id="guide-path-${esc(lp.id)}">
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px">
@@ -2152,7 +2155,7 @@
           <div class="bok-viz-stage" id="bok-symptom-stage"></div>
           <div id="bok-symptom-detail" class="bok-viz-panel"></div>
         </div>
-        <figcaption class="bok-viz-caption"><strong>From symptom to cause and fix.</strong> Solid lines show what a check measures or what a cause limits; dashed lines show what a change reduces or mitigates; dotted lines connect concepts in the same column. Select any concept to trace its connections.</figcaption>
+        <figcaption class="bok-viz-caption"><strong>Read each relationship in the direction of the arrow.</strong> Solid lines link checks to the middle column. Dashed lines link possible changes to other columns. Dotted lines stay within a column. A change can make a symptom worse. Select a box to see the full relationship and its conditions.</figcaption>
       </figure>
       <table class="bok-table bok-guide-table"><thead><tr><th>Symptom</th><th>Likely causes</th><th>Check</th><th>Change</th></tr></thead><tbody>${symptoms}</tbody></table>
       <h3 id="guide-section-paths">Learning paths</h3><p class="bok-lead">${esc(g.paths_note || '')}</p>${paths}`;

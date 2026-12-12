@@ -39,7 +39,44 @@ def check(url: str) -> None:
                 if fragment.startswith("subject="):
                     assert page.locator(".bok-tree-box").evaluate("e => e.open") == (width > 900)
 
+            # A dashed link can warn of an increase. Stroke follows
+            # the columns, while the arrow and the full statement give the effect.
+            page.goto(f"{url}#view=guides&symptom=control-loop-miss")
+            stage = page.locator("#bok-symptom-stage")
+            expect(stage.locator("[aria-hidden] text")).to_have_text(
+                ["check link", "change link", "same column"]
+            )
+            expect(page.locator("#bok-symptom-flow-fig figcaption")).to_contain_text(
+                "Dashed lines link possible changes to other columns."
+            )
+            stage.locator('[data-diag-node="mlsys.action-chunking"]').press("Enter")
+            increase = stage.locator("path.is-active").filter(has_text="Observation age").filter(
+                has_text="Action chunking"
+            )
+            expect(increase).to_have_css("stroke-dasharray", "4px, 2.5px")
+            detail = page.locator("#bok-symptom-detail li").filter(has_text="Observation age").filter(
+                has_text="Action chunking"
+            )
+            expect(detail.locator(".bok-verb")).to_contain_text("increases")
+            expect(detail.locator(".bok-cond")).to_contain_text("open loop")
+            page.locator("#bok-symptom-select").select_option("checkpoint-stall")
+            check_link = stage.locator(".viz-diag-edge").filter(has_text="Job preemption reduces Training goodput")
+            expect(check_link).to_have_css("stroke-dasharray", "none")
+
             search = page.locator("#bok-search")
+            # Punctuation distinguishes an any-pass metric from an all-pass metric.
+            for query, label in (
+                ("pass@k", "pass@k"),
+                ("pass^k", "Repeated-run consistency"),
+                ("runtime goodput", "Training goodput"),
+                ("MPG", "ML productivity goodput"),
+                ("backprop", "Automatic differentiation"),
+                ("affine quantization", "Quantization"),
+                ("belief expiry", "Belief validity horizon"),
+            ):
+                search.fill(query)
+                expect(page.locator("#bok-results .bok-res-label").first).to_have_text(label)
+
             search.fill("KV cache")
             search.press("ArrowDown")
             active = search.get_attribute("aria-activedescendant")
