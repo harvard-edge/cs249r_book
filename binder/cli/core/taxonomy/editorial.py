@@ -140,7 +140,9 @@ def _update_reading_guide(doc: dict, change: dict) -> None:
         allowed = {"book_chapters", "definition", "includes", "excludes"}
     elif collection == "gaps":
         matches = [gap for gap in doc["gaps"] if gap["id"] == ident]
-        allowed = {"reason"}
+        allowed = {"topic", "reason"}
+        _require(isinstance(change["fields"], dict) and "reason" in change["fields"],
+                 "narrowing a gap requires an updated reason")
     elif collection == "path_steps":
         path_id, _, subject = ident.partition("/")
         matches = [
@@ -234,7 +236,7 @@ def apply_review(doc: dict, review: dict) -> dict:
         )
         operation = change.get("operation", "update")
         _require(
-            operation in {"update", "remove", "add", "retire"}, "unsupported operation"
+            operation in {"update", "remove", "add", "retire", "resolve"}, "unsupported operation"
         )
         collection, ident = change["collection"], change["id"]
         reading = {"subjects", "gaps", "path_steps", "guide_notes"}
@@ -250,6 +252,22 @@ def apply_review(doc: dict, review: dict) -> dict:
             f"explain {ident}",
         )
         _validate_sources(change["sources"], ident)
+        if operation == "resolve":
+            # Keep the gap and its disposition in the replayed review. The
+            # public gaps list contains only work still awaiting a decision.
+            fields = change["fields"]
+            _require(
+                collection == "gaps" and isinstance(fields, dict)
+                and set(fields) == {"resolved_by"} and isinstance(fields["resolved_by"], str)
+                and not {"terms", "impact"}.intersection(change)
+                and change["incident_relationships"] == [],
+                "a resolution must identify one gap and the concept that covers it",
+            )
+            matches = [gap for gap in result.get("gaps", []) if gap["id"] == ident]
+            _require(len(matches) == 1 and matches[0] == change["before"],
+                     f"unknown or stale gap {ident}")
+            result["gaps"].remove(matches[0])
+            continue
         if collection in reading:
             _update_reading_guide(result, change)
             continue
@@ -360,6 +378,10 @@ def apply_review(doc: dict, review: dict) -> dict:
     active = {c["id"] for c in result["concepts"]}
     # Fail rather than silently retagging relationships or assignments.
     for change in changes:
+        if change.get("operation") == "resolve":
+            # The covering concept can be added later in the same review.
+            _require(change["fields"]["resolved_by"] in active,
+                     "a resolved gap must point to an active concept")
         if change.get("operation") == "retire":
             _require(
                 change["fields"]["replaced_by"] in active,
