@@ -158,13 +158,25 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
         return [{"term": term, "kind": decisions[term]["kind"], "rationale": decisions[term]["rationale"]}
                 for term in concept.get("aliases", []) if term in decisions]
 
+    # Callers may supply either authored records or the enriched field graph.
+    # The latter already includes inherited references and their original scope.
+    family_readings = {f["id"]: f["references"] for f in field.get("families", [])}
+
+    def reading_fields(concept):
+        inherited = family_readings.get(concept.get("family"), [])
+        scope = "concept" if "references" in concept else "family"
+        return {"references": concept.get("references", inherited),
+                "reading_scope": concept.get("reading_scope", scope)}
+
     # JSON: the whole outline plus concepts and typed relationships.
     document = {**meta,
                 "tagging_rules": framework.get("tagging_rules", []),
                 "placement_examples": framework.get("placement_examples", []),
                 "groups": outline["groups"],
+                "readings": field.get("sources", []),
                 "concepts": [{"id": c["id"], "label": c["label"], "aliases": c.get("aliases", []), "definition": c["definition"],
                               "reviewed_terms": reviewed_terms(c),
+                              **reading_fields(c),
                               "background": c.get("scope") == "background", "home": home[c["id"]][2]["code"] if c["id"] in home else "",
                               "home_id": home[c["id"]][2]["id"] if c["id"] in home else "",
                               **({"added_in": c["added_in"]} if c.get("added_in") else {}),

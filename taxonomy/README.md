@@ -40,6 +40,8 @@ The development recipe is:
 
 The method is informed by [ANSI/NISO Z39.19](https://www.niso.org/publications/ansiniso-z3919-2005-r2010) and [ISO 25964](https://www.niso.org/schemas/iso25964), with [W3C SKOS](https://www.w3.org/TR/skos-reference/) used for interchange. These standards guide vocabulary management and representation; they do not prescribe the subject inventory. Full standards conformance has not been established.
 
+For the decisions behind recent additions, see [Research and teaching boundaries](reviews/frontier.md). Each concept in the JSON release carries a list of source IDs in `references`. Join them to `readings` by ID. When `reading_scope` is `family`, the references give background for the larger topic. A selection marked `concept` addresses the individual concept. Neither label establishes that a source proves each relationship.
+
 See [Method](METHOD.md) for source selection, decision rules, development history, evaluation methods, and evidence limitations. Independent expert validation and user studies remain outstanding; this draft does not claim complete coverage or community consensus.
 
 ## Authoritative records

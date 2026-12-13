@@ -6,6 +6,11 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (December 13, 2026)
 
+- Explain how we use the vocabulary to plan teaching across the books. Show readings on concept pages and distinguish selections for one concept from background for a family.
+- Distinguish optical arithmetic from transport, cached transformations from stored inputs, and lossless compression from quantization. Explain how planners construct collective schedules.
+- Add cryptographic verification of ML computation and oversight of reasoning traces. Keep the evidence needed to establish forgetting after unlearning open.
+- Connect test coverage, worker restarts, unstable perception labels, and endpoint safety checks to the engineering decisions that motivate them.
+- Record a separate check against the EuroMLSys program on the prior draft. Require consistent subject assignments in coverage reports.
 - Separate resource occupancy from model FLOPs utilization and loss instability from mode collapse. Give conditional mechanisms explicit relationships, including how confidential computing uses execution isolation.
 - Distinguish the two meanings of DP, narrow the search terms for queues and simulator errors, and distinguish de-identification from anonymity. Include reviewed search terms and their meanings in JSON.
 - Expose permanent subject IDs in both CSV files and link the SKOS collections to their pages. The subject code remains available for display.

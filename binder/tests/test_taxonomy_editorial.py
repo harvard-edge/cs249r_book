@@ -237,3 +237,59 @@ def test_review_binds_both_sides_of_subject_scope(example):
         with pytest.raises(ConceptGraphError):
             apply_review(doc, {**review, "changes": [{**change, **invalid}]})
     assert doc["areas"][0]["rows"][0] == {"id": "s", **scope}
+
+
+def test_gap_resolution_keeps_history_and_requires_a_live_concept(example):
+    doc, review = example
+    gap = {"id": "g", "topic": "General computation", "reason": "No entry", "status": "candidate"}
+    doc["gaps"] = [gap]
+    change = review["changes"][0]
+    change.update(collection="gaps", id="g", operation="resolve", before=deepcopy(gap),
+                  fields={"resolved_by": "c"}, incident_relationships=[])
+    assert apply_review(doc, review)["gaps"] == []
+    assert doc["gaps"] == [gap] and change["before"] == gap
+    for invalid in ({"collection": "concepts"}, {"fields": {"resolved_by": "absent"}},
+                    {"fields": {"resolved_by": ["c"]}}, {"before": {"id": "g"}},
+                    {"before": {**gap, "topic": "Other"}}, {"operation": "remove"},
+                    {"sources": []}, {"terms": {}}, {"incident_relationships": ["edge"]}):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+
+
+def test_gap_narrowing_binds_topic_and_reason(example):
+    doc, review = example
+    original = {"topic": "Training and inference", "reason": "No coverage"}
+    doc["gaps"] = [{"id": "g", **original, "status": "candidate"}]
+    change = review["changes"][0]
+    change.update(collection="gaps", id="g", before=original, incident_relationships=[],
+                  fields={"topic": "Training only", "reason": "Inference has a dedicated entry."})
+    gap, = apply_review(doc, review)["gaps"]
+    assert gap == {"id": "g", "status": "candidate", **change["fields"]}
+    change.update(before={"topic": original["topic"]}, fields={"topic": "Training only"})
+    with pytest.raises(ConceptGraphError, match="updated reason"):
+        apply_review(doc, review)
+
+
+def test_reading_must_be_cited_unique_and_used(example):
+    doc, review = example
+    doc["field_sources"] = []
+    change = review["changes"][0]
+    source = {"id": "paper", "title": "Study", "kind": "research",
+              "scope": "Method definition", "url": "https://example.org/source"}
+    change.update(collection="field_sources", operation="add", id=source["id"], before=None,
+                  fields=source, incident_relationships=[],
+                  impact={"classification": "Add a reading on the method.",
+                          "assignments": "No assignments change.",
+                          "relationships": "The new edge cites this study."})
+    with pytest.raises(ConceptGraphError, match="needs a reference"):
+        apply_review(doc, review)
+    doc["relationships"][0]["references"] = ["paper"]
+    assert apply_review(doc, review)["field_sources"] == [source]
+    assert not doc["field_sources"]
+    doc["field_sources"].append(dict(source, id="prior"))
+    with pytest.raises(ConceptGraphError, match="unique, cited"):
+        apply_review(doc, review)
+    doc["field_sources"].clear()
+    source["url"] = "https://example.org/uncited"
+    with pytest.raises(ConceptGraphError, match="unique, cited"):
+        apply_review(doc, review)
