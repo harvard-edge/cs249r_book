@@ -1091,7 +1091,7 @@ The three-level framework turns drift detection from reactive troubleshooting in
 
 ### Monitoring and adaptation strategies {#sec-robust-ai-monitoring-adaptation-strategies-f305}
 
-Choosing drift statistics requires balancing statistical blind spots against estimator complexity. Per-feature two-sample Kolmogorov-Smirnov (KS)\index{Kolmogorov-Smirnov test!univariate drift limitation} and PSI tests cost $\mathcal{O}(\DriftTestSampleSize\log \DriftTestSampleSize)$ per feature window and scale cleanly to high-dimensional services, but they miss joint-distribution shifts that leave every marginal distribution unchanged; direct kernel MMD or embedding-space tests detect those multivariate shifts at $\mathcal{O}(\DriftTestSampleSize^2)$ window cost and therefore run on periodic sampled slices. How the fleet places those detectors across replicas versus central aggregators, sets rolling-window cadence and seasonality baselines, and routes alerts to owners is developed in @sec-ml-operations-scale-hierarchical-monitoring-architecture-407d.
+Choosing drift statistics requires balancing statistical blind spots against the complexity of the chosen estimator implementation. Per-feature two-sample Kolmogorov-Smirnov (KS)\index{Kolmogorov-Smirnov test!univariate drift limitation} sorting costs $\mathcal{O}(\DriftTestSampleSize\log \DriftTestSampleSize)$ per feature window, whereas fixed-bin PSI counts observations in a single $\mathcal{O}(\DriftTestSampleSize)$ pass once bin edges are fixed (quantile re-binning adds sorting); both scale cleanly to high-dimensional services but miss joint-distribution shifts that leave every marginal distribution unchanged. Multivariate embedding-space tests detect those joint shifts, with cost governed by the estimator: a direct pairwise kernel MMD evaluation costs $\mathcal{O}(\DriftTestSampleSize^2)$ per window (whereas linear-time or random-feature approximations trade statistical power for lower cost), so exact pairwise MMD typically runs on periodic sampled slices. How the fleet places those detectors across replicas versus central aggregators, sets rolling-window cadence and seasonality baselines, and routes alerts to owners is developed in @sec-ml-operations-scale-hierarchical-monitoring-architecture-407d.
 
 ::: {.column-margin .margin-pointer}
 ↩ The fleet monitoring hierarchy that decides where drift statistics run and which signals reach an owner is established in @sec-ml-operations-scale-hierarchical-monitoring-architecture-407d.
@@ -1965,6 +1965,7 @@ class GenerativeRoutingBudget:
     fp_a = legit_qps * fpr_a
     diverted_a = tp_a + fp_a
     fp_share_a = fp_a / diverted_a
+    fp_cap_demand_a = fp_a / verifier_cap
     cap_ratio_a = diverted_a / verifier_cap
 
     tp_b = viol_qps * tpr_b
@@ -1976,6 +1977,7 @@ class GenerativeRoutingBudget:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(k_mult - 4.2) < 1e-6, f"Expected 4.2x shared-prefill multiplier, got {k_mult}")
     check(abs(selective_mult - 1.64) < 1e-6, f"Expected 1.64x selective multiplier, got {selective_mult}")
+    check(abs(fp_cap_demand_a - 1.99) < 1e-6, f"Expected 199% verifier capacity demand from false flags, got {fp_cap_demand_a}")
     check(diverted_a > verifier_cap and diverted_b < verifier_cap, "Threshold A must exceed and B must fit verifier capacity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1998,6 +2000,7 @@ class GenerativeRoutingBudget:
     fp_a_str = fmt(fp_a, precision=1, commas=False)
     diverted_a_str = fmt(diverted_a, precision=1, commas=False)
     fp_share_a_pct_str = fmt_percent(fp_share_a, precision=1, commas=False, style="prose")
+    fp_cap_demand_a_pct_str = fmt_percent(fp_cap_demand_a, precision=0, commas=False, style="prose", max_ratio=5.0)
     cap_ratio_a_mult_str = fmt_multiple(cap_ratio_a, precision=1, commas=False)
     tpr_b_pct_str = fmt_percent(tpr_b, precision=0, commas=False, style="prose")
     fpr_b_pct_str = fmt_percent(fpr_b, precision=0, commas=False, style="prose")
@@ -2015,7 +2018,7 @@ class GenerativeRoutingBudget:
 **Math**:
 
 1. **Self-consistency compute**: Sharing prefill across $\SelfConsistencySampleCount =$ `{python} GenerativeRoutingBudget.k_samples_str` samples costs `{python} GenerativeRoutingBudget.prefill_ms_str` $+$ `{python} GenerativeRoutingBudget.k_samples_str` $\times$ `{python} GenerativeRoutingBudget.decode_ms_str` $=$ `{python} GenerativeRoutingBudget.k_ms_str` per checked request (`{python} GenerativeRoutingBudget.k_mult_str` the baseline). Running it on all traffic multiplies fleet compute by `{python} GenerativeRoutingBudget.k_mult_str`, whereas gating it to the `{python} GenerativeRoutingBudget.escalate_pct_str` uncertain slice brings mean per-request work to `{python} GenerativeRoutingBudget.selective_ms_str` (`{python} GenerativeRoutingBudget.selective_mult_str` baseline).
-2. **Aggressive guardrail (threshold A: `{python} GenerativeRoutingBudget.tpr_a_pct_str` recall, `{python} GenerativeRoutingBudget.fpr_a_pct_str` false-positive rate)**: Of `{python} GenerativeRoutingBudget.qps_str` requests per second, `{python} GenerativeRoutingBudget.tp_a_str` are true violations caught (`{python} GenerativeRoutingBudget.fn_a_str` per second slip past as residual risk) and `{python} GenerativeRoutingBudget.fp_a_str` are false flags on legitimate answers. Total diverted load reaches `{python} GenerativeRoutingBudget.diverted_a_str` requests per second, `{python} GenerativeRoutingBudget.cap_ratio_a_mult_str` the `{python} GenerativeRoutingBudget.verifier_cap_str`-request-per-second fallback budget, with `{python} GenerativeRoutingBudget.fp_share_a_pct_str` of verifier capacity consumed by false alarms.
+2. **Aggressive guardrail (threshold A: `{python} GenerativeRoutingBudget.tpr_a_pct_str` recall, `{python} GenerativeRoutingBudget.fpr_a_pct_str` false-positive rate)**: Of `{python} GenerativeRoutingBudget.qps_str` requests per second, `{python} GenerativeRoutingBudget.tp_a_str` are true violations caught (`{python} GenerativeRoutingBudget.fn_a_str` per second slip past as residual risk) and `{python} GenerativeRoutingBudget.fp_a_str` are false flags on legitimate answers. Total diverted load reaches `{python} GenerativeRoutingBudget.diverted_a_str` requests per second, `{python} GenerativeRoutingBudget.cap_ratio_a_mult_str` the `{python} GenerativeRoutingBudget.verifier_cap_str`-request-per-second fallback budget: false alarms make up `{python} GenerativeRoutingBudget.fp_share_a_pct_str` of offered referrals and alone demand `{python} GenerativeRoutingBudget.fp_cap_demand_a_pct_str` of verifier capacity.
 3. **Precision-tuned guardrail (threshold B: `{python} GenerativeRoutingBudget.tpr_b_pct_str` recall, `{python} GenerativeRoutingBudget.fpr_b_pct_str` false-positive rate)**: True catches are `{python} GenerativeRoutingBudget.tp_b_str` per second (`{python} GenerativeRoutingBudget.fn_b_str` per second residual risk) and false flags drop to `{python} GenerativeRoutingBudget.fp_b_str` per second. Total diverted load falls to `{python} GenerativeRoutingBudget.diverted_b_str` requests per second (`{python} GenerativeRoutingBudget.cap_util_b_pct_str` of the fallback budget).
 
 **Systems insight**: Because policy violations are rare, the false-positive rate on legitimate traffic governs fallback-queue saturation far more than true-positive recall does. Both self-consistency sampling and output guardrails therefore belong inside one coupled capacity contract: pre-filter expensive multi-sample checks onto uncertain traffic, and pick the guardrail threshold on the measured risk-versus-load curve so the fallback verifier stays below saturation while residual risk stays explicitly bounded.

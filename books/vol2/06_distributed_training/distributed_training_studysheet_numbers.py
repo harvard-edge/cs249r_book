@@ -3,8 +3,8 @@
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells,
 and written as \\setnum{key}{value} to distributed_training_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
-Units: GB is decimal. Accelerator HBM is the registry capacity, 80 GiB = 85.9 GB; every fit is judged
-against that byte value (the chapter's "80 GB" budget is a logged book defect, not copied). Link rates quoted in Gb/s are
+Units: GB is decimal. Accelerator HBM is the registry capacity, 80 GiB = 85.9 GB; every fit and headroom
+calculation is judged against that physical byte value. Link rates quoted in Gb/s are
 bits and are converted to GB/s (bytes) here.
 """
 import math
@@ -79,14 +79,14 @@ def numbers() -> dict:
              refmodel=c(tp * pp), statetotal=c(state_total), refstate=f"{per_gpu:.2f}",
              refhead=f"{float(f'{hbm_label:.1f}') - per_gpu:.2f}", batch=c(step.global_batch_sequences), refmicro=c(m_d),
              refppminus=c(pp - 1), refbubbleden=c(m_d + pp - 1), refbubble=f"{r.bubble_fraction * 100:.1f}",
-             tcomp=f"{t_comp:.2f}", ttp=f"{t_tp:.2f}", tdp=f"{t_dp:.2f}", tdpexp=f"{t_dp_exposed:.2f}",
-             overlap=f"{overlap * 100:.0f}", exposedfrac=f"{1 - overlap:.2f}", overlapfrac=f"{overlap:.2f}",
+             tcomp=f"{t_comp:.2f}", ttp=f"{t_tp:.2f}", tdp=f"{t_dp:.3f}", tdpexp=f"{t_dp_exposed:.2f}",
+             overlap=f"{overlap * 100:.1f}", exposedfrac=f"{1 - overlap:.3f}", overlapfrac=f"{overlap:.3f}",
              tbub=f"{t_bub:.2f}", tstep=f"{t_step:.2f}",
-             refeta=f"{r.scaling_efficiency * 100:.0f}")
+             refeta=f"{r.scaling_efficiency * 100:.0f}", refetaprec=f"{r.scaling_efficiency * 100:.2f}")
     assert abs(float(f"{t_comp:.2f}") + float(f"{t_tp:.2f}") + float(f"{t_dp_exposed:.2f}") + float(f"{t_bub:.2f}") - float(f"{t_step:.2f}")) < 0.011
-    # printed exposed DP reproduces from printed reduction time and printed overlap (two-decimal rounding tolerance)
+    # printed exposed DP reproduces directly from printed reduction time and printed exposed fraction
     assert abs(t_dp * (1 - overlap) - t_dp_exposed) < 1e-9
-    assert abs(float(f"{t_dp:.2f}") * (1 - float(f"{overlap:.2f}")) - float(f"{t_dp_exposed:.2f}")) < 0.01
+    assert round(float(n["tdp"]) * float(n["exposedfrac"]), 2) == float(n["tdpexp"])
     # ---- Mistake (MFU x eta double counting; chapter's MfuScalingPitfall on the same reference job)
     local_mfu = step.local_efficiency
     eta = r.scaling_efficiency
@@ -94,9 +94,9 @@ def numbers() -> dict:
     n.update(mfulocal=f"{local_mfu * 100:.0f}", mfufleet=f"{fleet_mfu * 100:.0f}",
              mfutwice=f"{fleet_mfu * eta * 100:.0f}")
     assert round(local_mfu * 100) == 45 and round(fleet_mfu * 100) == 37 and round(fleet_mfu * eta * 100) == 30
-    # printed fleet MFU reproduces from the printed local MFU and printed eta
-    assert abs(round(local_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * 100) < 0.5
-    assert abs(round(fleet_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * eta * 100) < 0.5
+    # printed fleet MFU reproduces directly from the printed local MFU and printed high-precision eta
+    assert round(float(n["mfulocal"]) * float(n["refetaprec"]) / 100) == int(n["mfufleet"])
+    assert round(float(n["mfufleet"]) * float(n["refetaprec"]) / 100) == int(n["mfutwice"])
     # step bar on the back, scaled to 160 pt for the modeled step
     sc = 160.0 / t_step
     xa = t_comp * sc

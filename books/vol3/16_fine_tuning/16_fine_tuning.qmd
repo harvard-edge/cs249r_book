@@ -1162,7 +1162,69 @@ Stripping static procedural guidance differs from stripping dynamic environment 
 
 That distinction between static guidance and dynamic feedback follows the division of responsibilities in @tbl-vol3-fine-tuning-scope, which decides both what may be distilled and when to retrain. Stable procedures can move into weights, whereas current task facts, tool schemas, and authorization rules must stay in the prompt so an interface update does not break the model. By the same token, any rule that changes faster than the team can curate data, run fine-tuning, and clear the release gate, such as a business policy updated weekly, behaves as a contract in practice and stays in context.
 
-The distilled student is evaluated with the abbreviated production prompt it will actually receive at serving time, checking that task acceptance and tool-calling accuracy hold while prompt tokens fall. Because end-to-end latency and spend also depend on KV-cache prefix reuse, output length, tool execution time, and recovery turns, both must be checked quantitatively rather than inferred from prompt length alone. Suppose context distillation removes a 2,400-token static debugging checklist from a 5-turn repair trajectory, saving 12,000 input tokens per trajectory. At \$2 per million uncached input tokens, that removes \$0.024 per trajectory, requiring 500,000 trajectories to repay a \$12,000 training and release-evaluation cycle; if KV-cache prefix reuse already bills that stable prefix at one tenth of the uncached rate (\$0.0024 saved per trajectory), payback stretches to 5,000,000 trajectories. On latency, 12,000 fewer prefill tokens at 80 µs per token saves 0.96 s across the trajectory, yet if omitting the checklist causes one extra 5 s tool-and-decode recovery turn on just 20 percent of trajectories, expected latency increases by 1.00 s and wipes out the entire prefill gain.
+```{python}
+#| echo: false
+#| label: lego-15-context-distillation-payback
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONTEXT DISTILLATION PAYBACK AND NET LATENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-fine-tuning-context-distillation.
+# │ Goal: Separate uncached vs. cached token payback and gross recovery cost,
+# │       prefill savings, and net end-to-end latency change.
+# │ Show: Tokens saved, per-trajectory dollar savings, payback volumes, prefill
+# │       saving, gross recovery cost, and net latency change.
+# │ How: Explicit hypothetical prompt size, token rates, and recovery turn cost.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import second
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_usd
+
+class ContextDistillationPayback:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    checklist_tokens = 2_400
+    turns = 5
+    uncached_usd_per_m = 2.0
+    cached_discount = 0.10
+    cycle_cost_usd = 12_000.0
+    prefill_us_per_token = 80
+    recovery_turn_time = 5.0 * second
+    recovery_prob = 0.20
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    saved_tokens = checklist_tokens * turns
+    uncached_saving_usd = saved_tokens * uncached_usd_per_m / 1e6
+    uncached_payback = round(cycle_cost_usd / uncached_saving_usd)
+    cached_saving_usd = uncached_saving_usd * cached_discount
+    cached_payback = round(cycle_cost_usd / cached_saving_usd)
+    prefill_saving_time = (saved_tokens * prefill_us_per_token / 1e6) * second
+    gross_recovery_time = recovery_prob * recovery_turn_time
+    net_latency_change = gross_recovery_time - prefill_saving_time
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(saved_tokens == 12_000, "12,000 input tokens removed across 5 turns")
+    check(uncached_payback == 500_000 and cached_payback == 5_000_000, "10x longer payback under cached prefix billing")
+    check(abs(prefill_saving_time.to(second).magnitude - 0.96) < 1e-12, "Prefill saves 0.96 s")
+    check(abs(gross_recovery_time.to(second).magnitude - 1.00) < 1e-12, "Gross recovery cost is 1.00 s")
+    check(abs(net_latency_change.to(second).magnitude - 0.04) < 1e-12, "Net latency increases by 0.04 s")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    checklist_tokens_str = fmt_int(checklist_tokens)
+    turns_str = fmt_int(turns)
+    saved_tokens_str = fmt_int(saved_tokens)
+    uncached_rate_str = fmt_usd(uncached_usd_per_m, precision=0)
+    uncached_saving_str = fmt_usd(uncached_saving_usd, precision=3)
+    cycle_cost_str = fmt_usd(cycle_cost_usd, precision=0)
+    uncached_payback_str = fmt_int(uncached_payback)
+    cached_saving_str = fmt_usd(cached_saving_usd, precision=4)
+    cached_payback_str = fmt_int(cached_payback)
+    prefill_us_str = fmt_int(prefill_us_per_token)
+    prefill_saving_str = fmt_time(prefill_saving_time, unit=second, precision=2)
+    recovery_turn_str = fmt_time(recovery_turn_time, unit=second, precision=0)
+    recovery_prob_pct_str = fmt_percent(recovery_prob, precision=0, style="prose")
+    gross_recovery_str = fmt_time(gross_recovery_time, unit=second, precision=0)
+    net_latency_change_str = fmt_time(net_latency_change, unit=second, precision=2)
+```
+
+The distilled student is evaluated with the abbreviated production prompt it will actually receive at serving time, checking that task acceptance and tool-calling accuracy hold while prompt tokens fall. Because end-to-end latency and spend also depend on KV-cache prefix reuse, output length, tool execution time, and recovery turns, both must be checked quantitatively rather than inferred from prompt length alone. Suppose context distillation removes a `{python} ContextDistillationPayback.checklist_tokens_str`-token static debugging checklist from a `{python} ContextDistillationPayback.turns_str`-turn repair trajectory, saving `{python} ContextDistillationPayback.saved_tokens_str` input tokens per trajectory. At `{python} ContextDistillationPayback.uncached_rate_str` per million uncached input tokens, that removes `{python} ContextDistillationPayback.uncached_saving_str` per trajectory, requiring `{python} ContextDistillationPayback.uncached_payback_str` trajectories to repay a `{python} ContextDistillationPayback.cycle_cost_str` training and release-evaluation cycle; if KV-cache prefix reuse already bills that stable prefix at one tenth of the uncached rate (`{python} ContextDistillationPayback.cached_saving_str` saved per trajectory), payback stretches to `{python} ContextDistillationPayback.cached_payback_str` trajectories. On latency, `{python} ContextDistillationPayback.saved_tokens_str` fewer prefill tokens at `{python} ContextDistillationPayback.prefill_us_str` µs per token produces a prefill saving of `{python} ContextDistillationPayback.prefill_saving_str` across the trajectory; yet if omitting the checklist triggers one extra `{python} ContextDistillationPayback.recovery_turn_str` tool-and-decode recovery turn on `{python} ContextDistillationPayback.recovery_prob_pct_str` of trajectories, that adds a gross recovery cost of `{python} ContextDistillationPayback.gross_recovery_str` in expectation, wiping out the `{python} ContextDistillationPayback.prefill_saving_str` prefill saving and leaving a net end-to-end latency increase of +`{python} ContextDistillationPayback.net_latency_change_str`.
 
 ### Teacher distillation {#sec-vol3-fine-tuning-teacher-distillation}
 
@@ -1532,7 +1594,7 @@ The quantitative decisions of the chapter rest on the relations collected in @tb
 * **A loader can change the lesson without changing the loss**: Later evidence in a prefix, a shifted label, or a causal mask across packed examples each redefines the prediction problem. Normalization is a choice too, since token averaging gives a long trajectory `{python} PackingOccupancy.coefficient_ratio_mult_str` the weight of a short one in the worked batch.
 * **Where error is measured sets the horizon penalty**: The same `{python} DistributionBounds.error_pct_str` disagreement over `{python} DistributionBounds.horizon_str` steps bounds excess cost at `{python} DistributionBounds.expert_str` units on reference states and `{python} DistributionBounds.local_str` on learner states when the deviation disadvantage is bounded by one. Long-horizon agents therefore need labels on the states they actually visit.
 * **A preference score measures one comparison**: A pair's logistic score moves with $\PreferenceScale$ and can rise by suppressing the dispreferred record, so it measures fit to that comparison, never the probability that a repair is accepted.
-* **Distillation transfers only verified, stable procedure**: Context distillation strips static procedural guidance while preserving dynamic observations and mutable contracts, and teacher distillation imitates only trajectories that clear the full admission gate. Both must repay their redistillation cost and prove net closed-loop latency and acceptance gains under prefix caching, rather than assuming shorter prompts win automatically.
+* **Distillation transfers only verified, stable procedure**: Context distillation strips static procedural guidance while preserving dynamic observations and mutable contracts, and teacher distillation imitates only trajectories that clear the full admission gate. Both must repay their redistillation cost and verify that closed-loop acceptance holds alongside net latency and cost savings under prefix caching, rather than assuming shorter prompts win automatically.
 * **Adapters cut state by bytes, not parameter fraction**: Training `{python} AdapterStateInventory.parameter_fraction_pct_str` of the parameters still keeps `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter state, because the frozen base stays resident. The lever is the frozen base's representation, not the adapter rank.
 * **Release on closed-loop acceptance, not loss**: A candidate is promoted on task acceptance, $\CostPerAcceptedTask$, schema behavior, and retained capability under its full serving configuration. Rollback selects an earlier policy for future work and leaves effects already dispatched to settlement and compensation.
 

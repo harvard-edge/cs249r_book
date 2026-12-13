@@ -3,7 +3,7 @@ number-offset: [14]
 quiz: sustainable_ai_quizzes.json
 concepts: sustainable_ai_concepts.yml
 engine: jupyter
-notation-local: [\CascadeEscalationProbability, \CascadeInferenceEnergy, \CentralizedTrainingEnergy, \ClientLocalTrainingEnergy, \ClientUpdateUploadEnergy, \CloudInferenceEnergy, \CloudTrainingRunEnergy, \ClusterHeadroom, \ComputeDemandVolume, \ComputeUnitCost, \ConductorCurrent, \CpuEnergy, \DataMovementEnergyFraction, \DemandPriceElasticity, \DominantComponentEnergy, \EnergyCrossoverIntensity, \FacilityEnergy, \FacilityWaterConsumption, \FederatedTrainingEnergy, \GpuEnergy, \GridFeedCapacity, \HardwareServiceLife, \InformationTechnologyEnergy, \MemorySubsystemEnergy, \ModelDownloadEnergy, \PoweredServerCount, \RawDataUploadEnergy, \ServerAggregationEnergy, \ServerPower, \SweepCandidateCostFraction, \SweepCandidateCount, \TrainingStepEnergy, \VectorElementCount]
+notation-local: [\ActiveInferencePower, \CascadeEscalationProbability, \CascadeInferenceEnergy, \CentralizedTrainingEnergy, \ClientLocalTrainingEnergy, \ClientUpdateUploadEnergy, \ClockFrequency, \CloudInferenceEnergy, \CloudTrainingRunEnergy, \ClusterHeadroom, \ComputeDemandVolume, \ComputeUnitCost, \ConductorCurrent, \CpuEnergy, \DataMovementEnergyFraction, \DemandPriceElasticity, \DominantComponentEnergy, \DynamicPower, \EnergyCrossoverIntensity, \FacilityEnergy, \FacilityWaterConsumption, \FederatedTrainingEnergy, \GpuEnergy, \GridFeedCapacity, \HardwareServiceLife, \InferenceDutyCycle, \InformationTechnologyEnergy, \LeakageCurrent, \LeakagePower, \MemorySubsystemEnergy, \ModelDownloadEnergy, \PoweredServerCount, \RawDataUploadEnergy, \ServerAggregationEnergy, \ServerPower, \StandbyPower, \SweepCandidateCostFraction, \SweepCandidateCount, \SwitchedCapacitance, \SwitchingActivityFactor, \TrainingStepEnergy, \VectorElementCount]
 ---
 
 # Sustainable AI {#sec-sustainable-ai}
@@ -1217,7 +1217,7 @@ Boundary scope widens the gap further for Llama 3.1-405B, whose model card [@met
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ KAPLAN COMPUTE-EXPONENT COST
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: scaling-laws paragraph immediately below (@fig-model-scaling).
+# │ Context: scaling-laws paragraph immediately below (@fig-kaplan-scaling).
 # │
 # │ Goal: Turn the compute exponent into the compute multiple that a fixed
 # │       fractional loss reduction requires, so "multiplicative" carries a number.
@@ -1282,7 +1282,7 @@ This contract separates two questions that otherwise become conflated. Attributi
 
 ### Power modeling fundamentals {#sec-sustainable-ai-power-modeling-fundamentals-67cb-67cb}
 
-Filling the system-boundary field of that measurement contract starts with how hardware converts electricity into computation, because lowering numerical precision or pruning half the weights of a model does not automatically cut the data center's electricity bill in half. Static leakage, memory traffic, and facility cooling each take their own share before power reaches the arithmetic units. At the chip level, total power sums dynamic switching (which scales with switching activity, clock frequency, and supply voltage squared) and temperature-dependent static leakage current\index{Static power!leakage current} that flows even while circuits wait [@dayarathna2016], so reducing arithmetic work does not cut wall power proportionally unless execution time and idle draw fall with it. Tracing where a watt goes therefore pairs those physical optimization mechanisms with facility-level metrics that reveal whether chip-level savings survive cooling and power-delivery overhead.
+Filling the system-boundary field of that measurement contract starts with how hardware converts electricity into computation, because lowering numerical precision or pruning half the weights of a model does not automatically cut the data center's electricity bill in half. Static leakage, memory traffic, and facility cooling each take their own share before power reaches the arithmetic units. At the chip level, total power sums dynamic switching power ($\DynamicPower = \SwitchingActivityFactor\SwitchedCapacitance\SupplyVoltage^2\ClockFrequency$, scaling with switching activity, capacitance, clock frequency, and supply voltage squared) and static leakage power ($\LeakagePower = \SupplyVoltage\LeakageCurrent$, the product of supply voltage and temperature-dependent leakage current\index{Static power!leakage current} flowing even while circuits wait) [@dayarathna2016], so reducing arithmetic work does not cut wall power proportionally unless execution time and idle draw fall with it. Tracing where a watt goes therefore pairs those physical optimization mechanisms with facility-level metrics that reveal whether chip-level savings survive cooling and power-delivery overhead.
 
 #### Physical mechanisms of energy optimization {#sec-sustainable-ai-optimization-techniques-save-energy-832c}
 
@@ -1930,6 +1930,8 @@ Applying this crossover to matrix multiplication shows how problem dimension alo
 
 The energy roofline model reveals why different optimization strategies suit different workloads. When arithmetic dominates the energy account, large dense matrix operations benefit from lower energy per executed operation. When data movement dominates, element-wise kernels benefit from data layout optimization, kernel fusion to reduce memory round-trips, and on-chip memory utilization. Because faster execution alone does not establish either saving, verifying modeled reductions requires measuring average power and execution time together across the hardware stack.
 
+Comparing feasible voltage and frequency settings likewise requires scoring energy and latency together rather than optimizing one in isolation. The **energy-delay product (EDP)**\index{Energy-delay product!definition}, $\text{EDP} = \TotalEnergy \times \Time$ (equivalently $\AveragePower \times \Time^2$ at steady power), compares candidate operating points only *after* excluding settings that violate accuracy or deadline requirements. Lowering supply voltage can reduce dynamic switching energy per operation, while stretching execution time adds static leakage and support-rail energy; measuring energy and delay across supported voltage-frequency operating points—rather than assuming a universal frequency or voltage rule—identifies the constrained minimum-EDP point.
+
 ### Energy measurement techniques {#sec-sustainable-ai-energy-measurement-techniques-590e-techniques-590e}
 
 Reading `nvidia-smi` during a training step misses host DRAM, NVMe storage, network switches, and chiller pumps, whereas reading the substation utility meter lumps every co-located job into a single total. Quantifying AI system energy consumption therefore requires choosing measurement instruments across multiple levels of the hardware stack. On-chip counters provide fine attribution, mobile profilers expose platform-specific subsystems, external edge instruments capture duty-cycle behavior, and system-level tools connect component measurements to the facility overhead that device counters miss.
@@ -1942,7 +1944,7 @@ Intel's **running average power limit (RAPL)**\index{Running average power limit
 
 NVIDIA GPUs expose power information through the NVIDIA Management Library, accessible via the `nvidia-smi` command-line tool or programmatic bindings. GPU power monitoring\index{GPU!power monitoring} must distinguish an instantaneous reading from a sensor-averaged value; the reported behavior depends on the device and query. Integrating samples requires a cadence and workload interval appropriate to that averaging window. Sampling an averaged signal more frequently does not recover short power spikes. Supported accumulated-energy counters can simplify interval accounting, but their scope and resolution still need checking, and neither method supplies full facility energy by itself.
 
-Edge devices and microcontrollers often lack built-in power counters and require external rail instrumentation measuring simultaneous current and voltage across active inference bursts and quiescent idle intervals.\index{Duty cycle!edge inference power} Mobile operating systems vary in how much per-rail subsystem attribution they expose, so any edge or mobile deployment estimate must restore radios, sensors, and idle duty-cycle draw before entering a fleet energy comparison.
+Edge devices and microcontrollers often lack built-in power counters (host and GPU interfaces such as RAPL and NVML do not cover them, and bare parameter-count or per-operation rules omit duty-cycle and peripheral draw) and therefore require a calibrated external power analyzer at the declared electrical boundary.\index{Duty cycle!edge inference power} Valid measurement requires verifying four instrument criteria rather than relying on a headline sample rate or product name: sufficient **current dynamic range** to resolve both microwatt deep sleep and milliwatt active bursts without clipping or noise-floor bias, adequate **analog bandwidth** to capture fast wake transitions, **synchronized voltage measurement** alongside current, and **integration windows** covering active execution, sleep, and wake/sleep transitions. Mobile operating systems likewise vary in how much per-rail subsystem attribution they expose, so any edge or mobile deployment estimate must restore radios, sensors, and idle duty-cycle draw before entering a fleet energy comparison.
 
 #### System-level energy profiling {#sec-sustainable-ai-systemlevel-energy-profiling-eecf}
 
@@ -4294,10 +4296,9 @@ Edge devices operate within battery, thermal, and supply limits that differ from
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ EDGE POWER TIER ANCHORS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-edge-power-budgets example devices in
-# │          @sec-sustainable-ai-edge-mobile-power-budgets-b3b2-b3b2 and the
-# │          Archetype C phone envelope in
-# │          @sec-sustainable-ai-tinyml-power-state-dynamics-ceaf.
+# │ Context: @tbl-edge-power-budgets example devices and the Archetype C
+# │          phone envelope in
+# │          @sec-sustainable-ai-edge-mobile-power-budgets-b3b2-b3b2.
 # │ Goal:    Pin the named Jetson configurable power ranges and the Archetype C
 # │          phone envelope to the registry.
 # │ Show:    Jetson Orin NX 10--25 W; Jetson AGX Orin 15--60 W; phones 2--10 W.
@@ -4341,7 +4342,67 @@ Power budgets reflect the physical constraints of battery capacity, thermal diss
 
 : **Edge AI Power Budget Categories**: Edge platforms span five orders of magnitude in power consumption, from sub-milliwatt TinyML systems to automotive compute platforms approaching data center power levels. Sustainable deployment requires matching workload requirements to appropriate power tiers. {#tbl-edge-power-budgets}
 
-Below the `{python} EdgePowerTierAnchors.phone_range_str` phones of Archetype C (Federated MobileNet), microcontroller-class TinyML devices keep per-device operational draw to microwatts or fractions of a milliwatt through aggressive sleep duty cycling, staged wake-word gating (@sec-edge-intelligence-realworld-application-domains-c4e4), and occasionally ambient energy harvesting. Even when local filtering and low duty cycles keep operational electricity tiny per endpoint, multiplying across billions of deployed nodes makes manufacturing, sensing overhead, and battery replacement decisive in the fleet lifecycle account.
+```{python}
+#| echo: false
+#| label: edge-fleet-duty-cycle-accounting
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EDGE FLEET DUTY-CYCLE & SUPPLY-GAP ACCOUNTING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-sustainable-ai-edge-mobile-power-budgets-b3b2-b3b2,
+# │          fleet-accounting example below @tbl-edge-power-budgets.
+# │ Goal:    Illustrate weighted active/sleep power, annual endpoint/fleet
+# │          energy, and dark-gap storage sizing for duty-cycled edge nodes.
+# │ Show:    20 mW active (10 ms) + 20 uW sleep (990 ms) -> 0.2198 mW avg
+# │          (~91.0x below active), 1.93 Wh/yr per device (1.93 MWh/yr per 1M
+# │          devices), and >= 10.55 mWh deliverable storage for a 48 h gap.
+# │ How:     P_avg = P_active * D + P_idle * (1 - D); E_yr = P_avg * 8760 h;
+# │          E_gap = P_avg * 48 h.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import HOURS_PER_YEAR, MWh, Wh, hour, mW, ms, second, uW
+from mlsysim.fmt import check, fmt, fmt_energy, fmt_multiple, fmt_power, fmt_time
+
+class EdgeFleetDutyCycleAccounting:
+    """Illustrative duty-cycled endpoint power, fleet energy, and supply-gap storage."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    p_active = 20.0 * mW  # illustrative active inference draw
+    p_sleep = 20.0 * uW  # illustrative deep-sleep draw
+    t_active = 10.0 * ms  # active window per monitoring period
+    t_period = 1.0 * second  # monitoring period
+    fleet_size = 1_000_000  # illustrative 1M-node sensor fleet
+    supply_gap = 48.0 * hour  # illustrative dark / low-harvest interval
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    duty_cycle = (t_active / t_period).to("").magnitude
+    t_sleep = (t_period - t_active).to(ms)
+    active_contrib = p_active * duty_cycle
+    sleep_contrib = (p_sleep * (1.0 - duty_cycle)).to(mW)
+    p_avg = (active_contrib + sleep_contrib).to(mW)
+    reduction_mult = (p_active / p_avg).to("").magnitude
+    annual_device = (p_avg * HOURS_PER_YEAR * hour).to(Wh)
+    annual_fleet = (annual_device * fleet_size).to(MWh)
+    gap_storage = (p_avg * supply_gap).to("mWh")
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(p_avg.to(mW).magnitude - 0.2198) < 1e-6, f"Expected 0.2198 mW avg, got {p_avg}")
+    check(90 < reduction_mult < 92, f"Expected ~91x reduction below active power, got {reduction_mult:.2f}")
+    check(1.90 < annual_device.to(Wh).magnitude < 1.95, f"Expected ~1.93 Wh/yr, got {annual_device}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    p_active_str = fmt_power(p_active, unit=mW, precision=0, commas=False)
+    p_sleep_val_str = fmt(p_sleep.to(uW).magnitude, precision=0, commas=False)
+    t_active_str = fmt_time(t_active, ms, precision=0, commas=False)
+    t_sleep_str = fmt_time(t_sleep, ms, precision=0, commas=False)
+    t_period_str = fmt_time(t_period, second, precision=0, commas=False)
+    p_avg_str = fmt_power(p_avg, unit=mW, precision=4, commas=False)
+    reduction_mult_str = fmt_multiple(reduction_mult, precision=1, commas=False)
+    annual_device_str = fmt_energy(annual_device, unit=Wh, precision=2, commas=False)
+    annual_fleet_str = fmt_energy(annual_fleet, unit=MWh, precision=2, commas=False)
+    supply_gap_str = fmt_time(supply_gap, hour, precision=0, commas=False)
+    gap_storage_str = fmt_energy(gap_storage, unit="mWh", precision=2, commas=False)
+```
+
+Below the `{python} EdgePowerTierAnchors.phone_range_str` phones of Archetype C (Federated MobileNet), microcontroller-class TinyML devices keep per-device operational draw to microwatts or fractions of a milliwatt through aggressive sleep duty cycling, staged wake-word gating (@sec-edge-intelligence-realworld-application-domains-c4e4), and occasionally ambient energy harvesting. From a fleet-accounting perspective, average endpoint power weights active and standby states by duty cycle $\InferenceDutyCycle$: $\AveragePower = \ActiveInferencePower \cdot \InferenceDutyCycle + \StandbyPower \cdot (1 - \InferenceDutyCycle)$. For an illustrative sensor running `{python} EdgeFleetDutyCycleAccounting.t_active_str` of `{python} EdgeFleetDutyCycleAccounting.p_active_str` active inference and sleeping `{python} EdgeFleetDutyCycleAccounting.t_sleep_str` at `{python} EdgeFleetDutyCycleAccounting.p_sleep_val_str` $\MicroUnitPrefix$W every `{python} EdgeFleetDutyCycleAccounting.t_period_str`, average power drops to `{python} EdgeFleetDutyCycleAccounting.p_avg_str` (`{python} EdgeFleetDutyCycleAccounting.reduction_mult_str` below continuous active draw), yet each node still requires `{python} EdgeFleetDutyCycleAccounting.annual_device_str` per year before battery self-discharge and peripheral loads—scaling to `{python} EdgeFleetDutyCycleAccounting.annual_fleet_str` per year across one million deployed sensors. Multi-stage wake cascades preserve that low duty cycle by ordering filters from lowest to highest power—a microwatt voice activity detector (VAD) filtering ambient silence, waking a milliwatt convolutional neural network (CNN) or recurrent neural network (RNN) wake-word classifier to verify the trigger phrase, and only then invoking a watt-scale host processor or cloud model—so expensive stages never burn power on continuous background noise. For ambient energy-harvesting nodes, exceeding average load power over a week is necessary but not sufficient: local storage (capacitor or battery, derated for conversion efficiency and leakage) must still bridge the longest dark or low-harvest supply gap (for example, at least `{python} EdgeFleetDutyCycleAccounting.gap_storage_str` of deliverable storage to ride through a `{python} EdgeFleetDutyCycleAccounting.supply_gap_str` gap at `{python} EdgeFleetDutyCycleAccounting.p_avg_str`). Even when local filtering and low duty cycles keep operational electricity tiny per endpoint, multiplying across billions of deployed nodes makes manufacturing, sensing overhead, and battery replacement decisive in the fleet lifecycle account.
 
 ::: {.column-margin .margin-pointer}
 ↩ The same duty-cycled power budget, applied to on-device learning rather than inference, is established in @sec-edge-intelligence-continuous-training-orchestration-8974.
@@ -4832,7 +4893,50 @@ Data centers routinely retire working AI servers after three to four years, not 
 
 Before hardware ever reaches that waste stream, memory capacity, bandwidth, and interconnect compatibility govern whether an older rack can be upgraded in place or must be retired as a unit. In tightly integrated systems, a new accelerator generation may require baseboard, networking, or server changes, whereas PCIe-based designs can offer modular upgrade options. Evaluating the actual compatibility boundary separates commercial retirement from physical disposal, because a functioning node retired from frontier training can still serve less demanding batch, development, or inference workloads.
 
-The deployment of **embedded AI**\index{Embedded AI!definition} extends this disposal boundary beyond data-center racks into billions of consumer appliances and connected endpoints, where adhesive enclosures, nonreplaceable batteries, and proprietary components make repair difficult and push limited failures toward whole-device disposal [@Balde_2017]. Limited software support, restricted repair, and difficult disassembly can push devices toward replacement instead of reuse. The lifecycle boundary must then follow the retired equipment to its next use or treatment destination. Moving hardware out of the operator's inventory does not remove its environmental burden; the account must distinguish useful reuse, controlled recovery, and disposal that transfers costs to other communities.
+```{python}
+#| echo: false
+#| label: connected-iot-device-growth
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GLOBAL CONNECTED IOT INSTALLED-BASE CONTEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-sustainable-ai-disposal-phase-b4f1 (disposal boundary
+# │          paragraph immediately below).
+# │ Goal:    Provide a sourced, explicitly scoped connected-IoT scale anchor
+# │          from iot_device_growth.csv without conflating it with embedded-AI
+# │          adoption or hardware disposal rates.
+# │ Show:    16.6B active connected IoT devices in 2023 (historical) vs 41.1B
+# │          projected in 2030 (2.5x growth), excluding PCs, phones, and tablets.
+# │ How:     Load vol2/15_sustainable_ai/data/iot_device_growth.csv via viz.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+from mlsysim.fmt import check, fmt, fmt_multiple
+
+class ConnectedIotDeviceGrowth:
+    """Sourced global active connected IoT device counts (historical vs projected)."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    entries = viz.load_series("vol2/15_sustainable_ai/data/iot_device_growth.csv").entries
+    row_2023 = next(r for r in entries if r["year"] == 2023)
+    row_2030 = next(r for r in entries if r["year"] == 2030)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    devices_2023_b = float(row_2023["devices_billions"])
+    devices_2030_b = float(row_2030["devices_billions"])
+    growth_mult = devices_2030_b / devices_2023_b
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(row_2023["status"] == "historical", "2023 count must be marked historical")
+    check(row_2030["status"] == "projected", "2030 count must be marked projected")
+    check(abs(devices_2023_b - 16.6) < 1e-6 and abs(devices_2030_b - 41.1) < 1e-6, "IoT series endpoints drifted")
+    check(2.4 < growth_mult < 2.6, f"Expected ~2.5x growth 2023->2030, got {growth_mult:.2f}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    devices_2023_b_str = fmt(devices_2023_b, precision=1, commas=False)
+    devices_2030_b_str = fmt(devices_2030_b, precision=1, commas=False)
+    growth_mult_str = fmt_multiple(growth_mult, precision=1, commas=False)
+```
+
+The deployment of **embedded AI**\index{Embedded AI!definition} extends this disposal boundary beyond data-center racks into consumer appliances and connected endpoints, where adhesive enclosures, nonreplaceable batteries, and proprietary components make repair difficult and push limited failures toward whole-device disposal [@Balde_2017]. To anchor the scale of the surrounding endpoint ecosystem, market tracking estimates `{python} ConnectedIotDeviceGrowth.devices_2023_b_str` billion active connected IoT nodes and gateways globally in 2023 (historical installed base, excluding PCs, phones, tablets, and passive tags) and projects `{python} ConnectedIotDeviceGrowth.devices_2030_b_str` billion by 2030, a `{python} ConnectedIotDeviceGrowth.growth_mult_str` expansion [@iotanalytics2024state]. That connected-IoT count is neither an embedded-AI installed base nor a disposal rate—only a subset runs ML models and replacement cycles vary widely across industrial and consumer classes—but it illustrates the sheer endpoint volume over which limited software support, restricted repair, and difficult disassembly can accelerate replacement instead of reuse. The lifecycle boundary must then follow the retired equipment to its next use or treatment destination. Moving hardware out of the operator's inventory does not remove its environmental burden; the account must distinguish useful reuse, controlled recovery, and disposal that transfers costs to other communities.
 
 ### Hardware lifespan extension {#sec-sustainable-ai-extending-hardware-lifespan-b028}
 
