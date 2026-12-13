@@ -8,6 +8,12 @@ The [ISO 25964-1 catalog](https://www.iso.org/standard/53657.html) confirms its 
 
 Follow-up: verify the remaining clause attributions against primary text and review actual term decisions separately from structural export checks. No historical study receipt was changed by this source check.
 
+## December 13, 2026 catalog check
+
+The published editions identified in the [ISO Part 1 catalog](https://www.iso.org/standard/53657.html) and [Part 2 catalog](https://www.iso.org/standard/53658.html) remain the reference points for vocabulary maintenance and mapping. Recheck the edition before a release. The [NISO publication record](https://www.niso.org/publications/ansiniso-z3919-2005-r2010) identifies the construction guidance used here. A catalog check cannot establish clause-level conformance.
+
+The [MeSH comparison](adoption.md) now gives examples of proposed mappings and rejected matches. The proposals still need independent review before reuse as a crosswalk.
+
 ## Implemented checks and claim boundary
 
 | Guidance area | Implementation or evidence | Assessment |

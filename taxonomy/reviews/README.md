@@ -4,6 +4,7 @@ These packets document targeted review of the existing vocabulary. The packets r
 
 | Packet | Scope | Status |
 |---|---|---|
+| [Production decisions](production.md) | Data discovery, training, deployment, and cost | Model-assisted comparison with an external engineering checklist |
 | [Research and teaching boundaries](frontier.md) | Definitions, technical readings, book proposals, and the EuroMLSys check | Model-assisted review of the draft, with limitations recorded |
 | [Adoption and interoperability](adoption.md) | Generic relationships, search terms, and a trial MeSH mapping | Corrections applied, independent human review pending |
 | [Structured generation](structured-generation/REVIEW.md) | Constraints, decoding, sampling, validation, and stopping | Selected definition and edge boundary corrections applied; sampling conditions qualified; alias treatment remains open |
@@ -18,8 +19,8 @@ See [the recorded dispositions](dispositions.md) for retained placements, unreso
 
 ## Readiness assessment
 
-The local editorial-draft candidate has passed the technical checks recorded in the [publication readiness report](publication-readiness.md). It is prepared for the maintainer's publication decision with the [editorial limitations](dispositions.md) explicitly disclosed. This is not approval of a reviewed standard or certification of every concept and relationship.
+The [publication readiness report](publication-readiness.md), [inventory](inventory.json), and [manifest](candidate-manifest.json) describe an earlier candidate. Their checks apply only to the recorded hashes. Use the [review protocol](human-review.md) to generate an inventory and reviewer sheets for the draft under consideration.
 
 Historical study artifacts remain preserved with their limitations. The current review does not reconstruct missing unseal events or certify earlier reported metrics. Publication and external communications require approval of the concrete result.
 
-The earlier packet statuses describe their original review scopes. The subsequent [boundary decisions](boundary-resolution/accepted-boundaries.json), [entry-term decisions](boundary-resolution/accepted-entry-terms.json), and [current dispositions](dispositions.md) supersede their deferred content decisions. See the [inventory](inventory.json), [maintenance guide](lifecycle.md), and [human-review protocol](human-review.md) for the current preparation.
+The earlier packet statuses describe their original review scopes. The subsequent [boundary decisions](boundary-resolution/accepted-boundaries.json), [entry-term decisions](boundary-resolution/accepted-entry-terms.json), and [current dispositions](dispositions.md) supersede their deferred content decisions. The [maintenance guide](lifecycle.md) explains how to record and compare later changes.

@@ -20,7 +20,7 @@ Lifecycle changes additionally require `impact` with nonempty `classification`, 
 
 Run the taxonomy build/check, coverage/agreement recomputation, regression tests, StaffML strict validation, and rendering checks after a substantive change. Review the generated assignment inventory for moves and scope changes. The tool does not silently rewrite books, questions, or historical evaluation judgments. Historical agreement data remains historical; create new evaluation records after meaning changes.
 
-The release identity is the version plus the canonical source SHA-256. Repeated draft revisions therefore remain distinguishable even before a version increment. Archive availability, hosting redirects, DOI registration, and deployment require separate verification on the actual publication service.
+Record the version and canonical source SHA-256 for vocabulary changes. For a review, also record the ZIP digest from `candidate_sha256` in the frozen manifest. A correction to generated counts can change the ZIP without changing the vocabulary. Repeated draft revisions therefore remain distinguishable even before a version increment. Archive availability, hosting redirects, DOI registration, and deployment require separate verification on the actual publication service.
 
 This interface deliberately cannot declare a normative or independently reviewed release. Human review and evaluation must actually occur, and the existing reviewed-release governance gate remains in force. The public draft process has no mandatory model-family quorum. Historical campaigns remain replayable under their original rules; their study-specific conditions are not standards requirements.
 

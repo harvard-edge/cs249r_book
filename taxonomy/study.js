@@ -197,7 +197,7 @@
     const home = (fw.rationale || []).find((r) => r.startsWith('Home rule.'));
     const cases = (fw.placement_examples || []).filter((x) => concepts.has(x.concept) && rows.has(x.home))
       .map((x) => `<li>${conceptLink(x.concept)} → ${subjectLink(rows.get(x.home))}: ${esc(x.why)}</li>`).join('');
-    if (rules) $('bok-tagging').innerHTML = `<p><strong>How to tag with it.</strong> Chapters, quizzes, questions, slides, and labs are tagged with the same concepts and subjects:</p><ul class="bok-cases">${rules}</ul>`
+    if (rules) $('bok-tagging').innerHTML = `<p><strong>Choosing tags.</strong> Use the same concept and subject IDs for papers, design documents, benchmarks, and course materials.</p><ul class="bok-cases">${rules}</ul>`
       + (home ? `<p><strong>Where a concept lives.</strong> ${esc(home.replace(/^Home rule\. /, ''))}</p>` : '')
       + (cases ? `<ul class="bok-cases">${cases}</ul>` : '');
     $('bok-method').textContent = `Version ${fw.version}. Definitions, relationships, and downloads are generated from the same maintained vocabulary.`;

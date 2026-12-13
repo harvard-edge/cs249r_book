@@ -1,8 +1,8 @@
 # ML Systems Taxonomy
 
-A shared vocabulary for organizing, teaching, and indexing machine learning systems knowledge.
+A shared vocabulary for designing, building, evaluating, and operating machine learning systems. Use it to compare engineering decisions, organize research, index a collection of designs, or plan a course. Each concept has a definition, a stable ID, and links to related concepts with the conditions under which the relationships hold.
 
-The taxonomy accompanies the [*Machine Learning Systems* textbook series](https://mlsysbook.ai/) and provides a shared vocabulary for its [chapters](../books/), [courses and teaching materials](https://mlsysbook.ai/instructors/), [labs](../labs/), and [StaffML assessment questions](../staffml/). It is also designed for reuse beyond the books. See the [repository overview](../README.md) for the complete curriculum.
+We use it to plan what to teach across the four volumes of [*Machine Learning Systems*](https://mlsysbook.ai/) and to find gaps in coverage. The same identifiers connect [chapters](../books/), [teaching materials](https://mlsysbook.ai/instructors/), [labs](../labs/), and [StaffML questions](../staffml/). Coverage in the books is one use of the vocabulary. It does not determine whether a concept belongs in the field.
 
 **Status:** editorial draft (`0.4-draft`), open to review and contributions.
 
@@ -14,6 +14,14 @@ The taxonomy organizes the engineering knowledge needed to construct, evaluate, 
 - **Reuse:** [Download and cite](https://mlsysbook.ai/taxonomy/#bok-release) the vocabulary in JSON, CSV, SKOS, or GraphML. Store stable identifiers such as `mlsys.kv-cache` when tagging your material.
 - **Contribute:** [Suggest a concept or correction](https://github.com/harvard-edge/cs249r_book/issues/new?template=taxonomy_feedback.yml), including the affected entry and supporting sources.
 - **Maintain:** Follow the [maintenance instructions](#maintaining-the-taxonomy). See [Architecture](ARCHITECTURE.md) for file ownership and code organization.
+
+## Indexing a paper or design document
+
+Choose the decision or contribution you want another person to find. A paper sends compressed gradients between training workers. A deployment plan stores model weights at lower precision. Both may use quantization, but someone looking for lower communication cost will want the first document. Start with [gradient compression](https://mlsysbook.ai/taxonomy/#concept=mlsys.gradient-compression) for that paper. Add [quantization](https://mlsysbook.ai/taxonomy/#concept=mlsys.quantization) if the quantizer itself is central to the contribution.
+
+Use **Copy JSON tag** and store the tag with your own document ID. The subject ID supports browsing. The concept ID identifies the mechanism. The version and revision record which definition you used. If only the broader subject fits, use a subject tag and record the missing distinction for review.
+
+The [production comparison](reviews/production.md) shows where teams can use these tags and where the current vocabulary still falls short.
 
 ## Planning a lesson
 
@@ -157,6 +165,8 @@ Every group, area, and subject carries a readable code: a group letter (F, S, P,
 Use **Copy JSON tag** on the concept or subject page to save a record with its permanent ID, `version` and `content_revision`. For example, the KV cache concept has `concept_id` `mlsys.kv-cache` and `subject_id` `llm-inference`. Join a concept CSV row's `subject_id` to the subjects CSV. The JSON release calls the same field `home_id`. A subject-only tag omits `concept_id`. Check these IDs against the release matching the recorded revision. The public JSON Schema validates the whole release.
 
 A version may span multiple editorial drafts. The revision is the digest of `taxonomy.yml`. To reproduce a particular export, keep the archive and its filename. The filename digest covers the ZIP bytes, including derived data, schemas and attribution. Check the ZIP against it, then check the extracted files against `manifest.json`. The [archive command](reviews/lifecycle.md) also saves the authoring record and can compare two public JSON files.
+
+For an independent review, build the downloads and run `python3 binder/tools/audit/archive_taxonomy.py OUTPUT_DIR` from the repository root. Use a new directory. Its `manifest.json` pins the public ZIP, the [supporting records](METHOD.md#what-the-evidence-counts-mean) in `inventory.json`, and the review sheets in `expert/`. Follow the [review protocol](reviews/human-review.md) to keep editorial decisions separate from first judgments. The historical inventory under `reviews/` belongs to its original draft.
 
 A search hit is a route to a definition. Inspect `reviewed_terms` for explicit distinctions such as a narrower term or a particular implementation. An unclassified alias only supports retrieval. The [adoption review](reviews/adoption.md) describes scope decisions and candidate external mappings. Use the [independent review protocol](reviews/human-review.md) to test the vocabulary on fresh material.
 
