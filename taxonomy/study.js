@@ -225,6 +225,9 @@
     </select>`;
   }
 
+  // A chapter reading pointer is independent of concept-level passage links.
+  const hasChapter = (row, volume) => (row.book_chapters || []).some((ch) => ch.volume === volume);
+
   function overlayCellState(row) {
     if (!state.overlay) return { hit: true, active: false, badge: '' };
     const g = data.framework.guides || { roles: [], learning_paths: [] };
@@ -253,7 +256,7 @@
       };
     }
     if (kind === 'vol') {
-      const hasVol = (row.book_volumes || []).includes(id);
+      const hasVol = hasChapter(row, id);
       const shortVol = id.replace('vol', 'V');
       return {
         hit: hasVol,
@@ -329,7 +332,7 @@
     if (kind === 'vol') {
       const label = VOLUME[id] || id;
       let count = 0;
-      for (const r of rows.values()) if ((r.book_volumes || []).includes(id)) count++;
+      for (const r of rows.values()) if (hasChapter(r, id)) count++;
       banner.hidden = false;
       banner.innerHTML = `<div class="bok-overlay-head">
         <div><span class="bok-overlay-title">MLSysBook ${esc(label)}</span><span class="bok-overlay-desc">${count} of ${rows.size} subjects have linked chapters in ${esc(label)}.</span></div>
@@ -832,6 +835,8 @@
   function relInFamily(rel, fam) {
     if (!fam || fam === 'all') return true;
     const r = rel.relation;
+    // Both causes and mitigates describe failures. Only the latter is a lever.
+    if (r === 'mitigates') return fam === 'levers';
     const kind = relations.get(r)?.kind || rel.kind;
     if (fam === 'limits') return kind === 'constraint' || kind === 'failure';
     if (fam === 'levers') return kind === 'mechanism';
@@ -1116,16 +1121,17 @@
     const showInternalLegend = sel?.kind === 'area' || (sel?.kind === 'pair' && sel.fromArea === sel.toArea);
     const legendHtml = `<g transform="translate(16, 18)" aria-hidden="true">
       <line x1="0" y1="0" x2="18" y2="0" stroke="var(--bok-accent)" stroke-width="2"/>
-      <text x="24" y="3" class="bok-svg-label" style="font-size:10px;fill:var(--bok-muted)">Outgoing (acts on)</text>
+      <text x="24" y="3" class="bok-svg-label" style="font-size:10px;fill:var(--bok-muted)">Outgoing</text>
       <line x1="0" y1="15" x2="18" y2="15" stroke="var(--bok-ink)" stroke-width="1.6" stroke-opacity="0.72"/>
-      <text x="24" y="18" class="bok-svg-label" style="font-size:10px;fill:var(--bok-muted)">Incoming (acted on by)</text>
+      <text x="24" y="18" class="bok-svg-label" style="font-size:10px;fill:var(--bok-muted)">Incoming</text>
       ${showInternalLegend ? `<line x1="0" y1="30" x2="18" y2="30" stroke="var(--bok-ink)" stroke-width="1.5" stroke-dasharray="4 2.5" stroke-opacity="0.62"/>
       <text x="24" y="33" class="bok-svg-label" style="font-size:10px;fill:var(--bok-muted)">Between subjects in area</text>` : ''}
     </g>`;
 
+    const enteringWheel = !stageEl.querySelector('#wheel-title');
     stageEl.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="wheel-title wheel-desc">
       <title id="wheel-title">Circular map of relationships across the ${orderedSubjects.length} ML systems subjects</title>
-      <desc id="wheel-desc">Subjects are grouped into ${orderedAreas.length} areas and ${orderedGroups.length} groups around the circle; curves show ${crossSubjTotal} relationships across ${pairMap.size} subject pairs.</desc>
+      <desc id="wheel-desc">Subjects are grouped into ${orderedAreas.length} areas and ${orderedGroups.length} groups around the circle; curves show ${crossSubjTotal} relationships across ${pairMap.size} directed subject pairs.</desc>
       <defs>${defs}</defs>
       <g class="viz-layer-edges">${restEdges.join('')}${activeInternalEdges.join('')}${activeInEdges.join('')}${activeOutEdges.join('')}</g>
       <g class="viz-layer-arcs">${arcsHtml}</g>
@@ -1133,7 +1139,7 @@
       ${legendHtml}
     </svg>`;
     // On phones the frame scrolls sideways; open centered on the circle.
-    if (stageEl.scrollWidth > stageEl.clientWidth + 4) stageEl.scrollLeft = (stageEl.scrollWidth - stageEl.clientWidth) / 2;
+    if (enteringWheel && stageEl.scrollWidth > stageEl.clientWidth + 4) stageEl.scrollLeft = (stageEl.scrollWidth - stageEl.clientWidth) / 2;
   }
 
   function drawCouplingDsm(stageEl) {
@@ -1165,7 +1171,7 @@
     }
     const maxOff = Math.max(1, ...offDiag);
     const maxMarginal = Math.max(1, ...rowTotals.values(), ...colTotals.values());
-    const binOpacities = [0.11, 0.22, 0.36, 0.54, 0.74];
+    const binOpacities = [0.10, 0.20, 0.30, 0.62, 0.82];
     const binFor = (c) => {
       if (!c) return 0;
       const ratio = Math.log(c + 1) / Math.log(maxOff + 1);
@@ -1212,7 +1218,7 @@
         cellsHtml += `<g class="viz-dsm-cell${isSelected ? ' is-selected' : ''}" data-grid-row="${r}" data-grid-col="${c}" data-dsm-from="${esc(ar.id)}" data-dsm-to="${esc(ac.id)}" role="button" tabindex="${(sel?.kind === 'pair' ? isSelected : r === 0 && c === 0) ? 0 : -1}" aria-label="${esc(ar.label)} to ${esc(ac.label)}: ${cnt} recorded relationships">
           <title>${esc(ar.code)} (${esc(ar.display_label || ar.label)}) → ${esc(ac.code)} (${esc(ac.display_label || ac.label)}): ${cnt} relationships</title>
           <rect class="viz-dsm-bg" x="${cx}" y="${ry}" width="${cell - 1}" height="${cell - 1}" fill="${fill}" fill-opacity="${fillOp}" stroke="${isSelected ? 'var(--bok-accent)' : 'none'}"/>
-          ${showNum ? `<text x="${cx + (cell - 1) / 2}" y="${ry + 14}" text-anchor="middle" class="bok-svg-mono" style="font-size:8.5px;fill:${textFill};font-weight:${isSelected ? '700' : '500'}">${cnt}</text>` : ''}
+          ${showNum ? `<text x="${cx + (cell - 1) / 2}" y="${ry + 14}" text-anchor="middle" class="bok-svg-mono" style="font-size:10.5px;fill:${textFill};font-weight:${isSelected ? '700' : '500'}">${cnt}</text>` : ''}
         </g>`;
       }
     }
@@ -1237,17 +1243,17 @@
       const rBarW = Math.round((rTot / maxMarginal) * 38);
       const cBarH = Math.round((cTot / maxMarginal) * 28);
 
-      headersHtml += `<g class="viz-dsm-label${isRowSel ? ' is-selected' : ''}" data-dsm-area="${esc(a.id)}" role="button" tabindex="0" aria-label="Select area ${esc(a.code)} ${esc(fullLbl)}">
-        <text x="${x0 - 8}" y="${y0 + p + 14}" text-anchor="end"><tspan style="font-weight:700">${esc(a.code)}</tspan> <tspan style="font-family:Inter,sans-serif;font-size:9px;fill:var(--bok-muted)">${esc(fullLbl)}</tspan></text>
+      headersHtml += `<g class="viz-dsm-label${isRowSel ? ' is-selected' : ''}" data-axis="row" data-dsm-area="${esc(a.id)}" role="button" tabindex="0" aria-label="Select area ${esc(a.code)} ${esc(fullLbl)}">
+        <text x="${x0 - 8}" y="${y0 + p + 14}" text-anchor="end"><tspan style="font-weight:700">${esc(a.code)}</tspan> <tspan style="font-family:Inter,sans-serif;font-size:10px;fill:var(--bok-muted)">${esc(fullLbl)}</tspan></text>
       </g>`;
-      headersHtml += `<g class="viz-dsm-label${isColSel ? ' is-selected' : ''}" data-dsm-area="${esc(a.id)}" role="button" tabindex="0" aria-label="Select area ${esc(a.code)} ${esc(fullLbl)}" transform="translate(${x0 + p + 14},${y0 - 8}) rotate(-90)">
-        <text x="0" y="0" text-anchor="start"><tspan style="font-weight:700">${esc(a.code)}</tspan> <tspan style="font-family:Inter,sans-serif;font-size:8.5px;fill:var(--bok-muted)">${esc(fullLbl)}</tspan></text>
+      headersHtml += `<g class="viz-dsm-label${isColSel ? ' is-selected' : ''}" data-axis="column" data-dsm-area="${esc(a.id)}" role="button" tabindex="0" aria-label="Select area ${esc(a.code)} ${esc(fullLbl)}" transform="translate(${x0 + p + 14},${y0 - 8}) rotate(-90)">
+        <text x="0" y="0" text-anchor="start"><tspan style="font-weight:700">${esc(a.code)}</tspan> <tspan style="font-family:Inter,sans-serif;font-size:9.5px;fill:var(--bok-muted)">${esc(fullLbl)}</tspan></text>
       </g>`;
       // Marginal bars: right (outgoing cross-area) and bottom (incoming cross-area)
       headersHtml += `<rect x="${x0 + gridSpan + 8}" y="${y0 + p + 6}" width="${rBarW}" height="8" fill="${gvar(a.group)}" fill-opacity="0.7"><title>${esc(a.code)} outgoing to other areas: ${rTot}</title></rect>`;
-      headersHtml += `<text x="${x0 + gridSpan + 12 + rBarW}" y="${y0 + p + 13.5}" class="bok-svg-mono" style="font-size:8px;fill:var(--bok-faint)">${rTot}</text>`;
+      headersHtml += `<text x="${x0 + gridSpan + 12 + rBarW}" y="${y0 + p + 13.5}" class="bok-svg-mono" style="font-size:9.5px;fill:var(--bok-muted)">${rTot}</text>`;
       headersHtml += `<rect x="${x0 + p + 6}" y="${y0 + gridSpan + 8}" width="8" height="${cBarH}" fill="${gvar(a.group)}" fill-opacity="0.7"><title>${esc(a.code)} incoming from other areas: ${cTot}</title></rect>`;
-      headersHtml += `<text x="${x0 + p + 10}" y="${y0 + gridSpan + 18 + cBarH}" text-anchor="middle" class="bok-svg-mono" style="font-size:7.5px;fill:var(--bok-faint)">${cTot}</text>`;
+      headersHtml += `<text x="${x0 + p + 10}" y="${y0 + gridSpan + 18 + cBarH}" text-anchor="middle" class="bok-svg-mono" style="font-size:9.5px;fill:var(--bok-muted)">${cTot}</text>`;
     }
 
     const selectedRow = orderedAreas.findIndex((a) => a.id === (sel?.fromArea || sel?.id));
@@ -1274,17 +1280,17 @@
     </svg>`;
   }
 
+  function formatProp(rel) {
+    const endpoint = (id) => `${conceptLink(id)} <span class="bok-mono" style="font-size:0.72rem">(${esc(homeOf.get(id)?.code || '')})</span>`;
+    return `<li>${endpoint(rel.source)} <span class="bok-verb">${esc(verb(rel))}</span> ${endpoint(rel.target)}${rel.conditions ? `<p class="bok-cond">${esc(rel.conditions)}</p>` : ''}</li>`;
+  }
+
   function renderCouplingPanel(panelEl) {
     const rels = filteredRelationships();
     const sel = state.couplingSel;
     const famLabel = REL_FAMILIES.find(([k]) => k === state.couplingFamily)?.[1] || 'All relationships';
 
     const PREVIEW = 25;
-    const formatProp = (rel) => {
-      const uSubj = homeOf.get(rel.source);
-      const vSubj = homeOf.get(rel.target);
-      return `<li><span style="white-space:nowrap">${conceptLink(rel.source)} <span class="bok-mono" style="font-size:0.72rem">(${esc(uSubj?.code || '')})</span></span> <span class="bok-verb">${esc(verb(rel))}</span> <span style="white-space:nowrap">${conceptLink(rel.target)} <span class="bok-mono" style="font-size:0.72rem">(${esc(vSubj?.code || '')})</span></span>${rel.conditions ? `<p class="bok-cond">${esc(rel.conditions)}</p>` : ''}</li>`;
-    };
     const propList = (list) => !list.length
       ? '<p class="bok-muted" style="margin-top:4px !important">None in current filter.</p>'
       : `<ul class="bok-viz-prop-list">${list.slice(0, PREVIEW).map(formatProp).join('')}</ul>` +
@@ -1317,9 +1323,12 @@
       const crossSubjTotal = crossAreaTotal + betweenSubjSameArea;
       const intraAreaTotal = betweenSubjSameArea + sameSubjTotal;
       const modeNote = state.couplingMode === 'dsm'
-        ? `Off-diagonal cells count ${crossAreaTotal} relationships between areas; diagonal cells count ${intraAreaTotal} within the same area.`
-        : `The circle draws the ${crossSubjTotal} relationships between subjects (${subjPairs.size} subject pairs); ${sameSubjTotal} stay within one subject.`;
-      const topPairs = [...areaPairs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+        ? `Off the diagonal, ${crossAreaTotal} links cross areas. The hatched diagonal counts ${intraAreaTotal} within areas.`
+        : `The circle shows ${crossSubjTotal} links between subjects (${subjPairs.size} directed subject pairs). It omits the ${sameSubjTotal} within one subject.`;
+      const ranked = [...areaPairs.entries()].sort((a, b) => b[1] - a[1]);
+      const topPairs = ranked.slice(0, 10);
+      const cutoff = topPairs.at(-1)?.[1];
+      const tied = ranked.slice(topPairs.length).filter(([, count]) => count === cutoff).length;
       panelEl.innerHTML = `<div class="bok-viz-panel-head">
         <div>
           <div class="bok-viz-panel-title">${esc(famLabel)}</div>
@@ -1328,7 +1337,7 @@
         </div>
       </div>
       <div class="bok-viz-prop-group">
-        <p class="bok-viz-prop-label">Most connected area pairs (select to inspect)</p>
+        <p class="bok-viz-prop-label">Area pairs by count in the direction shown</p>
         <div>${topPairs.map(([k, cnt]) => {
           const [a1Id, a2Id] = k.split('__');
           const a1 = areas.find((a) => a.id === a1Id), a2 = areas.find((a) => a.id === a2Id);
@@ -1337,6 +1346,7 @@
             <span class="bok-mono">${cnt}</span>
           </button>`;
         }).join('')}</div>
+        ${tied ? `<p class="bok-muted">${tied} more ${tied === 1 ? 'pair has' : 'pairs have'} the same count as the last pair shown.</p>` : ''}
       </div>`;
       return;
     }
@@ -1426,11 +1436,11 @@
       <button type="button" class="bok-viz-clear" data-clear-coupling="1">Clear (Esc)</button>
     </div>
     <div class="bok-viz-prop-group">
-      <p class="bok-viz-prop-label"><span class="bok-viz-swatch-out"></span>Outgoing (${outProps.length}): acts on other ${isSubj ? 'subjects' : 'areas and subjects'}</p>
+      <p class="bok-viz-prop-label"><span class="bok-viz-swatch-out"></span>Outgoing to other ${isSubj ? 'subjects' : 'areas'} (${outProps.length})</p>
       ${propList(outProps)}
     </div>
     <div class="bok-viz-prop-group">
-      <p class="bok-viz-prop-label"><span class="bok-viz-swatch-in"></span>Incoming (${inProps.length}): acted on by other ${isSubj ? 'subjects' : 'areas and subjects'}</p>
+      <p class="bok-viz-prop-label"><span class="bok-viz-swatch-in"></span>Incoming from other ${isSubj ? 'subjects' : 'areas'} (${inProps.length})</p>
       ${propList(inProps)}
     </div>
     ${!isSubj ? `<div class="bok-viz-prop-group">
@@ -1443,14 +1453,55 @@
     </div>` : ''}`;
   }
 
-  function refreshCouplingFigure() {
+  // Preserve keyboard focus when a figure replaces its SVG or its panel.
+  function rememberFocus(container) {
+    const active = document.activeElement;
+    if (!container?.contains(active)) return () => {};
+    const selector = [...active.attributes].filter((a) => a.name.startsWith('data-'))
+      .map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+    return () => {
+      if (active.isConnected) return;
+      const replacement = selector && container.querySelector(active.localName + selector);
+      (replacement || container.querySelector('[data-clear-coupling], [data-select-pair], [tabindex="0"]'))
+        ?.focus({ preventScroll: true });
+    };
+  }
+
+  // Preserve the exact filter and selection when a reader shares a diagram.
+  function diagramHash() {
+    const params = new URLSearchParams({ view: 'concept' });
+    if (state.couplingMode === 'dsm') params.set('diagram', 'grid');
+    if (state.couplingFamily !== 'all') params.set('family', state.couplingFamily);
+    const sel = state.couplingSel;
+    if (sel?.kind === 'subject') params.set('focus', sel.id);
+    if (sel?.kind === 'area') params.set('from', sel.id);
+    if (sel?.kind === 'pair') {
+      params.set('from', sel.fromArea);
+      params.set('target', sel.toArea);
+    }
+    return '#' + params.toString();
+  }
+
+  function restoreDiagram(params) {
+    const knownArea = (id) => areas.some((a) => a.id === id);
+    const fromArea = params.get('from'), toArea = params.get('target'), id = params.get('focus');
+    state.couplingMode = params.get('diagram') === 'grid' ? 'dsm' : 'wheel';
+    state.couplingFamily = REL_FAMILIES.find(([key]) => key === params.get('family'))?.[0] || 'all';
+    state.couplingSel = null;
+    if (knownArea(fromArea)) {
+      state.couplingSel = knownArea(toArea) ? { kind: 'pair', fromArea, toArea } : { kind: 'area', id: fromArea };
+    } else if (state.couplingMode === 'wheel' && rows.has(id)) {
+      state.couplingSel = { kind: 'subject', id };
+    }
+  }
+
+  function refreshCouplingFigure(updateUrl = true) {
     const stageEl = $('bok-coupling-stage');
     const panelEl = $('bok-coupling-panel');
     const capEl = $('bok-coupling-caption');
     if (!stageEl || !panelEl) return;
-    const focused = stageEl.contains(document.activeElement) ? document.activeElement : null;
-    const focusAttributes = focused ? [...focused.attributes].filter((a) => a.name.startsWith('data-')) : [];
-    const focusSelector = focusAttributes.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+    if (updateUrl) history.replaceState(null, '', diagramHash());
+    const restoreFocus = rememberFocus($('bok-coupling-figure'));
     for (const b of document.querySelectorAll('[data-coupling-mode]')) {
       b.setAttribute('aria-pressed', String(b.dataset.couplingMode === state.couplingMode));
     }
@@ -1458,11 +1509,21 @@
       b.setAttribute('aria-pressed', String(b.dataset.couplingFam === state.couplingFamily));
     }
     if (state.couplingMode === 'dsm') {
+      const enteringGrid = !stageEl.querySelector('#dsm-title');
       drawCouplingDsm(stageEl);
-      if (capEl) capEl.innerHTML = `<strong>Relationships between the ${areas.length} areas (row acts on column).</strong> Each cell counts relationships from concepts in the row area to concepts in the column area; hatched diagonal cells count relationships within the same area. Bars on the right and bottom show each area's total outgoing and incoming links with other areas. Select any cell or area label to read the relationships on the right. With a cell focused, use arrow keys to move and Enter to select. Counts describe recorded links, not importance or completeness.`;
+      // Do not inherit the wheel's horizontal centering on narrow screens.
+      if (enteringGrid) stageEl.scrollLeft = 0;
+      const cell = stageEl.querySelector('.viz-dsm-cell.is-selected');
+      if (cell && stageEl.scrollWidth > stageEl.clientWidth) {
+        const box = stageEl.getBoundingClientRect(), rect = cell.getBoundingClientRect();
+        if (rect.left < box.left || rect.right > box.right) {
+          stageEl.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2;
+        }
+      }
+      if (capEl) capEl.innerHTML = `<strong>Read from row to column.</strong> Blank cells mean zero recorded links. Stronger shading means more links in this filter. Hatched cells count links within one area. The bars count only links to other areas (Out) or from them (In). Select a cell to read the statements, or move with the arrow keys and press Enter.`;
     } else {
       drawCouplingWheel(stageEl);
-      if (capEl) capEl.innerHTML = `<strong>Relationships across the ${groups.length} groups, ${areas.length} areas, and ${rows.size} subjects.</strong> Thicker curves show more relationships between two subjects. Select a subject or an area on the ring to show what it acts on (crimson) and what acts on it (ink), and to list those relationships in the panel.`;
+      if (capEl) capEl.innerHTML = `<strong>Follow links between subjects.</strong> Thicker curves group more statements in the same direction. Select a subject or area to see outgoing links in crimson and incoming links in ink. Dashed curves connect subjects within the selected area.`;
     }
     const fromPicker = $('bok-explore-area');
     const toPicker = $('bok-explore-target');
@@ -1475,7 +1536,8 @@
       toPicker.disabled = !fromPicker.value;
     }
     renderCouplingPanel(panelEl);
-    if (focusSelector) stageEl.querySelector(focusSelector)?.focus({ preventScroll: true });
+    panelEl.scrollTop = 0;
+    restoreFocus();
   }
 
   function renderConceptLanding() {
@@ -1488,7 +1550,7 @@
       `<button type="button" data-coupling-fam="${esc(k)}" aria-pressed="${String(state.couplingFamily === k)}">${esc(lbl)}</button>`).join('');
 
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head"><div><h2>Concept map</h2>
-      <p class="bok-lead">Recorded relationships show what concepts depend on, enable, limit, or mitigate. Some concepts do not yet have reviewed relationships. Use the figure below to see how the ${areas.length} areas and ${rows.size} subjects connect across the taxonomy, or open any concept for its local neighborhood map.</p>
+      <p class="bok-lead">Each statement counts once, using the home subjects of its two concepts. Direction follows the wording of the statement. Alternatives and trade-offs work both ways even though each appears in one direction. Counts reflect the links recorded so far.</p>
       ${lastVisited && concepts.has(lastVisited) ? `<p class="bok-text" style="margin-top:0.4rem !important">Recently viewed: ${conceptLink(lastVisited)} &rarr;</p>` : ''}
       </div></div>
       <figure class="bok-viz-figure" id="bok-coupling-figure">
@@ -1516,8 +1578,8 @@
         </div>
         <figcaption class="bok-viz-caption" id="bok-coupling-caption"></figcaption>
       </figure>
-      ${conceptTable(central, 'Most connected concepts')}`;
-    refreshCouplingFigure();
+      ${conceptTable(central, 'Most connected concepts across all relationships')}`;
+    refreshCouplingFigure(false);
   }
 
   // ------------------------------------------------------------------ glossary
@@ -1551,6 +1613,7 @@
   }
 
   function drawRoleSankey() {
+    const restoreFocus = rememberFocus($('bok-role-sankey-fig'));
     const stage = $('bok-role-sankey-stage');
     const bar = $('bok-role-sankey-status');
     if (!stage) return;
@@ -1757,9 +1820,11 @@
         bar.innerHTML = `<span>Select a <strong>role</strong> on the left or an <strong>area</strong> on the right to highlight its connections across the taxonomy.</span>`;
       }
     }
+    restoreFocus();
   }
 
   function drawSymptomFlow() {
+    const restoreFocus = rememberFocus($('bok-symptom-flow-fig'));
     const stage = $('bok-symptom-stage');
     const detailEl = $('bok-symptom-detail');
     if (!stage) return;
@@ -2056,6 +2121,7 @@
         ${viaGroupsHtml}`;
       }
     }
+    restoreFocus();
   }
 
   function buildPathArcHtml(lp) {
@@ -2113,7 +2179,7 @@
       </g>`;
     }
 
-    const defaultSummary = `${n} subjects in order, linked by ${totalProps} relationships across ${pairMap.size} subject pairs. Select any step to see what it acts on (crimson) and what acts on it (ink) along the path.`;
+    const defaultSummary = `${n} subjects in order, linked by ${totalProps} relationships across ${pairMap.size} directed subject pairs. Select any step to see outgoing (crimson) and incoming (ink) links along the path.`;
     return `<div class="bok-path-viz" data-path-viz="${esc(lp.id)}" data-default-summary="${esc(defaultSummary)}">
       <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Relationships between steps in ${esc(lp.label)}">
         <g class="viz-layer-arcs">${arcsHtml}</g>
@@ -2177,7 +2243,7 @@
           ${expandBtn('bok-role-sankey-fig')}
         </div>
         <div class="bok-viz-stage" id="bok-role-sankey-stage"></div>
-        <figcaption class="bok-viz-caption"><strong>How each role draws on the groups and areas of the taxonomy.</strong> Each ribbon takes the color of its taxonomy group. Darker ribbons show core subjects for a role, and lighter ribbons show working knowledge. Select a role on the left or an area on the right to highlight its connections.</figcaption>
+        <figcaption class="bok-viz-caption"><strong>How each role draws on the groups and areas of the taxonomy.</strong> Each ribbon takes the color of its taxonomy group. Each core subject contributes twice the width of a working subject. Stronger color marks core subjects and fainter color marks working knowledge. Select a role on the left or an area on the right to highlight its connections.</figcaption>
       </figure>
       <table class="bok-table bok-guide-table"><thead><tr><th>Role</th><th>Core subjects</th><th>Working knowledge</th></tr></thead><tbody>${roles}</tbody></table>
       <h3 id="guide-section-symptoms">By symptom</h3><p class="bok-lead">${esc(g.symptoms_note || '')}</p>
@@ -2362,13 +2428,8 @@
     const subject = [p.get('subject'), p.get('row')].find((id) => rows.has(id)) || null;
     const area = areas.some((a) => a.id === p.get('area')) ? p.get('area') : null;
     Object.assign(state, { area, subject, concept, to: concepts.has(p.get('to')) ? p.get('to') : null, term: concepts.has(p.get('term')) ? p.get('term') : null });
-    if (p.get('overlay')) {
-      state.overlay = p.get('overlay');
-      state.pathStep = 0;
-    } else if (location.hash && view !== 'matrix') {
-      state.overlay = null;
-      state.pathStep = 0;
-    }
+    state.overlay = p.get('overlay') || null;
+    state.pathStep = 0;
     if (p.get('role')) state.activeRole = p.get('role');
     if (p.get('symptom')) {
       state.activeSymptom = p.get('symptom');
@@ -2384,6 +2445,7 @@
     else if (subject) state.view = 'subject';
     else if (area) state.view = 'area';
     else state.view = 'landing';
+    if (state.view === 'landing') restoreDiagram(p);
     render();
     if (group && state.view === 'home') $(`band-${group.id}`)?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
@@ -2584,10 +2646,7 @@
       const lateStr = lateTot
         ? `later steps (${[...lateSet].join(', ')}): ${lateTot} (${thisToLate} outgoing · ${lateToThis} incoming)`
         : 'later steps: 0';
-      const propItems = stationProps.map((rel) => {
-        const uS = homeOf.get(rel.source), vS = homeOf.get(rel.target);
-        return `<li>${conceptLink(rel.source)} <span class="bok-mono" style="font-size:0.72rem">(${esc(uS?.code || '')})</span> <span class="bok-verb">${esc(verb(rel))}</span> ${conceptLink(rel.target)} <span class="bok-mono" style="font-size:0.72rem">(${esc(vS?.code || '')})</span></li>`;
-      }).join('');
+      const propItems = stationProps.map(formatProp).join('');
       statusEl.innerHTML = `<div style="width:100%">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
           <span><strong>Step ${stationIdx + 1} (${esc(r?.code || '')} ${esc(r?.display_label || r?.label || '')}):</strong> ${esc(earlStr)} · ${esc(lateStr)}</span>
@@ -2632,6 +2691,7 @@
     $('bok-overlays')?.addEventListener('change', (e) => {
       if (e.target.id !== 'bok-overlay-select') return;
       state.overlay = e.target.value || null;
+      history.replaceState(null, '', state.overlay ? `#overlay=${state.overlay}` : '#view=matrix');
       state.pathStep = 0;
       renderMatrix();
     });
@@ -2692,6 +2752,11 @@
       const modeBtn = e.target.closest('[data-coupling-mode]');
       if (modeBtn) {
         state.couplingMode = modeBtn.dataset.couplingMode;
+        // Grid labels and pickers select areas, never individual subjects.
+        if (state.couplingMode === 'dsm' && state.couplingSel?.kind === 'subject') {
+          const area = areaOf.get(state.couplingSel.id);
+          state.couplingSel = area ? { kind: 'area', id: area.id } : null;
+        }
         refreshCouplingFigure();
         return;
       }
@@ -2867,6 +2932,7 @@
           document.querySelectorAll('[data-grid-row]').forEach((cell) => cell.setAttribute('tabindex', '-1'));
           next.setAttribute('tabindex', '0');
           next.focus({ preventScroll: true });
+          next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
         return;
       }

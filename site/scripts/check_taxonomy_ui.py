@@ -1,15 +1,18 @@
 """Exercise taxonomy navigation, search, clipboard, and diagram accessibility.
 
-Build and serve site/_build first. Requires Playwright and Chromium.
+Build and serve site/_build first. Requires Playwright, Chromium and PyYAML.
+For exhaustive drill-down checks, also run check_taxonomy_relationships.py --deep.
 Usage: python3 site/scripts/check_taxonomy_ui.py http://localhost:8768/taxonomy/
 """
 
 from hashlib import sha256
 import json
 import sys
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from playwright.sync_api import expect, sync_playwright
+
+from check_taxonomy_relationships import check_relationships
 
 
 def check(url: str) -> None:
@@ -44,6 +47,24 @@ def check(url: str) -> None:
                     expect(page.locator("#bok-entry-body h2")).to_contain_text("Deployment")
                 if fragment.startswith("subject="):
                     assert page.locator(".bok-tree-box").evaluate("e => e.open") == (width > 900)
+
+            # Volume overlays follow subject-level chapter pointers, persist on
+            # reload and leave a shareable unfiltered matrix when cleared.
+            page.goto(f"{url}#view=matrix")
+            volume = page.locator("#bok-overlay-select")
+            volume.select_option("vol:vol1")
+            chip = page.locator('.bok-cell[href$="#subject=chip-power-thermal"]')
+            cluster = page.locator('.bok-cell[href$="#subject=cluster-scheduling"]')
+            expect(chip.locator(".bok-cell-vol")).to_have_text("V1")
+            expect(cluster.locator(".bok-cell-vol")).to_have_count(0)
+            volume.select_option("vol:vol2")
+            page.reload()
+            expect(volume).to_have_value("vol:vol2")
+            expect(cluster.locator(".bok-cell-vol")).to_have_text("V2")
+            page.locator("[data-clear-overlay]").click()
+            expect(volume).to_have_value("")
+            expect(page.locator(".bok-cell-vol, .bok-cell.is-overlay-dim")).to_have_count(0)
+            assert urlparse(page.url).fragment == "view=matrix"
 
             # A research indexer can take a tag from the example to a local catalog.
             page.goto(url)
@@ -154,10 +175,29 @@ def check(url: str) -> None:
             assert download.value.suggested_filename.endswith(f"-{digest}.zip")
 
             page.goto(url, wait_until="networkidle")
+            if width == 1440 and not dark:
+                check_relationships(page)
+            # A subject selected on the wheel becomes its home area in the
+            # grid. The wheel's horizontal centering must not hide row labels.
+            page.locator('[data-wheel-subj="llm-inference"]').press("Enter")
+            page.locator('[data-coupling-mode="dsm"]').click()
+            expect(page.locator("#bok-explore-area")).to_have_value("serving")
+            expect(page.locator("#bok-explore-target")).to_have_value("")
+            expect(page.locator('#bok-coupling-panel a[href$="#area=serving"]')).to_be_visible()
+            if width == 390:
+                assert page.locator("#bok-coupling-stage").evaluate("el => el.scrollLeft") == 0
+            page.locator('[data-coupling-mode="wheel"]').click()
+            page.locator("[data-clear-coupling]").click()
             page.locator('#bok-explore-area').select_option('serving')
             expect(page.locator('#bok-coupling-panel')).to_contain_text('Deployment')
             page.locator('[data-coupling-mode="dsm"]').click()
             page.locator('#bok-explore-target').select_option('system-models')
+            page.locator('[data-coupling-fam="eval"]').click()
+            page.reload()
+            expect(page.locator('[data-coupling-mode="dsm"]')).to_have_attribute("aria-pressed", "true")
+            expect(page.locator('[data-coupling-fam="eval"]')).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#bok-explore-area")).to_have_value("serving")
+            expect(page.locator("#bok-explore-target")).to_have_value("system-models")
             expect(page.locator('#bok-coupling-panel')).to_contain_text('System models')
             page.locator('[data-grid-row="0"][data-grid-col="0"]').focus()
             page.keyboard.press("ArrowRight")
@@ -171,6 +211,25 @@ def check(url: str) -> None:
             assert page.evaluate('!!document.activeElement.closest("#bok-coupling-figure")')
             page.keyboard.press("Escape")
             expect(figure).not_to_have_attribute("aria-modal", "true")
+            # The hosted viewer and the book embeds share the same question
+            # and reader. Opening it should isolate just the stated connection.
+            page.goto(urljoin(url, "volume-maps.html?map=vol1.field&chapter=vol1%2F13_model_serving"))
+            question = page.locator(".chapter-question")
+            question.locator("summary").click()
+            expect(page.locator("#concept-map .edge.active")).to_have_count(1)
+            terms = question.locator("[data-concept]").evaluate_all(
+                "buttons => buttons.map(b => 'concept-' + b.dataset.concept)"
+            )
+            active = page.locator("#concept-map .node:not(.muted)").evaluate_all(
+                "nodes => nodes.map(n => n.id)"
+            )
+            assert len(terms) == 2 and sorted(terms) == sorted(active)
+            expect(question.locator(".connection-condition")).to_be_visible()
+            question.locator("summary").click()
+            expect(page.locator("#concept-map .edge.active")).to_have_count(0)
+            page.locator('[id="concept-vol1.serving.latency"]').dispatch_event("click")
+            expect(page.locator('.reader-taxonomy a[href$="#concept=mlsys.tail-latency"]')).to_be_visible()
+            assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
             assert not errors, errors
             page.close()
         browser.close()

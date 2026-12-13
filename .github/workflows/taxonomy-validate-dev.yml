@@ -56,6 +56,7 @@ on:
       - 'site/_quarto.yml'
       - 'site/scripts/build_concept_explorer.py'
       - 'site/scripts/check_taxonomy_ui.py'
+      - 'site/scripts/check_taxonomy_relationships.py'
       - 'site/scripts/retain_taxonomy_archives.py'
       - 'site/scripts/fingerprint_assets.py'
       - 'shared/**'
@@ -78,6 +79,7 @@ on:
       - 'site/_quarto.yml'
       - 'site/scripts/build_concept_explorer.py'
       - 'site/scripts/check_taxonomy_ui.py'
+      - 'site/scripts/check_taxonomy_relationships.py'
       - 'site/scripts/retain_taxonomy_archives.py'
       - 'site/scripts/fingerprint_assets.py'
       - 'shared/**'
@@ -218,6 +220,16 @@ jobs:
           echo "📊 Build size: $(du -sh site/_build/taxonomy | cut -f1)"
           echo "📄 Pages: $(find site/_build/taxonomy -maxdepth 1 -name '*.html' | wc -l)"
 
+      - name: Recount relationship diagrams against the taxonomy source
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 -m http.server 8768 --bind 127.0.0.1 --directory site/_build >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8768/taxonomy/ >/dev/null
+          python3 site/scripts/check_taxonomy_relationships.py http://127.0.0.1:8768/taxonomy/ --deep
+
   # ===========================================================================
   # Stage 3: Link integrity (Tier 2 — non-blocking baseline)
   # ===========================================================================
@@ -246,13 +258,15 @@ jobs:
     steps:
       - name: 📊 Generate Summary
         run: |
-          echo "## 🧭 Taxonomy Validation Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| 🧭 Taxonomy Validation | ${{ needs.validate-taxonomy.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🔨 Taxonomy Build (HTML) | ${{ needs.build-taxonomy.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🔗 Link Check | ${{ needs.check-links.result }} (non-blocking) |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🧭 Taxonomy Validation Results"
+            echo ""
+            echo "| Check | Status |"
+            echo "|-------|--------|"
+            echo "| 🧭 Taxonomy Validation | ${{ needs.validate-taxonomy.result }} |"
+            echo "| 🔨 Taxonomy Build (HTML) | ${{ needs.build-taxonomy.result }} |"
+            echo "| 🔗 Link Check | ${{ needs.check-links.result }} (non-blocking) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: ❌ Check for failures
         run: |
