@@ -4,6 +4,7 @@
 // with a sidebar tree, a facts box, and tables. Every view has a stable hash:
 //   # / #view=map             concept map     #area=<id>          area page
 //   #subject=<id>             subject page    #concept=<id>[&to=] concept page
+//   #group=<id>               matrix band
 //   #view=matrix              matrix          #overlay=role:<id>|path:<id>|vol:<id>
 //   #view=glossary[&term=<id>]                #bok-how-to-use / #bok-release
 //   #view=guides[&role=|&symptom=|&path=|&section=<id>]  roles, symptoms, learning paths
@@ -362,10 +363,9 @@
   }
 
   function renderRelease() {
-    const fw = data.framework;
-    const citation = `Vijay Janapa Reddi. ML Systems Taxonomy, version ${fw.version}. Machine Learning Systems, 2026. ${data.url}`;
-    $('bok-cite-text').textContent = citation.replace(/(\d)-(draft)/g, '$1\u2011$2');
-    $('bok-cite-meta').innerHTML = `Version ${esc(fw.version)} · Taxonomy data licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Editorial draft for expert review · <a href="https://github.com/harvard-edge/cs249r_book/issues/new?template=taxonomy_feedback.yml">Suggest a change on GitHub</a>`;
+    const { citation, archive } = data.release;
+    $('bok-archive').href = archive;
+    $('bok-cite-text').textContent = citation;
     $('bok-copy-cite').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(citation); $('bok-copy-cite').textContent = 'Copied'; } catch { $('bok-copy-cite').textContent = 'Select the text to copy'; }
       setTimeout(() => { $('bok-copy-cite').textContent = 'Copy citation'; }, 1800);
@@ -430,14 +430,52 @@
       `<tr><td>${conceptLink(id)}${concepts.get(id)?.scope === 'background' ? ' <span class="bok-tag">background</span>' : ''}</td><td>${esc(concepts.get(id)?.definition)}</td></tr>`).join('')}</tbody></table>`;
   }
 
+  function entryActions(kind, record) {
+    const { id, label } = record;
+    const { version } = data.framework;
+    const { content_revision } = data.release;
+    const tag = { [`${kind}_id`]: id, version, content_revision };
+    if (kind === 'concept' && homeOf.has(id)) tag.subject_id = homeOf.get(id).id;
+    const feedback = new URL('https://github.com/harvard-edge/cs249r_book/issues/new');
+    feedback.search = new URLSearchParams({
+      template: 'taxonomy_feedback.yml', title: `[Taxonomy] ${label}`,
+      target: `${kind} ${id} (version ${version}, ${content_revision})`,
+    });
+    return `<div class="bok-entry-actions" aria-label="Use this ${kind}">
+        <button type="button" data-copy="id" data-value="${esc(id)}">Copy ID</button>
+        <button type="button" data-copy="link" data-value="${esc(new URL(`#${kind}=${encodeURIComponent(id)}`, location.href))}">Copy link</button>
+        ${kind !== 'area' ? `<button type="button" data-copy="tag" data-value="${esc(JSON.stringify(tag))}">Copy JSON tag</button>` : ''}
+        <a href="${esc(feedback.href)}">Suggest a correction</a>
+      </div>
+      <p class="bok-action-status" id="bok-action-status" role="status"></p>`;
+  }
+
+  async function copyEntry(event) {
+    const button = event.target.closest('button[data-copy]');
+    if (!button) return;
+    const { value, copy } = button.dataset;
+    const status = $('bok-action-status');
+    try {
+      await navigator.clipboard.writeText(value);
+      status.textContent = { id: 'ID copied.', link: 'Link copied.', tag: 'JSON tag copied with version and revision.' }[copy];
+    } catch {
+      status.innerHTML = '<label>Copy this value <input class="bok-copy-fallback" readonly></label>';
+      const field = status.querySelector('input');
+      field.value = value;
+      field.focus();
+      field.select();
+    }
+  }
+
   function renderArea() {
     const area = areas.find((a) => a.id === state.area);
     const group = groupOf(area);
     renderTree(area.id, null);
     crumbs([`<span>${esc(group.label)}</span>`, `<span aria-current="page">${esc(area.code || '')} ${esc(nm(area))}</span>`]);
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head">
-        <div><h2>${code(area.code)}${esc(nm(area))}</h2>${fullName(area)}<p class="bok-lead">${esc(area.question)}</p><p class="bok-text">${esc(area.scope)}</p></div>
-        ${facts([['Code', esc(area.code)], ['Group', esc(group.label)], ['Subjects', String(area.rows.length)], ['Concepts', String(conceptCount(area))]])}
+        <div><h2>${code(area.code)}${esc(nm(area))}</h2>${fullName(area)}<p class="bok-lead">${esc(area.question)}</p><p class="bok-text">${esc(area.scope)}</p>
+          ${entryActions('area', area)}</div>
+        ${facts([['Identifier', `<code>${esc(area.id)}</code>`], ['Code', esc(area.code)], ['Group', esc(group.label)], ['Subjects', String(area.rows.length)], ['Concepts', String(conceptCount(area))]])}
       </div>
       <h3 class="bok-section">Subjects</h3><table class="bok-table"><thead><tr><th>Code</th><th>Subject</th><th>Definition</th><th class="bok-num">Concepts</th></tr></thead><tbody>${area.rows.map((row) =>
         `<tr><td class="bok-mono">${esc(row.code || '')}</td><td><a href="${subjectHref(row)}">${esc(nm(row))}</a></td><td>${esc(row.definition)}</td><td class="bok-num">${row.concepts.length}</td></tr>`).join('')}</tbody></table>`;
@@ -456,8 +494,9 @@
     const gaps = (gapsOf.get(row.id) || []).map((g) => `<li><b>${esc(g.topic || g.label)}.</b> ${esc(g.reason.replace(/^Known gap for v[\d.]+\.\s*/, ''))}</li>`).join('');
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head">
         <div><h2>${code(row.code)}${esc(nm(row))}</h2>${fullName(row)}<p class="bok-lead">${esc(row.definition)}</p>
-          ${covers ? `<p class="bok-text-label">Covers</p><ul class="bok-list">${covers}</ul>` : ''}</div>
-        ${facts([['Code', esc(row.code)], ['Area', `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>`], ['Group', esc(group.label)],
+          ${covers ? `<p class="bok-text-label">Covers</p><ul class="bok-list">${covers}</ul>` : ''}
+          ${entryActions('subject', row)}</div>
+        ${facts([['Identifier', `<code>${esc(row.id)}</code>`], ['Code', esc(row.code)], ['Area', `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>`], ['Group', esc(group.label)],
           ['Concepts', String(row.concepts.length)], ['Systems', esc(contexts)], ['Taught in', chapters]])}
       </div>
       ${conceptTable(row.concepts, 'Concepts')}
@@ -723,6 +762,18 @@
         <ul class="bok-results" id="bok-relate-list" role="listbox" hidden></ul></div>${result}</section>`;
   }
 
+  function searchTerms(c) {
+    if (!c.aliases?.length) return '';
+    const reviewed = data.reviewed_terms?.[c.id] || [];
+    const label = `Search terms · ${c.aliases.map(esc).join(', ')}`;
+    if (!reviewed.length) return `<p class="bok-aliases">${label}</p>`;
+    const notes = reviewed.map(({ term, kind, rationale }) =>
+      `<li><strong>${esc(term)}</strong> (${esc(kind)}) ${esc(rationale)}</li>`).join('');
+    return `<details class="bok-aliases"><summary>${label}</summary>
+      <p>A search term can name a narrower case, an implementation, or a related idea.</p>
+      <ul class="bok-list">${notes}</ul></details>`;
+  }
+
   function renderConcept() {
     const id = state.concept;
     const c = concepts.get(id);
@@ -736,20 +787,13 @@
     const passages = (linksOf.get(id) || []).map((l) => `<tr><td>${esc(VOLUME[l.volume] || l.volume)}</td><td><a href="${esc(l.url)}">${esc(l.chapter_title)}</a></td><td>${esc(l.label)}</td></tr>`).join('');
     const chapters = (row?.book_chapters || []).map((ch) => `<tr><td>${esc(VOLUME[ch.volume] || ch.volume)}</td><td><a href="${esc(ch.url)}">${esc(ch.title)}</a></td><td>Teaches ${esc(nm(row))}</td></tr>`).join('');
     const links = (outgoing.get(id)?.length || 0) + (incoming.get(id)?.length || 0);
-    const feedback = new URL('https://github.com/harvard-edge/cs249r_book/issues/new');
-    feedback.search = new URLSearchParams({ template: 'taxonomy_feedback.yml', title: `[Taxonomy] ${c.label}`, target: `${id} (version ${data.framework.version})` }).toString();
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head">
         <div><h2>${esc(c.label)}</h2>
-          ${c.aliases?.length ? `<p class="bok-aliases">Search terms: ${c.aliases.map(esc).join(', ')}</p>` : ''}
           <p class="bok-lead">${esc(c.definition)}</p>
-          <div class="bok-entry-actions" aria-label="Use this concept">
-            <button type="button" data-copy-concept="link">Copy link</button>
-            <button type="button" data-copy-concept="id">Copy ID</button>
-            <a href="${esc(feedback.href)}">Suggest a correction</a>
-          </div>
-          <p class="bok-action-status" id="bok-action-status" role="status"></p>
+          ${searchTerms(c)}
+          ${entryActions('concept', c)}
           ${c.scope === 'background' ? '<p class="bok-text">A background concept, from an adjacent discipline that ML systems build on.</p>' : ''}</div>
-        ${facts([['Identifier', `<code>${esc(id)}</code>`], ['Subject', row ? subjectLink(row) : ''], ['Area', area ? `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>` : ''],
+        ${facts([['Identifier', `<code>${esc(id)}</code>`], ['Introduced in', esc(c.added_in)], ['Subject', row ? subjectLink(row) : ''], ['Area', area ? `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>` : ''],
           ['Also part of', also], ['Relationships', String(links)]])}
       </div>
       <figure class="bok-mapbox"><div class="bok-canvas" id="bok-canvas" role="img" aria-label="Concept map of ${esc(c.label)}; the relationships table lists the same links as text"></div>
@@ -760,20 +804,6 @@
       ${visited.length > 1 ? `<p class="bok-trail"><span>Your path</span>${visited.slice(-8).map((x) => conceptLink(x)).join('<span aria-hidden="true">→</span>')}</p>` : ''}
       <p class="bok-note">Relationships are editorial drafts, each holding under its stated condition. Book links do not assess teaching depth.</p>`;
     wirePicker('bok-relate', 'bok-relate-list', (r) => { location.hash = `${conceptHref(id)}&to=${encodeURIComponent(r.id)}`; }, ['Concept']);
-    document.querySelectorAll('[data-copy-concept]').forEach((button) => button.addEventListener('click', async () => {
-      const value = button.dataset.copyConcept === 'id' ? id : new URL(conceptHref(id), location.href).href;
-      const status = $('bok-action-status');
-      try {
-        await navigator.clipboard.writeText(value);
-        status.textContent = button.dataset.copyConcept === 'id' ? 'Concept ID copied.' : 'Concept link copied.';
-      } catch {
-        status.innerHTML = '<label>Copy this value: <input class="bok-copy-fallback" readonly></label>';
-        const field = status.querySelector('input');
-        field.value = value;
-        field.focus();
-        field.select();
-      }
-    }));
     drawMap(id, $('bok-canvas'));
   }
 
@@ -1495,7 +1525,7 @@
       <table class="bok-table bok-gloss"><thead><tr><th>Term</th><th>Definition</th><th>Subject</th></tr></thead>
       ${[...byLetter.entries()].map(([letter, list]) => `<tbody id="letter-${esc(letter)}"><tr class="bok-letter-row"><th colspan="3">${esc(letter)}</th></tr>${list.map((c) => {
         const row = homeOf.get(c.id);
-        return `<tr class="bok-term" id="term-${esc(c.id)}" data-area="${esc(areaOf.get(row?.id)?.id || '')}" data-search="${esc([c.label, ...(c.aliases || []), c.definition].join(' ').toLowerCase())}">
+        return `<tr class="bok-term" id="term-${esc(c.id)}" data-area="${esc(areaOf.get(row?.id)?.id || '')}" data-search="${esc(searchKey([c.id, c.label, ...(c.aliases || []), c.definition].join(' ')))}">
           <td>${conceptLink(c.id)}${c.scope === 'background' ? ' <span class="bok-tag" title="Background concept: assumed knowledge the taxonomy names but does not develop">background</span>' : ''}${c.aliases?.length ? `<span class="bok-alias">${c.aliases.map(esc).join(' · ')}</span>` : ''}</td>
           <td>${esc(c.definition)}</td><td>${row ? `<a class="bok-gloss-subject" href="${subjectHref(row)}" title="${esc(row.label)}">${code(row.code || row.label)}</a>` : ''}</td></tr>`;
       }).join('')}</tbody>`).join('')}</table>`;
@@ -2165,7 +2195,7 @@
   }
 
   function filterGlossary() {
-    const q = $('bok-gloss-filter').value.trim().toLowerCase();
+    const q = searchKey($('bok-gloss-filter').value);
     const area = $('bok-gloss-area').value;
     let shown = 0;
     for (const tr of document.querySelectorAll('.bok-term')) {
@@ -2179,12 +2209,29 @@
   }
 
   // -------------------------------------------------------------------- search
-  function search(query, kinds = ['Concept', 'Subject', 'Area']) {
-    const q = query.trim().toLowerCase();
-    if (q.length < 2) return [];
+  // Fold punctuation for discovery only. Keep precise spellings and IDs
+  // ahead of these matches, and preserve operators such as + and @.
+  function searchKey(value) {
+    return value.toLowerCase().replace(/[\s\p{Pd}_./]+/gu, ' ').trim();
+  }
+
+  function groupResult(group) {
+    return { s: 150, kind: 'Group', id: group.id, label: group.label, where: group.code, description: group.question };
+  }
+
+  function search(query, kinds = ['Concept', 'Subject', 'Area', 'Group']) {
+    const raw = query.trim().toLowerCase();
+    const q = searchKey(raw);
+    if (!q) return [];
+    if (raw.length === 1) {
+      const group = groups.find((g) => g.code?.toLowerCase() === raw);
+      return group && kinds.includes('Group') ? [groupResult(group)] : [];
+    }
+    const replacement = (data.retired || []).find((r) => r.id === raw)?.replaced_by;
+    const identity = (id) => (id === raw || id === replacement ? 200 : 0);
     const scored = [];
     const score = (text, weight) => {
-      const t = String(text || '').toLowerCase();
+      const t = searchKey(String(text || ''));
       if (!t) return 0;
       if (t === q) return 100 * weight;
       if (t.startsWith(q)) return 60 * weight;
@@ -2192,16 +2239,19 @@
       return t.includes(q) ? 20 * weight : 0;
     };
     if (kinds.includes('Concept')) for (const c of concepts.values()) {
-      const s = Math.max(score(c.label, 1.2), ...(c.aliases || []).map((a) => score(a, 1.1)), score(c.definition, 0.3));
-      if (s) scored.push({ s, kind: 'Concept', id: c.id, label: c.label, where: homeOf.get(c.id)?.code || '', description: c.definition, subject: homeOf.get(c.id)?.label || '', matched: (c.aliases || []).find((a) => score(a, 1.1) > score(c.label, 1.2)) || '' });
+      const s = Math.max(identity(c.id), c.label.toLowerCase() === raw ? 160 : 0, score(c.label, 1.2), ...(c.aliases || []).map((a) => score(a, 1.1)), score(c.definition, 0.3));
+      if (s) scored.push({ s, kind: 'Concept', id: c.id, label: c.label, where: homeOf.get(c.id)?.code || '', description: c.definition, subject: homeOf.get(c.id)?.label || '', matched: c.id === replacement ? `retired ID ${raw}` : (c.aliases || []).find((a) => score(a, 1.1) > score(c.label, 1.2)) || '' });
     }
     if (kinds.includes('Subject')) for (const r of rows.values()) {
-      const s = Math.max(score(r.label, 1), score(r.code, 1.5), score(r.definition, 0.25));
+      const s = Math.max(identity(r.id), score(r.label, 1), score(r.code, 1.5), score(r.definition, 0.25));
       if (s) scored.push({ s, kind: 'Subject', id: r.id, label: r.label, where: r.code || '', description: r.definition });
     }
     if (kinds.includes('Area')) for (const a of areas) {
-      const s = Math.max(score(a.label, 1.3), score(a.code, 1.5));
+      const s = Math.max(identity(a.id), score(a.label, 1.3), score(a.code, 1.5));
       if (s) scored.push({ s, kind: 'Area', id: a.id, label: a.label, where: a.code || '', description: a.question || a.scope });
+    }
+    if (kinds.includes('Group')) for (const group of groups) {
+      if (group.id === raw || searchKey(group.label) === q) scored.push(groupResult(group));
     }
     return scored.sort((a, b) => b.s - a.s || a.label.localeCompare(b.label)).slice(0, 10);
   }
@@ -2217,7 +2267,7 @@
     input.setAttribute('aria-expanded', 'false');
     if (inputId === 'bok-search') input.addEventListener('focus', () => {
       if (input.getBoundingClientRect().bottom > window.innerHeight * 0.55) {
-        input.closest('.bok-toolbar').scrollIntoView({ block: 'start' });
+        (input.closest('.bok-toolbar') || input).scrollIntoView({ block: 'start' });
       }
     });
     const close = () => {
@@ -2267,6 +2317,7 @@
   function choose(r) {
     if (r.kind === 'Concept') location.hash = conceptHref(r.id);
     else if (r.kind === 'Subject') location.hash = subjectHref(rows.get(r.id));
+    else if (r.kind === 'Group') location.hash = `#group=${encodeURIComponent(r.id)}`;
     else location.hash = `#area=${encodeURIComponent(r.id)}`;
   }
 
@@ -2287,11 +2338,12 @@
     if (rawHash === 'bok-release') {
       if (!['landing', 'home'].includes(state.view)) state.view = 'landing';
       render();
-      $('bok-release')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('bok-release')?.scrollIntoView({ behavior: 'instant', block: 'start' });
       return;
     }
     const p = new URLSearchParams(rawHash);
     const view = p.get('view');
+    const group = groups.find((g) => g.id === p.get('group'));
     const replaced = (data.retired || []).find((r) => r.id === p.get('concept'))?.replaced_by;
     const concept = concepts.has(p.get('concept')) ? p.get('concept') : replaced || null;
     const subject = [p.get('subject'), p.get('row')].find((id) => rows.has(id)) || null;
@@ -2314,12 +2366,13 @@
     if (view === 'guides') state.view = 'guides';
     else if (view === 'glossary' || view === 'index') state.view = 'glossary';
     else if (concept) state.view = 'concept';
-    else if (view === 'matrix' || p.get('overlay')) state.view = 'home';
+    else if (group || view === 'matrix' || p.get('overlay')) state.view = 'home';
     else if (view === 'concept' || view === 'graph' || view === 'map') state.view = 'landing';
     else if (subject) state.view = 'subject';
     else if (area) state.view = 'area';
     else state.view = 'landing';
     render();
+    if (group && state.view === 'home') $(`band-${group.id}`)?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
   function markFull(fig, on) {
@@ -2389,7 +2442,17 @@
     }
   }
 
+  // Keep one combobox and one set of keyboard handlers across view changes.
+  const compact = matchMedia('(max-width: 760px)');
+  function placeSearch() {
+    const search = $('bok-search').closest('.bok-search');
+    const early = compact.matches && state.view === 'landing' && !location.hash;
+    const anchor = document.querySelector(early ? '.bok-overview' : '.bok-views');
+    if (search.nextElementSibling !== anchor) anchor.before(search);
+  }
+
   function render() {
+    placeSearch();
     const v = state.view;
     const entry = ['area', 'subject', 'concept', 'landing'].includes(v);
     $('bok-home').hidden = v !== 'home';
@@ -2523,6 +2586,8 @@
   }
 
   function bind() {
+    $('bok-entry-body').addEventListener('click', copyEntry);
+    compact.addEventListener('change', placeSearch);
     const siteHeader = document.getElementById('quarto-header');
     if (siteHeader) {
       const updateHeaderOffset = () => $('bok-root').style.setProperty('--bok-header-offset', `${siteHeader.getBoundingClientRect().height + 16}px`);
