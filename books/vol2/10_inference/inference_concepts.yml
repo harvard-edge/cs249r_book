@@ -37,12 +37,9 @@ concept_map:
     Iteration-level batching: Fixed batch membership strands slots when output lengths differ, and admitting requests
       at iteration boundaries recovers that capacity only when requests are waiting, KV memory is free, and per-iteration
       scheduling is cheap relative to a decode step.
-    Prefill-decode interference and chunked prefill: Prefill sits far above the ridge while decode intensity grows
-      roughly linearly with batch, so batching buys a large cost-per-token cut until KV capacity stops it, and a
-      monolithic prefill colocated with active streams lands in every decoder's per-token latency, which chunked prefill
-      caps per iteration by moving rather than removing the cost into the long prompt's time to first token; separate
-      prefill and decode pools remove the interference instead but pay alpha + KV bytes / beta per handoff, so
-      disaggregation earns that transfer cost only through measured goodput.
+    Prefill-decode interference and chunked prefill: Batching raises decode intensity while weight reads dominate, with gains limited by compute, KV
+      traffic, capacity, or latency, and chunking prefill limits decoder stalls at the cost of prompt delay
+      while separate pools must repay KV transfer costs in measured goodput.
     KV cache as admission budget: KV bytes per token = 2 x layers x KV heads x head dimension x bytes, so maximum
       batch is free HBM over context times bytes per token, weight fit does not establish serving capacity, and
       each lever changes a different factor; resident LoRA adapters draw on the same HBM pool, so adapter locality
@@ -73,9 +70,9 @@ concept_map:
     Phase-aware autoscaling and cold start: Average utilization is the wrong control signal, so scaling acts on
       outstanding work against phase-specific service rates with asymmetric hysteresis, and a large-model cold start
       takes minutes that a ready reserve must cover.
-    Per-request compute budget: Serial reasoning tokens multiply latency by the ratio of reasoning tokens to answer
-      tokens and extend KV residency, so test-time compute is a recurring serving cost per request whose budget must
-      be stated in both time and capacity and justified by measured quality gain.
+    Per-request compute budget: At a fixed decode rate, serial reasoning adds the time to generate the reasoning tokens to the direct
+      answer time and extends KV residency. Its quality gain must justify the recurring latency and capacity
+      cost.
     Tail latency under fan-out: A request that waits for N independent leaves is slow with probability 1 - (1 - q)^N,
       so 100 leaves at their own p99 leave about 63 percent of requests slow and holding the request at p99 needs
       each leaf near p99.99, which makes fan-out width a tail cost that fewer shards, queue-aware routing, deadlines
