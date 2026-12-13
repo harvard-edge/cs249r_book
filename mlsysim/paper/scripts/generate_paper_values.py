@@ -435,7 +435,7 @@ def section_counts(V: Values, check: bool) -> None:
     V.num("CountPhysicsSupportingModules", len(supporting), "mlsysim.physics.constants and quantities")
     V.text("ListPhysicsDomainModules", ", ".join(domain), "domain physics module names")
 
-    required_extras = ("marimo", "scipy", "ortools")
+    required_extras = ("marimo", "scipy", "ortools", "plotly", "numpydoc")
     missing_extras = []
     for mod in required_extras:
         try:
@@ -463,7 +463,7 @@ def section_counts(V: Values, check: bool) -> None:
         per_file = [int(x) for x in re.findall(r"^tests/\S+\.py: (\d+)$", proc.stdout, re.M)]
         require(bool(per_file), "could not parse pytest collection output")
         n_tests = sum(per_file)
-    V.num("CountTests", n_tests, "python -m pytest --collect-only -q over tests/ with marimo, scipy, ortools installed", volatile=True)
+    V.num("CountTests", n_tests, "python -m pytest --collect-only -q over tests/ with marimo, scipy, ortools, plotly, numpydoc installed", volatile=True)
 
 
 def section_timing(V: Values) -> None:

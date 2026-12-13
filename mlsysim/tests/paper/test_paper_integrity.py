@@ -279,3 +279,35 @@ def test_check_drift_compares_collected_count_tests(tmp_path, monkeypatch):
 
     omitted = generator.Values()
     assert generator.check_drift(omitted, {}) == []
+
+
+def test_section_counts_guards_partial_optional_extras(monkeypatch):
+    """Missing numpydoc skips CountTests in --check mode and fails generation cleanly."""
+    import builtins
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import generate_paper_values as generator
+
+    orig_import = builtins.__import__
+    present = {"marimo", "scipy", "ortools", "plotly"}
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "numpydoc":
+            raise ModuleNotFoundError("No module named 'numpydoc'")
+        if name in present:
+            return object()
+        return orig_import(name, globals, locals, fromlist, level)
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("pytest collection should not run when numpydoc is missing")
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    monkeypatch.setattr(generator.subprocess, "run", fail_if_called)
+
+    v_check = generator.Values()
+    generator.section_counts(v_check, check=True)
+    assert "CountTests" not in v_check.records
+
+    v_gen = generator.Values()
+    with pytest.raises(generator.GenerationError, match="numpydoc"):
+        generator.section_counts(v_gen, check=False)
