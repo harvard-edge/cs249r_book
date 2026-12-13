@@ -4,7 +4,22 @@ Status: prepared protocol; no participants recruited and no human results collec
 
 ## Freeze before collecting judgments
 
-Use `archive_taxonomy.py` to freeze a candidate and record its manifest hash. A coordinator who did not construct the candidate selects fresh, licensed teaching and engineering passages across the published subject outline. Record each passage's source, exact locator, content hash, selection reason, and whether a vocabulary editor has already inspected it. Inspected material is development material, not held out. Keep participant identities private; public records use consented pseudonyms.
+Run `./binder/binder concepts build`, then `python3 binder/tools/audit/archive_taxonomy.py OUTPUT_DIR`. Keep the entire snapshot with the coordinator. Record the SHA-256 of its manifest. Use the manifest's `candidate_sha256` for responses. It identifies the exact public ZIP. The separate `revision` identifies the canonical vocabulary. Derived evidence may change even when that vocabulary stays fixed.
+
+For a domain review, distribute only the assigned rows from `expert/`, the relevant blank response forms, and licensed supporting passages. Keep the inventory, ledger, provenance, and comparisons private until first judgments are in.
+
+| Sheet | Reviewer task |
+|---|---|
+| `subjects.csv` | Check the scope and exclusions against neighboring subjects. |
+| `concepts.csv` | Check the label, definition, and proposed home. Look up the subject by its permanent ID. |
+| `terms.csv` | Classify the relationship of each search term to its preferred label. |
+| `relationships.csv` | Check the direction, statement, and conditions together. Look up both endpoints in the concepts sheet. |
+| `readings.csv` | Resolve the space-separated reference IDs. Check whether each source directly supports the assertion or provides background. |
+| `chapters.csv` | Compare the declaration and teaching claim with the chapter at the recorded file hash. Propose a field mapping independently. |
+
+Copy `item` and `candidate_sha256` from the assigned row to the [expert response form](pilot/expert.csv). For a search term, enter its parent concept as `affected_id`. For a chapter, record the proposed mapping or explain why no concept fits. These sheets describe development material. Keep them out of the fresh indexing trial.
+
+A coordinator who did not construct the candidate selects fresh, licensed teaching and engineering passages across the published subject outline. Record each passage's source, exact locator, content hash, selection reason, and whether a vocabulary editor has already inspected it. Inspected material is development material, not held out. Keep participant identities private; public records use consented pseudonyms.
 
 Record the intended users, recruitment criteria, planned sample size and rationale, tasks, timing method, exclusion rules, and acceptance criteria before the first session. These are project decisions, not thresholds mandated by ANSI/NISO, ISO, or W3C. Do not retrofit criteria to the results. Include instructors, practitioners, and learners; disclose their prior involvement with the taxonomy.
 
@@ -12,7 +27,7 @@ Record the intended users, recruitment criteria, planned sample size and rationa
 
 Give each domain reviewer the frozen entries, neighboring concepts, source passages, and incident relationships. Withhold the editor's preferred answer until the reviewer submits an initial judgment. For each entry, ask whether it represents one coherent meaning, whether its label and definition agree, whether its home supports discovery, and whether entry terms are equivalent, narrower, broader, implementations, or unrelated. For each edge, read the source, predicate, target, and condition as one assertion. Record retain, revise, remove, or insufficient evidence, with a reason and locator. Do not treat silence as acceptance.
 
-Review the bank-conflict split, risk-criteria boundary, graph-tracing scope, withdrawn safety claims, and sparse concepts explicitly. Use `inventory.json` to distinguish entries with targeted changes from the rest of the vocabulary. A domain review must state its actual scope; it cannot certify untouched subjects.
+Review the bank-conflict split, risk-criteria boundary, graph-tracing scope, withdrawn safety claims, and sparse concepts explicitly. After collecting first judgments, use the frozen snapshot’s `inventory.json` to distinguish entries with targeted changes from the rest of the vocabulary. A domain review must state its actual scope; it cannot certify untouched subjects.
 
 ## Indexing trial
 

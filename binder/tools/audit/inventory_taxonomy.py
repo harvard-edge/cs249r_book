@@ -1,69 +1,117 @@
-"""Inventory review coverage and structural/lexical diagnostics; never infer truth.
+"""Reconcile the current draft with its review history and named evidence.
 
 Usage: python3 binder/tools/audit/inventory_taxonomy.py OUTPUT.json
+The inventory is an editorial aid. A recorded change says nothing about
+whether an expert has independently checked the rest of that entry.
 """
+from collections import defaultdict
 import argparse
-import hashlib
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import sys
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from binder.cli.core.taxonomy_warrant import WORD, warrant_evidence
+
+
+def _assignment_review(root, evidence):
+    """Recheck only the historical decisions, including deleted or retagged files."""
+    path = root / "taxonomy/reviews/boundary-resolution/assignment-decisions.json"
+    if not path.exists():
+        return []
+    by_path = defaultdict(list)
+    for cid, records in evidence.items():
+        for question in records["user_proxy"]:
+            by_path[question].append(cid)
+    rows = []
+    for decision in json.loads(path.read_bytes())["records"]:
+        key = decision["path"]
+        file = root / key
+        digest = sha256(file.read_bytes()).hexdigest() if file.is_file() else None
+        valid = digest and digest == decision["after_sha256"]
+        rows.append(dict(path=key, sha256=digest, concepts=sorted(by_path[key]),
+                         disposition=decision["decision"] if valid else "requires-scope-review"))
+    return rows
 
 
 def inventory(root):
-    path = root / 'taxonomy/taxonomy.yml'
-    raw = path.read_bytes()
-    doc = yaml.safe_load(raw)
-    provenance = yaml.safe_load((root / 'taxonomy/provenance.yml').read_text())
-    decisions = {}
-    for entry in provenance['applied_campaigns']:
-        if entry['mode'] == 'editorial-review':
-            for change in entry['replayed_patch']['changes']:
-                decisions.setdefault(change['id'], []).append(entry['campaign_id'])
-    neighbors = {c['id']: set() for c in doc['concepts']}
-    for edge in doc['relationships']:
-        neighbors[edge['source']].add(edge['target'])
-        neighbors[edge['target']].add(edge['source'])
-    terms = {}
+    base = root / "taxonomy"
+    raw = (base / "taxonomy.yml").read_bytes()
+    sidecar = (base / "provenance.yml").read_bytes()
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    doc = yaml.load(raw, Loader=loader)
+    provenance = yaml.load(sidecar, Loader=loader)
+    revision = sha256(raw).hexdigest()
+    if provenance["taxonomy_sha256"] != revision:
+        raise ValueError("Review history belongs to another taxonomy revision")
+    links = yaml.load((base / "mlsysbook-alignment.yml").read_bytes(), Loader=loader)["links"]
+    evidence = warrant_evidence(root, doc["concepts"], links)
+    changes = defaultdict(set)
+    for entry in provenance["applied_campaigns"]:
+        if entry["mode"] == "editorial-review":
+            for change in entry["replayed_patch"]["changes"]:
+                changes[change["collection"], change["id"]].add(entry["campaign_id"])
+
+    def history(collection, key):
+        campaigns = sorted(changes[collection, key])
+        return dict(id=key, editorial_changes=campaigns,
+                    semantic_review="targeted-change-only" if campaigns else "not-attested")
+
+    neighbors, incident = defaultdict(set), defaultdict(list)
+    relationships = []
+    for edge in doc["relationships"]:
+        a, b = edge["source"], edge["target"]
+        for key, other in ((a, b), (b, a)):
+            neighbors[key].add(other)
+            incident[key].append(edge["id"])
+        relationships.append(history("relationships", edge["id"]))
+
+    terms = defaultdict(set)
     concepts = []
-    for concept in doc['concepts']:
-        for term in [concept['label'], *concept.get('aliases', [])]:
-            norm = re.sub(r'[^a-z0-9]+', ' ', term.lower()).strip()
-            terms.setdefault(norm, set()).add(concept['id'])
-        concepts.append(dict(id=concept['id'], home=concept['home'],
-            incident_count=len(neighbors[concept['id']]),
-            compound_label_candidate=bool(re.search(r'\band\b|/', concept['label'])),
-            definition_present=bool(concept['definition'].strip()),
-            entry_terms=[dict(term=t, decision=provenance.get('concepts', {}).get(concept['id'], {}).get('entry_term_decisions', {}).get(t), equivalence='source-backed' if provenance.get('concepts', {}).get(concept['id'], {}).get('entry_term_decisions', {}).get(t, {}).get('kind') in {'synonym', 'acronym'} else 'not-asserted') for t in concept.get('aliases', [])],
-            editorial_changes=decisions.get(concept['id'], []),
-            semantic_review='targeted-change-only' if concept['id'] in decisions else 'not-attested'))
-    ids = {'mlsys.memory-coalescing', 'mlsys.tracing-jit', 'mlsys.tolerable-risk'}
-    decisions_path = root / 'taxonomy/reviews/boundary-resolution/assignment-decisions.json'
-    assignment_decisions = {r['path']: r for r in json.loads(decisions_path.read_text())['records']} if decisions_path.exists() else {}
-    assignments = []
-    for path in sorted((root / 'staffml/vault/questions').rglob('*.yaml')):
-        text = path.read_text()
-        affected = sorted(cid for cid in ids if cid in text)
-        relative = str(path.relative_to(root))
-        if affected or relative in assignment_decisions:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            decision = assignment_decisions.get(relative, {})
-            disposition = decision.get('decision') if decision.get('after_sha256') == digest else 'requires-scope-review'
-            assignments.append(dict(path=relative, sha256=digest, concepts=affected, disposition=disposition))
-    return dict(status='mechanical-inventory-not-semantic-certification', source_sha256=hashlib.sha256(raw).hexdigest(),
-        counts=dict(concepts=len(concepts), relationships=len(doc['relationships']), entry_terms=sum(len(c.get('aliases', [])) for c in doc['concepts']),
-                    sparse_concepts=sum(len(n)<2 for n in neighbors.values()), affected_assignments=len(assignments)),
-        lexical_collisions=[dict(normalized=k, concepts=sorted(v)) for k,v in sorted(terms.items()) if len(v)>1],
-        concepts=concepts, relationships=[dict(id=e['id'], editorial_changes=decisions.get(e['id'], []), semantic_review='targeted-change-only' if e['id'] in decisions else 'not-attested') for e in doc['relationships']],
-        assignment_review=assignments)
+    for concept in doc["concepts"]:
+        cid = concept["id"]
+        for term in [concept["label"], *concept.get("aliases", [])]:
+            terms[" ".join(WORD.findall(term.casefold()))].add(cid)
+        decisions = provenance.get("concepts", {}).get(cid, {}).get("entry_term_decisions", {})
+        entries = []
+        for term in concept.get("aliases", []):
+            decision = decisions.get(term)
+            equivalent = decision and decision["kind"] in {"synonym", "acronym"}
+            entries.append(dict(term=term, decision=decision,
+                                equivalence="source-backed" if equivalent else "not-asserted"))
+        concepts.append(dict(
+            **history("concepts", cid), home=concept["home"], warrant_records=evidence[cid],
+            incident_count=len(incident[cid]), relationship_ids=sorted(incident[cid]),
+            neighbors=sorted(neighbors[cid]), entry_terms=entries,
+            compound_label_candidate=bool(re.search(r"\band\b|/", concept["label"])),
+            definition_present=bool(concept["definition"].strip()),
+        ))
+    assignments = _assignment_review(root, evidence)
+    counts = dict(concepts=len(concepts), relationships=len(relationships),
+                  entry_terms=sum(len(c["entry_terms"]) for c in concepts),
+                  untyped_terms=sum(t["decision"] is None for c in concepts for t in c["entry_terms"]),
+                  sparse_concepts=sum(len(c["neighbors"]) < 2 for c in concepts),
+                  affected_assignments=len(assignments))
+    return dict(
+        status="mechanical-inventory-not-semantic-certification", source_sha256=revision,
+        provenance_sha256=sha256(sidecar).hexdigest(), counts=counts,
+        lexical_collisions=[dict(normalized=k, concepts=sorted(v)) for k, v in sorted(terms.items()) if len(v) > 1],
+        concepts=concepts, relationships=relationships, assignment_review=assignments,
+        assignment_scope="Historical boundary decisions only. See warrant_records.user_proxy for current tags.",
+    )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path)
+    parser.add_argument("output", type=Path)
     args = parser.parse_args()
     report = inventory(ROOT)
-    args.output.write_text(json.dumps(report, indent=2)+'\n')
-    print(json.dumps(report['counts'], indent=2))
+    args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps(report["counts"], indent=2))

@@ -31,6 +31,11 @@ def _hash(value):
     return digest(json.dumps(value, sort_keys=True, ensure_ascii=False))
 
 
+def _lookup_key(value):
+    """Preserve metric operators in suggestions without changing the ledger hash format."""
+    return " ".join(re.findall(r"\w+(?:[@^]\w+)*", unicodedata.normalize("NFKC", value).casefold()))
+
+
 def _normal(value):
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold()))
 
@@ -121,7 +126,7 @@ def coverage_report(
     aliases = {}
     for concept in field["concepts"]:
         for label in [concept["label"], *concept.get("aliases", [])]:
-            aliases.setdefault(_normal(label), set()).add(concept["id"])
+            aliases.setdefault(_lookup_key(label), set()).add(concept["id"])
     inventory, seen = [], set()
     for chapter in graph["chapters"].values():
         contract = chapter["contract"]
@@ -136,7 +141,7 @@ def coverage_report(
                 passage_suggestions = sorted({link["concept"] for link in field["book_links"] if link["book_concept"] in book_ids})
                 item = dict(inventory_id=ident, chapter=chapter["id"], volume=chapter["volume"], label=label, role=role,
                             source=chapter["source"].relative_to(root).as_posix(), source_hash=source_hash, field_hash=field_hash,
-                            status="unreviewed", decision=None, stale_reasons=[], suggestions=dict(label_matches=sorted(aliases.get(_normal(label), [])), related_passage_links=passage_suggestions))
+                            status="unreviewed", decision=None, stale_reasons=[], suggestions=dict(label_matches=sorted(aliases.get(_lookup_key(label), [])), related_passage_links=passage_suggestions))
                 decision = decisions.get(ident)
                 if decision:
                     stale = []

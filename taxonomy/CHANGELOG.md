@@ -6,6 +6,8 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (December 13, 2026)
 
+- Check the vocabulary against production engineering decisions. Add data catalogs, out-of-core learning, negative transfer, automated machine learning, warm-started hyperparameter search, asynchronous inference, and instance type selection.
+- Count term matches only in declared chapters. Distinguish pass@k from pass^k and mixed-case names such as ZeRO from common words. This changes evidence counts without changing concept identities.
 - Explain how we use the vocabulary to plan teaching across the books. Show readings on concept pages and distinguish selections for one concept from background for a family.
 - Distinguish optical arithmetic from transport, cached transformations from stored inputs, and lossless compression from quantization. Explain how planners construct collective schedules.
 - Add cryptographic verification of ML computation and oversight of reasoning traces. Keep the evidence needed to establish forgetting after unlearning open.

@@ -10,10 +10,18 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+from zipfile import ZipFile
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from binder.tools.audit.inventory_taxonomy import inventory
+from binder.tools.audit.taxonomy_packet import chapter_rows, write_packet
 
 
 def _records(document):
@@ -76,41 +84,101 @@ def compare_releases(previous, current):
                 removed=sorted(set(old) - set(new)), changed=changed)
 
 
+def _check_release(bundle, downloads, revision):
+    """Verify the bytes being distributed, including the public manifest itself."""
+    with ZipFile(bundle) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        expected = {*manifest["files"], "manifest.json"}
+        if manifest["content_revision"] != "urn:sha256:" + revision:
+            raise ValueError("ZIP belongs to another taxonomy revision")
+        if sorted(archive.namelist()) != sorted(expected):
+            raise ValueError("ZIP contents disagree with public manifest")
+        for name in expected:
+            if Path(name).name != name:
+                raise ValueError("Invalid download name")
+            payload = archive.read(name)
+            if name != "manifest.json" and hashlib.sha256(payload).hexdigest() != manifest["files"][name]:
+                raise ValueError(f"Invalid download hash for {name}")
+            if payload != (downloads / name).read_bytes():
+                raise ValueError(f"Different ZIP and loose copies of {name}")
+        return json.loads(archive.read("mlsys-taxonomy.json"))
+
+
+def _check_inventory(report, public):
+    if public["content_revision"] != "urn:sha256:" + report["source_sha256"]:
+        raise ValueError("Inventory belongs to another taxonomy revision")
+    counts = {c["id"]: {k: len(v) for k, v in c["warrant_records"].items()} for c in report["concepts"]}
+    if counts != {c["id"]: c["warrant"] for c in public["concepts"]}:
+        raise ValueError("Inventory evidence disagrees with published counts")
+
+
+def _blank_forms(folder):
+    """Never fold participant data or local draft files into a new snapshot."""
+    for name in ("expert", "items", "navigation", "tags", "adjudication"):
+        path = folder / f"{name}.csv"
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) != 1 or not lines[0].startswith("candidate_sha256,"):
+            raise ValueError(f"Expected a blank review form: {path.name}")
+        yield path
+
+
 def archive(root, output, compare=None):
     output = output.resolve()
     if output.exists():
-        raise ValueError('Archive output already exists; snapshots are immutable')
-    subprocess.run([str(root/'binder/binder'), 'concepts', 'build', '--check'], cwd=root, check=True)
-    source = root/'taxonomy/taxonomy.yml'
-    version = yaml.safe_load(source.read_text())['version']
-    if not version.endswith('-draft'):
-        raise ValueError('This command archives editorial drafts, not reviewed releases')
-    paths = [root/'taxonomy'/name for name in ('taxonomy.yml', 'provenance.yml', 'METHOD.md', 'README.md', 'CHANGELOG.md', 'schema/mlsys-taxonomy.linkml.yml')]
-    paths += sorted(p for p in (root/'taxonomy/downloads').iterdir() if p.is_file())
-    data = root / "taxonomy/framework-data.json"
-    bundle = json.loads(data.read_bytes())["release"]
-    path = root / "taxonomy" / bundle["archive"]
-    if hashlib.sha256(path.read_bytes()).hexdigest() != bundle["archive_sha256"]:
-        raise ValueError("Archive failed integrity check")
-    paths.append(path)
+        raise ValueError("Archive output already exists. Snapshots are immutable.")
+    subprocess.run([str(root / "binder/binder"), "concepts", "build", "--check"], cwd=root, check=True)
+    base = root / "taxonomy"
+    bundle = json.loads((base / "framework-data.json").read_bytes())["release"]
+    paths = [base / name for name in (
+        "taxonomy.yml", "provenance.yml", "METHOD.md", "README.md", "CHANGELOG.md",
+        "schema/mlsys-taxonomy.linkml.yml", "mlsysbook-alignment.yml", "coverage-ledger.yml",
+        "reviews/adoption.md", "reviews/production.md", "reviews/frontier.md", "reviews/standards-check.md",
+        "reviews/human-review.md", "reviews/lifecycle.md", "reviews/pilot/README.md",
+        "reviews/boundary-resolution/assignment-decisions.json", bundle["archive"],
+    )]
+    paths += sorted(base.glob("coverage/*.yml"))
+    paths += list(_blank_forms(base / "reviews/pilot"))
+    downloads = base / "downloads"
+    files = json.loads((downloads / "manifest.json").read_bytes())["files"]
+    if any(Path(name).name != name for name in files):
+        raise ValueError("Invalid download name")
+    paths += [downloads / name for name in ("manifest.json", *files)]
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='taxonomy-archive-', dir=output.parent) as temporary:
         stage = Path(temporary)/'snapshot'
         stage.mkdir()
-        hashes = {}
         for path in paths:
-            relative = path.relative_to(root)
-            target = stage/relative
+            target = stage / path.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
-            hashes[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
+
+        frozen = stage / "taxonomy"
+        raw = (frozen / "taxonomy.yml").read_bytes()
+        source = yaml.load(raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        version = source["version"]
+        if not version.endswith("-draft"):
+            raise ValueError("This command archives editorial drafts only")
+        revision = hashlib.sha256(raw).hexdigest()
+        package = frozen / bundle["archive"]
+        candidate = hashlib.sha256(package.read_bytes()).hexdigest()
+        if candidate != bundle["archive_sha256"]:
+            raise ValueError("Archive failed integrity check")
+        public = _check_release(package, frozen / "downloads", revision)
+        report = inventory(root)
+        _check_inventory(report, public)
+        if report["provenance_sha256"] != hashlib.sha256((frozen / "provenance.yml").read_bytes()).hexdigest():
+            raise ValueError("Review history changed during freeze")
+        report["candidate_sha256"] = candidate
+        (stage / "inventory.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_packet(stage / "expert", candidate, public, source["relationships"], chapter_rows(root))
         if compare is not None:
             changes = compare_releases(compare, stage / "taxonomy/downloads/mlsys-taxonomy.json")
             target = stage / "changes.json"
             target.write_text(json.dumps(changes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            hashes[target.name] = hashlib.sha256(target.read_bytes()).hexdigest()
-        manifest = dict(status='editorial-draft', version=version,
-                        revision=hashes['taxonomy/taxonomy.yml'], files=hashes)
+        hashes = {p.relative_to(stage).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in sorted(stage.rglob("*")) if p.is_file()}
+        manifest = dict(status="editorial-draft", version=version, revision=revision,
+                        candidate_sha256=candidate, files=hashes)
         (stage/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if output.exists():
             raise ValueError('Output was created concurrently; refusing to replace it')

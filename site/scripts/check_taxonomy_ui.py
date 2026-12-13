@@ -45,6 +45,17 @@ def check(url: str) -> None:
                 if fragment.startswith("subject="):
                     assert page.locator(".bok-tree-box").evaluate("e => e.open") == (width > 900)
 
+            # A research indexer can take a tag from the example to a local catalog.
+            page.goto(url)
+            page.locator('.bok-use[href$="#concept=mlsys.gradient-compression"]').click()
+            expect(page.locator("#bok-entry-body h2")).to_have_text("Gradient compression")
+            page.locator('[data-copy="tag"]').click()
+            paper_tag = json.loads(page.evaluate("navigator.clipboard.readText()"))
+            release = page.request.get(f"{url}downloads/mlsys-taxonomy.json").json()
+            record = next(c for c in release["concepts"] if c["id"] == "mlsys.gradient-compression")
+            assert paper_tag == dict(concept_id=record["id"], subject_id=record["home_id"],
+                                     version=release["version"], content_revision=release["content_revision"])
+
             # A dashed link can warn of an increase. Stroke follows
             # the columns, while the arrow and the full statement give the effect.
             page.goto(f"{url}#view=guides&symptom=control-loop-miss")

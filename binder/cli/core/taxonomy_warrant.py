@@ -1,83 +1,136 @@
-"""Per-concept warrant counts for ANSI/NISO Z39.19-2005 section 5.3.5, computed from recorded evidence.
+"""Evidence behind per-concept counts in the taxonomy downloads.
 
-Literary warrant: covered topics in the paper, course, and standards checklists that cite the concept, and
-`corpus_chapters`, the book chapters whose text contains its label or an alias (the content the vocabulary indexes).
-Organizational warrant: covered MLSysBook chapter topics that cite it plus its section-level book links.
-User warrant: the standard means user requests and searches, which this project has not recorded, so
-`user_proxy` counts StaffML questions tagged with the concept (term-assignment frequency, section 11.1.3.4).
+Each count is the size of a set of named records. Text matches indicate
+vocabulary use in chapter sources, not depth of instruction. Assignment
+frequency in StaffML is a proxy and supplies no evidence about search queries.
 """
 from __future__ import annotations
 
-import re
-from collections import Counter
-from functools import lru_cache
 from pathlib import Path
+import re
 
 import yaml
 
-BOOK_CHECKLIST = re.compile(r"^mlsysbook-")
-TAG = re.compile(r"^taxonomy_concepts:\n((?:[ \t]+- \S+\n)+)", re.M)
+
+# Keep operators joining a metric name and its cutoff: pass@k and pass^k
+# ask different questions. Dashes and underscores still separate words.
+WORD = re.compile(r"[^\W_]+(?:[@^][^\W_]+)*")
+FENCE = re.compile(r"^\s*([~]{3,}|[\x60]{3,})")
+NON_TEXT = re.compile(
+    r"<!--.*?-->|\\index\{[^{}]*\}|\{#[^}]*\}|@(?:sec|eq|fig|lst|tbl)-[\w.-]+"
+    r"|\]\([^)\n]*\)|https?://\S+", re.DOTALL
+)
+METRIC = re.compile(
+    r"(?<!\w)(pass|recall|precision)\$?([@^])\$?\{?(\\[A-Za-z]+|k)\b\}?\$?", re.I
+)
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-WORD = re.compile(r"[^\W_]+")
-_CORPUS_CACHE: dict[tuple, Counter] = {}
+def _read(path: Path):
+    return yaml.load(path.read_bytes(), Loader=LOADER)
 
 
-def _corpus_chapters(root: Path, concepts: list[dict]) -> Counter:
-    """Count chapters using a concept's label or an alias as a whole word sequence.
+def _chapter_sources(root: Path):
+    """Use the same source declarations as the book concept graph."""
+    for path in sorted((root / "books").glob("vol[1-4]/*/*_concepts.yml")):
+        source = path.parent / _read(path)["concept_map"]["source"]
+        if source.resolve().parent != path.parent.resolve():
+            raise ValueError(f"Chapter source must stay in its directory: {path}")
+        yield source
 
-    Short and all-capital names stay case-sensitive. Chapter word n-grams are looked up in one pass, and the result is
-    cached per process because one build asks for it several times.
-    """
-    key = (str(root), tuple(sorted((c["id"], c["label"], *c.get("aliases", [])) for c in concepts)))
-    if key in _CORPUS_CACHE:
-        return _CORPUS_CACHE[key]
-    folded: dict[tuple, set] = {}
-    exact: dict[tuple, set] = {}
+
+def _chapter_text(text: str, k_macros: set[str]) -> str:
+    """Exclude source scaffolding and normalize the book's inline metric notation."""
+    lines = []
+    fence = None
+    header = text.startswith("---\n")
+    for i, line in enumerate(text.splitlines()):
+        if header:
+            if i and line.strip() in {"---", "..."}:
+                header = False
+            continue
+        if fence:
+            stripped = line.strip()
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        opening = FENCE.match(line)
+        if opening:
+            fence = opening[1]
+            lines.append("")
+        else:
+            lines.append(line)
+
+    def metric(match):
+        name, operator, var = match.groups()
+        if var.lower() == "k" or var in k_macros:
+            return f"{name.lower()}{operator}k"
+        return match[0]
+
+    return METRIC.sub(metric, NON_TEXT.sub(" ", "\n".join(lines)))
+
+
+def _chapter_matches(root: Path, concepts: list[dict]):
+    registry = root / "mlsysim/mlsysim/notation/data/agentic.yaml"
+    k_macros = {s["macro"] for s in _read(registry)["symbols"] if s.get("latex") == "k"} if registry.exists() else set()
+    folded, exact = {}, {}
     for concept in concepts:
         for name in [concept["label"], *concept.get("aliases", [])]:
             words = tuple(WORD.findall(name))
-            if words and (name.isupper() or len(name) <= 3):
+            if not words:
+                continue
+            # A mixed-case name such as ZeRO, RoPE, or STaR can otherwise
+            # match an ordinary word with a different meaning.
+            if name.isupper() or len(name) <= 3 or re.search(r"[a-z][A-Z]", name):
                 exact.setdefault(words, set()).add(concept["id"])
-            elif words:
+            else:
                 folded.setdefault(tuple(w.lower() for w in words), set()).add(concept["id"])
-    sizes = {len(k) for k in [*folded, *exact]}
-    counts: Counter = Counter()
-    chapters = sorted((root / "books").glob("vol[1-4]/*/*.qmd")) if (root / "books").is_dir() else []
-    for path in chapters:
-        words = WORD.findall(path.read_text(errors="ignore"))
-        lowered = [w.lower() for w in words]
-        seen: set[str] = set()
-        for size in sizes:
-            seen.update(c for g in {tuple(lowered[i:i + size]) for i in range(len(lowered) - size + 1)} & folded.keys() for c in folded[g])
-            seen.update(c for g in {tuple(words[i:i + size]) for i in range(len(words) - size + 1)} & exact.keys() for c in exact[g])
-        counts.update(seen)
-    _CORPUS_CACHE[key] = counts
-    return counts
+    sizes = {len(key) for key in (*folded, *exact)}
+    for path in _chapter_sources(root):
+        text = _chapter_text(path.read_text(encoding="utf-8"), k_macros)
+        seen = set()
+        for paragraph in re.split(r"\n\s*\n", text):
+            words = WORD.findall(paragraph)
+            lower = [word.lower() for word in words]
+            for n in sizes:
+                for i in range(len(words) - n + 1):
+                    seen.update(folded.get(tuple(lower[i:i + n]), ()))
+                    seen.update(exact.get(tuple(words[i:i + n]), ()))
+        yield path.relative_to(root).as_posix(), seen
 
 
-@lru_cache(maxsize=1)
-def _question_tags(root: Path) -> Counter:
-    proxy: Counter = Counter()
-    questions = root / "staffml/vault/questions"
-    if questions.is_dir():
-        for path in questions.rglob("*.yaml"):
-            found = TAG.search(path.read_text())
-            if found:
-                proxy.update(set(re.findall(r"- (\S+)", found.group(1))))
-    return proxy
+def question_tags(root: Path):
+    """Read the YAML field, independent of quoting and list formatting."""
+    for path in sorted((root / "staffml/vault/questions").rglob("*.yaml")):
+        tags = _read(path).get("taxonomy_concepts", [])
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise ValueError(f"Invalid taxonomy_concepts in {path}")
+        yield path.relative_to(root).as_posix(), set(tags)
+
+
+def warrant_evidence(root: Path, concepts: list[dict], book_links: list[dict]) -> dict:
+    """Index supporting records by permanent concept ID, preserving the counting unit."""
+    evidence = {c["id"]: dict(literary=[], corpus_chapters=[], organizational=[], user_proxy=[]) for c in concepts}
+    for path in sorted((root / "taxonomy/coverage").glob("*.yml")):
+        record = _read(path)
+        bucket = "organizational" if record["id"].startswith("mlsysbook-") else "literary"
+        for index, topic in enumerate(record["topics"], start=1):
+            if topic["status"] == "covered":
+                for cid in set(topic["concepts"]):
+                    if cid in evidence:
+                        evidence[cid][bucket].append(f"{path.relative_to(root).as_posix()}#topic-{index}")
+    for link in book_links:
+        evidence[link["concept"]]["organizational"].append(link["book_concept"])
+    for chapter, hits in _chapter_matches(root, concepts):
+        for cid in hits:
+            evidence[cid]["corpus_chapters"].append(chapter)
+    for question, tags in question_tags(root):
+        for cid in tags.intersection(evidence):
+            evidence[cid]["user_proxy"].append(question)
+    return evidence
 
 
 def compute_warrant(root: Path, concepts: list[dict], book_links: list[dict]) -> dict[str, dict[str, int]]:
-    literary, organizational = Counter(), Counter()
-    corpus = _corpus_chapters(root, concepts)
-    for path in sorted((root / "taxonomy/coverage").glob("*.yml")):
-        record = yaml.safe_load(path.read_text())
-        bucket = organizational if BOOK_CHECKLIST.match(record.get("id", "")) else literary
-        for topic in record.get("topics", []):
-            if topic.get("status") == "covered":
-                bucket.update(set(topic.get("concepts") or []))
-    organizational.update(link["concept"] for link in book_links)
-    proxy = _question_tags(root)
-    return {c["id"]: {"literary": literary[c["id"]], "corpus_chapters": corpus[c["id"]],
-                      "organizational": organizational[c["id"]], "user_proxy": proxy[c["id"]]} for c in concepts}
+    """Count the same records provided to editors in the review inventory."""
+    return {cid: {key: len(records) for key, records in buckets.items()}
+            for cid, buckets in warrant_evidence(root, concepts, book_links).items()}
