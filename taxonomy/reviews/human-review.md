@@ -37,3 +37,7 @@ Record task text, candidate hash, participant, initial query, clicked path, sele
 Before collection, choose agreement and task-success measures appropriate to the labels and sample. Publish calculation code with the raw deidentified inputs, missingness and exclusions, all planned outcomes including failures, and uncertainty appropriate to the design. Distinguish descriptive pilot findings from general claims. An independent analyst should rerun the frozen inputs and code; retain the rerun receipt.
 
 The editor resolves substantive disagreements, changes the candidate through recorded reviews, and repeats affected evaluation on fresh material. Approval records must identify the exact candidate and unresolved limitations. A model-generated review or an empty template never substitutes for human participation. Reviewed-release approval and public deployment remain distinct actions.
+
+## Pilot forms
+
+Use the [coordinator and participant instructions](pilot/README.md) and the separate item, tagging, navigation, expert and adjudication sheets. In the tagging form, combine the nonempty concept columns in order to produce the JSONL `concepts` array. Keep the additional task fields, the initial outcome and the candidate digest with each record.
