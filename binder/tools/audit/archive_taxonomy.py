@@ -33,6 +33,8 @@ def _records(document):
             add("area", area, group["id"], "subjects")
             for subject in area["subjects"]:
                 add("subject", subject, area["id"])
+    for reading in document.get("readings", []):
+        add("readings", reading)
     for kind in ("concepts", "retired", "gaps", "relations"):
         for record in document[kind]:
             # Older public JSON omitted this optional list. An empty list
@@ -46,7 +48,7 @@ def _records(document):
         if key in records:
             raise ValueError(f"Duplicate relationship {key}")
         records[key] = edge
-    sections = {"groups", "concepts", "retired", "gaps", "relations", "relationships"}
+    sections = {"groups", "concepts", "retired", "gaps", "relations", "relationships", "readings"}
     records["release"] = {k: v for k, v in document.items() if k not in sections}
     return records
 

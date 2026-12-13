@@ -35,7 +35,7 @@
   };
   const MAP_LIMIT = 6;
 
-  let data, groups, areas, rows, concepts, homeOf, areaOf, outgoing, incoming, secondaryOf, linksOf, gapsOf, relations, neighbors, lenses;
+  let data, groups, areas, rows, concepts, homeOf, areaOf, outgoing, incoming, secondaryOf, linksOf, readings, gapsOf, relations, neighbors, lenses;
   const state = {
     view: 'landing', area: null, subject: null, concept: null, to: null, term: null, guide: null,
     lens: null, overlay: null, pathStep: 0, showConcepts: false,
@@ -98,6 +98,7 @@
       push(neighbors, rel.source, rel.target);
       push(neighbors, rel.target, rel.source);
     }
+    readings = new Map((data.readings || []).map((r) => [r.id, r]));
     linksOf = new Map();
     for (const link of data.book_links) push(linksOf, link.concept, link);
     gapsOf = new Map();
@@ -189,9 +190,9 @@
     $('bok-version').textContent = fw.version ? `v${fw.version.replace(/-draft$/, '')}` : '';
     const gapList = (fw.gaps || []).map((g) => {
       const row = rows.get(g.subject_row);
-      return `<li><b>${esc(g.topic || g.label)}</b>${row ? ` · ${subjectLink(row)}` : ''}</li>`;
+      return `<li><b>${esc(g.topic || g.label)}</b>${row ? ` · ${subjectLink(row)}` : ''}<br>${esc(g.reason)}</li>`;
     }).join('');
-    if (gapList) $('bok-gaps').innerHTML = `<p><strong>Known gaps.</strong> Topics this version does not yet cover, declared so they are not mistaken for omissions:</p><ul>${gapList}</ul>`;
+    if (gapList) $('bok-gaps').innerHTML = `<p><strong>Open questions.</strong> These topics still need clearer definitions or stronger evidence.</p><ul>${gapList}</ul>`;
     const rules = (fw.tagging_rules || []).map((r) => `<li>${esc(r)}</li>`).join('');
     const home = (fw.rationale || []).find((r) => r.startsWith('Home rule.'));
     const cases = (fw.placement_examples || []).filter((x) => concepts.has(x.concept) && rows.has(x.home))
@@ -774,6 +775,17 @@
       <ul class="bok-list">${notes}</ul></details>`;
   }
 
+  function readingList(c) {
+    const links = (c.references || []).map((id) => readings.get(id)).filter(Boolean);
+    if (!links.length) return '';
+    const direct = c.reading_scope === 'concept';
+    const items = links.map((r) =>
+      `<li><a href="${esc(r.url)}">${esc(r.title)}</a><br>${esc(r.scope)}</li>`).join('');
+    return `<div class="bok-readings"><h3 class="bok-section">${direct ? 'Further reading' : 'Background reading'}</h3>
+      ${direct ? '' : '<p class="bok-text">These readings cover the broader topic and may not discuss this particular concept.</p>'}
+      <ul class="bok-list">${items}</ul></div>`;
+  }
+
   function renderConcept() {
     const id = state.concept;
     const c = concepts.get(id);
@@ -785,7 +797,7 @@
       : [`<a href="#view=concept">Concept map</a>`, `<span aria-current="page">${esc(c.label)}</span>`]);
     const also = (secondaryOf.get(id) || []).map((r) => subjectLink(r)).join('<br>');
     const passages = (linksOf.get(id) || []).map((l) => `<tr><td>${esc(VOLUME[l.volume] || l.volume)}</td><td><a href="${esc(l.url)}">${esc(l.chapter_title)}</a></td><td>${esc(l.label)}</td></tr>`).join('');
-    const chapters = (row?.book_chapters || []).map((ch) => `<tr><td>${esc(VOLUME[ch.volume] || ch.volume)}</td><td><a href="${esc(ch.url)}">${esc(ch.title)}</a></td><td>Teaches ${esc(nm(row))}</td></tr>`).join('');
+    const chapters = (row?.book_chapters || []).map((ch) => `<tr><td>${esc(VOLUME[ch.volume] || ch.volume)}</td><td><a href="${esc(ch.url)}">${esc(ch.title)}</a></td><td>${esc(nm(row))}</td></tr>`).join('');
     const links = (outgoing.get(id)?.length || 0) + (incoming.get(id)?.length || 0);
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head">
         <div><h2>${esc(c.label)}</h2>
@@ -799,7 +811,8 @@
       <figure class="bok-mapbox"><div class="bok-canvas" id="bok-canvas" role="img" aria-label="Concept map of ${esc(c.label)}; the relationships table lists the same links as text"></div>
         <figcaption>Read each group from the selected concept: for example, “is limited by” names its constraints. Incoming relationships are on the left and outgoing relationships on the right. Full statements and conditions appear below. Select a concept to move to it, or open the <a href="#view=concept" style="text-decoration:underline">full field coupling map</a>.</figcaption></figure>
       ${relationshipTable(id)}
-      ${passages || chapters ? `<h3 class="bok-section">In the books</h3><table class="bok-table"><thead><tr><th>Volume</th><th>Chapter</th><th>${passages ? 'Passage' : 'Scope'}</th></tr></thead><tbody>${passages || chapters}</tbody></table>` : ''}
+      ${passages || chapters ? `<h3 class="bok-section">${passages ? 'Related book passages' : 'Chapters on the broader subject'}</h3><table class="bok-table"><thead><tr><th>Volume</th><th>Chapter</th><th>${passages ? 'Passage' : 'Subject'}</th></tr></thead><tbody>${passages || chapters}</tbody></table>` : ''}
+      ${readingList(c)}
       ${relateHtml(id)}
       ${visited.length > 1 ? `<p class="bok-trail"><span>Your path</span>${visited.slice(-8).map((x) => conceptLink(x)).join('<span aria-hidden="true">→</span>')}</p>` : ''}
       <p class="bok-note">Relationships are editorial drafts, each holding under its stated condition. Book links do not assess teaching depth.</p>`;

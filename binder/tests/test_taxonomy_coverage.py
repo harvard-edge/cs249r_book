@@ -50,6 +50,8 @@ def test_numbers_are_computed_and_weighted_by_sources(repo):
     ({"topic": "Mutable code rejected", "status": "partial", "subject": "L4.4"}, "unknown subject L4.4"),
     ({"topic": "Stale subject", "status": "covered", "concepts": ["mlsys.kv-cache"], "subject": "request-scheduling"}, "disagrees with concept homes"),
     ({"topic": "Missing with concept", "status": "missing", "concepts": ["mlsys.kv-cache"]}, "missing must not cite concepts"),
+    ({"topic": "Has a home", "status": "missing", "subject": "llm-inference"}, "missing must not cite a subject"),
+    ({"topic": "Outside", "status": "out-of-scope", "subject": "llm-inference"}, "out-of-scope must not cite a subject"),
     ({"topic": "Bad key", "status": "missing", "extra": None}, "unknown topic keys: extra"),
     ({"topic": "Bad status", "status": "kind of"}, "unknown status"),
 ])

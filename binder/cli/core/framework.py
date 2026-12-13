@@ -415,6 +415,7 @@ def framework_artifacts(root: Path, field: dict, framework: dict | None) -> dict
     concepts = {c["id"]: c for c in field["concepts"]}
     facets = {name: {r["id"]: r["label"] for r in framework["dimensions"][name]} for name in DIMENSIONS}
     payload = {"schema_version": 1, "url": PAGE_URL, "framework": framework, "concepts": field["concepts"],
+               "readings": field.get("sources", []),
                "book_links": field.get("book_links", []), "relationships": field.get("relationships", []),
                "relations": field.get("relations", []), "retired": field.get("retired", [])}
     stream = io.StringIO(newline="")

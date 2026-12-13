@@ -89,3 +89,23 @@ def test_comparison_preserves_moves_and_changes_to_conditions(tmp_path):
     assert changes["baseline"]["content_revision"] is None
     assert changes["candidate"]["json_sha256"] == sha256(current.read_bytes()).hexdigest()
     assert compare_releases(current, current)["changed"] == {}
+
+
+def test_comparison_identifies_individual_reading_changes(tmp_path):
+    from binder.tools.audit.archive_taxonomy import compare_releases
+
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    doc = dict(version="0.4-draft", groups=[], concepts=[], relationships=[],
+               gaps=[], retired=[], relations=[])
+    old.write_text(json.dumps(doc))
+    doc["readings"] = [dict(id="paper", title="First title")]
+    new.write_text(json.dumps(doc))
+    changes = compare_releases(old, new)
+    assert changes["added"] == ["readings/paper"]
+    assert changes["changed"] == {}
+    doc["readings"][0]["title"] = "Edited title"
+    old.write_text(json.dumps(doc))
+    assert compare_releases(new, old)["changed"] == {
+        "readings/paper": {"before": {"title": "First title"}, "after": {"title": "Edited title"}}
+    }

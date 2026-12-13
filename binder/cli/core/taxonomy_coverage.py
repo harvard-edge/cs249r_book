@@ -61,6 +61,8 @@ def _check(checklist: dict, concepts: set, subjects: dict, homes: dict, name: st
                 errors.append(f"{where}: subject {item['subject']} disagrees with concept homes {sorted(concept_homes)}")
         if status == "partial" and not item.get("subject"):
             errors.append(f"{where}: partial requires a subject")
+        if status in ("missing", "out-of-scope") and item.get("subject"):
+            errors.append(f"{where}: {status} must not cite a subject")
         if status in ("missing", "out-of-scope") and item.get("concepts"):
             errors.append(f"{where}: {status} must not cite concepts")
     return errors

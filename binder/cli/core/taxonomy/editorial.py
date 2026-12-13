@@ -241,7 +241,7 @@ def apply_review(doc: dict, review: dict) -> dict:
         collection, ident = change["collection"], change["id"]
         reading = {"subjects", "gaps", "path_steps", "guide_notes"}
         _require(
-            collection in {"concepts", "relationships"} | reading and isinstance(ident, str),
+            collection in {"concepts", "relationships", "field_sources"} | reading and isinstance(ident, str),
             "invalid record selector",
         )
         _require((collection, ident) not in seen, f"duplicate change for {ident}")
@@ -252,6 +252,17 @@ def apply_review(doc: dict, review: dict) -> dict:
             f"explain {ident}",
         )
         _validate_sources(change["sources"], ident)
+        if collection == "field_sources":
+            # The full graph validator checks the bibliographic schema and URLs.
+            # Here we bind each new reading to its cited evidence at admission.
+            fields = change["fields"]
+            _require(
+                operation == "add" and isinstance(fields, dict)
+                and set(fields) == {"id", "title", "kind", "scope", "url"}
+                and fields["url"] in {ref["url"] for ref in change["sources"]}
+                and not any(ref["url"] == fields["url"] for ref in result[collection]),
+                "a new reading requires a unique, cited source URL",
+            )
         if operation == "resolve":
             # Keep the gap and its disposition in the replayed review. The
             # public gaps list contains only work still awaiting a decision.
@@ -376,8 +387,14 @@ def apply_review(doc: dict, review: dict) -> dict:
                 )
             record[key] = deepcopy(value)
     active = {c["id"] for c in result["concepts"]}
+    readings = {
+        ref for collection in ("concepts", "relationships")
+        for record in result[collection] for ref in record.get("references", [])
+    }
     # Fail rather than silently retagging relationships or assignments.
     for change in changes:
+        if change["collection"] == "field_sources":
+            _require(change["id"] in readings, "a new reading needs a reference")
         if change.get("operation") == "resolve":
             # The covering concept can be added later in the same review.
             _require(change["fields"]["resolved_by"] in active,
