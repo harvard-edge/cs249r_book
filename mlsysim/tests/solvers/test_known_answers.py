@@ -277,8 +277,9 @@ def test_distributed_dp_overlap_bounded_by_final_microbatch_backward():
     assert empty_hidden_s == pytest.approx(empty_expected_s, rel=1e-9)
 
     # Empty trailing accumulation microstep: local_batch=3 across 4 accumulation
-    # microsteps of 1 pipeline microbatch each -> [1, 1, 1, 0]. Only the third
-    # (last nonempty) microstep has backward work (1/3 of local backward compute).
+    # microsteps of 1 pipeline microbatch each -> [1, 1, 1, 0]. All three
+    # nonempty microsteps do backward work; only the third (last nonempty) slot
+    # supplies the overlap window (1/3 of local backward compute).
     ga_empty_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 1, "gradient_accumulation_steps": 4}
     ga_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **ga_empty_kwargs)
     ga_with_ov = DistributedModel().solve(
