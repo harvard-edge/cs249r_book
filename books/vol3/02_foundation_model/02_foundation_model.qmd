@@ -607,9 +607,13 @@ Consider a call with an output allowance of `{python} StreamCancel.k_cap_str` to
 ![](images/svg/streaming_token_cancellation.svg)
 :::
 
-The skipped-step count shown is an upper bound that requires provider cooperation. If the serving engine processes the cancellation promptly, it skips up to $\OutputLimit - \RejectionDecodeStep =$ `{python} StreamCancel.cancel_steps_str` autoregressive decode steps. In an unbatched deployment, each plain autoregressive decode step reads the model weights from accelerator memory, so the step takes at least the weight bytes divided by the memory bandwidth; for the reference deployment priced in @sec-vol3-foundation-model-cost (`{python} StreamCancel.weights_gb_str` of 8-bit weights streamed at `{python} StreamCancel.bandwidth_str`), that floor is `{python} StreamCancel.t_dec_ms_str` per generated token. At that reference floor, skipping all `{python} StreamCancel.cancel_steps_str` steps avoids `{python} StreamCancel.cancel_s_str` of estimated decode work. An honored cancellation also frees the request's slot among the requests the serving engine decodes together and releases the call's KV-cache allocations. If the remote service fails to honor the cancellation, the host runtime still quarantines the rejected payload locally, but the remote service may continue generating up to its token allowance.
+The skipped-step count shown is an upper bound that requires provider cooperation. If the serving engine processes the cancellation promptly, it skips up to $\OutputLimit - \RejectionDecodeStep =$ `{python} StreamCancel.cancel_steps_str` autoregressive decode steps. In an unbatched deployment, each decode step streams the model weights from accelerator memory, giving the reference floor priced in @sec-vol3-foundation-model-cost (`{python} StreamCancel.weights_gb_str` of 8-bit weights at `{python} StreamCancel.bandwidth_str`, or `{python} StreamCancel.t_dec_ms_str` per generated token) and avoiding up to `{python} StreamCancel.cancel_s_str` of decode work while freeing the call's batch slot and KV-cache allocations. If the remote service ignores the cancel request, local quarantine still holds, though the service may decode and bill up to $\OutputLimit$.
 
-Nonstreaming calls apply the same status check once the whole response arrives. Streaming moves that check earlier in the call so the runtime can reject bad prefixes and reclaim resources sooner, without relaxing the rule that incomplete prefixes never run. Either way, `COMPLETED` status establishes only that a whole candidate arrived from the service, leaving open whether its contents are valid, permitted, or true.
+::: {.column-margin .margin-pointer}
+↪ Harness-level cancellation policy, operator stop latency, and budget reservation cleanup across in-flight calls are developed in @sec-vol3-agent-harness-admission-boundaries.
+:::
+
+Nonstreaming calls apply the same status check once the whole response arrives; streaming simply moves prefix rejection earlier in a single call without relaxing the rule that incomplete prefixes never run. Either way, `COMPLETED` status establishes only that a whole candidate arrived from the service, leaving open whether its contents are valid, permitted, or true.
 
 ## Checking Candidate Outputs {#sec-vol3-foundation-model-continuations}
 
@@ -1147,15 +1151,13 @@ How the runtime enforces that framing, the *constraint mechanism*, is independen
 
 ### Matched-budget comparison {#sec-vol3-foundation-model-matched-budget-comparison}
 
-Giving a brittle diff format free retries whenever its output fails to parse, or dropping timed-out whole-file calls from the denominator, makes a weak interface look more accurate than it is. A fair comparison holds every condition fixed except the interface itself. In the connection-pool repair benchmark, every trial starts from the same repository snapshot and defect description, under the same model weights, sampling parameters, tools, acceptance tests, resource ceilings, and retry policy. Matched budgets do not require equal token consumption, because prompt overhead and response length are properties of the interface under test; they require identical operating limits and accounting rules.
+Comparing two output interfaces requires holding the model weights, sampling settings, task snapshot, acceptance checks, and invocation deadline fixed while varying only the interface itself. At the single-call boundary, the invocation deadline acts as an admission filter: a whole-file format that times out before emitting a `COMPLETED` response, or a localized diff that fails to parse or match its anchor, stays in the denominator of all initiated calls rather than being dropped or granted free retries.
 
 ::: {.column-margin .margin-pointer}
-↪ Matched-budget comparison of complete agent policies, charging every initiated trial to the cost per accepted task, is developed in @sec-vol3-evaluation-matched-budgets.
+↪ Matched-budget comparison of complete agent policies, including task-level retries and cohort cost per accepted task, is developed in @sec-vol3-evaluation-matched-budgets.
 :::
 
-Two deadlines bound the comparison. The invocation deadline ends when the runtime receives and normalizes the model's response. The task deadline also covers parsing, patching, compilation, and tests, and every retry, unparsable output, and failing run draws against it. A benchmark that grants free retries after malformed responses therefore subsidizes the brittle interface.
-
-The harness also records each intermediate stage separately from final acceptance (@tbl-vol3-interface-evaluation). Every initiated trial stays in the denominator of the top-level success rate, because discarding unparsable responses or timed-out calls inflates reported accuracy. Conditional rates, such as the share of applied edits that pass tests, remain useful diagnostics when they state their filter explicitly.
+Because a single aggregate pass rate blurs why an interface failed, the call record tracks each stage from invocation status through applicability to task acceptance (@tbl-vol3-interface-evaluation). Recording each stage separately prevents a high schema parse rate from hiding anchor mismatches, deadline overruns, or unverified patches.
 
 | Measurement         | What the trial records                                                                       | What it does not establish                                 |
 |:--------------------|:---------------------------------------------------------------------------------------------|:-----------------------------------------------------------|
@@ -1165,8 +1167,6 @@ The harness also records each intermediate stage separately from final acceptanc
 | Acceptance evidence | Results of the same required checks on the resulting artifact                                | Correctness beyond the checks' coverage                    |
 | Resource use        | All calls and checks charged to the trial, including failed attempts                         | A benefit unless accepted outcomes justify the expenditure |
 : **Interface evaluation measurements**: Distinct observations prevent a formatting improvement from being mistaken for a task-level improvement. The same task fixtures, acceptance standard, and resource ceilings govern each design. {#tbl-vol3-interface-evaluation tbl-colwidths="[23,39,38]"}
-
-Latency measurements also need their serving conditions. Cache hits, batching contention, and queueing change observed wall-clock time at fixed prompt and completion lengths, so a few favorable measurements during quiet periods do not establish deadline reliability; tail latency decides deadline violations in shared clusters [@dean2013tail]. The engineering question is whether a representation leaves enough headroom under the tail of the latency distribution to generate and validate a candidate fix.
 
 ### Choosing an edit format under a deadline {#sec-vol3-foundation-model-deadline-representation-choice}
 

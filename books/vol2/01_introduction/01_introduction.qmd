@@ -157,50 +157,35 @@ Tracing that progression starts between 2012 and the mid-2020s, when public and 
 #| echo: false
 #| label: gpt4-training-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-4 TRAINING AND RELIABILITY
+# │ GPT-4 TRAINING SCALE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-vol2-introduction-scale-moment
+# │ Context: @sec-vol2-introduction-scale-moment, @sec-vol2-introduction-reliability-gap
 # │
-# │ Goal: Quantify GPT-4 training scale and failure frequency.
-# │ Show: illustrative ~25k-GPU, 100-day scenario; ~1 failure every 2 hours.
-# │ How: cluster_mtbf_hours = calc_mtbf_cluster(gpu_mtbf_hours, num_gpus).
+# │ Goal: Pin the illustrative GPT-4-class cluster scale constants.
+# │ Show: illustrative ~25k-GPU, 100-day scenario.
+# │ How: Models.Language.GPT4 training reference counts.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, Systems
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_int, fmt_time
-from mlsysim.physics import calc_mtbf_cluster
+from mlsysim import Models
+from mlsysim.fmt import check, fmt_count, fmt_time
 
 class Gpt4TrainingScenario:
-    """Namespace for GPT-4 cluster reliability statistics."""
+    """Namespace for GPT-4-class cluster scale anchors."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     num_gpus = Models.Language.GPT4.training_accelerators_ref.to(count).magnitude
     gpu_days = Models.Language.GPT4.training_days_ref.to(day).magnitude
-    hours_per_year = HOURS_PER_YEAR
-
-    # Systems.Reliability.Gpu.mttf_hours is the per-GPU MTTF; dividing it by N gives the system MTBF
-    # (convention: MTTF per component, MTBF per system).
-    gpu_mtbf_hours = Systems.Reliability.Gpu.mttf_hours
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # calc_mtbf_cluster returns a Pint quantity; this cell works in scalar hours.
-    cluster_mtbf_hours = calc_mtbf_cluster(gpu_mtbf_hours, num_gpus).to("hour").magnitude
-    cluster_failures_per_day = HOURS_PER_DAY / cluster_mtbf_hours
-    annual_failures = num_gpus * (hours_per_year / gpu_mtbf_hours)
+    # No derived values: formats registry scale references directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(cluster_mtbf_hours < 3, f"MTBF should be < 3 hours for 25k GPUs, got {cluster_mtbf_hours:.1f}")
+    check(num_gpus == 25000, f"Expected 25,000 GPUs in GPT-4 scenario, got {num_gpus}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    gpt4_gpus_str = fmt_count(num_gpus, label="GPU")
     gpt4_gpus_approx_str = fmt_count(num_gpus, label="GPU", approx=True)
     gpt4_gpus_count_str = fmt_count(num_gpus)  # prose attaches "-GPU" as a modifier
-    gpt4_days_str = fmt_time(gpu_days, 'day', precision=0, style='word')
     gpt4_days_approx_str = fmt_time(gpu_days, 'day', precision=0, style='word', approx=True)
-    cluster_fail_day_str = fmt_int(cluster_failures_per_day)
-    mtbf_hours_str = fmt_time(cluster_mtbf_hours, 'hour', precision=0, commas=True, style='word')
-    gpu_mtbf_hours_str = fmt_time(gpu_mtbf_hours, 'hour', precision=0, commas=True, style='word')
-    hw_name_str = MarkdownStr(Models.Language.GPT4.training_hardware_label)
 ```
 
 ```{python}
@@ -345,7 +330,6 @@ class Gpt3TrainingScenario:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params_b = params / BILLION
-    gradient_q = params * BYTES_FP32  # FP32 gradients
     training_accelerators = training_accelerators_q.to(count).magnitude
     achieved_rate_q = Scenarios.Gpt3PublishedRun.achieved_rate  # total compute over GPUs x days
     mfu = Scenarios.Gpt3PublishedRun.peak_fraction  # achieved / V100 peak
@@ -359,7 +343,6 @@ class Gpt3TrainingScenario:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
     gpt3_training_ops_str = fmt_sci_flops(ops * flop)
-    gpt3_gradient_gb_str = fmt_memory(gradient_q, unit=GB, precision=0, commas=False)
     gpt3_accelerators_str = fmt_count(training_accelerators, label=f"{hw_label} GPU", plural_label=f"{hw_label} GPUs")
     gpt3_days_str = fmt_time(round(training_days_q.to(day).magnitude), day, precision=0, style='word')
     gpt3_rate_str = fmt_flop_rate(achieved_rate_q, unit=TFLOPs / second, precision=1, commas=False)
@@ -802,20 +785,10 @@ At fleet scale, the binding constraint may shift from local silicon to the netwo
 
 :::
 
-At the scale of thousands of GPUs, failure modes appear that a single GPU never encounters. A network partition (a fault that splits the fleet into groups that cannot reach one another) can leave a synchronous job hung at a collective (an operation, such as a gradient exchange, that every worker must join) until a timeout aborts it, and in loosely synchronized designs it can let groups of workers drift apart. Stragglers\index{Straggler!thermal throttling} (workers that process data slower than peers due to hardware variation or thermal throttling) can bottleneck entire training runs. Even infrequent component failures accumulate across a large fleet, so long training jobs must expect interruptions.[^fn-failure-rates-fleet] Systems must preserve recoverable state frequently enough to bound the work lost at each interruption.
-
-[^fn-failure-rates-fleet]: **Hardware failure rates at scale**\index{Failure rate!fleet scale}: The arithmetic below uses an assumed per-GPU mean time to failure and independent failures to illustrate how interruption frequency grows with fleet size. Production job interruptions include software, networking, and maintenance as well as accelerator faults. Meta's Llama 3 report provides an observed example of this broader interruption category [@dubey2024llama]; it does not establish a universal annual GPU failure rate.
-
-::: {.column-margin}
-![](images/svg/vol2_introduction_mtbf_ladder.svg){width="100%" fig-alt="Two horizontal slate bars on a log scale: one GPU with a mean time to failure of 50,000 hours and a 25,000-GPU job with a mean time between failures of 2 hours."}
-
-*A 25,000-GPU job fails 25,000 times as often as one GPU.*
-:::
-
-The interruption cadence follows from simple arithmetic. Consider a hypothetical GPT-4-class training run on `{python} Gpt4TrainingScenario.hw_name_str` hardware, a cluster of `{python} Gpt4TrainingScenario.gpt4_gpus_str` running for `{python} Gpt4TrainingScenario.gpt4_days_str`, values that follow a third-party estimate [@semianalysisGPT4] rather than an OpenAI disclosure [@openai2023gpt4]. With an assumed per-GPU mean time to failure (MTTF)\index{MTTF!per component} of `{python} Gpt4TrainingScenario.gpu_mtbf_hours_str` and independent, exponentially distributed GPU lifetimes, the system mean time between failures (MTBF)\index{MTBF!system} is the per-GPU MTTF divided by the GPU count, about `{python} Gpt4TrainingScenario.mtbf_hours_str`, or roughly `{python} Gpt4TrainingScenario.cluster_fail_day_str` interruptions per day of operation.
+At the scale of thousands of GPUs, failure modes appear that a single GPU never encounters. A network partition (a fault that splits the fleet into groups that cannot reach one another) can leave a synchronous job hung at a collective (an operation, such as a gradient exchange, that every worker must join) until a timeout aborts it, and in loosely synchronized designs it can let groups of workers drift apart. Stragglers\index{Straggler!thermal throttling} (workers that process data slower than peers due to hardware variation or thermal throttling) can bottleneck entire training runs. Even infrequent component failures accumulate across a large fleet, because the interruption rate of a tightly coupled series job grows with fleet size so long runs must expect routine failures.
 
 ::: {.column-margin .margin-pointer}
-↪ The failure-rate arithmetic that turns a per-device MTTF into a job's interruption cadence, checked against production failure records, is developed in @sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef.
+↪ The failure-rate arithmetic that turns a per-device mean time to failure (MTTF) into a job's interruption cadence, checked against production failure records, is developed in @sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef.
 :::
 
 ```{python}
@@ -863,7 +836,7 @@ class Llama3PretrainingRecord:
     hours_per_interruption_str = fmt_time(round(hours_per_interruption), 'hour', precision=0, style='word')
 ```
 
-Production runs show a similar cadence. Meta's Llama 3 405B pretraining on `{python} Llama3PretrainingRecord.llama3_gpus_str` recorded `{python} Llama3PretrainingRecord.unexpected_interruptions_str` unexpected interruptions over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot, about one every `{python} Llama3PretrainingRecord.hours_per_interruption_str`, from software, network, and host faults as well as GPU faults [@dubey2024llama]. At that rate, a job that saved its state only every few hours would often be interrupted before its next save, and manual restart cannot keep pace, so recovery must be automated and designed into the system from the outset (@sec-fault-tolerance-reliability-recovery-automation-pipeline follows how this run automated recovery).
+Production runs confirm this cadence. Meta's Llama 3 405B pretraining on `{python} Llama3PretrainingRecord.llama3_gpus_str` recorded `{python} Llama3PretrainingRecord.unexpected_interruptions_str` unexpected interruptions over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot, about one every `{python} Llama3PretrainingRecord.hours_per_interruption_str`, from software, network, and host faults as well as GPU faults [@dubey2024llama]. At that rate, a job that saved its state only every few hours would often be interrupted before its next save, and manual restart cannot keep pace, so recovery must be automated and designed into the system from the outset (@sec-fault-tolerance-reliability-recovery-automation-pipeline follows how this run automated recovery).
 
 ```{python}
 #| echo: false
@@ -1083,44 +1056,39 @@ On a single GPU, a dense training step keeps its gradients in local memory, so m
 #| echo: false
 #| label: gpt3-communication-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-3 COMMUNICATION STATS
+# │ GPT-3 GRADIENT FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-introduction-communication-becomes-dominant-e1b6
 # │
-# │ Goal: Quantify GPT-3 gradient synchronization overhead.
-# │ Show: ~175B parameters; ~700 GB gradient (FP32).
-# │ How: pulling constants from mlsysim.core.units.
+# │ Goal: Pin GPT-3 FP32 and FP16 gradient tensor footprints.
+# │ Show: 175B parameters; 700 GB FP32 / 350 GB FP16 gradients.
+# │ How: Models.Language.GPT3.parameters × element byte width.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import assert_qty_close, check, fmt, fmt_memory, fmt_params
+from mlsysim.fmt import assert_qty_close, fmt_memory, fmt_params
 
 class Gpt3CommunicationScenario:
-    """GPT-3 gradient sync statistics."""
+    """GPT-3 gradient footprint statistics."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     params_q = Models.Language.GPT3.parameters
     params = params_q.to(param).magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    params_b = params / BILLION
-    gradient_q = params * BYTES_FP32  # FP32 gradients
+    gradient_fp32_q = params * BYTES_FP32
+    gradient_fp16_q = params * BYTES_FP16
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(params_b == 175, f"GPT-3 should be 175B params, got {params_b}")
-    assert_qty_close(gradient_q, 700, GB, message="GPT-3 gradient size should be 700 GB")
+    assert_qty_close(gradient_fp32_q, 700, GB, message="GPT-3 FP32 gradient size should be 700 GB")
+    assert_qty_close(gradient_fp16_q, 350, GB, message="GPT-3 FP16 gradient size should be 350 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
-    gpt3_gradient_gb_str = fmt_memory(gradient_q, unit=GB, precision=0, commas=False)
+    gpt3_gradient_fp32_gb_str = fmt_memory(gradient_fp32_q, unit=GB, precision=0, commas=False)
+    gpt3_gradient_fp16_gb_str = fmt_memory(gradient_fp16_q, unit=GB, precision=0, commas=False)
 ```
 
-::: {.column-margin}
-![](images/svg/vol2_introduction_margin_001.svg){width="100%" fig-alt="Three horizontal bars on one linear scale: a blue bar for the 700 GB FP32 gradient, a violet ring-traffic bar for FP32 twice as long and marked about 2×, with a white dashed tick at one gradient length, and a violet ring-traffic bar for FP16 the same length as the gradient, marked about 1×."}
-
-*Ring AllReduce moves about twice the gradient per step; 16-bit gradients halve it.*
-:::
-
-In distributed data-parallel training, that inter-server exchange synchronizes gradients across workers after each batch. For a model with `{python} Gpt3CommunicationScenario.gpt3_params_b_str` parameters, FP32 gradients occupy about `{python} Gpt3CommunicationScenario.gpt3_gradient_gb_str` before any collective algorithm is applied. Ring AllReduce arranges the AllReduce exchange among neighbors in a logical ring. With $\DeviceCount$ workers, each worker sends roughly $2(\DeviceCount-1)/\DeviceCount$ times the gradient tensor size and receives the same amount across the reduction and distribution phases (@sec-communication-collective-operations-collective-operations-ring-allreduce-ffce derives this factor). For large $\DeviceCount$ the factor approaches two, so each worker moves about twice the FP32 gradient per step, and half that, about `{python} Gpt3CommunicationScenario.gpt3_gradient_gb_str`, when mixed-precision training exchanges 16-bit gradients. Network traffic therefore depends on precision, worker count, collective implementation, and partitioning. On slower interconnects or partitions with little computation per communicated byte, it can consume a large fraction of each iteration rather than a negligible one. Example \ref{exmp-introduction-coordination-energy-tax} later prices the gradient exchange of the 175B reference job in seconds per step.
+In distributed data-parallel training, that inter-server exchange synchronizes gradients across workers after each batch: for a `{python} Gpt3CommunicationScenario.gpt3_params_b_str`-parameter model, gradients occupy `{python} Gpt3CommunicationScenario.gpt3_gradient_fp32_gb_str` in FP32 or `{python} Gpt3CommunicationScenario.gpt3_gradient_fp16_gb_str` in FP16. A bandwidth-optimal gradient exchange moves roughly twice the gradient size per worker across the fabric for large worker counts (@sec-communication-collective-operations-collective-operations-ring-allreduce-ffce derives the Ring AllReduce schedule and its $2(\DeviceCount-1)/\DeviceCount$ traffic factor), so on slower interconnects or partitions with little computation per communicated byte, network traffic can consume a large share of each iteration. Example \ref{exmp-introduction-coordination-energy-tax} later prices the gradient exchange of the 175B reference job in seconds per step.
 
 ::: {.column-margin .margin-pointer}
 ↪ The $\MessageStartupLatency$-$\LinkBandwidth$ communication model, with the per-interconnect latency and bandwidth parameters that turn a link's specifications into a predicted transfer cost, is developed in @sec-appdx-comm-foundations-alpha-beta.
@@ -2495,7 +2463,7 @@ Scaling laws set how much work a frontier run must perform, but a cluster sized 
 
 ### The reliability gap {#sec-vol2-introduction-reliability-gap}
 
-A server node that is unavailable for less than an hour a year seems dependable in isolation, yet an unreplicated synchronous job spanning `{python} Gpt4TrainingScenario.gpt4_gpus_count_str` GPUs can advance only while every required device is healthy at the same instant. This divergence opens the **reliability gap**\index{Reliability gap!definition}: high component reliability in isolation does not ensure that every component required by an unreplicated job will be available simultaneously. The scale moment measured the gap as a rate, how often the job is interrupted; availability measures it as a probability, how likely it is that every required component is up at a given instant. Under the model of independent devices with identical constant failure rates, the interruption rate grows linearly with device count, while the probability of simultaneous availability falls exponentially. For an unreplicated job of any size, @eq-reliability-gap multiplies the component availabilities under an independence assumption to give the probability that all required components are available at the same instant ($\JobAvailability$):
+A server node that is unavailable for less than an hour a year seems dependable in isolation, yet an unreplicated synchronous job spanning `{python} Gpt4TrainingScenario.gpt4_gpus_count_str` GPUs can advance only while every required device is healthy at the same instant. This divergence opens the **reliability gap**\index{Reliability gap!definition}: high component reliability in isolation does not ensure that every component required by an unreplicated job will be available simultaneously. The scale moment observed the gap operationally as routine job interruptions every few hours; availability expresses the same vulnerability as a probability, how likely it is that every required component is up at a given instant. For an unreplicated job of any size, @eq-reliability-gap multiplies the component availabilities under an independence assumption to give the probability that all required components are available at the same instant ($\JobAvailability$):
 
 $$ \JobAvailability= (\ComponentAvailability)^{\RequiredComponentCount}$$ {#eq-reliability-gap}
 
@@ -3388,7 +3356,7 @@ An accelerator upgrade that changes only arithmetic throughput shrinks the $\Iro
 
 **Pitfall**: *Assuming that reliable components make a reliable job.*
 
-A per-GPU MTTF of `{python} Gpt4TrainingScenario.gpu_mtbf_hours_str` describes a part that rarely fails. A synchronous job, however, needs all of its parts at once. As @sec-vol2-introduction-scale-moment showed, a job spanning `{python} Gpt4TrainingScenario.gpt4_gpus_str` has an MTBF of about `{python} Gpt4TrainingScenario.mtbf_hours_str`, or roughly `{python} Gpt4TrainingScenario.cluster_fail_day_str` interruptions per day. Component reliability characterizes one part; the reliability gap (@sec-vol2-introduction-reliability-gap) characterizes the job, whose availability decays exponentially with the number of parts it requires simultaneously. Recovery practices that suit a single machine, such as manual restart and infrequent checkpoints, fail at fleet scale even though no individual part has become less reliable.
+High single-component reliability describes one part in isolation, whereas a synchronous job needs every required component healthy at the same instant. Under the reliability gap (@eq-reliability-gap in @sec-vol2-introduction-reliability-gap), simultaneous job availability decays exponentially with the number of required components, falling to `{python} ReliabilityGap.availability_1k_pct_str` across `{python} ReliabilityGap.n_small_str` required nodes even at `{python} ReliabilityGap.node_availability_pct_str` per node; @sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef develops the corresponding interruption-rate arithmetic. Recovery practices that suit a single machine, such as manual restart and infrequent checkpoints, fail at fleet scale even though no individual part has become less reliable.
 
 :::
 

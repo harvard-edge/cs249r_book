@@ -3,7 +3,7 @@ number-offset: [14]
 quiz: responsible_engr_quizzes.json
 concepts: responsible_engr_concepts.yml
 engine: jupyter
-notation-local: [\AdjacentNeighboringDataset, \AdversarialPenaltyWeight, \AdversaryLoss, \AttributionFeatureCount, \ClassificationThreshold, \DebiasingTotalLoss, \DisadvantagedGroupClassificationThreshold, \EncoderLatentRepresentation, \GaussianDistribution, \GradientClippingNorm, \MechanismOutputSet, \ModelScore, \NeighboringDataset, \NormalizedMetricBaseline, \PredictedDecision, \PredictedProtectedAttribute, \PrivacyAdditiveSlack, \PrivacyBudget, \PrivacyNoiseMultiplier, \ProtectedAttribute, \ProtectedGroupMembership, \RandomSampleCollectionSize, \RandomizedMechanism, \SubgroupSampleSize, \TaskLoss, \TrueOutcome, \TrueOutcomeLevel]
+notation-local: [\AdjacentNeighboringDataset, \AdversarialPenaltyWeight, \AdversaryLoss, \AttributionFeatureCount, \ClassificationThreshold, \DebiasingTotalLoss, \DisadvantagedGroupClassificationThreshold, \EncoderLatentRepresentation, \GaussianDistribution, \GradientClippingNorm, \HostPower, \MechanismOutputSet, \ModelScore, \NeighboringDataset, \NormalizedMetricBaseline, \PredictedDecision, \PredictedProtectedAttribute, \PrivacyAdditiveSlack, \PrivacyBudget, \PrivacyNoiseMultiplier, \ProtectedAttribute, \ProtectedGroupMembership, \RandomSampleCollectionSize, \RandomizedMechanism, \SubgroupSampleSize, \TaskLoss, \TrueOutcome, \TrueOutcomeLevel]
 ---
 
 # Responsible Engineering {#sec-responsible-engineering}
@@ -2492,7 +2492,72 @@ Cost, energy, and emissions are also distinct measurements. An optimization that
 
 The DLRM accounting in @tbl-tco-summary shows how lopsided the carbon split can be. Under its service-demand assumptions, inference emits `{python} TCOSummary.carbon_train_mult_str` as much modeled accelerator CO~2~ as all `{python} TCOCalc.t_cycles_str` training cycles combined, so for a service of this kind the serving path, not the training run, is where carbon reductions have leverage. Efficiency optimization and environmental responsibility align when measured lifecycle energy and emissions fall for the required workload and quality target. Lifecycle assessment extends that measurement from hardware manufacture through decommissioning, and carbon-aware scheduling\index{Carbon-aware scheduling!lower-carbon times and regions} acts on grid carbon intensity by shifting batch jobs to lower-carbon hours or regions.
 
-The same physical quantities that govern performance also affect responsibility. Data movement and computation contribute to chip-level energy, while data-center emissions additionally depend on utilization, facility overhead, grid intensity, and embodied impacts. Pareto analysis applies to fairness, latency, and carbon alike, and the first question is always whether the current design lies on the frontier, because a dominated design can improve several objectives at once. *Responsible engineering extends the constrained optimization problem this book has been teaching to objectives that include societal impact alongside throughput and latency.*
+The same physical quantities that govern performance also affect responsibility. Data movement and computation contribute to chip-level energy, while data-center emissions additionally depend on utilization, facility overhead, grid intensity, and embodied impacts. Converting a hardware efficiency gain into emissions shows why operational and embodied terms must be weighed together: in @sec-hardware-acceleration, a hypothetical NPU-equipped server trims single-server serving energy from `1.25 J` to `0.25 J` per completed request relative to a CPU server at matched accuracy and latency. Example \ref{exmp-responsible-engr-silicon-carbon} translates that per-request energy margin into annual operational CO~2~ avoided at US average grid intensity.
+
+```{python}
+#| echo: false
+#| label: silicon-carbon-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SPECIALIZED SILICON ANNUAL OPERATIONAL CARBON COMPARISON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-responsible-engineering-environmental-impact-0292
+# │          (relocated Step 3 CO2 conversion from Ch 11 hardware comparison).
+# │
+# │ Goal:    Convert single-server CPU vs. NPU energy per request into annual
+# │          operational CO2 avoided at US average grid carbon intensity.
+# │ Show:    Annual request volume of one NPU-equipped server at 80 percent
+# │          operating headroom, annual energy saved (kWh), grid intensity,
+# │          and annual operational CO2 avoided (metric tons).
+# │ How:     E_saved = (e_cpu - e_npu) * N_req_year; CO2 = E_saved * CI.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Infrastructure, HOURS_PER_DAY, DAYS_PER_YEAR
+from mlsysim.core.units import watt, second, hour, joule, kWh, kg, metric_ton
+from mlsysim.fmt import check, fmt_count, fmt_energy, fmt_carbon_intensity, fmt_emissions, fmt_percent
+
+class SiliconCarbonCalc:
+    """Annual operational CO2 difference for one NPU-equipped server's workload."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    cpu_power = 100 * watt  # hypothetical CPU server wall power (Ch 11)
+    npu_power = 200 * watt  # hypothetical NPU-equipped server wall power (Ch 11)
+    cpu_rate = 100 / second  # useful requests/s at latency target
+    npu_rate = 1000 / second  # useful requests/s at matched target
+    operating_fraction = 0.8  # capacity headroom policy
+    seconds_per_year = (DAYS_PER_YEAR * HOURS_PER_DAY * hour).to(second)
+    carbon_intensity = Infrastructure.Grids.US_Avg.carbon_intensity_kg_kwh * kg / kWh
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    cpu_j_per_req = (cpu_power / (cpu_rate * operating_fraction)).to(joule)
+    npu_j_per_req = (npu_power / (npu_rate * operating_fraction)).to(joule)
+    energy_saved_per_req = cpu_j_per_req - npu_j_per_req
+    annual_requests = (npu_rate * operating_fraction * seconds_per_year).to_base_units().magnitude
+    annual_energy_saved = (energy_saved_per_req * annual_requests).to(kWh)
+    annual_co2_saved = (annual_energy_saved * carbon_intensity).to(metric_ton)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(cpu_j_per_req.to(joule).magnitude - 1.25) < 1e-9, "Expected 1.25 J/req for CPU server.")
+    check(abs(npu_j_per_req.to(joule).magnitude - 0.25) < 1e-9, "Expected 0.25 J/req for NPU server.")
+    check(25e9 < annual_requests < 26e9, f"Unexpected annual request volume: {annual_requests}")
+    check(2.0 * metric_ton < annual_co2_saved < 3.5 * metric_ton, f"Unexpected annual CO2 saved: {annual_co2_saved}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    operating_fraction_pct_str = fmt_percent(operating_fraction, precision=0, style='prose')
+    cpu_j_str = fmt_energy(cpu_j_per_req, unit=joule, precision=2)
+    npu_j_str = fmt_energy(npu_j_per_req, unit=joule, precision=2)
+    delta_j_str = fmt_energy(energy_saved_per_req, unit=joule, precision=0)
+    annual_requests_str = fmt_count(annual_requests, scale="billion", precision=1, commas=False, scale_style="word")
+    annual_energy_saved_kwh_str = fmt_energy(annual_energy_saved, unit=kWh, precision=0, commas=True)
+    carbon_intensity_str = fmt_carbon_intensity(carbon_intensity, unit=kg / kWh, precision=3)
+    annual_co2_saved_str = fmt_emissions(annual_co2_saved, unit=metric_ton, precision=1, commas=False)
+```
+
+::: {#exmp-responsible-engr-silicon-carbon .callout-example title="Operational carbon payoff of specialized silicon"}
+
+Take the single-server serving comparison from @sec-hardware-acceleration: at `{python} SiliconCarbonCalc.operating_fraction_pct_str` operating headroom, the CPU server uses `{python} SiliconCarbonCalc.cpu_j_str` per completed request while the NPU-equipped server uses `{python} SiliconCarbonCalc.npu_j_str`, saving `{python} SiliconCarbonCalc.delta_j_str` on every request. Over one year of sustained operation at that headroom, a single NPU-equipped server completes `{python} SiliconCarbonCalc.annual_requests_str` requests, cutting IT electricity use by `{python} SiliconCarbonCalc.annual_energy_saved_kwh_str` relative to serving the same volume on CPUs. At the US grid average carbon intensity of `{python} SiliconCarbonCalc.carbon_intensity_str`, that single-server operational margin avoids `{python} SiliconCarbonCalc.annual_co2_saved_str` of CO~2~ per year before facility PUE is included. Whether upgrading existing hardware lowers total lifecycle emissions then depends on whether the cumulative operational savings over the remaining service life exceed the embodied manufacturing emissions of the new accelerator.
+
+:::
+
+Pareto analysis applies to fairness, latency, and carbon alike, and the first question is always whether the current design lies on the frontier, because a dominated design can improve several objectives at once. *Responsible engineering extends the constrained optimization problem this book has been teaching to objectives that include societal impact alongside throughput and latency.*
 
 Training carbon still matters at frontier scale, even though serving dominates a high-traffic service such as DLRM, because a single frontier run is large enough to count on its own. A scale calculation for training a large foundation model shows how large that term can be. Under the grid assumption of napkin math \ref{nbk-responsible-engr-carbon-cost-scale}, one such run exceeds a hundred passenger-car years of emissions (see the margin).
 
@@ -2568,6 +2633,115 @@ class CarbonScaleCalc:
 **Systems insight**: Under this training-energy scenario, the operational emissions equal the assumed annual emissions of `{python} CarbonScaleCalc.cars_eq_str` passenger cars. A 1 percent reduction in total training energy under the same grid mix would remove the equivalent of about `{python} CarbonScaleCalc.one_percent_improvement_cars_str` taken off the road for a year.
 
 ::::
+
+The same energy-to-carbon link turns training utilization into an environmental lever on a single multi-GPU server. Because accelerators draw most of their power whenever a job holds them, doubling sustained hardware utilization $\EfficiencyHw$ at constant node power halves both execution time $\TrainingTime$ and total training electricity $\TotalEnergy$. Napkin math \ref{nbk-responsible-engr-training-carbon-efficiency} works that utilization dividend on a single eight-H100 node.
+
+```{python}
+#| echo: false
+#| label: training-carbon-efficiency-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING CARBON EFFICIENCY ON A SINGLE 8-H100 NODE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-responsible-engineering-environmental-impact-0292
+# │          (relocated training carbon notebook from Ch 08, harmonized to
+# │          single-node 8-H100 Vol I scope).
+# │
+# │ Goal:    Quantify single-node training energy, household-month equivalence,
+# │          and the carbon dividend of doubling hardware utilization.
+# │ Show:    Run time, modeled node energy (kWh), household-months, and energy
+# │          and CO2 avoided when doubling sustained MFU.
+# │ How:     T = 6*P*D / (MFU * R_peak * N); E = (N*P_gpu + P_host) * T;
+# │          CO2_saved = (E / 2) * CI.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Infrastructure, Literature, Models, Systems
+from mlsysim import BILLION, HOURS_PER_DAY, SEC_PER_HOUR
+from mlsysim.core.units import param, flop, TFLOP, watt, second, hour, kWh, kilogram, metric_ton
+from mlsysim.fmt import (
+    check,
+    fmt,
+    fmt_count,
+    fmt_emissions,
+    fmt_energy,
+    fmt_flop_rate,
+    fmt_int,
+    fmt_math,
+    fmt_power,
+    fmt_time,
+)
+
+class TrainingCarbonEfficiency:
+    """Single-node 8-H100 training energy and utilization carbon dividend."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    model = Models.Language.Llama2_7B
+    params = model.parameters.to(param).magnitude
+    tokens = 50 * BILLION  # illustrative 50B-token continued-pretraining scenario
+    scaling_factor = Literature.Chinchilla.ComputeConstant
+    sustained_flops = Hardware.Cloud.H100.compute.peak_flops * Literature.Training.MfuHigh
+    num_gpus = Systems.Nodes.DGX_H100.accelerators_per_node
+    gpu_tdp = Hardware.Cloud.H100.tdp
+    host_cpu_tdp = 200 * watt  # scenario assumption: host CPU power
+    us_grid = Infrastructure.Grids.US_Avg
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    total_flops = scaling_factor * params * tokens
+    time_seconds = total_flops / (sustained_flops.to(flop / second).magnitude * num_gpus)
+    time_hours = time_seconds / SEC_PER_HOUR
+    time_days = time_hours / HOURS_PER_DAY
+
+    node_power = num_gpus * gpu_tdp + host_cpu_tdp
+    energy = (node_power * time_hours * hour).to(kWh)
+    energy_saved = energy / 2
+    co2_saved = (energy_saved * us_grid.carbon_intensity_kg_kwh * kilogram / kWh).to(metric_ton)
+    household_months = energy.to(kWh).magnitude / 900  # US average ~900 kWh/month
+
+    _flops_sci = f"{total_flops:.1e}"
+    _flops_mantissa = float(_flops_sci.split("e+")[0])
+    _flops_exp = _flops_sci.split("e+")[1]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(num_gpus == 8, f"Expected single 8-GPU node, got {num_gpus}")
+    check(5.0 < time_days < 7.0, f"Expected ~6 days on 8 H100s, got {time_days:.2f}")
+    check(700 < energy.to(kWh).magnitude < 950, f"Unexpected node energy: {energy}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    params_b_str = fmt_count(params, scale='B', commas=False, scale_style='word')
+    tokens_str = fmt_count(tokens, scale='B', commas=False, scale_style='word')
+    flops_mantissa_str = fmt(_flops_mantissa, precision=1, commas=False)
+    flops_exp_str = fmt_int(_flops_exp, commas=False)
+    flops_eqn_str = fmt_math(f"{flops_mantissa_str} \\times 10^{{{flops_exp_str}}}")
+    sustained_tflop_per_s_str = fmt_flop_rate(
+        round(sustained_flops.to(TFLOP / second).magnitude) * TFLOP / second,
+        unit=TFLOP / second,
+        precision=0,
+        commas=False,
+    )
+    num_gpus_str = fmt_count(num_gpus, commas=False, label="GPU")
+    gpu_tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
+    host_cpu_tdp_w_str = fmt_power(host_cpu_tdp, unit=watt, precision=0, commas=False)
+    time_days_str = fmt_time(time_days, 'day', precision=1, commas=False, style='word')
+    time_hours_str = fmt_time(round(time_hours), 'hour', precision=0, commas=False, style='word')
+    energy_kwh_str = fmt_energy(round(energy.to(kWh).magnitude, -1) * kWh, unit=kWh, precision=0, commas=True)
+    energy_saved_kwh_str = fmt_energy(round(energy_saved.to(kWh).magnitude, -1) * kWh, unit=kWh, precision=0, commas=True)
+    co2_saved_kg_str = fmt_emissions(round(co2_saved.to(kilogram).magnitude) * kilogram, unit=kilogram, precision=0, commas=False)
+    household_months_str = fmt_time(household_months, 'month', precision=1, commas=False, style='word')
+```
+
+::: {#nbk-responsible-engr-training-carbon-efficiency .callout-notebook title="The utilization dividend in training carbon"}
+
+**Context**: On a single eight-accelerator server, training energy equals node power multiplied by training time:
+
+1.  **Workload**: Continued pretraining of a `{python} TrainingCarbonEfficiency.params_b_str`-parameter model for `{python} TrainingCarbonEfficiency.tokens_str` tokens.
+2.  **Compute**: $\Operations \approx$ `{python} TrainingCarbonEfficiency.flops_eqn_str`.
+3.  **Efficiency**: `{python} TrainingCarbonEfficiency.sustained_tflop_per_s_str` sustained per H100 (`{python} TrainingCarbonEfficiency.gpu_tdp_w_str` thermal design power).
+4.  **Execution time**: $\TrainingTime \approx$ `{python} TrainingCarbonEfficiency.time_days_str` (`{python} TrainingCarbonEfficiency.time_hours_str`) on `{python} TrainingCarbonEfficiency.num_gpus_str`.
+5.  **Energy footprint**: $\TotalEnergy = (\AcceleratorCount \cdot \DevicePower + \HostPower) \cdot \TrainingTime$ evaluates to (`{python} TrainingCarbonEfficiency.num_gpus_str` $\times$ `{python} TrainingCarbonEfficiency.gpu_tdp_w_str` + `{python} TrainingCarbonEfficiency.host_cpu_tdp_w_str`) $\times$ `{python} TrainingCarbonEfficiency.time_hours_str` $\approx$ `{python} TrainingCarbonEfficiency.energy_kwh_str`.
+
+**Impact**: Under constant modeled GPU and host-CPU power, this single-node subtotal equals `{python} TrainingCarbonEfficiency.household_months_str` of average US household electricity use. Thermal design power is a modeling input rather than measured draw, and memory, storage, networking, and facility PUE are excluded from this subtotal.
+
+**Systems lesson**: Doubling sustained hardware utilization $\EfficiencyHw$ at constant node power halves both execution time $\TrainingTime$ and total energy $\TotalEnergy$, saving roughly `{python} TrainingCarbonEfficiency.energy_saved_kwh_str` of electricity and avoiding `{python} TrainingCarbonEfficiency.co2_saved_kg_str` of CO~2~ under US average grid intensity on just one continued-pretraining run. Because real power varies with load, environmental audits must integrate measured wall power over time ($\TotalEnergy = \int \DevicePower(\TimeInstant)\,d\TimeInstant$) across the full measurement boundary (@sec-benchmarking-power-measurement-boundaries-982c) rather than relying on GPU utilization counters alone.
+
+:::
 
 ::: {#chk-responsible-engr-efficiency-as-responsibility .callout-checkpoint title="Efficiency as responsibility"}
 

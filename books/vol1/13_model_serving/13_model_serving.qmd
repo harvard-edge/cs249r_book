@@ -3,7 +3,7 @@ number-offset: [12]
 quiz: model_serving_quizzes.json
 concepts: model_serving_concepts.yml
 engine: jupyter
-notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyBudget, \BatchingQueueWait, \BatchingWindow, \BatchLatencyEnvelope, \ConversationTurnIndex, \DraftAcceptanceRate, \DraftTokenCount, \FanoutBackendCount, \KernelActiveTime, \LatencyBoundedBatchSize, \LatencySlo, \MaxBatchSize, \NucleusProbabilityMass, \QueueServerCount, \QueueWaitTime, \RecommenderItemCount, \RecommenderUserCount, \RequestResponseTime, \RequestSeenBatchSize, \RequiredServiceRate, \ResponseTimeDistributionFunction, \SharedPrefixLength, \SharedPrefixRequestCount, \TailRequestLatency, \TailRequestSeenBatchSize, \TopTokenSampleCount, \WindowArrivalCount, \WindowArrivalOffset]
+notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyBudget, \BatchingQueueWait, \BatchingWindow, \BatchLatencyEnvelope, \ConversationTurnIndex, \DraftAcceptanceRate, \DraftTokenCount, \KernelActiveTime, \LatencyBoundedBatchSize, \LatencySlo, \MaxBatchSize, \NucleusProbabilityMass, \QueueWaitTime, \RecommenderItemCount, \RecommenderUserCount, \RequestResponseTime, \RequestSeenBatchSize, \RequiredServiceRate, \ResponseTimeDistributionFunction, \SharedPrefixLength, \SharedPrefixRequestCount, \TailRequestLatency, \TailRequestSeenBatchSize, \TopTokenSampleCount, \WindowArrivalCount, \WindowArrivalOffset]
 ---
 
 # Model Serving {#sec-model-serving}
@@ -1734,177 +1734,11 @@ Most of those host-side overheads fall into a gap that Barroso, Patterson, and c
 
 Serving infrastructure operates directly in this killer microseconds regime. Using the representative ranges in @tbl-serving-tax, serialization at 50–500 $\MicroUnitPrefix\text{s}$, dispatch at 10–50 $\MicroUnitPrefix\text{s}$, and data copy at 100–500 $\MicroUnitPrefix\text{s}$ are each individually small. For the `{python} ServingTaxMicrosecondsCalc.inference_ms_str` reference forward pass, however, these named microsecond-scale overheads collectively add about `{python} ServingTaxMicrosecondsCalc.micro_tax_min_pct_str` to `{python} ServingTaxMicrosecondsCalc.micro_tax_max_pct_str` of that forward-pass duration before network and queuing delays are counted. No single overhead justifies optimization in isolation, yet together they determine whether the system meets its SLO.
 
-Reducing this compound overhead requires changing the architecture across the software-hardware interface. When microsecond delays accumulate across serialization, kernel dispatch, and memory copies, isolated optimizations to individual functions yield negligible improvements. Instead, high-performance serving runtimes remove the boundaries themselves. They use zero-copy memory buffers between networking and execution runtimes, maintain persistent CUDA streams to bypass driver dispatch latencies, and migrate preprocessing kernels directly onto the accelerator to avoid intermediate host-device transfers. Eliminating those fixed boundary costs leaves the portion of preprocessing and execution that scales with the dimensions of the input payload itself.
-
-### Resolution and input size trade-offs {#sec-model-serving-resolution-input-size-tradeoffs-155d}
-
-Doubling an image's side length from $224{\times}224$ to $448{\times}448$ quadruples the pixel count that the host must decode and that the convolutional layers must process, making input resolution a primary serving control as well as a model property. Model architectures are often evaluated at fixed resolutions, but the serving runtime must ingest variable client inputs and rescale them before kernel execution. In convolution-dominated vision networks, floating-point operations scale quadratically with spatial dimensions ($\mathcal{O}(\ImageHeight \cdot \ImageWidth)$), whereas static costs (such as weight streaming from accelerator memory and kernel launch overheads) remain invariant. Varying input resolution therefore shifts the arithmetic intensity across the roofline boundary. A compute-bound\index{Compute-bound!resolution scaling} stage slows in proportion to its arithmetic, which grows with pixel count and therefore with the square of the side length. A memory-bound\index{Memory-bound!activation tensors} stage slows in proportion to the bytes it moves, and only the activation part of those bytes grows with pixel count, because the weight bytes stay fixed.
+Reducing this compound overhead requires changing the architecture across the software-hardware interface. When microsecond delays accumulate across serialization, kernel dispatch, and memory copies, isolated optimizations to individual functions yield negligible improvements. Instead, high-performance serving runtimes remove the boundaries themselves. They use zero-copy memory buffers between networking and execution runtimes, maintain persistent CUDA streams to bypass driver dispatch latencies, and migrate preprocessing kernels directly onto the accelerator to avoid intermediate host-device transfers. Eliminating those fixed boundary costs leaves the portion of preprocessing and execution that scales with the dimensions of the input payload itself. For vision services, input resolution directly governs both host decode time and convolutional arithmetic ($\mathcal{O}(\ImageHeight \cdot \ImageWidth)$) while weight bytes remain fixed, so raising image resolution increases modeled arithmetic intensity and shifts kernels deeper into the compute-bound regime of @sec-hardware-acceleration-roofline-model-42ff. Production pipelines therefore treat resolution as a serving control matched to latency and accuracy budgets, either normalizing requests to a fixed target size (such as $224{\times}224$ on mobile versus $512{\times}512$ for diagnostic imaging) or routing inputs across validated resolution profiles with a lightweight front-end classifier when content detail varies widely.
 
 ::: {.column-margin .margin-pointer}
 ↩ The roofline boundary and arithmetic intensity ridge points that separate compute-bound from memory-bound stages are established in @sec-hardware-acceleration-roofline-model-42ff.
 :::
-
-For convolution-dominated, compute-bound models, @eq-resolution-throughput gives a first-order approximation in which throughput scales inversely with resolution squared, comparing two input resolutions $\InputResolution_1$ and $\InputResolution_2$ (image side lengths in pixels):
-$$\frac{\text{Throughput}(\InputResolution_2)}{\text{Throughput}(\InputResolution_1)} = \left(\frac{\InputResolution_1}{\InputResolution_2}\right)^2$$ {#eq-resolution-throughput}
-
-```{python}
-#| echo: false
-#| label: resolution-scaling-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ RESOLUTION SCALING SLOWDOWN
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Resolution and input size tradeoffs narrative
-# │
-# │ Goal: Quantify the relationship between input resolution and latency.
-# │ Show: The quadratic relationship between resolution and computation time.
-# │ How: Calculate theoretical slowdown for doubled resolution.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Datasets
-from mlsysim.fmt import fmt, fmt_multiple, check
-
-class ResolutionScalingCalc:
-    """Quantifies the quadratic relationship between input resolution and inference slowdown."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    IMAGE_DIM_RESNET = Datasets.ImageNet.image_width
-    r1_value = IMAGE_DIM_RESNET  # original resolution
-    r2_value = 2 * IMAGE_DIM_RESNET  # doubled resolution
-    measured_slowdown_factor_value = 3.6  # actual measured slowdown factor
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    theoretical_slowdown_value = (r2_value / r1_value) ** 2
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(theoretical_slowdown_value == 4.0, f"Expected 4.0 theoretical slowdown, got {theoretical_slowdown_value}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    r1_str = fmt(r1_value, precision=0, commas=False)
-    r2_str = fmt(r2_value, precision=0, commas=False)
-    theoretical_slowdown_mult_str = fmt_multiple(round(theoretical_slowdown_value), precision=0, commas=False)
-    measured_slowdown_mult_str = fmt_multiple(measured_slowdown_factor_value, precision=1, commas=False)
-```
-
-```{python}
-#| echo: false
-#| label: resolution-bottleneck-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ RESOLUTION AND COMPUTE BOTTLENECK TABLE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-resolution-bottleneck (Resolution and Compute Bottleneck)
-# │
-# │ Goal: Quantify how input resolution shifts ResNet-50 arithmetic intensity.
-# │ Show: FLOPs and activations grow quadratically while weight traffic is
-# │       fixed, so intensity RISES with resolution (deeper into compute-bound).
-# │ How: Scale registry FLOPs and a 224×224 activation footprint by (R/224)²;
-# │      divide by total traffic (fixed weights + activation reads/writes).
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware
-from mlsysim.core.units import TFLOP, second, GB
-from mlsysim.fmt import fmt_arithmetic_intensity, fmt_memory, fmt_flop_rate, fmt_bandwidth
-
-class ResolutionBottleneckCalc:
-    """Shows that higher resolution raises arithmetic intensity: quadratic FLOPs amortize the fixed weight traffic."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    resnet = Models.Vision.ResNet50
-    base_dim = Datasets.ImageNet.image_width
-    base_flops = resnet.inference_flops
-    weight_bytes = resnet.size_in_bytes(BYTES_FP32)
-    act_224 = 12.5 * MB  # scenario assumption: 224×224 activation footprint
-    act_rw_factor = 2  # scenario assumption: each activation written once, read once
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # FLOPs and activation footprint both scale with (R/224)²; weight traffic
-    # does not. 2026-06-07: replaces hand-typed intensities that DECREASED
-    # with resolution — they implied constant FLOPs, inverting the physics.
-    scale_384 = (384 / base_dim) ** 2
-    scale_512 = (512 / base_dim) ** 2
-    scale_640 = (640 / base_dim) ** 2
-    act_384 = act_224 * scale_384
-    act_512 = act_224 * scale_512
-    act_640 = act_224 * scale_640
-    ai_224_value = (base_flops / (weight_bytes + act_rw_factor * act_224)).to(flop / byte)
-    ai_384_value = (base_flops * scale_384 / (weight_bytes + act_rw_factor * act_384)).to(flop / byte)
-    ai_512_value = (base_flops * scale_512 / (weight_bytes + act_rw_factor * act_512)).to(flop / byte)
-    ai_640_value = (base_flops * scale_640 / (weight_bytes + act_rw_factor * act_640)).to(flop / byte)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(ai_640_value > ai_224_value, "Intensity must rise with resolution: weights amortize over more spatial positions")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    act_224_mb_str = fmt_memory(act_224, unit=MB, precision=1, commas=False)
-    act_384_mb_str = fmt_memory(act_384, unit=MB, precision=1, commas=False)
-    act_512_mb_str = fmt_memory(act_512, unit=MB, precision=1, commas=False)
-    act_640_mb_str = fmt_memory(act_640, unit=MB, precision=1, commas=False)
-
-    ai_224_flops_per_byte_str = fmt_arithmetic_intensity(ai_224_value, commas=False)
-    ai_384_flops_per_byte_str = fmt_arithmetic_intensity(ai_384_value, commas=False)
-    ai_512_flops_per_byte_str = fmt_arithmetic_intensity(ai_512_value, commas=False)
-    ai_640_flops_per_byte_str = fmt_arithmetic_intensity(ai_640_value, commas=False)
-```
-
-Doubling resolution from `{python} ResolutionScalingCalc.r1_str` to `{python} ResolutionScalingCalc.r2_str` gives a `{python} ResolutionScalingCalc.theoretical_slowdown_mult_str` compute-scaling estimate, whereas an illustrative slowdown of `{python} ResolutionScalingCalc.measured_slowdown_mult_str` for the same model includes fixed overhead. @Tbl-resolution-bottleneck shows the mechanism behind that gap. Each step up in resolution reuses the same weights across more pixels, so the modeled arithmetic intensity rises and the fixed weight traffic becomes a smaller share of the work. That amortization is why the illustrative slowdown falls short of the pure compute estimate. The model counts only weights plus one write and one read of a scaled activation term. That term is an assumed `{python} ResolutionBottleneckCalc.act_224_mb_str` activation footprint at $224{\times}224$, scaled up in proportion to pixel count at each larger resolution. This simplified count shows only the direction of the effect. A profiler decides whether the executed kernels are compute or memory bound.
-
-```{=latex}
-\begingroup
-\renewcommand{\arraystretch}{1.18}
-```
-
-| **Resolution**       |            **Assumed Activation Term**             |                  **Modeled Arith. Intensity**                 |
-|:---------------------|:--------------------------------------------------:|:-------------------------------------------------------------:|
-| **$224{\times}224$** | `{python} ResolutionBottleneckCalc.act_224_mb_str` | `{python} ResolutionBottleneckCalc.ai_224_flops_per_byte_str` |
-| **$384{\times}384$** | `{python} ResolutionBottleneckCalc.act_384_mb_str` | `{python} ResolutionBottleneckCalc.ai_384_flops_per_byte_str` |
-| **$512{\times}512$** | `{python} ResolutionBottleneckCalc.act_512_mb_str` | `{python} ResolutionBottleneckCalc.ai_512_flops_per_byte_str` |
-| **$640{\times}640$** | `{python} ResolutionBottleneckCalc.act_640_mb_str` | `{python} ResolutionBottleneckCalc.ai_640_flops_per_byte_str` |
-
-: **Resolution and Modeled Arithmetic Intensity**: This estimate divides FLOPs by weight bytes plus one assumed read/write of a scaled activation term. It omits aggregate intermediate-tensor, cache, and workspace traffic, so crossing a ridge point does not establish the executed-kernel bottleneck. {#tbl-resolution-bottleneck tbl-colwidths="[30,35,35]"}
-
-```{=latex}
-\endgroup
-```
-
-#### Resolution strategies in production {#sec-model-serving-deploymentspecific-resolution-decisions-1d76}
-
-Different deployment contexts choose resolution according to which constraint dominates. A mobile application may accept $224{\times}224$ inputs because latency and battery life outweigh marginal accuracy gains, whereas medical-imaging workloads often step up to $512{\times}512$ or higher because diagnostic detail justifies the extra compute. Between those fixed choices, a perception pipeline may run a wide field at low resolution and reserve high-resolution crops for fine-grained recognition. A public API that receives arbitrary user uploads can either normalize every image to a single input size or route each request to one of several validated resolution profiles.
-
-```{python}
-#| echo: false
-#| label: adaptive-resolution-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ADAPTIVE RESOLUTION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Adaptive Resolution paragraph (content-based selection)
-# │
-# │ Goal: Demonstrate the throughput gain from content-aware resolution.
-# │ Show: A 1.4× throughput improvement while maintaining high accuracy.
-# │ How: List benchmark results for adaptive vs. static high resolution.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_count, fmt_percent
-
-class AdaptiveResolutionCalc:
-    """Demonstrates 1.4× throughput gain from content-aware resolution selection."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    adaptive_throughput_improvement_factor_value = 1.4  # throughput gain factor
-    adaptive_accuracy_retention_pct_value = 99.2  # accuracy retention (%)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format the cited benchmark results directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant to guard: both outputs restate cited inputs without arithmetic.
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    adaptive_throughput_improvement_mult_str = fmt_multiple(adaptive_throughput_improvement_factor_value, precision=1, commas=False)
-    adaptive_accuracy_retention_pct_str = fmt_percent(adaptive_accuracy_retention_pct_value / 100, precision=1, commas=False, style='prose')
-```
-
-#### Adaptive resolution {#sec-model-serving-adaptive-resolution-cb4e}
-
-Adaptive resolution\index{Adaptive resolution!content-based selection} lets production systems select resolution dynamically based on content. One approach runs a lightweight classifier at $128{\times}128$ to categorize content type, then selects task-appropriate resolution with documents at $512{\times}512$, landscapes at $224{\times}224$, and faces at $384{\times}384$. In this illustrative scenario, the policy provides `{python} AdaptiveResolutionCalc.adaptive_throughput_improvement_mult_str` throughput improvement with `{python} AdaptiveResolutionCalc.adaptive_accuracy_retention_pct_str` accuracy retention vs. fixed high resolution. This pattern trades preprocessing cost from running the lightweight classifier for inference savings on the main model.
 
 ### Postprocessing {#sec-model-serving-postprocessing-3b24}
 
@@ -2651,7 +2485,7 @@ class BlackFridayCalc:
 
 :::
 
-Eliminating all sources of latency variability is often impractical. Production systems instead use techniques that tolerate variability while still meeting SLOs [@dean2013; @dean2012rapid]. For one serving node, the first distinction is between an isolated straggler and overload. Racing an isolated slow request, by sending a duplicate to another worker and keeping whichever answer returns first (the hedging of @sec-model-serving-tail-scale-problem-958d), can reduce its latency when spare capacity exists. When the node is overloaded, however, racing requests injects duplicate work and deepens the queue, so the system must instead protect the latency of admitted requests through graceful degradation or admission control.
+Eliminating all sources of latency variability is often impractical. Production systems instead use techniques that tolerate variability while still meeting SLOs [@dean2013; @dean2012rapid]. For one serving node, the first distinction is between an isolated straggler and overload. Racing an isolated slow request by sending a duplicate to another worker and keeping whichever answer returns first (hedging\index{Hedging!tail tolerance}) can reduce latency only when spare capacity exists and shared memory buses do not correlate the slowdown. When the node is overloaded, however, racing requests injects duplicate work and deepens the queue, so the system must instead protect the latency of admitted requests through graceful degradation or admission control.
 
 Graceful degradation\index{Graceful degradation!overload handling} returns lower-fidelity results to preserve throughput: classification pipelines fall back to cached approximations, generative models truncate decoding lengths, and model ensembles evaluate only a subset of members. Dynamically reducing active ensemble members shortens the service time $\BatchServiceTime(\BatchSize)$ of each batch of $\BatchSize$ requests (@sec-model-serving-throughput-optimization-18d1 develops batching; without it, $\BatchSize = 1$). The shorter service time increases the effective service rate $\EffectiveServiceRate(\BatchSize) = \BatchSize/\BatchServiceTime(\BatchSize)$ and lowers utilization $\ServingUtilization = \ArrivalRate / \EffectiveServiceRate(\BatchSize)$ toward a workload-appropriate operating point with more headroom, as illustrated by @fig-tail-latency-explosion. The system trades a controlled accuracy reduction for SLO survival instead of an uncontrolled latency collapse.
 
@@ -2669,17 +2503,7 @@ Rejection reduces availability, and fallback can reduce prediction quality, so r
 
 The deadline screen is a deterministic bound only under its stated assumptions. Mean service time or a per-stage p99 cannot replace its upper bounds, and variable input lengths, batch formation, and shared memory-bus contention require calibration against measured request latency. Production frameworks may also use shortest-job-first or deadline-aware scheduling rather than FIFO, which changes what lies ahead of an arrival and requires a corresponding admission analysis [@harchol-balter2013]. Neither a fixed queue count nor the simplified screen certifies a production p99 target.
 
-### Scaling across multiple replicas {#sec-model-serving-multiserver-considerations-00fc}
-
-Once traffic outgrows a single node's safe utilization knee, no single-machine tuning can prevent queue build-up. Higher aggregate volume requires **horizontal replication**, placing identical model replicas behind a load balancer so that each holds a complete model copy and serves disjoint queries without inter-node synchronization. (Model parallelism, which shards one large model across accelerators linked by a fabric such as NVLink, solves a different problem: fitting a model that exceeds one device's memory or latency budget.) The M/M/$\QueueServerCount$ queuing model\index{M/M/c queue!multi-server} extends the single-server analysis to $\QueueServerCount$ parallel workers. Provided dispatch is balanced (least-loaded routing, for example) and each replica keeps its own headroom, pooling requests in one shared queue absorbs arrival bursts better than isolated single-server queues. Pooling helps because no worker sits idle while requests still wait for another worker.
-
-#### The tail at scale problem {#sec-model-serving-tail-scale-problem-958d}
-
-Dean and Barroso's analysis shows why tail latency matters more as systems scale beyond single machines [@dean2013]. When requests fan out to $\FanoutBackendCount$ parallel backends (querying an ensemble of models, searching sharded embedding indices, or parallelizing pipeline stages), the overall user request completes only when the slowest sub-task finishes. If sub-task completion events are independent and each has a 99 percent probability of finishing within latency threshold $\LatencySlo$, the probability that all $\FanoutBackendCount$ backends finish within $\LatencySlo$ is $(0.99)^{\FanoutBackendCount}$. For a fan-out of $\FanoutBackendCount= 10$, only $0.99^{10} \approx 90.4\%$ of requests meet the target; at $\FanoutBackendCount= 100$, that probability drops to $0.99^{100} \approx 36.6\%$, meaning nearly two-thirds of user requests experience a tail delay. This "tail at scale"\index{Tail at scale!fan-out amplification} effect means that overall system performance depends on controlling single-node tail variance.
-
-Hedging and tied requests limit the damage from a straggler replica. Under hedging,\index{Hedging!tail tolerance} a request that has not completed within the expected time is duplicated to another server, and the client keeps whichever response arrives first.[^fn-hedging-tail-tolerance] With a stable latency distribution, a threshold at the historical 95th percentile duplicates about 5 percent of requests; correlated slowdowns raise that fraction and can make hedging amplify overload instead of reducing the tail. Tied requests\index{Tied request!latency reduction} instead enter several server queues at once and cancel the other copies when one server begins processing, which avoids waiting to detect a slow response. Both techniques create duplicate work. Cancellation before dispatch prevents a losing copy from consuming accelerator time, whereas cancellation after dispatch only discards its result, so either needs spare capacity and an explicit duplicate-work budget. Canary requests\index{Canary request!fan-out protection}, a different use of the word from the canary rollouts that shift traffic between model versions, apply the same idea to fan-out, sending the request first to one or two servers and committing to the full fan-out only if they answer within the expected time. Replicas or streams on one machine can also race requests, but sharing an accelerator or memory bus can correlate their slowdowns and exhaust the same headroom.
-
-[^fn-hedging-tail-tolerance]: **Hedging**\index{Hedging!tail tolerance}: The term is borrowed from finance, where an offsetting position reduces risk; here, the redundant request insures against a slow server. The insurance is not free. For ML systems, the losing hedged request may still occupy accelerator time if inference has already launched, because ordinary GPU kernels are not cheaply canceled mid-execution. Thus, a hedging policy must budget duplicate work as well as the latency benefit.
+Once offered traffic exceeds the safe utilization knee of a single machine (typically one to eight local accelerators sharing a host dispatcher), single-node tuning can no longer contain queue growth. Scaling further requires horizontal replication behind a network load balancer, where multi-machine fan-out amplifies individual node tails because a composite response waits for its slowest backend [@dean2013]. Those distributed multi-server queueing and cross-machine tail-tolerance mechanisms lie beyond a single serving node, though every multi-machine fleet still depends on controlling the single-node tail variance established here.
 
 ::: {#chk-model-serving-queuing-slo-headroom .callout-checkpoint title="Queuing and SLO headroom"}
 
@@ -3776,133 +3600,7 @@ Video analytics, robotics, and other multi-sensor systems\index{Streaming traffi
 
 #### Single-user traffic (sequential arrivals) {#sec-model-serving-singleuser-traffic-sequential-arrivals-78da}
 
-Synchronized sensors fix batch size and deadline outside the server. At the opposite end of the spectrum, interactive mobile and edge applications process one request stream at a time\index{Single-user traffic!mobile serving}, leaving no opportunity to batch independent queries. The MLPerf SingleStream scenario\index{MLPerf Inference!SingleStream scenario} captures this sequential-serving shape. Here, the optimization target shifts from a synchronization budget under a frame deadline to per-request latency and energy consumption under a rigid thermal envelope. For the smartphone vision pipeline modeled below, the primary engineering objective is not batch formation, but minimizing per-phase latency and energy dissipation.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MOBILE SERVING LATENCY AND ENERGY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Callout "ResNet-50: Mobile Serving" (single-user traffic pattern)
-# │          and @tbl-model-serving-mobile-pipeline-breakdown in
-# │          @sec-model-serving-mobile-serving-constraints-eb68.
-# │ Goal:    Contrast latency and energy costs for mobile inference.
-# │ Show:    That the stages around the model together outweigh NPU inference in
-# │          energy.
-# │ How:     Stage energy = stage power x stage time for a complete vision
-# │          pipeline; the NPU and CPU stages come from ResNetServingSpectrum.
-# │ Note:    Reads ResNetServingSpectrum from an earlier cell.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import ReferenceStats
-from mlsysim.core.units import watt
-from mlsysim.fmt import fmt_int
-
-from mlsysim.fmt import fmt, fmt_fps, fmt_int, fmt_time, fmt_memory, fmt_power, fmt_energy, fmt_count, check
-
-class MobileServingCalc:
-    """Mobile vision pipeline: the stages around the model outweigh NPU inference in energy; NPU at 82% utilization."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    m_cam_ms = 8 * ms  # scenario assumption: camera capture latency
-    m_jpeg_ms = 15 * ms  # scenario assumption: JPEG decode latency
-    m_resize_ms = 5 * ms  # scenario assumption: resize latency
-    m_npu_ms = ResNetServingSpectrum.mobile_inf_npu_ms * ms  # same mobile NPU stage as the serving spectrum
-    m_cpu_ms = ResNetServingSpectrum.mobile_inf_cpu_ms * ms  # CPU fallback for that stage
-    m_ui_ms = 5 * ms  # scenario assumption: UI/postprocess latency
-    peak_memory = 150 * MB  # scenario assumption: app-shared peak memory
-    p_buf = 0.5 * watt  # scenario assumption: camera buffer read through the system API
-    p_core = 1.5 * watt  # scenario assumption: one performance CPU core (decode, resize, UI)
-    m_npu_mj = ResNetServingSpectrum.mobile_energy_npu  # same mobile NPU stage as the serving spectrum
-    m_cpu_mj = ResNetServingSpectrum.mobile_energy_cpu
-    battery_wh = 10 * Wh
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    m_cam_mj = (p_buf * m_cam_ms).to(mJ)
-    m_jpeg_mj = (p_core * m_jpeg_ms).to(mJ)
-    m_resize_mj = (p_core * m_resize_ms).to(mJ)
-    m_ui_mj = (p_core * m_ui_ms).to(mJ)
-    m_total_ms = m_cam_ms + m_jpeg_ms + m_resize_ms + m_npu_ms + m_ui_ms
-    m_total_mj = m_cam_mj + m_jpeg_mj + m_resize_mj + m_npu_mj + m_ui_mj
-    sustained_power = m_total_mj / m_total_ms
-    inferences_per_battery_m = (battery_wh / m_total_mj).to(count).magnitude / MILLION
-    fallback_total_ms = m_total_ms - m_npu_ms + m_cpu_ms
-    fallback_total_mj = m_total_mj - m_npu_mj + m_cpu_mj
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        ReferenceStats.MobilePower.BackgroundAdaptationHigh < sustained_power < ReferenceStats.MobilePower.MobileMlSustainedLow,
-        "the inference path alone should sit between 1 W and the 2 W floor of the sustained smartphone ML envelope",
-    )
-    check(m_total_mj - m_npu_mj > m_npu_mj, "the stages around the model should outweigh NPU inference in energy")
-    check(
-        fallback_total_ms > m_total_ms and fallback_total_mj > 2 * m_total_mj, "CPU fallback must lengthen the pipeline and roughly double its energy"
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    m_cam_ms_str = fmt_time(m_cam_ms, ms, precision=0, commas=False)
-    m_jpeg_ms_str = fmt_time(m_jpeg_ms, ms, precision=0, commas=False)
-    m_resize_ms_str = fmt_time(m_resize_ms, ms, precision=0, commas=False)
-    m_npu_ms_str = fmt_time(m_npu_ms, ms, precision=0, commas=False)
-    m_ui_ms_str = fmt_time(m_ui_ms, ms, precision=0, commas=False)
-    m_total_ms_str = fmt_time(m_total_ms, ms, precision=0, commas=False)
-    m_cam_mj_str = fmt_energy(m_cam_mj, unit=mJ, precision=0, commas=False)
-    m_jpeg_mj_str = fmt_energy(m_jpeg_mj, unit=mJ, precision=1, commas=False)
-    m_resize_mj_str = fmt_energy(m_resize_mj, unit=mJ, precision=1, commas=False)
-    m_npu_mj_str = fmt_energy(m_npu_mj, unit=mJ, precision=0, commas=False)
-    m_ui_mj_str = fmt_energy(m_ui_mj, unit=mJ, precision=1, commas=False)
-    m_total_mj_str = fmt_energy(m_total_mj, unit=mJ, precision=1, commas=False)
-    battery_wh_str = fmt_energy(battery_wh, unit=Wh, precision=0, commas=False)
-    sustained_w_str = fmt_power(sustained_power, unit=watt, precision=1, commas=False)
-    sustained_envelope_w_str = fmt_power(ReferenceStats.MobilePower.MobileMlSustainedLow, unit=watt, precision=0, commas=False)
-    fps_str = fmt_fps(1000 / m_total_ms.to(ms).magnitude)
-    inferences_per_battery_k_str = fmt_count(round((battery_wh / m_total_mj).to(count).magnitude, -3), scale="K", precision=0, commas=False)
-    peak_memory_mb_str = fmt_memory(peak_memory, unit=MB, precision=0, commas=False)
-    m_cpu_ms_str = fmt_time(m_cpu_ms, ms, precision=0, commas=False)
-    m_cpu_mj_str = fmt_energy(m_cpu_mj, unit=mJ, precision=0, commas=False)
-    fallback_total_ms_str = fmt_time(fallback_total_ms, ms, precision=0, commas=False)
-    fallback_total_mj_str = fmt_energy(fallback_total_mj, unit=mJ, precision=1, commas=False)
-```
-
-#### Mobile serving constraints {#sec-model-serving-mobile-serving-constraints-eb68}
-
-Cloud services often emphasize fleet cost and latency; mobile serving adds the energy, thermal, and memory limits of @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568. Throughput alone does not capture the energy budget\index{Energy!budget, mobile inference}, because each inference consumes battery. In the modeled pipeline, `{python} MobileServingCalc.m_total_mj_str` at `{python} MobileServingCalc.fps_str` draws about `{python} MobileServingCalc.sustained_w_str` for the modeled stages alone, before sensor capture, ISP processing, the display panel, and OS overhead add to that total in a full photo app. Against a sustained smartphone ML envelope that begins near `{python} MobileServingCalc.sustained_envelope_w_str`, that leaves little headroom, and thermal throttling\index{Thermal throttling!mobile serving} can compound the limit when sustained system power reaches a device-specific thermal boundary. Memory constraints\index{Memory!constraints, mobile RAM} close the set because the model shares RAM with the application and operating system. Reload time depends on device storage, runtime, and model state; quantization and memory-mapped loading (@sec-model-serving-loading-strategies-eb38) can reduce footprint and startup work but do not eliminate those dependencies.
-
-::: {#exmp-model-serving-resnet-50-mobile-serving .callout-example title="ResNet-50: Mobile serving"}
-
-```{=latex}
-\begin{minipage}{1\linewidth}
-\renewcommand{\arraystretch}{1.35}
-```
-
-@Tbl-model-serving-mobile-pipeline-breakdown decomposes per-phase latency and energy for a single-user mobile vision inference:
-
-| **Phase**              |                   **Duration**                  |                    **Energy**                   | **Notes**                                      |
-|:-----------------------|:-----------------------------------------------:|:-----------------------------------------------:|:-----------------------------------------------|
-| **Camera buffer read** |    `{python} MobileServingCalc.m_cam_ms_str`    |    `{python} MobileServingCalc.m_cam_mj_str`    | System API                                     |
-| **JPEG decode (CPU)**  |    `{python} MobileServingCalc.m_jpeg_ms_str`   |    `{python} MobileServingCalc.m_jpeg_mj_str`   | Single-threaded                                |
-| **Resize + Normalize** |   `{python} MobileServingCalc.m_resize_ms_str`  |   `{python} MobileServingCalc.m_resize_mj_str`  | CPU preprocessing                              |
-| **NPU inference**      |    `{python} MobileServingCalc.m_npu_ms_str`    |    `{python} MobileServingCalc.m_npu_mj_str`    | 82% utilization                                |
-| **Postprocess + UI**   |     `{python} MobileServingCalc.m_ui_ms_str`    |     `{python} MobileServingCalc.m_ui_mj_str`    | Result rendering                               |
-| **Total**              | **`{python} MobileServingCalc.m_total_ms_str`** | **`{python} MobileServingCalc.m_total_mj_str`** | `{python} MobileServingCalc.fps_str` sustained |
-
-: **Mobile ResNet-50 pipeline**: Illustrative per-phase latency and energy for a single-user mobile vision inference, showing that the camera, decode, resize, and rendering stages around the model together cost more energy than the NPU inference stage that carries the model's compute. Optimization targets shift from throughput to energy-per-inference at the edge. {#tbl-model-serving-mobile-pipeline-breakdown tbl-colwidths="[30,20,20,30]"}
-
-```{=latex}
-\end{minipage}
-```
-
-The mobile serving node is governed by four metrics:
-
-- **Energy per inference**: `{python} MobileServingCalc.m_total_mj_str` enables ~`{python} MobileServingCalc.inferences_per_battery_k_str` inferences per `{python} MobileServingCalc.battery_wh_str` battery (typical smartphone)
-- **Modeled inference power**: `{python} MobileServingCalc.m_total_mj_str` / `{python} MobileServingCalc.m_total_ms_str` = `{python} MobileServingCalc.sustained_w_str`, excluding the rest of the device and therefore not a guarantee of indefinite operation
-- **NPU vs. CPU trade-off**: CPU fallback replaces the `{python} MobileServingCalc.m_npu_ms_str`, `{python} MobileServingCalc.m_npu_mj_str` NPU inference stage with a `{python} MobileServingCalc.m_cpu_ms_str`, `{python} MobileServingCalc.m_cpu_mj_str` CPU stage; the full pipeline would rise from `{python} MobileServingCalc.m_total_ms_str` and `{python} MobileServingCalc.m_total_mj_str` to about `{python} MobileServingCalc.fallback_total_ms_str` and `{python} MobileServingCalc.fallback_total_mj_str` before additional system overhead.
-- **Memory footprint**: `{python} MobileServingCalc.peak_memory_mb_str` peak (model + activations), competing with app memory
-
-**Systems insight**: In this illustrative pipeline, the mobile NPU is assumed to run at 82 percent utilization at batch size one. The chapter's eager H100 forward pass faces a different limit at batch one, spending `{python} BatchThroughputCalc.fixed_share_prose_str[0]` of its time on fixed costs (kernel issue, each kernel's minimum run time, and the weight read) that only a larger batch would share. The contrast is workload- and hardware-specific, but it shows why a mobile accelerator designed for single-stream execution can operate efficiently without the batches used to amortize a large server GPU.
-
-:::
-
-These physical constraints make edge serving optimization different from data-center optimization. Rather than maximizing aggregate batch throughput, the objective is to sustain real-time execution within a tight thermal and battery envelope without triggering hardware throttling or starving foreground applications of system memory.
+Synchronized sensors fix batch size and deadline outside the server. At the opposite end of the spectrum, interactive mobile and edge applications process one request stream at a time\index{Single-user traffic!mobile serving}, leaving no opportunity to batch independent queries. The MLPerf SingleStream scenario\index{MLPerf Inference!SingleStream scenario} captures this sequential-serving shape, where energy, thermal throttling, and shared application RAM limits established in @sec-ml-systems-mobile-ml-benefits-resource-constraints-c568 replace cluster throughput as the binding constraints. On a smartphone, camera capture, CPU image decode, resize, and UI rendering surrounding the model can outweigh the NPU forward pass itself in energy, and CPU fallback rapidly breaches the sustained mobile power envelope. From a serving standpoint, the contrast with server GPUs is structural: a mobile NPU engineered for single-stream execution sustains high utilization at batch size one, whereas the chapter's eager H100 forward pass spends `{python} BatchThroughputCalc.fixed_share_prose_str[0]` of a batch-one pass on fixed launch and weight-read costs that only larger batches amortize.
 
 #### Traffic pattern summary {#sec-model-serving-traffic-pattern-summary}
 
@@ -4180,12 +3878,7 @@ On the reference H100, Tensor Cores execute FP16, FP8, and INT8 matrix operation
 
 #### Precision-throughput relationship {#sec-model-serving-precisionthroughput-relationship-b503}
 
-For memory-bandwidth-bound operations\index{Memory-bandwidth bound!precision impact}, reducing precision\index{Precision!throughput trade-off}\index{Quantization!serving precision} raises throughput by cutting the byte volume transferred across the memory bus. @Eq-precision-throughput gives the largest gain that fewer bytes alone can buy, a limit that applies only to memory-bound kernels:
-$$
-\frac{\text{Throughput}_{\text{INT8}}}{\text{Throughput}_{\text{FP32}}} = \frac{32}{8} = 4\times \text{ (theoretical maximum)}
-$$ {#eq-precision-throughput}
-
-Actual speedup depends on the compute-to-memory ratio, operator mix, hardware instruction throughput, and matrix alignment. For memory-bound operations, operator mix and alignment keep the speedup below this bound. At large batch the kernels are compute bound, and the gain follows the ratio of the formats' peak arithmetic rates and of the fraction of peak each engine sustains. A measured large-batch gain, such as the INT8 row of @tbl-model-serving-precision-tradeoffs, can therefore exceed @eq-precision-throughput without contradicting it, because that bound counts only memory traffic. Low-precision kernels achieve peak arithmetic efficiency only when matrix dimensions align with the accelerator's warp-level execution tiles (for example, multiples of 8 or 16 elements). When dimensions do not align with hardware tiles, libraries such as cuBLAS and cuDNN pad tensors or fall back to slower execution paths.
+As established in @sec-model-compression-performance-gains-0656, reducing precision\index{Precision!throughput trade-off}\index{Quantization!serving precision} speeds memory-bandwidth-bound kernels\index{Memory-bandwidth bound!precision impact} in proportion to the byte cut and speeds large-batch compute-bound kernels according to the hardware's native low-precision arithmetic throughput, provided matrix dimensions align with Tensor Core warp tiles (@sec-hardware-acceleration-tensor-cores-771f). @Tbl-model-serving-precision-tradeoffs measures how those byte-width and compute-path gains split between batch-one latency and large-batch serving throughput on the reference H100.
 
 ::: {.column-margin .margin-pointer}
 ↩ Tensor Core tile architectures and their matrix-dimension alignment constraints are established in @sec-hardware-acceleration-tensor-cores-771f.
@@ -4333,11 +4026,7 @@ Integer formats are not the only 8-bit option. On the reference H100, an 8-bit f
 
 #### Precision selection constraints {#sec-model-serving-layer-sensitivity-6a31}
 
-Quantizing every layer of a network to INT8 indiscriminately, or calibrating scale factors on daytime studio photos before serving nighttime camera feeds, can cost several percentage points of accuracy. Precision selection is constrained by layer sensitivity\index{Quantization!layer sensitivity}\index{Layer sensitivity!precision tolerance}, calibration data, and runtime policy.
-
-Not all layers tolerate reduced precision equally. The error bound of the uniform quantizer, half a quantization step inside the calibrated clipping range plus saturation error outside it (@sec-model-compression-quantization-precision-cd46, with the step from @eq-quant-scale), limits what each layer must absorb. Layer-level output or task error depends on activation distributions and downstream sensitivity, so it must be measured layer by layer rather than predicted from a general rule. Comparing each layer's quantization error with what that layer can absorb explains the common pattern in which first convolutional and final classification layers are retained at FP16 while intermediate layers tolerate INT8. Initial layers receive only a few raw input channels (such as 3 RGB channels), so they have little redundancy with which to absorb quantization noise. Final classification layers, by contrast, produce raw logits where small numerical perturbations directly shift decision boundaries and alter top-$1$ predictions.
-
-Post-training quantization\index{Post-training quantization!calibration} adds a data dependency. The calibration dataset\index{Calibration!dataset, representative traffic}\index{Calibration!INT8 quantization} determines the clipping thresholds $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$ and scale factors $\QuantizationScale$ used for INT8 conversion, requiring it to match the statistical profile of live serving traffic rather than arbitrary training or validation splits. A calibration-serving distribution mismatch causes excessive clipping or underflow, degrading end-to-end task accuracy, an operational pitfall analyzed in @sec-model-serving-fallacies-pitfalls-336b.
+Quantizing every layer of a network to INT8 indiscriminately, or calibrating scale factors on daytime studio photos before serving nighttime camera feeds, can cost several percentage points of accuracy. Precision selection is constrained by layer sensitivity\index{Quantization!layer sensitivity}\index{Layer sensitivity!precision tolerance}, calibration data, and runtime policy. Per-layer quantization sensitivity and post-training quantization\index{Post-training quantization!calibration} clipping and scale mechanics are established in @sec-model-compression-quantization-precision-cd46, where input and output layers often stay at FP16 while intermediate layers tolerate INT8. At the serving layer, the binding constraint is data fidelity: the calibration dataset\index{Calibration!dataset, representative traffic}\index{Calibration!INT8 quantization} must mirror the statistical profile of live serving traffic rather than arbitrary offline splits, because a calibration-serving distribution mismatch causes excessive clipping or underflow and silently degrades accuracy (@sec-model-serving-fallacies-pitfalls-336b).
 
 Production serving architectures can also turn precision\index{Precision!dynamic, adaptive quality} from a static compilation setting into a dynamic runtime policy. When request queues are shallow and the system operates with ample latency headroom against its service level objective (SLO), the engine can dispatch requests at FP16 to maximize task accuracy. During traffic spikes that threaten queue saturation, a server that keeps an INT8 engine resident beside the FP16 engine can route requests to it to preserve latency bounds. Similarly, requests that yield low classification confidence under INT8 can be selectively re-evaluated at FP16, so the system pays the extra FP16 latency only on the uncertain requests. Either policy holds two engines in memory, and the INT8 engine must be calibrated and validated for accuracy before it takes live traffic.
 

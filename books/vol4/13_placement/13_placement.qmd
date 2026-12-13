@@ -280,53 +280,7 @@ A single coupling through shared silicon that stalls the tick can consume the en
 
 Memory contention is the first and often most severe coupling. On cores sharing an address space, operating-system page-table updates trigger inter-processor interrupts for Translation Lookaside Buffer (TLB) shootdowns,[^fn-os-tlb-shootdown] while coherent direct memory access (DMA) from high-throughput camera pipelines incurs cache-invalidation stalls.[^fn-hw-dma-coherence] More fundamentally, a time-critical control loop cannot read its sensor buffers if an asynchronous accelerator monopolizes the physical interconnect. In a Unified Memory Architecture (UMA), neural accelerators, application cores, and real-time cores arbitrate for a single pool of DRAM across a shared crossbar. A high-resolution vision pipeline or an aggressive DMA engine can then saturate the bus and starve the permission routine of encoder and IMU feedback, whatever its software thread priority. This mismatch between software priority and unmanaged interconnect contention is the **UMA crossbar trap**\index{Unified Memory Architecture!crossbar trap}, and @sec-placement-resource-contention prices the queueing delays and bank conflicts behind it. The chosen design avoids the trap by giving the safety controller exclusive ownership of its memory. Candidate proposals cross an isolated board-level serial bus into dedicated local SRAM, so no DRAM is shared between the two domains.
 
-```{python}
-#| echo: false
-#| label: calc-placement-board-rail
-#| warning: false
-#| message: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SHARED DRIVE BUS VS. THE ISOLATED PERMISSION RAIL
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-placement-two-paths-one-die, the power-coupling paragraph
-# │          (moved from the Nervous System chapter with its prose).
-# │ Goal:    Name the bus the application processor shares with the drives and
-# │          the converter lockout that resets the host when that bus sags.
-# │ Show:    47.7 V nominal drive bus; the application processor's converter
-# │          locks out at 33 V; a depleted pack starts 9 V above it.
-# │ How:     Registry fields on RM (M6: 48 V drive bus, MiR250-class pack,
-# │          MEAN WELL DDR-240C-24 converter); the sag screen is derived in
-# │          @sec-body-power-integrity.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-from mlsysim.core.units import *
-from mlsysim.fmt import fmt_voltage, check
-
-class PlacementBoardRail:
-    """The drive bus the host shares, and the lockout that resets the host."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-    v_bus_nom = RM.drive_bus_nominal  # category: datasheet (48 V-class pack, nominal)
-    v_bus_low = RM.drive_bus_battery_low  # category: datasheet (pack minimum)
-    v_uvlo = RM.drive_bus_uvlo  # category: datasheet (converter input lockout)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    v_headroom_low = (v_bus_low - v_uvlo).to(volt)  # headroom a depleted pack starts with
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(v_bus_nom.to(volt).magnitude - 47.7) < 1e-9, f"Drive bus nominal drifted: {v_bus_nom}")
-    check(abs(v_uvlo.to(volt).magnitude - 33.0) < 1e-9, f"Converter lockout drifted: {v_uvlo}")
-    check(abs(v_headroom_low.magnitude - 9.0) < 1e-9, "Even a depleted pack starts 9 V above the converter lockout")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    v_bus_nom_str = fmt_voltage(v_bus_nom, unit=volt, precision=1)
-    v_uvlo_str = fmt_voltage(v_uvlo, unit=volt, precision=0)
-```
-
-Power delivery is the second coupling channel. Although the host processor and the safety controller draw from a common battery, they do not share a power rail. The host application processor draws from the nominal `{python} PlacementBoardRail.v_bus_nom_str` motor drive bus through a dedicated DC-DC step-down converter that triggers an undervoltage lockout (UVLO) if the supply sags to `{python} PlacementBoardRail.v_uvlo_str`. The steady-state margin analysis in @sec-body-power-integrity ensures that even a depleted battery pack remains above this threshold during simultaneous drive acceleration and peak neural inference. Unmodeled transients or supply faults (a blown fuse, or a battery management system (BMS) contactor trip), however, can depress the bus and crash the application processor. Motor gate drivers incorporate internal hardware protections for such events, disabling power MOSFET outputs through integrated undervoltage lockouts when gate-drive rails collapse and holding logic pins low through pull-down resistors to prevent destructive shoot-through currents. Those protections prevent electrical switching faults, not uncontrolled motion; had the safety microcontroller shared this unisolated supply, the same brownout would reset the permission path and leave no MCU-controlled response to manage the robot's kinetic energy.
-
-The dedicated, held-up rail preserves supervision while the host browns out and reboots. The safety microcontroller detects the bus undervoltage interrupt and commands the fault response whose resources survive. Powered deceleration requires an intact drive-energy path and regenerative sink; if the supply fault removes either, the separately qualified mechanical or passive response governs.
+Power delivery is the second coupling channel: although both processors draw from a common battery, the host application processor rides on the motor drive bus while the discrete safety microcontroller runs on a separate, held-up permission rail (@sec-body-power-integrity; @sec-body-permission-rail-isolation). Sharing an unisolated supply would put both domains into one common-cause reset path during drive transients or supply faults, whereas the isolated rail keeps the microcontroller alive through a host brownout to command whichever fallback survives.
 
 Thermal dissipation and clock distribution introduce the third and fourth coupling channels. When co-located on a shared silicon die or bonded to a common heat spreader, heavy sustained compute workloads on the application processor raise junction temperatures toward thermal trip points. Dynamic voltage and frequency scaling (DVFS) governors configured to protect the silicon package can throttle clock frequencies in shared clock domains, slowing real-time safety cores that share no code with the proposal pipeline. As demonstrated in @sec-placement-thermal-timing-coupling, thermal throttling introduces hysteresis that outlasts the transient compute burst that triggered it. Similarly, relying on a shared external crystal oscillator creates a single point of failure, because thermal drift, mechanical shock, or a fractured crystal desynchronizes both execution domains at once. A discrete microcontroller removes the shared die and oscillator dependencies by providing a physically separated package, dedicated heat dissipation, and an independent quartz crystal oscillator. Its own clock, supply, and thermal operating limits, including exposure to the common chassis environment, still require qualification.
 
@@ -2049,6 +2003,7 @@ The observation contract, belief record, intent lease, trajectory record, enforc
 * **The declared bound is the falsification threshold:** The declared worst-case execution time bounds the tick in isolation, and the selected placement claims that proposal-side load adds no interference term, so any loaded cycle above it refutes the placement's timing premise even when the deadline still holds. A passing trace supports only the states it tested.
 * **A refuted claim forces a priced choice:** Regulation and reservation cost idle capacity, coloring and partitioning cost working set, workload reduction costs policy authority, and relocation adds a board link. On the machine that link costs `{python} PlacementTransport.t_link_str` of a `{python} PlacementTransport.delta_da_str` dispatch-to-admission allocation dominated by inference and validation.
 * **Platform exposure is a placement constraint:** An on-die safety island with its own crystal, rail, and memory removes every die-level coupling except temperature, the reset chain, and the fabric its proposals cross. As of 2026, however, the commercial modules that carry the machine's application processor do not enable it, so the permission path moves to a discrete controller.
+* **The boundary contract bounds both sides of the timing window:** Separating the two paths across a board link replaces shared-die interference with an explicit boundary contract covering both proposal dispatch and per-tick admission, backed by a windowed hardware watchdog that rejects both late and prematurely early refreshes.
 * **The placement record bounds the deployment envelope:** It takes its declared worst-case execution time and deadline from the enforcement record and adds loaded observed maxima, thermal headroom, bus arbitration, mitigations, and untested conditions. On the mobile manipulator the measurement fields are still empty, so the independence claim reaches release review without loaded qualification evidence.
 :::
 

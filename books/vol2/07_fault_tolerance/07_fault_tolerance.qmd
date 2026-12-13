@@ -1018,14 +1018,7 @@ Defending against correlated failures\index{Correlated failure!failure domain pr
 
 : **Failure Domains in ML Infrastructure**: Understanding failure domain boundaries enables placement of redundant components across independent domains, preventing correlated failures from defeating redundancy strategies. {#tbl-failure-domains}
 
-Unlike a software version, physical failure domains nest inside one another, so a disruption scales upward from one eight-GPU node to a rack and then to a multi-rack power and network envelope (@fig-failure-domains). That containment hierarchy explains why replica placement must match the fault being tolerated, since placing replicas within the same domain provides zero protection against that domain's failure mode.
-
-::: {#fig-failure-domains fig-env="figure" fig-pos="htb" fig-cap="**Hierarchy of Failure Domains**: Failure domains are often nested or overlapping. A GPU failure affects one device. A node failure affects `{python} FleetReliabilityRates.node_gpus_str` GPUs. A rack switch failure affects 32--64 GPUs (each rack is drawn with only two of its four to eight nodes). A power distribution unit (PDU) failure may affect multiple racks. The red rack shows one such correlated failure: a single top-of-rack switch fault removes every GPU it contains, while the neighboring rack is untouched, which is why replicas must span independent domains (for example, different racks or rows)." fig-alt="Nested rectangles: a data center labeled blast radius all GPUs contains a power and network domain spanning several racks, which contains two racks, each drawn with two of its eight-GPU nodes. The left rack is outlined in red, labeled ToR switch fails and 32 to 64 GPUs, and all its GPU squares are red; the right rack is labeled unaffected and its GPUs are blue."}
-![](images/svg/failure-domains.svg)
-
-:::
-
-The highlighted rack in @fig-failure-domains contains nodes that share a top-of-rack (ToR) switch, so that switch's loss can disconnect every attached node from the job. A neighboring rack with a separate switch can remain reachable during that event even if both racks share a power domain, yet that same placement does not protect against loss of their shared power source. Redundancy must therefore cross the relevant failure boundary, not merely occupy different devices.
+Because physical failure domains nest from GPU to node, rack, power domain, and region (@sec-compute-infrastructure-node-health-reliability-56a6), a fault at any outer tier takes down every unit inside it together. Redundancy therefore protects a job only when replicas span independent domains for the hazard being tolerated; placing replicas in different racks under a shared power feed survives a top-of-rack switch failure, not a power-domain outage.
 
 ::: {.column-margin .margin-pointer}
 ↩ The failure domain and its physical nesting from node to rack to building are established in @sec-compute-infrastructure-node-health-reliability-56a6.
@@ -1075,12 +1068,12 @@ Hardware reconfiguration and independent placement follow the same rule, because
 
 ::: {#chk-fault-tolerance-mapping-failure-domains .callout-checkpoint title="Mapping failure domains"}
 
-Verify your understanding of how failure domains nest and their operational impact:
+Verify your understanding of correlated hazards and domain-aligned mitigation:
 
-- [ ] **Blast radius**: calculate how many 8-GPU nodes a rack switch failure typically affects in a standard data center configuration.
+- [ ] **Correlated blast radius**: explain why an independent-failure model understates the outage impact of a top-of-rack switch or shared power-feed fault.
 - [ ] **Power-domain correlation**: explain why placing all 3 model replicas in the same power domain fails to provide protection against a power outage confined to that domain.
 - [ ] **Staged rollouts**: identify the failure domain addressed by staged rollouts rather than hardware redundancy.
-- [ ] **Nested domains**: explain hierarchical containment and decide whether the rack failure domain still matters once the power domain containing that rack fails.
+- [ ] **Hazard-matched placement**: explain why separating replicas across racks survives a switch outage while still leaving the job exposed if those racks share one power domain.
 
 :::
 
@@ -1598,30 +1591,20 @@ class YoungDalyCheckpointState:
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
 ```
 
-$\CheckpointWriteTime$ in distributed ML training is not the time to flush a small process state; it includes transferring model weights and optimizer state to durable storage. The reference format here stores BF16 weights, separate FP32 master weights, and two FP32 moment tensors per parameter for Adam. A single resumable checkpoint for a 70B-parameter model therefore approaches a terabyte at `{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter; for the later 175B-parameter running example, it exceeds two terabytes. Of those `{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter, the optimizer state[^fn-adam-state-memory] dominates the payload, exactly as in the storage sizing of the same resumable checkpoint in @sec-storage-checkpointing, so the optimizer state rather than the model weights sets most of $\CheckpointWriteTime$. Reducing $\CheckpointWriteTime$ requires a smaller payload or higher sustained write bandwidth, and $\CheckpointWriteTime$ is the central constraint that determines how tightly the checkpoint interval can be set before I/O overhead displaces productive training compute.
-
-::: {.column-margin}
-![](images/svg/vol2_fault_tolerance_margin_002.svg){width="100%" fig-alt="Stacked checkpoint payload bar where BF16 weights occupy 14 percent and optimizer state, the FP32 master weights plus Adam moments, occupies 86 percent."}
-
-*Optimizer state, not weights, dominates checkpoint size.*
-:::
+$\CheckpointWriteTime$ in distributed ML training must transfer not only model weights but the full resumable Adam state sized in @sec-storage-checkpointing (`{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter, approaching a terabyte for a 70B model and exceeding two terabytes for the 175B running example, dominated by optimizer state). Because that multi-terabyte payload sets a large $\CheckpointWriteTime$, it directly constrains how tightly the Young-Daly interval can be shrunk before save I/O displaces productive training compute.
 
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHECKPOINT SIZE AND WRITE TIME
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Checkpointing section — Adam state and shard sizing: the Adam-state
-# │          footnote in @sec-fault-tolerance-young-daly and the write-time
-# │          input in
+# │ Context: Write-time input in
 # │          @sec-fault-tolerance-reliability-reliability-checkpoint-interval-failure-analysis-c28d.
-# │ Goal:    Size the GPT-3 resumable checkpoint, its Adam moments, and its
-# │          per-worker shard, and time one write.
-# │ Show:    GPT-3 parameter count, checkpoint and Adam-moment sizes, shard size
-# │          per worker, aggregate write bandwidth, and checkpoint write time.
-# │ How:     calc_checkpoint_size on the registry parameter count; Adam moments
-# │          = 2 x FP32 bytes per parameter; write time = checkpoint bytes over
-# │          the registry aggregate write bandwidth.
+# │ Goal:    Size the GPT-3 resumable checkpoint and time one write at the
+# │          cluster's assumed sustained aggregate write bandwidth.
+# │ Show:    GPT-3 checkpoint size, aggregate write bandwidth, and write time.
+# │ How:     calc_checkpoint_size on the registry parameter count; write time =
+# │          checkpoint bytes over the registry aggregate write bandwidth.
 # │ Note:    Resumable checkpoint = 14 B/param (bf16 weights 2 + fp32 master 4 +
 # │          fp32 Adam moments 8); gradients and activations are not saved.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1631,28 +1614,20 @@ from mlsysim import *
 class FaultToleranceCheckpointRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.GPT3
-    n_workers = Systems.Clusters.Training_1K.total_accelerators
     aggregate_ckpt_bw = float(Systems.Reliability.Recovery.checkpoint_write_bw_gbs) * (GB / second)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
-    gpt3_adam_bytes = (m.parameters.to(param).magnitude * 2 * BYTES_FP32).to(byte)  # m and v moments
     ckpt_write = (gpt3_ckpt_bytes / aggregate_ckpt_bw).to(second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gpt3_adam_bytes < gpt3_ckpt_bytes, "Adam moments must be a subset of the checkpoint")
     check(22 < ckpt_write.to(second).magnitude < 27, f"GPT-3 checkpoint write should be ~24.5 s, got {ckpt_write.to(second).magnitude:.1f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    gpt3_params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
-    gpt3_adam_tb_str = fmt_memory(gpt3_adam_bytes, unit=TB, precision=1, commas=False)
-    gpt3_shard_gb_str = fmt_memory(gpt3_ckpt_bytes / n_workers, unit=GB, precision=1, commas=False)
     ckpt_write_s_str = fmt_time(ckpt_write, second, precision=None, commas=False)
     aggregate_read_gb_per_s_str = fmt_bandwidth(aggregate_ckpt_bw, unit=GB / second, precision=0, commas=False)
 ```
-
-[^fn-adam-state-memory]: **Adam optimizer state**\index{Adam optimizer!state}\index{Adam optimizer!checkpoint memory}: Adam's per-parameter first-moment ($\AdamFirstMoment$) and second-moment ($\AdamSecondMoment$) estimates are two FP32 values, 8 of the `{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter in the resumable checkpoint; with the FP32 master weights, optimizer-side state accounts for all but the 2 bytes of BF16 weights. For a `{python} FaultToleranceCheckpointRecap.gpt3_params_b_str` parameter model, the two moments alone reach `{python} FaultToleranceCheckpointRecap.gpt3_adam_tb_str`, which typically dominates checkpoint size and recovery time, making optimizer state the primary bottleneck in checkpoint I/O design.
 
 To see the balance, consider an interval between saves. Doubling that interval approximately halves the checkpoint writes per unit of training, but a failure then loses twice as much work on average. Under the constant-rate, rare-failure approximation, failure occurs approximately uniformly within an interval, so the average lost work is half the interval. When write time is small relative to the interval, the wasted fraction from saving and replaying work is approximately the sum below. Detection, allocation, and restoration time require a separate recovery budget.
 
@@ -1913,11 +1888,11 @@ $$ \CheckpointOverheadFraction= \frac{\CheckpointWriteTime}{\CheckpointInterval}
 
 Here, $\CheckpointOverheadFraction$ is the dimensionless fraction of time lost to checkpointing, $\CheckpointWriteTime$ is checkpoint write time, $\CheckpointInterval$ is the checkpoint interval, and $\CheckpointExtraPauseTime$ is any training pause beyond the checkpoint write itself. This extra pause includes memory allocation, coordination, and serialization. Total first-order waste is then $\CheckpointWasteFraction(\CheckpointInterval) \approx \CheckpointOverheadFraction+ \CheckpointInterval/(2 \cdot \SystemMtbf)$, so checkpoint overhead in this section means the save side alone, with expected rework counted separately. How large $\CheckpointOverheadFraction$ becomes depends first on whether training waits for durable storage.
 
-#### Synchronous vs. asynchronous checkpointing {#sec-fault-tolerance-reliability-reliability-synchronous-vs-asynchronous-checkpointing-ecc1}
+#### Exposed pause and recovery boundary {#sec-fault-tolerance-reliability-reliability-synchronous-vs-asynchronous-checkpointing-ecc1}
 
-Synchronous checkpointing\index{Checkpointing!synchronous} resumes training only after every worker's portion reaches durable storage. Asynchronous checkpointing\index{Checkpointing!asynchronous}\index{Asynchronous checkpointing|see{Checkpointing}} instead pauses the accelerators only long enough to copy the weights and optimizer tensors from GPU memory into host memory\index{Checkpointing!in-memory staging} or local staging, then flushes that staged copy to remote storage in the background while training continues. The brief device-to-host copy is necessary because the next optimizer step updates the live GPU tensors in place, which would otherwise overwrite state that is still being serialized. @Sec-storage-distributed-checkpoint develops the write path behind both approaches. For recovery, blocking alone does not establish consistency, so the protocol must ensure that every shard belongs to the same recoverable training state. Recovery can use an asynchronous generation only after all required shards reach the storage tier that survives the modeled failure and the coordinator publishes completion. If a failure strikes while the background flush is still in flight, recovery must fall back to the previous committed generation.
+As @sec-storage-distributed-checkpoint establishes, synchronous checkpointing\index{Checkpointing!synchronous} blocks training until durable storage finishes writing, whereas asynchronous checkpointing\index{Checkpointing!asynchronous}\index{Asynchronous checkpointing|see{Checkpointing}} stages a snapshot into host DRAM or local NVMe\index{Checkpointing!in-memory staging} and flushes to remote storage in the background. For recovery, blocking alone does not establish consistency, so the protocol must ensure that every shard belongs to the same recoverable training state. Recovery can use an asynchronous generation only after all required shards reach the storage tier that survives the modeled failure and the coordinator publishes completion. If a failure strikes while the background flush is still in flight, recovery must fall back to the previous committed generation.
 
-A synchronous save pauses every accelerator in the job for the full remote write, and @sec-storage-checkpointing prices that exposed pause on a slow shared tier. Asynchronous capture shrinks the exposed pause to the local staging copy and moves the remote flush off the critical path, which is why production systems stage checkpoints rather than block on shared storage. The Young-Daly interval computed earlier from a blocking write is therefore the conservative case; a staged save that exposes a shorter pause shifts the optimum toward shorter intervals and lower save overhead, provided each background flush completes within the interval. Write time also varies widely across model types (@tbl-checkpoint-overhead-by-model). Larger models require longer writes but also earn longer optimal intervals, so save overhead grows only with the square root of write time.
+Because asynchronous staging moves the remote flush off the step's critical path, the Young-Daly interval computed earlier from a blocking write is the conservative case; a staged save that exposes a shorter pause shifts the optimum toward shorter intervals and lower save overhead, provided each background flush completes within the interval. Write time also varies widely across model types (@tbl-checkpoint-overhead-by-model). Larger models require longer writes but also earn longer optimal intervals, so save overhead grows only with the square root of write time.
 
 ```{python}
 #| echo: false

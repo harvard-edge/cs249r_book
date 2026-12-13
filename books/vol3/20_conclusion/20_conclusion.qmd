@@ -387,46 +387,16 @@ With these records in place, an auditor can reconstruct what the runtime observe
 
 ## Execution, Settlement, and Recovery {#sec-vol3-conclusion-execution}
 
-The incident trace resolved its lost reply with a single status query, and it could do so only because every piece of state that query needed was persisted before the network dropped the reply. Three properties made each step admissible: durability that covers the declared failure domain, evidence states the runtime keeps apart, and obligations that outlive the process that created them.
-
-### Durable intent before dispatch {#sec-vol3-execution-pipeline-stages}
-
-The trace wrote the intent for the rollback and its obligation registration before the request left (principle \ref{pri-vol3-intent-before-effect}), linking the operation to its request, approval, endpoint contract, reservation, and accountable owner. Registering the obligation only after a response would have left exactly the gap the lost reply exposed, an active remote mutation with no durable record of who must reconcile it. The ordering adapts a database write-ahead log to an external effect, with one difference that shapes everything after it. A database's recovery manager can redo or undo a logged update itself. The runtime can neither redo nor undo the endpoint's mutation, so the log only tells it which operation to ask about and only the endpoint can answer.\index{Write-ahead logging!intent record}
-
-For that intent record to survive a crash, storage acknowledgment must also cover the declared failure domain. A local `fsync` does not survive the loss of the storage device, so the runtime withholds dispatch whenever durable acknowledgment is missing or ambiguous. Recording intent commits the system to track the operation rather than to execute it, which lets a pause or a revoked authority still withhold an unsent request.
+The incident trace resolved its lost reply with a single status query only because the runtime persisted `op_42`'s intent, approval, reservation, and owner across the declared failure domain before dispatch (intent before effect, principle \ref{pri-vol3-intent-before-effect}; @sec-vol3-persistence-wal). When the network dropped the reply, local rejection, unknown remote outcome, and confirmed application stayed strictly separated under settlement before retry (principle \ref{pri-vol3-exactly-once-settlement}; @sec-vol3-tool-calling-idempotency), so `operations_owner_42` reconciled `op_42` through an idempotent status query instead of issuing a fresh duplicate mutation. Settling `op_42` still left service-health acceptance open and kept the operation's budget reservation held until settlement so late remote charges could not escape the task allowance (@sec-vol3-agent-economics-governance).
 
 ::: {.column-margin .margin-pointer}
-↩ Durable intent, the admitted operation acknowledged by storage that survives the declared failure domain before dispatch, is established in @sec-vol3-persistence-wal.
+↩ Durable intent before dispatch is established in @sec-vol3-persistence-wal.
 :::
 
-### Lost responses and unresolved operations {#sec-vol3-execution-sagas}
-
-Neither the expired timer nor the surviving intent log can say which of the trace's three outcomes occurred. Because the agent's local log and the external configuration service cannot share one atomic transaction, recovery from a lost reply depends on guarantees at the endpoint, and issuing an idempotent status query rather than a fresh mutation is settlement before retry (principle \ref{pri-vol3-exactly-once-settlement}). Once correlated evidence confirms that the endpoint applied the new configuration, dependent tasks may consume the result, and any later replay of the same operation must conform to the endpoint's repeat contract and pass admission checks again. @Tbl-vol3-execution-pipeline-stages separates boundary states that simple agent designs treat as interchangeable tool errors.
-
-| Evidence at the boundary                                          | What the runtime may conclude                                               | Continuation and owner                                                                                           |
-|:------------------------------------------------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------|
-| Current admission fails before this attempt is released           | This attempt was withheld through the gate; earlier attempts are unaffected | Record rejection and its reason; reconsider only under current authority                                         |
-| `op_42` intent survives, but its response is lost                 | The external outcome remains unknown                                        | Withhold dependent mutation; `operations_owner_42` retains reconciliation and outstanding liability              |
-| Correlated status evidence establishes application as `config_v8` | This operation's effect is established under the endpoint contract          | Record settlement evidence; obtain the service-health evidence required for acceptance                           |
-| Status remains unavailable within the follow-up allowance         | Automated reconciliation has not established the outcome                    | End this continuation as unresolved; retain the operation, evidence, reservation, and acknowledged handoff owner |
-: **Execution Evidence and Continuation**: Local rejection, uncertain delivery, and established application support different decisions. Closing a continuation does not close an unresolved external obligation. {#tbl-vol3-execution-pipeline-stages tbl-colwidths="[31,31,38]"}
-
-Settling the operation does not complete acceptance, which still needs service-health evidence. The operation's budget reservation also stays open until settlement, because a charge for remote work can arrive after its reply, as the canceled child with a late bill showed in @sec-vol3-agent-economics-governance.
-
-### Recovery and stopping obligations {#sec-vol3-execution-watchdog}
-
-In this incident, the database configuration is a compensable effect rather than restorable selected state. The endpoint keeps the old version, so an authorized versioned write can return to it, but the runtime controls neither the service nor the peer operators who also write to it. The queries the service answered while a wrong configuration was live are a different matter, a commitment that cannot be undone; that irreversible exposure is why the health window, not a later rollback, limits the damage of a wrong change. To separate those cases before any mutation leaves the harness, a recovery contract asks three things of every effect before dispatch: its target state, the recovery action available under the task's authority, and the evidence that would show recovery worked.
-
-That restoring write is a compensating step in a trajectory saga (@sec-vol3-sagas-architecture). It is a new forward action that observers may see half-applied, not an erasure of the first.\index{Saga!compensating action} That forward action needs current credentials, approval, and preconditions checked against the live service, the same admission the typed action contract (principle \ref{pri-vol3-strict-action-abi}) applies to any forward action. Because the operation was itself a rollback, restoring the old configuration would reinstate the one the incident was opened against, so the useful correction after a wrong rollback is usually a newly diagnosed change. Compensations can themselves stall or fail partially, since rolling back a local workspace cannot reverse an external configuration change, just as a network cancellation request cannot guarantee that the remote endpoint stopped executing. Until an authorized successor acknowledges the handoff, every residual obligation stays with the operations owner.
+The same boundary separates recovery from stopping obligations on `incident_42`. Under the recovery contracts and trajectory saga model of @sec-vol3-failure-recovery-recovery-contracts and @sec-vol3-sagas-architecture, `db_primary_01`'s configuration is compensable through a newly admitted forward write (requiring fresh credentials, approval, and preconditions under principle \ref{pri-vol3-strict-action-abi}), whereas queries already answered during the degraded window are an irreversible commitment that only the health window bounds. Stopping a stalled loop obeys the same preservation rule: any hold triggered by a semantic watchdog (@sec-vol3-sagas-watchdogs) suspends new speculative dispatches while keeping every admitted operation, budget reservation, and handoff obligation intact with `operations_owner_42`.
 
 ::: {.column-margin .margin-pointer}
-↩ Restoring selected state, compensating a known effect, and managing a commitment that cannot be undone are established as recovery contracts in @sec-vol3-failure-recovery-recovery-contracts.
-:::
-
-Stopping a run must preserve admitted work in the same way. A semantic watchdog that flags a stalled loop works from fallible signals. It can miss a loop whose actions vary, so the harness backs it with a hard dispatch ceiling. It can also mistake legitimate polling of a pending status for a livelock, so a flag imposes a hold rather than a kill. That hold suspends new speculative dispatches, preserves every admitted operation, and lets only separately authorized settlement and recovery work proceed.
-
-::: {.column-margin .margin-pointer}
-↩ Semantic watchdogs that detect activity without progress are established in @sec-vol3-sagas-watchdogs.
+↩ Recovery contracts for restorable state, compensable effects, and irreversible commitments are established in @sec-vol3-failure-recovery-recovery-contracts.
 :::
 
 ::: {#chk-19-intervention-ladder .callout-checkpoint title="Auditing the incident's action boundary"}
@@ -434,7 +404,7 @@ Stopping a run must preserve admitted work in the same way. A semantic watchdog 
 Each prompt names a failure at the action boundary; decide which record or check must catch it.
 
 - [ ] **Changed precondition**: `approval_42` names `config_v7`, but another operator changes the configuration before application. Which check must prevent the stale proposal from applying, and who may authorize a revised change?
-- [ ] **Retry exposure**: The log contains the intent for `op_42`, but no response. If some fraction of timed-out calls hide an applied change and a retried request is lost in transit with probability $\RequestLossProbability$, what fraction of blind fresh-identity retries duplicate the change, and what combination of client retry discipline and endpoint guarantees brings that duplicate rate to zero?
+- [ ] **Retry exposure**: The log contains the intent for `op_42`, but its reply is lost. Which combination of durable intent, operation identity, and endpoint status contract lets `operations_owner_42` settle `op_42` without risking a duplicate change on `db_primary_01`?
 - [ ] **Missing obligation**: A design registers the recovery obligation only after receiving success. Identify the failure interval this leaves uncovered and the record and owner that must survive it.
 - [ ] **Unresolved exit**: The follow-up allowance expires while status remains unknown. Which operation, financial liability, and handoff records must remain even though this continuation ends?
 
@@ -493,11 +463,7 @@ An intervention that improves reliability must also pay for itself. A one-time i
 
 ## Safety Cases Built on Evidence {#sec-vol3-conclusion-safety}
 
-An incident record links an approved configuration change to an observed service outcome, but the link does not imply general correctness. The engineer must still establish which claims the record supports, which enforcement mechanisms make those claims trustworthy, and which failure modes remain unaddressed. That work assembles the empirical *safety case* anchored by the release decision record (@sec-vol3-evaluation-synthesis): an inspectable, structured argument that specific claims hold within a defined operating envelope, not a certificate that the agent behaves correctly under all reachable conditions.[^fn-goal-structuring-notation]
-
-[^fn-goal-structuring-notation]: **Goal Structuring Notation (GSN)**: @kelly2004goal presented a graphical notation for safety arguments that represents the claims being asserted, the strategies that decompose them, the operational context and assumptions under which they hold, and the empirical evidence that supports them. Structuring an argument explicitly uncovers claims lacking supporting evidence or unverified operational assumptions, which are the gaps that @tbl-vol3-safety-case is designed to expose. \index{Goal Structuring Notation!safety case}
-
-Each case ties a claim about a specific operational property, such as authorization validity or idempotency, to the argument that the architecture and runtime mechanisms enforce that property, to the evidence that backs the argument with audit logs, telemetry windows, regression suites, and operator review traces, and to the assumptions and residual uncertainty that bound it. As assurance-case methodology emphasizes [@lipson2013assurance], citing a governance tool or testing practice is not enough. The case must show enforcement, coverage, and relevance to the artifact actually deployed, while recording counterexamples so that reviewers can see where the argument stops.
+An incident record links an approved configuration change to an observed service outcome, but it does not establish general correctness across unvisited states. Applying the empirical safety-case structure established in @sec-vol3-evaluation-synthesis-architecture binds each scoped operational claim to its enforcing architectural argument, supporting runtime and regression evidence, and explicit assumptions and residual uncertainty, showing where the argument stops rather than citing a governance process alone.
 
 ### The incident safety case {#sec-vol3-conclusion-incident-safety-case}
 

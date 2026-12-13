@@ -58,7 +58,7 @@ In conventional software, programmers write logic that computers execute. In mac
 - Evaluate acquisition strategies against coverage, quality, labeling cost, governance, and deployment constraints
 - Design ingestion and validation pipelines for batch, streaming, ETL, and ELT workloads
 - Specify labeling, transformation, and release practices that prevent data leakage and preserve label quality, training-serving consistency, and reproducibility
-- Calculate data gravity, data-stall, and storage-bandwidth costs for moving or serving datasets
+- Calculate data-stall and storage-bandwidth costs for moving and serving datasets to accelerators
 - Select storage tiers, file formats, and data loader designs that keep the accelerator fed
 - Diagnose drift, data debt, and production pipeline failures using drift metrics, debt indicators, and controlled comparisons of pipeline versions
 
@@ -298,9 +298,17 @@ Across both workloads, the data-as-code principle (\ref{pri-data-as-code}) turns
 
 A dataset then needs the disciplines code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. Code also keeps its tests apart from what they test, and a dataset needs the same trust boundary between its splits. The training set is allowed to shape parameters; the validation set is allowed to shape modeling and pipeline choices; the test set is reserved for estimating generalization after those choices have been made.
 
-**Data leakage**\index{Data leakage!definition} occurs when information crosses the boundaries between splits, so that an evaluation score rewards what the model or its designers already saw instead of measuring generalization to unseen data. Leakage enters through duplicate examples appearing in multiple splits, modified copies of the same source record landing on both sides of the split, user records from the same household appearing in both training and test, or time-derived features computed using future observations [@kaufman2012leakage]. Preprocessing can leak too, a case @sec-data-engineering-ensuring-trainingserving-consistency-c683 takes up once normalization and encoding have been introduced.
+::: {#dfn-data-engineering-data-leakage .callout-definition title="Data leakage"}
 
-The keyword spotter shows the split boundary at work before any model exists. Assigning each speaker's utterances to a single split keeps the acoustic model from memorizing speaker-specific vocal-tract resonances, so evaluation measures generalization to speakers the model has never heard. The general rule is to assign whole groups to a split rather than individual examples, keyed by whatever unit could carry information across the boundary: a speaker, a household, or the source record behind several modified copies of it.
+***Data leakage***\index{Data leakage!definition} occurs when information from held-out evaluation examples or future observations crosses the split boundary into training or preprocessing, so that an evaluation score rewards what the model or its designers already saw instead of measuring generalization to unseen data.
+
+1.  **Significance**: Leakage invalidates every downstream model selection, compression, and release decision by making an underperforming model appear to clear its acceptance target during development while failing in deployment.
+2.  **Distinction**: Unlike training-serving skew, where training and production pipelines apply different transformations to the same input, data leakage corrupts the evaluation boundary inside the training and validation workflow itself—through duplicate records across splits, group-correlated examples such as one speaker appearing in both training and test, pre-split preprocessing statistics, or temporal look-ahead features [@kaufman2012leakage].
+3.  **Common pitfall**: Applying a random row-level split or fitting dataset-wide normalization before splitting, assuming that disjoint file names guarantee statistical independence between training and evaluation sets.
+
+:::
+
+Definition \ref{dfn-data-engineering-data-leakage} governs every boundary in the pipeline, from dataset splitting through feature normalization (@sec-data-engineering-ensuring-trainingserving-consistency-c683) and point-in-time feature joins (@sec-data-engineering-feature-stores-bridging-training-serving-55c8). The keyword spotter shows the split boundary at work before any model exists. Assigning each speaker's utterances to a single split keeps the acoustic model from memorizing speaker-specific vocal-tract resonances, so evaluation measures generalization to speakers the model has never heard. The general rule is to assign whole groups to a split rather than individual examples, keyed by whatever unit could carry information across the boundary: a speaker, a household, or the source record behind several modified copies of it.
 
 Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first. After the ways data fails and the requirements of the keyword spotter, acquisition, ingestion and validation, labeling, and processing build the dataset and settle what the model can learn, and a release step records exactly what was built. The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte, and storage and delivery must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks both halves against the targets they started with, and operation keeps both bounds true after deployment.
 
@@ -1614,357 +1622,10 @@ That quality-control burden is the price of crowdsourcing's two core systems adv
 
 [^fn-mturk-labeling-scale]: **Amazon Mechanical Turk (MTurk)**\index{Mechanical Turk!labeling scale}: A crowdsourcing platform that routes small tasks to distributed workers and can scale annotation beyond expert-only workflows. @snow2008 evaluate this pattern for natural-language annotation tasks, showing that non-expert annotations can be useful when task design and quality control are handled carefully. For wake-word audio collection, the same systems trade-off appears in domain-specific form: scale is attractive, but submissions still need acoustic checks such as signal-to-noise ratio, duration, and recording validity before they can safely enter the training set.
 
-Where human recording and labeling remain too slow or expensive, synthetic data generation\index{Synthetic data!generation}\index{Data augmentation!synthetic data}\index{Synthetic data!scalability} reduces physical collection and labeling labor by generating training samples algorithmically. Generation still incurs per-sample compute and storage costs, alongside verification costs. Its learning value depends on whether the generator represents task-relevant conditions in the target deployment environment. In practice, simulation outputs and real-world historical telemetry flow along two tracks into a blending stage that feeds model training (@fig-synthetic-data).
+Where human recording and labeling remain too slow or expensive, synthetic data generation\index{Synthetic data!generation}\index{Data augmentation!synthetic data}\index{Synthetic data!scalability} reduces physical collection and labeling labor by generating training samples algorithmically. In the KWS pipeline, parametric text-to-speech synthesis [@werchniak2021] produces clean wake-word utterances, recorded room impulse responses (RIRs) add acoustic reverberation, and synthetic background noise broadens acoustic coverage without proportional field collection. Because synthetic generation still incurs compute, storage, and verification costs—and cannot by itself guarantee fidelity to rare real-world accents or microphones—every synthetic expansion must be validated on held-out real recordings; augmentation strategies and generative synthesis are developed in @sec-data-selection-synthetic-data-generation-415c.
 
 ::: {.column-margin .margin-pointer}
 ↪ Synthetic data as a lever on what the model learns, from augmentation of real samples to generative synthesis and closing the domain gap, is developed in @sec-data-selection-synthetic-data-generation-415c.
-:::
-
-::: {#fig-synthetic-data fig-env="figure" fig-pos="htb" fig-cap="**Synthetic Data Augmentation**: Simulated edge cases combine with historical system data during training. Algorithmic generation supplements real-world observations to close coverage gaps for rare events and dangerous operating regimes without incurring proportional human collection costs. Adapted from @anylogic_synthetic." fig-alt="Six-stage diagram: a simulation model produces synthetic data, and a real system produces historical data; both datasets feed an ML algorithm that produces a trained ML model."}
-
-```{.tikz}
-\begin{tikzpicture}[line join=round,font=\sffamily\small]
-\tikzset{
- Line/.style={line width=0.35pt,black!50,text=black},
- LineDO/.style={single arrow, draw=VioletLine, fill=VioletLine!50,
-      minimum width = 10pt, single arrow head extend=3pt,
-      minimum height=15mm},
- ALineA/.style={violet!80!black!50,line width=3pt,shorten <=2pt,shorten >=2pt,
-{Triangle[width=1.1*6pt,length=0.8*6pt]}-{Triangle[width=1.1*6pt,length=0.8*6pt]}},
-LineD/.style={line width=0.75pt,black!50,text=black,dashed,dash pattern=on 5pt off 3pt},
-Circle/.style={inner xsep=2pt,
-  % node distance=1.15,
-  circle,
-    draw=BrownLine,
-    line width=0.75pt,
-    fill=BrownL!40,
-    minimum size=18mm
-  },
- circles/.pic={
-\pgfkeys{/channel/.cd, #1}
-\node[circle,draw=\channelcolor,line width=\Linewidth,fill=\channelcolor!10,
-minimum size=2.5mm](\picname){};
-        }
-}
-\tikzset {
-pics/cloud/.style = {
-        code = {
-\colorlet{red}{RedLine}
-\begin{scope}[local bounding box=CLO,scale=0.5, every node/.append style={transform shape},,shift={($(SIM)+(0,0)$)},]
-\draw[red,fill=white,line width=0.9pt](0.67,1.21)to[out=55,in=90,distance=13](1.5,0.96)
-to[out=360,in=30,distance=9](1.68,0.42);
-\draw[red,fill=white,line width=0.9pt](0,0)to[out=170,in=180,distance=11](0.1,0.61)
-to[out=90,in=105,distance=17](1.07,0.71)
-to[out=20,in=75,distance=7](1.48,0.36)
-to[out=350,in=0,distance=7](1.48,0)--(0,0);
-\draw[red,fill=white,line width=0.9pt](0.27,0.71)to[bend left=25](0.49,0.96);
-
-\end{scope}
-     }
-  }
-}
-%streaming
-\tikzset{%
- LineST/.style={-{Circle[\channelcolor,fill=RedLine,length=4pt]},draw=\channelcolor,line width=\Linewidth,rounded corners},
- ellipseST/.style={fill=\channelcolor,ellipse,minimum width = 2.5mm, inner sep=2pt, minimum height =1.5mm},
- BoxST/.style={line width=\Linewidth,fill=white,draw=\channelcolor,rectangle,minimum width=56,
- minimum height=16,rounded corners=1.2pt},
- pics/streaming/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=STREAMING,scale=\scalefac, every node/.append style={transform shape}]
-\node[BoxST,minimum width=44,minimum height=48](\picname-RE1){};
-\foreach \i/\j in{1/north,2/center,3/south}{
-\node[BoxST](\picname-GR\i)at(\picname-RE1.\j){};
-\node[ellipseST]at($(\picname-GR\i.west)!0.2!(\picname-GR\i.east)$){};
-\node[ellipseST]at($(\picname-GR\i.west)!0.4!(\picname-GR\i.east)$){};
-}
-\draw[LineST](\picname-GR3)--++(2,0)coordinate(\picname-C4);
-\draw[LineST](\picname-GR3.320)--++(0,-0.7)--++(0.8,0)coordinate(\picname-C5);
-\draw[LineST](\picname-GR3.220)--++(0,-0.7)--++(-0.8,0)coordinate(\picname-C6);
-\draw[LineST](\picname-GR3)--++(-2,0)coordinate(\picname-C7);
- \end{scope}
-     }
-  }
-}
-%data
-\tikzset{mycylinder/.style={cylinder, shape border rotate=90, aspect=1.3, draw, fill=white,
-minimum width=25mm,minimum height=11mm,line width=\Linewidth,node distance=-0.15},
-pics/data/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=STREAMING,scale=\scalefac, every node/.append style={transform shape}]
-\node[mycylinder,fill=\channelcolor!50] (A) {};
-\node[mycylinder, above=of A,fill=\channelcolor!30] (B) {};
-\node[mycylinder, above=of B,fill=\channelcolor!10] (C) {};
- \end{scope}
-     }
-  }
-}
-
-\tikzset{pics/brain/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=BRAIN,scale=\scalefac, every node/.append style={transform shape}]
-\fill[fill=\filllcolor!50](0.1,-0.5)to[out=0,in=180](0.33,-0.5)
-to[out=0,in=270](0.45,-0.38)to(0.45,-0.18)
-to[out=40,in=240](0.57,-0.13)to[out=110,in=310](0.52,-0.05)
-to[out=130,in=290](0.44,0.15)to[out=90,in=340,distance=8](0.08,0.69)
-to[out=160,in=80](-0.42,-0.15)to (-0.48,-0.7)to(0.07,-0.7)to(0.1,-0.5)
-(-0.10,-0.42)to[out=310,in=180](0.1,-0.5);
-\draw[draw=\drawchannelcolor,line width=\Linewidth](0.1,-0.5)to[out=0,in=180](0.33,-0.5)
-to[out=0,in=270](0.45,-0.38)to(0.45,-0.18)
-to[out=40,in=240](0.57,-0.13)to[out=110,in=310](0.52,-0.05)
-to[out=130,in=290](0.44,0.15)to[out=90,in=340,distance=8](0.08,0.69)
-(-0.42,-0.15)to (-0.48,-0.7)
-(0.07,-0.7)to(0.1,-0.5)
-(-0.10,-0.42)to[out=310,in=180](0.1,-0.5);
-%brain
-\draw[fill=\filllcolor,line width=\Linewidth](-0.3,-0.10)to(0.08,0.60)
-to[out=60,in=50,distance=3](-0.1,0.69)to[out=160,in=80](-0.26,0.59)to[out=170,in=90](-0.46,0.42)
-to[out=170,in=110](-0.54,0.25)to[out=210,in=150](-0.54,0.04)
-to[out=240,in=130](-0.52,-0.1)to[out=300,in=240](-0.3,-0.10);
-\draw[fill=\filllcolor,line width=\Linewidth]
-(-0.04,0.64)to[out=120,in=0](-0.1,0.69)(-0.19,0.52)to[out=120,in=330](-0.26,0.59)
-(-0.4,0.33)to[out=150,in=280](-0.46,0.42)
-%
-(-0.44,-0.03)to[bend left=30](-0.34,-0.04)
-(-0.33,0.08)to[bend left=40](-0.37,0.2) (-0.37,0.12)to[bend left=40](-0.45,0.14)
-(-0.26,0.2)to[bend left=30](-0.24,0.13)
-(-0.16,0.32)to[bend right=30](-0.27,0.3)to[bend right=30](-0.29,0.38)
-(-0.13,0.49)to[bend left=30](-0.04,0.51);
-
-\draw[rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcirclecolor,length=2.5pt]}](-0.23,0.03)--(-0.15,-0.03)--(-0.19,-0.18)--(-0.04,-0.28);
-\draw[rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcirclecolor,length=2.5pt]}](-0.17,0.13)--(-0.04,0.05)--(-0.06,-0.06)--(0.14,-0.11);
-\draw[rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcirclecolor,length=2.5pt]}](-0.12,0.23)--(0.31,0.0);
-\draw[rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcirclecolor,length=2.5pt]}](-0.07,0.32)--(0.06,0.26)--(0.16,0.33)--(0.34,0.2);
-\draw[rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcirclecolor,length=2.5pt]}](-0.01,0.43)--(0.06,0.39)--(0.18,0.51)--(0.31,0.4);
-\end{scope}
-     }
-  }
-}
-
-\tikzset{pics/tube/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=BRAIN,scale=\scalefac, every node/.append style={transform shape}]
-\draw[draw=\drawchannelcolor,line width=\Linewidth,fill=white](-0.1,0.26)to(-0.1,0.1)to[out=240,in=60](-0.23,-0.14)
-to[out=240,in=180,distance=3](-0.13,-0.27)to(0.09,-0.27)
-to[out=0,in=300,distance=3](0.19,-0.14)
-to[out=120,in=290]((0.06,0.1)to(0.06,0.26)
-to cycle;
-\fill[fill=\filllcolor!50](-0.23,-0.14)
-to[out=240,in=180,distance=3](-0.13,-0.27)to(0.09,-0.27)
-to[out=0,in=300,distance=3](0.19,-0.14)to[out=200,in=20]cycle;
-\draw[draw=\drawchannelcolor,line width=\Linewidth,fill=none](-0.1,0.26)to(-0.1,0.1)to[out=240,in=60](-0.23,-0.14)
-to[out=240,in=180,distance=3](-0.13,-0.27)to(0.09,-0.27)
-to[out=0,in=300,distance=3](0.19,-0.14)
-to[out=120,in=290]((0.06,0.1)to(0.06,0.26)
-to cycle;
-\end{scope}
-     }
-  }
-}
-
-\tikzset{pics/factory/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=FACTORY,scale=\scalefac, every node/.append style={transform shape}]
-\node[rectangle,draw=\drawchannelcolor,fill=\filllcolor!50,minimum height=15,minimum width=23,,line width=\Linewidth](R1){};
-\draw[fill=\filllcolor!50,line width=1.0pt]($(R1.40)+(0,-0.01)$)--++(110:0.2)--++(180:0.12)|-($(R1.40)+(0,-0.01)$);
-\draw[line width=\Linewidth,fill=green](-0.68,-0.27)--++(88:0.85)--++(0:0.15)--(-0.48,-0.27)--cycle;
-\draw[line width=2.5pt](-0.8,-0.27)--(0.55,-0.27);
-
-\foreach \x in{0.25,0.45,0.65}{
-\node[rectangle,fill=black,minimum height=2,minimum width=5,thick,inner sep=0pt]
-at ($(R1.north)!\x!(R1.south)$){};
-}
-\foreach \x in{0.25,0.45,0.65}{
-\node[rectangle,fill=black,minimum height=2,minimum width=5,thick,inner sep=0pt]
-at ($(R1.130)!\x!(R1.230)$){};
-}
-\foreach \x in{0.25,0.45,0.65}{
-\node[rectangle,fill=black,minimum height=2,minimum width=5,thick,inner sep=0pt]
-at ($(R1.50)!\x!(R1.310)$){};
-}
-\end{scope}
-     }
-  }
-}
-
-\tikzset {
-pics/cloud/.style = {
-        code = {
-\colorlet{red}{BrownLine}
-\pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=CLO,scale=\scalefac, every node/.append style={transform shape}]
-\draw[red,line width=\Linewidth,fill=red!10](0,0)to[out=170,in=180,distance=11](0.1,0.61)
-to[out=90,in=105,distance=17](1.07,0.71)
-to[out=20,in=75,distance=7](1.48,0.36)
-to[out=350,in=0,distance=7](1.48,0)--(0,0);
-\draw[red,line width=\Linewidth](0.27,0.71)to[bend left=25](0.49,0.96);
-%\draw[red,line width=\Linewidth](0.67,1.21)to[out=55,in=90,distance=13](1.5,0.96)
-%to[out=360,in=30,distance=9](1.68,0.42);
-\end{scope}
-     }
-  }
-}
-\tikzset{
-pics/square/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=SQUARE,scale=\scalefac,every node/.append style={transform shape}]
-% Right Face
-\draw[fill=\channelcolor!70,line width=\Linewidth]
-(\Depth,0,0)coordinate(\picname-ZDD)--(\Depth,\Width,0)--(\Depth,\Width,\Height)--(\Depth,0,\Height)--cycle;
-% Front Face
-\draw[fill=\channelcolor!40,line width=\Linewidth]
-(0,0,\Height)coordinate(\picname-DL)--(0,\Width,\Height)coordinate(\picname-GL)--
-(\Depth,\Width,\Height)coordinate(\picname-GD)--(\Depth,0,\Height)coordinate(\picname-DD)--(0,0,\Height);
-% Top Face
-\draw[fill=\channelcolor!20,line width=\Linewidth]
-(0,\Width,0)coordinate(\picname-ZGL)--(0,\Width,\Height)coordinate(\picname-ZGL)--
-(\Depth,\Width,\Height)--(\Depth,\Width,0)coordinate(\picname-ZGD)--cycle;
-\end{scope}
-    }
-  }
-}
-
-\tikzset{
-pics/plus/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=PLUS,scale=\scalefac,every node/.append style={transform shape}]
-% Right Face
-\fill[fill=\channelcolor!70] (-0.7,-0.15)rectangle(0.7,0.15);
-\fill[fill=\channelcolor!70] (-0.15,-0.7)rectangle(0.15,0.7);
-\end{scope}
-    }
-  }
-}
-
-\pgfkeys{
-  /channel/.cd,
-    Depth/.store in=\Depth,
-  Height/.store in=\Height,
-  Width/.store in=\Width,
-   channelcolor/.store in=\channelcolor,
-  filllcirclecolor/.store in=\filllcirclecolor,
-  filllcolor/.store in=\filllcolor,
-  drawchannelcolor/.store in=\drawchannelcolor,
-  drawcircle/.store in=\drawcircle,
-  scalefac/.store in=\scalefac,
-  Linewidth/.store in=\Linewidth,
-  picname/.store in=\picname,
-  filllcolor=BrownLine,
-  filllcirclecolor=violet!20,
-  drawchannelcolor=black,
-  drawcircle=violet,
-  channelcolor=BrownLine,
-  scalefac=1,
-  Linewidth=1.6pt,
-    Depth=1.3,
-  Height=0.8,
-  Width=1.1,
-  picname=C
-}
-
-\node[Circle](SIM){};
-\node[Circle,right=2.5 of SIM,draw=GreenLine,fill=GreenL!40,](SYN){};
-\node[Circle,below=1.35 of SIM,draw=OrangeLine,fill=OrangeL!40,](REA){};
-\node[Circle,right=2.5 of REA,draw=RedLine,fill=RedL!40,](HIS){};
-%
-\node[Circle, right=4.2 of $(SYN)!0.5!(HIS)$,draw=BlueLine,fill=BlueL!40,](MLA){};
-\node[Circle,right=2.75 of MLA,draw=VioletLine,fill=VioletL2!40,](TRA){};
-\node[LineDO]at($(SIM)!0.5!(SYN)$){};
-\node[LineDO]at($(REA)!0.5!(HIS)$){};
-\node[LineDO]at($(MLA)!0.5!(TRA)$){};
-\coordinate(LG)at($(SYN.east)+(6mm,0)$);
-\coordinate(LD)at($(HIS.east)+(6mm,0)$);
-\draw[line width=4pt,violet!40](LG)--++(5mm,0)|-coordinate[pos=0.25](S)(LD);
-\node[LineDO]at($(S)!0.1!(MLA)$){};
-%%
-\begin{scope}[local bounding box=CIRCLE1,shift={($(TRA)+(0.04,-0.24)$)},
-scale=0.6, every node/.append style={transform shape}]
-%1 column
-\foreach \j in {1,2,3} {
-  \pgfmathsetmacro{\y}{(1.5-\j)*0.53 + 0.7}
-  \pic at (-0.8,\y) {circles={channelcolor=green!70!black,picname=1CD\j}};
-}
-%2 column
-\foreach \i in {1,...,4} {
-  \pgfmathsetmacro{\y}{(2-\i)*0.53+0.7}
-  \pic at (0,\y) {circles={channelcolor=green!70!black, picname=2CD\i}};
-}
-%3 column
-\foreach \j in {1,2} {
-  \pgfmathsetmacro{\y}{(1-\j)*0.53 + 0.7}
-  \pic at (0.8,\y) {circles={channelcolor=green!70!black,picname=3CD\j}};
-}
-\foreach \i in {1,2,3}{
-  \foreach \j in {1,2,3,4}{
-\draw[Line](1CD\i)--(2CD\j);
-}}
-\foreach \i in {1,2,3,4}{
-  \foreach \j in {1,2}{
-\draw[Line](2CD\i)--(3CD\j);
-}}
-\end{scope}
-
- \tikzset{
-    comp/.style = {draw,
-        minimum width =18mm,
-        minimum height = 15mm,
-        inner sep= 0pt,
-        rounded corners=1pt,
-       draw = BlueLine,
-       fill=cyan!10,
-       line width=1.2pt
-    }
-}
-\begin{scope}[local bounding box=COMPUTER,scale=0.6, every node/.append style={transform shape}]
- \node[comp](COM){};
- \draw[draw = BlueLine,line width=1.0pt]
- ($(COM.north west)!0.85!(COM.south west)$)-- ($(COM.north east)!0.85!(COM.south east)$);
-\draw[draw = BlueLine,line width=1.0pt]($(COM.south west)!0.4!(COM.south east)$)--++(270:0.2)coordinate(DL);
-\draw[draw = BlueLine,line width=1.0pt]($(COM.south west)!0.6!(COM.south east)$)--++(270:0.2)coordinate(DD);
-\draw[draw = BlueLine,line width=3.0pt,shorten <=-3mm,shorten >=-3mm](DL)--(DD);
-\end{scope}
-%
-\pic[shift={(0,-0.4)}] at  (HIS){data={scalefac=0.35,picname=1,channelcolor=green!70!black, Linewidth=0.4pt}};
-\pic[shift={(0,0)}] at  (MLA){brain={scalefac=0.9,picname=1,filllcolor=orange!30!, Linewidth=0.7pt}};
-\pic[shift={(0,-0.4)}] at  (SYN){data={scalefac=0.35,picname=1,channelcolor=cyan!70!black, Linewidth=0.4pt}};
-\pic[shift={(0.25,-0.35)}] at  (SYN){tube={scalefac=1.2,picname=1,filllcolor=blue!90!, Linewidth=0.5pt}};
-\pic[shift={(0.13,-0.00)}] at  (REA){factory={scalefac=0.9,picname=1,filllcolor=brown!, Linewidth=0.5pt}};
-\pic[shift={(-0.32,-0.65)}] at (REA) {cloud={scalefac=0.5, Linewidth=1.0pt}};
-\pic[shift={(-0.16,-0.1)}] at  (SIM){square={scalefac=0.35,picname=1,channelcolor=red, Linewidth=0.5pt}};
-%
-\pic[shift={(0,0)}] at  ($(SYN)!0.55!(HIS)$){plus={scalefac=0.4,channelcolor=violet}};
-%
-\node[below=1mm of SIM]{Simulation model};
-\node[below=1mm of SYN]{Synthetic data};
-\node[below=1mm of REA]{Real system};
-\node[below=1mm of HIS]{Historical  data};
-\node[below=1mm of MLA]{ML algorithm};
-\node[below=1mm of TRA]{Trained ML model};
-\end{tikzpicture}
-
-```
-
-:::
-
-Synthetic data\index{Synthetic data!rare event coverage}\index{Synthetic data!simulation} is especially useful for rare events and controlled augmentation. Physics simulators can generate tail cases, such as high-speed sensor saturation or near-collision trajectories, that are too dangerous or costly to record in the field [@nvidia_simulation]. In vision, augmentation pipelines apply learned or random combinations of spatial and color distortions [@cubuk2019; @cubuk2020; @shorten2019]. In speech processing, SpecAugment\index{SpecAugment!audio augmentation} applies similar random distortions to audio [@park2019].
-
-For the KWS system, parametric text-to-speech synthesis [@werchniak2021] produces clean wake-word utterances. The pipeline then applies recorded room impulse responses (RIRs), the echo signatures of real rooms, so each utterance sounds as if it were spoken in a different room, and finally adds synthetic background noise.
-
-::: {#exmp-data-engineering-synthetic-data-generation .callout-example title="Synthetic data generation"}
-
-**Scenario**: A keyword-spotting team lacks sufficient physical recordings of rare speaker accents, room acoustics, and background noise profiles.
-
-**Diagnosis**: Pure physical collection cannot cover rare acoustic edge cases within project deadlines. Generating synthetic audio variations via pitch shifting, additive noise, and room impulse response simulation expands training set diversity without expensive field collection.
-
-**Systems lesson**: Augmentation is cheap, but pitch, noise, and room-response changes do not establish fidelity to rare accents. Held-out real recordings across the relevant speaker and acoustic conditions must establish whether the expansion improves deployment quality.
-
 :::
 
 Starting from the reference corpus, the team closes the product's remaining coverage gaps by matching each source to what it does best per dollar. Public benchmarks seed the baseline model at low cost; web scraping supplies bulk acoustic variety; crowdsourcing collects targeted recordings for underrepresented dialects; and simulation fills in rare acoustic distortions. Together these sources form a candidate coverage plan. Held-out real recordings then test which gaps that plan actually closes, while measured generation, collection, labeling, and storage costs decide whether it fits the budget; the deployed pipeline still requires footprint validation.
@@ -3267,106 +2928,7 @@ Within any validated supervision path, humans and models do different work: huma
 
 Beyond task-specific aligners and rule sets, large language models (LLMs)\index{LLM!labeling assistance} now assist labeling pipelines by drafting labels, labeling guidelines, and explanations that human reviewers validate. Their output still needs systematic validation, because an LLM can produce a confident but incorrect label, and their per-call inference cost belongs in the labeling budget.
 
-```{python}
-#| echo: false
-#| label: active-learning-budget-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ACTIVE LEARNING BUDGET CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "When active learning breaks the budget" callout and active-learning footnote
-# │
-# │ Goal: Normalize active-learning label and inference costs under a fixed budget.
-# │ Show: Full-pool scoring makes the illustrative 10M-image scenario infeasible.
-# │ How: Compute random label cost, active label cost, full-pool inference cost,
-# │      and the candidate-pool size supported by a 10% compute allocation.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_usd, check, fmt_count
-
-class ActiveLearningBudget:
-    """Budget normalization for active learning over a 10M-image candidate pool."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    plan = Scenarios.ActiveLearningTenMillionPool
-    dataset_images = plan.pool
-    label_budget = plan.label_budget.to(USD).magnitude
-    label_cost = plan.label_price.to(USD).magnitude
-    inference_cost_per_image = plan.scoring_price.to(USD).magnitude
-    random_labels_needed = plan.random_labels_needed
-    active_labels_low = plan.active_labels_low
-    active_labels_high = plan.active_labels_high
-    compute_budget_fraction = plan.compute_share
-    baseline_acc = plan.baseline_accuracy * 100
-    target_acc = plan.target_accuracy * 100
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    random_label_cost = plan.random_label_cost.to(USD).magnitude
-    active_label_cost_low = plan.active_label_cost_low.to(USD).magnitude
-    active_label_cost_high = plan.active_label_cost_high.to(USD).magnitude
-    full_pool_inference_cost = plan.full_pool_scoring_cost.to(USD).magnitude
-    active_total_low = plan.active_total_low.to(USD).magnitude
-    active_total_high = plan.active_total_high.to(USD).magnitude
-    compute_budget = plan.compute_budget.to(USD).magnitude
-    candidate_pool_images = plan.candidate_pool
-    label_budget_after_compute = label_budget - compute_budget
-    affordable_labels_after_compute = plan.affordable_labels
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(random_label_cost == 500 * THOUSAND, "Random labeling reference should cost $500K.")
-    check(active_total_low > label_budget, "Full-pool active learning should exceed the $50K budget.")
-    check(candidate_pool_images < dataset_images, "10% compute budget should score only a subset of the pool.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    dataset_images_str = fmt_count(dataset_images, scale='M', commas=False)
-    label_budget_usd_str = fmt_usd(label_budget, precision=0, commas=False, scale="K")
-    label_cost_usd_str = fmt_usd(label_cost, precision=2, commas=False, per="label")
-    inference_cost_usd_str = fmt_usd(inference_cost_per_image, precision=2, commas=False, per="image")
-    random_labels_str = fmt_count(random_labels_needed, scale='M', commas=False)
-    random_label_cost_usd_str = fmt_usd(random_label_cost, precision=0, commas=False, scale="K")
-    active_labels_low_str = fmt_count(active_labels_low, scale='K', commas=False)
-    active_labels_high_str = fmt_count(active_labels_high, scale='K', commas=False)
-    active_label_cost_low_usd_str = fmt_usd(active_label_cost_low, precision=0, commas=False, scale="K")
-    active_label_cost_high_usd_str = fmt_usd(active_label_cost_high, precision=0, commas=False, scale="K")
-    full_pool_inference_cost_usd_str = fmt_usd(full_pool_inference_cost, precision=0, commas=False, scale="K")
-    active_total_low_usd_str = fmt_usd(active_total_low, precision=0, commas=False, scale="K")
-    active_total_high_usd_str = fmt_usd(active_total_high, precision=0, commas=False, scale="K")
-    compute_budget_pct_str = fmt_percent(compute_budget_fraction, precision=0, commas=False, style='prose')
-    compute_budget_usd_str = fmt_usd(compute_budget, precision=0, commas=False, scale="K")
-    candidate_pool_str = fmt_count(candidate_pool_images, scale='K', commas=False)
-    affordable_labels_str = fmt_count(affordable_labels_after_compute, scale='K', commas=False)
-    baseline_acc_pct_str = fmt_percent(baseline_acc / 100, precision=0, commas=False, style='prose')
-    target_acc_pct_str = fmt_percent(target_acc / 100, precision=0, commas=False, style='prose')
-```
-
-Active learning\index{Active learning!label prioritization} makes the complementary trade-off: it spends model inference to reduce human labeling [@settles2009active; @coleman2022]. Rather than labeling a random sample of the unlabeled pool, it selects the examples where the current model is most uncertain or where a label would most improve the model. In the KWS pipeline, active learning routes the clips the current detector scores nearest its threshold, such as near-homophones and wake words spoken from across a room, to human review, while confidently scored clips receive automated labels that reviewers spot-check. This approach can substantially reduce required annotations in favorable settings, though it requires careful engineering to prevent feedback loops where the model's uncertainty biases which data gets labeled. Whether the trade pays depends on whether the scoring compute fits inside the same budget as the labels.
-
-::: {#nbk-data-engineering-active-learning-multiplier .callout-notebook title="When active learning breaks the budget"}
-
-**Problem**: A `{python} ActiveLearningBudget.dataset_images_str` image pool has a `{python} ActiveLearningBudget.label_budget_usd_str` labeling budget. Labels cost `{python} ActiveLearningBudget.label_cost_usd_str` in this scenario, above the simple-classification crowd range in @tbl-data-engineering-cost-constants, as for a task whose labels need careful review. The team scores candidates with a hosted multimodal model priced at `{python} ActiveLearningBudget.inference_cost_usd_str`; scoring with the small model being trained would cost orders of magnitude less and leave the labels as the dominant cost. A random sample of the size the budget buys reaches `{python} ActiveLearningBudget.baseline_acc_pct_str` accuracy, and the target is `{python} ActiveLearningBudget.target_acc_pct_str`. Can active learning reach the target without exceeding the budget?
-
-**Physics**:
-
-1.  **Sample efficiency**: Active learning can achieve target accuracy with fewer samples than random selection in favorable settings.
-2.  **Cost per point**: Random sampling = `{python} ActiveLearningBudget.label_cost_usd_str`. Active learning adds compute cost (~`{python} ActiveLearningBudget.inference_cost_usd_str` for inference) to find hard examples.
-3.  **Options**:
-    *   **Random**: Reaching `{python} ActiveLearningBudget.target_acc_pct_str` may require `{python} ActiveLearningBudget.random_labels_str` labels (`{python} ActiveLearningBudget.random_label_cost_usd_str`). Budget exceeded.
-    *   **Active labels only**: The system may need ~`{python} ActiveLearningBudget.active_labels_low_str`–`{python} ActiveLearningBudget.active_labels_high_str` hard examples (`{python} ActiveLearningBudget.active_label_cost_low_usd_str`–`{python} ActiveLearningBudget.active_label_cost_high_usd_str`), which reaches or exceeds the budget before any scoring compute.
-    *   **Full-pool scoring**: Scoring all `{python} ActiveLearningBudget.dataset_images_str` candidate images adds `{python} ActiveLearningBudget.full_pool_inference_cost_usd_str`, so total active-learning cost becomes `{python} ActiveLearningBudget.active_total_low_usd_str`–`{python} ActiveLearningBudget.active_total_high_usd_str`. Budget exceeded.
-
-```{=latex}
-\vspace*{-2ex}
-```
-**Systems insight**: Algorithm choice is a major lever on label count, but compute must be inside the budget model. Spending `{python} ActiveLearningBudget.compute_budget_pct_str` of this budget on inference (`{python} ActiveLearningBudget.compute_budget_usd_str`) scores only `{python} ActiveLearningBudget.candidate_pool_str` candidate images at the stated inference price and leaves room for about `{python} ActiveLearningBudget.affordable_labels_str` labels. Active learning is viable only if the candidate pool is narrowed before scoring, inference cost drops substantially, or compute is funded separately from labeling. A configuration that fits therefore filters the pool first (by metadata or a cheap heuristic) to about `{python} ActiveLearningBudget.candidate_pool_str` candidates, scores them for `{python} ActiveLearningBudget.compute_budget_usd_str`, and spends the rest on about `{python} ActiveLearningBudget.affordable_labels_str` of the most uncertain. That plan fits the budget, but it buys fewer labels than the ~`{python} ActiveLearningBudget.active_labels_low_str`–`{python} ActiveLearningBudget.active_labels_high_str` hard examples estimated above, so it reaches `{python} ActiveLearningBudget.target_acc_pct_str` only if measurement shows that fewer labels suffice for this task.
-
-:::
-
-::: {.column-margin}
-![](images/svg/data_engineering_active_learning_budget.svg){width="100%" fig-alt="Budget-envelope chart with a 50K-dollar limit marker; the labeling budget fits at the limit, while full-pool scoring extends into the red over-budget region at 100K dollars."}
-
-*Full-pool scoring can exceed the label budget before labeling begins.*
-:::
-
-Active learning raises the learning value that each label buys, but scoring the pool is itself data movement and compute, and when that cost is charged to the same budget it can cancel the gain. The query strategies that decide which examples to score and send for labeling, and the iterative loop that retrains on each new batch of labels, are developed in @sec-data-selection-active-learning-humanintheloop-6932.
+Active learning\index{Active learning!label prioritization} makes the complementary trade-off: it spends model inference to prioritize uncertain examples for human review rather than labeling random samples [@settles2009active; @coleman2022]. In the KWS pipeline, active learning routes clips scored near the detection threshold—such as near-homophones or distant speech—to human reviewers while spot-checking confident predictions. Because scoring an unlabeled pool is itself compute and data movement that draws from the same project budget as human labels, active learning pays off only when pool filtering and scoring stay cheaper than the labels saved; query strategies and iterative retraining loops are developed in @sec-data-selection-active-learning-humanintheloop-6932.
 
 Whichever mix of pre-annotation, LLM drafting, and active learning a pipeline adopts, the system must monitor both AI and human performance through systematic metrics. Model confidence calibration matters: if the AI reports 95 percent confidence but achieves only 75 percent accuracy at that confidence level, preannotations mislead human reviewers. Human-AI agreement rates reveal whether AI assistance helps or hinders: when humans frequently override AI suggestions, the preannotations may be introducing bias rather than accelerating work. These metrics require careful instrumentation throughout the labeling pipeline, tracking both final labels and the interaction between human annotators and AI at each stage.
 
@@ -3498,6 +3060,7 @@ Training-serving skew is a common cause of silent production degradation.
 - [ ] **Definition**: Can you define training-serving skew in terms of the training and live-request processing paths?
 - [ ] **Mechanism**: Can you explain why recomputing normalization means independently in training and serving can make live data look unfamiliar to the model?
 - [ ] **Invariant**: Can you explain how shared transformation logic and synchronized feature state reduce skew?
+- [ ] **Data leakage**: Can you identify the three main leakage paths across a split boundary—group-correlated records, pre-split preprocessing fits, and temporal look-ahead joins—and name the pipeline control that blocks each one?
 
 :::
 
@@ -3519,7 +3082,60 @@ Quality validation must enforce identical schemas and validation predicates acro
 
 Transformation techniques\index{Data!transformation, techniques} convert data from its raw form into a model-ready representation, but the systems risk lies in the parameters those transformations learn. Common transformation tasks include normalization\index{Normalization!feature scaling} and standardization\index{Standardization!feature scaling}, which scale numerical features to a common range or distribution. For example, square footage and room count may differ greatly in scale; normalization places them on comparable numerical ranges, though their influence still depends on the model and learned parameters [@bishop2006pattern]. Maintaining training-serving consistency requires that normalization parameters\index{Normalization!parameter persistence} computed on training data be stored and applied identically during serving. Operationally, these parameters must be persisted alongside the model itself and loaded during serving initialization.
 
-Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-data-engineering-dataset-compilation-0496). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every transformation parameter on the training split alone and applies the frozen result to validation, test, and serving inputs.
+Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-data-engineering-dataset-compilation-0496). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every transformation parameter on the training split alone and applies the frozen result to validation, test, and serving inputs. Example \ref{exmp-data-engineering-data-leakage} shows how violating either the group-split rule or the train-only fitting boundary inflates offline KWS accuracy into a false pass.
+
+```{python}
+#| echo: false
+#| label: kws-data-leakage-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KWS SPEAKER-OVERLAP DATA LEAKAGE EXAMPLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @exmp-data-engineering-data-leakage (illustrative KWS leakage).
+# │
+# │ Goal:    Quantify how random utterance-level splitting inflates KWS
+# │          validation accuracy relative to speaker-disjoint evaluation.
+# │ Show:    Utterances per speaker, probability a speaker lands in both splits
+# │          under an 80/20 random split, leaked validation accuracy vs.
+# │          held-out speaker accuracy, and the accuracy gap against target.
+# │ How:     P(both splits) = 1 - p^k - (1-p)^k; gap = leaked - unseen.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_percent, fmt_pp, check
+
+class KWSLeakageCalc:
+    """Illustrative KWS speaker-overlap leakage under random vs. group splits."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    utterances_per_speaker = 10  # illustrative recordings contributed per speaker
+    train_ratio = 0.80  # 80/20 train-validation split ratio
+    leaked_val_acc = 0.96  # illustrative accuracy when speakers overlap
+    unseen_speaker_acc = 0.88  # illustrative accuracy on held-out speakers
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    val_ratio = 1.0 - train_ratio
+    p_all_train = train_ratio**utterances_per_speaker
+    p_all_val = val_ratio**utterances_per_speaker
+    p_speaker_leaked = 1.0 - p_all_train - p_all_val
+    inflation_pp = (leaked_val_acc - unseen_speaker_acc) * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.89 < p_speaker_leaked < 0.90, f"Unexpected speaker overlap probability: {p_speaker_leaked:.4f}")
+    check(abs(inflation_pp - 8.0) < 1e-9, f"Expected 8 pp inflation, got {inflation_pp}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    utterances_str = fmt(utterances_per_speaker, precision=0, commas=False)
+    train_pct_str = fmt_percent(train_ratio, precision=0, commas=False, style='prose')
+    val_pct_str = fmt_percent(val_ratio, precision=0, commas=False, style='prose')
+    p_leaked_pct_str = fmt_percent(p_speaker_leaked, precision=1, commas=False, style='prose')
+    leaked_acc_pct_str = fmt_percent(leaked_val_acc, precision=0, commas=False, style='prose')
+    unseen_acc_pct_str = fmt_percent(unseen_speaker_acc, precision=0, commas=False, style='prose')
+    inflation_pp_str = fmt_pp(inflation_pp, precision=0)
+```
+
+::: {#exmp-data-engineering-data-leakage .callout-example title="Speaker-overlap leakage in keyword spotting"}
+
+Suppose a KWS dataset collects `{python} KWSLeakageCalc.utterances_str` wake-word recordings from each speaker and partitions individual clips randomly `{python} KWSLeakageCalc.train_pct_str` to training and `{python} KWSLeakageCalc.val_pct_str` to validation. For any single speaker, the chance that all `{python} KWSLeakageCalc.utterances_str` clips land on the same side of the split is $0.8^{10} + 0.2^{10}$, so `{python} KWSLeakageCalc.p_leaked_pct_str` of speakers end up represented in both training and validation. If the pipeline also fits spectral normalization statistics across all clips before splitting, acoustic profiles from validation utterances bleed into training features as well. In this illustrative scenario, the model scores `{python} KWSLeakageCalc.leaked_acc_pct_str` on the leaked validation split—apparently clearing the `{python} KWSProblemTargets.kws_accuracy_target_pct_str` KWS accuracy target—yet drops `{python} KWSLeakageCalc.inflation_pp_str` to `{python} KWSLeakageCalc.unseen_acc_pct_str` when tested on genuinely unseen speakers. Keying the split hash on speaker identity and fitting normalization exclusively on the training split eliminates both channels before training begins.
+
+:::
 
 The fit and apply paths in @fig-preprocessing-fitted-state separate learning a transformation from using it. This distinction keeps held-out data outside the fitting boundary while making the serving path reproducible.
 
@@ -3633,105 +3249,7 @@ Replaying a shard from a checkpoint also requires deterministic transformations\
 
 Reliability in the KWS pipeline requires reproducible feature extraction. Audio preprocessing must be deterministic: given the same raw audio file, the same MFCC features are always computed regardless of when processing occurs or which server executes it. That determinism serves three needs. Debugging can always recreate the exact features of a problematic example, reprocessing after a bug fix produces consistent results, and different workers in a distributed job produce identical features from the same input. The processing code captures all parameters, such as the fast Fourier transform (FFT) window size, the hop length (how far each window advances), and the number of MFCC coefficients, in configuration versioned alongside the code, ensuring reproducibility across time and execution environments.
 
-### Distributed processing {#sec-data-engineering-scaling-distributed-processing-cb9b}
-
-A single server with 256 GB of RAM can process datasets of several terabytes when transformations stream data out-of-core from disk rather than loading the entire corpus into memory at once, yet a naive script that materializes intermediate copies in RAM will crash on a fraction of that volume. Scaling data processing\index{Distributed Processing!scaling} therefore begins by exhausting single-machine efficiency\index{Single-Machine Processing!scalability} before taking on the coordination costs of a cluster, while keeping transformation semantics unchanged. Libraries that stream data from disk and parallelize across cores\index{Lazy Evaluation!data processing} extend familiar dataframe interfaces to multi-terabyte workloads. Before investing in distributed processing infrastructure, teams should use efficient data formats (Parquet[^fn-parquet-columnar-io] instead of CSV), minimize memory allocations, apply vectorized operations, and exploit multi-core parallelism. The operational simplicity of single-machine processing (no network coordination, no partial failures, simple debugging) makes it preferable whenever one node can meet the deadline.
-
-[^fn-parquet-columnar-io]: **Parquet**\index{Parquet!I/O reduction}: A columnar storage format that organizes data by column, not by row. Where a CSV reader must parse every row in full to reach a few columns, a Parquet reader loads only the columns a computation needs. The resulting I/O reduction depends on the selected columns, encoding, compression, and workload.
-
-```{python}
-#| echo: false
-#| label: loader-amdahl-cap
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ AMDAHL CAP ON HOST LOADER WORKERS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Single-machine processing paragraph (Amdahl's law applied to
-# │          host worker count).
-# │
-# │ Goal: Bound the speedup from adding host workers to a partly serial pipeline.
-# │ Show: A 90 percent parallel fraction caps the speedup at 10x.
-# │ How: Amdahl's law with an unbounded speedup on the parallel fraction.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim.physics import calc_amdahls_speedup
-from mlsysim.fmt import check, fmt_multiple, fmt_percent
-
-class LoaderAmdahlCap:
-    """Upper bound on loader speedup when part of the pipeline stays serial."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    parallel_fraction = 0.90  # scenario assumption: share of the pipeline that parallelizes
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    speedup_cap = calc_amdahls_speedup(parallel_fraction, math.inf)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(speedup_cap - 10) < 1e-9, f"Expected a 10x Amdahl cap, got {speedup_cap:.3f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    parallel_fraction_pct_str = fmt_percent(parallel_fraction, precision=0, commas=False, style="prose")
-    speedup_cap_mult_str = fmt_multiple(round(speedup_cap), precision=0, commas=False)
-```
-
-Within a single machine, parallelizing data ingestion across host CPU workers yields diminishing throughput returns whenever unpartitionable stages, such as sequential decompression or central database lock acquisition, limit concurrency. Amdahl's law caps how much speeding up one part of a pipeline can improve the whole. Applied to host worker count, it means that even when `{python} LoaderAmdahlCap.parallel_fraction_pct_str` of a feature extraction pipeline parallelizes across workers, the speedup cannot exceed `{python} LoaderAmdahlCap.speedup_cap_mult_str`. The serial stages keep their full duration however many workers share the rest, so eliminating serial I/O and single-threaded stages takes precedence over launching more worker processes.
-
-::: {.column-margin .margin-pointer}
-↪ Amdahl's law, the ceiling that untouched work places on any speedup, is developed in @sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28.
-:::
-
-#### Coordination across machines {#sec-data-engineering-distributed-cluster-extension}
-
-When a corpus or the number of concurrent feature rebuilds outgrows one server, processing crosses the single-machine boundary into a cluster\index{Distributed Processing!beyond one machine}\index{Single-node scope!boundary}, and three things change. Data locality becomes a design constraint, because a network link moves bytes far more slowly than a node reads the shard it already holds, so cluster frameworks send the computation to the data instead of the data to the computation. Network transfer becomes the dominant cost of any operation that exchanges whole records between machines rather than small summaries such as partial sums. Coordination\index{Coordination overhead!distributed processing} becomes part of the work, because the machines wait on the slowest worker and must recover when one fails partway through a job. In that case the idempotent, deterministic transformations described earlier become essential rather than merely convenient.
-
-```{python}
-#| echo: false
-#| label: kws-scalability-targets-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ KWS SCALABILITY TARGETS CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: KWS distributed processing and edge deployment prose
-# │
-# │ Goal: Keep scale and edge-memory values local to the scalability discussion.
-# │ Show: Millions of examples require distributed processing, while edge memory is tiny.
-# │ How: Format corpus scale and always-on island memory limits.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-
-class KWSScalabilityTargets:
-    """KWS scale and edge deployment recap for processing architecture."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    dataset = Datasets.MSWC
-    total_examples = dataset.training_examples
-    memory_limit_edge = Scenarios.KeywordSpotterTargets.preprocessing_memory
-    model_size_limit = KWSDesignConstraints.kws_memory_limit_design  # the requirement's always-on island limit
-    memory_limit_edge_kb = memory_limit_edge.to(KB).magnitude
-    model_size_limit_kb = model_size_limit.to(KB).magnitude
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    total_examples_count = total_examples.to(count).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(total_examples_count > 20 * MILLION, f"KWS corpus unexpectedly small: {total_examples_count:.0f}.")
-    check(memory_limit_edge_kb <= 16, f"Edge memory target should remain tiny, got {memory_limit_edge_kb} KB.")
-    check(memory_limit_edge_kb < model_size_limit_kb, "Edge preprocessing-state budget should be stricter than the model-size design limit.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    dataset_size_million_examples_str = fmt_count(
-        total_examples_count,
-        scale="million",
-        precision=1,
-        scale_style="word",
-        allow_fractional=True,
-        label="example",
-    )
-    memory_limit_edge_kb_str = fmt_memory(memory_limit_edge, unit=KB, precision=0, commas=False)
-    model_size_limit_kb_str = fmt_memory(model_size_limit, unit=KB, precision=0, commas=False)
-```
-
-The KWS pipeline crosses that cluster boundary only when many experiments rebuild features at the same time: the reference corpus fits on the local storage of one well-provisioned server, and routine development uses single-machine processing on sample subsets to iterate rapidly. Even when feature extraction fans out across workers, per-file extraction is embarrassingly parallel while end-to-end speedup remains bounded by shared storage bandwidth, metadata operations, scheduling, and output contention. At the opposite end of the scale spectrum, production deployment adds a strict `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget alongside the `{python} KWSScalabilityTargets.model_size_limit_kb_str` model-size limit, requiring careful footprint optimization so feature extraction fits on the device.
+When a corpus or concurrent feature rebuilds eventually outgrow one well-provisioned server, processing crosses the single-node boundary\index{Single-node scope!boundary}\index{Distributed Processing!beyond one machine} into a multi-machine cluster where network transfer and coordination overhead dominate—making the idempotent, deterministic transformations above essential for safe retries. Most development pipelines, including the KWS reference corpus, remain faster and simpler on a single machine using out-of-core columnar streaming before adopting cluster coordination.
 
 ### Feature stores {#sec-data-engineering-feature-stores-bridging-training-serving-55c8}
 
@@ -3845,116 +3363,17 @@ A release fixes what the dataset is, yet it says nothing about how fast that dat
 
 ## Physics of Data {#sec-data-engineering-physics-data-cdcb}
 
-Moving a petabyte of training data across cloud regions incurs tens of thousands of dollars in egress fees and hours of network serialization delays, placing the throughput bound squarely in the physical Data–Machine overlap. Source code is small enough to move freely, so the data-as-code principle explains what data does without explaining why moving it costs so much. The physics of data\index{Data!physics of} supplies that explanation by giving data measurable properties. **Data gravity**\index{Data gravity!definition} [@mccrory2010datagravity] is the bandwidth, I/O, and latency cost of moving a large byte volume, the cost behind the principle (\ref{pri-data-gravity}) that already decided where computation should run. **Task-relevant signal**\index{Task-relevant signal!definition} is the learning value those bytes carry for the task. A third property, flow rate, decides whether those bytes reach the accelerator as fast as it consumes them, and the ResNet-50 scenario measures it.
-
-::: {.column-margin}
-![](images/svg/data_engineering_data_gravity_entropy.svg){width="100%" fig-alt="Two-by-two quadrant with a data gravity axis increasing to the right and a task-signal axis increasing upward; the top-left cell is filled green and labeled high gain, while the other three cells are gray."}
-
-*Returns peak where task signal is high and movement cost (gravity) is low.*
-:::
-
-Engineering effort pays off most when early filtering and selection separate high-signal records from the rest before data gravity makes them expensive to move. Low-signal data (repetitive audio frames or duplicate samples) consumes host-to-accelerator bandwidth and memory capacity while teaching the model little. An efficient pipeline resolves this physical bottleneck by maximizing the task-relevant signal delivered per byte moved across the storage and interconnect hierarchy, an optimization that begins with the physical properties of the data itself.
-
-### Data gravity {#sec-data-engineering-data-gravity-adcb}
-
-```{python}
-#| echo: false
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATA GRAVITY CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Data gravity prose and callout "The Physics of Data Gravity"
-# │
-# │ Goal: Quantify the physical and economic cost of moving 1 PB across regions.
-# │ Show: That cross-region transfer costs about $20,000, making compute placement consequential.
-# │ How: Calculate transfer time and cost based on network bandwidth and cloud egress rates.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_usd, fmt, fmt_bandwidth, fmt_count, check, fmt_math, fmt_time, fmt_memory
-from mlsysim.core.units import GB, PB, Gbps, second, hour, day, USD
-
-class DataGravity:
-    """
-    Namespace for Data Gravity calculation.
-    Scenario: Moving 1 PB of data vs. moving the compute.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    move = Scenarios.PetabyteCrossRegionMove
-    dataset = move.payload
-    network_bw = move.links["100 Gb/s"]
-    slow_link_bw = move.links["10 Gb/s"]
-    egress_rate = move.egress_rate.to(USD / GB)  # AWS inter-region transfer rate (scenario assumption)
-    tpu_rate = move.compute_price
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Step 1: Time over the dedicated 100 Gb/s link
-    t_100g = move.transfer_time("100 Gb/s")
-    transfer_seconds = t_100g.to(second).magnitude
-    transfer_hours = t_100g.to(hour).magnitude
-
-    # Step 2: Time over a 10 Gb/s link
-    t_10g = move.transfer_time("10 Gb/s")
-    transfer_days_10g = t_10g.to(day).magnitude
-
-    # Step 3: Cost
-    transfer_cost = move.egress_cost
-    equiv_tpu_hours = move.egress_compute_hours.to(hour).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(transfer_hours >= 20, f"Transfer time ({transfer_hours:.1f} h) is too fast. Data gravity argument fails.")
-    check(transfer_days_10g >= 9, f"1 PB over 10 Gbps should take many days, got {transfer_days_10g:.1f}.")
-    check(transfer_cost >= 10000 * USD, f"Transfer cost ({transfer_cost.to(USD).magnitude:.0f}) is too cheap.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    transfer_seconds_str = fmt_time(transfer_seconds, "second", precision=0, commas=True, style="word")
-    transfer_hours_str = fmt_time(round(transfer_hours), 'hour', precision=0, commas=False)
-    transfer_time_10g_math = fmt_math(f"\\DatasetTransferTime = \\DataVolume/\\NetworkBandwidth \\approx {transfer_days_10g:.1f} \\text{{ days}}")
-    transfer_cost_usd_str = fmt_usd(transfer_cost, precision=0, commas=True)
-    tpu_hours_str = fmt_count(round(equiv_tpu_hours), precision=0, commas=True, label="TPUv4-hour", plural_label="TPUv4-hours")
-    network_gb_per_s_str = fmt_bandwidth(network_bw, unit=GB / second, precision=1, commas=False)
-    dataset_gb_str = fmt_memory(dataset, unit=GB, precision=0, commas=True)
-    dataset_pb_str = fmt_memory(dataset, unit=PB, precision=0, commas=False)
-    network_gbit_per_s_str = fmt_bandwidth(network_bw, unit=Gbps, precision=0, commas=False)
-    slow_link_gbit_per_s_str = fmt_bandwidth(slow_link_bw, unit=Gbps, precision=0, commas=False)
-    egress_cost_per_gb_usd_str = fmt_usd(egress_rate, precision=2, commas=False, per="GB")
-    tpu_rate_usd_per_hr_str = fmt_usd(tpu_rate, precision=0, commas=False, per="hour")
-```
-
-Transferring a petabyte dataset across a `{python} DataGravity.slow_link_gbit_per_s_str` link requires days of continuous transmission (`{python} DataGravity.transfer_time_10g_math`), and even across a dedicated `{python} DataGravity.network_gbit_per_s_str` link, transfer latency and egress tariffs remain substantial enough to govern system design. That physical and economic cost is the data-gravity principle (\ref{pri-data-gravity}) at work. Data gravity\index{Data gravity!physics} scales directly with data volume $(\DataVolume)$ and inversely with network bandwidth $(\NetworkBandwidth)$, so teams move compute to the data when suitable compute is available there. The same constraint underlies lakehouse storage architectures[^fn-lakehouse-data-gravity] [@zaharia2021lakehouse], where query and preprocessing engines execute directly against shared object storage rather than repeatedly copying raw data across network fabrics.
+Source code is small enough to move freely, whereas a dataset has physical mass. As the data-gravity principle (\ref{pri-data-gravity}, @sec-ml-systems-cloud-infrastructure-scale-f0b1; transfer-time calculations in @sec-appdx-data-foundations-napkin-math-physics-data-gravity-9ae0) establishes, bandwidth limits and egress tariffs make shipping large datasets expensive enough that lakehouse architectures[^fn-lakehouse-data-gravity] [@zaharia2021lakehouse] execute queries and feature pipelines directly against shared object storage rather than copying raw corpora repeatedly. Removing redundant or uninformative records early shrinks that byte volume before delivery, while measuring each sample's learning value per unit of training compute belongs to data selection (@sec-data-selection-informationcompute-ratio-8c0b). Inside a training node, the same physical mass appears as a flow-rate problem: whether storage and host preprocessing can deliver bytes as fast as the accelerator consumes them.
 
 ::: {.column-margin .margin-pointer}
 ↩ The data-gravity principle, which weighs shipping a dataset against shipping the computation to it, is established in @sec-ml-systems-cloud-infrastructure-scale-f0b1.
 :::
 
-[^fn-lakehouse-data-gravity]: **Data lakehouse**\index{Data lakehouse!data gravity}: Combines data lake storage (cheap, schema-less) with warehouse query semantics (atomic, consistent, isolated, and durable (ACID) transactions, schema enforcement) using transactional table layers such as Delta Lake. For ML workloads, the lakehouse reduces the ETL copy between lake and warehouse, enabling direct feature computation on the storage layer where data already resides. This is a direct response to data gravity, since repeated petabyte-scale copies increase the $\DataVolume/\NetworkBandwidth$ cost [@armbrust2020; @zaharia2021lakehouse].
-
-::: {#nbk-data-engineering-physics-data-gravity .callout-notebook title="The physics of data gravity"}
-
-**Problem**: A `{python} DataGravity.dataset_pb_str` training dataset resides in a US East data center, while a remote accelerator pod is available in US West. What transfer time and egress cost does remote training add, and when would suitable compute near the data avoid that overhead?
-
-**Math**:
-
-1.  **Network bandwidth**: `{python} DataGravity.network_gbit_per_s_str` $\div 8 =$ `{python} DataGravity.network_gb_per_s_str`.
-2.  **Transfer time**: `{python} DataGravity.dataset_gb_str` $\div$ `{python} DataGravity.network_gb_per_s_str` = `{python} DataGravity.transfer_seconds_str`, approximately `{python} DataGravity.transfer_hours_str`.
-3.  **Cost**: `{python} DataGravity.dataset_gb_str` $\times$ `{python} DataGravity.egress_cost_per_gb_usd_str` = `{python} DataGravity.transfer_cost_usd_str`. (Baseline: AWS data transfer out pricing, 2024.)
-
-```{=latex}
-\vspace*{-2ex}
-```
-**Systems insight**: If training takes less than `{python} DataGravity.transfer_hours_str`, data transfer takes longer than training. If training costs less than `{python} DataGravity.transfer_cost_usd_str` (approximately `{python} DataGravity.tpu_hours_str` at `{python} DataGravity.tpu_rate_usd_per_hr_str`), bandwidth costs more than compute. When suitable compute is available near the data, these transfer costs favor moving code to data\index{Data locality!code-to-data}. Smaller datasets make moving data to code\index{Data locality!data-to-code} more practical, but placement still depends on compute availability and comparative training time.
-
-:::
-
-### Task-relevant signal {#sec-data-engineering-information-entropy-5622}
-
-A dataset containing one million identical images carries heavy data gravity yet adds no new observations beyond the first sample; repeated passes over that single image can nudge model weights slightly, but they supply no fresh evidence. Conversely, a curated collection of 10,000 diverse edge cases is small enough to move cheaply yet contributes rich supervisory signal. Physical storage measures raw bytes, whereas machine learning extracts **task-relevant signal**\index{Task-relevant signal!vs. Shannon entropy}: evidence that helps the model learn the target task, rather than raw Shannon entropy, the number of bits needed to describe the bytes themselves. Comparing task-relevant signal with data gravity motivates a selection heuristic:
-$$ \text{Data Selection Gain} \propto \frac{\text{Task-Relevant Signal}}{\text{Data Gravity}} $$ {#eq-data-selection-gain}
-Task-relevant signal has no universal unit, so the ratio ranks candidate selections rather than producing a number. A team estimates a selection's learning value by comparing held-out model quality with and without it, and keeps the selection only when that benefit justifies the cost of moving its bytes, with scoring, labeling, and training costs counted separately. Deduplication and the active learning of @sec-data-engineering-scaling-aiassisted-labeling-9360 can improve the ratio by removing redundant bytes and proposing informative examples for labeling, although an example that looks informative can also be ambiguous or corrupted, so the selection still requires validation.
-
 ::: {.column-margin .margin-pointer}
 ↪ The information-compute ratio, which measures the learning signal each sample returns per unit of training compute, is developed in @sec-data-selection-informationcompute-ratio-8c0b.
 :::
+
+[^fn-lakehouse-data-gravity]: **Data lakehouse**\index{Data lakehouse!data gravity}: Combines data lake storage (cheap, schema-less) with warehouse query semantics (atomic, consistent, isolated, and durable (ACID) transactions, schema enforcement) using transactional table layers such as Delta Lake. For ML workloads, the lakehouse reduces the ETL copy between lake and warehouse, enabling direct feature computation on the storage layer where data already resides. This is a direct response to data gravity, since repeated petabyte-scale copies increase the $\DataVolume/\NetworkBandwidth$ cost [@armbrust2020; @zaharia2021lakehouse].
 
 ```{python}
 #| echo: false
@@ -4050,89 +3469,19 @@ Each image sits on disk as a `{python} FeedingProblem.compressed_image_kb_str` J
 
 Which bytes are counted matters as much as how many. After decoding and conversion to an FP32 tensor, the same image occupies `{python} FeedingProblem.decoded_image_kb_str`, about `{python} FeedingProblem.decode_expansion_str` times its compressed size, so a loader that converts on the host moves `{python} FeedingProblem.req_bw_gb_per_s_str` through host memory and across the host-to-accelerator link. Many loaders ship 8-bit pixels instead and convert on the accelerator to avoid that cost. Compression thus trades storage bandwidth for CPU decode work. A pipeline that caches pre-decoded tensors on disk to skip that work pays the full `{python} FeedingProblem.req_bw_gb_per_s_str` at the storage tier instead, and it freezes the random crops that augmentation would otherwise vary from epoch to epoch. Applying the same supply-to-demand calculation gives a modeled throughput loss of `{python} FeedingProblem.tensor_tax_pct_str` relative to the sustained baseline. Storage and delivery apply this slowest-stage bound to the storage tiers (@sec-data-engineering-storage-bandwidth-budget-5d2a) and then to the CPU decode workers (@sec-data-engineering-data-ingestion-8efc) without re-deriving it.
 
-Distance costs energy as well as time. The farther data travels to reach the processor, the more energy moving it costs relative to computing on it.
-
-```{python}
-#| echo: false
-#| label: energy-access-costs-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ENERGY ACCESS COSTS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-energy-movement-cost in the energy-movement callout
-# │
-# │ Goal: Quantify relative energy cost of moving vs. computing on a bit.
-# │ Show: DRAM, SSD, and network access multipliers vs. a 32-bit FP multiply.
-# │ How: Format per-operation energies and per-bit multipliers.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt, fmt_energy, check, fmt_percent, fmt_multiple
-from mlsysim.core.units import pJ, flop, bit
-
-class EnergyAccessCosts:
-    """Energy-movement hierarchy for @tbl-energy-movement-cost."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    ENERGY_DRAM_ACCESS_PJ = Hardware.Tech.Memory.DRAM.energy_per_access
-    ENERGY_FLOP_FP32_PJ = Hardware.Tech.Op.FlopFp32.energy
-    energy_dram = ENERGY_DRAM_ACCESS_PJ
-    energy_flop_fp32 = ENERGY_FLOP_FP32_PJ
-    energy_local_ssd = Hardware.Tech.Movement.Nvme.energy_per_byte
-    energy_network = Hardware.Tech.Movement.Network.energy_per_byte
-    prune_pct = 50
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    energy_dram_pj = energy_dram.to(pJ).magnitude
-    energy_flop_fp32_pj = energy_flop_fp32.to(pJ / flop).magnitude
-    energy_flop_fp32_pj_per_bit = energy_flop_fp32_pj / 32
-    energy_local_ssd_pj_per_bit = energy_local_ssd.to(pJ / bit).magnitude
-    energy_network_pj_per_bit = energy_network.to(pJ / bit).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(energy_dram_pj > energy_flop_fp32_pj, "DRAM access should cost more than one FP32 multiply.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    prune_pct_str = fmt_percent(prune_pct / 100, precision=0, commas=False, style='prose')
-    energy_dram_str = fmt_energy(energy_dram, unit=pJ, precision=0, commas=False)
-    energy_flop_fp32_str = fmt_energy(energy_flop_fp32 * (1 * flop), unit=pJ, precision=1, commas=False)
-    local_ssd_energy_str = fmt_energy(energy_local_ssd * (32 * bit), unit=pJ, precision=0, commas=True)
-    network_energy_str = fmt_energy(energy_network * (32 * bit), unit=pJ, precision=0, commas=True)
-    dram_mult_str = fmt_multiple(round(energy_dram_pj / energy_flop_fp32_pj), precision=0, commas=True)
-    local_ssd_mult_str = fmt_multiple(round(energy_local_ssd_pj_per_bit / energy_flop_fp32_pj_per_bit), precision=0, commas=True)
-    network_mult_str = fmt_multiple(round(energy_network_pj_per_bit / energy_flop_fp32_pj_per_bit), precision=0, commas=True)
-```
-
-::: {#psp-data-engineering-energy-movement-cost .callout-perspective title="The energy cost of data movement"}
-
-Extending the memory-wall analysis of @sec-ml-systems-deployment-spectrum-71be off the chip shows the same energy ladder across the data pipeline: *moving one 32-bit value costs roughly `{python} EnergyAccessCosts.dram_mult_str` to `{python} EnergyAccessCosts.network_mult_str` as much energy as the table's FP32 multiply*, with the multiplier rising at every tier beyond the processor. Here, the question is how much energy the information flow from external storage and networks already consumes before the model computes, at each level of the memory and storage hierarchy (@tbl-energy-movement-cost).
-
-| **Operation**                   |                  **Energy (pJ)**                  |                **Relative Cost**                |
-|:--------------------------------|:-------------------------------------------------:|:-----------------------------------------------:|
-| **32-bit FP Multiply**          | `{python} EnergyAccessCosts.energy_flop_fp32_str` |                    1$\times$                    |
-| **DRAM Memory Access (32-bit)** |    `{python} EnergyAccessCosts.energy_dram_str`   |    `{python} EnergyAccessCosts.dram_mult_str`   |
-| **Local SSD Access (32-bit)**   | `{python} EnergyAccessCosts.local_ssd_energy_str` | `{python} EnergyAccessCosts.local_ssd_mult_str` |
-| **Network Transfer (32-bit)**   |  `{python} EnergyAccessCosts.network_energy_str`  |  `{python} EnergyAccessCosts.network_mult_str`  |
-
-: **Energy Cost of Moving vs. Computing on a 32-Bit Value**: Each row gives the approximate energy per event at one stage of the data-movement hierarchy, with multipliers normalized to one 32-bit FP32 multiply. All rows use the same 32-bit width, so the ratios compare like-sized events. They do not by themselves prove which term dominates a complete workload; total energy also depends on the number of arithmetic operations and transfers. Arithmetic and DRAM rows follow @horowitz2014. {#tbl-energy-movement-cost tbl-colwidths="[34,33,33]"}
-
-That gradient is why data locality dominates systems optimization. Each avoided transfer eliminates its corresponding movement energy, compounding across training epochs.
-
-Because data movement incurs physical energy costs, data volume acts like physical mass. Removing `{python} EnergyAccessCosts.prune_pct_str` of training data through deduplication saves more than persistent storage capacity. It also eliminates energy expenditure across network, memory, and preprocessing stages. Filtering uninformative samples early is among the most effective architectural levers when I/O and communication dominate workload runtime.
-
-:::
+Distance costs energy as well as time: moving bytes from storage or across a network consumes far more energy than local arithmetic [@horowitz2014], so every redundant or uninformative record removed early by deduplication saves storage bandwidth, interconnect traffic, and movement energy across every later epoch.
 
 ::: {.column-margin .margin-pointer}
 ↪ The on-chip energy hierarchy and the energy-movement principle that govern accelerator design are developed in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5.
 :::
 
-The energy hierarchy and the signal-density heuristic converge on the same optimization lever, the Data Selection Gain of @eq-data-selection-gain. Every redundant or uninformative record removed early saves movement energy and interconnect bandwidth at each later stage without costing task-relevant signal.
-
 ::: {#chk-data-engineering-physics-data .callout-checkpoint title="The physics of data"}
 
-Data engineering is governed by physical costs. Check your intuition:
+Data delivery is governed by physical throughput limits. Check your intuition:
 
-- [ ] **Data gravity**: Why does a petabyte-scale dataset pull compute toward the data, and which assumption in the petabyte example (link speed, egress price, training duration) would have to change to reverse that conclusion?
-- [ ] **Energy cost of data movement**\index{Data movement!energy cost}: Why does fetching a 32-bit value from DRAM, an SSD, or the network cost more energy than one 32-bit multiply, and what else (how many operations, how many transfers) must you know before saying which dominates a workload's total energy?
-- [ ] **Task-relevant signal**: Why can a smaller, diverse dataset be more valuable than a large, redundant one?
+- [ ] **Feeding loss**: In the ResNet-50 scenario, why does a `{python} FeedingProblem.disk_bw_mb_per_s_str` disk starve a single accelerator even when the model's arithmetic ceiling sits far higher, and how is the feeding loss computed from supply and demand?
+- [ ] **Compressed vs. decoded bytes**: Why does caching pre-decoded FP32 tensors on disk raise storage-bandwidth demand roughly `{python} FeedingProblem.decode_expansion_str`-fold while removing host JPEG decode work?
+- [ ] **Early deduplication**: Why does removing duplicate records at ingestion save bandwidth and energy across every subsequent training epoch?
 
 :::
 
@@ -4845,7 +4194,7 @@ plt.close()
 
 With a separate worker pool for each accelerator, eight accelerators require eight times as many workers as one at the same per-worker rate. A shared pool can use fewer workers because it rounds up once for the combined demand. Either arrangement requires enough host capacity. The CPU throughput curve in @fig-dataloader-choke-point flattens just above the demand of one accelerator. Adding workers on that host cannot supply all eight.
 
-Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. More host cores or dedicated image decoders can raise that rate. Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
+Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. Moreover, parallelizing host workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, adding worker processes yields diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28). More host cores or dedicated image decoders can raise that rate. Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
 
 ::: {.column-margin .margin-pointer}
 ↪ How asynchronous prefetching and overlapping pipeline stages hide host preparation latency behind accelerator compute is developed in @sec-model-training-data-prefetching-pipeline-overlapping-e984.
@@ -4853,7 +4202,9 @@ Asynchronous prefetching can hide preparation time behind computation, but it ca
 
 ### Formats, compression, and partitioning {#sec-data-engineering-formats-compression-partitioning-8b17}
 
-Scanning a 100-column CSV file when the model uses only 20 columns wastes four-fifths of disk bandwidth on unused text, and opening millions of individual 150 KB JPEG files spends more time on filesystem seeks than on transferring bytes. File format sets the byte count and access pattern, so format selection directly scales the data term $\left(\frac{\DataVolume}{\Bandwidth}\right)$ of the iron law. Columnar formats like Parquet\index{Parquet!columnar format} excel for tabular features by allowing column projection and pushdown filtering, whereas shard-based sequential formats like WebDataset\index{WebDataset!sequential sharding} or TFRecord\index{TFRecord!sequential sharding} pack millions of small binary objects (such as images or audio) into contiguous sequential streams. This sharding eliminates random disk seek overhead ($\Latency$), turning slow random I/O into sustained sequential storage throughput ($\StorageBandwidth$).
+Scanning a 100-column CSV file when the model uses only 20 columns wastes four-fifths of disk bandwidth on unused text, and opening millions of individual 150 KB JPEG files spends more time on filesystem seeks than on transferring bytes. File format sets the byte count and access pattern, so format selection directly scales the data term $\left(\frac{\DataVolume}{\Bandwidth}\right)$ of the iron law—and lets a single server stream multi-terabyte corpora out-of-core from disk without cluster coordination. Columnar formats like Parquet\index{Parquet!columnar format}[^fn-parquet-columnar-io] excel for tabular features by allowing column projection and pushdown filtering, whereas shard-based sequential formats like WebDataset\index{WebDataset!sequential sharding} or TFRecord\index{TFRecord!sequential sharding} pack millions of small binary objects (such as images or audio) into contiguous sequential streams. This sharding eliminates random disk seek overhead ($\Latency$), turning slow random I/O into sustained sequential storage throughput ($\StorageBandwidth$).
+
+[^fn-parquet-columnar-io]: **Parquet**\index{Parquet!I/O reduction}: A columnar storage format that organizes data by column, not by row. Where a CSV reader must parse every row in full to reach a few columns, a Parquet reader loads only the columns a computation needs. The resulting I/O reduction depends on the selected columns, encoding, compression, and workload.
 
 The price is shuffling. Records within a shard arrive in order, so loaders approximate a random order by shuffling the shard list and mixing records in a buffer, and too small a buffer feeds the model correlated batches. Redesigning the format and the loader together pays off at the scale of this chapter's lighthouse. One such system trains ResNet-50 on ImageNet to 75 percent accuracy in about 20 minutes on a single machine [@leclerc2023ffcv]. Quantifying the effect of format choice as *format efficiency* $(\FormatEfficiency)$ provides a multiplier on effective bandwidth.
 
@@ -4987,6 +4338,36 @@ In multi-accelerator training, partition skew creates stragglers. If seven worke
 Format, compression, and partitioning complete the delivery path by cutting the bytes each sample costs to move and keeping worker shards balanced. With a storage tier sized for the accelerator, the host matched to its rate, and bytes per sample reduced, both scenarios now have every stage of the pipeline in place, and each can be checked against the targets it started with.
 
 ## Accepting the Pipeline {#sec-data-engineering-accepting-the-kws-pipeline}
+
+```{python}
+#| echo: false
+#| label: kws-edge-preprocessing-budget-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KWS EDGE PREPROCESSING BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Accepting the pipeline opening paragraph.
+# │ Goal:    Pin the always-on island's preprocessing-state budget to Scenarios.
+# │ Show:    16 KB preprocessing-state memory limit alongside the model limit.
+# │ How:     Read Scenarios.KeywordSpotterTargets.preprocessing_memory.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_memory, check
+from mlsysim.core.units import KB
+
+class KWSScalabilityTargets:
+    """Edge preprocessing-state memory budget for the KWS acceptance contract."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    memory_limit_edge = Scenarios.KeywordSpotterTargets.preprocessing_memory
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    memory_limit_edge_kb = memory_limit_edge.to(KB).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(memory_limit_edge_kb <= 16, f"Edge memory target should remain tiny, got {memory_limit_edge_kb} KB.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    memory_limit_edge_kb_str = fmt_memory(memory_limit_edge, unit=KB, precision=0, commas=False)
+```
 
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
 
@@ -5455,26 +4836,18 @@ A training loader delivers examples more slowly than the accelerator can consume
 
 ## Fallacies and Pitfalls {#sec-data-engineering-fallacies-pitfalls-886b}
 
-Data engineering pipelines rarely fail with immediate runtime crashes; instead, they silently distort feature distributions, corrupt training state, or starve expensive accelerator clusters. The nine fallacies and pitfalls that follow collect the recurring assumptions behind those failures, pairing each with the pipeline measurement or contract that prevents it.
+Data engineering pipelines rarely fail with immediate runtime crashes; instead, they silently distort feature distributions, corrupt training state, or starve expensive accelerator clusters. The seven fallacies and pitfalls that follow collect the recurring assumptions behind those failures, pairing each with the pipeline measurement or contract that prevents it.
 
 ::: {.fallacy-pitfall}
 
 **Fallacy**: *More data always improves model performance.*
 
-The bitter lesson says that general methods fed with more data and compute keep winning, but it does not say each new sample is worth as much as the last. Beyond a threshold, additional data yields diminishing returns described by empirical scaling laws, fitted curves relating model error to dataset size. Studies across computer vision, translation, and language modeling find that test loss falls as a power law in dataset size, so each successive error reduction demands a multiplicatively larger volume of samples [@hestness2017deep]. In the illustrative KWS design space, a tenfold larger training set buys `{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_prose_str` more detection rate at `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` the labeling cost. In systems terms, repeated examples consume disk I/O, host-to-device bus bandwidth, and accelerator FLOPs without adding distinct observations. Repeated passes can still shift the model slightly, so redundancy must be judged by its measured effect on evaluation rather than assumed to contribute nothing. The task-relevant signal heuristic from @sec-data-engineering-physics-data-cdcb captures this trade-off: scaling raw byte volume without preserving information density inflates infrastructure cost while yielding negligible improvements in evaluation loss.
+The bitter lesson says that general methods fed with more data and compute keep winning, but it does not say each new sample is worth as much as the last. Beyond a threshold, additional data yields diminishing returns described by empirical scaling laws, fitted curves relating model error to dataset size. Studies across computer vision, translation, and language modeling find that test loss falls as a power law in dataset size, so each successive error reduction demands a multiplicatively larger volume of samples [@hestness2017deep]. In the illustrative KWS design space, a tenfold larger training set buys `{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_prose_str` more detection rate at `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` the labeling cost. In systems terms, repeated examples consume disk I/O, host-to-device bus bandwidth, and accelerator FLOPs without adding distinct observations. Repeated passes can still shift the model slightly, so redundancy must be judged by its measured effect on evaluation rather than assumed to contribute nothing: scaling raw byte volume without deduplication and coverage checks inflates storage and delivery cost (@sec-data-engineering-physics-data-cdcb) while yielding negligible improvements in evaluation loss.
 
 :::
 
 ::: {.column-margin .margin-pointer}
 ↪ Scaling laws, and the selection methods that decide which samples are worth their training compute, are developed in @sec-data-selection-data-selection-fundamentals-e839.
-:::
-
-::: {.fallacy-pitfall}
-
-**Pitfall**: *Planning petabyte migration as a bandwidth-only transfer.*
-
-Dividing data volume by network link bandwidth gives the theoretical wire time, about `{python} DataGravity.transfer_hours_str` for the chapter's `{python} DataGravity.dataset_pb_str` example at `{python} DataGravity.network_gbit_per_s_str`, but wire transfer is rarely the critical path. Data gravity (@sec-data-engineering-physics-data-cdcb) ties large datasets to a web of surrounding infrastructure: ingestion transformation pipelines, schema validation checks, access-control policies, and downstream consumers. Moving a petabyte-scale corpus between clouds or data centers requires refactoring pipelines, revalidating data integrity, re-warming caches, and rebuilding metadata indexes. In practice, the engineering time spent adapting dependent systems dwarfs the raw network transit time.
-
 :::
 
 ::: {.fallacy-pitfall}
@@ -5506,14 +4879,6 @@ Training accuracy and held-out validation accuracy both describe the historical 
 **Pitfall**: *Ignoring training-serving skew until deployment.*
 
 Training-serving skew occurs when feature generation logic diverges between the offline training pipeline and the online inference runtime, for example through differences in floating-point precision, time-window aggregation, library versions, or temporal leakage from data timestamped after the prediction point. Because the model still receives valid floating-point vectors, inference raises no runtime exceptions while prediction quality degrades. Avoiding this pitfall requires shared transformation logic, reproducible feature stores, and automated predeployment parity tests that check feature equivalence across offline and online paths.
-
-:::
-
-::: {.fallacy-pitfall}
-
-**Fallacy**: *Synthetic data can fully replace real-world data collection.*
-
-Synthetic data enriches training sets by generating rare edge cases, controlled physical variations, or privacy-safe samples, but a generator can only sample within the assumptions built into it. When trained exclusively on synthetic data, models learn generator-specific artifacts and fail on real-world variation the generator never modeled. In a KWS system, for example, a detector trained entirely on synthesized speech loses accuracy when it meets real room reverberation, unfamiliar accents, microphone distortion, and shifting background noise. Synthetic generation supplements real collection, but representative real-world recordings remain essential for testing whether the system is ready to deploy.
 
 :::
 

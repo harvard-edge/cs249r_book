@@ -498,7 +498,7 @@ A ResNet-50 trained on an aggressively filtered ImageNet subset can hold its agg
 
 ### The information-compute ratio {#sec-data-selection-informationcompute-ratio-8c0b}
 
-Those examples show what pruning too far costs, and keeping every example fails in the opposite direction. Between the two failures lies a Pareto frontier (principle \ref{pri-pareto-frontier}) between accuracy and cost\index{Information-compute ratio!accuracy-cost frontier}, the curve of the best accuracy achievable at each cost. Retaining every example can sit off that curve when it spends FLOPs on redundant signal without improving quality, whereas pruning too far can sacrifice rare-slice recall. A better-chosen subset may preserve that recall at the same cost. Locating a run on that frontier requires measuring how much learning signal each sample yields per unit of hardware work. Data engineering (@sec-data-engineering) already divided a record's task-relevant signal by the cost of moving its bytes (data gravity), a storage-side ratio it calls the data selection gain (@eq-data-selection-gain). Selection puts training compute in the denominator instead, because a sample that is cheap to move still costs a full forward and backward pass. That ratio is the **information-compute ratio** (ICR)\index{Information-compute ratio!definition}.
+Those examples show what pruning too far costs, and keeping every example fails in the opposite direction. Between the two failures lies a Pareto frontier (principle \ref{pri-pareto-frontier}) between accuracy and cost\index{Information-compute ratio!accuracy-cost frontier}, the curve of the best accuracy achievable at each cost. Retaining every example can sit off that curve when it spends FLOPs on redundant signal without improving quality, whereas pruning too far can sacrifice rare-slice recall. A better-chosen subset may preserve that recall at the same cost. Locating a run on that frontier requires measuring how much learning signal each sample yields per unit of hardware work. Data engineering (@sec-data-engineering-physics-data-cdcb) already weighed a record's task-relevant signal against the physical cost of moving its bytes (data gravity). Selection puts training compute in the denominator instead, because a sample that is cheap to move still costs a full forward and backward pass. That ratio is the **information-compute ratio** (ICR)\index{Information-compute ratio!definition}.
 
 ::: {.column-margin .margin-pointer}
 ↪ Locating a model's operating point on the accuracy-efficiency frontier, and moving along it with compression, is developed in @sec-model-compression-balancing-tradeoffs-6ae3.
@@ -996,19 +996,7 @@ When the half-size ImageNet coreset drops `{python} IcrCoresetComparison.dropped
 ↪ Coverage, label-quality, and distribution-alignment checks are developed into a full data-benchmarking protocol in @sec-benchmarking-data-benchmarking-22f9.
 :::
 
-The validation target can itself be unreliable. Benchmark accuracy can overstate generalization when test sets fail to capture operational distribution shifts, so evaluation benchmarks demand the same scrutiny as curated training sets.
-
-::: {#exmp-data-selection-benchmark-replication-gap .callout-example title="The benchmark replication gap"}
-
-**Scenario**: Classifiers evaluated on newly collected test sets experienced 3 to 15 percentage-point accuracy drops on CIFAR-10 and 11 to 14 points on ImageNet [@recht2019imagenet].
-
-**Diagnosis**: The replicated collection produced slightly harder images than the original test sets. The study found that benchmark adaptivity did not explain the gap, even though repeated use of a fixed test set remains a general evaluation risk.
-
-**Systems lesson**: Evaluation-set construction affects measured generalization. Data-selection pipelines should validate curated subsets on independently collected and deployment-relevant test sets rather than trusting one long-reused benchmark.
-
-:::
-
-An efficiency gain measured against a single benchmark can evaporate under distribution shift, so a curated subset must demonstrate consistent quality across multiple held-out distributions before its reported reduction ratio is trusted.
+The validation target can itself be unreliable: newly collected CIFAR-10 and ImageNet test sets revealed 3 to 15 percentage-point accuracy drops due to subtle collection shifts [@recht2019imagenet]. An efficiency gain measured against a single long-reused benchmark can therefore evaporate under distribution shift, so a curated subset must demonstrate consistent quality across independently collected, deployment-relevant test sets before its reported reduction ratio is trusted.
 
 ### The selection inequality {#sec-data-selection-selection-inequality-3b7e}
 
@@ -2373,65 +2361,7 @@ Augmentation, noise injection, and simulation can grow a small seed set into a t
 
 [^fn-model-collapse-mechanism]: **Model collapse**\index{Model collapse!tail distribution compression}: Formally analyzed by @shumailov2024, this phenomenon can arise when errors and missing tail coverage compound during recursive training. Tail distributions contain rare but important patterns that appear infrequently in training data. When generation $\ModelGenerationIndex+1$ trains on output from generation $\ModelGenerationIndex$ under these conditions, successive generations can further compress the tails, producing increasingly homogeneous data. The degradation can be rapid in recursive training settings, which is why training on unanchored synthetic outputs risks catastrophic collapse of tail diversity.
 
-### Knowledge distillation {#sec-data-selection-knowledge-distillation-compressing-information-ce68}
-
-A hard one-hot label such as $[1, 0, 0]$ tells a classifier which class is right, but discards everything a stronger model knows about which wrong classes look similar. Where augmentation (@sec-data-selection-data-augmentation-transformationbased-synthesis-3aa7) and generative synthesis (@sec-data-selection-generative-synthesis-creating-new-samples-a43d) create new inputs, knowledge distillation\index{Knowledge distillation!teacher-generated targets}[^fn-distillation-dark-knowledge] [@hinton2015distilling; @gou2021] creates richer targets for inputs the corpus already holds. A larger trained model (the teacher) labels each training example with its full probability distribution over classes, such as $[0.70, 0.20, 0.10]$ in place of $[1, 0, 0]$. A compact student network then trains against those soft targets, smoothed by a temperature parameter $\DistillationTemperature$. Because each soft target records which wrong classes the teacher found plausible, every example carries more supervision than its one-hot label. @Sec-model-compression-distillation-mathematics-4af6 develops distillation as a compression technique, including its loss and temperature mechanics; as a data lever, its cost lies in generating, storing, and reading those targets.
-
-[^fn-distillation-dark-knowledge]: **Knowledge distillation**\index{Knowledge distillation!information density}: Soft teacher probabilities reveal structural similarities across classes that one-hot encodings omit, and a temperature parameter\index{Knowledge distillation!temperature parameter} controls how strongly those probabilities are smoothed. Distillation introduces teacher inference costs that must be justified by improved student sample efficiency or accuracy.
-
-Distillation trades accelerator HBM capacity against storage I/O bandwidth:
-
-- **Online distillation**: The teacher runs beside the student in accelerator memory and produces soft targets as training proceeds, so none are stored. The teacher's weights and forward passes, however, take memory and arithmetic from the student, which shrinks the student's batch and lengthens each step.
-- **Offline distillation**: The teacher generates predictions across the corpus during an offline precomputation pass, storing dense logit vectors to disk. This frees accelerator memory entirely for student training, but expands dataset storage volume and input pipeline bandwidth. For a classification vocabulary of $\ClassCount$ classes, storing uncompressed float32 logits increases the per-sample label footprint from a single integer index ($\lceil \log_2 \ClassCount \rceil$ bits) to $4\ClassCount$ bytes, an expansion of more than three orders of magnitude once $\ClassCount$ reaches the thousands.
-
-```{python}
-#| echo: false
-#| label: distillation-targets-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ OFFLINE DISTILLATION TARGETS: LOGITS VS. LABELS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Offline distillation paragraph in
-# │          @sec-data-selection-knowledge-distillation-compressing-information-ce68
-# │          and the distillation row of @tbl-data-selection-footprint.
-# │
-# │ Goal:    Size the stored teacher targets for ResNet-50 on ImageNet.
-# │ Show:    FP32 logits for every training image vs. integer labels.
-# │ How:     Registry ImageNet image and class counts; 4-byte logits; 2-byte labels.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Datasets
-from mlsysim.core.units import GB, MB, byte, count
-from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_multiple
-
-class DistillationTargets:
-    """Stored soft targets for ResNet-50 on ImageNet: FP32 logits vs. integer labels."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    imagenet = Datasets.ImageNet
-    logit_bytes = 4 * byte  # FP32 logit per class
-    label_bytes = 2 * byte  # a 16-bit integer holds any of 1,000 class indices
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    images = imagenet.training_examples.to(count).magnitude
-    classes = imagenet.num_classes
-    logit_store = (images * classes * logit_bytes).to(GB)
-    label_store = (images * label_bytes).to(MB)
-    expansion = (classes * logit_bytes / label_bytes).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(5.0 < logit_store.magnitude < 5.3, f"Prose says about 5.1 GB of logits, got {logit_store}.")
-    check(2.5 < label_store.magnitude < 2.7, f"Prose says about 2.6 MB of labels, got {label_store}.")
-    check(expansion == 2000, f"Prose says a 2,000x expansion, got {expansion}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    logit_store_str = fmt_memory(logit_store, unit=GB, precision=1)
-    label_store_str = fmt_memory(label_store, unit=MB, precision=1)
-    expansion_mult_str = fmt_multiple(expansion, precision=0, commas=True)
-    classes_str = fmt_count(classes, precision=0, commas=True)
-```
-
-For ResNet-50 on ImageNet the offline footprint is concrete. Storing FP32 logits for `{python} DistillationTargets.classes_str` classes across every training image takes `{python} DistillationTargets.logit_store_str`, against `{python} DistillationTargets.label_store_str` for the integer labels they replace, a `{python} DistillationTargets.expansion_mult_str` expansion that every epoch must read back through the input pipeline. That storage and read traffic, rather than the loss function, is what data selection must budget for.
-
-Across augmentation, generative synthesis, and distillation, synthetic levers manufacture perturbations, new examples, or soft targets at an explicit cost in pipeline compute, domain-gap alignment, or target storage. All three still rely on labeled examples, a calibrated simulator, or an already-trained teacher rather than learning directly from unannotated records.
+A third synthetic lever manufactures richer supervision rather than new inputs: **knowledge distillation**\index{Knowledge distillation!teacher-generated targets} [@hinton2015distilling; @gou2021] replaces hard one-hot labels with soft probability distributions from a larger teacher model, trading teacher inference or offline logit-storage traffic against student sample efficiency; @sec-model-compression-distillation-mathematics-4af6 develops distillation's loss, temperature scaling, and online-versus-offline trade-offs in full. Across augmentation, generative synthesis, and distillation, synthetic levers still rely on labeled examples, a calibrated simulator, or an already-trained teacher rather than learning directly from unannotated records.
 
 ## Learning from Unlabeled Data {#sec-data-selection-learning-unlabeled-data-5c1e}
 
@@ -3028,7 +2958,9 @@ class ResNetEpochOnH100:
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
 from matplotlib.patches import FancyBboxPatch
 from binder.tools.figures import style as book_style
-from mlsysim.fmt import check, sci_latex
+from mlsysim import Datasets
+from mlsysim.core.units import GB, byte, count
+from mlsysim.fmt import check, fmt_memory, sci_latex
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 ax.set_xlim(0, 10)
@@ -3038,6 +2970,11 @@ fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 E = ResNetEpochOnH100
+_offline_logit_store_str = fmt_memory(
+    (Datasets.ImageNet.training_examples.to(count).magnitude * Datasets.ImageNet.num_classes * 4 * byte).to(GB),
+    unit=GB,
+    precision=1,
+)
 check(E.keep_fraction == 0.5, "Lever notes say the coreset halves the read and the arithmetic.")
 stages = [
     {
@@ -3062,7 +2999,7 @@ stages = [
         'line': COLORS['VioletLine'],
         'fill': COLORS['VioletL'],
         'load': f"{E.pcie_gb_str} of tensors\n{E.pcie_time_str}",
-        'lever': f"Offline distillation\nlogits: +{DistillationTargets.logit_store_str}\nread per epoch",
+        'lever': f"Offline distillation\nlogits: +{_offline_logit_store_str}\nread per epoch",
     },
     {
         'x': 8.8,
@@ -3170,13 +3107,12 @@ class SelectionFootprint:
     materialized_str = fmt_memory(round(materialized.magnitude) * GB, unit=GB, precision=0)
 ```
 
-| **Lever (lighthouse)**                         | **Memory or storage it adds**                                                                                                      | **Compute or I/O it adds**                                                                                                  | **Work it removes**                                                                                                           |
-|:-----------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|
-| **MinHash deduplication (GPT-2, WebText)**     | `{python} GPT2Deduplication.signature_gb_str` of signatures in host memory                                                         | One `{python} GPT2DataWall.corpus_gb_str` read (`{python} GPT2Deduplication.read_time_str`) plus host hashing               | `{python} GPT2Deduplication.dup_low_pct_table_str` to `{python} GPT2Deduplication.dup_high_pct_table_str` of tokens processed |
-| **EL2N coreset scoring (ResNet-50, ImageNet)** | One score per image (`{python} SelectionFootprint.score_store_str`)                                                                | One forward pass over the pool (`{python} ResNetEpochOnH100.score_time_str`, `{python} ResNetEpochOnH100.score_energy_str`) | Half of every epoch (`{python} ResNetEpochOnH100.pruned_time_str`, `{python} ResNetEpochOnH100.pruned_energy_str`)            |
-| **Coreset materialization**                    | A `{python} SelectionFootprint.materialized_str` repacked subset, written once                                                     | One read and one partial write of the archive                                                                               | Half of every later epoch's storage read                                                                                      |
-| **Stream-and-discard filtering**               | None                                                                                                                               | The full `{python} ResNetEpochOnH100.storage_gb_str` read every epoch (`{python} ResNetEpochOnH100.storage_time_str`)       | Accelerator work only; storage traffic unchanged                                                                              |
-| **Offline distillation targets (ResNet-50)**   | `{python} DistillationTargets.logit_store_str` of FP32 logits in place of `{python} DistillationTargets.label_store_str` of labels | One teacher forward pass over the pool, then a `{python} DistillationTargets.logit_store_str` read every epoch              | Teacher residency in accelerator memory during training                                                                       |
+| **Lever (lighthouse)**                         | **Memory or storage it adds**                                                  | **Compute or I/O it adds**                                                                                                  | **Work it removes**                                                                                                           |
+|:-----------------------------------------------|:-------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|
+| **MinHash deduplication (GPT-2, WebText)**     | `{python} GPT2Deduplication.signature_gb_str` of signatures in host memory     | One `{python} GPT2DataWall.corpus_gb_str` read (`{python} GPT2Deduplication.read_time_str`) plus host hashing               | `{python} GPT2Deduplication.dup_low_pct_table_str` to `{python} GPT2Deduplication.dup_high_pct_table_str` of tokens processed |
+| **EL2N coreset scoring (ResNet-50, ImageNet)** | One score per image (`{python} SelectionFootprint.score_store_str`)            | One forward pass over the pool (`{python} ResNetEpochOnH100.score_time_str`, `{python} ResNetEpochOnH100.score_energy_str`) | Half of every epoch (`{python} ResNetEpochOnH100.pruned_time_str`, `{python} ResNetEpochOnH100.pruned_energy_str`)            |
+| **Coreset materialization**                    | A `{python} SelectionFootprint.materialized_str` repacked subset, written once | One read and one partial write of the archive                                                                               | Half of every later epoch's storage read                                                                                      |
+| **Stream-and-discard filtering**               | None                                                                           | The full `{python} ResNetEpochOnH100.storage_gb_str` read every epoch (`{python} ResNetEpochOnH100.storage_time_str`)       | Accelerator work only; storage traffic unchanged                                                                              |
 
 : **Memory and Compute Cost of Each Lever**: Values for the chapter's two lighthouses on the reference H100 machine. Each lever adds memory or I/O at one stage of the data path while removing work at another, so the stage it loads must not become the new bottleneck. {#tbl-data-selection-footprint tbl-colwidths="[20,25,30,25]"}
 
@@ -4092,13 +4028,7 @@ A time saving must still justify any engineering investment. If the proxy checkp
 
 Data selection techniques are not mutually exclusive, but combining them does not guarantee additive gains. A representative workflow deduplicates the raw corpus, applies a coverage-aware coreset filter, orders retained batches through an empirical curriculum, and applies runtime augmentations during batch collation. Pretrained representations alter the baseline trajectory further. Every additional stage must justify its compute overhead, because cascading filters frequently discard overlapping subsets while their scoring latencies accumulate. Stages compound efficiency gains only when their effects do not overlap and their overhead remains small, so combined savings must be measured rather than assumed.
 
-A choice made at the data layer does not stay there. This decision process weighs a technique by its own scoring cost and the training work it removes, but a smaller or reordered corpus also changes what the model learns to represent, and the compression and deployment stages downstream inherit that representation. A selection that looks optimal in isolation can therefore move cost into those later stages, so the chosen strategy must be checked against the layers it feeds.
-
-## Cross-Layer Interactions {#sec-data-selection-crosslayer-interactions-1f39}
-
-Halving a training corpus halves the forward and backward passes, yet the resulting model may be no cheaper to compress or serve. Real ML systems combine data selection with model compression and hardware acceleration, and these cross-layer interactions\index{Cross-layer interaction!cross-optimization effects} amplify or undermine each other in ways no single layer reveals. Model compression (removing weights after training, storing them at lower precision, or distilling into a smaller network, all developed in @sec-model-compression) acts on the trained network, and its savings reach serving latency only when the hardware and software that run the model can exploit the smaller or lower-precision result [@hoefler2021sparsity].
-
-Because the training corpus shapes the representations that compression later works on, a model trained on an uncurated, repetitive corpus can spend capacity on redundant features that post-training pruning then discards, whereas a curated corpus of diverse, informative examples can yield more compact representations from the start. That effect is an empirical hypothesis to verify, not a property of every selected dataset. The two levers therefore compose without substituting for each other. Data selection reduces training work and shapes learned representations, model compression shrinks the deployment artifact, and their combined impact is measured on serving latency and task accuracy rather than inferred from the upstream dataset reduction.
+A choice made at the data layer also ripples across the rest of the optimization stack\index{Cross-layer interaction!cross-optimization effects}. Pruning raw inputs reduces upstream training FLOPs, yet it does not automatically shrink parameter footprint, improve quantization headroom, or relax serving latency once the trained weights enter model compression (@sec-model-compression) and hardware execution (@sec-hardware-acceleration; [@hoefler2021sparsity]). An aggressive filter that discards rare edge cases can force downstream engineers to retrain or back off aggressive compression to protect task accuracy, so data selection, model compression, and hardware co-design must be validated end to end rather than inferred from upstream sample reduction alone.
 
 ::: {.column-margin .margin-pointer}
 ↪ Why accelerators turn structured sparsity patterns into wall-clock speedup while unstructured sparsity rarely pays off is developed in @sec-hardware-acceleration-nm-structured-sparsity-mechanics-9a71.
@@ -4107,363 +4037,6 @@ Because the training corpus shapes the representations that compression later wo
 ::: {.column-margin .margin-pointer}
 ↪ Co-designing post-training pruning and quantization under the silicon contract is developed in @sec-model-compression-optimization-framework-9e21.
 :::
-
-Production deployments execute these techniques as one pipeline in two stages: data selection and training turn raw inputs into a trained model, and post-training compression and hardware acceleration then deploy that artifact (@fig-optimization-stack). Every stage along this end-to-end path amplifies or attenuates downstream efficiency\index{Optimization stack!multiplicative effects}.
-
-::: {#fig-optimization-stack fig-env="figure" fig-pos="htb" fig-cap="**The Optimization Stack**: Data artifacts flow through selection and training before the resulting model enters compression and deployment. Upstream changes propagate quality and cost effects downstream, but reducing training data does not automatically simplify the model or deployment hardware." fig-alt="Two-row pipeline. The top row shows raw data, data selection, curated data, training, and a model. The bottom row shows the model, compression, a compact model, hardware, and a deployed system."}
-```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily]
-\tikzset{
-Box/.style={align=center, inner xsep=2pt,draw=GreenLine, line width=1pt,
-node distance=10mm,fill=none, minimum width=28mm, minimum height=20mm},
-Box1/.style={Box,draw=OrangeLine,fill=none},
-BoxD/.style={Box,font=\footnotesize\sffamily\bfseries,anchor=south,draw=none,text=white,fill=GreenLine,minimum height=5mm},
-BoxD1/.style={Box,font=\footnotesize\sffamily\bfseries,anchor=south,draw=none,text=white,fill=OrangeLine,minimum height=5mm},
-Circle1/.style={circle,  minimum size=33mm, draw=none, fill=BrownLine!20},
-LineD/.style={BrownLine!60!black!20,line width=4.0pt,dashed,dash pattern=on 5pt off 2pt,
-{-{Triangle[width=1.5*6pt,length=2.0*5pt]}},shorten <=5pt,shorten >=1pt},
-LineA/.style={BrownLine!80!black!40,line width=4.0pt,
-{-{Triangle[width=1.5*6pt,length=2.0*5pt]}},shorten <=1pt,shorten >=1pt},
-ALineA/.style={violet!60,{Circle[line width=1.1pt,fill=white,round,length=5pt,width=5pt]}-,
-line width=1.5pt,shorten <=-3pt,shorten >=-6pt}
-}
-
-%dataS
-\tikzset{%
- pics/dataS/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=FUNNEL,scale=\scalefac, every node/.append style={transform shape}]
-%plats
-\draw[fill=\filllcolor,line width=\Linewidth,draw=\drawcolor](0,-0.3)--(-0.67,0.03)--(0,0.37)--(0.67,0.03)--cycle;
-\draw[fill=\filllcirclecolor,line width=\Linewidth,draw=\drawcolor](0,0)--(-0.67,0.33)--(0,0.67)--(0.67,0.33)--cycle;
-\draw[fill=\filllcolor,line width=\Linewidth,draw=\drawcolor](0,0.3)--(-0.67,0.63)--(0,0.97)--(0.67,0.63)--cycle;
-%left
-\draw[line width=\Linewidth,draw=\drawcolor](-0.39,1.21)--++(210:0.55)--++(270:1.22)--(-0.39,-0.56);
-\fill[line width=\Linewidth,fill=\filllcirclecolor!60!violet!,draw=green,draw=\drawcolor](-0.39,1.21)circle(3pt);
-\fill[line width=\Linewidth,fill=\filllcolor,draw=green,draw=\drawcolor](-0.39,-0.56)circle(3pt);
-\draw[line width=\Linewidth,draw=\drawcolor](0.39,1.21)--++(330:0.55)--++(270:1.22)--(0.39,-0.56);
-\fill[line width=\Linewidth,fill=\filllcirclecolor!60!violet!,draw=green,draw=\drawcolor](0.39,1.21)circle(3pt);
-\fill[line width=\Linewidth,fill=\filllcolor,draw=green,draw=\drawcolor](0.39,-0.56)circle(3pt);
-\end{scope}
-     }
-  }
-}
-%AI style
-\tikzset{
-pics/llm/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\node[circle,minimum size=12mm,draw=\drawcolor, fill=\filllcolor!70,line width=1.25*\Linewidth](C\picname) at (0,0){};
-\def\startangle{90}
-\def\radius{1.15}
-\def\radiusI{1.1}
-\foreach \i [evaluate=\i as \j using \i+1] [count =\k] in {0,2,4,6,8} {
-\pgfmathsetmacro{\angle}{\startangle - \i * (360/8)}
-\draw[draw=black,-{Circle[black ,fill=\filllcirclecolor,length=5.5pt,line width=0.5*\Linewidth]},line width=1.5*\Linewidth](C\picname)--++(\startangle - \i*45:\radius) ;
-\node[circle,draw=black,fill=\filllcirclecolor!80!red!50,inner sep=3pt,line width=0.5*\Linewidth](2C\k)at(\startangle - \j*45:\radiusI) {};
-}
-\draw[line width=1.5*\Linewidth](2C1)--++(-0.5,0)|-(2C2);
-\draw[line width=1.5*\Linewidth](2C3)--++(0.5,0)|-(2C4);
-\node[circle,,minimum size=12mm,draw=\drawcolor, fill=\filllcolor!70,line width=0.5*\Linewidth]at (0,0){};
-\end{scope}
-    }
-  }
-}
-%brain
-\tikzset{pics/brain/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=BRAIN,scale=\scalefac, every node/.append style={transform shape}]
-\draw[fill=\filllcolor,line width=\Linewidth](-0.3,-0.10)to(0.08,0.60)
-to[out=60,in=50,distance=3](-0.1,0.69)to[out=160,in=80](-0.26,0.59)to[out=170,in=90](-0.46,0.42)
-to[out=170,in=110](-0.54,0.25)to[out=210,in=150](-0.54,0.04)
-to[out=240,in=130](-0.52,-0.1)to[out=300,in=240]cycle;
-\draw[fill=\filllcolor,line width=\Linewidth]
-(-0.04,0.64)to[out=120,in=0](-0.1,0.69)(-0.19,0.52)to[out=120,in=330](-0.26,0.59)
-(-0.4,0.33)to[out=150,in=280](-0.46,0.42)
-%
-(-0.44,-0.03)to[bend left=30](-0.34,-0.04)
-(-0.33,0.08)to[bend left=40](-0.37,0.2) (-0.37,0.12)to[bend left=40](-0.45,0.14)
-(-0.26,0.2)to[bend left=30](-0.24,0.13)
-(-0.16,0.32)to[bend right=30](-0.27,0.3)to[bend right=30](-0.29,0.38)
-(-0.13,0.49)to[bend left=30](-0.04,0.51);
-\draw[thick,line width=\Linewidth,rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcolor,length=2.5pt]}](-0.23,0.03)--(-0.15,-0.03)--(-0.19,-0.18)--(-0.04,-0.28);
-\draw[thick,line width=\Linewidth,rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcolor,length=2.5pt]}](-0.17,0.13)--(-0.04,0.05)--(-0.06,-0.06)--(0.14,-0.11);
-\draw[thick,line width=\Linewidth,rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcolor,length=2.5pt]}](-0.12,0.23)--(0.31,0.0);
-\draw[thick,line width=\Linewidth,rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcolor,length=2.5pt]}](-0.07,0.32)--(0.06,0.26)--(0.16,0.33)--(0.34,0.2);
-\draw[thick,line width=\Linewidth,rounded corners=0.8pt,\drawcircle,-{Circle[fill=\filllcolor,length=2.5pt]}](-0.01,0.43)--(0.06,0.39)--(0.18,0.51)--(0.31,0.4);
-\end{scope}
-     }
-  }
-}
-%funnel
-\tikzset{%
- pics/funnel/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=FUNNEL,scale=\scalefac, every node/.append style={transform shape}]
-\draw[fill=\filllcolor!50,line width=\Linewidth,draw=\drawcolor](-0.12,-0.81)--(-0.19,-0.25)--(-0.7,0.41)--(0.7,0.41)--(0.19,-0.25)--(0.12,-0.81)--cycle;
-\draw[fill=\filllcolor!50,line width=\Linewidth,draw=\drawcolor](-0.19,-0.25)--(0.08,-0.25);
-\draw[fill=\filllcolor!50,line width=\Linewidth,draw=\drawcolor](0.16,-0.09)--(0.41,0.31);
-%
-\node[line width=\Linewidth,draw=\drawcolor,fill=\filllcolor!50,inner sep=1pt,
-rectangle,rounded corners=2pt,minimum width=16mm,minimum height=5pt]at(0,0.5){};
-%
-\foreach \i in{-0.5,0,0.5}{
-\node[single arrow, line width=0.8*\Linewidth,draw=black,fill=cyan!90!black!30, rotate=270,inner sep=1pt,
-      minimum width =9pt, single arrow head extend=2pt,
-      minimum height=5mm]at(\i,0.9) {}; % length of arrow
-   }
-\node[single arrow,line width=0.8*\Linewidth,draw=black,fill=cyan!90!black!30, rotate=270,inner sep=1pt,
-      minimum width =11pt, single arrow head extend=2pt,
-      minimum height=5mm]at(0,-1.1) {}; % length of arrow
- \end{scope}
-     }
-  }
-}
-\tikzset{
-pics/algorithm/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\node[fill=\filllcolor!60,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt](\picname-B2)at(0,-0.47){};
-\node[fill=\filllcolor!30,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt](\picname-B3)at(-0.6,-0.47){};
-\node[fill=\filllcolor!30,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt](\picname-B1)at(0.6,-0.47){};
-%
-\node[fill=\filllcolor!99!violet!80,draw=\drawcolor,line width=\Linewidth,rectangle,
-minimum width=8.5mm,minimum height=3mm,
-rounded corners=2pt,inner sep=1pt](\picname-B0)at(0,0.53){};
-\draw[draw=\drawcolor,shorten >=4pt,shorten <=4pt,line width=1.5*\Linewidth]
-($(\picname-B0.north west)!0.33!(\picname-B0.south west)$)--($(\picname-B0.north east)!0.33!(\picname-B0.south east)$);
-\draw[draw=\drawcolor,shorten >=4pt,shorten <=4pt,line width=1.5*\Linewidth]
-($(\picname-B0.north west)!0.66!(\picname-B0.south west)$)--($(\picname-B0.north east)!0.66!(\picname-B0.south east)$);
-\draw[draw=\drawcolor,rounded corners](\picname-B1)|-(\picname-B0);
-\draw[draw=\drawcolor,rounded corners](\picname-B3)|-(\picname-B0);
-\draw[draw=\drawcolor,rounded corners](\picname-B2)--(\picname-B0);
-\node[fill=\filllcirclecolor!60,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt,rotate=45](R2){};
-\node[fill=\filllcirclecolor!30,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt,rotate=45](R1) at (-0.6,0){};
-\node[fill=\filllcirclecolor!30,draw=\drawcolor,line width=\Linewidth,rectangle,minimum size=2.5mm,
-rounded corners=1pt,inner sep=1pt,rotate=45](R3) at (0.6,0){};
-\end{scope}
-    }
-  }
-}
-%CPU
-\tikzset{%
- pics/cpu/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=FUNNEL,scale=\scalefac, every node/.append style={transform shape}]
-\node[fill=\filllcolor,minimum width=66, minimum height=66,
-            rounded corners=2,outer sep=2pt] (C1) {};
-\node[fill=white,minimum width=54, minimum height=54] (C2) {};
-\node[fill=\filllcolor!40,minimum width=44, minimum height=44] (C3) {\large CPU};
-
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=3, minimum height=15,
-           inner sep=0pt,anchor=south](GO\y)at($(C1.north west)!\x!(C1.north east)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=3, minimum height=15,
-           inner sep=0pt,anchor=north](DO\y)at($(C1.south west)!\x!(C1.south east)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=15, minimum height=3,
-           inner sep=0pt,anchor=east](LE\y)at($(C1.north west)!\x!(C1.south west)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=15, minimum height=3,
-           inner sep=0pt,anchor=west](DE\y)at($(C1.north east)!\x!(C1.south east)$){};
-}
- \end{scope}
-     }
-  }
-}
-\tikzset{
-pics/llm1/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\node[circle,minimum size=13mm,draw=\drawcolor, fill=\filllcolor!70,line width=\Linewidth](C\picname) at (0,0){\bfseries LLM};
-\def\startangle{110}
-\def\radius{1.75}
-\def\radiusI{1.4}
-\foreach \i [evaluate=\i as \j using \i+1] in {0,2,4,6,8} {
-\pgfmathsetmacro{\angle}{\startangle - \i * (360/10)}
-\draw[draw=\drawcolor,line width=0.7*\Linewidth,-{Circle[\drawcolor,fill=\filllcirclecolor,length=7.0pt]}](C\picname)--++(\startangle - \i*36:\radius) ;
-\draw[draw=\drawcolor,line width=0.7*\Linewidth,-{Circle[\drawcolor,fill=\filllcirclecolor!80!red!50,length=4.5pt]}](C\picname)--++(\startangle - \j*36:\radiusI) ;
-}
-\end{scope}
-    }
-  }
-}
-\tikzset{
-pics/rocket/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-%vrh
-\draw[fill=\filllcolor,draw=\drawcolor,line width=\Linewidth](-0.26,0.5)to[bend right=12](0.26,0.5)to[bend right=7] (0,0.85)to[bend right=7] cycle;
-%krila
-\draw[fill=\filllcolor!70!red,,draw=\drawcolor,line width=\Linewidth,rounded corners=1pt](-0.2,-0.7)--(-0.45,-0.9)--(-0.567,-0.4)--(-0.3,-0.17)--cycle;
-\draw[fill=\filllcolor!70!red,draw=\drawcolor,line width=\Linewidth,rounded corners=1pt](0.2,-0.7)--(0.45,-0.9)--(0.567,-0.4)--(0.3,-0.17)--cycle;
-%rep
-\draw[fill=\filllcolor,draw=\drawcolor,line width=\Linewidth](0.16,-0.76)--(0.22,-0.9)--(-0.2,-0.9)--(-0.15,-0.76)--cycle;
-%body
-\draw[fill=\filllcolor,draw=\drawcolor,line width=\Linewidth](-0.2,-0.7)--(0.2,-0.7)to[out=75,in=320](0,0.85)to[out=220,in=105] cycle;
-%krug
-\node[circle,draw=\drawcolor,minimum size=4mm,fill=\filllcirclecolor,line width=\Linewidth]{};
-\draw[draw=\drawcolor](0,-0.99)--(0,-1.3);
-\draw[draw=\drawcolor](-0.11,-0.99)--(-0.11,-1.2);
-\draw[draw=\drawcolor](0.11,-0.99)--(0.11,-1.2);
-\end{scope}
-    }
-  }
-}
-\tikzset{mycylinder/.style={cylinder, shape border rotate=90, aspect=1.3, draw, fill=white,
-minimum width=25mm,minimum height=11mm,line width=\Linewidth,node distance=-0.15},
-pics/data/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=STREAMING,scale=\scalefac, every node/.append style={transform shape}]
-\node[mycylinder,fill=\filllcolor!50] (A) {};
-\node[mycylinder, above=of A,fill=\filllcolor!30] (B) {};
-\node[mycylinder, above=of B,fill=\filllcolor!10] (C) {};
-\fill[\filllcolor!50!black]($(C.west)!0.12!(C.east)$)circle(3pt);
-\fill[\filllcolor!50!black]($(B.west)!0.12!(B.east)$)circle(3pt);
-\fill[\filllcolor!50!black]($(A.west)!0.12!(A.east)$)circle(3pt);
- \end{scope}
-     }
-  }
-}
-\tikzset{%
- pics/dataFolderS/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=DATAFOLDER,scale=\scalefac, every node/.append style={transform shape},
-LinE/.style={\filllcirclecolor,line width=2.0pt,
-{{Triangle[width=1.5*3pt,length=2.0*3pt]}-},shorten <=1pt,shorten >=1pt},
-ELin/.style={\filllcirclecolor,line width=2.0pt,
-{-{Triangle[width=1.5*3pt,length=2.0*3pt]}},shorten <=1pt,shorten >=1pt},]
-\draw[line width=\Linewidth,draw=\drawcolor,rounded corners=0.1pt,fill=\filllcolor!20] (0,0) -- (-0.20,2.45)coordinate(\picname-GL)--
-(0.4,2.45)to[out=360,in=180](0.9,2.1)-- (2.5,2.1)--(2.5,0)--cycle ;
-\draw[line width=\Linewidth,draw=\drawcolor,rounded corners=2pt,
-fill=\filllcolor!50] (0,0)coordinate(\picname-DL) -- (2.8,0)
-coordinate(\picname-DD)-- (3,1.8) -- (0.2,1.8) -- cycle;
-\draw[LinE](\picname-DD)--++(330:2.0);
-\draw[LinE](-0.3,1.8)--++(150:2.0);
-\draw[LinE](3,1.8)--++(30:2.0);
-\draw[LinE](\picname-DL)--++(210:2.0);
- \end{scope}
-     }
-  }
-}
-\pgfkeys{
-  /channel/.cd,
-   Depth/.store in=\Depth,
-  Height/.store in=\Height,
-  Width/.store in=\Width,
-  filllcirclecolor/.store in=\filllcirclecolor,
-  filllcolor/.store in=\filllcolor,
-  drawcolor/.store in=\drawcolor,
-  drawcircle/.store in=\drawcircle,
-  scalefac/.store in=\scalefac,
-  Linewidth/.store in=\Linewidth,
-  picname/.store in=\picname,
-  tiecolor/.store in=\tiecolor,
-  bodycolor/.store in=\bodycolor,
-  stetcolor/.store in=\stetcolor,
-  tiecolor=red,      % default tie color
-  bodycolor=blue!30,  % default body color
-  stetcolor=green,  % default stet color
-  filllcolor=BrownLine,
-  filllcirclecolor=violet!20,
-  drawcolor=black,
-  drawcircle=violet,
-  scalefac=1,
-  Linewidth=0.5pt,
-  Depth=0.2,
-  Height=0.5,
-  Width=0.25,
-  picname=C
-}
-%Unlabeled Pool
-\node[Box](B1){};
-\node[BoxD](BB1)at(B1.south){Raw Data};
-\coordinate(S1)at($(B1.north)!0.5!(BB1.north)$);
-\pic[shift={(0,-0.22)}] at  (S1){dataS={scalefac=0.6,picname=1,Linewidth=1.0pt,
- filllcolor=red!90!black!40!,drawcolor=black,filllcirclecolor=cyan}};
- % Data Selection
- \node[Box1,right=of B1](B2){};
-\node[BoxD1](BB2)at(B2.south){Data Selection};
-\coordinate(S2)at($(B2.north)!0.5!(BB2.north)$);
-\pic[shift={(0,0.05)}] at  (S2){funnel={scalefac=0.53,picname=1,Linewidth=0.5pt,
- filllcolor=BrownL,drawcolor=black,filllcirclecolor=orange!70!yellow!80}};
-
- % Curated Data
- \node[Box,right=of B2](B3){};
-\node[BoxD](BB3)at(B3.south){Curated Data};
-\coordinate(S3)at($(B3.north)!0.5!(BB3.north)$);
-\pic[shift={(0,-0.45)}] at  (S3){data={scalefac=0.4,picname=1,filllcolor=magenta, Linewidth=0.7pt}};
-% Training
- \node[Box1,right=of B3](B4){};
-\node[BoxD1](BB4)at(B4.south){Training};
-\coordinate(S4)at($(B4.north)!0.5!(BB4.north)$);
-\pic[shift={(0,-0.04)}] at  (S4){algorithm={scalefac=0.9,picname=1,
-drawcolor=black,filllcolor=cyan!50!, Linewidth=0.75pt,filllcirclecolor=green}};
-
- % Model
- \node[Box,below right=0 and 1 of B4](B5){};
-\node[BoxD](BB5)at(B5.south){Model};
-\coordinate(S5)at($(B5.north)!0.5!(BB5.north)$);
-%AI
-\pic[shift={(0,0)}] at  (S5){llm={scalefac=0.6,picname=1,drawcolor=GreenD,
-filllcolor=GreenD!20!, Linewidth=0.7pt,filllcirclecolor=red}};
-%brain
-\pic[shift={(0.09,-0.13)}] at  (C1){brain={scalefac=0.6,picname=2,filllcolor=orange!30!,
-filllcirclecolor=cyan!55!black!60, Linewidth=0.5pt}};
-% Compression
- \node[Box1,below left=0 and 1 of B5](B6){};
-\node[BoxD1](BB6)at(B6.south){Compression};
-\coordinate(S6)at($(B6.north)!0.5!(BB6.north)$);
-\pic[shift={(-0.32,-0.27)}] at  (S6){dataFolderS={scalefac=0.29,picname=1,Linewidth=0.5pt,
- filllcolor=BrownLine,drawcolor=BrownLine,filllcirclecolor=RedLine}};
-% Compact Model
- \node[Box,left=of B6](B7){};
-\node[BoxD](BB7)at(B7.south){Compact Model};
-\coordinate(S7)at($(B7.north)!0.5!(BB7.north)$);
-\pic[shift={(0,0)}] at  (S7){llm1={scalefac=0.38,drawcolor=black,filllcolor=orange!50!, Linewidth=1.0pt,filllcirclecolor=violet!70!}};
-% Hardware
- \node[Box1, left=of B7](B8){};
-\node[BoxD1](BB8)at(B8.south){Hardware};
-\coordinate(S8)at($(B8.north)!0.5!(BB8.north)$);
-\pic[shift={(0,0)}] at  (S8){cpu={scalefac=0.35,picname=1,filllcolor=BlueLine, Linewidth=0.7pt}};
-% Deployed System
- \node[Box, left=of B8](B9){};
-\node[BoxD](BB9)at(B9.south){Deployed System};
-\coordinate(S9)at($(B9.north)!0.5!(BB9.north)$);
-\pic[shift={(0,0.1)}] at  (S9){rocket={scalefac=0.6,picname=1,
-drawcolor=black,filllcolor=cyan!10!, Linewidth=0.75pt,filllcirclecolor=red}};
-%arrows
-\foreach \i in {1,2,3,6,7,8}{
-\pgfmathtruncatemacro{\x}{\i + 1} %
-\draw[LineA](B\i)--(B\x);
-}
-\draw[LineA](B4)-|(B5);
-\draw[LineA](B5)|-(B6);
- \end{tikzpicture}
-```
-
-:::
-
-Tracing artifacts through the pipeline in @fig-optimization-stack shows why data selection sits at the head of the optimization stack. Pruning raw inputs reduces upstream training FLOPs, but it does not automatically shrink parameter footprint, improve quantization headroom, or relax serving latency constraints in the downstream compression and hardware stages. Each downstream tier inherits both the computational savings and any representational deficits created upstream. An aggressive filter that discards rare but critical edge cases can force downstream engineers to train longer or abandon aggressive quantization to preserve task accuracy, turning an apparent upstream saving into a production failure when selection assumptions go unchecked.
 
 ## Fallacies and Pitfalls {#sec-data-selection-fallacies-pitfalls-f4d0}
 
@@ -4710,19 +4283,18 @@ In production, the difficult part is rarely the scoring rule itself; it is keepi
 
 Every row of the opening chapter map (@tbl-data-selection-chapter-spine) has now been derived, and the formulas behind its tests fit on one page (@tbl-data-selection-key-equations). Together they let an engineer estimate, before committing a training run, whether a lever saves more than it costs.
 
-| **Quantity**                       | **Formula**                                                                                                                           | **Where derived**                                                       |
-|:-----------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------|
-| **Information-compute ratio**      | $\text{ICR} = \FiniteChange\DataInformationContent/\FiniteChange\Operations$                                                          | @sec-data-selection-informationcompute-ratio-8c0b                       |
-| **Marginal ICR (log-information)** | $\text{ICR}(\DatasetSize) \propto 1/(\OperationsPerSample\cdot \DatasetSize)$                                                         | @eq-icr-decay                                                           |
-| **Training compute**               | $\Operations \approx 6\Parameters\DatasetSize$; compute-optimal tokens $\ComputeOptimalTokenCount \propto \sqrt{\Operations}$         | @sec-data-selection-computeoptimal-frontier-24ba                        |
-| **Performance-per-data**           | $\text{PPD}(\LearningCurveSampleCount) = [\text{Accuracy}(\LearningCurveSampleCount) - \text{Accuracy}(0)]/\LearningCurveSampleCount$ | @sec-data-selection-core-metrics-32e9                                   |
-| **Data compression ratio**         | $\text{DCR} = \FullDatasetSize/\SubsetDatasetSize$ at target accuracy                                                                 | @sec-data-selection-core-metrics-32e9                                   |
-| **Selection inequality**           | $\SelectionTime+ \TrainingTime(\SubsetDatasetSize) < \TrainingTime(\FullDatasetSize)$                                                 | @eq-selection-inequality                                                |
-| **Curriculum warmup samples**      | $\DatasetSize (\WarmupEpochCount+1)/2$ in place of $\WarmupEpochCount\cdot \DatasetSize$                                              | @sec-data-selection-curriculum-learning-easy-hard-2c4e                  |
-| **Offline distillation targets**   | $4\ClassCount$ bytes per sample in place of $\lceil \log_2 \ClassCount \rceil$ bits                                                   | @sec-data-selection-knowledge-distillation-compressing-information-ce68 |
-| **Input-pipeline ratio**           | $\InputPipelineRatio= \HostPreparationTime/\AcceleratorBatchTime$; echoing helps up to $\EchoFactor= \InputPipelineRatio$             | @sec-data-selection-data-echoing-amortizing-io-costs-b4e0               |
-| **Total cost of data**             | $\TotalDataCost= \DataAcquisitionCost+ \DataLabelingCost+ \DataStorageCost+ \DataProcessingCost$                                      | @sec-data-selection-quantifying-data-costs-roi-f0b4                     |
-| **Amortized return on investment** | Savings across $\TrainingRunCount$ runs, less the one-time investment, per unit invested                                              | @eq-data-selection-amortized-roi                                        |
+| **Quantity**                       | **Formula**                                                                                                                           | **Where derived**                                         |
+|:-----------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------|
+| **Information-compute ratio**      | $\text{ICR} = \FiniteChange\DataInformationContent/\FiniteChange\Operations$                                                          | @sec-data-selection-informationcompute-ratio-8c0b         |
+| **Marginal ICR (log-information)** | $\text{ICR}(\DatasetSize) \propto 1/(\OperationsPerSample\cdot \DatasetSize)$                                                         | @eq-icr-decay                                             |
+| **Training compute**               | $\Operations \approx 6\Parameters\DatasetSize$; compute-optimal tokens $\ComputeOptimalTokenCount \propto \sqrt{\Operations}$         | @sec-data-selection-computeoptimal-frontier-24ba          |
+| **Performance-per-data**           | $\text{PPD}(\LearningCurveSampleCount) = [\text{Accuracy}(\LearningCurveSampleCount) - \text{Accuracy}(0)]/\LearningCurveSampleCount$ | @sec-data-selection-core-metrics-32e9                     |
+| **Data compression ratio**         | $\text{DCR} = \FullDatasetSize/\SubsetDatasetSize$ at target accuracy                                                                 | @sec-data-selection-core-metrics-32e9                     |
+| **Selection inequality**           | $\SelectionTime+ \TrainingTime(\SubsetDatasetSize) < \TrainingTime(\FullDatasetSize)$                                                 | @eq-selection-inequality                                  |
+| **Curriculum warmup samples**      | $\DatasetSize (\WarmupEpochCount+1)/2$ in place of $\WarmupEpochCount\cdot \DatasetSize$                                              | @sec-data-selection-curriculum-learning-easy-hard-2c4e    |
+| **Input-pipeline ratio**           | $\InputPipelineRatio= \HostPreparationTime/\AcceleratorBatchTime$; echoing helps up to $\EchoFactor= \InputPipelineRatio$             | @sec-data-selection-data-echoing-amortizing-io-costs-b4e0 |
+| **Total cost of data**             | $\TotalDataCost= \DataAcquisitionCost+ \DataLabelingCost+ \DataStorageCost+ \DataProcessingCost$                                      | @sec-data-selection-quantifying-data-costs-roi-f0b4       |
+| **Amortized return on investment** | Savings across $\TrainingRunCount$ runs, less the one-time investment, per unit invested                                              | @eq-data-selection-amortized-roi                          |
 
 : **Key Equations**: The chapter's counting rules in the notation of the sections that derive them. The training-compute rule is the dense-transformer accounting of the GPT-2 lighthouse; the curriculum rule assumes linear pacing over $\WarmupEpochCount$ warmup epochs. {#tbl-data-selection-key-equations tbl-colwidths="[24,52,24]"}
 

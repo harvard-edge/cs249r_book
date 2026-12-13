@@ -1,7 +1,7 @@
 ---
 number-offset: [12]
 concepts: evaluation_concepts.yml
-notation-local: [\AcceptanceIntervalLowerLimit, \AcceptanceIntervalUpperLimit, \AcceptedSampleCount, \BatchCostPerAcceptedTask, \BetweenTaskStandardDeviation, \BudgetedAcceptanceProbability, \CandidateAvailabilityProbability, \CandidateCheckingCost, \CandidateGenerationCost, \CandidateWinCount, \ChanceAnnotatorAgreement, \DiscordantPairCount, \FirstRaterCategoryFraction, \FunctionInputVariable, \InterAnnotatorAgreement, \ObservedAnnotatorAgreement, \ObservedSignificanceLevel, \PairedAcceptanceDifference, \PolicyAcceptanceIndicator, \RatingCategory, \RequiredTaskPairCount, \SecondRaterCategoryFraction, \SequentialCandidateCount, \SequentialCostPerAcceptedTask, \TargetRepeatedRunConsistency, \WilsonIntervalCenter, \WithinTaskRunStandardDeviation]
+notation-local: [\AcceptanceIntervalLowerLimit, \AcceptanceIntervalUpperLimit, \AcceptedSampleCount, \BatchCostPerAcceptedTask, \BetweenTaskStandardDeviation, \BudgetedAcceptanceProbability, \CandidateAvailabilityProbability, \CandidateCheckingCost, \CandidateGenerationCost, \CandidateWinCount, \ChanceAnnotatorAgreement, \DiscordantPairCount, \FirstRaterCategoryFraction, \FunctionInputVariable, \InterAnnotatorAgreement, \ObservedAnnotatorAgreement, \ObservedSignificanceLevel, \PairedAcceptanceDifference, \PolicyAcceptanceIndicator, \RatingCategory, \RequiredTaskPairCount, \SecondRaterCategoryFraction, \SequentialCostPerAcceptedTask, \TargetRepeatedRunConsistency, \WilsonIntervalCenter, \WithinTaskRunStandardDeviation]
 ---
 
 # Agent Evaluation {#sec-vol3-evaluation}
@@ -1065,9 +1065,12 @@ class SelectionMetrics:
     q = cost.availability
     expected_n = cost.expected_candidates
     batch = cost.batch_trial_cost
+    hybrid = k * generation + expected_n * verification
     sequential = cost.sequential_trial_cost
     batch_per_accepted = cost.batch_per_accepted
+    hybrid_per_accepted = hybrid / q
     sequential_per_accepted = cost.sequential_per_accepted
+    hybrid_premium = (hybrid_per_accepted / sequential_per_accepted) - 1
     doubled_p_per_accepted = cost.doubled_rate_per_accepted  # sequential policy, generator twice as good
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -1075,8 +1078,9 @@ class SelectionMetrics:
     check(0 < p < 1 and k >= 1, "Finite positive acceptance probability")
     check(abs(same_all - 0.53) < 1e-12 and abs(new_all - 0.49) < 1e-12, "Different sampling units")
     check(abs(q - 0.784) < 1e-12 and abs(expected_n - 1.96) < 1e-12, "Capped search")
-    check(1 <= expected_n <= k and sequential <= batch, "Bounded expected work")
+    check(1 <= expected_n <= k and sequential <= hybrid <= batch, "Bounded expected work")
     check(abs(sequential_per_accepted.to(USD).magnitude - 0.10) < 1e-12, "Cost includes failed trials")
+    check(abs(hybrid.to(USD).magnitude - 0.1096) < 1e-12, "Hybrid trial cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed below.
@@ -1089,13 +1093,15 @@ class SelectionMetrics:
     generation_usd_str = fmt_usd(generation, precision=2)
     verification_usd_str = fmt_usd(verification, precision=2)
     q_pct_str = fmt_percent(q, precision=1, style="prose")
-    expected_n_str = fmt(expected_n, precision=2)
     batch_usd_str = fmt_usd(batch, precision=2)
+    hybrid_usd_str = fmt_usd(hybrid, precision=4)
     sequential_usd_str = fmt_usd(sequential, precision=4)
     batch_accepted_usd_str = fmt_usd(batch_per_accepted, precision=3)
+    hybrid_accepted_usd_str = fmt_usd(hybrid_per_accepted, precision=3)
     sequential_accepted_usd_str = fmt_usd(sequential_per_accepted, precision=2)
     doubled_p_accepted_usd_str = fmt_usd(doubled_p_per_accepted, precision=2)
     batch_premium_pct_str = fmt_percent(round(cost.batch_premium, 2), precision=0, style="prose")
+    hybrid_premium_pct_str = fmt_percent(round(hybrid_premium, 2), precision=0, style="prose")
 ```
 
 Consistency across repeated runs of the same task also differs from succeeding across a sequence of $\IndependentAttemptCount$ independently drawn *new tasks*, which has all-success probability $(\mathbb{E}_i[\AttemptPassProbability_i])^{\IndependentAttemptCount}$. Because $\FunctionInputVariable^{\IndependentAttemptCount}$ is convex for $\IndependentAttemptCount\ge 1$, Jensen's inequality (the mean of a convex function is at least the function of the mean) places that value at or below $\mathbb{E}_i[\AttemptPassProbability_i^{\IndependentAttemptCount}]$. The inequality is strict whenever task difficulty varies across the workload ($\operatorname{Var}(\AttemptPassProbability_i) > 0$) and $\IndependentAttemptCount\ge2$. Repeating one task therefore overstates consistency across new tasks. Suppose two equally likely task types pass on `{python} SelectionMetrics.task_probs_str` of runs. Repeating one randomly selected task `{python} SelectionMetrics.repetitions_str` times passes every run `{python} SelectionMetrics.same_all_pct_str` of the time, while `{python} SelectionMetrics.repetitions_str` independently drawn tasks all pass only `{python} SelectionMetrics.new_all_pct_str` of the time. The single-run average is the same, but the experiment is not. Shared outages, state carried between runs, or feedback-conditioned revisions also break these independence formulas, and @tbl-vol3-statistical-metrics names the experiment behind each quantity.
@@ -1128,11 +1134,7 @@ Unresolved verdicts in a pool follow the default of the four-verdict rule, count
 
 ### Matched-budget comparison {#sec-vol3-evaluation-matched-budgets}
 
-Because candidate availability rises with the number of attempts, leaderboards that rank configurations by pass rate alone reward a policy that generates and checks ten candidates per task over one that answers in a single pass, even when the multi-sample policy spends several times more per accepted task [@kapoor2024agents]. A sound comparison fixes the task distribution, criteria, and resource envelope before any trial runs. An experiment that isolates a prompt change holds the rest of the configuration fixed; one that compares complete policies lets each spend the same envelope differently among generation, checking, and repair, so equal budgets need not mean equal sample counts. Matched-budget reports therefore record both configured allowances and actual use, keeping elapsed time and token counts separate from monetary charges.
-
-::: {.column-margin .margin-pointer}
-↩ The controlled and system-level comparison designs are established in @sec-vol3-test-time-compute-comparison-design.
-:::
+Because candidate availability rises with the number of attempts, leaderboards that rank configurations by pass rate alone reward a policy that generates and checks ten candidates per task over one that answers in a single pass, even when the multi-sample policy spends several times more per accepted task [@kapoor2024agents]. A sound comparison fixes the task distribution, acceptance criteria, and resource envelope before any trial runs, stating prompt tokens, output tokens, check runs, and concurrency slots as separate ceilings rather than one aggregate compute number. Two comparison designs answer distinct questions. A *controlled comparison* isolates a single component or policy change (such as a prompt edit or a deliberation rule) by holding the base model, serving setup, tasks, tool interfaces, and acceptance criteria fixed under identical ceilings and deadline; unspent budget from early stopping then reflects efficiency rather than an unfair test. A *system-level comparison* compares two complete stacks—such as one call to a larger model against repeated calls to a smaller model—under the same dollar and latency caps, letting each allocate the shared envelope differently among generation, checking, and repair. Keeping the two designs separate prevents a team from crediting a model upgrade to a search or harness change, and matched-budget reports therefore record both configured allowances and actual use while keeping elapsed time and token counts separate from monetary charges.
 
 For a fixed complete policy $\LearnerPolicy$, let $\PolicyAcceptanceIndicator$ indicate accepted completion under the declared criteria, $\AttemptCost$ its total monetary charge, and $\CostCeiling$ a monetary ceiling. Its budgeted acceptance is
 
@@ -1140,7 +1142,7 @@ $$\BudgetedAcceptanceProbability(\CostCeiling)=\Pr(\PolicyAcceptanceIndicator=1\
 
 Token and elapsed-time ceilings add separate conditions in their own units. The charge covers generation, grading, failed attempts, discarded work, and required cleanup, with unknown charges counted as outstanding liabilities. Observed cost per accepted task divides the total charge for all initiated trials by their accepted count; its population counterpart is $\CostPerAcceptedTask$ from @eq-vol3-cost-per-accepted-task, with $\mathbb{E}[\AttemptCost]$ as the attempt cost and $\Pr(\PolicyAcceptanceIndicator=1)$ as $\AcceptanceProbability$. Because failed trials are charged to accepted ones, the ratio never falls below the mean cost of the successful trials alone, and a cohort with no accepted tasks reports its spend and the zero count.
 
-@Sec-vol3-test-time-compute-pass-at-k priced breadth in candidates under the most favorable assumptions: independent, isolated candidates with constant pass probability $\AttemptPassProbability>0$ and a checker that decides the stipulated criterion exactly. A parallel pool of $\IndependentAttemptCount$ always spends $\IndependentAttemptCount$ candidates and reaches availability $\CandidateAvailabilityProbability_{\IndependentAttemptCount}=1-(1-\AttemptPassProbability)^{\IndependentAttemptCount}$. Sequential generation that stops at the first pass reaches the same $\CandidateAvailabilityProbability_{\IndependentAttemptCount}$ after an expected $\mathbb{E}[\SequentialCandidateCount_{\IndependentAttemptCount}]=\CandidateAvailabilityProbability_{\IndependentAttemptCount}/\AttemptPassProbability$ candidates, and never more than $\IndependentAttemptCount$. Charging each candidate its generation cost $\CandidateGenerationCost$ and its checking cost $\CandidateCheckingCost$, in dollars, and charging every initiated trial against the accepted ones turns those counts into costs per accepted task:
+From the independent candidate counts of @sec-vol3-test-time-compute-pass-at-k, a parallel pool of $\IndependentAttemptCount$ candidates spends $\IndependentAttemptCount$ attempts to reach availability $\CandidateAvailabilityProbability_{\IndependentAttemptCount}=1-(1-\AttemptPassProbability)^{\IndependentAttemptCount}$, while sequential stopping averages $\CandidateAvailabilityProbability_{\IndependentAttemptCount}/\AttemptPassProbability$ attempts. Attaching separate dollar prices for generation ($\CandidateGenerationCost$) and checking ($\CandidateCheckingCost$), and charging every initiated trial against accepted tasks, yields the dollar-priced matched-budget forms:
 
 $$\BatchCostPerAcceptedTask=\frac{\IndependentAttemptCount(\CandidateGenerationCost+\CandidateCheckingCost)}{\CandidateAvailabilityProbability_{\IndependentAttemptCount}},\qquad
 \SequentialCostPerAcceptedTask=\frac{\CandidateGenerationCost+\CandidateCheckingCost}{\AttemptPassProbability}.$$ {#eq-cost-per-accepted-task-iid}
@@ -1151,15 +1153,15 @@ Pricing generation and checking separately exposes a third policy that candidate
 ↩ The trade-off between spending a fixed deliberation budget on generating candidates and on checking them is established in @sec-vol3-test-time-compute-selection-costs.
 :::
 
-::: {#nbk-13-metrics-and-selection .callout-notebook title="Pricing generation and checking separately"}
+::: {#nbk-13-metrics-and-selection .callout-notebook title="Pricing batch, hybrid, and sequential policies separately"}
 
-**Problem**: At the same candidate cap, how much does stopping generation at the first pass save per accepted task once generation and checking carry separate dollar prices?
+**Problem**: Once generation and checking carry separate dollar prices at the same candidate cap, how does generating all candidates and stopping only the checks compare with full batching and full sequential early stopping?
 
 **Assumptions**: Use a fixed-task pass probability of `{python} SelectionMetrics.p_pct_str`, at most `{python} SelectionMetrics.k_str` isolated candidates, generation cost `{python} SelectionMetrics.generation_usd_str`, and exact checking cost `{python} SelectionMetrics.verification_usd_str` per candidate, with no other costs.
 
-**Math**: Both policies return a passing candidate with probability `{python} SelectionMetrics.q_pct_str`. Full batch generation and checking cost `{python} SelectionMetrics.batch_usd_str` per initiated trial. Sequential generation and checking start `{python} SelectionMetrics.expected_n_str` candidates on average and cost `{python} SelectionMetrics.sequential_usd_str`. Either policy's all-fail path incurs the full batch cost. Charging failed trials to accepted ones gives approximately `{python} SelectionMetrics.batch_accepted_usd_str` for the batch policy vs. `{python} SelectionMetrics.sequential_accepted_usd_str` for sequential early stopping.
+**Math**: All three policies achieve acceptance probability `{python} SelectionMetrics.q_pct_str`. Full batch generation and checking cost `{python} SelectionMetrics.batch_usd_str` per initiated trial (`{python} SelectionMetrics.batch_accepted_usd_str` per accepted task, a `{python} SelectionMetrics.batch_premium_pct_str` premium over sequential stopping). Generating all candidates up front and stopping only the checks cuts expected trial cost slightly to `{python} SelectionMetrics.hybrid_usd_str`, or `{python} SelectionMetrics.hybrid_accepted_usd_str` per accepted task—still a `{python} SelectionMetrics.hybrid_premium_pct_str` premium because generation costs three times checking here. Full sequential generation and checking cost `{python} SelectionMetrics.sequential_usd_str` per trial and `{python} SelectionMetrics.sequential_accepted_usd_str` per accepted task.
 
-**Systems insight**: Under sequential stopping, $\CostPerAcceptedTask=(\CandidateGenerationCost+\CandidateCheckingCost)/\AttemptPassProbability$ whatever the cap, so raising the cap buys acceptance probability at no increase in cost per accepted task, while the full batch here pays a `{python} SelectionMetrics.batch_premium_pct_str` premium for the same acceptance. Generating all candidates and stopping only the checks falls between the two, since it pays the batch's full generation cost but only the sequential policy's expected checking cost. With generation and checking prices held fixed, the one knob that lowers $\CostPerAcceptedTask$ is the single-candidate pass probability. Doubling $\AttemptPassProbability$ halves it, to `{python} SelectionMetrics.doubled_p_accepted_usd_str`. An imperfect selector, a deadline, or a shared environment changes these formulas and is measured as part of the policy.
+**Systems insight**: Separate pricing shows where early stopping actually saves dollars. When generation dominates checking, stopping only the checks recovers little of the batch premium; stopping generation early is what removes unused spend. Conversely, when checking dominates generation (as with heavy integration test suites), the hybrid policy approaches sequential cost while keeping generation parallel. Under sequential stopping, $\CostPerAcceptedTask=(\CandidateGenerationCost+\CandidateCheckingCost)/\AttemptPassProbability$ is independent of the cap, so raising $\AttemptPassProbability$ upstream—doubling it here cuts $\CostPerAcceptedTask$ in half, to `{python} SelectionMetrics.doubled_p_accepted_usd_str`—lowers cost per accepted task directly. An imperfect selector, a deadline, or a shared environment changes these bounds and must be measured as part of the complete policy.
 
 :::
 

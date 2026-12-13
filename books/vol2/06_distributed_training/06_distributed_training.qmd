@@ -1264,74 +1264,7 @@ The replicated synchronous baseline distributes aggregation through collective c
 
 At the Distributed Execution row of the fleet stack, the loop specifies an AllReduce contract while its implementation determines the cost. For a large worker group, ring AllReduce transfers approximately $2\GradientPayload$ bytes per worker for an $\GradientPayload$-byte gradient payload. @Sec-collective-communication derived this approximate $2\GradientPayload$ volume and compared algorithms whose startup costs, topology, and contention differ. That chapter also examined how libraries such as NCCL schedule exchanges within and across communication domains.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ HIERARCHICAL ALLREDUCE DEBUG CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @exmp-distributed-training-debugging-slow-gradient-synchronization
-# │          (@sec-distributed-training-systems-systems-gradient-synchronization-614b).
-# │ Goal:    Compute the flat-ring baseline and hierarchical ideal for a 3 GB
-# │          tensor.
-# │ Show:    The flat-ring and hierarchical times, the observed 100 ms step, the
-# │          tensor size, node and GPU counts, and the InfiniBand utilization.
-# │ How:     Ring factor 2(N-1)/N; hierarchy sends 1/8 of the tensor over HDR
-# │          and pays two intra-node NVLink phases
-# │          (Systems.Clusters.Training_1K_A100).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.solvers import DistributedModel
-
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_percent, fmt_time
-
-class HierarchicalAllReduceDebug:
-    """Flat and hierarchical AllReduce timings for the debugging example."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    from mlsysim.physics import calc_hierarchical_allreduce_time, calc_ring_allreduce_time
-
-    fleet = Systems.Clusters.Training_1K_A100
-    tensor_bytes = 3.0 * GB  # scenario tensor size for the debugging example
-    nodes = fleet.count
-    gpus_per_node = fleet.node.accelerators_per_node
-    ib_hdr_bw = fleet.fabric.bandwidth
-    nvlink_bw = fleet.node.intra_node_bw
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Flat Ring Baseline
-    t_flat = calc_ring_allreduce_time(tensor_bytes, nodes * gpus_per_node, ib_hdr_bw, 0 * ms)
-    flat_ring_time = t_flat.to(ms)
-
-    # Hierarchical Ideal
-    hierarchical_total_time = calc_hierarchical_allreduce_time(
-        message_bytes=tensor_bytes, n_nodes=nodes, gpus_per_node=gpus_per_node, intra_node_bw=nvlink_bw, inter_node_bw=ib_hdr_bw
-    ).to(ms)
-
-    # Inter-node phase only (for prose)
-    reduced_message = tensor_bytes / gpus_per_node
-    inter_node_time = calc_ring_allreduce_time(reduced_message, nodes, ib_hdr_bw, 0 * ms).to(ms)
-
-    observed_time = 100.0 * ms
-    residual_time = observed_time - hierarchical_total_time
-    ib_util_pct = 60
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(235 * ms < flat_ring_time < 245 * ms, "Flat ring should be about 240 ms")
-    check(29 * ms < inter_node_time < 35 * ms, "Inter-node hierarchical phase should be about 30 ms")
-    check(
-        30 * ms < hierarchical_total_time < 60 * ms, f"Hierarchical ideal should be about 50 ms, got {hierarchical_total_time.to(ms).magnitude:.1f}"
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    flat_ring_ms_str = fmt_time(flat_ring_time, ms, precision=1, commas=False)
-    hierarchical_total_ms_str = fmt_time(hierarchical_total_time, ms, precision=1, commas=False)
-    observed_ms_str = fmt_time(observed_time, ms, precision=0, commas=False)
-    tensor_gb_str = fmt_memory(tensor_bytes, unit=GB, precision=0, commas=False)
-    nodes_str = fmt_count(nodes, commas=False, label="node")
-    total_gpus_str = fmt_count(nodes * gpus_per_node, commas=True, label="GPU")
-    ib_util_pct_str = fmt_percent(ib_util_pct / 100, precision=0, commas=False, style='prose')
-```
-
-Because those algorithms predict different times on the same hardware, diagnosing a measured collective starts by comparing its trace against each prediction. A typical comparison sets a flat ring against a hierarchical AllReduce\index{AllReduce!hierarchical}, which reduces within each NVLink node before crossing the inter-node fabric. Consider a hypothetical A100 cluster with HDR InfiniBand running an AllReduce of a `{python} HierarchicalAllReduceDebug.tensor_gb_str` gradient tensor across `{python} HierarchicalAllReduceDebug.nodes_str` (`{python} HierarchicalAllReduceDebug.total_gpus_str`). The flat-ring estimate is `{python} HierarchicalAllReduceDebug.flat_ring_ms_str`, the idealized hierarchical estimate is `{python} HierarchicalAllReduceDebug.hierarchical_total_ms_str`, and the trace measures `{python} HierarchicalAllReduceDebug.observed_ms_str`. The observation rules out the flat schedule, and the residual above the hierarchical ideal must come from lower achieved rates, startup, or a late participant. Switch counters showing inter-node links at `{python} HierarchicalAllReduceDebug.ib_util_pct_str` utilization do not settle the question, because an aggregate can hide one saturated port during the exposed interval. Per-port and per-channel traces must locate the bottleneck before any topology change.
+In multi-node data parallelism, libraries rely on hierarchical AllReduce\index{AllReduce!hierarchical}, reducing gradients inside each NVLink node before crossing the inter-node fabric rather than running a flat ring across all GPUs. Comparing a measured collective trace against the hierarchical baseline separates fabric or straggler overhead from schedule choice.
 
 ::: {.column-margin .margin-pointer}
 ↩ Hierarchical AllReduce and its cost relative to a flat ring are established in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338.
@@ -2425,7 +2358,7 @@ At the deepest stage, ZeRO-3\index{ZeRO-3!parameter sharding} and FSDP\index{FSD
 
 :::
 
-Full sharding adds parameter-readiness dependencies that replicated DDP avoids. With one sharding unit per layer, the forward pass needs an AllGather\index{AllGather!FSDP parameter prefetch} to reconstruct parameters ($\LayerParameterPayload$ bytes). Resharding after forward requires another gather before backward ($\LayerParameterPayload$ bytes), followed by a ReduceScatter\index{ReduceScatter!FSDP gradient reduction} for gradients ($\LayerParameterPayload$ bytes under equal communication precision). For a model with $\LayerCount$ layers, this schedule performs about $3\LayerCount$ collective operations per step. DDP instead AllReduces gradient buckets as they become ready. At large worker counts, the ideal per-worker transfer volumes approach $3\ParameterPayload$ bytes versus $2\ParameterPayload$ for DDP. Here $\ParameterPayload$ is the model's parameter bytes at the communication precision, not full training state, and it equals $\GradientPayload$ when parameters and gradients travel at the same width. These volumes do not determine elapsed time alone. While layer $\LayerIndex$ computes, layer $\LayerIndex+1$ can prefetch parameters, subject to memory headroom and fabric contention.
+Full sharding adds parameter-readiness dependencies that replicated DDP avoids. With one sharding unit per layer, the forward pass needs an AllGather\index{AllGather!FSDP parameter prefetch} to reconstruct parameters ($\LayerParameterPayload$ bytes). Resharding after forward requires another gather before backward ($\LayerParameterPayload$ bytes), followed by a ReduceScatter\index{ReduceScatter!FSDP gradient reduction} for gradients ($\LayerParameterPayload$ bytes under equal communication precision). For a model with $\LayerCount$ layers, this schedule performs about $3\LayerCount$ collective operations per step (versus $2\LayerCount$ when gathered weights are retained through backward), so each call pays a per-call startup cost across its schedule rounds and fine-grained sharding becomes more latency-sensitive than a single whole-gradient reduction even when total byte volume barely changes. DDP instead AllReduces gradient buckets as they become ready. At large worker counts, the ideal per-worker transfer volumes approach $3\ParameterPayload$ bytes versus $2\ParameterPayload$ for DDP. Here $\ParameterPayload$ is the model's parameter bytes at the communication precision, not full training state, and it equals $\GradientPayload$ when parameters and gradients travel at the same width. These volumes do not determine elapsed time alone. While layer $\LayerIndex$ computes, layer $\LayerIndex+1$ can prefetch parameters, subject to memory headroom and fabric contention.
 
 The allocation lifetimes in @fig-fsdp-parameter-lifetime separate persistent ownership from the temporary buffers needed to execute one sharding unit.
 
@@ -2938,66 +2871,7 @@ Predicting a run means pricing each term of @eq-distributed-training-scaling-eff
 ↪ The single-machine iron law and its data-movement term are developed in @sec-appdx-dam-taxonomy-iron-law-mapping.
 :::
 
-::: {.column-margin}
-![](images/svg/vol2_distributed_training_margin_003.svg){width="100%" fig-alt="Orange energy-per-bit ladder with representative midpoints: InfiniBand 35 pJ/bit, NVLink 7.5 pJ/bit, and HBM 3.5 pJ/bit."}
-
-*Communication energy climbs from HBM out to the network.*
-:::
-
-```{python}
-#| echo: false
-#| label: distributed-training-communication-energy-envelope
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION ENERGY ENVELOPE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-distributed-training-systems-systems-physics-scaling-amdahls-law-communication-4d7f
-# │          (energy cost of communication paragraph, power envelope).
-# │ Goal:    Anchor the communication-energy claim with a source-backed
-# │          envelope.
-# │ Show:    The cluster size, aggregate NVLink and InfiniBand bandwidth,
-# │          per-bit energies, and the resulting link power in kilowatts.
-# │ How:     aggregate link bandwidth × registry-backed pJ/bit energy midpoint.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import bit, pJ
-from mlsysim.fmt import fmt_bandwidth, fmt_count, fmt_energy_per_bit, fmt_power
-
-class DistTrainCommEnergyEnvelope:
-    """Order-of-magnitude communication power for a 10K-GPU cluster."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    cluster_gpus = Systems.Clusters.Training_10K.total_accelerators
-    # Both fabrics use unidirectional transmitted-bit rates so each end-to-end
-    # transferred bit is charged once against the per-bit energy envelope.
-    nvlink_aggregate = Hardware.Cloud.H100.nvlink.bandwidth_per_direction * cluster_gpus
-    ib_aggregate = Systems.Fabrics.InfiniBand_NDR.bandwidth * cluster_gpus
-    nvlink_energy = Systems.NetworkEnergy.NvlinkEnergyPerBit
-    ib_energy = Systems.NetworkEnergy.InfiniBandEnergyPerBit
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    def _link_power(traffic, energy_per_bit):
-        bits_per_s = traffic.to(byte / second).magnitude * BITS_PER_BYTE * bit / second
-        return (bits_per_s * energy_per_bit).to(watt)
-
-    nvlink_power = _link_power(nvlink_aggregate, nvlink_energy)
-    ib_power = _link_power(ib_aggregate, ib_energy)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(cluster_gpus == 10_000, "Training_10K should contain 10,000 GPUs")
-    check(4 * PB / second < nvlink_aggregate < 5 * PB / second, "Per-direction H100 NVLink aggregate should be 4.5 PB/s")
-    check(250 * kilowatt < nvlink_power < 300 * kilowatt, "Per-direction NVLink envelope should be about 270 kW")
-    check(nvlink_power > ib_power, "Aggregate NVLink envelope should exceed aggregate InfiniBand envelope")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    cluster_gpus_str = fmt_count(cluster_gpus, label="GPU")
-    nvlink_aggregate_pb_per_s_str = fmt_bandwidth(nvlink_aggregate, unit=PB / second, precision=1, commas=False)
-    ib_aggregate_tb_per_s_str = fmt_bandwidth(ib_aggregate, unit=TB / second, precision=0, commas=False)
-    nvlink_energy_pj_per_bit_str = fmt_energy_per_bit(nvlink_energy, precision=1, commas=False)
-    ib_energy_pj_per_bit_str = fmt_energy_per_bit(ib_energy, precision=0, commas=False)
-    nvlink_power_kw_str = fmt_power(nvlink_power, unit=kilowatt, precision=0, commas=False)
-    ib_power_kw_str = fmt_power(ib_power, unit=kilowatt, precision=0, commas=False)
-```
-
-This communication overhead costs energy as well as wall-clock time, and the energy cost of communication\index{Data movement!energy cost} grows with the physical distance between devices. At the scale of `{python} DistTrainCommEnergyEnvelope.cluster_gpus_str`, moving data is itself a power load. A full H100 NVLink per-direction envelope of roughly `{python} DistTrainCommEnergyEnvelope.nvlink_aggregate_pb_per_s_str` at `{python} DistTrainCommEnergyEnvelope.nvlink_energy_pj_per_bit_str` represents about `{python} DistTrainCommEnergyEnvelope.nvlink_power_kw_str` before cooling and switch overhead. The smaller per-direction NDR InfiniBand envelope (`{python} DistTrainCommEnergyEnvelope.ib_aggregate_tb_per_s_str` at `{python} DistTrainCommEnergyEnvelope.ib_energy_pj_per_bit_str`) still represents about `{python} DistTrainCommEnergyEnvelope.ib_power_kw_str`. The per-boundary accounting behind these per-bit costs is developed in @sec-communication-collective-operations-physics-data-movement. Overlap hides communication time but not its energy\index{Communication-computation overlap!energy efficiency}, so avoiding unnecessary movement is the direct way to reduce the power term.
+This communication overhead costs energy per transferred bit as well as wall-clock time, with per-bit cost climbing steeply across physical boundaries (@sec-communication-collective-operations-physics-data-movement).\index{Data movement!energy cost} Overlap hides communication time but not its energy\index{Communication-computation overlap!energy efficiency}, so reducing unnecessary data movement is the direct way to lower the power term.
 
 In step time as well as power, as the device count grows for a fixed workload, the balance can move from a linear scaling regime\index{Linear scaling regime!efficiency} toward a communication-bound regime\index{Communication-bound regime!efficiency drop}. The transition has no universal GPU count, because it depends on compute per device, message sizes, topology, and overlap. Coordination overhead\index{Coordination overhead!collective latency} becomes consequential when its exposed time is no longer small relative to useful computation. Measurements at the intended workload and placement must establish the efficiency curve.
 

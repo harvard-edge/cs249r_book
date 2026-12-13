@@ -1306,68 +1306,10 @@ Teams building or measuring agents fall into recurring traps whenever cost, expo
 ↪ A symptom-based failure taxonomy pairing recurring agent failure modes with the evidence that distinguishes competing explanations is collected for reference in @sec-vol3-app-failure-taxonomy.
 :::
 
-```{python}
-#| echo: false
-#| label: calc-vol3-intro-fallacies
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PRICING THE INTRODUCTION'S FALLACIES AND PITFALLS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-vol3-intro-fallacies (context window and retry items).
-# │ Goal: Show that the repair transcript fits the window yet is re-read in
-# │       bulk, and what independent retries are worth.
-# │ Show: Final-call context, window fraction, cumulative input, and success
-# │       after several independent attempts.
-# │ How:  Append-only context s0 + delta*(t-1); cumulative sum over turns;
-# │       1 - (1 - p_acc)^k for k independent attempts.
-# │ Note: Turn budget and window from the registry repair harness; start and
-# │       per-turn tokens are scenario inputs shared with the foundation-model
-# │       chapter's call-price estimate (Scenarios.AppendOnlyRepairContext);
-# │       acceptance and retry budget from Scenarios.RepairAttemptCostLevers.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
-
-class IntroFallacies:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Registry and scenario inputs
-    scenario = Scenarios.AppendOnlyRepairContext  # Agents.Coding.SWE_Bench_Runner budget and window
-    retries = Scenarios.RepairAttemptCostLevers
-    turns = scenario.turns
-    window = scenario.context_window.to("token").magnitude
-    s0 = scenario.initial_tokens.to("token").magnitude  # scenario: initial serialized prompt tokens
-    delta = scenario.tokens_per_turn.to("token").magnitude  # scenario: tokens appended per turn (output plus observation)
-    p_acc = CostPerAccepted.p_acc  # acceptance per independent attempt
-    k_retry = retries.independent_attempts  # attempts allowed by the retry budget
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    result = scenario.result
-    last_call = result.last_call_tokens.to("token").magnitude
-    window_share = result.window_fraction
-    cumulative = result.cumulative_input_tokens.to("token").magnitude
-    reread_ratio = result.reread_ratio
-    p_indep = retries.result.independent_success
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(last_call < window, "The whole repair transcript must fit the window")
-    check(reread_ratio > 10, "Cumulative re-read must dwarf the final context")
-    check(p_indep > 0.9, "Independent retries must make success near-certain")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    turns_str = fmt_int(turns)
-    s0_str, delta_str = fmt_int(s0), fmt_int(delta)
-    last_call_str = fmt_int(last_call)
-    window_str = fmt_int(window)
-    window_share_pct_str = fmt_percent(round(window_share, 2), style="prose")
-    cumulative_str = fmt_int(cumulative)
-    reread_ratio_mult_str = fmt_multiple(reread_ratio, precision=1)
-    k_retry_str = fmt_int(k_retry)
-    p_indep_pct_str = fmt_percent(round(p_indep, 2), style="prose")
-```
-
 ::: {.fallacy-pitfall}
 **Fallacy**: *A larger context window removes the need to manage task state.*
 
-Expanding a context window increases how many tokens a single call can read, but it does not settle which state is current. In an append-only trajectory, stale observations and obsolete file edits pile up alongside current versions. Consider the software repair harness under a `{python} IntroFallacies.turns_str`-turn budget. Starting from an initial prompt of `{python} IntroFallacies.s0_str` tokens and appending `{python} IntroFallacies.delta_str` tokens per turn, the final model call reads `{python} IntroFallacies.last_call_str` tokens. This uses only `{python} IntroFallacies.window_share_pct_str` of a `{python} IntroFallacies.window_str`-token window, so buffer capacity never forces eviction. Yet without active state pruning, superseded revisions of edited files sit right beside their latest patches. Repeatedly resending earlier turns forces the system to read `{python} IntroFallacies.cumulative_str` cumulative input tokens, `{python} IntroFallacies.reread_ratio_mult_str` the final context size. Even when an entire history fits in memory, raw capacity guarantees neither relevance nor freshness. The runtime must assemble the working context explicitly and mark which state is authoritative rather than leaving the model to untangle conflicting snapshots.
+Expanding a context window increases how many tokens a single call can read, but it does not settle which state is current. In an append-only trajectory, stale observations and obsolete file edits pile up alongside current versions. Even on the recorded repair trajectory of @fig-vol3-repair-trajectory-context-growth, where the transcript stayed comfortably inside the model's window, stateless resending across `{python} RepairTrajectoryContext.calls_str` calls pushed cumulative input volume to `{python} RepairTrajectoryContext.reread_mult_str` the distinct transcript length while leaving superseded outputs right beside current edits. Even when an entire history fits in memory, raw capacity guarantees neither relevance nor freshness. The runtime must assemble the working context explicitly and mark which state is authoritative (@sec-vol3-context-engineering) rather than leaving the model to untangle conflicting snapshots.
 :::
 
 ::: {.column-margin .margin-pointer}
@@ -1377,9 +1319,9 @@ Expanding a context window increases how many tokens a single call can read, but
 ::: {.fallacy-pitfall}
 **Pitfall**: *Appending every failure and retrying until the model reports progress.*
 
-Independent retries can improve acceptance, whereas retries that repeat the same failure provide no gain. With a per-attempt acceptance rate of `{python} CostPerAccepted.p_acc_pct_str`, a retry budget of $\IndependentAttemptCount$ = `{python} IntroFallacies.k_retry_str` independent attempts succeeds with probability $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$, here `{python} IntroFallacies.p_indep_pct_str`. When an agent appends every failure trace into its prompt, however, the model tends to fixate on its earlier bad assumptions. If every retry repeats the same mistake, `{python} IntroFallacies.k_retry_str` attempts succeed no more often than the first attempt while spending `{python} IntroFallacies.k_retry_str` times the cost of one attempt.
+Independent retries can improve acceptance, whereas retries that repeat the same failure provide no gain. When an agent appends every failure trace into its prompt, the model tends to fixate on its earlier bad assumptions, so repeated attempts spend multiple times the attempt cost without improving on the first try.
 
-Breaking that correlation is a runtime responsibility. A well-structured runtime keeps the full diagnostic history in an audit log and feeds the model only the distilled evidence needed for the next decision, under hard retry limits. Recovering from repeated failure requires a new hypothesis, a state change, or fresh evidence from the environment before another repair turn. Alternatively, a declared resampling policy can achieve genuinely independent retries by drawing fresh candidates from the clean starting prompt under a finite budget and independent acceptance checks, though another sample on its own is not evidence of progress. When resetting the prompt for a fresh attempt, the runtime must also roll back the workspace, because truncating or rewriting the working context changes only what the model reads while external effects that have already run persist on disk.
+Breaking that correlation is a runtime responsibility. A well-structured runtime keeps the full diagnostic history in an audit log and feeds the model only the distilled evidence needed for the next decision under hard retry limits (@sec-vol3-context-engineering); how independent candidate pools and resampling policies scale acceptance against budget is developed in @sec-vol3-test-time-compute. Whenever the runtime resets the prompt for a fresh attempt, it must also roll back the workspace, because truncating or rewriting the working context changes only what the model reads while external effects that have already run persist on disk.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1414,7 +1356,7 @@ A foundation model generates candidate reasoning traces and actions, yet it cann
 
 The fourth instrument, horizon reliability and cost arithmetic, prices those choices with two relations. Under the independent-step model without recovery, unchecked multi-turn runs compound step errors exponentially, so catching and repairing errors early shortens the effective horizon over which mistakes accumulate. Measuring performance by *cost per accepted task* charges every wasted model call, sandbox run, and human review across failed attempts to the verified deliverables that pass. As the repository repair walkthrough and the four lighthouse systems show, runtime machinery should scale with exposure: an agent needs only the safeguards that its horizon, state, and authority demand.
 
-@Tbl-vol3-01_introduction-key-equations summarizes the quantitative relations used throughout this chapter to evaluate reliability and cost across an execution horizon, where $\PerStepErrorRate$ is the per-step error rate, $\TurnHorizon$ is the horizon length in turns, $\AcceptanceProbability$ is the probability that one attempt is accepted, $\AttemptCost$ is the cost of one attempt, $\IndependentAttemptCount$ is the allocated retry budget, and $\MechanismAttemptCost$ and $\MechanismAcceptanceProbability$ are the attempt cost and acceptance probability with a runtime mechanism in place. @Sec-vol3-agent-economics-accounting measures cost per accepted task over a whole cohort of initiated tasks.
+@Tbl-vol3-01_introduction-key-equations summarizes the quantitative relations used throughout this chapter to evaluate reliability and cost across an execution horizon, where $\PerStepErrorRate$ is the per-step error rate, $\TurnHorizon$ is the horizon length in turns, $\AcceptanceProbability$ is the probability that one attempt is accepted, $\AttemptCost$ is the cost of one attempt, and $\MechanismAttemptCost$ and $\MechanismAcceptanceProbability$ are the attempt cost and acceptance probability with a runtime mechanism in place. @Sec-vol3-agent-economics-accounting measures cost per accepted task over a whole cohort of initiated tasks.
 
 | Equation                                                                                                              | What it bounds or decides                                                                                                                   | Where derived                      |
 |:----------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------|
@@ -1422,8 +1364,7 @@ The fourth instrument, horizon reliability and cost arithmetic, prices those cho
 | $(1-\PerStepErrorRate)^{\TurnHorizon} \approx e^{-\PerStepErrorRate \TurnHorizon}$                                    | Under the independent-step model without recovery and at small step error, the product $\PerStepErrorRate \TurnHorizon$ governs reliability | @sec-vol3-intro-horizon-arithmetic |
 | $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                              | Expected cost per accepted task under independent retries; acceptance rate scales effective attempt cost                                    | @eq-vol3-cost-per-accepted-task    |
 | $\mathbb{E}[\MechanismAttemptCost]/\MechanismAcceptanceProbability < \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ | Condition for an added check, boundary, cache, or prompt optimization to lower cost per accepted task                                       | @sec-vol3-intro-horizon-arithmetic |
-| $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$                                                             | Cumulative acceptance probability within a budget of $\IndependentAttemptCount$ attempts, assuming independent failures                     | @sec-vol3-intro-fallacies          |
-: **Key Equations of the Introduction**: Each relation prices reliability or operational cost over an execution trajectory; the first two govern unchecked horizons, while the remaining equations price accepted tasks and bound acceptance under a retry budget. {#tbl-vol3-01_introduction-key-equations tbl-colwidths="[46,36,18]"}
+: **Key Equations of the Introduction**: Each relation prices reliability or operational cost over an execution trajectory; the first two govern unchecked horizons, while the remaining two price accepted tasks and runtime mechanisms. {#tbl-vol3-01_introduction-key-equations tbl-colwidths="[46,36,18]"}
 
 ::: {.callout-takeaways title="Agency is a property of the system, not the model"}
 
@@ -1499,11 +1440,11 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (b) A perfect router sends routine queries to the workflow and novel ones to the loop. Compute the mean cost per accepted query.
 (c) A real router costs \$0.05 per query and sends a fraction $\MisroutedQueryFraction$ of each class to the wrong architecture. Compute the mean cost at $\MisroutedQueryFraction = 0.05$ and find the $\MisroutedQueryFraction$ at which routing stops beating the loop alone. What does this imply about where to spend engineering effort, and what must be held fixed for the comparison to be valid?
 
-**7. Retries that repeat one mistake (Advanced).** Each attempt at a repair task costs \$2.00, and the retry budget allows 4 attempts. Of the tasks, 70 percent are easy, accepted with probability 0.70 per attempt; the rest are hard, and because each retry rereads the transcript and repeats the same mistaken hypothesis, a hard task is accepted with probability only 0.05 per attempt. Assume attempts are independent conditional on the task being easy or hard; the repeated hypothesis lowers the hard-task acceptance rate rather than making every retry share one outcome. Tasks stop on acceptance or end unresolved at the budget limit, leaving their spend in the numerator.
+**7. Retries across mixed task difficulty (Advanced).** Each attempt at a repair task costs \$2.00, and the runtime retries each task independently until acceptance under @eq-vol3-cost-per-accepted-task. Of the tasks, 70 percent are easy, accepted with probability 0.70 per attempt; the remaining 30 percent are hard, and because each retry carries a noisy failure log that keeps the model anchored to an initial mistake, a hard task is accepted with probability only 0.05 per attempt.
 
-(a) An analyst pools the cohort into one mean acceptance probability and applies the independent-retry formulas. Compute the pooled acceptance, the predicted success within the budget, and the predicted cost per accepted task.
-(b) Compute the actual acceptance within the budget, expected spend per task, and measured cost per accepted task under the mixture. By what factor did the pooled model understate the cost?
-(c) Redesign the retry. Attempts 2 through 4 start from a fresh context carrying only the failed test result. Each of those retries costs \$2.50 for every task and raises a hard task's acceptance to 0.25, while leaving an easy task's acceptance at 0.70. Compute the new acceptance within the budget and cost per accepted task, and argue whether the redesign should ship. What does the result say about treating $\AcceptanceProbability$ as a property of the model rather than of the whole attempt?
+(a) An analyst pools the workload into one mean acceptance probability and plugs it into @eq-vol3-cost-per-accepted-task. Compute the pooled acceptance probability and the pooled cost estimate.
+(b) Compute the expected cost per accepted task separately for easy and hard tasks, and then the true population mean cost per accepted task across the 70/30 mixture. By what factor did the pooled model understate the true mean cost, and which share of total spend goes to the 30 percent hard tasks?
+(c) Redesign the retry policy so every retry starts from a fresh context carrying only the distilled failing test output. This fresh-context policy raises the cost per attempt to \$2.50 on all attempts and lifts hard-task acceptance to 0.25 while leaving easy-task acceptance at 0.70. Compute the new population mean cost per accepted task and argue whether the redesign should ship. What does the result show about treating $\AcceptanceProbability$ as a property of the model rather than of the whole attempt?
 
 **8. Should the repair agent deploy its own patches? (Advanced).** A team produces 200 patches that pass the sealed tests each day. Of these patches, 3 percent are in fact wrong. A wrong patch that reaches production costs \$5,000. The team proposes letting the agent deploy directly. Two alternatives are on the table. A reviewer costing \$25 per patch catches 80 percent of the wrong patches that tests pass, and waiting for review delays each patch by 4 hours valued at \$10 per hour. Alternatively, a canary rollout costing \$5 per patch exposes a small slice of traffic and rolls back automatically, bounding the cost of a wrong patch to \$500.
 

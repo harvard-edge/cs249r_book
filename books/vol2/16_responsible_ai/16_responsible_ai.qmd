@@ -1948,12 +1948,7 @@ Training a model with differential privacy does nothing to protect a user whose 
 
 The constraint the table cannot show is that privacy claims must name their boundary. Differentially private training bounds training-data leakage through the released model; ordinary inference on fixed weights remains within that post-processing guarantee. It does not protect new private inputs copied into service logs or unrelated private-data accesses. Interface design, retention rules, rate limiting, and access control address those separate exposures. Opaque data collection can also violate user expectations, making consent surfaces and clear disclosure part of the privacy architecture.
 
-Federated training draws three such boundaries (@fig-privacy-risk-flow). Raw records stay on the client. Secure aggregation lets the server see only the sum of the client updates, and it hides individual updates only under its assumptions about collusion among parties and client dropout. Central differential privacy bounds what the released model reveals only if the curator that adds the noise is trusted. Each protection covers a different quantity against a different observer, so a claim about one says nothing about the others. The privacy unit, clipping rule, and protocol assumptions define each guarantee, and so does composition, the rule by which privacy loss adds up across training rounds [@bonawitz2017; @dwork2014].\index{Privacy!preserving machine learning pipeline}
-
-::: {#fig-privacy-risk-flow fig-env="figure" fig-pos="htb" fig-cap="**Privacy Boundaries in Federated Training**: Each protection holds only at its own boundary. Raw records stay on clients, secure aggregation protects individual updates under its protocol assumptions, and central differential privacy bounds the released model relative to the specified privacy unit, provided the curator is trusted. Neither implies a universal ordering of privacy strength." fig-alt="Three client cards, each holding a grid of raw-record tiles that stay on the device and a small bar chart of update values clipped at a dashed clip line. Each client sends its update into a secure aggregation region, where the updates appear as uniformly hatched masked bars that merge into a summation node; the region is labeled bounded collusion, dropout. The sum enters a dotted trusted curator region, where an aggregate bar chart gains gray noise segments and a privacy accountant meter shows some budget segments spent per release. Only an arrow to the released model crosses a dashed vertical line marked public."}
-![](images/svg/privacy-flow.svg)
-
-:::
+Federated training illustrates how each privacy mechanism covers a distinct boundary (@fig-privacy-risk-flow in @sec-security-privacy-gradient-inversion-risks-d2c1). Raw records stay on the client; secure aggregation hides individual updates from the coordinator under stated collusion and dropout assumptions (@sec-edge-intelligence-federated-privacy-a1ed); and central differential privacy bounds what the released model reveals only if the curator is trusted (@sec-security-privacy-privacypreserving-data-techniques-64f8, @sec-security-privacy-differential-privacy-8c2b). Because each protection covers a different quantity against a different observer, governance claims must name the exact boundary, privacy unit, and protocol assumptions rather than treating one guarantee as universal.\index{Privacy!preserving machine learning pipeline}
 
 An architecture decides where the privacy boundary sits; the model decides how much crosses it. A service can keep raw records behind every access control and still release training data through the weights it serves, which is where the governance of privacy guarantees begins.
 
@@ -1963,79 +1958,9 @@ A language model that regurgitates a patient's phone number from its training se
 
 For differential privacy, governance consumes the mechanism and accounting established in @sec-security-privacy-differential-privacy-8c2b. A differentially private stochastic gradient descent (DP-SGD) deployment must retain the clipping, noise, sampling, and composition configuration that supports its reported bound [@abadi2016deep]. Reviewers then evaluate that bound alongside utility, subgroup performance, and the private-data accesses outside training. Naming the method is insufficient evidence for approving the complete service.
 
-Differential privacy introduces system-level trade-offs on the path where private data is accessed. Training noise can reduce utility, and attempts to recover it through additional data or optimization steps must be evaluated with the resulting privacy accounting and compute cost. If training occurs centrally, those costs do not automatically become extra work for an edge device performing ordinary inference on the released model. Local training or local randomization places different demands on the device. Data minimization, retention limits, and access controls remain separate requirements; feature obfuscation alone provides no differential privacy guarantee.
+Differential privacy introduces system-level trade-offs on the path where private data is accessed. Training noise can reduce utility, and attempts to recover it through additional data or optimization steps must be evaluated with the resulting privacy accounting and compute cost. If training occurs centrally, those costs do not automatically become extra work for an edge device performing ordinary inference on the released model, because inference on fixed weights is post-processing and consumes no additional training privacy budget. Local training or local randomization places different demands on the device. Data minimization, retention limits, and access controls remain separate requirements; feature obfuscation alone provides no differential privacy guarantee.
 
-```{python}
-#| echo: false
-#| label: price-of-privacy-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE PRICE OF PRIVACY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-responsible-ai-privacy-preservation-91b1
-# │
-# │ Goal: Size an illustrative DP-SGD planning scenario.
-# │ Show: Assumed ~3x training cost and ~6% accuracy loss for a configuration
-# │       whose external privacy accountant reports eps=1.
-# │ How: Compare assumed baseline and DP-constrained training costs; this cell
-# │      does not compute epsilon.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim.fmt import fmt
-
-class PrivacyPriceAnalysis:
-    """Size an illustrative differential-privacy planning scenario."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _S = Scenarios.Gpt3PrivacyPlan
-    eps_strong = _S.epsilon_strong
-    eps_mod = _S.epsilon_moderate
-    eps_weak = _S.epsilon_weak
-    base_cost_m = _S.base_cost.to(USD).magnitude / MILLION  # GPT-3-scale baseline
-    acc_drop_strong = _S.accuracy_drop_strong
-    acc_drop_mod = _S.accuracy_drop_moderate
-    clip_fraction_pct = _S.clipped_share
-    cost_mult_strong = _S.cost_multiplier
-    overhead_mod = _S.overhead_moderate
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    total_cost_strong = _S.cost_strong.to(USD).magnitude / MILLION
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    from mlsysim.fmt import check
-
-    check(cost_mult_strong > 1.5, "Scenario assumes a significant cost increase")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    from mlsysim.fmt import fmt, fmt_multiple, fmt_percent, fmt_usd
-
-    eps_strong_str = fmt(eps_strong, precision=0, commas=False)
-    eps_mod_str = fmt(eps_mod, precision=0, commas=False)
-    eps_weak_str = fmt(eps_weak, precision=0, commas=False)
-    epochs_mult_str = fmt_multiple(cost_mult_strong, precision=0, commas=False)
-    base_cost_usd_str = fmt_usd(base_cost_m * 1_000_000, scale="M", precision=1, commas=False)
-    cost_strong_usd_str = fmt_usd(total_cost_strong * 1_000_000, scale="M", precision=1, commas=False)
-    acc_drop_strong_pct_str = fmt_percent(round(acc_drop_strong) / 100, precision=0, commas=False, style='prose')
-    overhead_mod_pct_str = fmt_percent(round(overhead_mod) / 100, precision=0, commas=False, style='prose')
-    acc_drop_mod_pct_str = fmt_percent(round(acc_drop_mod) / 100, precision=0, commas=False, style='prose')
-    clip_fraction_pct_str = fmt_percent(round(clip_fraction_pct) / 100, precision=0, commas=False, style='prose')
-```
-
-::: {#psp-responsible-ai-price-privacy .callout-perspective title="The price of privacy"}
-
-Training a large language model on sensitive messages with DP-SGD\index{DP-SGD!training cost} reduces training-data extraction risk, but the protection is priced in compute and accuracy.
-
-With the privacy unit, the neighboring relation (adding or removing one unit versus replacing one), and $\PrivacyAdditiveSlack$ fixed, a smaller $\PrivacyBudget$ gives a stronger bound, and every change that lowers it (more noise, a smaller sampling rate, fewer steps) tends to cost accuracy or extra training. @Sec-security-privacy-differential-privacy-8c2b derives these effects and lists the accountant inputs a reproducible DP-SGD result must record. Those recorded inputs, not the $\PrivacyBudget$ value alone, are what a governance review retains. The three configurations below are planning assumptions whose $\PrivacyBudget$ values an external accountant would have to confirm, as the CIFAR-10 accountant inputs of @sec-security-privacy-practical-privacy-budget-example-dpsgd-image-classification-2662 illustrate. Read them for the direction of each trade. The noise multiplier sets the noise scale as a multiple of the clipping norm. The stronger configuration doubles the noise multiplier of the weaker one but also trains for more epochs, and more steps by themselves raise $\PrivacyBudget$; only the accountant can confirm that the extra noise more than offsets the extra steps.
-
-**Illustrative stronger-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_strong_str`): The scenario assumes per-example gradients are clipped to norm $\GradientClippingNorm= 1.0$, `{python} PrivacyPriceAnalysis.clip_fraction_pct_str` of updates are affected by clipping, and the noise multiplier is $\PrivacyNoiseMultiplier= 1.0$. It further assumes `{python} PrivacyPriceAnalysis.epochs_mult_str` more epochs, a training-cost increase from a GPT-3-scale baseline of `{python} PrivacyPriceAnalysis.base_cost_usd_str` to approximately `{python} PrivacyPriceAnalysis.cost_strong_usd_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_strong_pct_str`.
-
-**Illustrative weaker-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_mod_str`): The scenario assumes a noise multiplier of $\PrivacyNoiseMultiplier= 0.5$, training overhead of `{python} PrivacyPriceAnalysis.overhead_mod_pct_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_mod_pct_str`.
-
-**Illustrative weakest configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_weak_str`): The scenario assumes less noise and less than 1 percent accuracy loss, with a weaker formal privacy bound than the other two configurations under otherwise comparable accounting assumptions.
-
-These scenarios compare formal privacy bounds, utility, and training cost; none of those quantities alone establishes user trust. Once a fixed model has been trained with differential privacy, ordinary inference is post-processing and does not consume additional training-data privacy budget. Additional privacy loss must be accounted for when a postdeployment mechanism makes new accesses to private data or releases additional differentially private statistics. The key engineering decision is to document and account for every private-data access and communicate the resulting trade-offs to users and regulators.
-
-:::
+The DP-SGD clipping, noise-multiplier, training-cost, and accuracy trade-offs across privacy-budget regimes are quantified in @sec-security-privacy-differential-privacy-8c2b and @sec-security-privacy-privacy-utility-tradeoff-b3e7. From the governance side, approval does not rest on a single $\PrivacyBudget$ number: reviewers retain the full accountant inputs, weigh training cost, utility, and subgroup accuracy impacts alongside any postdeployment accesses to private data, and document the resulting trade-offs explicitly for users and regulators.
 
 Released datasets need a boundary of their own. A $\Glyph{k}$-anonymous release (@sec-security-privacy-deidentification-k-anonymity) hides each record among at least $\AnonymitySetSize$ that share its quasi-identifiers, a property of a specified release rather than of one transformed request. Differential privacy likewise requires a defined release mechanism, privacy unit, neighboring relation, and privacy accountant; noise injection alone does not establish a guarantee.
 
