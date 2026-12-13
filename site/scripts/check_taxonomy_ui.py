@@ -4,6 +4,8 @@ Build and serve site/_build first. Requires Playwright and Chromium.
 Usage: python3 site/scripts/check_taxonomy_ui.py http://localhost:8768/taxonomy/
 """
 
+from hashlib import sha256
+import json
 import sys
 from urllib.parse import parse_qs, urlparse
 
@@ -34,6 +36,10 @@ def check(url: str) -> None:
                 assert not page.evaluate(
                     "document.documentElement.scrollWidth > innerWidth"
                 ), (width, dark, fragment, "horizontal overflow")
+                if not fragment and width == 390:
+                    assert page.locator("#bok-search").evaluate(
+                        "e => e.getBoundingClientRect().bottom < document.querySelector('.bok-uses').getBoundingClientRect().top"
+                    )
                 if fragment == "area=serving":
                     expect(page.locator("#bok-entry-body h2")).to_contain_text("Deployment")
                 if fragment.startswith("subject="):
@@ -66,6 +72,12 @@ def check(url: str) -> None:
             search = page.locator("#bok-search")
             # Punctuation distinguishes an any-pass metric from an all-pass metric.
             for query, label in (
+                ("mlsys.kv-cache", "KV cache"),
+                ("KV–cache", "KV cache"),
+                ("kv/cache", "KV cache"),
+                ("mlsys.llm-kernel-generation", "Kernel autotuning"),
+                ("llm-inference", "LLM & generative inference"),
+                ("P4.5", "LLM & generative inference"),
                 ("pass@k", "pass@k"),
                 ("pass^k", "Repeated-run consistency"),
                 ("runtime goodput", "Training goodput"),
@@ -77,6 +89,10 @@ def check(url: str) -> None:
                 search.fill(query)
                 expect(page.locator("#bok-results .bok-res-label").first).to_have_text(label)
 
+            search.fill("DP")
+            labels = page.locator("#bok-results .bok-res-label").all_text_contents()
+            assert {"Data parallelism", "Differential privacy"}.issubset(labels)
+
             search.fill("KV cache")
             search.press("ArrowDown")
             active = search.get_attribute("aria-activedescendant")
@@ -85,11 +101,34 @@ def check(url: str) -> None:
             search.press("Enter")
             expect(page.locator("#bok-entry-body h2")).to_have_text("KV cache")
             for kind in ("id", "link"):
-                page.locator(f'[data-copy-concept="{kind}"]').click()
+                page.locator(f'[data-copy="{kind}"]').click()
                 copied = page.evaluate("navigator.clipboard.readText()")
                 assert copied == "mlsys.kv-cache" if kind == "id" else copied.endswith("#concept=mlsys.kv-cache")
             feedback = page.locator(".bok-entry-actions a").get_attribute("href")
-            assert "mlsys.kv-cache" in parse_qs(urlparse(feedback).query)["target"][0]
+            target = parse_qs(urlparse(feedback).query)["target"][0]
+            assert "mlsys.kv-cache" in target
+            page.locator('[data-copy="tag"]').click()
+            tag = json.loads(page.evaluate("navigator.clipboard.readText()"))
+            assert tag["concept_id"] == "mlsys.kv-cache" and tag["subject_id"] == "llm-inference"
+            assert tag["content_revision"].startswith("urn:sha256:") and tag["content_revision"] in target
+            page.goto(f'{url}#subject={tag["subject_id"]}')
+            expect(page.locator(".bok-facts code").first).to_have_text(tag["subject_id"])
+            page.locator('[data-copy="tag"]').click()
+            assert json.loads(page.evaluate("navigator.clipboard.readText()")) == {
+                key: value for key, value in tag.items() if key != "concept_id"
+            }
+            page.goto(f"{url}#concept=mlsys.distribution-shift")
+            page.locator(".bok-aliases summary").click()
+            expect(page.locator(".bok-aliases")).to_contain_text("label shift (narrower)")
+            page.goto(f"{url}#group=stack")
+            expect(page.locator("#band-stack")).to_be_in_viewport()
+            page.goto(f"{url}#bok-release")
+            expect(page.locator("#bok-release-title")).to_be_in_viewport()
+            expect(page.locator("#bok-cite-text")).to_contain_text(tag["content_revision"])
+            with page.expect_download() as download:
+                page.locator("a#bok-archive").click()
+            digest = sha256(download.value.path().read_bytes()).hexdigest()
+            assert download.value.suggested_filename.endswith(f"-{digest}.zip")
 
             page.goto(url, wait_until="networkidle")
             page.locator('#bok-explore-area').select_option('serving')

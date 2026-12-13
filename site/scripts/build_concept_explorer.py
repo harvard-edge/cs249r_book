@@ -41,6 +41,10 @@ PUBLISH_ITEMS = {
     "atlas.yml",
     "catalog.json",
     "concept",
+    "group",
+    "area",
+    "subject",
+    "releases",
     "dataset",
     "downloads",
     "explorer.css",
@@ -215,6 +219,14 @@ def clean_site_taxonomy() -> None:
     """Restore raw non-QMD publishable assets into `site/_build/taxonomy/` and remove `site/taxonomy/`."""
     if SITE_BUILD_TAXONOMY_DIR.is_dir():
         allowed_diagrams = _expected_field_diagram_names()
+        # Quarto leaves resources from previous renders in place. Keep only
+        # the archive built for this revision. The publisher retains history.
+        old_releases = SITE_BUILD_TAXONOMY_DIR / "releases"
+        if old_releases.is_symlink():
+            raise RuntimeError("Unexpected symbolic link at the releases directory")
+        for path in old_releases.glob("mlsys-taxonomy-*-*.zip"):
+            if not (TAXONOMY_DIR / "releases" / path.name).exists():
+                path.unlink()
         for src, rel in _iter_publishable_taxonomy_paths(allowed_diagrams):
             dst = SITE_BUILD_TAXONOMY_DIR / rel
             if src.is_dir():

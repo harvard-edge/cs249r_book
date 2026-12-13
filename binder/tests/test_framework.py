@@ -325,7 +325,10 @@ def test_readable_codes_must_nest_and_reach_every_download(candidate):
                                 "reason": "Investigate the boundary."}]
     state = next(c for c in outline["concepts"] if c["id"] == "mlsys.state")
     assert state["book_passages"] == [{"volume": "vol1", "chapter": "Execution", "url": "https://mlsysbook.ai/state"}]
-    assert artifacts["mlsys-taxonomy-concepts.csv"].splitlines()[0].endswith(",background,taught_in,added_in,literary_warrant,corpus_chapters,organizational_warrant,user_warrant_proxy")
+    assert artifacts["mlsys-taxonomy-concepts.csv"].splitlines()[0].endswith(
+        ",background,taught_in,added_in,literary_warrant,corpus_chapters,organizational_warrant,user_warrant_proxy"
+        ",subject_id,area_id,group_id,version,content_revision"
+    )
 
 
 @pytest.mark.parametrize("edit,error", [

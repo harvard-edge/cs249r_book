@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 rdflib = pytest.importorskip("rdflib")
-from rdflib import OWL, RDF, RDFS, Namespace  # noqa: E402
+from rdflib import OWL, RDF, RDFS, Namespace, URIRef  # noqa: E402
 
 SKOS = Namespace("http://www.w3.org/2004/02/skos/core#")
 DOWNLOADS = Path(__file__).resolve().parents[2] / "taxonomy/downloads"
@@ -134,3 +134,18 @@ def test_entry_terms_do_not_automatically_assert_synonymy(graph):
     term = rdflib.Literal('top-k sampling', lang='en')
     assert (sampling, meta.entryTerm, term) in graph
     assert (sampling, SKOS.altLabel, term) not in graph
+
+
+def test_every_collection_uri_opens_its_own_view(release, graph):
+    from core.concept_graph import PAGE_URL
+
+    _, artifacts = release
+    collections = set(graph.subjects(RDF.type, SKOS.Collection))
+    assert collections
+    for uri in collections:
+        assert isinstance(uri, URIRef) and str(uri).startswith(PAGE_URL)
+        kind, ident = str(uri).removeprefix(PAGE_URL).split("/")
+        assert kind in {"group", "area", "subject"}
+        html = artifacts[DOWNLOADS.parent / kind / ident / "index.html"].decode()
+        assert f'url={PAGE_URL}#{kind}={ident}"' in html
+        assert f'rel="canonical" href="{uri}"' in html

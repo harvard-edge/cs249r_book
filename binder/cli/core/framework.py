@@ -23,6 +23,7 @@ import re
 from .concept_graph import PAGE_URL, SITE_DIR, SITE_URL, ConceptGraphError
 from .field_graph import TAXONOMY_FILE, load_taxonomy_yaml, load_unified_taxonomy
 from .taxonomy_release import release_artifacts
+from .taxonomy.snapshot import bundle_downloads
 from .taxonomy_schema import (
     SCOPE_REF_RE as SCOPE_REF,
     expected_status_for_version,
@@ -490,7 +491,12 @@ def framework_artifacts(root: Path, field: dict, framework: dict | None) -> dict
     lines.extend(['', '## Design references', '', 'These references inform design and scope; they are not assertion-level validation.', ''])
     lines.extend(f'- [{_md(s["title"])}]({s["url"]}): {_md(s["role"])}' for s in framework["sources"])
     site = root / SITE_DIR
-    return {**release_artifacts(root, framework, field),
+    exports = release_artifacts(root, framework, field)
+    if site / "downloads/mlsys-taxonomy.schema.json" in exports:
+        release = json.loads(exports[site / "downloads/mlsys-taxonomy.json"])
+        payload["reviewed_terms"] = {c["id"]: c["reviewed_terms"] for c in release["concepts"] if c["reviewed_terms"]}
+        payload["release"] = bundle_downloads(site, exports, release)
+    return {**exports,
             site / "framework-data.json": (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode(),
             site / "framework-table.csv": stream.getvalue().encode(),
             site / "framework-reference.md": ("\n".join(lines) + "\n").encode()}
