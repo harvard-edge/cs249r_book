@@ -435,8 +435,21 @@ def section_counts(V: Values, check: bool) -> None:
     V.num("CountPhysicsSupportingModules", len(supporting), "mlsysim.physics.constants and quantities")
     V.text("ListPhysicsDomainModules", ", ".join(domain), "domain physics module names")
 
+    required_extras = ("marimo", "scipy", "ortools")
+    missing_extras = []
+    for mod in required_extras:
+        try:
+            __import__(mod)
+        except Exception:
+            missing_extras.append(mod)
     if check:
-        return  # the collected count depends on which optional extras are installed
+        if missing_extras:
+            return  # the collected count depends on which optional extras are installed
+    elif missing_extras:
+        fail(
+            f"CountTests requires optional test dependencies {', '.join(required_extras)} "
+            f"(missing: {', '.join(missing_extras)}); run via `make -C paper values`."
+        )
     env = dict(os.environ, PYTHONPATH=str(PROJECT_ROOT))
     proc = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
                           cwd=PROJECT_ROOT, capture_output=True, text=True, env=env)
