@@ -313,8 +313,10 @@ class DistributedModel(ForwardModel):
             leaves the collective calculation unchanged.
         zero_stage : int
             ZeRO stage (0, 1, 2, 3) for sharding resident training state.
-            Step timing uses a gradient AllReduce proxy at every stage and
-            excludes explicit ZeRO-3 parameter gathers.
+            Step timing retains the gradient AllReduce overlap proxy at every
+            stage; post-update parameter AllGather (stages 1-3) and
+            forward/backward parameter gathers (stage 3) are not modeled
+            separately.
         is_lora : bool
             Whether using Low-Rank Adaptation (PEFT).
         activation_recomputation : bool
@@ -324,8 +326,13 @@ class DistributedModel(ForwardModel):
             Whether to overlap DP communication with backward pass compute.
         overlap_efficiency : float
             Maximum fraction of DP communication eligible for overlap (0.0-1.0).
-            The final accumulation microstep's backward compute bounds the actual overlap.
-            Default 0.85 is an assumed modeling input, not a measured guarantee.
+            Actual overlap is bounded by ``W``, the backward compute in the final
+            contributing pipeline microbatch of the final accumulation microstep
+            (``local_batch // launches`` sequences when ``local_batch >= launches``,
+            or 1 sequence when trailing slots are empty). Retains the AllReduce
+            overlap proxy at ZeRO stages 1-3 (post-update AllGather unmodeled
+            separately). Default 0.85 is an assumed modeling input, not a
+            measured guarantee.
         congestion_factor : float
             Multiplicative factor on communication time to account for
             network congestion (1.0 = ideal, 1.5-2.0 = shared fabric,
@@ -591,10 +598,20 @@ class DistributedModel(ForwardModel):
 
         if overlap_comm:
             # Gradients synchronize once per optimizer update. Only backward
-            # compute in its last microbatch (of microbatch_count *
-            # gradient_accumulation_steps launches) can hide that exchange.
+            # compute in the final contributing pipeline microbatch of the final
+            # accumulation microstep can hide that exchange. Front-loaded
+            # assignment (matching TrainingMemoryModel) gives that final
+            # contributing slot max(1, local_batch // launches) sequences;
+            # trailing empty slots (launches > local_batch) hold no sequences
+            # and do not delay synchronization past that last contributing slot.
             passes, _ = _training_pass_policy(activation_recomputation)
-            backward_window = node_perf.latency_compute * (passes - 1) / passes / launches
+            last_launch_seqs = max(1, local_batch // launches)
+            backward_window = (
+                node_perf.latency_compute
+                * (passes - 1)
+                / passes
+                * (last_launch_seqs / local_batch)
+            )
             exposed_dp_latency = t_comm_dp - min(t_comm_dp * overlap_efficiency, backward_window)
             step_latency_total = node_perf.latency + exposed_dp_latency + t_comm_tp + t_comm_ep + t_bubble
         else:

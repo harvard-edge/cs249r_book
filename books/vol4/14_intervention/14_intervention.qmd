@@ -329,28 +329,46 @@ On the warehouse mobile manipulator, a coworker taking a mug from the gripper at
 # │ Goal:    Recall the handover cap that the enforcement record's handover
 # │          entry holds (@sec-enforcement-telemetry owns it); contact-force
 # │          ceilings are derived in @sec-enforcement-intentional-contact.
-# │ Show:    Chosen TCP handover speed.
-# │ How:     AISLE.v_handover from the scenario registry.
+# │ Show:    Chosen TCP handover speed alongside free- and clamped-hand ceilings.
+# │ How:     AISLE.v_handover and calc_transient_contact_speed_limit from mlsysim.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import meter, second
-from mlsysim.fmt import fmt_velocity
+from mlsysim.fmt import fmt_velocity, check
+from mlsysim.physics.robotics import calc_transient_contact_speed_limit
 
+RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
 
 class InterventionCoworkerHandover:
-    """Arm approach speed for the coworker's accept_item handover."""
+    """Arm approach speed and contact bounds for the coworker's accept_item handover."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v_handover = AISLE.v_handover  # category: chosen
+    m_eff = RM.arm_effective_contact_mass  # category: derived
+    m_hand = AISLE.m_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
+    k_hand = AISLE.k_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
+    f_contact = AISLE.f_contact_criterion  # category: chosen
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    v_ceiling_free = calc_transient_contact_speed_limit(f_contact, m_eff, k_hand, human_mass=m_hand).to(meter / second)
+    v_ceiling_clamped = calc_transient_contact_speed_limit(f_contact, m_eff, k_hand).to(meter / second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        v_ceiling_clamped < v_handover < v_ceiling_free,
+        "Chosen handover cap sits between the clamped-hand and free-hand ceilings.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    v_handover_str = fmt_velocity(v_handover, unit=meter / second, precision=2)
+    v_handover_str = fmt_velocity(v_handover, unit=meter / second, precision=3)
+    v_ceiling_free_str = fmt_velocity(v_ceiling_free, unit=meter / second, precision=3)
+    v_ceiling_clamped_str = fmt_velocity(v_ceiling_clamped, unit=meter / second, precision=3)
 ```
 
 In that matrix, the remote assistant who supervises the mobile manipulator may hold a signed **trajectory veto** capability for the base's planner channel: role `remote_assistant`, operation `veto_path`, channel `planner_proposal`, preemption tier above the learned planner but below the local enforcer, authenticated session and nonce, and a clearance-derived acknowledgment deadline. The enforcer responds to a valid veto with a checked local hold or stop. The same session carries a second entry, `manual_drive`, on the base-velocity and arm-joint channels, which becomes active only through a handover that commits within the clearance-derived deadline, and lapses with the manual lease of @sec-intervention-authority-transitions. Every command it carries still passes the permission check. A wheel drive-torque packet from that credential is denied, because neither entry grants the base's wheel drive-torque channel.
 
-The coworker at the packing station holds a different entry, `accept_item`, which lets the coworker take from the gripper the mug the arm picked from the takeaway conveyor. That entry grants no motion authority. The item-handover channel of the enforcement record caps the arm's approach to the coworker's hand at `{python} InterventionCoworkerHandover.v_handover_str`, and no capability lifts that cap. That ceiling—derived from the free- versus clamped-hand contact-force model (@eq-release-unbraked-force) in @sec-enforcement-intentional-contact—holds only while the handover geometry excludes clamping, a premise the site's risk assessment and release case must substantiate.
+The coworker at the packing station holds a different entry, `accept_item`, which lets the coworker take from the gripper the mug the arm picked from the takeaway conveyor. That entry grants no motion authority. The item-handover channel of the enforcement record caps the arm's approach to the coworker's hand at the chosen `{python} InterventionCoworkerHandover.v_handover_str` operating cap, and no capability lifts that cap. In the free- versus clamped-hand contact-force model (@eq-release-unbraked-force) of @sec-enforcement-intentional-contact, that `{python} InterventionCoworkerHandover.v_handover_str` operating cap sits between the approximately `{python} InterventionCoworkerHandover.v_ceiling_free_str` free-hand bound and the approximately `{python} InterventionCoworkerHandover.v_ceiling_clamped_str` clamped-hand bound, so it satisfies the contact-force criterion only while the handover geometry excludes clamping—a premise the site's risk assessment and release case must substantiate.
 
 ::: {.column-margin .margin-pointer}
 ↪ The release criterion that holds the handover's contact force under its assessed limit is developed in @sec-release-question.

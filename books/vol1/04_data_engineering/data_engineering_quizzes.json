@@ -439,13 +439,13 @@
           "focus_areas": [
             "data gravity and cross-region petabyte-scale transfer costs",
             "the feeding problem and accelerator feeding loss",
-            "data selection gain and signal-to-gravity ratio",
-            "energy-movement hierarchy across the memory hierarchy"
+            "compressed JPEG reads versus pre-decoded tensor storage-cost trade-offs",
+            "diagnosing and resolving pipeline feeding bottlenecks with early deduplication"
           ],
-          "question_strategy": "Sample quantitative and conceptual boundaries across data gravity ($\\DataVolume/\\Bandwidth$), feeding loss I/O starvation, Selection Gain, and the energy-movement hierarchy.",
-          "difficulty_progression": "Start with cross-region transfer and egress calculations, move to accelerator feeding loss analysis, evaluate selection gain and energy dissipation, order memory hierarchy energy tiers, and recall the feeding loss concept.",
-          "integration": "Connects physical data transport constraints and memory wall limits to downstream pipeline and storage architectures.",
-          "ranking_explanation": "This section introduces core physical invariants (gravity, entropy/signal, feeding loss, energy costs) that govern every subsequent architectural decision."
+          "question_strategy": "Sample quantitative and conceptual boundaries across data gravity ($\\DataVolume/\\Bandwidth$), feeding loss I/O starvation, compressed versus pre-decoded representation trade-offs, and bottleneck diagnosis.",
+          "difficulty_progression": "Start with cross-region transfer and egress calculations, move to accelerator feeding loss analysis, evaluate pre-decoded tensor caching trade-offs, order feeding-bottleneck diagnostic steps, and recall the feeding loss concept.",
+          "integration": "Connects physical data transport constraints and input-feed pipeline costs to downstream storage and delivery architectures.",
+          "ranking_explanation": "This section introduces core physical constraints (data gravity, feeding loss, decode expansion, and early deduplication) that govern pipeline and storage architecture decisions."
         },
         "questions": [
           {
@@ -474,15 +474,15 @@
           },
           {
             "question_type": "SHORT",
-            "question": "Using the data selection gain relationship $\\text{Gain} \\propto \\frac{\\text{Task-Relevant Signal}}{\\text{Data Gravity}}$, explain why removing $50\\%$ redundant samples can have large systems value when the retained dataset still covers the task-relevant cases and the training schedule is held fixed in passes over the data. Why is quality validation still necessary?",
-            "answer": "If deduplication removes $50\\%$ redundant volume while retaining the task-relevant coverage, then each pass moves about half as many bytes for essentially the same useful evidence, so the system can cut data movement and storage work substantially under the same pass-based schedule. For example, the loader, storage path, and preprocessing stack now handle half the volume each epoch, which lowers I/O pressure and repeated movement cost even if model execution was previously compute-bound. The practical implication is that deduplication is high-leverage only after validation confirms that the removed records were truly redundant rather than rare but important cases, so quality checks must verify coverage and downstream model behavior rather than assume unchanged accuracy.",
-            "learning_objective": "Analyze how deduplication can reduce data movement cost under a fixed training schedule while still requiring validation of retained coverage and model quality."
+            "question": "In the chapter's ResNet-50 training-feed scenario ($3{,}200\\text{ img/s}$), an engineer considers caching pre-decoded FP32 tensors on disk to avoid host CPU JPEG decoding. Explain how this choice changes storage-bandwidth demand, modeled feeding loss on a $250\\text{ MB/s}$ baseline disk, and epoch-to-epoch augmentation.",
+            "answer": "Decoding a $150\\text{ KB}$ JPEG into an FP32 tensor expands each image roughly $4\\times$ to about $602\\text{ KB}$, raising sustained storage-bandwidth demand from $480\\text{ MB/s}$ to about $1.9\\text{ GB/s}$. On a $250\\text{ MB/s}$ baseline disk, that expansion worsens the modeled feeding loss from about $48\\%$ to about $87\\%$ relative to the sustained baseline, turning CPU decode work into a much heavier storage bottleneck. Caching pre-decoded tensors also freezes the random crops and distortions that online augmentation would otherwise vary from epoch to epoch.",
+            "learning_objective": "Analyze how choosing between compressed image storage and pre-decoded tensor caching trades CPU decode work against storage bandwidth, feeding loss, and augmentation diversity."
           },
           {
             "question_type": "ORDER",
-            "question": "According to the chapter's energy-movement hierarchy, arrange the following operations in ascending order of energy consumed per 32-bit value (from lowest energy to highest energy):\n(1) Local NVMe SSD access\n(2) On-chip 32-bit FP multiply\n(3) Data-center network transfer\n(4) Off-chip DRAM memory access",
-            "answer": "The correct order is: (2) On-chip 32-bit FP multiply -> (4) Off-chip DRAM memory access -> (1) Local NVMe SSD access -> (3) Data-center network transfer. Using the chapter's figures, an on-chip 32-bit floating-point multiply costs about $3.7\\text{ pJ}$ (baseline). Moving a 32-bit value from off-chip DRAM costs about $640\\text{ pJ}$ (about $173\\times$). Reading it from a local SSD costs about $4{,}000\\text{ pJ}$ (about $1{,}081\\times$). Sending it across a data-center network costs about $40{,}000\\text{ pJ}$ (about $10{,}811\\times$).",
-            "learning_objective": "Compare storage and compute operations across the memory hierarchy by their relative energy cost per bit."
+            "question": "Order the following steps to diagnose and address a data-pipeline feeding bottleneck for a training workload that reads from storage every epoch:\n(1) Compare supplied storage bandwidth against the pipeline's required byte rate to estimate feeding loss\n(2) Measure the accelerator's sustained sample-consumption rate and per-sample byte size on disk and after decoding\n(3) Eliminate redundant records early via deduplication and choose a compressed storage representation or faster storage tier matched to the limiting stage\n(4) Re-measure end-to-end training throughput to verify that relieving storage stalls did not shift the bottleneck to CPU decoding or host transfer",
+            "answer": "The correct order is: (2) Measure the accelerator's sustained sample-consumption rate and per-sample byte size on disk and after decoding -> (1) Compare supplied storage bandwidth against the pipeline's required byte rate to estimate feeding loss -> (3) Eliminate redundant records early via deduplication and choose a compressed storage representation or faster storage tier matched to the limiting stage -> (4) Re-measure end-to-end training throughput to verify that relieving storage stalls did not shift the bottleneck to CPU decoding or host transfer. Quantifying sustained demand across compressed and decoded representations comes first so supply-to-demand feeding loss can be computed accurately; only then should the team remove redundant bytes early or upgrade the limiting tier, followed by end-to-end re-measurement to check whether the slowest stage shifted.",
+            "learning_objective": "Sequence measurement, feeding-loss calculation, representation or deduplication intervention, and verification when resolving a data-pipeline bottleneck."
           },
           {
             "question_type": "FILL",

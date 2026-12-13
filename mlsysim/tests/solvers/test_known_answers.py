@@ -222,7 +222,7 @@ def test_engine_and_training_memory_model_agree_under_the_same_checkpointing(rec
 
 
 def test_distributed_dp_overlap_bounded_by_final_microbatch_backward():
-    """Under pipeline parallelism, DP AllReduce can overlap only the final microbatch's backward compute."""
+    """Under pipeline parallelism, DP AllReduce can overlap only the final contributing microbatch's backward compute."""
     from mlsysim import Systems
     from mlsysim.solvers import DistributedModel
 
@@ -249,3 +249,29 @@ def test_distributed_dp_overlap_bounded_by_final_microbatch_backward():
     dp_s = with_ov.dp_communication_latency.to("s").magnitude
     assert expected_window_s < dp_s * 0.85
     assert hidden_s == pytest.approx(expected_window_s, rel=1e-9)
+
+    # Uneven split: batch_size=48 across 16 DP replicas -> local_batch=3 split
+    # across 2 microbatches as [2, 1]. The final contributing slot holds 1
+    # sequence (1/3 of local backward compute), not the average 1.5 sequences.
+    uneven_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 2}
+    uneven_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **uneven_kwargs)
+    uneven_with_ov = DistributedModel().solve(
+        model, fleet, overlap_comm=True, overlap_efficiency=0.85, **uneven_kwargs
+    )
+    uneven_expected_s = uneven_with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) * (1 / 3)
+    uneven_hidden_s = (uneven_no_ov.step_latency_total - uneven_with_ov.step_latency_total).to("s").magnitude
+    assert uneven_expected_s < uneven_with_ov.dp_communication_latency.to("s").magnitude * 0.85
+    assert uneven_hidden_s == pytest.approx(uneven_expected_s, rel=1e-9)
+    assert uneven_hidden_s == pytest.approx(expected_window_s, rel=1e-9)
+
+    # Empty trailing slots: local_batch=3 across 5 launches -> [1, 1, 1, 0, 0].
+    # The final contributing slot holds 1 sequence (1/3 of local backward compute).
+    empty_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 5}
+    empty_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **empty_kwargs)
+    empty_with_ov = DistributedModel().solve(
+        model, fleet, overlap_comm=True, overlap_efficiency=0.85, **empty_kwargs
+    )
+    empty_expected_s = empty_with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) * (1 / 3)
+    empty_hidden_s = (empty_no_ov.step_latency_total - empty_with_ov.step_latency_total).to("s").magnitude
+    assert empty_expected_s < empty_with_ov.dp_communication_latency.to("s").magnitude * 0.85
+    assert empty_hidden_s == pytest.approx(empty_expected_s, rel=1e-9)

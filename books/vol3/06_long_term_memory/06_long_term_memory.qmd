@@ -352,16 +352,113 @@ In production systems, these two strategies often merge into a tiered hybrid pol
 
 The choice among a direct read, pre-staging, and directed probing follows from how much of the information need the task itself names. When the task names its targets, such as `src/pool.py` or a pinned note, a direct read stages exactly those records and spends no ranking or exploratory turn. When the needed evidence is predictable but unnamed, such as the tests that usually accompany a module, pre-staging captures it in one step at the price of some irrelevant tokens. When each needed item can be found only from the one before, as when a failing assertion names a helper whose definition names a lock, no pre-staged set can anticipate the chain, and model-directed probing pays one model round per dependent hop. A hybrid seeds the first hop by pre-staging or direct read and leaves the remaining hops to probing.
 
-To compare those policies quantitatively on the repair agent, suppose each model round takes 3 s (with retrieval latency negligible), every staged record serializes to 500 tokens with its metadata, and every policy ends with one answer round. Pre-staging pulls the top 6 ranked records before the first call (3,000 tokens) and falls back to model-directed probing on a miss; each probe round returns 2 records (1,000 tokens). Across three repair workloads, the same trade-off selects a different policy each time:
+```{python}
+#| echo: false
+#| label: lego-06-query-formulation-policies
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ QUERY FORMULATION POLICIES ACROSS THREE REPAIR WORKLOADS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-long-term-memory-agentic-retrieval and
+# │          @chk-06-query-formulation.
+# │ Goal: Compare expected latency and staged tokens for direct read,
+# │       pre-staging with fallback, pure probing, and a hybrid policy.
+# │ Show: Expected round times, expected and worst-case staged tokens, and the
+# │       3-hop hybrid-vs-pre-staging token saving and latency overhead.
+# │ How: Explicit hypothetical round time, record token size, and hit rates.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import second
+from mlsysim.fmt import check, fmt, fmt_int, fmt_time
 
-- **Named target** (`src/pool.py` and `tests/test_pool.py`, 2 records): Direct read finishes in 1 round (3.0 s) with 1,000 staged tokens. Pre-staging captures both with probability 0.9 and needs 1 fallback probe on a miss, averaging 3.3 s and 3,100 staged tokens (more than triple the context for slightly worse latency). Directed probing needs 2 rounds (6.0 s) and 1,000 tokens. Direct read dominates on both axes.
-- **Predictable unnamed set** (3 unnamed test and helper files for the pool module): Pre-staging captures all three with probability 0.85 and needs 1 fallback probe on a miss, averaging 3.45 s and 3,150 expected tokens (4,000 worst case). Directed probing needs 2 probe rounds plus the answer round, taking 9.0 s and 2,000 tokens. Pre-staging cuts latency by more than half at the price of 1,150 extra expected tokens.
-- **Three-hop dependent chain** (named `tests/test_pool.py` leading through three further files revealed one hop at a time): Pre-staging includes `tests/test_pool.py` but captures the full chain with probability 0.1, needing 3 fallback probes on a miss; it averages 11.1 s and 5,700 expected tokens (6,000 worst case), spending most of its context budget on irrelevant upfront files. Pure directed probing needs 4 probe rounds plus the answer round, taking 15.0 s and 4,000 tokens. A hybrid that directly reads `tests/test_pool.py` (500 tokens) and probes the remaining three hops takes 4 rounds (12.0 s) and 3,500 tokens, cutting 2,200 expected tokens from pre-staging while saving one full model round over pure probing.
+class QueryFormulationPolicies:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    round_time = 3.0 * second
+    record_tokens = 500
+    prestage_records = 6
+    probe_records = 2
+    named_hit_prob = 0.90
+    predictable_hit_prob = 0.85
+    chain_hit_prob = 0.10
+    chain_token_ceiling = 4_500
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    prestage_tokens = prestage_records * record_tokens
+    probe_tokens = probe_records * record_tokens
+
+    # Workload 1: named target (2 records)
+    named_direct_time = 1 * round_time
+    named_direct_tokens = 2 * record_tokens
+    named_pre_time = (1 + (1 - named_hit_prob) * 1) * round_time
+    named_pre_tokens = round(prestage_tokens + (1 - named_hit_prob) * probe_tokens)
+    named_probe_time = 2 * round_time
+    named_probe_tokens = 2 * record_tokens
+
+    # Workload 2: predictable unnamed set (3 records)
+    pred_pre_time = (1 + (1 - predictable_hit_prob) * 1) * round_time
+    pred_pre_tokens = round(prestage_tokens + (1 - predictable_hit_prob) * probe_tokens)
+    pred_pre_worst_tokens = prestage_tokens + probe_tokens
+    pred_probe_time = 3 * round_time
+    pred_probe_tokens = 2 * probe_tokens
+    pred_extra_tokens = pred_pre_tokens - pred_probe_tokens
+
+    # Workload 3: three-hop dependent chain (1 named seed + 3 dependent hops)
+    chain_pre_time = (1 + (1 - chain_hit_prob) * 3) * round_time
+    chain_pre_tokens = round(prestage_tokens + (1 - chain_hit_prob) * 3 * probe_tokens)
+    chain_pre_worst_tokens = prestage_tokens + 3 * probe_tokens
+    chain_probe_time = 5 * round_time
+    chain_probe_tokens = 4 * probe_tokens
+    chain_hybrid_time = 4 * round_time
+    chain_hybrid_tokens = record_tokens + 3 * probe_tokens
+    chain_token_saving = chain_pre_tokens - chain_hybrid_tokens
+    chain_latency_diff = chain_hybrid_time - chain_pre_time
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(named_pre_tokens == 3_100 and abs(named_pre_time.to(second).magnitude - 3.3) < 1e-12, "Named pre-staging")
+    check(pred_pre_tokens == 3_150 and pred_extra_tokens == 1_150, "Predictable pre-staging")
+    check(chain_pre_tokens == 5_700 and chain_hybrid_tokens == 3_500, "3-hop chain token counts")
+    check(chain_token_saving == 2_200, "Hybrid saves 2,200 expected tokens vs pre-staging")
+    check(abs(chain_latency_diff.to(second).magnitude - 0.9) < 1e-12, "Hybrid adds 0.9 s expected latency vs pre-staging")
+    check(chain_hybrid_tokens <= chain_token_ceiling < chain_pre_tokens, "Ceiling separates hybrid from pre-staging")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    round_time_str = fmt_time(round_time, unit=second, precision=0)
+    record_tokens_str = fmt_int(record_tokens)
+    prestage_tokens_str = fmt_int(prestage_tokens)
+    probe_tokens_str = fmt_int(probe_tokens)
+    named_direct_time_str = fmt_time(named_direct_time, unit=second, precision=0)
+    named_direct_tokens_str = fmt_int(named_direct_tokens)
+    named_pre_time_str = fmt_time(named_pre_time, unit=second, precision=1)
+    named_pre_tokens_str = fmt_int(named_pre_tokens)
+    named_probe_time_str = fmt_time(named_probe_time, unit=second, precision=0)
+    named_probe_tokens_str = fmt_int(named_probe_tokens)
+    pred_pre_time_str = fmt_time(pred_pre_time, unit=second, precision=2)
+    pred_pre_tokens_str = fmt_int(pred_pre_tokens)
+    pred_pre_worst_tokens_str = fmt_int(pred_pre_worst_tokens)
+    pred_probe_time_str = fmt_time(pred_probe_time, unit=second, precision=0)
+    pred_probe_tokens_str = fmt_int(pred_probe_tokens)
+    pred_extra_tokens_str = fmt_int(pred_extra_tokens)
+    chain_pre_time_str = fmt_time(chain_pre_time, unit=second, precision=1)
+    chain_pre_tokens_str = fmt_int(chain_pre_tokens)
+    chain_pre_worst_tokens_str = fmt_int(chain_pre_worst_tokens)
+    chain_probe_time_str = fmt_time(chain_probe_time, unit=second, precision=0)
+    chain_probe_tokens_str = fmt_int(chain_probe_tokens)
+    chain_hybrid_time_str = fmt_time(chain_hybrid_time, unit=second, precision=0)
+    chain_hybrid_tokens_str = fmt_int(chain_hybrid_tokens)
+    chain_token_saving_str = fmt_int(chain_token_saving)
+    chain_latency_diff_str = fmt_time(chain_latency_diff, unit=second, precision=1)
+    chain_hit_prob_str = fmt(chain_hit_prob, precision=1)
+    chain_token_ceiling_str = fmt_int(chain_token_ceiling)
+```
+
+To compare those policies quantitatively on the repair agent, suppose each model round takes `{python} QueryFormulationPolicies.round_time_str` (with retrieval latency negligible), every staged record serializes to `{python} QueryFormulationPolicies.record_tokens_str` tokens with its metadata, and every policy ends with one answer round. Pre-staging pulls the top 6 ranked records before the first call (`{python} QueryFormulationPolicies.prestage_tokens_str` tokens) and falls back to model-directed probing on a miss; each probe round returns 2 records (`{python} QueryFormulationPolicies.probe_tokens_str` tokens). Across three repair workloads, the same trade-off selects a different policy depending on the task and objective:
+
+- **Named target** (`src/pool.py` and `tests/test_pool.py`, 2 records): Direct read finishes in 1 round (`{python} QueryFormulationPolicies.named_direct_time_str`) with `{python} QueryFormulationPolicies.named_direct_tokens_str` staged tokens. Pre-staging captures both with probability 0.9 and needs 1 fallback probe on a miss, averaging `{python} QueryFormulationPolicies.named_pre_time_str` and `{python} QueryFormulationPolicies.named_pre_tokens_str` staged tokens (more than triple the context for slightly worse latency). Directed probing needs 2 rounds (`{python} QueryFormulationPolicies.named_probe_time_str`) and `{python} QueryFormulationPolicies.named_probe_tokens_str` tokens. Direct read dominates on both axes.
+- **Predictable unnamed set** (3 unnamed test and helper files for the pool module): Pre-staging captures all three with probability 0.85 and needs 1 fallback probe on a miss, averaging `{python} QueryFormulationPolicies.pred_pre_time_str` and `{python} QueryFormulationPolicies.pred_pre_tokens_str` expected tokens (`{python} QueryFormulationPolicies.pred_pre_worst_tokens_str` worst case). Directed probing needs 2 probe rounds plus the answer round, taking `{python} QueryFormulationPolicies.pred_probe_time_str` and `{python} QueryFormulationPolicies.pred_probe_tokens_str` tokens. Pre-staging cuts latency by more than half at the price of `{python} QueryFormulationPolicies.pred_extra_tokens_str` extra expected tokens.
+- **Three-hop dependent chain** (named `tests/test_pool.py` leading through three further files revealed one hop at a time): Pre-staging includes `tests/test_pool.py` but captures the full chain with probability `{python} QueryFormulationPolicies.chain_hit_prob_str`, needing 3 fallback probes on a miss; it averages `{python} QueryFormulationPolicies.chain_pre_time_str` and `{python} QueryFormulationPolicies.chain_pre_tokens_str` expected tokens (`{python} QueryFormulationPolicies.chain_pre_worst_tokens_str` worst case), spending most of its context budget on irrelevant upfront files. Pure directed probing needs 4 probe rounds plus the answer round, taking `{python} QueryFormulationPolicies.chain_probe_time_str` and `{python} QueryFormulationPolicies.chain_probe_tokens_str` tokens. A hybrid that directly reads `tests/test_pool.py` (`{python} QueryFormulationPolicies.record_tokens_str` tokens) and probes the remaining three hops takes 4 rounds (`{python} QueryFormulationPolicies.chain_hybrid_time_str`) and `{python} QueryFormulationPolicies.chain_hybrid_tokens_str` tokens. Neither the hybrid nor pre-staging dominates the other on both axes: the hybrid cuts `{python} QueryFormulationPolicies.chain_token_saving_str` expected tokens from pre-staging while running `{python} QueryFormulationPolicies.chain_latency_diff_str` slower in expectation, and it beats pure probing on both axes by saving one full model round.
 
 ::: {#chk-06-query-formulation .callout-checkpoint title="Choosing a query formulation policy"}
 
 - [ ] **Named vs. predictable evidence**: When the task already names its two target files, why does pre-staging the top 6 ranked records lose to direct read on both staged tokens and expected latency?
-- [ ] **Dependent chains**: Why does a 3-hop chain favor a direct-read-plus-probing hybrid over full pre-staging even when pre-staging's 0.1 full-chain hit rate gives it a slightly lower expected latency?
+- [ ] **Dependent chains**: On the 3-hop chain, the hybrid saves `{python} QueryFormulationPolicies.chain_token_saving_str` expected tokens over full pre-staging while running `{python} QueryFormulationPolicies.chain_latency_diff_str` slower in expectation. Identify which policy wins under a strict `{python} QueryFormulationPolicies.chain_token_ceiling_str`-token retrieval ceiling, and state the latency-first objective (without that token cap) under which full pre-staging wins instead.
 - [ ] **Shared contract**: Which runtime enforcement guarantees remain unchanged whether evidence enters the prompt through a direct read, pre-staging, or a model-directed probe?
 
 :::

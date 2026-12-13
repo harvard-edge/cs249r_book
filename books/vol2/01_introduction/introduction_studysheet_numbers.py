@@ -79,18 +79,34 @@ def numbers() -> dict:
 
     # ---- Problem to finish: accelerators twice as fast on 1,024 GPUs (chapter: FasterAcceleratorFallacy)
     accel = 2                                                     # chapter's scenario assumption
-    comm_ = r(stp_ + sdp_, 2)                                      # exposed TP + DP exchange
-    newcompute = r(sc_ / accel, 3)
+    node = rs.node_profile
+    arith_after = node.latency_compute.to("s").magnitude / accel
+    comp_after_exact = max(arith_after, node.latency_memory.to("s").magnitude) + node.latency_overhead.to("s").magnitude
     bubble_ratio = (small.pipeline_depth - 1) / small.microbatches_per_replica
-    newbubble = r((newcompute + stp_) * bubble_ratio, 3)
-    stage_and_idle = r(newcompute + newbubble, 2)
-    after = stage_and_idle + comm_
-    near(after, sc / accel + (sc / accel + stp) * bubble_ratio + stp + sdp, 0.01)
+    bub_after_exact = (comp_after_exact + stp) * bubble_ratio
+    dp_raw = rs.dp_communication_latency.to("s").magnitude
+    bw_after = arith_after * (2 / 3) / small.microbatches_per_replica
+    dp_exposed_after_exact = dp_raw - min(dp_raw * 0.85, bw_after)
+    comm_after_exact = stp + dp_exposed_after_exact
+    stage_and_idle_exact = comp_after_exact + bub_after_exact
+    after_exact = stage_and_idle_exact + comm_after_exact
+
+    newcompute = r(comp_after_exact, 3)
+    newbubble = r(bub_after_exact, 3)
+    stage_and_idle = r(stage_and_idle_exact, 2)
+    newgrad = r(dp_exposed_after_exact, 2)
+    comm_ = r(stp_ + newgrad, 2)
+    after = r(stage_and_idle + comm_, 2)
+    near(comm_, comm_after_exact, 0.005)
+    near(after, after_exact, 0.005)
+    assert round(stage_and_idle + comm_, 2) == after
+    assert pct(newcompute / after) == pct(comp_after_exact / after_exact) == "71"
     smallgpusec = small.fleet.total_accelerators * sstep
     largegpusec = large.fleet.total_accelerators * lstep
     n.update(smallgpuseconds=f"{smallgpusec:,.0f}", largegpuseconds=f"{largegpusec:,.0f}",
              gpusecondsratio=f"{largegpusec / smallgpusec:.2f}")
-    n.update(accel=f"{accel}", commexposed=fx(comm_, 2), newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
+    n.update(accel=f"{accel}", newgrad=fx(newgrad, 2), commexposed=fx(comm_, 2),
+             newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
              afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
              afterfraction=pct(newcompute / after))
 
