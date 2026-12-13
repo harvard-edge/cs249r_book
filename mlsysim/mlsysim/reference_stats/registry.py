@@ -180,13 +180,13 @@ class TrainingScaleProfiles(Registry):
         description="Modeled for the 175B reference job at a fixed GPT-3 batch; tensor-parallel communication is the main loss.",
     )
     Eff1024Gpu = sourced(
-        0.82,
+        0.81,
         pc.SCALING_EFFICIENCY_REFERENCE_JOB_MODELED,
         name="Scaling efficiency (1024 GPUs)",
         description="Modeled for the 175B reference job; pipeline fill and drain include stage-local tensor collectives.",
     )
     Eff8192Gpu = sourced(
-        0.55,
+        0.51,
         pc.SCALING_EFFICIENCY_REFERENCE_JOB_MODELED,
         name="Scaling efficiency (8192 GPUs)",
         description="Modeled for the 175B reference job at a fixed GPT-3 batch; pipeline fill and drain account for the largest loss. Production runs with larger batches and interleaved pipelines retain more (MegaScale).",

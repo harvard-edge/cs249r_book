@@ -219,3 +219,33 @@ def test_engine_and_training_memory_model_agree_under_the_same_checkpointing(rec
     assert engine.memory_footprint.to("byte").magnitude == pytest.approx(
         (tmm.total_memory - tmm.communication_buffers).to("byte").magnitude, rel=1e-9
     )
+
+
+def test_distributed_dp_overlap_bounded_by_final_microbatch_backward():
+    """Under pipeline parallelism, DP AllReduce can overlap only the final microbatch's backward compute."""
+    from mlsysim import Systems
+    from mlsysim.solvers import DistributedModel
+
+    fleet = Systems.Clusters.Training_1K_NDR
+    model = Models.Language.GPT3
+    kwargs = dict(
+        batch_size=1536,
+        precision="fp16",
+        efficiency=0.45,
+        tp_size=8,
+        pp_size=8,
+        microbatch_count=96,
+        gradient_accumulation_steps=1,
+        seq_len=2048,
+        activation_recomputation=False,
+    )
+    no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **kwargs)
+    with_ov = DistributedModel().solve(model, fleet, overlap_comm=True, overlap_efficiency=0.85, **kwargs)
+
+    # Without activation recomputation, backward is (3 - 1) / 3 = 2/3 of local compute,
+    # and only 1 of the 96 microbatches can overlap the single end-of-step DP AllReduce.
+    expected_window_s = with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) / 96
+    hidden_s = (no_ov.step_latency_total - with_ov.step_latency_total).to("s").magnitude
+    dp_s = with_ov.dp_communication_latency.to("s").magnitude
+    assert expected_window_s < dp_s * 0.85
+    assert hidden_s == pytest.approx(expected_window_s, rel=1e-9)

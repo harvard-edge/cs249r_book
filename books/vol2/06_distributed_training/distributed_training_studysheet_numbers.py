@@ -84,8 +84,9 @@ def numbers() -> dict:
              tbub=f"{t_bub:.2f}", tstep=f"{t_step:.2f}",
              refeta=f"{r.scaling_efficiency * 100:.0f}")
     assert abs(float(f"{t_comp:.2f}") + float(f"{t_tp:.2f}") + float(f"{t_dp_exposed:.2f}") + float(f"{t_bub:.2f}") - float(f"{t_step:.2f}")) < 0.011
-    # printed exposed DP reproduces from printed reduction time and printed overlap
-    assert abs(float(f"{t_dp:.2f}") * (1 - float(f"{overlap:.2f}")) - float(f"{t_dp_exposed:.2f}")) < 0.006
+    # printed exposed DP reproduces from printed reduction time and printed overlap (two-decimal rounding tolerance)
+    assert abs(t_dp * (1 - overlap) - t_dp_exposed) < 1e-9
+    assert abs(float(f"{t_dp:.2f}") * (1 - float(f"{overlap:.2f}")) - float(f"{t_dp_exposed:.2f}")) < 0.01
     # ---- Mistake (MFU x eta double counting; chapter's MfuScalingPitfall on the same reference job)
     local_mfu = step.local_efficiency
     eta = r.scaling_efficiency

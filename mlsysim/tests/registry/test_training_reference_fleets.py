@@ -94,9 +94,9 @@ def test_dense_llm_pretraining_step_is_the_decided_definition():
     step = s.step_time.to("s").magnitude
     assert 5 < step < 15  # modeled optimizer step, seconds not milliseconds
     assert "NDR" in s.fleet.fabric.name  # the reference cluster as Volume II describes it
-    # NDR reference job, with a distinct TP startup for each microbatch.
-    # The HDR sweep uses a different inter-node DP exchange time.
-    assert s.result.scaling_efficiency == pytest.approx(0.8227351120428285, abs=0.0005)
+    # NDR reference job, with a distinct TP startup for each microbatch and DP
+    # overlap capped at the final microbatch's backward compute window.
+    assert s.result.scaling_efficiency == pytest.approx(0.8113048220527072, abs=0.0005)
     assert s.result.dp_communication_latency.to("s").magnitude == pytest.approx(0.205, abs=0.002)
 
 

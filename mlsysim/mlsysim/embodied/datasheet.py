@@ -206,7 +206,7 @@ SPECS: tuple[DataSheetSpec, ...] = (
     _S("f_chunk", BRAIN, "Chunk-policy renewal rate", "RM.chunk_rate", CHOSEN, "Hz", 0),
     _S("t_period", BRAIN, "Chunk renewal (replan) period", "RM.chunk_period", DERIVED, "ms", 0,
        "Whole number of setpoint steps"),
-    _S("t_step", BRAIN, "Setpoint step $\\Delta t$", "RM.chunk_step", CHOSEN, "ms", 0),
+    _S("t_step", BRAIN, "Setpoint step $\\Delta t_{\\text{step}}$", "RM.chunk_step", CHOSEN, "ms", 0),
     _S("horizon", BRAIN, "Chunk horizon $H$", "RM.chunk_horizon", CHOSEN, None, None),
     # ── Nervous system: timing and leases ───────────────────────────────────
     _S("f_perm", NERVOUS, "Permission-loop rate", "RM.permission_rate", CHOSEN, "kHz", 0),

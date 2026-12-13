@@ -591,9 +591,10 @@ class DistributedModel(ForwardModel):
 
         if overlap_comm:
             # Gradients synchronize once per optimizer update. Only backward
-            # compute in its last accumulation microstep can hide that exchange.
+            # compute in its last microbatch (of microbatch_count *
+            # gradient_accumulation_steps launches) can hide that exchange.
             passes, _ = _training_pass_policy(activation_recomputation)
-            backward_window = node_perf.latency_compute * (passes - 1) / passes / gradient_accumulation_steps
+            backward_window = node_perf.latency_compute * (passes - 1) / passes / launches
             exposed_dp_latency = t_comm_dp - min(t_comm_dp * overlap_efficiency, backward_window)
             step_latency_total = node_perf.latency + exposed_dp_latency + t_comm_tp + t_comm_ep + t_bubble
         else:

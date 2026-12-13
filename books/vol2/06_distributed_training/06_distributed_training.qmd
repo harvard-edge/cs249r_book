@@ -5326,9 +5326,9 @@ To see why the combination matters, consider four parallelism configurations for
 # │ Goal: Show which layout makes the 175B job fit on 1,024 H100s and what each
 # │       added axis costs per step, every layout on one step model.
 # │ Show: A (DP 1,024) 2,800 GB/GPU and a 3.1 s raw gradient reduction;
-# │       B (TP 8, DP 128) 350 GB/GPU, 8.44 s, 86 percent; C (TP 8, PP 4, DP 32)
-# │       87.5 GB/GPU, 8.76 s, 83 percent, 24 GB with ZeRO-1; D, the reference
-# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.81 s, 82 percent.
+# │       B (TP 8, DP 128) 350 GB/GPU, 9.52 s, 76 percent; C (TP 8, PP 4, DP 32)
+# │       87.5 GB/GPU, 9.02 s, 80 percent, 24 GB with ZeRO-1; D, the reference
+# │       job (TP 8, PP 8, DP 16), 43.8 GB/GPU, 8.93 s, 81 percent.
 # │ How: every layout is DistributedModel.solve with the inputs of
 # │      Scenarios.DenseLLMPretrainingStep (NDR fleet, 1,536-sequence batch,
 # │      16-bit, local efficiency, DP overlap, one sequence per microbatch),
@@ -5401,11 +5401,11 @@ class HybridConfigFeasibility:
     config_c_zero1_per_gpu = (state - _opt_total) / (tp_c * pp_c) + _opt_total / (tp_c * pp_c * dp_c)
     headroom_d = hbm_budget - config_d_per_gpu
     t_local = _rd.node_profile.latency  # per-GPU computation, identical in every layout
-    # The solver's DP overlap, read back from the shared result.
+    # The solver's DP overlap on the reference layout (capped by the final microbatch's backward window).
     _exposed_dp_d = _rd.step_latency_total - t_local - _rd.tp_communication_latency - _rd.pipeline_bubble_latency
     overlap = 1 - (_exposed_dp_d / _rd.dp_communication_latency).to_base_units().magnitude
     config_a_comm = _ra.dp_communication_latency
-    config_a_exposed = config_a_comm * (1 - overlap)
+    config_a_exposed = _ra.step_latency_total - _ra.node_profile.latency - _ra.tp_communication_latency - _ra.pipeline_bubble_latency
     config_b_shard = gradient_bytes / tp
     config_c_shard = gradient_bytes / (tp_c * pp_c)
     tp_comm = _rd.tp_communication_latency
@@ -5414,8 +5414,8 @@ class HybridConfigFeasibility:
     bubble_c_time, bubble_d_time = _rc.pipeline_bubble_latency, _rd.pipeline_bubble_latency
     step_b, step_c, step_d = _rb.step_latency_total, _rc.step_latency_total, _rd.step_latency_total
     config_b_efficiency, config_c_efficiency, config_d_efficiency = (_rb.scaling_efficiency, _rc.scaling_efficiency, _rd.scaling_efficiency)
-    step_gap_cd = step_d - _rc_zero1.step_latency_total
-    spread_pts = math.ceil((config_b_efficiency - config_d_efficiency) * 100)  # B-to-D spread, whole points
+    step_gap_cd = _rc_zero1.step_latency_total - step_d
+    spread_pts = math.ceil((config_d_efficiency - config_b_efficiency) * 100)  # B-to-D spread, whole points
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -5437,8 +5437,11 @@ class HybridConfigFeasibility:
         and abs((_rc.node_profile.latency - t_local).to(second).magnitude) < 1e-6,
         "Every layout gives each GPU the same computation per step",
     )
-    check(0.84 < overlap < 0.86, f"Prose quotes 85 percent DP overlap, got {overlap:.3f}")
-    check(3.0 < config_a_comm.to(second).magnitude < 3.2 and 0.4 < config_a_exposed.to(second).magnitude < 0.5, "A: ~3.1 s raw, ~0.47 s exposed")
+    check(0.24 < overlap < 0.25, f"Prose quotes ~25 percent DP overlap on D's final microbatch, got {overlap:.3f}")
+    check(
+        3.0 < config_a_comm.to(second).magnitude < 3.2 and 0.4 < config_a_exposed.to(second).magnitude < 0.5,
+        "A: ~3.1 s raw, ~0.46 s exposed (single microbatch)",
+    )
     check(
         abs((_rb.tp_communication_latency - tp_comm).to(second).magnitude) < 1e-9
         and abs((_rc.tp_communication_latency - tp_comm).to(second).magnitude) < 1e-9,
@@ -5450,18 +5453,18 @@ class HybridConfigFeasibility:
             abs((_layout.pipeline_bubble_latency / _pipeline_time).to("").magnitude - _layout.bubble_fraction) < 1e-9,
             "For these balanced stages the bubble fraction uses the pipeline schedule, before exposed data-parallel exchange",
         )
-    check(step_c > step_b, "Prose: C's bubble costs more than its smaller transfer saves")
-    check(config_b_efficiency > config_c_efficiency > config_d_efficiency, "Prose: each added axis lowers modeled efficiency slightly")
-    check(spread_pts == 4, f"Prose: B, C, and D within 4 percentage points, got {spread_pts}")
+    check(step_c < step_b, "Prose: C's smaller exposed DP transfer saves more than its bubble costs")
+    check(config_d_efficiency > config_c_efficiency > config_b_efficiency, "Prose: adding PP shrinks exposed DP more than the bubble adds")
+    check(spread_pts == 5, f"Prose: B, C, and D within 5 percentage points, got {spread_pts}")
     check(seq_per_replica_a == 1.5 and global_batch % n_gpus == n_gpus // 2, "Prose: A gets 1.5 sequences per replica, not a whole number")
     check(
         global_batch % dp_b == 0 and global_batch % dp_c == 0 and global_batch % dp_d == 0, "Prose: B, C, and D receive whole sequences per replica"
     )
     check(
-        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (86, 83, 82),
-        "The displayed efficiencies should round to 86, 83, and 82 percent",
+        (round(config_b_efficiency * 100), round(config_c_efficiency * 100), round(config_d_efficiency * 100)) == (76, 80, 81),
+        "The displayed efficiencies should round to 76, 80, and 81 percent",
     )
-    check(round(step_gap_cd.to(second).magnitude, 2) == 0.05, "Prose: D costs about 0.05 s per step more than C with ZeRO-1")
+    check(round(step_gap_cd.to(second).magnitude, 2) == 0.08, "Prose: D saves about 0.08 s per step against C with ZeRO-1")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
@@ -5514,7 +5517,7 @@ class HybridConfigFeasibility:
     seq_per_replica_a_str = fmt(seq_per_replica_a, precision=1, commas=False)
 ```
 
-All four configurations run the same modeled training step, which serves as the reference job whenever a step time is quoted for this model on this cluster. One step is one optimizer update over a global batch of `{python} HybridConfigFeasibility.global_batch_str` sequences of `{python} HybridConfigFeasibility.seq_len_str` tokens in 16-bit mixed precision, and each replica feeds its share of the batch through the model one sequence per microbatch. Each GPU computes at `{python} HybridConfigFeasibility.local_efficiency_pct_str` of its peak before communication, and up to `{python} HybridConfigFeasibility.overlap_pct_str` of the data-parallel gradient reduction hides behind backward computation. Because the model, batch, and cluster are fixed, the average computation per GPU is the same `{python} HybridConfigFeasibility.t_local_s_str` per step in every configuration.
+All four configurations run the same modeled training step, which serves as the reference job whenever a step time is quoted for this model on this cluster. One step is one optimizer update over a global batch of `{python} HybridConfigFeasibility.global_batch_str` sequences of `{python} HybridConfigFeasibility.seq_len_str` tokens in 16-bit mixed precision, and each replica feeds its share of the batch through the model one sequence per microbatch. Each GPU computes at `{python} HybridConfigFeasibility.local_efficiency_pct_str` of its peak before communication, and only the final microbatch's backward pass can hide the end-of-step data-parallel gradient reduction (about `{python} HybridConfigFeasibility.overlap_pct_str` on the reference layout). Because the model, batch, and cluster are fixed, the average computation per GPU is the same `{python} HybridConfigFeasibility.t_local_s_str` per step in every configuration.
 
 In Configurations B, C, and D, every replica receives the same whole number of sequences, so every GPU carries that exact compute load. Configuration A is the exception, because its `{python} HybridConfigFeasibility.global_batch_str` sequences do not divide evenly over `{python} HybridConfigFeasibility.n_gpus_str` replicas (`{python} HybridConfigFeasibility.seq_per_replica_a_str` each). Some GPUs would process two sequences while others process one, so the walk quotes no step time or efficiency for A. The configurations differ only in the training state each GPU must hold and in the time each adds to that computation for tensor-parallel exchanges, exposed data-parallel transfer, and the pipeline bubble.
 
@@ -5522,13 +5525,13 @@ In Configuration A, pure data parallelism (DP-`{python} HybridConfigFeasibility.
 
 Configuration B introduces intra-node tensor parallelism alongside data parallelism (TP-`{python} HybridConfigFeasibility.tp_value_str`, DP-`{python} HybridConfigFeasibility.dp_b_value_str`)\index{3D parallelism!grid decomposition}. Within each of `{python} HybridConfigFeasibility.dp_b_value_str` model replicas, `{python} HybridConfigFeasibility.tp_value_str` GPUs use tensor parallelism over NVLink. The corresponding tensor shard from every replica forms one `{python} HybridConfigFeasibility.dp_b_value_str`-rank data-parallel group, so the layout contains `{python} HybridConfigFeasibility.tp_value_str` such groups. Each rank AllReduces its 1/`{python} HybridConfigFeasibility.tp_value_str` gradient shard, `{python} HybridConfigFeasibility.config_b_shard_gb_str` rather than `{python} HybridConfigFeasibility.gradient_gb_str`, in about `{python} HybridConfigFeasibility.config_b_comm_s_str`. Tensor parallelism is not free, however. Its forward and backward activation AllReduces add about `{python} HybridConfigFeasibility.tp_comm_s_str` per step on NVLink, so the modeled step grows to `{python} HybridConfigFeasibility.step_b_s_str`, a scaling efficiency of `{python} HybridConfigFeasibility.config_b_efficiency_pct_str`. The layout still does not fit. At `{python} HybridConfigFeasibility.bytes_per_param_str` bytes per parameter each GPU would hold about `{python} HybridConfigFeasibility.config_b_per_gpu_gb_str` of training state, so tensor parallelism confined to one node is not enough by itself, and the layout would also need gradient and optimizer sharding across its data-parallel group before it fits.
 
-Configuration C adds pipeline stages across nodes (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_c_value_str`, DP-`{python} HybridConfigFeasibility.dp_c_value_str`) so that each of `{python} HybridConfigFeasibility.dp_c_value_str` model replicas uses `{python} HybridConfigFeasibility.tp_value_str`-way tensor parallelism within a stage and `{python} HybridConfigFeasibility.pp_c_value_str` pipeline stages across nodes. For each of the `{python} HybridConfigFeasibility.tp_value_str` $\times$ `{python} HybridConfigFeasibility.pp_c_value_str` tensor-and-pipeline shard positions, the corresponding ranks from all replicas form one `{python} HybridConfigFeasibility.dp_c_value_str`-rank data-parallel group. Each rank therefore AllReduces a `{python} HybridConfigFeasibility.config_c_shard_math` GB gradient shard, in about `{python} HybridConfigFeasibility.config_c_comm_s_str`. Pipeline communication forwards activations between stages and has lower volume than a full-model AllReduce. The trade-off is the pipeline bubble. At the beginning and end of each training step, some pipeline stages are idle while waiting for activations from earlier stages or gradients from later stages. The bubble fraction is approximately $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, so with `{python} HybridConfigFeasibility.pp_c_value_str` pipeline stages and the `{python} HybridConfigFeasibility.m_c_value_str` microbatches each replica receives per step, the bubble idles `{python} HybridConfigFeasibility.bubble_c_math` of the pipeline schedule, including local computation and tensor-parallel exchange, or about `{python} HybridConfigFeasibility.bubble_c_s_str`. The pipeline cuts the data-parallel traffic by another factor of `{python} HybridConfigFeasibility.pp_c_value_str`, but the bubble costs more time than the smaller transfer saves, so the modeled step lengthens to `{python} HybridConfigFeasibility.step_c_s_str` and efficiency falls to `{python} HybridConfigFeasibility.config_c_efficiency_pct_str`.
+Configuration C adds pipeline stages across nodes (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_c_value_str`, DP-`{python} HybridConfigFeasibility.dp_c_value_str`) so that each of `{python} HybridConfigFeasibility.dp_c_value_str` model replicas uses `{python} HybridConfigFeasibility.tp_value_str`-way tensor parallelism within a stage and `{python} HybridConfigFeasibility.pp_c_value_str` pipeline stages across nodes. For each of the `{python} HybridConfigFeasibility.tp_value_str` $\times$ `{python} HybridConfigFeasibility.pp_c_value_str` tensor-and-pipeline shard positions, the corresponding ranks from all replicas form one `{python} HybridConfigFeasibility.dp_c_value_str`-rank data-parallel group. Each rank therefore AllReduces a `{python} HybridConfigFeasibility.config_c_shard_math` GB gradient shard, in about `{python} HybridConfigFeasibility.config_c_comm_s_str`. Pipeline communication forwards activations between stages and has lower volume than a full-model AllReduce. The trade-off is the pipeline bubble. At the beginning and end of each training step, some pipeline stages are idle while waiting for activations from earlier stages or gradients from later stages. The bubble fraction is approximately $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, so with `{python} HybridConfigFeasibility.pp_c_value_str` pipeline stages and the `{python} HybridConfigFeasibility.m_c_value_str` microbatches each replica receives per step, the bubble idles `{python} HybridConfigFeasibility.bubble_c_math` of the pipeline schedule, including local computation and tensor-parallel exchange, or about `{python} HybridConfigFeasibility.bubble_c_s_str`. The pipeline cuts the data-parallel traffic by another factor of `{python} HybridConfigFeasibility.pp_c_value_str`, and because only the final microbatch's backward pass hides that exchange, shrinking the exposed gradient transfer saves more time than the bubble adds: the modeled step drops to `{python} HybridConfigFeasibility.step_c_s_str` and efficiency rises to `{python} HybridConfigFeasibility.config_c_efficiency_pct_str`.
 
 Configuration C does not fit memory by itself either. Its training state is about `{python} HybridConfigFeasibility.config_c_per_gpu_gb_str` per GPU, above the `{python} HybridConfigFeasibility.hbm_gb_str` of an H100. Adding ZeRO-1 across its `{python} HybridConfigFeasibility.dp_c_value_str`-rank data-parallel group closes that gap. Each GPU then keeps its tensor-and-pipeline slice of weights and gradients but only a 1/`{python} HybridConfigFeasibility.dp_c_value_str` share of that slice's optimizer state, about `{python} HybridConfigFeasibility.config_c_zero1_gb_str` in all. ZeRO-1 matches plain DDP's ideal data-parallel byte volume at matching communication widths (@tbl-zero-stages), so the model prices the same step for it, but equal bytes do not preserve the overlap schedule. Gradient reduction to owners must precede their optimizer updates, and the updated-parameter AllGather follows those updates. Configuration C with ZeRO-1 passes this simplified persistent-state memory budget, and its predicted step holds only if that reduction, update, and parameter-gather sequence achieves the modeled exposed communication time.
 
-Configuration D deepens the pipeline instead of sharding the optimizer (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str`). It is the layout of the reference job, in which tensor parallelism spans one node and the pipeline is the shallowest power of two at which unsharded mixed-precision Adam state fits. Each GPU holds about `{python} HybridConfigFeasibility.config_d_per_gpu_gb_str` of training state, which leaves about `{python} HybridConfigFeasibility.headroom_d_gb_str` of the `{python} HybridConfigFeasibility.hbm_gb_str` budget for activations, workspaces, and communication buffers. Each of the `{python} HybridConfigFeasibility.dp_d_value_str` replicas runs its `{python} HybridConfigFeasibility.m_d_value_str` sequences as `{python} HybridConfigFeasibility.m_d_value_str` one-sequence microbatches, so the bubble idles `{python} HybridConfigFeasibility.bubble_d_math` of that same schedule before the exposed data-parallel exchange, or about `{python} HybridConfigFeasibility.bubble_d_s_str`, and the `{python} HybridConfigFeasibility.dp_d_value_str`-rank data-parallel groups reduce their smaller shards in about `{python} HybridConfigFeasibility.config_d_comm_s_str`. With tensor-parallel, data-parallel, and bubble time all charged, the modeled step takes `{python} HybridConfigFeasibility.step_d_s_str`, a scaling efficiency of `{python} HybridConfigFeasibility.config_d_efficiency_pct_str`. Against configuration C with ZeRO-1, the deeper pipeline costs about `{python} HybridConfigFeasibility.step_gap_cd_s_str` per step, its larger bubble less its smaller transfer. Its optimizer still waits for the reduced gradients, but each GPU holds the optimizer state for its whole tensor-and-pipeline slice and updates that slice in place, so the post-update parameter AllGather that ZeRO-1 adds never enters the step.
+Configuration D deepens the pipeline instead of sharding the optimizer (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str`). It is the layout of the reference job, in which tensor parallelism spans one node and the pipeline is the shallowest power of two at which unsharded mixed-precision Adam state fits. Each GPU holds about `{python} HybridConfigFeasibility.config_d_per_gpu_gb_str` of training state, which leaves about `{python} HybridConfigFeasibility.headroom_d_gb_str` of the `{python} HybridConfigFeasibility.hbm_gb_str` budget for activations, workspaces, and communication buffers. Each of the `{python} HybridConfigFeasibility.dp_d_value_str` replicas runs its `{python} HybridConfigFeasibility.m_d_value_str` sequences as `{python} HybridConfigFeasibility.m_d_value_str` one-sequence microbatches, so the bubble idles `{python} HybridConfigFeasibility.bubble_d_math` of that same schedule before the exposed data-parallel exchange, or about `{python} HybridConfigFeasibility.bubble_d_s_str`, and the `{python} HybridConfigFeasibility.dp_d_value_str`-rank data-parallel groups reduce their smaller shards in about `{python} HybridConfigFeasibility.config_d_comm_s_str`. With tensor-parallel, data-parallel, and bubble time all charged, the modeled step takes `{python} HybridConfigFeasibility.step_d_s_str`, a scaling efficiency of `{python} HybridConfigFeasibility.config_d_efficiency_pct_str`. Against configuration C with ZeRO-1, the deeper pipeline saves about `{python} HybridConfigFeasibility.step_gap_cd_s_str` per step, because its smaller exposed gradient transfer outweighs its slightly larger bubble. Its optimizer still waits for the reduced gradients, but each GPU holds the optimizer state for its whole tensor-and-pipeline slice and updates that slice in place, so the post-update parameter AllGather that ZeRO-1 adds never enters the step.
 
-Within this step model, communication does not separate the layouts. B, C, and D finish within `{python} HybridConfigFeasibility.spread_pts_str` percentage points of one another, and each added axis lengthens the modeled step slightly because it brings its own exchange or idle time. Memory decides the design. Tensor parallelism inside the NVLink domain divides the training state by the node size at the price of frequent exchanges on the fastest link, pipeline stages divide it again at the price of a bubble, and data parallelism leaves only small gradient shards for InfiniBand. Peak memory, kernel shape, and scheduling still need verification before that prediction becomes a runnable design. The infrastructure hierarchy therefore dictates the parallelism hierarchy. Here, hierarchy-aware parallelism means matching exchange requirements to measured communication domains rather than choosing each degree independently.
+Within this step model, B, C, and D sit within `{python} HybridConfigFeasibility.spread_pts_str` percentage points of one another, and deepening the pipeline helps both memory and speed by shrinking the exposed data-parallel gradient slice faster than the pipeline bubble grows. Memory still decides feasibility. Tensor parallelism inside the NVLink domain divides the training state by the node size at the price of frequent exchanges on the fastest link, pipeline stages divide it again at the price of a bubble, and data parallelism leaves only small gradient shards for InfiniBand. Peak memory, kernel shape, and scheduling still need verification before that prediction becomes a runnable design. The infrastructure hierarchy therefore dictates the parallelism hierarchy. Here, hierarchy-aware parallelism means matching exchange requirements to measured communication domains rather than choosing each degree independently.
 
 ::: {#dfn-distributed-training-hierarchy-aware-parallelism .callout-definition title="Hierarchy-aware parallelism"}
 
@@ -5807,7 +5810,7 @@ For a larger `{python} ThreeDParallelism.params_trillion_str`-parameter model on
 # │ Context: Callout "Automated Design Space Search"
 # │
 # │ Goal: Demonstrate the Tier 3 Optimizer finding the best 3D split.
-# │ Show: The optimizer converges on TP=8, PP=8, DP=128 for 175B on 8K GPUs.
+# │ Show: The optimizer converges on TP=8, PP=16, DP=64 for 175B on 8K GPUs.
 # │ How: Invoke mlsysim.solvers.ParallelismOptimizer on Archetype A and Frontier_8K.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -5846,7 +5849,7 @@ class AutoParallelism:
     check(best_tp == 8, f"Optimizer should align TP with node size (8), got {best_tp}")
     check(best_pp * best_dp * best_tp == total_gpus, "Split must use all GPUs")
     check(len(res.top_candidates) >= 2, "The cost model must compare at least two feasible placements")
-    check(res.top_candidates[1]["config"]["pp"] > best_pp, "The comparison layout must have a deeper pipeline")
+    check(res.top_candidates[1]["config"]["pp"] != best_pp, "The comparison layout must use a different pipeline depth")
     check(scale_ratio == 8 and scale_ratio * DistTrainReliabilityFacts.reliability_gpu_count == total_gpus, "Prose: 8x the reference cluster")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -6719,8 +6722,8 @@ Amdahl's Law limits speedup when a fixed serial component remains exposed. Synch
 # │ Context: the "Optimizing MFU without considering scaling efficiency" pitfall.
 # │ Goal: Show the correct composition and the double-counting error with the
 # │       chapter's own numbers (2026-09-29: restores the worked example).
-# │ Show: 45 percent local MFU x 82% scaling efficiency ~ 37% fleet MFU; applying the
-# │       82% again to the fleet MFU of 37% understates it as ~30%.
+# │ Show: 45 percent local MFU x 81% scaling efficiency ~ 37% fleet MFU; applying the
+# │       81% again to the fleet MFU of 37% understates it as ~30%.
 # │ How: Scenarios.DenseLLMPretrainingStep, the shared reference job: its local
 # │      efficiency and its modeled scaling efficiency, which charges tensor-
 # │      parallel and data-parallel communication and the pipeline bubble
@@ -6751,7 +6754,7 @@ class MfuScalingPitfall:
         "The reference step must charge tensor-parallel time and the pipeline bubble",
     )
     check(round(local_mfu * 100) == 45, "Prose says 45 percent local MFU")
-    check(round(eta * 100) == 82, "Prose says 82 percent scaling efficiency")
+    check(round(eta * 100) == 81, "Prose says 81 percent scaling efficiency")
     check(round(fleet_mfu * 100) == 37, "Prose says about 37 percent fleet MFU")
     check(round(double_counted * 100) == 30, "Prose says about 30 percent when eta is applied twice")
     check(double_counted < fleet_mfu < local_mfu, "Each multiplication by eta must lower the estimate")
