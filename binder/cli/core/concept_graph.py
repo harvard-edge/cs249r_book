@@ -783,6 +783,13 @@ def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dic
                 for existing in sorted(managed_dir.rglob("*")):
                     if existing.is_file() and existing not in artifacts:
                         orphaned.append(existing)
+        # Only the current archive belongs in a fresh build. Deployment retains
+        # earlier snapshots from the published site, separately from this tree.
+        for pattern in ("group/*/index.html", "area/*/index.html", "subject/*/index.html",
+                        "concept/*/index.html", "relation/*/index.html", "releases/mlsys-taxonomy-*-*.zip"):
+            for existing in sorted(site.glob(pattern)):
+                if existing.is_file() and existing not in artifacts:
+                    orphaned.append(existing)
         for pattern in ("field-*.svg", "field-*.dot"):
             for existing in sorted(site.glob(pattern)):
                 if existing.is_file() and existing not in artifacts:

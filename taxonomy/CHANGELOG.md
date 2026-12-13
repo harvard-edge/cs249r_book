@@ -4,6 +4,14 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 **Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
 
+## 0.4-draft (December 13, 2026)
+
+- Separate resource occupancy from model FLOPs utilization and loss instability from mode collapse. Give conditional mechanisms explicit relationships, including how confidential computing uses execution isolation.
+- Distinguish the two meanings of DP, narrow the search terms for queues and simulator errors, and distinguish de-identification from anonymity. Include reviewed search terms and their meanings in JSON.
+- Expose permanent subject IDs in both CSV files and link the SKOS collections to their pages. The subject code remains available for display.
+- Identify the exact vocabulary revision in citations and exports. Package the downloads with checksums so readers can save a specific edition.
+- This editorial draft incorporates revisions across the four volumes. Human judgments about coverage, tagging agreement, and classroom use remain open.
+
 ## 0.4-draft (December 2026)
 
 - Connect the chapter inventory in all four volumes to field concepts and supporting sections through the [coverage ledger](coverage-ledger.yml). These are automated proposals for human review. The [lesson planning guide](README.md#planning-a-lesson) explains how to use them.

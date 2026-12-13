@@ -123,7 +123,7 @@ Records in [agreement/](agreement/) support reproducible checks of recorded tagg
 - **Glossary.** A table of every concept with its definition, search terms, and subject code, filterable by text and area.
 - **Print.** *Printable outline* prints the full outline (groups, areas, subjects with definitions and concepts).
 
-State is kept in the URL hash (`#view=matrix`, `#subject=…`, `#concept=…`, `#area=…`, `#view=glossary`, `#view=guides&role=…|symptom=…|path=…`); earlier hash formats still resolve.
+State is kept in the URL hash (`#view=matrix`, `#group=…`, `#subject=…`, `#concept=…`, `#area=…`, `#view=glossary`, `#view=guides&role=…|symptom=…|path=…`); earlier hash formats still resolve.
 
 ## Relationships
 
@@ -137,17 +137,26 @@ Every group, area, and subject carries a readable code: a group letter (F, S, P,
 
 | File | Format | Contents |
 |---|---|---|
-| `mlsys-taxonomy-subjects.csv` | CSV | One row per subject (`code, group, area, subject, definition, concepts, concept_ids, taught_in`) |
-| `mlsys-taxonomy-concepts.csv` | CSV | One row per concept (`id, term, aliases, definition, subject_code, subject, area, group, background, taught_in, added_in, literary_warrant, corpus_chapters, organizational_warrant, user_warrant_proxy`) |
-| `mlsys-taxonomy.json` | JSON | The full outline, concepts (with candidate book passages), relation vocabulary, typed relationships, tagging rules, placement examples, guides (roles, symptoms, learning paths), declared gaps, retired identities, machine-readable `content_revision` (`urn:sha256:...`), and `Source YAML SHA-256` provenance note when amended in place |
+| `mlsys-taxonomy-subjects.csv` | CSV | One row per subject (`code, group, area, subject, definition, concepts, concept_ids, taught_in, subject_id, area_id, group_id, version, content_revision`) |
+| `mlsys-taxonomy-concepts.csv` | CSV | One row per concept (`id, term, aliases, definition, subject_code, subject, area, group, background, taught_in, added_in, literary_warrant, corpus_chapters, organizational_warrant, user_warrant_proxy, subject_id, area_id, group_id, version, content_revision`) |
+| `mlsys-taxonomy.json` | JSON | The full outline, concepts (with reviewed term distinctions and candidate book passages), relation vocabulary, typed relationships, tagging rules, placement examples, guides (roles, symptoms, learning paths), declared gaps, retired identities, machine-readable `content_revision` (`urn:sha256:...`), and `Source YAML SHA-256` provenance note |
 | `mlsys-taxonomy.linkml.yml` | LinkML (YAML) | LinkML schema defining classes, slots, controlled lists, and W3C `skos:`, `dct:`, and `owl:` URI mappings |
 | `mlsys-taxonomy.schema.json` | JSON Schema | Validation schema compiled from `mlsys-taxonomy.linkml.yml` |
-| `mlsys-taxonomy.ttl` | SKOS (RDF Turtle) | Groups, areas, and subjects as `skos:Collection` with `skos:notation` codes and scope notes; concepts as `skos:Concept` with history notes; `specializes` as `skos:broader`; retired identities marked deprecated; `dct:identifier "urn:sha256:..."` and `Source YAML SHA-256` provenance note in `dct:description` when amended in place |
+| `mlsys-taxonomy.ttl` | SKOS (RDF Turtle) | Groups, areas, and subjects as `skos:Collection` with `skos:notation` codes and scope notes; concepts as `skos:Concept` with history notes; `specializes` as `skos:broader`; retired identities marked deprecated; `dct:identifier "urn:sha256:..."` and `Source YAML SHA-256` provenance note in `dct:description` |
 | `mlsys-taxonomy-relations.ttl` | OWL (RDF Turtle) | The extension vocabulary: controlled relation properties under `skos:broader` or `skos:related`, plus the condition metadata property |
 | `mlsys-taxonomy.dcat.ttl` | DCAT (RDF Turtle) | Dataset and distribution metadata (including `dct:identifier "urn:sha256:..."` for the canonical YAML source) |
 | `CITATION.cff` | Citation File Format | Citation metadata for the current version |
 | `mlsys-concept-graph.graphml` | GraphML | The concept graph for Gephi, yEd, Cytoscape, or a graph database |
-| `mlsys-taxonomy.bib` | BibTeX | Citation for the current version |
+| `mlsys-taxonomy.bib` | BibTeX | Citation for the current version and source revision |
+| `changes.txt` | Text | Editorial changes for this release |
+| `manifest.json` | JSON | Source revision, citation, license, and SHA-256 digests of the other downloads |
+| `../releases/mlsys-taxonomy-<version>-<digest>.zip` | ZIP | Snapshot of all public downloads, including the manifest |
+
+Use **Copy JSON tag** on the concept or subject page to save a record with its permanent ID, `version` and `content_revision`. For example, the KV cache concept has `concept_id` `mlsys.kv-cache` and `subject_id` `llm-inference`. Join a concept CSV row's `subject_id` to the subjects CSV. The JSON release calls the same field `home_id`. A subject-only tag omits `concept_id`. Check these IDs against the release matching the recorded revision. The public JSON Schema validates the whole release.
+
+A version may span multiple editorial drafts. The revision is the digest of `taxonomy.yml`. To reproduce a particular export, keep the archive and its filename. The filename digest covers the ZIP bytes, including derived data, schemas and attribution. Check the ZIP against it, then check the extracted files against `manifest.json`. The [archive command](reviews/lifecycle.md) also saves the authoring record and can compare two public JSON files.
+
+A search hit is a route to a definition. Inspect `reviewed_terms` for explicit distinctions such as a narrower term or a particular implementation. An unclassified alias only supports retrieval. The [adoption review](reviews/adoption.md) describes scope decisions and candidate external mappings. Use the [independent review protocol](reviews/human-review.md) to test the vocabulary on fresh material.
 
 The page's *Print / PDF* action prints the expanded outline. The taxonomy release (identifiers, labels, definitions, relationships, and guides) is licensed CC BY 4.0, so courses, standards bodies, and companies can reuse and adapt it with attribution; the book prose keeps its own license.
 

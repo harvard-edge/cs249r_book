@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from hashlib import sha256
 import csv
 import io
 import json
@@ -358,6 +359,15 @@ def test_public_release_downloads_validate_end_to_end():
     schema = json.loads(rel_map["mlsys-taxonomy.schema.json"])
     release = json.loads(rel_map["mlsys-taxonomy.json"])
 
+    digest = sha256((REPO_ROOT / "taxonomy/taxonomy.yml").read_bytes()).hexdigest()
+    revision = f"urn:sha256:{digest}"
+    assert release["content_revision"] == revision
+    assert revision in release["citation"]
+    for name in ("mlsys-taxonomy.bib", "mlsys-taxonomy.ttl", "mlsys-taxonomy.dcat.ttl",
+                 "mlsys-taxonomy-relations.ttl", "mlsys-concept-graph.graphml"):
+        assert revision in rel_map[name], name
+    assert yaml.safe_load(rel_map["CITATION.cff"])["identifiers"][0]["value"] == revision
+
     # 1. Public JSON release validates directly against public JSON Schema.
     jsonschema.validate(release, schema)
 
@@ -388,6 +398,18 @@ def test_public_release_downloads_validate_end_to_end():
     expected_subjects = sum(len(a["subjects"]) for g in release["groups"] for a in g["areas"])
     assert len(subj_rows) == expected_subjects
     assert len(conc_rows) == len(release["concepts"])
+
+    parents = {s["id"]: (s["code"], a["id"], g["id"])
+               for g in release["groups"] for a in g["areas"] for s in a["subjects"]}
+    homes = {c["id"]: c["home_id"] for c in release["concepts"]}
+    assert {r["subject_id"] for r in subj_rows} == set(parents)
+    assert {r["id"]: r["subject_id"] for r in conc_rows} == homes
+    for row in subj_rows + conc_rows:
+        assert row["version"] == release["version"]
+        assert row["content_revision"] == revision
+        assert parents[row["subject_id"]] == (row.get("code") or row["subject_code"], row["area_id"], row["group_id"])
+    for c in release["concepts"]:
+        assert all(t["term"] in c["aliases"] for t in c["reviewed_terms"])
 
     # 4. SKOS Turtle (.ttl) contains all prefixes, 17 object properties, collections, and concepts.
     ttl_text = rel_map["mlsys-taxonomy.ttl"]
