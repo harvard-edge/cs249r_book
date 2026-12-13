@@ -504,7 +504,7 @@ Once a scenario has assembled typed inputs, the \texttt{physics} package decompo
 \end{tabularx}
 \end{table}
 
-The Hardware registry holds \CountHardwareDevices{} devices across five deployment tiers (Cloud, Workstation, Edge, Mobile, Tiny), spanning nine orders of magnitude in peak throughput from milliwatt-class microcontrollers (\texttt{Hardware.Tiny.ESP32\_S3}, 520\,KiB on-chip SRAM) to wafer-scale engines (\texttt{Hardware.Cloud.Cerebras\_CS3}, 44\,GB on-wafer SRAM, 125\,PFLOP/s). Beyond NVIDIA GPUs (from T4 and V100 through B200 and GB200~NVL72), the registry includes AMD MI250X and MI300X, Intel Gaudi~2 and Gaudi~3, AWS Trainium~2, and Google TPU generations v1 through v6/Trillium. For heterogeneous and constrained deployments, it also models workstations (Apple M3 Max), edge boards (NVIDIA Jetson, Google Coral), mobile SoCs (Apple A17 Pro, Snapdragon 8 Gen~3, Google Tensor G3), and TinyML microcontrollers (ESP32-S3, nRF52840). The \texttt{list(sort\_by=)} class method enables programmatic comparison, and users extend any zoo by instantiating new typed objects (\Cref{lst:hwnode}) or adding YAML data files, ensuring custom entries participate in the same dimensionally strict pipeline as vetted ones. \Cref{fig:anatomy} maps the implementation structure behind this composition path: panel~(a) shows package architecture (registries, physics modules, core utilities, and invariant checks), while panel~(b) traces a concrete analysis from typed inputs through the resolver chain to the three-level \texttt{SystemEvaluation} scorecard. \Cref{sec:appendix-hardware} gives a representative snapshot of the current registry surface.
+The Hardware registry holds \CountHardwareDevices{} devices across five deployment tiers (Cloud, Workstation, Edge, Mobile, Tiny). The entries range from the ESP32-S3 microcontroller, with \RegEspSramKiB\,KiB of on-chip SRAM, to the Cerebras CS-3 wafer-scale engine, with \CaseROneWaferSramGiB\,GiB of on-wafer SRAM in the registry. Beyond NVIDIA GPUs (from T4 and V100 through B200 and GB200~NVL72), the registry includes AMD MI250X and MI300X, Intel Gaudi~2 and Gaudi~3, AWS Trainium~2, and Google TPU generations v1 through v6/Trillium. For heterogeneous and constrained deployments, it also models workstations (Apple M3 Max), edge boards (NVIDIA Jetson, Google Coral), mobile SoCs (Apple A17 Pro, Snapdragon 8 Gen~3, Google Tensor G3), and TinyML microcontrollers (ESP32-S3, nRF52840). The \texttt{list(sort\_by=)} class method enables programmatic comparison, and users extend any zoo by instantiating new typed objects (\Cref{lst:hwnode}) or adding YAML data files, ensuring custom entries participate in the same dimensionally strict pipeline as vetted ones. \Cref{fig:anatomy} maps the implementation structure behind this composition path: panel~(a) shows package architecture (registries, physics modules, core utilities, and invariant checks), while panel~(b) traces a concrete analysis from typed inputs through the resolver chain to the three-level \texttt{SystemEvaluation} scorecard. \Cref{sec:appendix-hardware} gives a representative snapshot of the current registry surface.
 
 \begin{figure*}[!t]
 \centering
@@ -961,13 +961,13 @@ Each link in the chain preserves dimensional correctness. Units propagate throug
 
 \mlsysim provides a \texttt{Scenario.evaluate()} entry point that orchestrates solver composition automatically through a three-level evaluation. A scenario is a concrete executable case, such as a doorbell workload on a microcontroller or a frontier training workload on a fleet; sourced statistics used only as reference baselines remain outside the executable path in \texttt{ReferenceStats.*}.
 
-\textbf{Level~1: Feasibility.} Does the model fit? Can the data pipeline keep pace? The framework checks memory capacity against model size, ingestion bandwidth against training throughput, and reports any wall where demand exceeds supply.
+\textbf{Level~1: Feasibility.} On a single accelerator, the forward-pass profile checks whether the weights fit. On a fleet, the training profile checks the modeled memory footprint per accelerator. The scorecard also checks a workload's declared input rate against the modeled data supply.
 
-\textbf{Level~2: Performance.} What are the achievable latency, throughput, and utilization? The Roofline analysis (\Cref{eq:bottleneck}), communication modeling (\Cref{eq:allreduce}), and pipeline bubble (\Cref{eq:bubble}) combine to produce end-to-end training step time.
+\textbf{Level~2: Performance.} The single-accelerator profile estimates the time for a forward pass. The fleet profile estimates training step time from the Roofline model (\Cref{eq:bottleneck}), communication cost (\Cref{eq:allreduce}), and the pipeline bubble (\Cref{eq:bubble}). The scorecard compares a latency target with the estimate only when both refer to the same unit of work.
 
-\textbf{Level~3: Macro.} What does it cost, and what does it emit? The \texttt{EconomicsModel} estimates one year of TCO (\Cref{eq:tco}) and carbon (\Cref{eq:sustainability}) for the scenario's fleet.
+\textbf{Level~3: Macro.} The \texttt{EconomicsModel} estimates one year of ownership cost (\Cref{eq:tco}) and carbon emissions (\Cref{eq:sustainability}) for the specified hardware under its default operating assumptions.
 
-All three levels are computed and reported, so a Level~1 failure appears alongside the performance and cost figures it invalidates, while \texttt{Scenario.validate()} raises on the first failing level. Level~1 compares weight bytes against one accelerator's capacity and checks declared data rates with the \texttt{DataModel}. Reading the levels in order reflects the dependency structure, since communication optimization is irrelevant if the model exceeds available memory. The complete implementation details and key assumptions for each solver are documented alongside their respective walls in \Cref{sec:taxonomy}.
+The scorecard reports all three levels even when a memory check fails or the requested latency remains unassessed. The annual cost still describes the modeled hardware in either case. \texttt{Scenario.validate()} raises first for a failed feasibility check, then for a missed latency target or a target the profile cannot assess. \Cref{sec:taxonomy} gives the assumptions for each solver.
 
 \section{Evaluation}
 \label{sec:validation}
@@ -1086,7 +1086,7 @@ Regression tests in \texttt{engine.empirical} cover calibrated ResNet throughput
 
 Beyond numerical accuracy, dimensional strictness (\Cref{sec:dimensional}) provides structural correctness: unit mismatches raise immediate runtime errors rather than producing silently wrong numbers, eliminating a category of bugs that benchmark matching alone cannot detect.
 
-A complementary question is whether the framework's \emph{architectural} invariants hold as the codebase evolves: do all hardware specifications flow through typed registries? Does every formula carry \texttt{pint} units end-to-end? Can a contributor accidentally reintroduce a bare constant that bypasses the registry? \mlsysim answers these with five machine-checked structural invariants, enforced by a test suite of \CountTests{} tests, each encoding a design decision that would otherwise erode through incremental changes:
+With the optional test dependencies installed, \texttt{pytest} collects \CountTests{} tests for \mlsysim. One subset checks five structural invariants that govern how the framework stores and uses its specifications.
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt]
 \item \textbf{Specification separation.} There is no constants module at all: the legacy \texttt{core/constants.py} was deleted outright once its last value migrated, and a CI gate now pins its \emph{absence} (any attempt to reintroduce the module, or a compatibility shim for it, fails). Every domain figure lives in its category registry; measurement units live in \texttt{core.units}.
@@ -1388,6 +1388,8 @@ The MLSys Zoo comprises \CountRegistriesCore{} core registries spanning the full
 
 \Cref{tab:hw-catalog} summarizes the current accelerator coverage by deployment tier. Each entry is a fully typed \texttt{HardwareNode} with \texttt{pint}-dimensioned fields. Users add custom entries by instantiating the same types (Listing~\ref{lst:hwnode}), and custom entries participate in the same dimensional pipeline as vetted ones. For example, a research team evaluating a pre-release accelerator can define a speculative entry with projected specifications and immediately sweep it against existing workloads (Listing~\ref{lst:speculative}).
 
+For entries that permit an FP16 lookup, the table takes the first registered rate for FP16, dense FP16, or BF16, in that order. Other entries use the device's general peak. The CS-3 bandwidth measures transfers on its wafer. The weight-streaming example in \Cref{sec:usage} uses the \CaseROneInjectionTBs\,TB/s MemoryX link. The GB200 NVL72 entry describes a rack of 72 Blackwell GPUs in one NVLink switch domain.
+
 \noindent\begin{minipage}{\textwidth}
 \noindent\begin{minipage}{\linewidth}
 \begin{lstlisting}[language=Python, caption={\textbf{Extending the Registry.} Defining a speculative hardware entry using the typed \texttt{HardwareNode} schema (\Cref{tab:type-schema}) for immediate solver evaluation.}, label={lst:speculative}]
@@ -1407,17 +1409,16 @@ custom_accelerator = HardwareNode(
 
 \begin{table}[!t]
 \centering
-\caption{\textbf{Hardware Registry Snapshot.} All \CountHardwareDevices{} hardware entries in the registry, organized by deployment tier and sorted by peak throughput. Peak FLOP/s is FP16 Tensor Core (or equivalent) throughput, except rows marked TOPS, which give the vendor's operation rate (INT8 where the silicon supports only integer arithmetic); BW is primary-memory bandwidth (HBM, LPDDR, or on-die SRAM as appropriate); memory is binary capacity in GiB.}
+\caption{\textbf{Hardware Registry Snapshot.} The \CountHardwareDevices{} entries are sorted by peak rate within each tier. Rates are in TFLOP/s unless labeled TOPS. The label \emph{device} denotes a general peak. BW is primary-memory bandwidth.}
 \label{tab:hw-catalog}
 \footnotesize
 \renewcommand{\arraystretch}{0.88}
 \begin{tabularx}{\textwidth}{@{}l >{\raggedright\arraybackslash}X r r r r >{\raggedright\arraybackslash}p{3.3cm}@{}}
 \toprule
-\textbf{Tier} & \textbf{Accelerator} & \textbf{Peak (TFLOP/s)} & \textbf{Mem (GiB)} & \textbf{BW (TB/s)} & \textbf{TDP (W)} & \textbf{Interconnect} \\
+\textbf{Tier} & \textbf{Accelerator} & \textbf{Registry peak} & \textbf{Mem (GiB)} & \textbf{BW (TB/s)} & \textbf{TDP (W)} & \textbf{Interconnect} \\
 \midrule
 \HwCatalogRows
 \bottomrule
-\multicolumn{7}{@{}p{\textwidth}@{}}{\vspace{3pt}\scriptsize \textit{Notes:} Cerebras CS-3 BW is on-wafer SRAM bandwidth; the weight-streaming serving case study (\Cref{sec:usage}) instead uses the \CaseROneInjectionTBs\,TB/s MemoryX injection bandwidth seen by the host. NVIDIA GB200 NVL72 is a rack-scale system entry (72 Blackwell GPUs behind one NVLink switch domain) rather than a single accelerator.}
 \end{tabularx}
 \end{table}
 
@@ -1741,21 +1742,27 @@ print(f"Speedup: {(base_result.itl / spec_result.itl).magnitude:.2f}x")
 \end{minipage}
 
 \subsubsection{Scenario F: The Full-Stack Scorecard (Tier 2)}
-\emph{Scenario:} Rather than invoking individual solvers, you want the single ``will it run, is it fast enough, and what does it cost'' verdict for a deployment. An executable \texttt{Scenario} is a named bundle of workload, target system, SLA, and operating context. Calling \texttt{evaluate()} computes the Feasibility, Performance, and Macro levels and returns a \texttt{SystemEvaluation} whose scorecard preserves the reason for each pass or failure; \texttt{validate()} instead raises at the first failing level.
+\emph{Scenario:} A chatbot has a time-to-first-token target. Its weights fit on one accelerator, but the time and memory needed to process a prompt depend on its length. The generic scorecard models a reference forward pass and leaves both the chatbot's memory requirement and its first-token latency unassessed. Estimating the latter requires a serving model with a specified prompt length.
 
 \noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[language=Python, caption={\textbf{Three-Level Scorecard (Tier 2).} \texttt{Scenario.evaluate()} composes the resolver chain automatically and returns a \texttt{SystemEvaluation}: Level~1 checks memory feasibility, Level~2 reports latency against the SLA, and Level~3 reports cost and carbon.}, label={lst:appendix-scorecard}]
+\begin{lstlisting}[language=Python, caption={\textbf{Chatbot Serving Scorecard (Tier 2).} Each level reports what the solver could assess. The annual accounting assumes one year of operation even when the serving target remains unassessed.}, label={lst:appendix-scorecard}]
 import mlsysim
 
-# A pre-built executable scenario: chatbot serving with an SLA + grid context
 evaluation = mlsysim.Scenarios.ChatbotServing.evaluate()
 print(evaluation.scorecard())
-# (abridged)
-# (*@Level 1: Feasibility [\ScenarioFFeasibilityStatus]  \ScenarioFFeasibilitySummary@*)
-# (*@Level 2: Performance [\ScenarioFPerformanceStatus]  \ScenarioFPerformanceSummary@*)
-# (*@Level 3: Macro/Economics [\ScenarioFMacroStatus]  \ScenarioFMacroSummary@*)
 print(evaluation.passed_all)  # (*@\ScenarioFPassedAll@*)
 \end{lstlisting}
+{\small
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Level} & \textbf{Status} & \textbf{Scorecard summary} \\
+\midrule
+Feasibility & \ScenarioFFeasibilityStatus & \ScenarioFFeasibilitySummary \\
+Performance & \ScenarioFPerformanceStatus & \ScenarioFPerformanceSummary \\
+Economics & \ScenarioFMacroStatus & \ScenarioFMacroSummary \\
+\bottomrule
+\end{tabularx}
+}
 \end{minipage}
 
 \subsubsection{Scenario G: Automated Parallelism Search (Tier 3)}
@@ -1784,10 +1791,10 @@ for c in result.top_candidates[1:3]:
 \end{minipage}
 
 \subsubsection{Scenario H: From Datacenter to Microcontroller (Tier 1)}
-\emph{Scenario:} The same dimensionally strict engine that sizes an H100 fleet also sizes a microcontroller. The loop changes only the registry-backed model and hardware entries; \texttt{Engine.solve()} still lowers the workload demand, reads the supply constraints, and returns feasibility, bottleneck regime, latency, and per-inference energy. This is the benefit of the demand--supply contract: datacenter and TinyML examples share the same code path while drawing facts from very different parts of the registry.
+\emph{Scenario:} What limits inference on a microcontroller or an edge accelerator? For each model and device below, \texttt{Engine.solve()} compares compute time with memory-transfer time for one INT8 inference. The LeNet weights fit in the ESP32-S3's on-chip SRAM. This weight-capacity check excludes activations and runtime buffers.
 
 \noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[language=Python, caption={\textbf{Edge and TinyML Deployment (Tier 1).} The identical \texttt{Engine.solve} call evaluates milliwatt-class devices: a LeNet variant fits in the ESP32-S3's on-chip SRAM, while MobileNet variants run on a Jetson Orin Nano and a Coral Edge TPU. Energy is per inference.}, label={lst:appendix-edge}]
+\begin{lstlisting}[language=Python, caption={\textbf{Edge and TinyML Inference (Tier 1).} Modeled bottleneck, latency, and energy for LeNet on the ESP32-S3 and MobileNet variants on the Jetson Orin Nano and Coral Edge TPU. Each batch contains one image.}, label={lst:appendix-edge}]
 from mlsysim.engine.engine import Engine
 from mlsysim.hardware.registry import Hardware
 from mlsysim.models.registry import Models
@@ -1800,10 +1807,10 @@ deployments = [
 for model, hw in deployments:
     perf = Engine.solve(model, hw, batch_size=1, precision="int8")
     print(f"{hw.name:24s} {perf.bottleneck}-bound  "
-          f"{perf.latency.to('ms'):.2f}  {perf.energy.to('mJ'):.2f}")
-# (*@\ScenarioHEspDevice{}  \ScenarioHEspBottleneck-bound  \ScenarioHEspLatencyMs{} millisecond  \ScenarioHEspEnergyMJ{} millijoule@*)
-# (*@\ScenarioHOrinNanoDevice{}  \ScenarioHOrinNanoBottleneck-bound  \ScenarioHOrinNanoLatencyMs{} millisecond  \ScenarioHOrinNanoEnergyMJ{} millijoule@*)
-# (*@\ScenarioHCoralDevice{}  \ScenarioHCoralBottleneck-bound  \ScenarioHCoralLatencyMs{} millisecond  \ScenarioHCoralEnergyMJ{} millijoule@*)
+          f"{perf.latency.m_as('ms'):.2f} ms  {perf.energy.m_as('mJ'):.2f} mJ")
+# (*@\ScenarioHEspDevice{}  \ScenarioHEspBottleneck-bound  \ScenarioHEspLatencyMs{} ms  \ScenarioHEspEnergyMJ{} mJ@*)
+# (*@\ScenarioHOrinNanoDevice{}  \ScenarioHOrinNanoBottleneck-bound  \ScenarioHOrinNanoLatencyMs{} ms  \ScenarioHOrinNanoEnergyMJ{} mJ@*)
+# (*@\ScenarioHCoralDevice{}  \ScenarioHCoralBottleneck-bound  \ScenarioHCoralLatencyMs{} ms  \ScenarioHCoralEnergyMJ{} mJ@*)
 \end{lstlisting}
 \end{minipage}
 \end{appendices}

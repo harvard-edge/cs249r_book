@@ -151,12 +151,12 @@ Sizing a training cluster or a serving fleet requires a single set of per-chip c
 # │
 # │ Goal:    Compare every accelerator the book cites on the same columns.
 # │ Show:    Release year, dense FP16/BF16 peak, FP8 or INT8 peak, memory
-# │          capacity and bandwidth, TDP, and FP16 ridge point per chip.
+# │          capacity and bandwidth, TDP, and the ridge point at the stated precision.
 # │ How:     Read each chip from Hardware.Cloud; ridge = peak / bandwidth.
 # │
-# │ Note:    The registry stores most capacities as the nameplate magnitude
-# │          in GiB; the H200 entry stores true bytes (131 GiB), so its
-# │          nameplate is recovered by rounding to whole decimal GB.
+# │ Note:    The table reports memory as the vendor labels it. For example,
+# │          the registry uses GiB for the H200's nameplate capacity.
+# │          Byte-level fit calculations use the registry quantity directly.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import GB, PB, TFLOPs, TOPS, second, watt, flop, byte
@@ -203,7 +203,7 @@ class AcceleratorMatrix:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(in_band >= 12, f"Most ridge points should fall between 100 and 600 FLOP/byte; got {in_band} of {len(ridges)}")
-    check(C.TPUv1.ridge_point("int8").to(flop / byte).magnitude > 2000, "TPU v1 sits far above the band (INT8 only, DDR3)")
+    check(C.TPUv1.ridge_point("int8").to(flop / byte).magnitude > 2000, "TPU v1's INT8 ridge sits far above the band (DDR3)")
     check(C.Cerebras_CS3.ridge_point().to(flop / byte).magnitude < 10, "Wafer-scale SRAM sits far below the band")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -222,7 +222,7 @@ class AcceleratorMatrix:
     tpuv5p_year_str, tpuv5p_fp16_str, tpuv5p_low_str, tpuv5p_cap_str, tpuv5p_bw_str, tpuv5p_tdp_str, tpuv5p_ridge_str = _row(C.TPUv5p, "int8")
     tpuv6_year_str, tpuv6_fp16_str, tpuv6_low_str, tpuv6_cap_str, tpuv6_bw_str, tpuv6_tdp_str, tpuv6_ridge_str = _row(C.TPUv6, "int8")
 
-    # TPU v1 lists only INT8; Cerebras keeps its weights in on-wafer SRAM.
+    # Use TPU v1's INT8 rate and the WSE-3's on-wafer SRAM bandwidth.
     tpuv1_year_str = fmt_int(C.TPUv1.release_year, commas=False)
     tpuv1_low_str = fmt_ops_rate(C.TPUv1.compute.precision_flops["int8"], unit=TOPS, precision=0, commas=True)
     tpuv1_cap_str = fmt_memory(C.TPUv1.memory.capacity.magnitude * GB, unit=GB, precision=0)
@@ -230,16 +230,16 @@ class AcceleratorMatrix:
     tpuv1_tdp_str = fmt_power(C.TPUv1.tdp, unit=watt, precision=0, commas=True)
     tpuv1_ridge_str = fmt_arithmetic_intensity(C.TPUv1.ridge_point("int8"), unit=flop / byte, operation="OP", precision=1, commas=True)
     wse3_year_str = fmt_int(C.Cerebras_CS3.release_year, commas=False)
-    wse3_fp16_str = fmt_flop_rate(C.Cerebras_CS3.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=True)
+    wse3_peak_str = fmt_flop_rate(C.Cerebras_CS3.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=True)
     wse3_cap_str = fmt_memory(C.Cerebras_CS3.memory.capacity.magnitude * GB, unit=GB, precision=0)
     wse3_bw_str = fmt_bandwidth(C.Cerebras_CS3.memory.bandwidth, unit=PB / second, precision=0, commas=True)
     wse3_tdp_str = fmt_power(C.Cerebras_CS3.tdp, unit=watt, precision=0, commas=True)
     wse3_ridge_str = fmt_arithmetic_intensity(C.Cerebras_CS3.ridge_point(), unit=flop / byte, precision=1, commas=True)
 ```
 
-Side by side, the accelerators the book cites span more than an order of magnitude in peak rate, memory capacity, and power, yet most place their FP16 ridge point within a band of a few hundred FLOP per byte (@tbl-appdx-assumptions-accelerator-matrix). The ridge point divides peak FP16 throughput by memory bandwidth (@sec-appdx-machine-foundations-roofline-model-2529 develops the model). A workload whose arithmetic intensity falls below a chip's ridge is bandwidth bound on that chip and gains nothing from a faster datapath. Two chips sit far outside that band, at opposite ends. The first TPU paired an INT8-only datapath with DDR3 memory, which places its ridge point far above the band, and the wafer-scale engine keeps its weights in on-wafer SRAM, which places its ridge point far below it.
+Side by side, the accelerators the book cites span more than an order of magnitude in peak rate, memory capacity, and power, yet most place their FP16 or BF16 ridge point within a band of a few hundred FLOP per byte (@tbl-appdx-assumptions-accelerator-matrix). The ridge point divides peak throughput at the chosen precision by memory bandwidth (@sec-appdx-machine-foundations-roofline-model-2529 develops the model). A workload whose arithmetic intensity falls below a chip's ridge is bandwidth bound on that chip and gains nothing from a faster datapath. Two chips sit far outside that band, at opposite ends. The first TPU paired an integer matrix unit with DDR3 memory, which places its INT8 ridge far above the band. The wafer-scale engine draws data from on-wafer SRAM, whose high bandwidth places its ridge far below the band.
 
-| **Accelerator**         |                   **Year**                   |              **FP16/BF16 Peak**              |                **FP8 or INT8 Peak**                |                   **Memory**                   |               **Bandwidth**                |                  **Power**                  |       **Ridge Point ($\RooflineRidgePoint$)**       |
+| **Accelerator**         |                   **Year**                   |           **Floating-Point Peak**            |                **FP8 or INT8 Peak**                |                   **Memory**                   |               **Bandwidth**                |                  **Power**                  |       **Ridge Point ($\RooflineRidgePoint$)**       |
 |:------------------------|:--------------------------------------------:|:--------------------------------------------:|:--------------------------------------------------:|:----------------------------------------------:|:------------------------------------------:|:-------------------------------------------:|:---------------------------------------------------:|
 | **NVIDIA V100**         |  `{python} AcceleratorMatrix.v100_year_str`  |  `{python} AcceleratorMatrix.v100_fp16_str`  |     `{python} AcceleratorMatrix.v100_low_str`      |   `{python} AcceleratorMatrix.v100_cap_str`    |  `{python} AcceleratorMatrix.v100_bw_str`  |  `{python} AcceleratorMatrix.v100_tdp_str`  |     `{python} AcceleratorMatrix.v100_ridge_str`     |
 | **NVIDIA T4**           |   `{python} AcceleratorMatrix.t4_year_str`   |   `{python} AcceleratorMatrix.t4_fp16_str`   |   `{python} AcceleratorMatrix.t4_low_str` (INT8)   |    `{python} AcceleratorMatrix.t4_cap_str`     |   `{python} AcceleratorMatrix.t4_bw_str`   |   `{python} AcceleratorMatrix.t4_tdp_str`   |      `{python} AcceleratorMatrix.t4_ridge_str`      |
@@ -256,9 +256,9 @@ Side by side, the accelerators the book cites span more than an order of magnitu
 | **Google TPU v4**       | `{python} AcceleratorMatrix.tpuv4_year_str`  | `{python} AcceleratorMatrix.tpuv4_fp16_str`  | `{python} AcceleratorMatrix.tpuv4_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv4_cap_str`   | `{python} AcceleratorMatrix.tpuv4_bw_str`  |  `{python} AcceleratorMatrix.tpuv4_tdp_str` |     `{python} AcceleratorMatrix.tpuv4_ridge_str`    |
 | **Google TPU v5p**      | `{python} AcceleratorMatrix.tpuv5p_year_str` | `{python} AcceleratorMatrix.tpuv5p_fp16_str` | `{python} AcceleratorMatrix.tpuv5p_low_str` (INT8) |  `{python} AcceleratorMatrix.tpuv5p_cap_str`   | `{python} AcceleratorMatrix.tpuv5p_bw_str` | `{python} AcceleratorMatrix.tpuv5p_tdp_str` |    `{python} AcceleratorMatrix.tpuv5p_ridge_str`    |
 | **Google TPU v6e**      | `{python} AcceleratorMatrix.tpuv6_year_str`  | `{python} AcceleratorMatrix.tpuv6_fp16_str`  | `{python} AcceleratorMatrix.tpuv6_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv6_cap_str`   | `{python} AcceleratorMatrix.tpuv6_bw_str`  |  `{python} AcceleratorMatrix.tpuv6_tdp_str` |     `{python} AcceleratorMatrix.tpuv6_ridge_str`    |
-| **Cerebras WSE-3**      |  `{python} AcceleratorMatrix.wse3_year_str`  |  `{python} AcceleratorMatrix.wse3_fp16_str`  |                         —                          | `{python} AcceleratorMatrix.wse3_cap_str` SRAM |  `{python} AcceleratorMatrix.wse3_bw_str`  |  `{python} AcceleratorMatrix.wse3_tdp_str`  |     `{python} AcceleratorMatrix.wse3_ridge_str`     |
+| **Cerebras WSE-3**      |  `{python} AcceleratorMatrix.wse3_year_str`  |  `{python} AcceleratorMatrix.wse3_peak_str`  |                         —                          | `{python} AcceleratorMatrix.wse3_cap_str` SRAM |  `{python} AcceleratorMatrix.wse3_bw_str`  |  `{python} AcceleratorMatrix.wse3_tdp_str`  |     `{python} AcceleratorMatrix.wse3_ridge_str`     |
 
-: **Master Accelerator Specification Matrix**: Dense peak throughput, memory capacity and bandwidth, power budget, and FP16 ridge point ($\RooflineRidgePoint$ = peak FP16 throughput divided by memory bandwidth) for each accelerator the book cites, read from the hardware registry. The FP8 or INT8 column gives each chip's dense low-precision peak where the registry lists one; TPU v1's ridge point uses its INT8 peak because it has no floating-point path. Memory is the vendor nameplate capacity. The power budgets for TPU v4, v5p, and v6e are modeling assumptions. {#tbl-appdx-assumptions-accelerator-matrix tbl-colwidths="[16,7,14,14,11,13,10,15]"}
+: **Master Accelerator Specification Matrix**: Peak throughput, memory capacity and bandwidth, power budget, and ridge point ($\RooflineRidgePoint$ = peak throughput at the stated precision divided by memory bandwidth) for each accelerator the book cites, read from the hardware registry. The FP8 or INT8 column gives each chip's dense low-precision peak where the registry lists one. Most ridge points use dense FP16 or BF16 throughput. TPU v1 uses INT8. The WSE-3 entry uses the peak AI throughput reported by Cerebras, which does not specify a precision or sparsity assumption for that figure. Memory is the vendor nameplate capacity. The power budgets for TPU v4, v5p, and v6e are modeling assumptions. {#tbl-appdx-assumptions-accelerator-matrix tbl-colwidths="[16,7,14,14,11,13,10,15]"}
 
 ### NVIDIA H100 (reference machine) {#sec-appdx-assumptions-h100-reference-machine-2b6f}
 
