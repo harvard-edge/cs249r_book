@@ -637,6 +637,33 @@ def _json(value: dict) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
 
 
+def _taxonomy_pointers(payload: bytes) -> tuple[dict, dict]:
+    """Reverse the compiled chapter and passage links for the book views.
+
+    Chapter pointers describe related subjects. Only an explicit passage link
+    connects a learner node to a field concept, whose code comes from its home
+    subject even when other subjects also list the concept.
+    """
+    field = json.loads(payload)
+    subjects, concepts, codes = {}, {}, {}
+    for area in field["framework"]["areas"]:
+        for row in area["rows"]:
+            code = row.get("code", "")
+            subject = dict(id=row["id"], code=code, label=row.get("display_label") or row["label"])
+            for pointer in row["book_chapters"]:
+                subjects.setdefault(pointer["chapter"], []).append(subject)
+            for ident in row["concepts"]:
+                codes[ident] = code
+
+    labels = {node["id"]: node["label"] for node in field["concepts"]}
+    for link in field["book_links"]:
+        ident = link["concept"]
+        concepts.setdefault(link["book_concept"], []).append(
+            dict(id=ident, code=codes[ident], label=labels[ident])
+        )
+    return subjects, concepts
+
+
 def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dict:
     """Compile first, then publish artifacts; invalid authoring never overwrites outputs."""
     # Shared catalogs/maps always cover the series; volume flags scope chapter viewers.
@@ -647,7 +674,7 @@ def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dic
         yaml.safe_load(navigation_path.read_text()) if navigation_path.exists() else {}
     )
     catalog = curriculum_catalog(graph, navigation)
-    artifacts = {site / "catalog.json": _json(catalog)}
+    artifacts = {}
     # The same portable viewer is served by the explorer and embedded chapters.
     template_path = site / "volume-maps.qmd"
     if not template_path.exists():
@@ -665,6 +692,17 @@ def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dic
         artifacts[destination / "graph.json"] = _json(data)
         artifacts[destination / "map.dot"] = dot.encode()
         artifacts[destination / "map.svg"] = svg
+
+    # Resolve pointers from this build, even if the files on disk are stale.
+    from .field_graph import field_artifacts
+
+    artifacts.update(field_artifacts(root, graph))
+    subjects = {}
+    if payload := artifacts.get(site / "framework-data.json"):
+        subjects, concepts = _taxonomy_pointers(payload)
+        if concepts:
+            catalog["taxonomy_concepts"] = concepts
+    artifacts[site / "catalog.json"] = _json(catalog)
     for chapter in graph["chapters"].values():
         if not chapter["maps"] and not chapter["owned"]:
             continue
@@ -731,13 +769,14 @@ def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dic
     manifest = {}
     for chapter in graph["chapters"].values():
         if chapter["maps"] or chapter["owned"]:
-            manifest.setdefault(chapter["volume"], {})[
-                chapter["source"].parent.name
-            ] = dict(
+            entry = dict(
                 title=chapter["title"],
                 viewer="concepts-generated/index.html",
                 maps=chapter["maps"],
             )
+            if chapter["id"] in subjects:
+                entry["taxonomy_subjects"] = subjects[chapter["id"]]
+            manifest.setdefault(chapter["volume"], {})[chapter["source"].parent.name] = entry
     artifacts[root / "books/_build/concepts/chapters.json"] = _json(manifest)
     for volume in {c["volume"] for c in graph["chapters"].values()}:
         artifacts[site / "volumes" / f"{volume}.json"] = _json(
@@ -773,9 +812,6 @@ def build(root: Path, volumes: tuple[str, ...] = (), check: bool = False) -> dic
         + template
         + "</body></html>"
     ).encode()
-    # The field reference model has independent identities; book links are an overlay.
-    from .field_graph import field_artifacts
-    artifacts.update(field_artifacts(root, graph))
     orphaned: list[Path] = []
     if not volumes:
         for managed_dir in (site / "downloads", site / "field-focus", site / "maps", site / "volumes"):

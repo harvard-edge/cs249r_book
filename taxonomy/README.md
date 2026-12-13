@@ -124,16 +124,26 @@ Records in [agreement/](agreement/) support reproducible checks of recorded tagg
 
 ## Website
 
-`taxonomy/index.qmd` follows the presentation conventions of established taxonomies (MITRE ATT&CK and ATLAS, SFIA, ESCO, CS2023) and of concept maps (Novak's labeled propositions), in the neutral mlsysbook.ai style. Color carries no category; crimson marks interaction only.
+`taxonomy/index.qmd` follows the presentation conventions of established taxonomies (MITRE ATT&CK and ATLAS, SFIA, ESCO, CS2023) and of concept maps (Novak's labeled propositions), in the neutral mlsysbook.ai style. Group colors identify the five groups. The relationship grid uses a single shading scale for counts. Crimson marks interactions.
 
-- **Concept map (home).** Opens first with the field-wide relationship figure (a circular subject map paired with an area relationship grid) and the most connected concepts. Each concept page also carries a local map: concepts as text chips, what acts on the concept on the left and what it acts on on the right, under relation headings, at full text size; selecting a chip opens that concept. The relationships table gives every link with the condition under which it holds, and "How does this relate to…" returns chains of relationships to another concept as sentences.
+- **Concept map (home).** The circle connects subjects. The grid counts statements from the row area to the column area. Select a cell to read the statements and their conditions, or follow a concept to its own map. Each concept page lists incoming relationships on the left and outgoing relationships on the right.
 - **Matrix.** The whole taxonomy on one screen (`#view=matrix`): one band per group, each area a column, each subject a cell with its code. A *Show concepts* toggle lists concepts in each cell, a *Highlight* filter dims subjects that do not apply to a kind of system (generative, agentic, physical, edge, distributed, recommendation, multimodal), and an *Overlay* picker annotates cells by role, learning path, or volume. Below the concept map and matrix: *Download & cite*.
 - **Entry pages.** Area, subject, and concept pages share one layout: a sidebar tree of the taxonomy with the current entry marked, a breadcrumb, the code and title, a plain definition, a facts box, and tables (subjects of an area; concepts of a subject; a concept's relationships and book passages).
 - **Guides.** Ways in for people who arrive with a job rather than a concept (`guides` in `taxonomy/taxonomy.yml`): role profiles with core and working subjects, production symptoms with their likely causes, measured `quantities`, what to check, and what to change, and learning paths through the subjects. The compiler rejects any unknown subject or concept and any symptom check or lever that shares no relationship with one of the symptom's listed causes or declared `quantities`, so the guides stay tied to the graph. The same guides ship in the JSON download.
 - **Glossary.** A table of every concept with its definition, search terms, and subject code, filterable by text and area.
 - **Print.** *Printable outline* prints the full outline (groups, areas, subjects with definitions and concepts).
 
-State is kept in the URL hash (`#view=matrix`, `#group=…`, `#subject=…`, `#concept=…`, `#area=…`, `#view=glossary`, `#view=guides&role=…|symptom=…|path=…`); earlier hash formats still resolve.
+The URL hash preserves the selected view. Existing links to groups, areas, subjects, concepts, guides, and the glossary still resolve. For example, [a filtered grid cell](https://mlsysbook.ai/taxonomy/#view=concept&diagram=grid&family=eval&from=evaluation&target=training) shows verification and trade-off statements from evaluation to training. The area identifiers stay stable if their display codes change.
+
+### How to interpret the diagrams
+
+Each statement counts once, using the home subject of each endpoint. Cross-listing a concept adds no counts. Direction follows the written statement, even for symmetric alternatives and trade-offs. Grid margins exclude the diagonal. The circle omits statements within a single subject and groups the rest by ordered subject pair. A blank cell means no link has been recorded under the selected filter.
+
+The filters group statements by the question a reader is asking. The failure vocabulary contains both causes and mitigations. Causes appear under **Bottlenecks & limits** and mitigations under **Levers & mitigations**. To compare a rendered site with the authored records, run `python3 site/scripts/check_taxonomy_relationships.py http://127.0.0.1:8768/taxonomy/ --deep` from the repository root with Playwright, Chromium, and PyYAML installed.
+
+### Connections to the book
+
+The book-volume overlay and the related subjects in each chapter read the same `book_chapters` pointers. The chapter map draws a worked question from a relationship between chapters in the volume graph. It preserves the author's explanation and conditions and links to the relevant section. The reader for a selected node shows related field concepts only when a passage link exists in [the alignment file](mlsysbook-alignment.yml). These links do not imply that the terms are synonyms or certify how deeply a concept is taught.
 
 ## Relationships
 
