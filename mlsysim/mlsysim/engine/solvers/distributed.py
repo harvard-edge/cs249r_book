@@ -599,12 +599,12 @@ class DistributedModel(ForwardModel):
 
         if overlap_comm:
             # Gradients synchronize once per optimizer update. Only backward
-            # compute in the final contributing pipeline microbatch of the final
-            # accumulation microstep can hide that exchange. Front-loaded
-            # assignment (matching TrainingMemoryModel) gives that final
-            # contributing slot max(1, local_batch // launches) sequences;
-            # trailing empty slots (launches > local_batch) hold no sequences
-            # and do not delay synchronization past that last contributing slot.
+            # compute in the last nonempty pipeline microbatch of the optimizer
+            # update can hide that exchange. Front-loaded assignment (matching
+            # TrainingMemoryModel) gives that last nonempty slot
+            # max(1, local_batch // launches) sequences; trailing empty slots
+            # (launches > local_batch) hold no sequences and do not delay
+            # synchronization past that last nonempty slot.
             passes, _ = _training_pass_policy(activation_recomputation)
             last_launch_seqs = max(1, local_batch // launches)
             backward_window = (

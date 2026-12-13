@@ -2270,7 +2270,7 @@ class NotationRegistry:
     JointCount: NotationSymbol  # number of joints of a manipulator, the length of its joint-position vector ($n$)
     JointFrictionTorque: NotationSymbol  # total friction torque of a joint referred to its output link ($\tau_{\text{fric}}$) [N*m]
     JointIndex: NotationSymbol  # position of one joint axis of a manipulator, from one to the number of joints ($i$)
-    JointJerk: NotationSymbol  # jerk of one joint's trajectory, the third time derivative of its position ($j_{\text{joint}}$) [rad/s^3]
+    JointJerk: NotationSymbol  # jerk of one joint's trajectory, the third time derivative of its position ($j_{\text{joint}}$) [varies]
     JointLoadTorque: NotationSymbol  # joint-side torque from link and payload inertia and external loads, apart from the reflected rotor inertia, in a single-joint model ($\tau_{\text{load}}$) [N*m]
     JointOutputTorque: NotationSymbol  # torque a joint delivers at the transmission output ($\tau_{\text{out}}$) [N*m]
     JointPosition: NotationSymbol  # position of a single joint along its axis, an angle for a revolute joint, one component of the generalized coordinates ($q$) [rad]

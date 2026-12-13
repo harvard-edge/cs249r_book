@@ -1658,7 +1658,7 @@ def check_drift(V: Values, tables: dict[str, str]) -> list[str]:
     problems.extend(check_timing_receipt(PROJECT_ROOT, committed, GENERATED_DIR))
     problems.extend(check_volatile_display(committed))
     for name, rec in V.records.items():
-        if rec["volatile"]:
+        if rec["volatile"] and name != "CountTests":
             continue
         old = committed.get(name)
         if old is None:
@@ -1720,7 +1720,8 @@ def main() -> int:
                     print(f"  - {p}", file=sys.stderr)
                 print("Regenerate with `make values` in mlsysim/paper and commit the result.", file=sys.stderr)
                 return 1
-            print(f"generate_paper_values --check: {sum(not r['volatile'] for r in V.records.values())} values match")
+            checked = sum(not r["volatile"] or name == "CountTests" for name, r in V.records.items())
+            print(f"generate_paper_values --check: {checked} values match")
             return 0
         section_timing(V)
         figures = figure_roofline(roof) + figure_carbon(carbon)

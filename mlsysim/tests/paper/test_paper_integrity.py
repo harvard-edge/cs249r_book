@@ -255,3 +255,27 @@ def test_infeasible_fleet_anchor_fails_even_when_mfu_matches(monkeypatch, capsys
     row = next(line for line in output.out.splitlines() if line.startswith("B3 "))
     assert row.rstrip().endswith("FAIL")
     assert "layout does not fit" in output.err
+
+
+def test_check_drift_compares_collected_count_tests(tmp_path, monkeypatch):
+    """Verify CountTests drift is caught when collected and skipped when omitted."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import generate_paper_values as generator
+
+    committed = generator.Values()
+    committed.num("CountTests", 5342, "constructed verifier test", volatile=True)
+    monkeypatch.setattr(generator, "GENERATED_DIR", tmp_path)
+    monkeypatch.setattr(generator, "sync_diagrams", lambda v, write: [])
+    monkeypatch.setattr(generator, "check_timing_receipt", lambda *args: [])
+    monkeypatch.setattr(generator, "check_volatile_display", lambda *args: [])
+    generator.write_outputs(committed, {})
+
+    assert generator.check_drift(committed, {}) == []
+
+    drifted = generator.Values()
+    drifted.num("CountTests", 5341, "constructed verifier test", volatile=True)
+    problems = generator.check_drift(drifted, {})
+    assert any("CountTests" in p for p in problems)
+
+    omitted = generator.Values()
+    assert generator.check_drift(omitted, {}) == []
