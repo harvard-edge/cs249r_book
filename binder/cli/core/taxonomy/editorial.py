@@ -137,7 +137,10 @@ def _update_reading_guide(doc: dict, change: dict) -> None:
         matches = [
             row for area in doc["areas"] for row in area["rows"] if row["id"] == ident
         ]
-        key = "book_chapters"
+        allowed = {"book_chapters", "definition", "includes", "excludes"}
+    elif collection == "gaps":
+        matches = [gap for gap in doc["gaps"] if gap["id"] == ident]
+        allowed = {"reason"}
     elif collection == "path_steps":
         path_id, _, subject = ident.partition("/")
         matches = [
@@ -147,35 +150,42 @@ def _update_reading_guide(doc: dict, change: dict) -> None:
             for step in path["steps"]
             if step["subject"] == subject
         ]
-        key = "why"
+        allowed = {"why"}
     else:
-        key = "symptoms_note"
-        matches = [doc["guides"]] if ident == key else []
+        allowed = {"symptoms_note"}
+        matches = [doc["guides"]] if ident == "symptoms_note" else []
 
     _require(len(matches) == 1, f"unknown or duplicate reading guide target {ident}")
     record = matches[0]
-    # Bind just the edited field. A guide note shares its parent with every path.
-    _require(
-        key in record and change["before"] == {key: record[key]},
-        f"stale baseline for {ident}",
-    )
     fields = change["fields"]
     _require(
-        isinstance(fields, dict) and set(fields) == {key} and fields != change["before"],
-        f"expected a correction to {key} on {ident}",
+        isinstance(fields, dict) and bool(fields) and set(fields) <= allowed,
+        f"unsupported reading guide correction for {ident}",
     )
-    value = fields[key]
-    if key == "book_chapters":
-        _require(
-            isinstance(value, list)
-            and bool(value)
-            and all(isinstance(v, str) and re.fullmatch(r"v[1-4]/[0-9]{2}", v) for v in value)
-            and len(value) == len(set(value)),
-            "expected distinct book chapter references",
-        )
-    else:
-        _require(isinstance(value, str) and bool(value.strip()), f"empty {key} on {ident}")
-    record[key] = deepcopy(value)
+    # Bind the exact fields being changed, including both sides of a scope correction.
+    _require(
+        fields.keys() <= record.keys()
+        and change["before"] == {key: record[key] for key in fields},
+        f"stale baseline for {ident}",
+    )
+    for key, value in fields.items():
+        _require(value != record[key], f"unchanged {key} on {ident}")
+        if key in {"book_chapters", "includes", "excludes"}:
+            _require(
+                isinstance(value, list)
+                and bool(value)
+                and all(isinstance(v, str) and v.strip() for v in value)
+                and len(value) == len({v.strip() for v in value}),
+                f"expected distinct entries for {key} on {ident}",
+            )
+            if key == "book_chapters":
+                _require(
+                    all(re.fullmatch(r"v[1-4]/[0-9]{2}", v) for v in value),
+                    "expected book chapter references",
+                )
+        else:
+            _require(isinstance(value, str) and bool(value.strip()), f"empty {key} on {ident}")
+    record.update(deepcopy(fields))
 
 
 def apply_review(doc: dict, review: dict) -> dict:
@@ -227,7 +237,7 @@ def apply_review(doc: dict, review: dict) -> dict:
             operation in {"update", "remove", "add", "retire"}, "unsupported operation"
         )
         collection, ident = change["collection"], change["id"]
-        reading = {"subjects", "path_steps", "guide_notes"}
+        reading = {"subjects", "gaps", "path_steps", "guide_notes"}
         _require(
             collection in {"concepts", "relationships"} | reading and isinstance(ident, str),
             "invalid record selector",
