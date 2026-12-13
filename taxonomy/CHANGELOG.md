@@ -6,6 +6,9 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (December 2026)
 
+- Connect the chapter inventory in all four volumes to field concepts and supporting sections through the [coverage ledger](coverage-ledger.yml). These are automated proposals for human review. The [lesson planning guide](README.md#planning-a-lesson) explains how to use them.
+- Distinguish batch formation from changes in batch membership, program goodput from statistical goodput, and a proposed action from the control input that takes effect. Refine subject boundaries and the reasons for open curriculum gaps. The [provenance record](provenance.yml) preserves the evidence and replayable changes.
+
 - Distinguish fleet productivity from a training run’s retained time, success on every trial from success on any trial, and the validity horizon of a belief from the age of its evidence. Each distinction links to a worked lesson. Backpropagation and affine quantization are searchable under their broader methods.
 - State when the relationships hold, especially for fairness criteria, collective communication, bounded waiting, cost per accepted task and schedulability. In the diagnostic diagrams, line styles identify the columns a link connects. The verb and condition explain the effect.
 - Refine reading links across the four volumes and add agent-specific readings at both ends of the agent learning path. The [editorial review](reviews/book-alignment/accepted-textbook-distinctions.json) records the evidence. Existing identities and historical evaluation labels remain unchanged.

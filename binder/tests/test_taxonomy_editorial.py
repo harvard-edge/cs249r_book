@@ -182,11 +182,13 @@ def test_entry_term_admission_requires_classification_and_preserves_evidence(exa
 
 @pytest.mark.parametrize("collection, ident, key, old, new", [
     ("subjects", "s", "book_chapters", ["v1/01"], ["v1/01", "v3/13"]),
+    ("gaps", "g", "reason", "Before", "After"),
     ("path_steps", "p/s", "why", "Before", "After"),
     ("guide_notes", "symptoms_note", "symptoms_note", "Before", "After"),
 ])
 def test_reading_corrections_bind_only_the_selected_field(example, collection, ident, key, old, new):
     doc, review = example
+    doc["gaps"] = [{"id": "g", "reason": "Before", "status": "candidate"}]
     doc["areas"] = [{"rows": [{"id": "s", "book_chapters": ["v1/01"]}]}]
     doc["guides"] = {"symptoms_note": "Before", "learning_paths": [
         {"id": "p", "steps": [{"subject": "s", "why": "Before"}]}
@@ -197,6 +199,7 @@ def test_reading_corrections_bind_only_the_selected_field(example, collection, i
     expected = deepcopy(doc)
     record = {
         "subjects": expected["areas"][0]["rows"][0],
+        "gaps": expected["gaps"][0],
         "path_steps": expected["guides"]["learning_paths"][0]["steps"][0],
         "guide_notes": expected["guides"],
     }[collection]
@@ -209,3 +212,28 @@ def test_reading_corrections_bind_only_the_selected_field(example, collection, i
                     {"terms": {}}, {"fields": {key: ["v1/03", "v1/03"]}}):
         with pytest.raises(ConceptGraphError):
             apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+
+
+def test_review_binds_both_sides_of_subject_scope(example):
+    doc, review = example
+    scope = {"definition": "Old scope", "includes": ["X"], "excludes": ["Y"]}
+    doc["areas"] = [{"rows": [{"id": "s", **scope}]}]
+    new = {"definition": "New scope", "includes": ["Y"], "excludes": ["X"]}
+    change = review["changes"][0]
+    change.update(collection="subjects", id="s", before=scope, fields=new,
+                  incident_relationships=[])
+    updated = apply_review(doc, review)
+    assert updated["areas"][0]["rows"][0] == {"id": "s", **new}
+    for invalid in (
+        {"before": {**scope, "includes": ["Stale"]}},
+        {"before": {"definition": "Old scope"}},
+        {"fields": {**new, "definition": "Old scope"}},
+        {"fields": {**new, "includes": ["Y", " Y "]}},
+        {"fields": {**new, "includes": []}},
+        {"fields": {**new, "excludes": [" "]}},
+        {"fields": {**new, "excludes": "X"}},
+        {"fields": {**new, "id": "other"}},
+    ):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+    assert doc["areas"][0]["rows"][0] == {"id": "s", **scope}

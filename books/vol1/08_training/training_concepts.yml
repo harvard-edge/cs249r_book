@@ -19,10 +19,8 @@ concept_map:
     - Batch size and convergence
     - Optimizer state and selection
   claims:
-    Batch size and convergence: A larger batch raises dense-layer arithmetic intensity and cuts synchronizations
-      per epoch, but beyond the critical batch size more examples per update stop reducing the updates needed to
-      reach a target loss, and the linear-scaling rule with warmup extends the useful range empirically rather
-      than guaranteeing convergence.
+    Batch size and convergence: At fixed epoch size, a larger global batch reduces updates per epoch, but beyond the critical batch
+      size it saves progressively fewer updates to target loss, even with learning-rate scaling and warmup.
     Training-time law: In the macroscopic D·A·M product form of the iron law, training work is about 6PD FLOPs (D tokens times 6P FLOPs per token) and run time is that work over peak rate times utilization,
       so every point of utilization recovered at constant power removes time, energy, and dollars in the same proportion,
       while memory sits outside the law as a feasibility constraint.
@@ -36,12 +34,12 @@ concept_map:
       bytes but leaves the 16 B/param static state unchanged, FP16 needs dynamic loss scaling to keep gradients
       above its normal floor while BF16 usually does not, and the speedup is bounded by the work that stays off
       the matrix units.
-    Checkpointing and accumulation: Activation checkpointing recomputes segment interiors to cut activation memory
-      from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation builds a large effective
-      batch from micro-batches that fit, reproducing the large-batch gradient only when losses are normalized consistently.
-    Profile to find the limiting term: Which technique helps depends on which resource is saturated, so the workflow
-      is timeline first, then hardware counters, then one targeted fix and a re-profile, feasibility comes before
-      speed, and a fix on a stage that is not the bottleneck buys nothing.
+    Checkpointing and accumulation: With evenly spaced checkpoints, recomputing segment interiors can reduce saved activation memory
+      from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation can reproduce
+      the full-batch gradient when per-example computations and loss weighting remain unchanged.
+    Profile to find the limiting term: After checking feasibility, use a timeline and hardware counters to locate the limiting resource,
+      apply one targeted fix, and profile again to see how much of the affected stage lay on the critical
+      path.
     Fine-tuning scope: 'Training scope decides which memory terms exist: full fine-tuning of an 8B model needs about
       128 GB of static state, while adapters such as LoRA shrink gradients and optimizer state to well under one
       percent of parameters, and activations still follow the backward path through every frozen layer.'
@@ -54,9 +52,9 @@ concept_map:
     Single-node data parallelism: Data parallelism replicates the model and averages gradients with AllReduce, whose
       per-device traffic depends on parameter count rather than batch, so splitting a fixed batch across one node's
       accelerators raises the share of unhidden synchronization unless it overlaps with backward.
-    Sharding within one node: When per-replica state does not fit, ZeRO stages shard optimizer state, then gradients,
-      then parameters across one node's accelerators, trading memory for communication, and layerwise model parallelism
-      pays a pipeline bubble unless micro-batches are pipelined.
+    Sharding within one node: When training state exceeds one accelerator’s memory, successive ZeRO stages shard optimizer state,
+      gradients, and parameters. Splitting layers across devices introduces pipeline bubbles that microbatching
+      can shrink.
     Training checkpoints: A training checkpoint saves persistent state (weights, master copy, optimizer moments)
       plus scheduler, RNG, data position, and scaler state for exact resume, and checkpoint cadence trades save
       stalls against replayed work, so fault tolerance is a throughput decision.
@@ -236,9 +234,9 @@ concept_map:
           which is what pushes a large model past one accelerator's memory.
       - chapter: 05_nn_computation
         concept: Training holds four kinds of state
-        quote: Training memory is weights plus gradients plus optimizer state plus saved activations, while inference
-          keeps only the weights and the largest adjacent pair of activation buffers, and raising the batch leaves
-          parameter state fixed while multiplying saved activations.
+        quote: Larger training batches increase saved activation memory without changing storage for weights,
+          gradients, or optimizer state, and the inference budget of weights plus the largest adjacent
+          buffer pair assumes a sequential network with no later consumers.
     - source: Mixed precision
       predicate: changes attainable precision-specific throughput in
       target:
@@ -276,9 +274,9 @@ concept_map:
           job and low for a data-starved one.
       - chapter: 12_benchmarking
         concept: Benchmark specification
-        quote: A claim becomes testable only when the benchmark fixes the input and output boundary, a quality
-          floor, the model and runtime, the metrics, an open-loop synchronized harness, and recorded run rules,
-          and a number reported without them cannot be reproduced or refuted.
+        quote: A reproducible benchmark fixes the workload boundary, quality floor, model, runtime, metrics,
+          and run rules and uses a timing harness that captures the intended work and matches the deployment's
+          arrival pattern.
 
   learner_graph:
     schema_version: 1
@@ -375,5 +373,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-training-scale-physical-ceiling-e06c
-        quote: larger batches stop reducing the number of updates needed to reach a target loss
+        quote: More replicas can still raise throughput in samples per second, but the extra samples needed
+          to reach the target can offset that gain.
     maps: []

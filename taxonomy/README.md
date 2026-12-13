@@ -15,6 +15,16 @@ The taxonomy organizes the engineering knowledge needed to construct, evaluate, 
 - **Contribute:** [Suggest a concept or correction](https://github.com/harvard-edge/cs249r_book/issues/new?template=taxonomy_feedback.yml), including the affected entry and supporting sources.
 - **Maintain:** Follow the [maintenance instructions](#maintaining-the-taxonomy). See [Architecture](ARCHITECTURE.md) for file ownership and code organization.
 
+## Planning a lesson
+
+Start with a decision the student should be able to make. Look up the relevant subject, check its inclusions and exclusions, and follow the relationships between the concepts. Read each relationship together with its condition. A useful exercise asks students to change one assumption and explain whether the conclusion still follows.
+
+For example, a serving lesson might ask how long the first request waits for a batch. **Request batching** explains why sharing work can raise throughput. **Dynamic batching** supplies a dispatch rule, such as a count or a timeout. **Continuous batching** lets the membership of a decoding batch change between iterations. A timeout can limit the wait to form a batch while every worker is busy. It cannot guarantee when a worker will start service.
+
+Use the [passage links](mlsysbook-alignment.yml) to find examples. Check the [chapter ledger](coverage-ledger.yml) for the claim’s label, its relationship to the field vocabulary, and the supporting section. Read the claim in the chapter’s concept map and the quotation in context before deciding how much a student has learned. A missing link can mean that the passage has yet to be indexed.
+
+The [coverage audit](../docs/CONCEPT_COVERAGE_AUDIT.md) explains how to inspect unresolved concepts and stale evidence. A current automated proposal still needs a human decision. Treat a proposed new concept as a question for review. A reusable method may deserve an entry, while a chapter-specific mnemonic can stay local.
+
 ## How this taxonomy is built
 
 We developed the taxonomy through an iterative synthesis of educational and technical sources. A field survey, an inventory of textbook topics, and a critique of the initial vocabulary informed its organizing framework. Coverage checks, relationship audits, and classification exercises then informed successive revisions.
@@ -40,6 +50,7 @@ See [Method](METHOD.md) for source selection, decision rules, development histor
 | [provenance.yml](provenance.yml) | Recorded changes and supporting evidence, tied to the canonical content |
 | [schema/](schema/) | Formal record definitions, controlled values, and validation rules |
 | [mlsysbook-alignment.yml](mlsysbook-alignment.yml) | Connections between concepts and textbook passages |
+| [coverage-ledger.yml](coverage-ledger.yml) | Chapter declarations, proposed matches, manuscript evidence, and review status |
 | [coverage/](coverage/), [agreement/](agreement/) | Recorded coverage and classification evaluations; interpretation and limitations are documented in [Method](METHOD.md) |
 | [reviews/](reviews/) | Editorial decisions, sources, and validation records |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
