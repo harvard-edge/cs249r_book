@@ -4,6 +4,7 @@ These packets document targeted review of the existing vocabulary. The packets r
 
 | Packet | Scope | Status |
 |---|---|---|
+| [Adoption and interoperability](adoption.md) | Generic relationships, search terms, and a trial MeSH mapping | Corrections applied, independent human review pending |
 | [Structured generation](structured-generation/REVIEW.md) | Constraints, decoding, sampling, validation, and stopping | Selected definition and edge boundary corrections applied; sampling conditions qualified; alias treatment remains open |
 | [Mechanism boundaries](mechanism-boundaries/REVIEW.md) | Sparse attention, memory coalescing, and interrupt latency | Sparse-attention and interrupt-latency corrections applied; combined memory entry deferred |
 | [Method variants](method-variants/REVIEW.md) | Conformal prediction, export, numerical formats, encoders, sharing, and vector indexes | Definition, alias, and condition corrections applied; export/JIT edge deferred |
