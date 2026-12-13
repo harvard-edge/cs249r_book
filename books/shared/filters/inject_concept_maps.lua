@@ -38,7 +38,7 @@ local function chapter_map(entry)
     .. [[
 <style>
 .chapter-concept-map { margin:1.4em 0; border:1px solid var(--bs-border-color,#dee2e6); border-left-width:3px; border-radius:.25rem; padding:.6em 1em }
-.chapter-concept-map summary { cursor:pointer }
+.chapter-concept-map summary { cursor:pointer; color:inherit }
 .chapter-concept-map > summary { font-weight:600; font-size:.95em }
 .chapter-concept-map > div, .chapter-map-lede { font-size:.9em }
 .chapter-map-row { display:flex; flex-wrap:wrap; gap:.2em 1em; justify-content:space-between; align-items:baseline }

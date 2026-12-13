@@ -76,7 +76,7 @@ window.MLSysVolume = (() => {
         <div class="connection-condition"><strong>When this applies</strong> · ${esc(edge.conditions)}</div>
         <div class="connection-actions">
           <span>Find on the map · ${term(local)} · ${term(other)}</span>
-          <a href="${esc(other.url)}" target="_blank" rel="noopener">Read the passage in ${esc(owner.title)} ↗</a>
+          <a href="${esc(other.url)}" target="_blank" rel="noopener">Read the passage in ${esc(owner.title)}&nbsp;↗</a>
         </div>
       </details>`;
     }
@@ -180,7 +180,12 @@ window.MLSysVolume = (() => {
         // labels readable and favors the concepts the chapter teaches.
         if (!autoFocused && chapter) {
           autoFocused = true;
-          setTimeout(() => $("focus-chapter").click(), 60);
+          setTimeout(() => {
+            // Do not override a connection the reader has already opened.
+            if (data === next && !$("chapter-context").querySelector(".chapter-question[open]")) {
+              $("focus-chapter").click();
+            }
+          }, 60);
         }
       },
     };
