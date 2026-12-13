@@ -3,7 +3,7 @@ number-offset: [11]
 quiz: ops_scale_quizzes.json
 concepts: ops_scale_concepts.yml
 engine: jupyter
-notation-local: [\AcceleratorEffectiveHourlyPrice, \AcceleratorSecondsPerQuery, \AcceleratorTargetQueryRate, \AlertFalsePositiveRate, \AllowedViolationFraction, \AnnualQueryVolume, \AvailabilityObjective, \BaselineConversionRate, \BaselineTrainingDuration, \CanaryStageDuration, \CanaryTrafficFraction, \ComparedPeriodAccuracy, \ControlConversionRate, \ControlSampleSize, \CostAnomalyScore, \CurrentPeriodCost, \CurrentWallClockTime, \DataEgressCost, \DataPipelineProcessingCost, \EgressPrice, \ElectricityPrice, \EngineerHourlyCost, \ExperimentCount, \ExperimentUserIndex, \ExposedUnitCount, \FailureOverheadFraction, \FalseDiscoveryRateTarget, \FeatureCount, \FeatureFreshnessLatency, \FeatureRetentionWindow, \FeatureUpdateInterval, \FeatureUpdateLag, \FeatureUpdateTimestamp, \FreshnessObjective, \IntraClusterCorrelation, \IterationCost, \LatencyObjective, \MeanClusterSize, \MonitoredMetric, \MonitoredMetricMean, \MonitoredMetricStandardDeviation, \MonthlyOptimizationSavings, \NeighborUserIndex, \ObservedViolationFraction, \OptimizationBreakevenTime, \OptimizationImplementationCost, \OrderedTestRank, \PerExperimentComputeCost, \PerExperimentEngineeringCost, \PerTestSignificanceLevel, \PlatformResourceCapacity, \PlatformResourceIndex, \PlatformTotalCost, \PlatformUtilization, \PooledConversionRate, \PotentialOutcome, \PreviousPeriodCost, \ProcessedDataVolume, \ProcessingPrice, \ProductionModelCount, \ProductionOnlyFailureCount, \QualityObjective, \RandomizationClusterCount, \ResourceUtilization, \SavedEngineeringTime, \ShadowOnlyFailureCount, \SloVector, \SourceEventTime, \StoragePrice, \TestFamilySize, \TransferredDataVolume, \TreatedNeighborFraction, \TreatmentAssignment, \TreatmentConversionRate, \TreatmentSampleSize, \UserConnectionSet, \VersionSkewBound]
+notation-local: [\AcceleratorEffectiveHourlyPrice, \AcceleratorSecondsPerQuery, \AcceleratorTargetQueryRate, \AlertFalsePositiveRate, \AllowedViolationFraction, \AnnualQueryVolume, \AvailabilityObjective, \BaselineConversionRate, \BaselineTrainingDuration, \CanaryStageDuration, \CanaryTrafficFraction, \ComparedPeriodAccuracy, \ControlConversionRate, \ControlSampleSize, \CostAnomalyScore, \CurrentPeriodCost, \CurrentWallClockTime, \DataEgressCost, \DataPipelineProcessingCost, \EgressPrice, \ElectricityPrice, \EngineerHourlyCost, \ExperimentCount, \ExposedUnitCount, \FailureOverheadFraction, \FalseDiscoveryRateTarget, \FeatureCount, \FeatureFreshnessLatency, \FeatureRetentionWindow, \FeatureUpdateInterval, \FeatureUpdateLag, \FeatureUpdateTimestamp, \FreshnessObjective, \IntraClusterCorrelation, \IterationCost, \LatencyObjective, \MeanClusterSize, \MonitoredMetric, \MonitoredMetricMean, \MonitoredMetricStandardDeviation, \MonthlyOptimizationSavings, \ObservedViolationFraction, \OptimizationBreakevenTime, \OptimizationImplementationCost, \OrderedTestRank, \PerExperimentComputeCost, \PerExperimentEngineeringCost, \PerTestSignificanceLevel, \PlatformResourceCapacity, \PlatformResourceIndex, \PlatformTotalCost, \PlatformUtilization, \PooledConversionRate, \PreviousPeriodCost, \ProcessedDataVolume, \ProcessingPrice, \ProductionModelCount, \ProductionOnlyFailureCount, \QualityObjective, \ResourceUtilization, \SavedEngineeringTime, \ShadowOnlyFailureCount, \SloVector, \SourceEventTime, \StoragePrice, \TestFamilySize, \TransferredDataVolume, \TreatmentConversionRate, \TreatmentSampleSize, \VersionSkewBound]
 ---
 
 # ML Operations at Scale {#sec-ops-scale}
@@ -2074,103 +2074,13 @@ The sequential probability ratio test, the classic design, updates a likelihood 
 
 A valid stopping rule still rests on the independence and stationarity assumptions behind these formulas, and production tests can violate both. Carryover occurs when treatment changes behavior after exposure ends, so a design that reassigns users must account for that persistence. Novelty can make early responses differ from later behavior, and no fixed number of weeks guarantees that the effect has settled, so observation windows must cover the relevant behavioral cycles and outcome delays. Surrogate metrics such as clicks can also move in a different direction from long-term objectives such as retention and revenue, which is why a release gate pairs the short-term surrogate with guardrail metrics that may require longer observation. Interference between users is the most consequential violation for social and marketplace products, because it biases the estimated effect itself rather than only its variance.
 
-### SUTVA violations and network effects {#sec-ml-operations-scale-sutva-violations-network-effects-2252}
+#### Network and cross-experiment interference {#sec-ml-operations-scale-sutva-violations-network-effects-2252}
 
-When User A on a social platform receives better content recommendations from a treatment model and shares those posts with friends in the control group, User B's engagement rises even though User B never received the new algorithm. The control condition becomes contaminated through the natural mechanics of a networked product, violating the assumption behind the preceding sample-size and significance calculations that one user's treatment assignment does not change another user's outcome.
-
-The stable unit treatment value assumption (SUTVA)\index{SUTVA!definition} requires well-defined treatment versions and no interference between units [@rubin1980randomization]. Its no-interference component says that user $\ExperimentUserIndex$'s outcome $\PotentialOutcome_{\ExperimentUserIndex}(\TreatmentAssignment)$ depends on their own assignment $\TreatmentAssignment$, not on other users' assignments. Versioned releases address the treatment-definition requirement; network interactions challenge the second requirement. Ignoring those interactions can bias the effect estimate used for a deployment decision [@hudgens2008toward; @eckles2017design].
-
-Interference can travel through direct connections, shared markets, or geographic and temporal spillovers. A treated user may share recommended content with control users, changing their outcomes even though they never receive the new ranker. A ridesharing incentive may change driver supply and wait times for both groups. Local merchant recommendations may redirect traffic from neighboring areas assigned to control. In these examples, independent user assignment remains possible, but each user's assignment no longer describes all the treatment exposure affecting that user's outcome. The direction and size of the resulting bias depend on the interaction and the effect being estimated.
-
-#### Quantifying SUTVA violations {#sec-ml-operations-scale-quantifying-sutva-violations-e04e}
-
-Grouping connected users into randomized clusters changes the precision calculation as well as the exposure pattern. For clusters of equal or similar size with a common within-cluster outcome correlation, @eq-sutva-vif gives a planning approximation for variance inflation relative to independent observations:
+When treated users on a social platform or shared marketplace spill engagement or supply changes over to control users, they violate the stable unit treatment value assumption (SUTVA)\index{SUTVA!definition} [@rubin1980randomization], biasing the observed lift even before sample size is calculated [@hudgens2008toward; @eckles2017design]. Mitigating that spillover shifts assignment from individual users to graph clusters, switchback time blocks, or geographic markets, which inflates variance relative to independent observations according to the cluster design effect (@eq-sutva-vif):
 
 $$\text{DEFF} \approx 1 + (\MeanClusterSize- 1)\IntraClusterCorrelation$$ {#eq-sutva-vif}
 
-where $\MeanClusterSize$ is the average cluster size and $\IntraClusterCorrelation$ is the intra-cluster correlation of outcomes (how similar outcomes are within connected user groups). Multiplying an independent-observation sample plan by this factor approximates the additional observations needed under those assumptions. Unequal cluster sizes and the chosen estimator require a more specific precision analysis. This variance adjustment does not identify or remove bias from interference across clusters.
-
-#### Network effect bias in social recommendation {#sec-ml-operations-scale-worked-example-network-effect-bias-social-recommendation-3de0}
-
-To see how unadjusted interference biases a naive comparison, suppose an illustrative social platform tests a new feed ranking algorithm. Individual user randomization assigns 50 percent of users to treatment.
-
-Experimental setup:
-
-- 10 million users, average 150 connections each
-- Outcome: daily engagement minutes
-
-With independent 50 percent assignment, a typical control user's 150 connections split roughly evenly between arms, so almost every control user is exposed to treatment through dozens of treated neighbors.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ NETWORK EFFECT BIAS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: SUTVA sensitivity scenario in
-# │          @sec-ml-operations-scale-worked-example-network-effect-bias-social-recommendation-3de0.
-# │ Goal:    Show how interference between treatment and control understates a
-# │          social recommender's measured effect.
-# │ Show:    The measured and adjusted effects in minutes and percent, and the
-# │          control-group inflation.
-# │ How:     Subtract control from treatment engagement before and after
-# │          adjusting the control; compute the cluster design effect. The
-# │          unexposed control is assumed, not estimated.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_percent, fmt_time
-
-class NetworkEffectBias:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    treatment_min = 45.2
-    control_min = 43.8
-    adjusted_control_min = 42.3
-    rho = 0.15
-    cluster_size_m = 1.4
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    measured_effect = treatment_min - control_min
-    measured_pct = measured_effect / control_min
-    true_effect = treatment_min - adjusted_control_min
-    true_pct = true_effect / adjusted_control_min
-    inflation_min = control_min - adjusted_control_min
-    deff = 1 + (cluster_size_m - 1) * rho
-    deff_inflation_pct = deff - 1
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(measured_effect - 1.4) < 0.05 and abs(true_effect - 2.9) < 0.05, "Effect drift")
-    check(abs(deff - 1.06) < 0.005, f"DEFF {deff} drift")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    measured_min_str = fmt_time(measured_effect, 'minute', precision=1, commas=False, style='word')
-    measured_pct_str = fmt_percent(measured_pct, precision=1, commas=False, style='prose')
-    true_min_str = fmt_time(true_effect, 'minute', precision=1, commas=False, style='word')
-    true_pct_str = fmt_percent(true_pct, precision=1, commas=False, style='prose')
-    inflation_min_str = fmt_time(inflation_min, 'minute', precision=1, commas=False, style='word')
-```
-
-Naive analysis results:
-
-- Treatment group: 45.2 minutes average
-- Control group: 43.8 minutes average
-- Measured effect: +`{python} NetworkEffectBias.measured_min_str` (+`{python} NetworkEffectBias.measured_pct_str`)
-
-Network analysis confirms that control users have on average about half of their connections in treatment. Those treated connections share algorithmically boosted content that control users see, inflating control group engagement. The observed data cannot say by how much, because almost no control user is unexposed. The sensitivity analysis therefore supplies the missing quantity as an explicit assumption, an unexposed control mean of 42.3 minutes:
-
-- Adjusted control baseline: 42.3 minutes (what control would show without spillover)
-- Contrast against the assumed baseline: +`{python} NetworkEffectBias.true_min_str` (+`{python} NetworkEffectBias.true_pct_str`)
-- Under this assumption, spillover inflated control by `{python} NetworkEffectBias.inflation_min_str`, halving the measured effect
-
-The assumed counterfactual is not identified by the observed group means or the connection count. Estimating an exposure-specific effect requires an explicit exposure mapping, assignment probabilities, sufficient probability of each exposure, and an estimator matched to those choices. The arithmetic shows how a plausible spillover assumption can change the interpretation of an experiment. It does not recover a known true effect, and a design effect for cluster randomization is a separate variance calculation that cannot correct interference bias.
-
-#### Detection strategies {#sec-ml-operations-scale-detection-strategies-dc16}
-
-Network-exposure diagnostics test for evidence of interference. Ego-network analysis summarizes each control user's treated neighbors as $\TreatedNeighborFraction_{\ExperimentUserIndex} = |\{\NeighborUserIndex\in \UserConnectionSet_{\ExperimentUserIndex} : \TreatmentAssignment_{\NeighborUserIndex} = 1\}| / |\UserConnectionSet_{\ExperimentUserIndex}|$, where $\UserConnectionSet_{\ExperimentUserIndex}$ is the recorded connection set for control user $\ExperimentUserIndex$ and $\TreatmentAssignment_{\NeighborUserIndex}$ is peer $\NeighborUserIndex$'s treatment assignment. Correlation between control outcomes and $\TreatedNeighborFraction_{\ExperimentUserIndex}$ motivates investigation, but graph structure and user differences can also explain it. Comparisons between high- and low-exposure control cohorts therefore require an assignment design and analysis that address those differences. Temporal analysis adds evidence about when effects appear, without by itself distinguishing contagion from a shared external trend. These diagnostics make the interference assumption testable within the observed graph and exposure definition; a null result does not prove that all spillover is absent.
-
-#### Mitigation approaches {#sec-ml-operations-scale-mitigation-approaches-dc04}
-
-When SUTVA violations are detected, four experimental designs modify assignment to address distinct interference paths, each demanding an exposure model tailored to its randomization unit. In graph cluster randomization, treatment is assigned at the community level rather than to individual users. Graph partitioning algorithms like Louvain or spectral clustering seek groups with dense internal connections and sparse cross-cluster edges. Whether that grouping sufficiently limits cross-arm interaction must be measured on the resulting partition. Assignment now operates over $\RandomizationClusterCount$ clusters, so precision depends on the number of independent assignment units, cluster sizes, within-cluster correlation, and remaining spillovers.
-
-Ego-exclusion designs instead filter the analyzed cohort by discarding users whose network exposure crosses a safety threshold. Restricting evaluation to control users with minimal treatment connections (such as $\TreatedNeighborFraction_{\ExperimentUserIndex} < 0.05$) reduces measured interference, but it cannot guarantee an uncontaminated baseline. Under uniform random assignment, a highly active user with hundreds of connections has a treated-neighbor fraction tightly concentrated around the global treatment share and almost never falls below 0.05, whereas an isolated user with only one or two connections frequently has zero treated peers. Conditioning on low network exposure therefore strips high-degree, high-activity users out of the control cohort and introduces severe selection bias unless the analysis reweights or matches across node degree.
-
-For marketplace dynamics where network connections cannot be partitioned cleanly, switchback experiments alternate treatment and control over time blocks within the selected market or population. This reduces simultaneous cross-arm interaction within that unit, but outcomes can carry over between blocks; the analysis must account for persistence and time trends. Geo-based experiments instead randomize spatial units such as cities, while monitoring cross-boundary travel and shared supply. Choosing the unit trades interference control against the number of independent comparisons and the observation time needed for adequate precision.
-
-The chosen design determines the infrastructure needed to support its claims. Graph-based assignment needs maintained topology and cluster records; a switchback needs an auditable schedule and outcome timing; an exposure-specific estimator needs the peer-assignment information its exposure model uses. Analysis must respect the randomization unit, and monitoring must track the spillovers that could invalidate the comparison. The sensitivity example shows why this work can matter: under its stated assumption, spillover halves the observed lift. The platform must estimate the relevant effect before treating that observed contrast as evidence for or against promotion.
+where $\MeanClusterSize$ is the average cluster size and $\IntraClusterCorrelation$ is the within-cluster outcome correlation. Larger clusters reduce cross-arm contamination at the cost of fewer independent assignment units and longer experiment durations.
 
 Fleet experimentation must also budget interference across concurrent experiments, not only between users inside one test [@kohavi2020trustworthy]. When many teams evaluate candidate models simultaneously on the same serving surface, independent hashing across orthogonal traffic layers lets unrelated experiments each receive 100 percent of eligible traffic without shrinking one another's arrival rate, provided their treatments do not interact across layers. Experiments that modify coupled models, shared features, or competing ranking stages violate that independence and must instead share a mutually exclusive traffic domain, where each user enters at most one experiment at a time. Partitioning a domain trades traffic share directly against sample-collection time. Dividing eligible traffic evenly among four mutually exclusive experiments gives each one quarter of the arrival rate and quadruples the duration needed to collect the per-variant sample of @eq-ops-scale-ab-sample-size. The platform therefore budgets cross-experiment interference explicitly like sample size, using the model dependency graph to decide which releases can overlap in orthogonal layers and which must divide a mutually exclusive domain.
 
@@ -3293,62 +3203,15 @@ However, raw utilization is incomplete. The scheduler already separates allocate
 ↩ The allocated, compute, and productive utilization tiers are established in @sec-fleet-orchestration-resource-accounting.
 :::
 
-#### GPU cluster efficiency {#sec-ml-operations-scale-worked-example-gpu-cluster-efficiency-87b0}
+Converting a utilization gap into a platform investment decision combines two earlier layers: @sec-fleet-orchestration-cost-optimization prices idle GPU-hours and states when recovered capacity becomes cash versus served queue value, while @sec-performance-engineering-goodput-boundaries attributes input stalls, communication waits, and failed-job rework to the layer that caused them. At the portfolio level, @eq-platform-utilization aggregates those weighted utilization tiers across pools so platform engineering can test whether a shared pipeline or scheduler fix pays back its annual operating cost.
 
-```{python}
-#| echo: false
-#| label: gpu-cluster-efficiency
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPU CLUSTER EFFICIENCY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: GPU cluster efficiency worked example and its checkpoint in
-# │          @sec-ml-operations-scale-worked-example-gpu-cluster-efficiency-87b0.
-# │ Goal:    Daily spend and busy-capacity value before and after a repair.
-# │ Show:    The chargeback rate, the daily spend, and the busy-capacity value
-# │          at 65% and 80% utilization, with their equations.
-# │ How:     Multiply GPUs, hours, and the internal chargeback rate from
-# │          Infrastructure.Pricing.Fleet; scale by utilization.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Infrastructure
-from mlsysim.core.units import USD, hour
-from mlsysim.fmt import check, fmt, fmt_math, fmt_percent, fmt_usd
+::: {#chk-ops-scale-gpu-cluster-efficiency .callout-checkpoint title="Platform utilization and break-even"}
 
-class GpuClusterEfficiency:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    n_gpus = 100  # scenario assumption
-    util_before = 0.65  # scenario assumption: measured compute utilization
-    util_after = 0.80  # scenario assumption: after data-loading repair
-    rate = Infrastructure.Pricing.Fleet.InternalChargebackPerHour.rate.to(USD / hour).magnitude
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    daily_spend = n_gpus * 24 * rate
-    useful_before = daily_spend * util_before
-    useful_after = daily_spend * util_after
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(useful_before < useful_after < daily_spend, "Busy-capacity value must stay below the fixed bill")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    rate_usd_str = fmt_usd(rate, precision=2, commas=False)
-    rate_per_hour_usd_str = fmt_usd(rate, precision=2, commas=False, per="GPU-hour")
-    daily_spend_usd_per_day_str = fmt_usd(daily_spend, precision=0, per="day")
-    useful_before_usd_per_day_str = fmt_usd(useful_before, precision=0, per="day")
-    util_before_pct_str = fmt_percent(util_before, precision=0, commas=False, style="prose")
-    util_after_pct_str = fmt_percent(util_after, precision=0, commas=False, style="prose")
-    n_gpus_str = fmt(n_gpus, precision=0, commas=False)
-    spend_eq_math = fmt_math(rf"{n_gpus} \times 24 \times {rate_usd_str} = {fmt_usd(daily_spend, precision=0)}/\text{{day}}")
-    before_eq_math = fmt_math(rf"{n_gpus} \times 24 \times {util_before} \times {rate_usd_str} = {fmt_usd(useful_before, precision=0)}/\text{{day}}")
-    after_eq_math = fmt_math(rf"{n_gpus} \times 24 \times {util_after:.2f} \times {rate_usd_str} = {fmt_usd(useful_after, precision=0)}/\text{{day}}")
-```
+Apply @eq-platform-utilization and platform ROI accounting across a multi-pool fleet:
 
-To see why raw utilization must be separated from those quality and cost dimensions, consider a platform that operates a `{python} GpuClusterEfficiency.n_gpus_str`-GPU training cluster with average GPU utilization of `{python} GpuClusterEfficiency.util_before_pct_str`, memory utilization of 80 percent, four-hour average queue waits, and an internal chargeback rate of `{python} GpuClusterEfficiency.rate_per_hour_usd_str`, the price the platform bills teams for each GPU-hour. Memory occupancy and compute utilization alone do not identify the bottleneck. Profiling must separate input stalls, communication, kernel inefficiency, and scheduling gaps, and queue waits may reflect burst arrivals or placement constraints rather than insufficient aggregate capacity. Busy time is also not useful work. The cluster costs `{python} GpuClusterEfficiency.spend_eq_math` at the chargeback rate, and its busy share, `{python} GpuClusterEfficiency.before_eq_math`, is only an upper bound on the value of its useful output. Busy accelerators can still run jobs that later fail, repeat work lost after a checkpoint, or stall inside a step. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges each of those losses to the layer that caused it.
-
-Suppose profiling attributes the idle time to input stalls and a data-loading repair raises busy time to `{python} GpuClusterEfficiency.util_after_pct_str`, `{python} GpuClusterEfficiency.after_eq_math`, with throughput validated at the same quality target. The fixed cluster bill does not change; whether the recovered capacity becomes cash, by avoiding a purchase, or value, by serving queued work, follows the utilization valuation of @sec-fleet-orchestration-cost-optimization. Scheduling and capacity planning then address the remaining queue pressure.
-
-::: {#chk-ops-scale-gpu-cluster-efficiency .callout-checkpoint title="The annual cost of GPU cluster underutilization"}
-
-Use daily cluster spend (`{python} GpuClusterEfficiency.daily_spend_usd_per_day_str`) and busy-capacity value, utilization times spend and an upper bound on useful work (`{python} GpuClusterEfficiency.useful_before_usd_per_day_str` at `{python} GpuClusterEfficiency.util_before_pct_str` utilization), to extend the analysis to annual scale and compare against the platform ROI argument.
-
-- [ ] **Underutilization cost**: calculate the annual cost of underutilization for the `{python} GpuClusterEfficiency.n_gpus_str`-GPU cluster at `{python} GpuClusterEfficiency.util_before_pct_str` utilization, the cost after optimization to `{python} GpuClusterEfficiency.util_after_pct_str`, and the annual value of recovered capacity. State when that value would become cash savings.
+- [ ] **Capacity-weighted aggregation**: explain why @eq-platform-utilization weights each resource pool by capacity rather than averaging utilization percentages equally across small dev pools and large production training clusters.
 - [ ] **Queue dynamics**: Little's law, established in @sec-inference-scale-physics-batching-efficiency-curve-021c, holds for any stable queue, rather than serving requests alone. Applied to the training-job queue, the average number of jobs waiting equals the job arrival rate times the average queue wait. Calculate the job arrival rate for a 4-hour average wait with 100 jobs in queue and explain what additional job-size, service-time, and arrival-pattern measurements are needed to choose expansion or utilization optimization.
-- [ ] **Savings vs. platform**: compare the annual recovered-capacity value from cluster optimization to the \$2M/year platform investment scenario. Holding the utilization gain and chargeback rate fixed, determine the GPU count where annual recovered-capacity value equals that investment, and state what must happen for the capacity value to become cash savings.
+- [ ] **Platform break-even**: compare an annual recovered-capacity value against a \$2M/year platform investment scenario. Holding a utilization gain and internal chargeback rate fixed, determine how the break-even GPU count scales with the gain, and state what must happen for recovered capacity to become cash savings rather than merely absorbed demand.
 
 :::
 
@@ -4649,7 +4512,6 @@ class PlanningThroughputScenario:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_flops_str = fmt_sci_flops(total_flops * flop, precision=2)
     mfu_pct_str = fmt_percent(mfu, precision=0, commas=False, style='prose')
-    h100_peak_tflop_per_s_str = fmt_flop_rate(h100_peak_flops, unit=TFLOPs / second, precision=0, commas=False)
     per_gpu_sustained_tflop_per_s_str = fmt_flop_rate(per_gpu_sustained_flops, unit=TFLOPs / second, precision=1, commas=False)
     gpus_str = fmt_count(gpus, label="GPU")
     ideal_days_str = fmt_int(round(ideal_days), commas=False)
@@ -4719,94 +4581,6 @@ For the `{python} InfraFrontierTcoPlanningRecap.frontier_params_b_str` training 
 
 The plan's `{python} RackPowerPlanningRecap.plan_racks_str` racks draw approximately `{python} RackPowerPlanningRecap.plan_power_mw_str` under the rack accounting boundary of @sec-compute-power-wall, and its three-year cost and cloud alternative are those of the running cluster in @sec-ml-operations-scale-tco-breakdown, where ownership pays only if utilization stays high beyond the initial training run. Procurement and facility schedules must be confirmed against available capacity. A three-month initial deployment is feasible only if its hardware and facility resources are already available within that window; it cannot be inferred from a longer procurement lead time.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ INFRASTRUCTURE PLANNING EXERCISE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The planning exercise in @sec-ml-operations-scale-planning.
-# │ Goal:    State the inputs of the 70B infrastructure planning exercise.
-# │ Show:    Model size, token budget, schedule, power envelope, MFU, PUE,
-# │          non-GPU overhead, and cloud and node prices.
-# │ How:     Read Llama 2 70B from Models, MFU from Literature, PUE and prices
-# │          from Infrastructure; the rest are scenario assumptions.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_params, fmt_percent, fmt_power, fmt_time, fmt_tokens, fmt_usd
-
-class InfraPlanningExercise:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _plan_model = Models.Language.Llama2_70B
-    tokens_t = 1
-    weeks = 4
-    power = 2 * MW
-    pue = Infrastructure.FacilityCooling.StateOfArt.pue
-    non_gpu_overhead_pct = 50
-    cloud_gpu_hour_usd = Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate.to(USD / hour).magnitude
-    node_price_usd = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate.to(USD).magnitude
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    params_b = round(_plan_model.parameters.to(Bparam).magnitude)
-    mfu_pct = round(Literature.Training.MfuHigh * 0.9 * 100)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the values are stated inputs with no derived claim.
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    params_b_str = fmt_params(_plan_model.parameters, scale="B", precision=0, commas=False)
-    tokens_t_str = fmt_tokens(tokens_t * TRILLION, scale="T", precision=0, commas=False)
-    weeks_str = fmt_time(weeks, 'week', precision=0, commas=False, style='word')
-    power_mw_str = fmt_power(power, unit=MW, precision=0, commas=False)
-    mfu_pct_str = fmt_percent(mfu_pct / 100, precision=0, commas=False, style='prose')
-    pue_str = fmt(pue, precision=1, commas=False)
-    non_gpu_overhead_pct_str = fmt_percent(non_gpu_overhead_pct / 100, precision=0, commas=False, style='prose')
-    cloud_gpu_hour_usd_str = fmt_usd(
-        cloud_gpu_hour_usd,
-        precision=0,
-        commas=False,
-        per="GPU-hour",
-    )
-    node_price_usd_str = fmt_usd(node_price_usd, precision=0)
-```
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ H100 FP8 PEAK (PLANNING EXERCISE RECAP)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The planning exercise in @sec-ml-operations-scale-planning.
-# │ Goal:    Restate the H100's FP8 peak rate for the infrastructure planning
-# │          exercise.
-# │ Show:    The H100 FP8 peak in TFLOP/s.
-# │ How:     Format Hardware.Cloud.H100.compute.precision_flops['fp8'].
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_flop_rate
-
-class NodeCapacityScenarioSecComputeTcoRecap:
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No separate loads: OUTPUT reads the registry field directly.
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats the registry field directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: a registry field is displayed without arithmetic.
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_fp8_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.precision_flops['fp8'], unit=TFLOP / second, precision=0, commas=False)
-```
-
-::: {#chk-ops-scale-infrastructure-planning-exercise .callout-checkpoint title="Infrastructure planning exercise"}
-
-A team needs to train a `{python} InfraPlanningExercise.params_b_str`-parameter model on `{python} InfraPlanningExercise.tokens_t_str` tokens within `{python} InfraPlanningExercise.weeks_str`, with H100 GPUs at `{python} NodeCapacityScenarioSecComputeTcoRecap.h100_fp8_tflop_per_s_str` FP8 peak (`{python} InfraPlanningExercise.mfu_pct_str` MFU), the headline basis that the worked plan above set aside, and a `{python} InfraPlanningExercise.power_mw_str` facility power ceiling.
-
-- [ ] **GPU sizing**: determine the minimum number of GPUs needed to complete training within `{python} InfraPlanningExercise.weeks_str` for a compute budget of $6 \times 70 \times 10^9 \times 10^{12} = 4.2 \times 10^{23}$ FLOPs.
-- [ ] **Power headroom**: evaluate sufficiency of the `{python} InfraPlanningExercise.power_mw_str` power budget, assuming PUE `{python} InfraPlanningExercise.pue_str`, `{python} H100TdpExerciseRecap.tdp_w_str` per GPU, and `{python} InfraPlanningExercise.non_gpu_overhead_pct_str` overhead for non-GPU components.
-- [ ] **Cost comparison**: estimate the training-run cost at `{python} InfraPlanningExercise.cloud_gpu_hour_usd_str` in the cloud vs. `{python} InfraPlanningExercise.node_price_usd_str` per 8-GPU node on premises.
-- [ ] **Precision basis**: repeat the GPU sizing on the BF16/FP16 planning peak of `{python} PlanningThroughputScenario.h100_peak_tflop_per_s_str` used in the worked plan, explain why the two GPU counts differ, and state which basis a procurement plan should use unless the training recipe has been validated in FP8.
-
-:::
-
 #### Capacity lead time as operational risk {#sec-ml-operations-scale-procurement}
 
 The economics of ML infrastructure are not purely about hardware specifications and electricity rates. Capacity lead time is itself an operational risk: a platform that cannot acquire, reserve, or free capacity quickly enough may miss model launches, delay rollback-safe migrations, or run without the headroom needed for incident response.
@@ -4847,6 +4621,58 @@ class InfraFrontierTcoProcureRecap:
 ```
 
 Hardware access becomes part of the deployment schedule for the `{python} InfraFrontierTcoProcureRecap.frontier_params_b_str` model as well. An illustrative `{python} InfraFrontierTcoDeprecRecap.cluster_gpus_str`-H100 allocation represents approximately `{python} InfraFrontierTcoDeprecRecap.hardware_capex_round_usd_str` in node hardware under the `{python} InfraFrontierTcoDeprecRecap.node_price_usd_str`-per-8-GPU-node assumption established in @sec-ml-operations-scale-build-vs-buy, but the operational risk extends beyond the purchase price alone. If the allocation arrives a quarter late, the platform may lack capacity for fine-tuning, shadow traffic, canary expansion, or rollback-safe serving during the model launch window. Capacity planning is therefore a reliability control rather than a procurement function alone.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAPACITY LEAD-TIME PLANNING EXERCISE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The capacity-planning checkpoint in
+# │          @sec-ml-operations-scale-procurement.
+# │ Goal:    State the model, schedule, and cloud/on-prem pricing inputs for
+# │          the capacity-lead-time planning exercise.
+# │ Show:    Model size, token budget, schedule, and cloud and node prices.
+# │ How:     Read Llama 2 70B from Models and pricing from Infrastructure.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_params, fmt_time, fmt_tokens, fmt_usd
+
+class InfraPlanningExercise:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _plan_model = Models.Language.Llama2_70B
+    tokens_t = 1
+    weeks = 4
+    cloud_gpu_hour_usd = Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate.to(USD / hour).magnitude
+    node_price_usd = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate.to(USD).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: formats exercise inputs directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the values are stated inputs with no derived claim.
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    params_b_str = fmt_params(_plan_model.parameters, scale="B", precision=0, commas=False)
+    tokens_t_str = fmt_tokens(tokens_t * TRILLION, scale="T", precision=0, commas=False)
+    weeks_str = fmt_time(weeks, 'week', precision=0, commas=False, style='word')
+    cloud_gpu_hour_usd_str = fmt_usd(
+        cloud_gpu_hour_usd,
+        precision=0,
+        commas=False,
+        per="GPU-hour",
+    )
+    node_price_usd_str = fmt_usd(node_price_usd, precision=0)
+```
+
+::: {#chk-ops-scale-infrastructure-planning-exercise .callout-checkpoint title="Capacity planning under lead time"}
+
+Assume the pod-sizing method of @sec-compute-pod sizes a `{python} InfraPlanningExercise.params_b_str`-parameter training run over `{python} InfraPlanningExercise.tokens_t_str` tokens in `{python} InfraPlanningExercise.weeks_str` at a given GPU count and rack power envelope. Evaluate the operational delivery plan across lead time, phasing, and economics:
+
+- [ ] **Critical path**: with 6--12-month silicon delivery running concurrently against a 12--30-month substation and facility build, identify which prerequisite sets the launch date and explain what capital is stranded if orders are misaligned.
+- [ ] **Phased commissioning**: design a two-wave rollout so an early wave validates the distributed-training stack and cooling path before the remaining racks arrive, and state what early-wave tests cannot prove about full-load operation.
+- [ ] **Slippage and release headroom**: trace how a one-quarter hardware delivery slip erodes fine-tuning, shadow-traffic, canary-expansion, and rollback headroom during the planned launch window, and specify one contingency (modular colocation or temporary cloud burst).
+- [ ] **Cost comparison**: compare the training-run cost at `{python} InfraPlanningExercise.cloud_gpu_hour_usd_str` in the cloud against `{python} InfraPlanningExercise.node_price_usd_str` per 8-GPU node on premises, stating what post-run utilization and facility readiness assumptions determine which option wins.
+
+:::
 
 ### ML systems TCO framework {#sec-ml-operations-scale-ml-systems-tco-framework-b980}
 

@@ -3,7 +3,7 @@ number-offset: [7]
 quiz: training_quizzes.json
 concepts: training_concepts.yml
 engine: jupyter
-notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \ClusterNodeCount, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostPower, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StandardNormalCumulativeDistribution, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TensorCoreAccumulatorMatrix, \TensorCoreLeftInput, \TensorCoreOutputMatrix, \TensorCoreRightInput, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroMatrix]
+notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroMatrix]
 ---
 
 # Model Training {#sec-model-training}
@@ -885,55 +885,7 @@ Matrix multiplication's dominance also explains the shape of training hardware. 
 ↪ Why accelerators devote their silicon to dense matrix units, and how those units are fed, is developed in @sec-hardware-acceleration-compute-units-execution-models-f406.
 :::
 
-Matrix multiplications dominate training compute, but neural networks require more than linear transformations. Between each layer's matrix operations, activation functions introduce the nonlinearity that enables networks to learn complex patterns. These functions appear computationally trivial compared to matrix multiplication, yet their implementation characteristics affect training efficiency in ways that matter at scale.
-
-#### Activation functions {#sec-model-training-activation-functions-faa7}
-
-@Sec-neural-computation-nonlinear-activation-functions-38bc established what sigmoid, tanh, ReLU\index{ReLU!hardware efficiency}, and softmax compute, why the S-curves saturate, and why a ReLU comparison costs far less silicon than an exponential. At training scale, what matters is that their arithmetic rarely sets throughput\index{Activation function!training efficiency}. A standalone elementwise activation performs only 1 to 4 FLOPs per element while moving 8 bytes (an FP32 read and write), roughly $0.125\text{--}0.5\text{ FLOP/byte}$, so its latency is set by memory bandwidth\index{Memory bandwidth!activation function bottleneck} rather than by which function it computes. GPT-2's activation, the Gaussian Error Linear Unit (GELU)\index{GELU}, shows what remains of the arithmetic choice, an exact form against a cheaper approximation.
-
-```{python}
-#| echo: false
-#| label: gpt2-gelu-bridge
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-2 GELU ACTIVATION—BRIDGE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: GELU Activation Function callout
-# │          (@psp-training-gpt-2-gelu-activation-function).
-# │ Goal:    Bridge class-level values to module-level exports
-# │ Show:    Nothing; this cell holds no code.
-# │ How:     No computation; the callout reads values from earlier classes.
-# │ Note:    Empty bridge cell; a candidate for removal.
-# └─────────────────────────────────────────────────────────────────────────────
-```
-
-::: {#psp-training-gpt-2-gelu-activation-function .callout-perspective title="The GELU activation choice"}
-
-Beyond the foundational activation functions (Sigmoid, Tanh, ReLU), modern architectures increasingly adopt smoother alternatives. GPT-2 uses a GELU activation [@radford2019language], the Gaussian Error Linear Unit introduced by @hendrycks2016gaussian and often implemented with the common tanh-based approximation from that formulation. Its exact definition is:
-$$
-\text{GELU}(\ActivationInput) = \ActivationInput\cdot \StandardNormalCumulativeDistribution(\ActivationInput) = \ActivationInput\cdot \frac{1}{2}\left[1 + \text{erf}\left(\frac{\ActivationInput}{\sqrt{2}}\right)\right]
-$$
-where $\StandardNormalCumulativeDistribution(\ActivationInput)$ is the cumulative distribution function of the standard normal distribution.
-
-GELU scales each input smoothly instead of cutting it off at zero as ReLU does. For training cost, what matters is that it is an elementwise operation like any other activation.
-
-Exact GELU uses `erf`, while common implementations use a tanh-based approximation such as @lst-gelu-approx. The approximation changes arithmetic cost and introduces a small numerical difference from the exact function. Its end-to-end cost depends mainly on whether the compiler fuses the activation into the preceding matrix multiplication, which removes the memory round-trip that dominates a standalone activation kernel.
-
-:::
-
-::: {#lst-gelu-approx lst-cap="**GELU Approximation**: Fast approximation avoids expensive erf() computation while preserving activation properties."}
-
-```{.python}
-# Fast GELU approximation used in production systems
-# Avoids expensive erf() computation while
-# preserving activation properties
-gelu_approx = (
-    0.5 * x * (1 + tanh(sqrt(2 / pi) * (x + 0.044715 * x**3)))
-)
-```
-
-:::
-
-Forward-pass matrix multiplications dominate floating-point operations, while activation functions stress memory bandwidth. Transforming these forward activations into model convergence requires propagating error gradients backward through the graph to update parameter tensors. That optimization step introduces state storage, update scheduling, and numerical stability constraints that govern training efficiency.
+Matrix multiplications dominate training FLOPs, whereas the nonlinear activation functions placed between layers (such as ReLU and GPT-2's GELU, established in @sec-neural-computation-nonlinear-activation-functions-38bc) rarely set arithmetic throughput. A standalone elementwise activation performs only 1 to 4 FLOPs per element while moving 8 bytes in FP32 ($0.125\text{--}0.5\text{ FLOP/byte}$), so its latency is bounded by memory bandwidth unless the framework fuses it into the preceding matrix kernel (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8). Transforming those forward activations into model convergence requires propagating error gradients backward through the graph to update parameter tensors, introducing optimizer state storage, update scheduling, and numerical stability constraints that govern training efficiency.
 
 ::: {.column-margin .margin-pointer}
 ↩ The memory wall that bounds elementwise activation kernels, and kernel fusion as the framework's response to it, are established in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8.
@@ -1303,85 +1255,11 @@ To attribute a memory saving to the optimizer, hold the model, batch size, preci
 
 The framework's learning rate scheduling\index{Learning rate scheduling!definition}\index{Learning rate!scheduling}\index{Learning rate!warmup}\index{Learning rate!cosine decay} hook changes the optimizer's trajectory without adding per-parameter state. It adjusts the learning rate $\LearningRate$ during training, letting the system shape convergence behavior while leaving the underlying optimizer equations intact. A common shape, used in the GPT-2 configuration above, first raises the rate from near zero over the opening steps (warmup), because full-size steps taken while the weights are freshly initialized and Adam's moment estimates are still unreliable can destabilize training. It then lowers the rate gradually, often along a cosine curve, so that late updates settle into a low-loss region instead of overshooting it.
 
-Schedules such as cosine annealing\index{Cosine annealing!learning rate schedule} [@loshchilov2017sgdr], exponential decay, or step-wise reductions implement that trajectory by changing the step size over time. A scheduler tracks lightweight scalar state (current step, epoch, warmup phase) that must be serialized into checkpoints alongside optimizer states to resume the schedule (@sec-model-training-training-state-checkpoints-5b3e). Reproducing the training trajectory also requires the relevant random-number and data-position state and compatible execution settings. This separation lets the systems engineer combine base optimization algorithms (SGD, Adam) with scheduling strategies (cosine annealing, linear warmup) without modifying the underlying tensor update rules.
-
-#### Time to target quality {#sec-model-training-time-to-quality}
-
-A faster update is valuable only if the recipe reaches the required validation quality sooner. Optimizer state and numerical precision affect the price of each update, while the optimizer and schedule affect how many updates the run needs. Both quantities enter a time-to-target decision.
+Schedules such as cosine annealing\index{Cosine annealing!learning rate schedule} [@loshchilov2017sgdr], exponential decay, or step-wise reductions implement that trajectory by changing the step size over time. A scheduler tracks lightweight scalar state (current step, epoch, warmup phase) that must be serialized into checkpoints alongside optimizer states to resume the schedule (@sec-model-training-training-state-checkpoints-5b3e). Reproducing the training trajectory also requires the relevant random-number and data-position state and compatible execution settings. Because a faster per-step recipe still loses if its optimizer or schedule needs more steps to reach the target validation loss, comparing training recipes requires measuring total wall-clock time to target quality—the formal training-benchmark metric developed in @sec-benchmarking-time-throughput-1252.
 
 ::: {.column-margin .margin-pointer}
 ↪ Time to target quality as a formal benchmark metric is developed in @sec-benchmarking-time-throughput-1252.
 :::
-
-```{python}
-#| echo: false
-#| label: training-time-to-quality-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TIME TO QUALITY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-training-time-to-quality in
-# │          @sec-model-training-time-to-quality.
-# │ Goal:    Compare complete training recipes at the same validation target.
-# │ Show:    A faster step can lose once steps to target and evaluation are
-# │          counted.
-# │ How:     Time to target = steps x step time + evaluation time for two
-# │          hypothetical recipes; the break-even step count solves for equal
-# │          totals.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import second, minute
-from mlsysim.fmt import fmt, fmt_count, fmt_time, check
-
-class TrainingQualityComparison:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Explicit hypothetical scenario inputs
-    steps_a = 6000
-    steps_b = 10000
-    step_a = 2 * second
-    step_b = 1.5 * second
-    evaluation_a = 600 * second
-    evaluation_b = 600 * second
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    training_a = steps_a * step_a
-    training_b = steps_b * step_b
-    target_a = training_a + evaluation_a
-    target_b = training_b + evaluation_b
-    break_even_steps_b = ((target_a - evaluation_b) / step_b).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(step_b < step_a, "Recipe B must have the faster step.")
-    check(target_b > target_a, "Extra steps must reverse the step-time ranking.")
-    check(break_even_steps_b * step_b + evaluation_b == target_a, "Break-even budget must match total time.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    steps_a_str = fmt_count(steps_a, commas=True)
-    steps_b_str = fmt_count(steps_b, commas=True)
-    step_a_str = fmt_time(step_a, second, precision=0, commas=False)
-    step_b_str = fmt_time(step_b, second, precision=1, commas=False)
-    training_a_str = fmt_time(training_a, minute, precision=0, commas=False)
-    training_b_str = fmt_time(training_b, minute, precision=0, commas=False)
-    evaluation_a_str = fmt_time(evaluation_a, minute, precision=0, commas=False)
-    evaluation_b_str = fmt_time(evaluation_b, minute, precision=0, commas=False)
-    target_a_str = fmt_time(target_a, minute, precision=0, commas=False)
-    target_b_str = fmt_time(target_b, minute, precision=0, commas=False)
-    break_even_steps_str = fmt_count(break_even_steps_b, commas=True)
-```
-
-Consider two precision-and-optimizer recipes for the same model, dataset, effective batch, machine, and validation target, both of which fit in memory. @Tbl-training-time-to-quality supplies hypothetical observations for the first evaluation at which each meets the target and calculates the total elapsed time from them.
-
-| **Quantity**                            |                      **Recipe A**                     |                      **Recipe B**                     |
-|:----------------------------------------|:-----------------------------------------------------:|:-----------------------------------------------------:|
-| End-to-end update time                  |    `{python} TrainingQualityComparison.step_a_str`    |    `{python} TrainingQualityComparison.step_b_str`    |
-| Updates to the same validation target   |    `{python} TrainingQualityComparison.steps_a_str`   |    `{python} TrainingQualityComparison.steps_b_str`   |
-| Update time $\times$ update count       |  `{python} TrainingQualityComparison.training_a_str`  |  `{python} TrainingQualityComparison.training_b_str`  |
-| Separate evaluation and checkpoint time | `{python} TrainingQualityComparison.evaluation_a_str` | `{python} TrainingQualityComparison.evaluation_b_str` |
-| Total time to accepted checkpoint       |   `{python} TrainingQualityComparison.target_a_str`   |   `{python} TrainingQualityComparison.target_b_str`   |
-
-: **Illustrative Time-to-Quality Comparison**: Step durations, target-reaching update counts, and evaluation/checkpoint overhead are supplied observations for a hypothetical workload, not benchmark results. Totals multiply updates by end-to-end step time and add overhead excluded from that step time. {#tbl-training-time-to-quality tbl-colwidths="[54,23,23]"}
-
-Recipe A reaches the target sooner because at Recipe B's shorter step duration, Recipe B would tie A's total time only if it reached the target at `{python} TrainingQualityComparison.break_even_steps_str` updates under the stated overhead, and its assumed `{python} TrainingQualityComparison.steps_b_str` updates exceed that budget. On the same allocated machine, shorter total time also means fewer billed accelerator-hours.
-
-A profile measures the cost of an update; validation measures how many updates the required quality takes. Comparing optimizers, precision, or batch schedules requires both measurements under a common acceptance criterion.
 
 Optimizer rules specify how parameters move once gradient vectors are in hand, yet computing those gradients dominates both arithmetic and memory in a billion-parameter network. The mechanics of gradient generation, rather than the optimizer update itself, therefore govern the training memory budget and step time.
 
@@ -2796,17 +2674,15 @@ To avoid starving the accelerator, the average preprocessing service time per ba
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FORWARD PASS DIMENSIONS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: §Forward Pass (Compute Operations), §Backward Pass (bwd dims).
+# │ Context: §Forward and backward pass (wave quantization & SM granularity).
 # │
-# │ Goal: Provide layer dimensions, convolution parameters, H100 SM count,
-# │       and backward-pass dimension strings.
-# │ Show: Matrix operation sizes, H100 SM wave granularity anchor, and
-# │       backward-pass tensor shapes.
-# │ How:  Architectural dimensions, registry SM count, derived fmt_math strings.
+# │ Goal: Provide dense-layer dimensions and H100 SM count anchor.
+# │ Show: Matrix operation sizes and H100 SM wave granularity.
+# │ How:  Architectural dimensions and registry SM count.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
-from mlsysim.fmt import fmt, fmt_count, fmt_flops, fmt_math, check, MarkdownStr
+from mlsysim.fmt import fmt, fmt_count, fmt_flops, fmt_math, check
 
 class TrainingDimensions:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2815,64 +2691,26 @@ class TrainingDimensions:
     layer_batch = 64
     h100_sm_count = Hardware.Cloud.H100.compute.sm_count
 
-    # Convolution parameters
-    conv_batch = 64
-    conv_h = 224
-    conv_w = 224
-    conv_c = 3
-    conv_k = 7
-    conv_filters = 64
-
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     layer_macs_m = layer_dim_h * layer_dim_w * layer_batch / MILLION
     layer_flops_m = 2 * layer_macs_m
-    conv_spatial = conv_h - conv_k + 1
-    conv_ops_per_pos = conv_k * conv_k * conv_c
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(conv_ops_per_pos == 147, f"7x7x3 conv MACs should be 147, got {conv_ops_per_pos}")
     check(h100_sm_count == 132, f"Reference H100 should have 132 SMs, got {h100_sm_count}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Formatted Outputs—layer + conv
     layer_batch_str = fmt(layer_batch, precision=0, commas=False)
     layer_macs_str = fmt_count(layer_macs_m * MILLION, scale="million", scale_style="word", precision=1, commas=False, label="MAC")
     layer_mflop_str = fmt_flops(layer_flops_m * MFLOPs, unit=MFLOPs, precision=1, commas=False)
     h100_sm_count_str = fmt(h100_sm_count, precision=0, commas=False)
-    conv_ops_per_pos_str = fmt_count(
-        conv_ops_per_pos,
-        precision=0,
-        commas=False,
-        label="multiply-accumulate operation",
-        plural_label="multiply-accumulate operations",
-    )
-    conv_filters_str = fmt(conv_filters, precision=0, commas=False)
-
-    # MD Math strings
     layer_dims_math = fmt_math(f"{layer_dim_h} \\times {layer_dim_w}")
-    conv_input_dims_math = fmt_math(f"{conv_batch} \\times {conv_h} \\times {conv_w} \\times {conv_c}")
-    conv_kernel_dims_math = fmt_math(f"{conv_k} \\times {conv_k}")
-    conv_spatial_dims_math = fmt_math(f"{conv_spatial} \\times {conv_spatial}")
-    buffer_dims_math = fmt_math(f"1024\\times 1024")
-
-    # Backward-pass dimension strings
 ```
 
 ### Forward and backward pass {#sec-model-training-forward-pass-9695}
 
-The operation counts in @sec-model-training-matrix-operations-1f21 become a scheduling problem\index{Forward pass!compute operations}\index{Forward pass!memory management} once a prepared batch reaches the forward pass: the runtime must launch kernels with enough parallel work, stage their operands, and keep the values required by backward execution.
+The operation counts in @sec-model-training-matrix-operations-1f21 become a scheduling problem\index{Forward pass!compute operations}\index{Forward pass!memory management} once a prepared batch reaches the forward pass: the runtime must launch kernels with enough parallel work, stage their operands, and keep the values required by backward execution. A dense layer with dimensions `{python} TrainingDimensions.layer_dims_math` at batch `{python} TrainingDimensions.layer_batch_str` supplies `{python} TrainingDimensions.layer_macs_str` (`{python} TrainingDimensions.layer_mflop_str`), and kernels partition each matrix product into fixed-size tiles scheduled in waves across a GPU's streaming multiprocessors (SMs, such as the `{python} TrainingDimensions.h100_sm_count_str` SMs on an H100; @sec-hardware-acceleration-evolution-simd-simt-architectures-e1fd; @sec-hardware-acceleration-tiling-principle). When a tile count lands slightly past a wave boundary, **wave quantization**\index{Wave quantization!accelerator utilization}\index{Wave quantization!tail effects}\index{Batch size!hardware alignment} leaves most SMs idle during the trailing wave, so aligning batch, sequence, and hidden dimensions with kernel tile sizes avoids tail penalties.
 
-#### Compute operations {#sec-model-training-compute-operations-83ee}
-
-A dense layer's FLOP count\index{Matrix multiplication!dense operations} is already fixed by its input width, output width, and batch size. Its execution time also depends on how that work fills the accelerator. A layer with dimensions of `{python} TrainingDimensions.layer_dims_math` at batch `{python} TrainingDimensions.layer_batch_str` supplies `{python} TrainingDimensions.layer_macs_str`, or `{python} TrainingDimensions.layer_mflop_str`; the kernel must divide this work among execution units without leaving a mostly empty final wave, a last round of work that occupies only a few of the execution units while the rest sit idle.
-
-Kernels partition each matrix product into fixed-size tiles and schedule thread blocks across a GPU's streaming multiprocessors (SMs), the replicated compute cores whose execution model and tiling mechanics are developed in @sec-hardware-acceleration-evolution-simd-simt-architectures-e1fd and @sec-hardware-acceleration-tiling-principle. Because hardware dispatches thread blocks in full-chip waves (for example, multiples of the `{python} TrainingDimensions.h100_sm_count_str` SMs on an H100), a tile count that lands slightly past a wave boundary triggers wave quantization\index{Wave quantization!accelerator utilization}\index{Wave quantization!tail effects}\index{Batch size!hardware alignment}, leaving most SMs idle while the trailing wave completes. Aligning batch, sequence, and hidden dimensions with the kernel's tile size and SM wave granularity avoids these tail penalties, though profiling must verify the actual mapping because real kernels assign many threads to each sample rather than one sample per thread.
-
-Beyond dense matrix multiplication, distinct neural architectures introduce specialized computational patterns. Convolutional networks\index{Convolution!computational cost}, for instance, slide spatial filters across multichannel input tensors. Consider an input tensor of dimensions `{python} TrainingDimensions.conv_input_dims_math` (batch size $\times$ height $\times$ width $\times$ channels) processed by `{python} TrainingDimensions.conv_kernel_dims_math` kernels. Each position requires `{python} TrainingDimensions.conv_ops_per_pos_str`, and with `{python} TrainingDimensions.conv_filters_str` filters operating across the `{python} TrainingDimensions.conv_spatial_dims_math` output positions of a convolution with stride 1 and no padding, the arithmetic work reaches hundreds of millions of multiply-accumulate operations per image. ResNet-50's own first layer uses a stride of 2, which shrinks its output to 112 by 112, the size the memory analysis below uses. Accelerators usually execute these convolutions on the same matrix-multiply units as dense layers, after rearranging the input so that each filter application becomes part of one large matrix product.
-
-The other operator families impose different scheduling constraints. Attention\index{Attention mechanism!similarity computation} alternates batched matrix products with row-wise reductions, while normalization requires statistics before normalized outputs can be produced. The arithmetic-intensity analysis in @sec-model-training-arithmetic-intensity-training-bottlenecks-4446 explains their traffic cost; the runtime must additionally respect these reduction dependencies and choose which intermediates can remain inside a fused kernel.
-
-Optimized operator libraries such as cuDNN\index{cuDNN!optimized implementations} [@chetlur2014cudnn] implement multiple computational algorithms for each layer type, dynamically selecting among them based on tensor dimensions, scratchpad memory limits, and hardware capabilities. For convolution, cuDNN weighs the extra workspace memory each algorithm needs against the arithmetic it saves [@nvidia2023cudnn896]. These hardware utilization patterns reinforce the coupling between batch size and hardware efficiency established in @sec-model-training-gradientbased-optimization-methods-9798: larger batch sizes saturate accelerator compute units and amortize memory transfers, but increase intermediate activation storage.
+Convolutional layers lower onto the same matrix-multiply engines as dense layers (@sec-network-architectures-core-computational-primitives-b853), while attention\index{Attention mechanism!similarity computation} and normalization interleave batched GEMMs with row-wise reductions that constrain kernel fusion. Optimized operator libraries such as cuDNN\index{cuDNN!optimized implementations} [@chetlur2014cudnn] select among candidate algorithms for each layer shape by trading extra scratchpad workspace memory against arithmetic savings [@nvidia2023cudnn896]. These execution constraints reinforce the batch-size coupling of @sec-model-training-gradientbased-optimization-methods-9798: larger batches saturate SM waves and amortize memory transfers, while expanding intermediate activation storage.
 
 #### Memory management {#sec-model-training-memory-management-c1ec}
 
@@ -4560,65 +4398,38 @@ Realizing these speedups requires empirical profiling rather than assuming autom
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-model-training-mixedprecision-hardware-support-d7c1 and
 # │          @tbl-hw-precision-strategy.
-# │ Goal:    H100 peak throughput and bandwidth for hardware-support prose.
-# │ Show:    H100 FP32, FP16, and FP8 peaks, HBM bandwidth, the FP16:FP32 and
-# │          FP8:FP16 ratios, and the bandwidth FP32 would need if every FLOP
-# │          fetched fresh data.
-# │ How:     Registry H100 peaks and bandwidth; ratios of peaks; demand = FP32
-# │          peak x 4 bytes per FLOP.
+# │ Goal:    H100 FP16 and FP8 peaks for format-support prose and table.
+# │ Show:    H100 FP16 and FP8 peak rates and their ratio.
+# │ How:     Registry H100 peaks and their ratio.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
-from mlsysim.core.units import TFLOP, TFLOPs, PFLOP, PFLOPs, GB, TB, second
-
-from mlsysim.fmt import check, fmt_bandwidth, fmt_flop_rate, fmt_multiple
+from mlsysim.core.units import TFLOP, PFLOP, second
+from mlsysim.fmt import check, fmt_flop_rate, fmt_multiple
 
 class MixedPrecisionHardwareDetail:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_h100 = Hardware.Cloud.H100
-
-    h100_flops_fp32 = h_h100.compute.precision_flops["fp32"]
-    h100_bw = h_h100.memory.bandwidth
     h100_flops_fp16 = h_h100.compute.peak_flops
     h100_flops_fp8 = h_h100.compute.precision_flops["fp8"]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    h100_fp16_speedup = (h_h100.compute.peak_flops / h100_flops_fp32).to("").magnitude
     h100_fp8_speedup_vs_fp16 = (h100_flops_fp8 / h100_flops_fp16).to("").magnitude
-    # FP32 peak TFLOP/s × 4 bytes/FLOP → TB/s if every FLOP needs fresh data
-    fp32_bw_demand = h100_flops_fp32 * BYTES_FP32 / flop
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(14 <= h100_fp16_speedup <= 16, f"H100 FP16:FP32 peak ratio should be about 15x, got {h100_fp16_speedup:.1f}")
     check(1.9 <= h100_fp8_speedup_vs_fp16 <= 2.1, f"H100 FP8:FP16 peak ratio should be about 2x, got {h100_fp8_speedup_vs_fp16:.1f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_fp32_tflop_per_s_str = fmt_flop_rate(h100_flops_fp32, unit=TFLOP / second, precision=0, commas=False)
-    h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_flops_fp16, unit=TFLOP / second, precision=0, commas=False)
-    h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
-    h100_fp16_speedup_mult_str = fmt_multiple(round(h100_fp16_speedup), precision=0, commas=False)
     h100_fp8_tflop_per_s_str = fmt_flop_rate(h100_flops_fp8, unit=TFLOP / second, precision=0, commas=True)
     h100_fp16_pflop_per_s_str = fmt_flop_rate(h100_flops_fp16, unit=PFLOP / second, precision=2, commas=False)
     h100_fp8_pflop_per_s_str = fmt_flop_rate(h100_flops_fp8, unit=PFLOP / second, precision=2, commas=False)
     h100_fp8_speedup_vs_fp16_mult_str = fmt_multiple(round(h100_fp8_speedup_vs_fp16), precision=0, commas=False)
-    fp32_bw_demand_tb_per_s_str = fmt_bandwidth(fp32_bw_demand, unit=TB / second, precision=0, commas=False)
 ```
 
 #### Mixed-precision hardware support {#sec-model-training-mixedprecision-hardware-support-d7c1}
 
-Specialized matrix execution units deliver the wall-clock speedup of mixed precision by spending fewer bits per operand. Accelerators pair these low-precision multiply units with higher-precision accumulation registers to maintain numerical stability during dense matrix reductions.
+Specialized matrix execution units such as Tensor Cores\index{Tensor Core!mixed precision acceleration} deliver the wall-clock speedup of mixed precision by pairing low-precision multiplies with FP32 accumulation registers, while halving operand width from 32 bits to 16 bits cuts HBM byte traffic in half for memory-bound elementwise and normalization kernels (@sec-hardware-acceleration-tensor-cores-771f; @sec-hardware-acceleration-roofline-model-42ff). Realized end-to-end training speedups sit below peak Tensor Core ratios because non-matrix kernels, communication collectives, loss scaling, and optimizer updates remain in the step.
 
-The Volta-generation Tensor Cores\index{Tensor Core!mixed precision acceleration} introduced earlier in this section perform $4{\times}4$ matrix multiply-accumulate\index{Tensor Core!matrix multiply-accumulate} operations in a single clock cycle, a datapath that @sec-hardware-acceleration-tensor-cores-771f examines in detail. For FP16 inputs, a single Tensor Core executes:
-$$
-\TensorCoreOutputMatrix= \TensorCoreLeftInput\times \TensorCoreRightInput+ \TensorCoreAccumulatorMatrix$$
-where $\TensorCoreLeftInput$ and $\TensorCoreRightInput$ are FP16 inputs and $\TensorCoreAccumulatorMatrix$ and $\TensorCoreOutputMatrix$ may use FP32 accumulation. Higher-precision accumulation reduces rounding error, although it does not eliminate numerical error or cancellation.
-
-Hardware peak specifications define the theoretical ceiling on this acceleration. The reference H100\index{H100} exposes `{python} MixedPrecisionHardwareDetail.h100_fp32_tflop_per_s_str` of FP32 throughput on standard CUDA cores and `{python} MixedPrecisionHardwareDetail.h100_fp16_tflop_per_s_str` of dense FP16 or BF16 Tensor Core throughput, a `{python} MixedPrecisionHardwareDetail.h100_fp16_speedup_mult_str` peak ratio. These figures represent hardware ceilings rather than end-to-end training guarantees: matrix multiplications map directly to Tensor Cores, but data movement, non-Tensor-Core kernels, communication, loss scaling, and optimizer updates remain. While the batched matrix multiplication $\AttentionQueryMatrix\AttentionKeyMatrix^T$ in transformer self-attention ($2 \times \BatchSize\times \AttentionHeadCount \times \SequenceLength^2 \times \AttentionHeadDimension$ FLOPs) maps directly to these tensor units, Amdahl's law dictates that the remaining memory-bound elementwise operations, communication collectives, and optimizer updates bound the realized end-to-end speedup.
-
-Microarchitecture generation also determines whether a pipeline must run the dynamic loss-scaling loop of @sec-model-training-loss-scaling-f9f5. Volta and Turing Tensor Cores support only FP16, so unscaled gradients risk subnormal flushing to zero\index{FP16!subnormal flushing}. On Google TPUs and on NVIDIA GPUs from Ampere (A100) onward, native Brain Float 16 (BF16)\index{BF16!dynamic range preservation}\index{BF16!hardware support} Tensor Core paths preserve FP32's normal exponent range (@tbl-precision-comparison), avoiding loss scaling while still relying on FP32 accumulation registers to limit rounding error. NVIDIA's Hopper architecture (H100) adds FP8\index{FP8!hardware acceleration} Tensor Core paths for 8-bit floating-point values at about `{python} MixedPrecisionHardwareDetail.h100_fp8_speedup_vs_fp16_mult_str` the FP16/BF16 rate (`{python} MixedPrecisionHardwareDetail.h100_fp8_pflop_per_s_str` on H100 dense vs. `{python} MixedPrecisionHardwareDetail.h100_fp16_pflop_per_s_str` for FP16 dense, without sparsity); FP8's two bit layouts and the per-tensor scaling they require are developed in @sec-model-compression-numerical-format-comparison-8fa2.
-
-In addition to accelerating compute-bound matrix operations, reduced precision relieves memory bandwidth bottlenecks by altering operational arithmetic intensity. On modern accelerators, large matrix multiplications reside in the compute-bound regime of the roofline model, whereas elementwise operations (such as bias additions, layer normalization, and residual connections) reside firmly in the memory-bound regime. On the H100, arithmetic capability far outruns memory bandwidth because its HBM3 bus supplies `{python} MixedPrecisionHardwareDetail.h100_bw_gb_per_s_str`, whereas sustaining its `{python} MixedPrecisionHardwareDetail.h100_fp32_tflop_per_s_str` of FP32 throughput without operand reuse would demand `{python} MixedPrecisionHardwareDetail.fp32_bw_demand_tb_per_s_str` if every FLOP required fresh data from memory. Although operand reuse reduces actual traffic for dense matrix multiplications, operations with low arithmetic intensity remain bandwidth-limited.
-
-For memory-bound kernels, execution time is determined by bytes transferred across the memory bus rather than arithmetic clock cycles. Converting 32-bit operands to 16-bit FP16 or BF16 halves the byte volume transferred across the HBM bus, doubling the theoretical throughput of memory-bound operations even without engaging Tensor Cores. Realized bandwidth gains depend on cache hit rates, kernel fusion, and format conversion costs.
+Microarchitecture generation also determines whether a training recipe must run the dynamic loss-scaling loop of @sec-model-training-loss-scaling-f9f5. Volta and Turing Tensor Cores support only FP16, so unscaled gradients risk subnormal flushing to zero\index{FP16!subnormal flushing}. On Google TPUs and on NVIDIA GPUs from Ampere (A100) onward, native Brain Float 16 (BF16)\index{BF16!dynamic range preservation}\index{BF16!hardware support} Tensor Core paths preserve FP32's normal exponent range (@tbl-precision-comparison), avoiding loss scaling while still relying on FP32 accumulation registers to limit rounding error. NVIDIA's Hopper architecture (H100) adds FP8\index{FP8!hardware acceleration} Tensor Core paths for 8-bit floating-point values at about `{python} MixedPrecisionHardwareDetail.h100_fp8_speedup_vs_fp16_mult_str` the FP16/BF16 rate (`{python} MixedPrecisionHardwareDetail.h100_fp8_pflop_per_s_str` on H100 dense vs. `{python} MixedPrecisionHardwareDetail.h100_fp16_pflop_per_s_str` for FP16 dense, without sparsity); FP8's two bit layouts and the per-tensor scaling they require are developed in @sec-model-compression-numerical-format-comparison-8fa2.
 
 @Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework, and @lst-autocast-usage places both in the training loop. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch. The FP16 path enables gradient scaling, and the BF16 path disables it.
 
@@ -5854,69 +5665,66 @@ These strategies are older than deep learning. Training platforms\index{Training
 
 Inside a single server, adding accelerators forces a choice between replicating weights across devices and partitioning the model, and it introduces synchronization overhead that can dominate training time. The stage interfaces formalized in @sec-ml-workflow-stage-interface-specification-ae3c still govern what each part of the system may assume of the others.
 
-Not all workloads benefit equally from adding GPUs. Adding accelerators helps only until communication and synchronization consume the time saved. @Fig-communication-tax charts this scaling decay on a log-log speedup plot up to 256 GPUs, contrasting ideal linear scaling against compute-bound (ResNet), balanced (a large language model (LLM) over NVLink), and communication-bound regimes. In this fixed-fraction model, even unlimited parallel compute leaves the non-scaling fraction of the original runtime, so the limiting speedup is its reciprocal, the Amdahl bound formalized in @sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28.
+Not all workloads benefit equally from adding GPUs inside a node. Adding accelerators helps only until exposed gradient-synchronization traffic consumes the time saved, a ceiling bounded by Amdahl's law (@sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28). @Fig-communication-tax charts single-node scaling from 1 to 8 GPUs using the Ring AllReduce factor $2(\AcceleratorCount - 1)/\AcceleratorCount$ of @eq-training-ring-allreduce, contrasting ideal linear scaling against compute-bound (NVLink), balanced (NVLink with moderate overlap), and interconnect-limited (PCIe) single-node regimes.
 
-::: {#fig-communication-tax fig-env="figure" fig-pos="htb" fig-cap="**Communication Overhead**: An Amdahl-style model compares ideal linear scaling against workloads with varying non-scaling communication and synchronization fractions. Real communication overhead scales dynamically with device count, network topology, message size, and overlap efficiency." fig-alt="Log-log plot of modeled speedup versus GPU count. Ideal linear scaling is compared with three curves that use progressively larger non-scaling communication fractions."}
+::: {#fig-communication-tax fig-env="figure" fig-pos="htb" fig-cap="**Single-Node Communication Overhead**: Modeled strong scaling across 1 to 8 GPUs on a single server, where exposed Ring AllReduce traffic grows as $2(\\AcceleratorCount - 1)/\\AcceleratorCount$ relative to per-GPU compute. Faster intra-node interconnects (NVLink) and backward-pass communication overlap keep scaling closer to linear than PCIe-limited configurations." fig-alt="Line plot of modeled speedup versus GPU count from 1 to 8 GPUs. Ideal linear scaling reaches 8x, while NVLink compute-bound, NVLink balanced, and PCIe interconnect-limited curves fall progressively below linear due to exposed Ring AllReduce overhead."}
 
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION TAX (FIGURE)
+# │ SINGLE-NODE COMMUNICATION TAX (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-communication-tax—scaling efficiency vs communication
+# │ Context: @fig-communication-tax—single-node 1–8 GPU scaling vs. Ring
+# │          AllReduce communication overhead.
 # │
-# │ Goal: Plot effective throughput vs GPU count for compute-bound, balanced,
-# │       and bandwidth-bound workloads; show communication tax shaded region.
-# │ Show: Log-log axes; ideal linear vs three r-values; speedup = N/(1+(N-1)*r).
-# │ How: N = [1..256]; fill_between for tax region; book_style.setup_plot().
-# │ Provenance: Modeled Amdahl strong-scaling curves N / (1 + (N - 1) * r) via
-# │   mlsysim.physics.calc_strong_scaling_speedup for assumed serial fractions r in {0, 0.05, 0.15, 0.40}.
-# │
+# │ Goal: Plot effective speedup across 1, 2, 4, and 8 GPUs on one node.
+# │ Show: Linear axes (1–8 GPUs); ideal vs. exposed Ring AllReduce ratio.
+# │ How:  Speedup(N) = N / (1 + alpha * 2*(N-1)/N * N) for exposed-comm ratios
+# │       alpha in {0.0, 0.015, 0.045, 0.12} under Ring AllReduce scaling.
+# │ Provenance: Modeled single-node strong-scaling curves grounded in Ring
+# │   AllReduce 2*(N-1)/N traffic scaling on 1–8 GPUs.
 # └─────────────────────────────────────────────────────────────────────────────
-# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Plot effective throughput vs GPU count for compute-bound, balanced,
 import numpy as np
 from binder.tools.figures import style as book_style
-from mlsysim.physics import calc_strong_scaling_speedup
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 
-# —Plot: The communication tax ---
-
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-N = np.array([1, 2, 4, 8, 16, 32, 64, 128, 256])
+N = np.array([1, 2, 4, 8])
+
+def ring_strong_speedup(n_gpu, exposed_ratio):
+    """Strong-scaling speedup with exposed Ring AllReduce fraction at fixed global batch."""
+    comm_factor = 2.0 * (n_gpu - 1) / n_gpu
+    return n_gpu / (1.0 + exposed_ratio * comm_factor * n_gpu)
 
 scenarios = [
-    {'r': 0.0, 'name': 'Ideal Linear', 'color': COLORS['grid'], 'style': '--', 'marker': None},
-    {'r': 0.05, 'name': 'Compute Bound (ResNet)', 'color': COLORS['BlueLine'], 'style': '-', 'marker': 'o'},
-    {'r': 0.15, 'name': 'Balanced (LLM + NVLink)', 'color': COLORS['GreenLine'], 'style': '-', 'marker': 's'},
-    {'r': 0.40, 'name': 'Bandwidth Bound (Slow Net)', 'color': COLORS['RedLine'], 'style': '-', 'marker': '^'},
+    {'a': 0.0, 'name': 'Ideal Linear', 'color': COLORS['grid'], 'style': '--', 'marker': None},
+    {'a': 0.015, 'name': 'Compute Bound (NVLink)', 'color': COLORS['BlueLine'], 'style': '-', 'marker': 'o'},
+    {'a': 0.045, 'name': 'Balanced (NVLink, partial overlap)', 'color': COLORS['GreenLine'], 'style': '-', 'marker': 's'},
+    {'a': 0.12, 'name': 'Interconnect Bound (PCIe)', 'color': COLORS['RedLine'], 'style': '-', 'marker': '^'},
 ]
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 for sc in scenarios:
-    speedup = np.vectorize(calc_strong_scaling_speedup)(N, sc['r'])
+    speedup = np.array([ring_strong_speedup(n, sc['a']) for n in N])
     if sc['marker']:
         ax.plot(N, speedup, sc['style'], color=sc['color'], label=sc['name'], linewidth=2.0, marker=sc['marker'], markersize=6)
     else:
         ax.plot(N, speedup, sc['style'], color=sc['color'], label=sc['name'], linewidth=2)
 
-ideal_speedup = N
-worst_speedup = np.vectorize(calc_strong_scaling_speedup)(N, 0.40)
+ideal_speedup = N.astype(float)
+worst_speedup = np.array([ring_strong_speedup(n, 0.12) for n in N])
 ax.fill_between(N, ideal_speedup, worst_speedup, color=COLORS['RedL'], alpha=0.15)
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.set_xscale('log', base=2)
-ax.set_yscale('log', base=2)
 ax.set_xticks(N)
 ax.set_xticklabels(N)
-ax.set_yticks(N)
-ax.set_yticklabels(N)
+ax.set_ylim(0.8, 8.6)
 
 ax.annotate(
-    "Communication overhead",
-    xy=(128, 18),
-    xytext=(16, 1.25),
+    "Exposed Ring AllReduce tax",
+    xy=(8, 4.7),
+    xytext=(4.2, 1.8),
     arrowprops=dict(color=COLORS['RedLine'], arrowstyle='->', shrinkB=4, lw=1.1),
     color=COLORS['RedLine'],
     fontsize=9,
@@ -5924,7 +5732,7 @@ ax.annotate(
     bbox=dict(facecolor='white', alpha=0.9, edgecolor='none', pad=3),
 )
 
-ax.set_xlabel(r'Number of GPUs ($N_{\mathrm{GPU}}$)', fontsize=10)
+ax.set_xlabel(r'Number of GPUs in Node ($N_{\mathrm{GPU}}$)', fontsize=10)
 ax.set_ylabel('Effective Speedup (x)', fontsize=10)
 ax.legend(loc='upper left', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
 plt.show()
@@ -5933,7 +5741,7 @@ plt.close()
 
 :::
 
-The red curve, labeled bandwidth bound in the legend, is the communication-bound workload synchronizing over a slow network. It falls furthest below the dashed ideal. Its widening gap is communication overhead\index{Communication overhead!scaling efficiency} made visible, and shrinking that gap is what the distributed strategies in @sec-model-training-singlenode-multigpu-training-c87f exist to do.
+The red curve, labeled interconnect bound in the legend, is the communication-bound workload synchronizing gradients over PCIe rather than NVLink. It falls furthest below the dashed ideal. Its widening gap is communication overhead\index{Communication overhead!scaling efficiency} made visible, and shrinking that gap is what the single-node parallelism strategies in @sec-model-training-singlenode-multigpu-training-c87f exist to do.
 
 ### Single-node multi-GPU training {#sec-model-training-singlenode-multigpu-training-c87f}
 
@@ -6722,123 +6530,7 @@ Memory capacity is the first such limit, reached when model weights, gradients, 
 
 Data parallelism also meets a statistical ceiling. Each added replica enlarges the global batch, and beyond the critical batch size defined in the discussion of mini-batch processing (@sec-model-training-minibatch-processing-4eb0), larger batches stop reducing the number of updates needed to reach a target loss [@mccandlish2018empirical]. Past that point, more replicas raise throughput in samples per second without shortening the time to target quality, so a scaling decision needs both the hardware ceiling and the batch at which the recipe's convergence flattens.
 
-These limits are technical, but scaling carries a cost beyond complexity and capacity. The training-time law already ties energy to run time. With ideal scaling, adding devices multiplies the power drawn and divides the run time by the same factor, so energy stays flat. Every loss in scaling efficiency raises the energy of the run, because each device keeps drawing power through the communication and idle time that the loss adds. @Sec-responsible-engineering-tco-calculation-methodology-7cb0 converts that energy into carbon emissions, and notebook \ref{nbk-training-carbon-footprint-training} applies that accounting to a 1,024-GPU training run.
-
-```{python}
-#| echo: false
-#| label: carbon-footprint-calc
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CARBON FOOTPRINT CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The Carbon Footprint of Training callout—energy and CO2
-# │          analysis for training a 7-billion-parameter model on 1024 H100s
-# │
-# │ Goal: Quantify the environmental impact of large-scale training.
-# │ Show: Energy consumption in household-months and CO2 tonnage.
-# │ How: Calculate total J from GPU TDP and training duration.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import (
-    fmt_int,
-    fmt,
-    fmt_count,
-    check,
-    MarkdownStr,
-    fmt_time,
-    fmt_energy,
-    fmt_emissions,
-    fmt_flop_rate,
-    fmt_power,
-)
-
-class TrainingCarbonFootprint:
-    """
-    Namespace for Carbon Footprint Calculation.
-    Scenario: Energy and CO2 analysis for training a 7-billion-parameter model.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    cf_model = Models.Language.Llama2_7B
-    cf_params = cf_model.parameters.to(param).magnitude
-    cf_tokens = TRILLION  # illustrative 1T-token scenario (full pretrain: cf_model.training_tokens)
-    cf_scaling_factor = Literature.Chinchilla.ComputeConstant
-    cf_sustained_flops = Hardware.Cloud.H100.compute.peak_flops * Literature.Training.MfuHigh
-    cf_num_gpus = Systems.Clusters.Training_1K.total_accelerators
-    cf_gpu_tdp = Hardware.Cloud.H100.tdp
-    cf_cpu_tdp_per_host = 200 * watt  # scenario assumption: CPU power per host
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    cf_hosts = cf_num_gpus // Systems.Nodes.DGX_H100.accelerators_per_node
-
-    # Step 1: Compute time
-    cf_total_flops = cf_scaling_factor * cf_params * cf_tokens
-    cf_time_seconds = cf_total_flops / (cf_sustained_flops.to(flop / second).magnitude * cf_num_gpus)
-    cf_time_hours = cf_time_seconds / SEC_PER_HOUR
-    cf_time_days = cf_time_hours / HOURS_PER_DAY
-
-    # Step 2: Energy
-    cf_gpu_power = cf_num_gpus * cf_gpu_tdp
-    cf_cpu_power = cf_hosts * cf_cpu_tdp_per_host
-    cf_total_power = cf_gpu_power + cf_cpu_power
-    # Step 3: W * hours / 1000 = kWh
-    cf_energy = (cf_total_power * cf_time_hours * hour).to(kWh)
-
-    # Step 4: Optimization dividend: halving time saves half the energy
-    cf_energy_saved = cf_energy / 2
-    cf_us_grid = Infrastructure.Grids.US_Avg
-    cf_co2 = (cf_energy_saved * cf_us_grid.carbon_intensity_kg_kwh * kilogram / kWh).to(metric_ton)
-
-    # Step 5: US household average ~900 kWh/month
-    cf_household_months = cf_energy.to(kWh).magnitude / 900
-
-    # Step 6: Scientific notation decomposition for total FLOPs
-    _cf_flops_sci = f"{cf_total_flops:.1e}"
-    _cf_flops_mantissa = float(_cf_flops_sci.split("e+")[0])
-    _cf_flops_exp = _cf_flops_sci.split("e+")[1]
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(cf_time_days - 0.96) < 0.05, f"Expected about one day of training time, got {cf_time_days:.2f}")
-    check(15_000 < cf_energy.to(kWh).magnitude < 19_000, f"Prose says about 17,000 kWh for the 1,024-GPU run, got {cf_energy:.0f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    cf_flops_mantissa_str = fmt(_cf_flops_mantissa, precision=1, commas=False)
-    cf_flops_exp_str = fmt_int(_cf_flops_exp, commas=False)
-    cf_params_b_str = fmt_count(cf_params, scale='B', commas=False, scale_style='word')
-    cf_tokens_str = fmt_count(cf_tokens, scale='T', commas=False, scale_style='word')
-    cf_num_gpus_str = fmt_count(cf_num_gpus, label="GPU")
-    cf_hosts_str = fmt_count(cf_hosts, commas=False, label="host")
-    cf_cpu_tdp_per_host_w_str = fmt_power(cf_cpu_tdp_per_host, unit=watt, precision=0, commas=False)
-    cf_gpu_tdp_w_str = fmt_power(cf_gpu_tdp, unit=watt, precision=0, commas=False)
-    cf_time_days_str = fmt_time(cf_time_days, 'day', precision=2, commas=False, style='word')
-    cf_time_hours_str = fmt_time(cf_time_hours, 'hour', precision=1, commas=False, style='word')
-    cf_energy_kwh_str = fmt_energy(round(cf_energy.to(kWh).magnitude, -2) * kWh, unit=kWh, precision=0, commas=True)
-    cf_energy_saved_kwh_str = fmt_energy(round(cf_energy_saved.to(kWh).magnitude, -1) * kWh, unit=kWh, precision=0, commas=True)
-    cf_co2_str = fmt_emissions(cf_co2, unit=metric_ton, precision=1, commas=False)
-    cf_household_months_str = fmt_time(cf_household_months, 'month', precision=1, commas=False, style='word')
-    cf_flops_eqn_str = fmt_math(f"{cf_flops_mantissa_str} \\times 10^{{{cf_flops_exp_str}}}")
-    cf_sustained_tflop_per_s_str = fmt_flop_rate(
-        round(cf_sustained_flops.to(TFLOP / second).magnitude) * TFLOP / second, unit=TFLOP / second, precision=0, commas=False
-    )
-
-# Export for prose
-```
-
-::: {#nbk-training-carbon-footprint-training .callout-notebook title="The carbon footprint of training"}
-
-**Context**: Training large models requires substantial energy and compute. The physical ceiling\index{Scaling!physical ceiling} appears once training time is converted to energy, cluster power multiplied by training time ($\TotalEnergy = \ClusterPower\cdot \TrainingTime$), quantifying environmental scale:
-
-1.  Workload: Training a `{python} TrainingCarbonFootprint.cf_params_b_str`-parameter model for `{python} TrainingCarbonFootprint.cf_tokens_str` tokens.
-2.  Compute: $\Operations\approx$ `{python} TrainingCarbonFootprint.cf_flops_eqn_str`.
-3.  Efficiency: `{python} TrainingCarbonFootprint.cf_sustained_tflop_per_s_str` sustained on the H100 (`{python} TrainingCarbonFootprint.cf_gpu_tdp_w_str` thermal design power).
-4.  **Execution time**: $\TrainingTime\approx$ `{python} TrainingCarbonFootprint.cf_time_days_str` on `{python} TrainingCarbonFootprint.cf_num_gpus_str`.
-5.  **Energy footprint**: $\TotalEnergy = \ClusterPower\cdot \TrainingTime= (\AcceleratorCount \cdot \DevicePower + \ClusterNodeCount \cdot \HostPower) \cdot \TrainingTime$ evaluates to (`{python} TrainingCarbonFootprint.cf_num_gpus_str` $\times$ `{python} TrainingCarbonFootprint.cf_gpu_tdp_w_str` + `{python} TrainingCarbonFootprint.cf_hosts_str` $\times$ `{python} TrainingCarbonFootprint.cf_cpu_tdp_per_host_w_str`) $\times$ `{python} TrainingCarbonFootprint.cf_time_hours_str` $\approx$ `{python} TrainingCarbonFootprint.cf_energy_kwh_str`.
-
-**Impact**: Under the assumed constant GPU and host-CPU power, this modeled subtotal equals `{python} TrainingCarbonFootprint.cf_household_months_str` of average household electricity use. GPU thermal design power is a scenario input rather than measured draw; memory, storage, network equipment, and facility overhead are not separately included, so the subtotal is not total facility energy.
-
-**Systems lesson**: Doubling hardware utilization $\EfficiencyHw$ at constant cluster power $\ClusterPower$ halves execution time $\TrainingTime$ and total energy $\TotalEnergy$. Under average grid carbon intensity (emissions per unit of electricity), doubling efficiency saves ~`{python} TrainingCarbonFootprint.cf_energy_saved_kwh_str` of electricity and avoids `{python} TrainingCarbonFootprint.cf_co2_str` of emissions. Environmental audits must measure $\TotalEnergy = \int \ClusterPower(\TimeInstant)\,d\TimeInstant$ rather than relying on GPU utilization metrics alone.
-
-:::
+These limits are technical, but scaling carries a physical energy cost beyond complexity and capacity. The training-time law already ties energy to run time: across a one-to-eight-accelerator node, ideal scaling multiplies power draw and divides run time by the same factor so total energy stays flat, whereas every loss in scaling efficiency raises total energy because each device continues drawing power through exposed communication and idle stalls. @Sec-responsible-engineering-environmental-impact-0292 converts that single-node training energy and utilization dividend into operational carbon emissions across the full power-measurement boundary.
 
 ::: {#chk-training-scaling-decisions .callout-checkpoint title="Scaling decisions"}
 
@@ -6848,7 +6540,7 @@ Scaling trades compute bottlenecks for communication bottlenecks.
 - [ ] **Single-node first**: Explain how a single-node baseline and relevant local optimizations inform scaling, and when a physical lower bound can justify scaling before all tuning is exhausted.
 - [ ] **Data vs. model parallelism**: Justify why unsharded data parallelism fails when model states exceed single-accelerator memory, and identify what model parallelism must partition.
 - [ ] **Communication overhead**: Explain why scaling efficiency degrades with accelerator count, and identify the communication metrics that dictate this ceiling.
-- [ ] **Scaling ceiling**: Estimate the theoretical speedup ceiling via Amdahl's law when unparallelized synchronization accounts for 10 percent of step time, and determine where adding accelerators yields diminishing returns.
+- [ ] **Scaling ceiling**: Explain how the unhidden Ring AllReduce share across an eight-H100 node limits strong-scaling speedup when gradient synchronization outpaces backward-pass overlap, and contrast NVLink with PCIe.
 
 :::
 

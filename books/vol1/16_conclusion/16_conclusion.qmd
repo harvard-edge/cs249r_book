@@ -304,7 +304,7 @@ The bias feedback model\index{Bias feedback model!disparity amplification} (prin
 Moving a petabyte-scale dataset between cloud regions costs days of transfer time and substantial egress fees, which readily justifies moving compute to the data rather than the reverse. The data-gravity principle\index{Data gravity principle!physical anchor} (\ref{pri-data-gravity}) formalizes this placement constraint: where data volume resides dictates where computation can affordably execute.
 
 ::: {.column-margin .margin-pointer}
-↩ The transfer time and egress cost that make a large dataset the gravitational center of an architecture are established in @sec-data-engineering-data-gravity-adcb.
+↩ The transfer time and egress cost that make a large dataset the gravitational center of an architecture are established in @sec-ml-systems-cloud-infrastructure-scale-f0b1.
 :::
 
 The lighthouse models carry the same placement constraint into execution. In DLRM, embedding tables that outgrow a single accelerator's memory are sharded across accelerators and memory tiers, and where each shard sits decides how many lookups must cross a slower link, so the execution system is engineered around where the parameters physically reside. Compute-to-data placement recurs across deployment environments precisely because moving large, low-reuse datasets saturates interconnects.
@@ -688,158 +688,13 @@ DLRM carries the first half, because a recommendation service can pass its offli
 
 ### Physical deliverability {.unnumbered}
 
-```{python}
-#| echo: false
-#| label: conclusion-roofline-setup
-#| output: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION CHAPTER ROOFLINE ANALYSIS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Llama 2 70B decode recall in the "Physical deliverability"
-# │          subsection and the chapter summary.
-# │
-# │ Goal: Illustrate the memory-compute trade-off for LLM inference.
-# │ Scope: chapter-anchor — the summary reuses this chapter-level result.
-# │ Show: The ratio between idealized memory-transfer and peak-compute bounds
-# │       for batch-one Llama 2 70B decode on two balanced H100 shards.
-# │ How:  Aggregate H100 bandwidth and peak FP16 throughput across two shards;
-# │       divide Llama 2 70B parameters by GPT-2's to state the family scale.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware, Models
-from mlsysim.fmt import fmt, check, fmt_params, fmt_flops, fmt_time, fmt_bandwidth, fmt_flop_rate, fmt_memory, fmt_multiple
-
-class ConclusionRoofline:
-    """
-    Namespace for Conclusion Roofline Analysis.
-    Scenario: 70-billion-parameter Llama 2 inference sharded across two H100s.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.Llama2_70B_DecodeTwoH100
-    gpu = scenario.hardware
-    gpu_count = scenario.tp_size
-    model = scenario.workload
-    gpt2 = Models.Language.GPT2  # the lighthouse this model scales up
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    decode = scenario.result
-    d_vol = decode.weight_bytes * gpu_count
-    compute_req = decode.flops_per_step * gpu_count
-    aggregate_memory_bandwidth = gpu.memory.bandwidth * gpu_count
-    aggregate_peak_flops = gpu.compute.peak_flops * gpu_count
-
-    t_mem = decode.memory_time
-    t_comp = decode.compute_time
-
-    ratio = decode.bound_ratio
-    family_scale = (model.parameters / gpt2.parameters).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(d_vol <= gpu.memory.capacity * gpu_count, "FP16 weights must fit across the H100 shards.")
-    check(ratio >= 10, f"Batch-one decode should be bandwidth bound in this model. Ratio is only {ratio:.1f}x")
-    check(30 <= family_scale <= 60, f"Llama 2 70B / GPT-2 parameter ratio drifted: {family_scale:.1f}x")
-    check(gpu_count == 2, f"Prose says two H100s; scenario now shards across {gpu_count}.")
-    check(abs((compute_req / model.parameters).to("flop/param").magnitude - 2) < 1e-9, "Prose says two FLOPs per parameter.")
-    check(abs((decode.flops_per_step / decode.weight_bytes).to("flop/byte").magnitude - 1) < 0.05, "Prose says about 1 FLOP/byte.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    llama_params_modifier_str = fmt_params(
-        model.parameters,
-        scale_style="word",
-        precision=0,
-        attributive=True,
-    )
-    llama_dvol_gb_str = fmt_memory(d_vol, unit=GB, precision=0, commas=False)
-    llama_compute_gflop_str = fmt_flops(compute_req, unit=GFLOPs, precision=0, commas=False)
-
-    h100_bw_tb_per_s_str = fmt_bandwidth(aggregate_memory_bandwidth, unit=TB / second, precision=2, commas=False)
-    h100_peak_tflop_per_s_str = fmt_flop_rate(aggregate_peak_flops, unit=TFLOP / second, precision=0, commas=False)
-
-    t_mem_ms_str = fmt_time(t_mem, unit=ms, precision=1, commas=False)
-    t_comp_ms_str = fmt_time(t_comp, unit=ms, precision=2, commas=False)
-    ratio_mult_str = fmt_multiple(ratio, precision=1, commas=False)
-    family_scale_mult_str = fmt_multiple(round(family_scale), precision=0, commas=False)
-    gpt2_params_modifier_str = fmt_params(gpt2.parameters, scale_style="word", precision=1, attributive=True)
-```
-
-GPT-2 carries the second half, and its family at scale shows the physics most sharply. Llama 2 70B is a decoder-only transformer of the same design with about `{python} ConclusionRoofline.family_scale_mult_str` as many parameters as GPT-2's `{python} ConclusionRoofline.gpt2_params_modifier_str`-parameter release. The larger scale does not move batch-one decode off the bandwidth side of the ridge point, because every generated token still reads every weight once. Serving one Llama 2 70B token on two H100s makes that cost concrete.
+GPT-2 and its larger decoder-only descendants carry the second half of the dual mandate, showing how physical limits survive scale. Because batch-one autoregressive decode reads every weight once while performing only about two FLOPs per parameter, its arithmetic intensity sits far left of the accelerator ridge point (principle \ref{pri-arithmetic-intensity}, @sec-network-architectures-inference-memory-bandwidth-wall-98d1), leaving both token step time under the iron law (principle \ref{pri-iron-law}, @sec-hardware-acceleration-optimization-intensity-regime-cb3a) and per-token energy under the energy-movement principle (\ref{pri-energy-movement}, @sec-hardware-acceleration-evolution-hardware-specialization-fdb7) governed by off-chip memory traffic rather than peak arithmetic throughput (principle \ref{pri-silicon-contract}). Sharding weights across accelerators raises peak compute and memory bandwidth together without moving that ridge, so compute-only kernel tuning cannot lower the weight-streaming floor. Deliverable throughput instead responds to the levers that change bytes moved per token: supported weight quantization shrinks the payload per step, and batching amortizes one weight read across multiple concurrent requests.
 
 ::: {.column-margin .margin-pointer}
 ↩ The intensity of batch-one decode, about 1 FLOP/byte in FP16 because each weight read feeds a single multiply-accumulate, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
 :::
 
-In FP16 the `{python} ConclusionRoofline.llama_params_modifier_str`-parameter model\index{Llama 2!70-billion-parameter bandwidth-bound workload} holds about `{python} ConclusionRoofline.llama_dvol_gb_str` of weights, and each token costs about `{python} ConclusionRoofline.llama_compute_gflop_str`, two FLOPs per parameter. Sharded evenly across two NVIDIA H100s with an aggregate bandwidth of `{python} ConclusionRoofline.h100_bw_tb_per_s_str` and an aggregate FP16 peak of `{python} ConclusionRoofline.h100_peak_tflop_per_s_str` (@sec-appdx-assumptions-h100-reference-machine-2b6f), the iron law (principle \ref{pri-iron-law}) gives a memory-transfer lower bound $\IronLawMemoryTime$ of about `{python} ConclusionRoofline.t_mem_ms_str`. The peak-compute lower bound $\IronLawComputeTime$ is about `{python} ConclusionRoofline.t_comp_ms_str`, a ratio of `{python} ConclusionRoofline.ratio_mult_str`. The calculation is the decode floor of @eq-token-generation-time and the GPT-2 XL throughput ceiling of @sec-hardware-acceleration-optimization-intensity-regime-cb3a, repeated at larger scale.
-
-The arithmetic intensity law (principle \ref{pri-arithmetic-intensity}) accounts for that `{python} ConclusionRoofline.ratio_mult_str` gap. Dividing memory time ($\DataVolume/\Bandwidth$) by peak compute time ($\Operations/\PeakRate$, at $\EfficiencyHw = 1$) gives the hardware ridge point ($\PeakRate/\Bandwidth$) divided by the workload's arithmetic intensity ($\Operations/\DataVolume$). Batch-one decode has an intensity of about 1 FLOP/byte, far left of the ridge in the margin roofline, which is why the gap is so wide. Sharding does not move the ridge, because it doubles peak rate and bandwidth together. The bound leaves out KV-cache traffic, activations, attention over the cache, interconnect communication, and dispatch overhead, so only profiling establishes the realized step time. Compute-only tuning can approach the `{python} ConclusionRoofline.t_comp_ms_str` bound but cannot lower the `{python} ConclusionRoofline.t_mem_ms_str` one. Quantization can lower the transfer time per step by moving fewer bytes per weight. Batching shares one weight read across several requests, so each step produces more tokens for the same weight traffic.
-
-::: {.column-margin}
-```{=latex}
-\vspace*{-15mm}
-```
-![](images/svg/vol1_conclusion_margin_002.svg){width="100%" fig-alt="Idealized batch-one Llama decode point plotted to the left of the roofline ridge on an H100 chart."}
-
-*In this batch-one lower-bound model, decode sits left of the roofline ridge in the bandwidth-bound regime.*
-:::
-
-This estimate turns a physical bound into a diagnosis whose architectural consequence follows from the silicon contract (principle \ref{pri-silicon-contract}). Accelerators are provisioned and purchased by peak arithmetic throughput, yet this workload saturates memory bandwidth first, so deliverable token generation speed is governed by bytes per second transferred from memory rather than by peak FLOP/s. The energy-movement principle (\ref{pri-energy-movement}) highlights the same weight traffic, since a DRAM access costs far more energy than an arithmetic operation by the ratio stated with that principle in @sec-thirteen-quantitative-invariants-0dd2. Because this workload performs only about one operation per byte fetched, moving weights dominates the energy expenditure of each token. Because the energy ratio compares one access with one operation while an access moves several bytes, the exact cost per byte depends on how many it moves, and hardware telemetry settles that figure.
-
-::: {.column-margin .margin-pointer}
-↩ The energy ladder from registers to off-chip memory, which sets the per-access cost of moving a weight, is established in @sec-hardware-acceleration-evolution-hardware-specialization-fdb7.
-:::
-
-```{python}
-#| echo: false
-#| label: conclusion-tail-latency-ratio
-#| output: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TAIL LATENCY RATIO CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Physical deliverability" subsection of
-# │          @sec-principles-practice-1005 and the chapter takeaways.
-# │
-# │ Goal: Demonstrate why mean latency is a misleading metric for user experience.
-# │ Show: That p99 time to first token is 40× the mean in an illustrative LLM chat endpoint.
-# │ How: Divide the scenario's p99 latency by its mean latency.
-# │ Scope: chapter-anchor
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, check, fmt_multiple, fmt_latency
-from mlsysim.core.units import ms
-
-class TailLatencyRatio:
-    """
-    Namespace for Tail Latency Ratio Calculation.
-    Scenario: LLM chat endpoint, mean vs. P99 time to first token (long prompts, queueing).
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.ChatEndpointTtftMeanVersusP99
-    mean_latency_ms = scenario.mean.to(ms).magnitude
-    p99_latency_ms = scenario.tail_high.to(ms).magnitude
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    ratio = scenario.gap_high
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(ratio - 40) < 1e-9, f"P99/mean ratio should be 40x, got {ratio:.1f}x.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mean_latency_ms_str = fmt_latency(mean_latency_ms * ms, unit=ms, precision=0, commas=False)
-    p99_latency_ms_str = fmt_latency(p99_latency_ms * ms, unit=ms, precision=0, commas=True)
-    conclusion_tail_ratio_mult_str = fmt_multiple(ratio, precision=0, commas=False)
-```
-
-At the service level, the latency budget (principle \ref{pri-latency-budget}) limits batch size. A larger batch can raise throughput, but every request admitted to it can wait behind the other requests' long prompts and generations, and those waits accumulate in the tail of the latency distribution. The relevant delay now includes prompt processing and request waiting, not only token decoding. Consider an illustrative LLM chat endpoint whose mean time to first token is `{python} TailLatencyRatio.mean_latency_ms_str` but whose p99, driven by long prompts and by queueing behind long generations, reaches `{python} TailLatencyRatio.p99_latency_ms_str`, a tail `{python} TailLatencyRatio.conclusion_tail_ratio_mult_str` the mean (illustrated in the margin). Both values are scenario assumptions rather than outputs of a queueing model. The actual tail depends on the request mix and scheduling policy and must be measured; the general importance of tail latency is established in @dean2013. The product commits to the tail quantile, so the batching that improves throughput must stop where it pushes that quantile past its deadline.
-
-::: {.column-margin}
-```{=latex}
-\vspace*{-15mm}
-```
-![](images/svg/vol1_conclusion_margin_003.svg){width="100%" fig-alt="Two time bars on a linear scale: mean time to first token 50 ms is a sliver beside a p99 of 2,000 ms, a 40x tail."}
-
-*Mean latency hides the tail; the selected tail quantile governs the SLO.*
-:::
+At the service level, the latency budget (principle \ref{pri-latency-budget}) bounds how far batching can go. Larger batches raise throughput, yet every request admitted into a batch waits behind long prompts and ongoing generations, pushing tail quantiles such as p99 time to first token far above the mean [@dean2013]. Because production benchmarks and SLO windows (@sec-benchmarking) commit to that tail quantile rather than the average, serving policies must trade throughput against queueing headroom and stop batching before tail latency breaches its deadline (@sec-model-serving-tail-latency-5376).
 
 ::: {.column-margin .margin-pointer}
 ↩ The queueing model that relates utilization to tail latency, and the service-time assumptions under which its p99 estimate holds, is established in @sec-model-serving-tail-latency-5376.
@@ -947,15 +802,7 @@ In each of these domains the D·A·M taxonomy, the thirteen principles, and roof
 
 ### System composition as a stress test {.unnumbered}
 
-A task-general assistant or multi-component ML service may route one request through a chain of specialized stages: a planner model decides which steps to take, retrieval fetches relevant documents from an index while tool execution calls external programs such as a search engine or a calculator, a generator synthesizes the answer, and a verifier checks that output against rules or with a second model. The governing challenge is systems engineering as much as algorithm design, because the surrounding system must bound latency, reliability, cost, safety, and observability as work fans out across components.
-
-System composition\index{System composition} puts four of the principles under new load at once. As work fans out across retrieval, planning, tool execution, generation, and verification, the iron law must budget the computation and data movement of every stage. The silicon contract fragments because each stage saturates a different resource. An index lookup leans on memory capacity and bandwidth, generation on the weight traffic of decode, and a tool call on network round trips, so no single accelerator suits the whole request. Balancing those heterogeneous stages expands the Pareto frontier from two or three metrics, such as accuracy, latency, and memory, to a larger surface that also includes safety, fairness, factuality, privacy, and cost. Statistical drift now threatens retrieved documents, tool responses, and intermediate decisions as well as the final output.
-
-The systems cost is visible in a single request. If an assistant fans out to retrieval, a planner, two tools, a generator, and a verifier, its realized latency follows the request's critical path\index{Critical path!composed request}. That path is the retrieval time, plus the planner's time, plus the slower of the two tool calls if they run in parallel, plus generation, verification, and the orchestration overhead between steps. The latency budget (principle \ref{pri-latency-budget}) must hold that sum at the selected quantile.
-
-Every additional component also creates another timeout, stale index, or verifier false negative to monitor. Some interfaces are also probabilistic, because a large language model planner may invent a tool name that does not exist or produce JSON that deviates from the declared schema (the agreed format of each call). Each interface has to validate what it receives and retry or reject what fails.
-
-A composed system therefore cannot rely on a single model-quality claim; it needs interfaces whose behavior can be measured, because each interface is where one component's assumptions about another become testable [@lampson1983hints]. Splitting a request into components gives up latency and architectural simplicity in exchange for control and observability, a move along a Pareto frontier rather than a free gain. Each component can be compressed and accelerated on its own back end, with its own silicon contract (principle \ref{pri-silicon-contract}) and arithmetic intensity profile, and the interfaces between components are natural observation points for drift, skew, and numerical degradation. Coordinating those specialized back ends places composed AI services squarely within a wider shift in computer systems design (perspective \ref{psp-conclusion-new-golden-age}).
+When a service routes one request across multiple specialized stages, such as retrieval, planning, external tool execution, generation, and verification, **system composition**\index{System composition} tests the book's principles across interacting boundaries rather than inside one model. Each stage stresses a different hardware resource (index lookup on memory capacity, decoding on weight bandwidth, tool calls on network round trips), so the latency budget (principle \ref{pri-latency-budget}) must hold along the request's critical path while every probabilistic interface validates schemas, timeouts, and drift [@lampson1983hints]. Splitting a task into components trades latency and architectural simplicity for modularity and observability along an expanded Pareto frontier, placing composed AI services squarely within a wider shift in computer systems design (perspective \ref{psp-conclusion-new-golden-age}).
 
 ::: {#psp-conclusion-new-golden-age .callout-perspective title="A new golden age"}
 
@@ -965,59 +812,9 @@ A composed system therefore cannot rely on a single model-quality claim; it need
 
 Composing specialized stages widens the logical boundary of a request across multiple models and tools, even when every stage fits on one node. A parallel shift widens the physical boundary when a single workload outgrows one node and spans a pool of accelerators.
 
-```{python}
-#| echo: false
-#| label: conclusion-fleet-failure-math
-#| output: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FLEET FAILURE MATH (HORIZON NOTE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-future-directions-01df ("A horizon note: from node to fleet"
-# │          paragraph that keeps fleet-scale reliability as an extension of the
-# │          single-system lens).
-# │ Goal:    Show that independent failures across a thousand-GPU pool collapse
-# │          a multi-year component MTTF into an approximately two-day cluster MTBF.
-# │ Show:    Reference GPU MTTF in years, GPU count, and cluster MTBF in hours.
-# │ How:     Convert the per-GPU MTTF of Scenarios.GpuFailuresTraining1K to years via
-# │          HOURS_PER_DAY * DAYS_PER_YEAR; read the scenario's independent-failure interval.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, check, fmt_time
-from mlsysim.core.units import hour
-
-class FleetFailureMath:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.GpuFailuresTraining1K
-    gpu_count = scenario.n_components
-    gpu_mtbf = scenario.component_mtbf
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    gpu_mtbf_years = gpu_mtbf.to(hour).magnitude / (HOURS_PER_DAY * DAYS_PER_YEAR)
-    cluster_mtbf = scenario.result.interval
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gpu_mtbf_years > 1, "Component MTTF should read as years.")
-    check(cluster_mtbf.to(hour).magnitude < 100, "Thousand-GPU MTBF should read as hours.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    gpu_count_str = fmt(gpu_count, precision=0)
-    gpu_mtbf_years_str = fmt_time(gpu_mtbf_years, 'year', precision=1, commas=False, style='word')
-    cluster_mtbf_hours_str = fmt_time(cluster_mtbf.to(hour).magnitude, 'hour', precision=1, commas=False, style='word')
-```
-
 ### A horizon note: From node to fleet {.unnumbered}
 
-A single accelerator with a reference mean time to failure (MTTF)\index{Mean time to failure!component reliability} of `{python} FleetFailureMath.gpu_mtbf_years_str` looks reliable in isolation. Across a `{python} FleetFailureMath.gpu_count_str`-accelerator pool where every accelerator fails independently at the same constant rate, the cluster mean time between failures (MTBF)\index{Mean time between failures!fleet-scale reliability}, the average gap between failures when failed parts are swapped out and the pool keeps running, collapses to about `{python} FleetFailureMath.cluster_mtbf_hours_str` before accounting for correlated network or power outages (shown in the margin ladder). A synchronous training job on that pool halts at any single failure, so a multi-week run at this scale is highly likely to be interrupted and requires a fault-tolerance strategy\index{Fault tolerance!training checkpoint strategy} built on the training checkpoints of @sec-model-training-training-state-checkpoints-5b3e.
-
-When workloads exceed a single node, the resource boundary moves outward while bottleneck reasoning remains invariant. Local memory capacity constraints are joined by limits on the network bandwidth between machines. Local exception handling expands into fleet-level fault tolerance, and training throughput becomes a distributed coordination problem. At fleet scale, the analysis does not abandon single-node principles; it widens their boundary. The engineer still identifies the limiting constraint, quantifies the governing cost terms in the iron law, and traces where displaced latency propagates.
-
-::: {.column-margin}
-```{=latex}
-\vspace*{-29mm}
-```
-![](images/svg/vol1_conclusion_fleet_mtbf_ladder.svg){width="100%" fig-alt="Margin ladder showing one GPU with about 5.7 years mean time to failure versus a 1024 GPU pool with about 48.8 hours mean time between failures."}
-
-*Fleet scale turns rare component failures into routine system events.*
-:::
+When workloads outgrow a single machine and span a pool of networked accelerators, the resource boundary moves outward while bottleneck reasoning remains invariant. Local memory capacity constraints are joined by inter-node network bandwidth limits, training throughput becomes a distributed coordination problem, and rare single-accelerator hardware faults compound across hundreds or thousands of synchronized devices into routine interruptions that require checkpoint-driven fault tolerance\index{Fault tolerance!training checkpoint strategy} built on the training state mechanics of @sec-model-training-training-state-checkpoints-5b3e. At fleet scale, the discipline does not abandon single-node principles; it widens their boundary so the engineer still identifies the limiting constraint, quantifies the governing cost terms in the iron law, and traces where displaced latency propagates.
 
 This discipline rewards engineers who use bounds to guide benchmarks and measurements to test the assumptions behind those bounds. The same habit governs the last question this book raises, which is what the engineer owes the people a system affects.
 
@@ -1161,7 +958,7 @@ ML systems engineering differs from isolated component optimization by reasoning
 * **Each lighthouse rewards the lever aimed at its limiting term**: ResNet-50 is compute-bound, GPT-2 and Llama decode bandwidth-bound, DLRM capacity-bound, MobileNetV2 compute-bound in its efficient regime on a phone's NPU, and keyword spotting power-bound. The regime belongs to the workload on a machine, so batch size, phase, and precision can move a lighthouse across regimes, and the diagnosis carries forward to larger models of the same kind.
 * **Assumptions matter across implementations**: The thirteen principles turn framework-specific craft into measurable reasoning by combining physical bounds, decompositions, fitted models, requirements, and heuristics. Apply each only within its stated scope.
 * **Trace displaced costs without assuming conservation**: Compression, batching, monitoring, and governance can relocate burdens across data, algorithm, and machine. Measurement shows where each burden went.
-* **Boundaries reveal the bottleneck**: In the idealized batch-one, two-H100 model, the memory-transfer lower bound for a Llama 2 70B token is about `{python} ConclusionRoofline.ratio_mult_str` the peak-compute lower bound, and in the illustrative LLM chat endpoint the p99 time to first token is `{python} TailLatencyRatio.conclusion_tail_ratio_mult_str` the mean. Systems thinking means measuring where physics, traffic, and users set the limits.
+* **Boundaries reveal the bottleneck**: Batch-one autoregressive decode stays pinned to memory bandwidth rather than peak compute, and queueing under mixed request lengths pushes tail latency far past the mean that hides SLO failures. Systems thinking means measuring where physics, traffic, and users set the limits.
 * **Both halves of the dual mandate are measurable**: Trustworthy behavior is tracked through drift, skew, and fitted feedback factors; physical deliverability through the iron law, the roofline, and energy per event. Neither is certified once at launch; both are budgets the system must keep meeting.
 
 :::

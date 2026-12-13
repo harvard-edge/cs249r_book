@@ -1358,147 +1358,7 @@ The deployment constraints established during problem definition become technica
 
 For diabetic retinopathy screening, these data requirements demand a collection strategy far more stringent than standard computer vision benchmarks. The pipeline must assemble roughly $10^5$ retinal fundus photographs across diverse patient cohorts and imaging hardware, with each image graded by multiple ophthalmologists and disagreements resolved to establish consensus ground-truth labels capable of withstanding clinical and regulatory scrutiny. The annotation protocol must capture fine pathological features (microaneurysms, hemorrhages, and hard exudates) across the entire disease severity continuum. Curation also governs computational efficiency, because not all captured data contributes equally to training, and deliberate selection (@sec-data-selection-case-smaller-datasets-215e) can eliminate redundant samples while preserving the statistical coverage required for generalizable performance.
 
-Collecting those images also strains the clinic's infrastructure, because each retinal photograph spans several megabytes and clinical protocols capture multiple views per patient. A busy rural facility generates gigabytes of raw imaging data each day. Its `{python} DrCase.uplink_str` uplink can carry that volume during operating hours if the link stays available, but outages and competing traffic can delay individual uploads. The training pipeline need not receive a live stream of every capture. It starts as an initial curated corpus of graded images, and later additions travel as sampled images sent during off-hours. Once the screener is deployed, routine traffic shrinks further. The deployed system can execute inference locally on the edge accelerator and transmit only a compact edge summary\index{Edge summary!uplink reduction}, a structured record containing the diagnostic classification and clinical metadata. Local inference reduces uplink traffic from tens of megabytes to kilobytes per patient.
-
-```{python}
-#| echo: false
-#| label: bandwidth-vs-compute-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ BANDWIDTH VS COMPUTE CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Used in "Bandwidth vs. Compute" callout comparing cloud vs edge,
-# │          and in the uplink-reduction margin caption just above it.
-# │
-# │ Goal: Compare raw-upload link occupancy with summary uploads.
-# │ Show: Raw uploads fit an eight-hour window but occupy a large share of a fragile link.
-# │ How: Calculate total upload duration vs. available clinic hours.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_multiple, fmt_percent, fmt_rate, fmt_time, fmt_memory
-from mlsysim.core.units import MB, GB, KB, hour, megabit, second
-
-class BandwidthCompute:
-    """
-    Namespace for Bandwidth vs Compute calculation.
-    Scenario: Rural clinic with 2 Mbps uplink trying to upload raw retinal scans.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.RuralClinicRetinalUpload
-    patients_day = scenario.cases_per_day
-    photos_per_patient = scenario.files_per_case
-    mb_per_photo_q = scenario.file_size
-    clinic_hours_q = scenario.window
-    uplink_q = scenario.uplink
-    summary_per_patient_q = scenario.summary_size
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Step 1: Data Volume
-    daily_q = scenario.daily_volume
-
-    # Step 2: Transmission Time
-    uplink_mbs_q = uplink_q.to(MB / second)
-    upload_time_q = scenario.upload_time
-
-    # Step 3: Saturation
-    saturation_ratio = scenario.window_share
-
-    # Step 4: Edge Reduction
-    summary_total_q = scenario.summary_volume
-    reduction_factor = scenario.reduction
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        0.15 < saturation_ratio < 0.5,
-        f"Raw upload should fit the shift but occupy a large share of it, got {saturation_ratio:.0%}.",
-    )
-    check(round(daily_q.to(MB).magnitude) == 2000, f"Daily image volume changed unexpectedly: {daily_q.to(MB).magnitude:.1f} MB.")
-    check(reduction_factor >= 1000, "Scenario summary reduction fell below 1,000x.")
-    check(round(reduction_factor) == 2000, f"Margin caption states about 2,000-fold, got {reduction_factor:.0f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    bw_patients_str = fmt_rate(patients_day, "patients/day", precision=0, commas=False)
-    bw_photos_str = fmt_rate(photos_per_patient, "photos/patient", precision=0, commas=False)
-    bw_mb_per_photo_str = fmt_memory(mb_per_photo_q, unit=MB, precision=0, commas=False, per='photo')
-    bw_daily_mb_str = fmt_memory(daily_q, unit=MB, precision=0, commas=True)
-    bw_daily_gb_str = fmt_memory(daily_q, unit=GB, precision=0, commas=False, per='day')
-    bw_upload_mbit_per_s_str = fmt_bandwidth(uplink_q, unit=megabit / second, precision=0, commas=False)
-    bw_upload_mb_per_s_str = fmt_bandwidth(uplink_mbs_q, unit=MB / second, precision=2, commas=False)
-    bw_upload_sec_str = fmt_time(upload_time_q, second, precision=0, commas=True)
-    # One decimal: the saturation ratio below divides the unrounded duration by
-    # the clinic window, so a rounded "8 h" here would contradict the printed percentage.
-    bw_upload_hours_str = fmt_time(upload_time_q, hour, precision=1, commas=False)
-    bw_clinic_hours_str = fmt_time(clinic_hours_q, hour, precision=0, commas=False)
-    bw_bandwidth_pct_str = fmt_percent(saturation_ratio, precision=1, commas=False, style='prose')
-    bw_summary_kb_str = fmt_memory(summary_per_patient_q, unit=KB, precision=0, commas=False, per='patient')
-    bw_reduction_mult_str = fmt_multiple(reduction_factor, precision=0, commas=True)
-    bw_reduction_str = fmt(reduction_factor, precision=0, commas=True)
-```
-
-::: {.column-margin}
-![](images/svg/vol1_ml_lifecycle_margin_002.svg){width="100%" fig-alt="Two violet bars on a log scale: a long bar for raw images at 2 GB/day and a short bar for edge summaries at 1 MB/day, with a dimension arrow between their ends labeled 2,000×."}
-
-*Edge summaries shrink the clinic's daily uplink about `{python} BandwidthCompute.bw_reduction_str`-fold.*
-:::
-
-::: {#nbk-ml-workflow-bandwidth-vs-compute .callout-notebook title="Bandwidth vs. compute"}
-
-**Problem**: Quantify the uplink window occupancy for raw image uploads from a busy rural clinic capturing retinal images for diabetic retinopathy screening, and evaluate architectural alternatives to relieve link contention.
-
-**Math**:
-
-1.  Daily data: At `{python} BandwidthCompute.bw_patients_str`, `{python} BandwidthCompute.bw_photos_str`, and `{python} BandwidthCompute.bw_mb_per_photo_str`, the clinic produces `{python} BandwidthCompute.bw_daily_gb_str`.
-2.  Upload time: The uplink is `{python} BandwidthCompute.bw_upload_mbit_per_s_str`, or `{python} BandwidthCompute.bw_upload_mb_per_s_str`. Dividing `{python} BandwidthCompute.bw_daily_mb_str` by that rate gives `{python} BandwidthCompute.bw_upload_sec_str`, approximately `{python} BandwidthCompute.bw_upload_hours_str`.
-3.  **Constraint**: If the clinic requires same-shift upload during its `{python} BandwidthCompute.bw_clinic_hours_str` operating window, this transfer alone occupies the link for `{python} BandwidthCompute.bw_bandwidth_pct_str` of that window and may contend with other traffic.
-
-**Systems insight**: On a good day the raw upload fits the shift, but it ties up a large share of the link, and on a day the link drops it does not happen at all. A screening result that must reach the nurse during the visit therefore cannot depend on the uplink, which is the case for local inference. Uploading detection summaries (`{python} BandwidthCompute.bw_summary_kb_str`) instead of images also cuts uplink traffic by `{python} BandwidthCompute.bw_reduction_mult_str`. Overnight batching of images for training remains possible and is not compared here.
-
-:::
-
-```{python}
-#| echo: false
-#| label: jetson-edge-tradeoff
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ JETSON EDGE TRADEOFF
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-ml-workflow-data-collection-preparation-stage-ae99 (footnote
-# │          [^fn-jetson-edge-tradeoff] on edge device trade-offs) and
-# │          @sec-ml-workflow-balancing-performance-deployment-constraints-1e8e.
-# │ Goal:    Pin Jetson Orin family power ranges and Orin Nano memory to the
-# │          registry.
-# │ Show:    The Orin Nano, Orin NX, and AGX Orin power ranges and the Orin Nano
-# │          memory capacity, showing how edge deployment ties local compute,
-# │          power, and memory constraints.
-# │ How:     Format registry-backed device specifications (Hardware.Edge) for
-# │          prose.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware
-from mlsysim.core.units import watt, GB
-from mlsysim.fmt import fmt_memory, fmt_qty_range, fmt_memory_capacity
-
-class JetsonSpecs:
-    """Jetson Orin family TDP ranges + Orin Nano memory for the edge-tradeoff footnote."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local constants: the outputs read Hardware.Edge registry fields directly.
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariants: the outputs restate registry specifications without a derived claim.
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    nano_power_str = fmt_qty_range(Hardware.Edge.JetsonOrinNano.tdp_min, Hardware.Edge.JetsonOrinNano.tdp_max, watt, precision=0, commas=False)
-    nx_power_str = fmt_qty_range(Hardware.Edge.JetsonOrinNX.tdp_min, Hardware.Edge.JetsonOrinNX.tdp_max, watt, precision=0, commas=False)
-    agx_power_str = fmt_qty_range(Hardware.Edge.JetsonAGXOrin.tdp_min, Hardware.Edge.JetsonAGXOrin.tdp_max, watt, precision=0, commas=False)
-    nano_mem_str = fmt_memory_capacity(Hardware.Edge.JetsonOrinNano.memory.capacity, unit=GiB, precision=0, commas=False)
-```
-
-Running inference at the clinic (napkin math \ref{nbk-ml-workflow-bandwidth-vs-compute}) applies the data locality invariant (definition \ref{dfn-ml-systems-data-locality-invariant}) to the clinic uplink. The invariant rules out any remote path whose network transfer alone exceeds the deadline. Edge accelerators such as the NVIDIA Jetson family[^fn-jetson-edge-tradeoff] make it practical, though they introduce a hardware trade-off between using a smaller model that fits a low-power edge budget and provisioning more capable on-premise devices at higher cost. The bandwidth constraint makes this infrastructure choice a data-collection decision rather than a late implementation detail. The scenario architecture combines edge devices for local inference and preprocessing, clinic aggregation servers for data management and buffering, and cloud training infrastructure for periodic model updates. It targets a result within seconds of capture and operation that does not depend on connectivity.
-
-[^fn-jetson-edge-tradeoff]: **NVIDIA Jetson**\index{NVIDIA Jetson!edge trade-off}: NVIDIA's Jetson family spans a wide product range, from Jetson Orin Nano (`{python} JetsonSpecs.nano_power_str`) through Jetson Orin NX (`{python} JetsonSpecs.nx_power_str`) to Jetson AGX Orin (`{python} JetsonSpecs.agx_power_str`). This scenario uses an Orin Nano-class device (4--`{python} JetsonSpecs.nano_mem_str` shared LPDDR5, `{python} JetsonSpecs.nano_power_str` power envelope) as a concrete edge target. Its memory and power budgets constrain model complexity, while selecting a larger device changes both the feasible model and the per-clinic cost.
+Collecting those images also strains the clinic's infrastructure, because each retinal photograph spans several megabytes and clinical protocols capture multiple views per patient. Applying the data locality invariant (definition \ref{dfn-ml-systems-data-locality-invariant}, @sec-ml-systems-data-locality-invariant) to the clinic's `{python} DrCase.uplink_str` uplink rules out uploading raw images on the critical path of a patient visit: routine inference stays local on the clinic edge device, transmitting only compact diagnostic summaries, while Stage 2 builds an initial graded corpus and collects later samples during off-hours. The bandwidth constraint makes this split between local inference, clinic buffering, and periodic cloud retraining a data-collection decision rather than a late implementation detail.
 
 Privacy constraints impose a similar architectural decision. Patient privacy regulations may motivate local retention or distributed training, but they generally specify protections and permitted uses rather than one required training topology. Workflows that keep raw clinic data local while sharing only approved updates or summaries add complexity to both data collection and model training infrastructure.
 
@@ -1638,7 +1498,7 @@ Fitting that deployment boundary without sacrificing clinical safety is the core
 ↪ The probability outputs and cross-entropy losses that standard classifiers optimize are developed in @sec-neural-computation-crossentropy-classification-loss-functions-7def.
 :::
 
-At the same time, the architecture that clears those clinical thresholds must execute within the physical deployment envelope. In this scenario, the running model must fit within the `{python} DrCase.budget_str` memory reservation on the clinic's shared 4--8 GB edge device, a budget that accommodates static weight parameters alongside input buffers, activations, and runtime execution overhead. The accelerator must also operate within the Orin Nano-class power envelope of `{python} JetsonSpecs.nano_power_str` and return each prediction within seconds.
+At the same time, the architecture that clears those clinical thresholds must execute within the physical deployment envelope. In this scenario, the running model must fit within the `{python} DrCase.budget_str` memory reservation on the clinic's shared 4--8 GB edge device, a budget that accommodates static weight parameters alongside input buffers, activations, and runtime execution overhead. The accelerator must also operate within the clinic edge device's low-power envelope and return each prediction within seconds.
 
 Balancing those memory, power, and latency pressures requires navigating the trade-offs of the iron law. For one inference, the team must shrink the bytes moved $(\DataVolume)$, which include the model's weights as well as the input image, and the arithmetic operations $(\Operations)$. Two common levers are storing each weight in fewer bits and removing parts of the model that contribute little, and after each change the team must revalidate that the smaller model preserves clinical sensitivity.[^fn-compression-iterative-workflow] The accuracy in the cited study came from a larger Inception-family network (an image-classification design with far more computation per image than MobileNetV2), so whether a mobile backbone such as MobileNetV2 keeps that sensitivity is exactly what compression and validation must show. The capture resolution needed to see small hemorrhages also raises the backbone's operation count above its figure at the default input size, so the `{python} DrCase.budget_str` budget and the latency target must be checked at that resolution.
 
@@ -1668,40 +1528,11 @@ Teams also test statistical significance across multiple training runs, using pa
 
 [^fn-ab-testing-production]: **A/B testing in ML**\index{A/B testing!ML deployment}: Compares a new model (B) against the production baseline (A) on randomly assigned live traffic to estimate the model's causal effect. Required sample size depends on the baseline event rate, effect size, variance, allocation, significance level, and statistical power [@kohavi2020trustworthy]; no universal interaction count or duration follows from a 0.5 percentage-point change alone.
 
-### Prototype to production {#sec-ml-workflow-prototype-productionscale-development-168a}
-
-Early exploratory runs can get by on ad hoc scripts, spreadsheets, and shared notebooks, but as projects move from prototype to production, complexity grows on several fronts at once. Datasets grow, models require distributed training across accelerator clusters, and multiple engineers launch concurrent runs. Under these conditions, informal coordination rapidly becomes a development bottleneck. Without shared infrastructure, team members inadvertently train on conflicting data splits, duplicate expensive preprocessing passes across separate machines, overwrite shared model checkpoints (saved snapshots of trained weights), and struggle to reconcile divergent notebook versions. On the DR team, two engineers who split the graded images differently would each report a sensitivity the other could not reproduce. The time required to untangle conflicting artifacts and unrecorded configurations begins to dominate development.
-
-Shared workflow platforms resolve this coordination friction by standardizing stage interfaces and centralizing resource management. Rather than relying on manual handoffs and uncoordinated scripts, a shared platform gives the whole team the same data splits and the same preprocessed data, schedules accelerators across jobs, and records which code and configuration produced each result. Operating at scale therefore requires teams to systematically preserve each experiment's inputs, software dependencies, and execution configuration, establishing the baseline needed to verify genuine improvements.
-
-### Reproducibility and system artifacts {#sec-ml-workflow-reproducibility-technical-debt-4c78}
-
-Shared infrastructure accelerates experimentation only if its results can be trusted. If a candidate model beats the validation baseline by a full percentage point on Tuesday, but rerunning the same training script on Thursday falls short, the team cannot tell whether the gain was real or a fluke of thread scheduling and unrecorded library versions. Reproducibility\index{Reproducibility!experiment lineage}, the ability to rebuild a result and bound how much it varies from run to run, is what lets a team distinguish a genuine improvement from noise. Its absence is an economic cost as well as a scientific one, because a team that cannot reproduce a result reruns experiments that may not converge to the same outcome, and each unreproducible result adds to the system's technical debt.[^fn-artifact-lineage-tracking]
-
-::: {.column-margin .margin-pointer}
-↪ The technical debt that accumulates when experiments and artifacts go untracked, and the practices that contain it, are developed in @sec-ml-operations-technical-debt-system-complexity-2762.
-:::
-
-[^fn-artifact-lineage-tracking]: **ML artifact interdependence**\index{Artifact!interdependence}: ML artifacts\index{Artifact!lineage tracking} are deeply interdependent. A model's measured accuracy is tied to the data version, preprocessing pipeline, and hyperparameter configuration used to produce it. Without lineage tracking, the team may not be able to determine whether a regression stems from code, data, or run-to-run variation, forcing expensive reruns of experiments whose provenance is lost.
-
-Reproducing ML results requires tracking data versions, random seeds, hardware configurations, and library versions alongside program logic, because the hardware itself introduces run-to-run variation. When parallel accelerator threads add up partial results during training, the order in which partial sums arrive can differ from run to run, and floating-point addition is non-associative ($(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend\neq \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$), so identical code can produce slightly different weights.
-
-Recording a random seed alone therefore does not establish reproducibility; the execution configuration and the measured variation across repeated runs matter as well, a requirement that @sec-benchmarking-reproducibility-standardization-7ecf extends to benchmark reports. Systematic **experiment tracking**\index{Experiment tracking!definition}\index{Experiment tracking!tools and practices} records unique run identifiers and links data versions, code commits, hyperparameters, and resulting models, so a team can reconstruct what changed between two runs.
+Moving from exploratory runs to production requires shared Stage 2--3 data splits and tracked configurations so teammates compare candidates on identical inputs, an automation boundary developed in @sec-ml-operations-development-infrastructure-automation-de41. Stage 3 therefore exits not with bare weights but with a **reproducible system artifact**\index{Reproducible system artifact!definition}\index{Reproducibility!experiment lineage} bundling the trained parameters, inference and preprocessing code, runtime configuration, complete software environment, and linked provenance back to the dataset and training recipe (under the data-as-code principle (\ref{pri-data-as-code})). Exact replay, floating-point nondeterminism controls, and artifact registries are developed in @sec-ml-operations-principle-1-reproducibility-d408 and @sec-benchmarking-reproducibility-standardization-7ecf.
 
 ::: {.column-margin .margin-pointer}
 ↪ Artifact versioning, exact replay, and deterministic accelerator reductions are developed in @sec-ml-operations-principle-1-reproducibility-d408.
 :::
-
-Experiment tracking needs a well-defined unit to version, and that unit is the stage's actual deliverable. A common failure mode is treating the trained model weights as the sole output of model development. In a mature ML workflow, the deliverable is a **reproducible system artifact**\index{Reproducible system artifact!definition} whose inference package has four components:
-
-- **Model weights**: The learned parameters.
-- **Inference code**: The exact code used to run the model, including preprocessing logic.
-- **Environment specification**: The complete dependency graph (for example, a container image, `requirements.txt`, and accelerator drivers) required to execute the code.
-- **Configuration**: Hyperparameters and runtime settings.
-
-Reproducing inference and rebuilding a trained candidate require different evidence. Alongside the inference package, the artifact must link to the dataset version, training-code version, preprocessing recipe, training configuration, and execution environment that produced the weights. Under the data-as-code principle (\ref{pri-data-as-code}), which treats training data as the system's source code, a changed training set changes learned behavior as surely as changed inference code does. This provenance makes the training procedure repeatable; the nondeterminism described earlier still requires checking variation across runs rather than promising identical weights.
-
-The environment belongs in the bundle because dependency mismatches do not always fail loudly. An unsupported driver or a missing library stops the serving process at once, whereas a different linear algebra library or image-resizing routine can alter floating-point results or pixel interpolation without any crash, shifting model outputs and accuracy. A model that meets its sensitivity target in development must therefore be reevaluated if its production environment changes, even when inference completes without an exception. Packaging a reproducible artifact still establishes only that the candidate runs consistently as built; the next stage tests whether it holds up under the clinical conditions it will actually encounter.
 
 ## Stage 4: Evaluation and Validation {#sec-ml-workflow-evaluation-validation-stage-b47d}
 
@@ -1794,164 +1625,11 @@ That evidence and approval cover one particular system configuration, so deploym
 
 ## Stage 5: Deployment and Integration {#sec-ml-workflow-deployment-integration-stage-d549}
 
-An approved release manifest certifies that a model configuration passed validation, but a manifest is not yet a running clinical service. In the DR scenario, deployment must install the compiled model on Orin Nano-class edge devices across rural clinics with intermittent connectivity, wire the runtime into hospital information systems with distinct schema requirements, and return predictions clinicians can act on before the patient leaves. On the clinic device, the serving path\index{Deployment!iron law overhead minimization} must first fit the `{python} DrCase.budget_str` memory reservation, the precondition every candidate must meet. Latency is then not the limiting constraint, because the scenario assumes that on-device inference takes well under a second per image (napkin math \ref{nbk-ml-workflow-cloud-vs-edge-deployment-economics}), comfortably inside the seconds-scale budget. Dedicated serving infrastructure manages these trade-offs under live traffic, and @sec-model-serving develops it in depth.
+An approved release manifest certifies that a model configuration passed validation, but a manifest is not yet a running clinical service. In the DR scenario, deployment must install the compiled model on Orin Nano-class edge devices across rural clinics with intermittent connectivity, wire the runtime into hospital information systems with distinct schema requirements, and return predictions clinicians can act on before the patient leaves. On the clinic device, the serving path\index{Deployment!iron law overhead minimization} must first fit the `{python} DrCase.budget_str` memory reservation, the precondition every candidate must meet. Latency is then not the limiting constraint, because on-device inference finishes well inside the seconds-scale clinical budget. Dedicated serving infrastructure manages these trade-offs under live traffic, and @sec-model-serving develops it in depth.
 
 ### Deployment requirements {#sec-ml-workflow-technical-operational-requirements-36ab}
 
-Committing that serving path across a 500-clinic network turns per-device memory, latency, thermal, and bandwidth budgets into a fleet-wide infrastructure decision. In the clinical screening scenario, feasibility settles the choice between centralized cloud serving and local edge execution before cost is weighed, because the in-visit latency target and offline operation fixed during problem definition already rule out a cloud round trip. Cost serves only as a check. Napkin math \ref{nbk-ml-workflow-cloud-vs-edge-deployment-economics} applies the comparison of capital expense against recurring operating expense from @sec-ml-systems-cloud-ml-tradeoffs-constraints-96ed at network scale to check whether the feasible option pays back on hardware and service fees.
-
-```{python}
-#| echo: false
-#| label: deployment-economics-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DEPLOYMENT ECONOMICS CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Used in "Cloud vs. Edge Deployment Economics" callout and the
-# │          cost-crossover margin caption after it.
-# │
-# │ Goal: Contrast annual operating cost for Cloud vs. Edge.
-# │ Show: The payback implied by the scenario's CapEx and annual OpEx.
-# │ How: Model CapEx and annual OpEx for 500 clinics.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_int, fmt_rate, fmt_time, fmt_usd, fmt_memory
-from mlsysim.core.units import MB, USD, millisecond, year, second, megabit
-
-class DeploymentEconomics:
-    """
-    Namespace for Cloud vs Edge Deployment Economics.
-    Scenario: 500 clinics processing about 760K images/month total.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenarios.RetinopathyScreeningCloudVersusEdge states every assumption once.
-    scenario = Scenarios.RetinopathyScreeningCloudVersusEdge
-    n_clinics = scenario.sites
-    patients_day = scenario.cases_per_site_day
-    billable_images_per_patient = scenario.images_per_case
-    days_year = scenario.days_per_year  # scenario assumes clinics operate every day
-
-    # Cloud Costs
-    cloud_inf_cost_q = scenario.cloud_cost_per_image
-    cloud_network_cost_q = scenario.cloud_fixed_annual  # assumed connectivity and network-operations allocation
-    cloud_latency_q = scenario.cloud_latency  # remote processing after upload
-    image_size_q = scenario.image_size
-    uplink_q = scenario.uplink  # same clinic uplink as the bandwidth notebook
-
-    # Edge Costs
-    edge_unit_cost_q = scenario.edge_device_cost
-    edge_maint_cost_q = scenario.edge_maintenance_annual
-    edge_inf_cost_q = scenario.edge_cost_per_image  # per image
-    edge_latency_q = scenario.edge_latency
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    total_images_year = scenario.annual_images
-
-    # Step 2: Cloud partial annual cost (OpEx only)
-    cloud_annual_inf_q = scenario.cloud_inference_annual
-    cloud_total_year_q = scenario.cloud_annual
-
-    # Step 3: Edge partial hardware-and-fee cost
-    edge_capex_q = scenario.edge_capex
-    edge_inference_annual_q = scenario.edge_inference_annual
-    edge_opex_year_q = scenario.edge_annual
-    edge_total_yr1_q = scenario.edge_first_year
-    edge_maint_per_clinic_q = edge_maint_cost_q / n_clinics
-
-    # Step 4: Cloud response time is bounded below by uploading the image
-    cloud_upload_q = scenario.cloud_upload_time
-
-    # Step 5: Payback
-    annual_savings_q = scenario.annual_savings
-    payback_q = scenario.payback
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        image_size_q.to(MB).magnitude == 5.0,
-        "Deployment image size must match the clinical imaging scenario anchor.",
-    )
-    check(cloud_upload_q > 10 * cloud_latency_q, "Uploading one image over the clinic uplink should dominate cloud response time.")
-    check(edge_capex_q > cloud_total_year_q * year, "Edge deployment should have larger upfront cost than one year of cloud OpEx.")
-    check(annual_savings_q >= 100_000 * (USD / year), f"Expected >= $100k annual savings, got {annual_savings_q}")
-    check(
-        abs(edge_maint_per_clinic_q.to(USD / year).magnitude - 50.0) < 0.5,
-        f"Expected about $50/year maintenance per clinic, got {edge_maint_per_clinic_q}.",
-    )
-    check(
-        payback_q <= 3.0 * year,
-        f"Payback period ({fmt_time(payback_q, year, precision=1, commas=False, style='word')}) exceeds the scenario's assumed three-year window.",
-    )
-    check(
-        abs(payback_q.to(year).magnitude - 2.4) < 0.05,
-        f"Margin caption states about 2.4 years to cost crossover, got {payback_q.to(year).magnitude:.2f}.",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    n_clinics_str = fmt(n_clinics, precision=0)
-    patients_per_day_str = fmt_rate(patients_day, "patients/day", precision=0, commas=False)
-    billable_images_per_patient_str = fmt(billable_images_per_patient, precision=0, commas=False)
-    days_per_year_str = fmt_time(days_year, "day", precision=0, commas=False, style="word", per="year")
-    monthly_images_str = fmt_int(round(total_images_year / 12 / THOUSAND) * THOUSAND)
-    cloud_cost_per_image_usd_str = fmt_usd(cloud_inf_cost_q, precision=2, commas=False, per="image")
-    cloud_network_usd_str = fmt_usd(cloud_network_cost_q, precision=0, per="year")
-    edge_cost_per_device_usd_str = fmt_usd(edge_unit_cost_q, precision=0, per="device")
-    image_size_mb_str = fmt_memory(image_size_q, unit=MB, precision=0, commas=False)
-    edge_inference_cost_usd_str = fmt_usd(edge_inf_cost_q, precision=3, commas=False, per="image")
-    cloud_latency_risk_ms_str = fmt_time(cloud_latency_q, millisecond, precision=0, commas=False, marker="+")
-    edge_latency_benefit_ms_str = fmt_time(edge_latency_q, millisecond, precision=0, commas=False)
-    cloud_upload_s_str = fmt_time(cloud_upload_q, second, precision=0, commas=False)
-
-    cloud_annual_usd_str = fmt_usd(cloud_annual_inf_q, precision=0, commas=True, per="year")
-    cloud_total_usd_str = fmt_usd(cloud_total_year_q, precision=0, commas=True, per="year")
-    edge_capex_usd_str = fmt_usd(edge_capex_q, precision=0, commas=True)
-    edge_maintenance_usd_str = fmt_usd(edge_maint_cost_q, precision=0, per="year")
-    edge_maint_per_clinic_usd_str = fmt_usd(edge_maint_per_clinic_q, precision=0, commas=False, per="year")
-    edge_inference_annual_usd_str = fmt_usd(edge_inference_annual_q, precision=0, commas=True, per="year")
-    edge_opex_year_usd_per_yr_str = fmt_usd(edge_opex_year_q, precision=0, commas=True, per="year")
-    annual_savings_usd_str = fmt_usd(annual_savings_q, precision=0, commas=True, per="year")
-    payback_years_str = fmt_time(payback_q, year, precision=1, commas=False, style="word", approx=True)
-    payback_crossover_years_str = fmt_time(payback_q, year, precision=1, commas=False, style="word")
-```
-
-:::: {#nbk-ml-workflow-cloud-vs-edge-deployment-economics .callout-notebook title="Cloud vs. edge deployment economics"}
-
-**Problem**: The cloud option fails the clinic's stated latency and connectivity requirements, so treat it as a cost benchmark only. Compare a partial hardware-and-fee budget and operational trade-offs between a cloud inference endpoint and clinic edge devices for processing about `{python} DeploymentEconomics.monthly_images_str` billable screening images per month across `{python} DeploymentEconomics.n_clinics_str` clinics. The bandwidth calculation in napkin math \ref{nbk-ml-workflow-bandwidth-vs-compute} sized one busy clinic uploading every photograph. Here each clinic averages `{python} DeploymentEconomics.patients_per_day_str` and bills one graded image per patient. Compute annual costs from this daily volume to avoid carrying the monthly rounding into the budget.
-
-**Option A: Cloud inference.**
-
-- Model runs on centralized GPU servers
-- Inference cost: ~`{python} DeploymentEconomics.cloud_cost_per_image_usd_str` (cloud GPU time + API overhead)
-- Annual inference cost across `{python} DeploymentEconomics.n_clinics_str` clinics, `{python} DeploymentEconomics.patients_per_day_str`, `{python} DeploymentEconomics.billable_images_per_patient_str` billable image per patient, `{python} DeploymentEconomics.days_per_year_str`, and `{python} DeploymentEconomics.cloud_cost_per_image_usd_str` is `{python} DeploymentEconomics.cloud_annual_usd_str`
-- Plus: An assumed connectivity and network-operations allocation for uploading `{python} DeploymentEconomics.image_size_mb_str` per billable image = ~`{python} DeploymentEconomics.cloud_network_usd_str`
-- **Total**: ~`{python} DeploymentEconomics.cloud_total_usd_str` operational cost
-- Risk: uploading one `{python} DeploymentEconomics.image_size_mb_str` image over the clinic's `{python} BandwidthCompute.bw_upload_mbit_per_s_str` uplink alone takes about `{python} DeploymentEconomics.cloud_upload_s_str`, before `{python} DeploymentEconomics.cloud_latency_risk_ms_str` of remote processing, far beyond the scenario latency target; connectivity outages halt screening
-
-**Option B: Edge deployment on a clinic device.**
-
-- One-time hardware: one device per clinic at `{python} DeploymentEconomics.edge_cost_per_device_usd_str` across `{python} DeploymentEconomics.n_clinics_str` clinics requires `{python} DeploymentEconomics.edge_capex_usd_str` capital expense
-- Inference cost: ~`{python} DeploymentEconomics.edge_inference_cost_usd_str` (assumed all-in variable operating allocation)
-- Annual cost: approximately `{python} DeploymentEconomics.edge_maintenance_usd_str` maintenance plus approximately `{python} DeploymentEconomics.edge_inference_annual_usd_str` variable inference cost, for about `{python} DeploymentEconomics.edge_opex_year_usd_per_yr_str`
-- **Total**: `{python} DeploymentEconomics.edge_capex_usd_str` upfront + ~`{python} DeploymentEconomics.edge_opex_year_usd_per_yr_str`
-- Benefit: latency below `{python} DeploymentEconomics.edge_latency_benefit_ms_str`; works offline; much lower per-inference cost
-
-**Math**:
-
-- Annual savings: `{python} DeploymentEconomics.cloud_total_usd_str` (cloud) − `{python} DeploymentEconomics.edge_opex_year_usd_per_yr_str` (edge) = `{python} DeploymentEconomics.annual_savings_usd_str`
-- Payback: `{python} DeploymentEconomics.edge_capex_usd_str` (hardware) ÷ `{python} DeploymentEconomics.annual_savings_usd_str` = `{python} DeploymentEconomics.payback_years_str`
-
-**Systems insight**: Under these scenario assumptions, edge deployment pays back in `{python} DeploymentEconomics.payback_years_str` and allows inference during connectivity outages, yet it requires tighter model optimization (must fit in edge memory) and more complex update pipelines. Because this partial budget allocates only `{python} DeploymentEconomics.edge_maintenance_usd_str` (`{python} DeploymentEconomics.edge_maint_per_clinic_usd_str` per clinic) to maintenance and excludes clinic IT labor, installation, spares, and fleet-management staffing that @sec-ml-systems-fallacies-pitfalls-3dfe showed can dominate multi-site edge budgets, `{python} DeploymentEconomics.payback_years_str` is a hardware-plus-fee payback floor rather than a complete total cost of ownership. The deployment paradigm selected during Problem Definition determines whether the edge option is even viable.
-
-::::
-
-::: {.column-margin}
-```{=latex}
-\vspace*{-14mm}
-```
-![](images/svg/vol1_ml_lifecycle_margin_004.svg){width="100%" fig-alt="Two straight lines of cumulative cost over time, in dark and medium gray: edge starts high with a shallow slope, cloud starts at zero with a steep slope, and they cross at a dot marked approximately 2.4 years."}
-
-*Edge costs more up front, but cloud's running cost passes it in about `{python} DeploymentEconomics.payback_crossover_years_str`.*
-:::
+Committing that serving path across a 500-clinic network follows the screen-then-cost order of @sec-ml-systems-decision-framework-241f: the in-visit latency target and offline-operation requirement fixed during problem definition already rule out a cloud round trip before cost is weighed. Cost serves only as a verification check comparing upfront device capital against recurring cloud inference fees, while remembering that clinic IT labor, installation, spares, and fleet management can dominate full total cost of ownership (@sec-ml-systems-cloud-ml-tradeoffs-constraints-96ed; @sec-ml-systems-fallacies-pitfalls-3dfe).
 
 Once edge hardware is provisioned inside the clinic, host integration extends these physical budgets to the software interfaces of existing clinical infrastructure, where the inference runtime exchanges data with hospital information systems (HIS) to ingest patient records and record diagnostic output. Because prediction scores do not automatically provide reliable uncertainty estimates, their interpretation must be evaluated on representative data before an interface contract uses them to route decisions. This contract specifies which classifications trigger automated referrals and which demand physician review, including how rejected or low-quality inputs are handled, so a confidence threshold cannot be evaluated in isolation from the downstream workflow it triggers.
 
@@ -1995,75 +1673,7 @@ Bridging that delay between immediate clinic traffic and slow ground-truth label
 ↪ Drift detection pipelines that run these tests against training baselines in production are developed in @sec-ml-operations-data-quality-monitoring-c6b6.
 :::
 
-```{python}
-#| echo: false
-#| label: monitoring-thresholds
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MONITORING THRESHOLDS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Used in bullet list describing production DR system metrics
-# │
-# │ Goal: Provide illustrative numeric thresholds for production monitoring.
-# │ Show: How sensitivity/specificity targets translate into alert thresholds.
-# │ How: List target and alert levels for a medical diagnostic AI system.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_int, fmt_percent, fmt_pp, fmt_time
-from mlsysim.core.units import millisecond
-
-class MonitoringThresholds:
-    """Illustrative monitoring targets and alert thresholds for the DR screening scenario."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Release floors from the screener's requirements; alert policy is local
-    requirements = Scenarios.RetinopathyScreenerRequirements
-    sens_target = 100 * requirements.sensitivity_floor  # target sensitivity percent
-    spec_target = 100 * requirements.specificity_floor  # target specificity percent
-    alert_margin_pp = 2
-    latency_p95_target_q = 50 * millisecond  # scenario assumption
-    latency_alert_multiplier = 2
-    subgroup_drop_pp = 5  # scenario assumption: alert if any subgroup falls this far below baseline
-    confidence_drop = 0.10  # scenario assumption: relative drop in mean prediction confidence
-    referral_change = 0.15  # scenario assumption: relative change in referral rate
-    quality_reject_share = 0.20  # scenario assumption: share of images failing quality checks
-    queue_depth_alert = 50  # scenario assumption: images waiting
-    error_rate_alert = 0.001  # scenario assumption: share of requests failing
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    sens_alert = sens_target - alert_margin_pp
-    spec_alert = spec_target - alert_margin_pp
-    latency_alert_q = latency_p95_target_q * latency_alert_multiplier
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(sens_alert < sens_target, "Sensitivity alert threshold must sit below target.")
-    check(spec_alert < spec_target, "Specificity alert threshold must sit below target.")
-    check(latency_alert_q == 100 * millisecond, f"Latency alert threshold should be 100 ms, got {latency_alert_q.to(millisecond).magnitude}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    sens_target_pct_str = fmt_percent(sens_target / 100, precision=0, commas=False, style='prose')
-    spec_target_pct_str = fmt_percent(spec_target / 100, precision=0, commas=False, style='prose')
-    sens_alert_pct_str = fmt_percent(sens_alert / 100, precision=0, commas=False, style='prose')
-    spec_alert_pct_str = fmt_percent(spec_alert / 100, precision=0, commas=False, style='prose')
-    latency_p95_target_ms_str = fmt_time(latency_p95_target_q, millisecond, precision=0, commas=False)
-    latency_alert_ms_str = fmt_time(latency_alert_q, millisecond, precision=0, commas=False)
-    subgroup_drop_str = fmt_pp(subgroup_drop_pp, precision=0, style="prose")
-    confidence_drop_pct_str = fmt_percent(confidence_drop, precision=0, commas=False, style="prose")
-    referral_change_pct_str = fmt_percent(referral_change, precision=0, commas=False, style="prose")
-    quality_reject_pct_str = fmt_percent(quality_reject_share, precision=0, commas=False, style="prose")
-    queue_depth_str = fmt_int(queue_depth_alert)
-    error_rate_pct_str = fmt_percent(error_rate_alert, precision=1, commas=False, style="prose")
-```
-
-A production DR system can track four metric categories at different timescales. The following thresholds illustrate one scenario policy; clinical and operational teams must validate them for the intended product, population, and deployment environment.
-
-- **Model performance metrics**\index{Model performance metrics!definition} (requiring ground truth, available with delay): sensitivity (target above `{python} MonitoringThresholds.sens_target_pct_str`, alert if the rolling average, pooled across sites until enough confirmed cases accumulate, falls below `{python} MonitoringThresholds.sens_alert_pct_str`). Specificity (target above `{python} MonitoringThresholds.spec_target_pct_str`, alert if it drops below `{python} MonitoringThresholds.spec_alert_pct_str`). Subgroup performance (alert if any demographic drops more than `{python} MonitoringThresholds.subgroup_drop_str` below baseline).
-- **Proxy metrics**\index{Proxy metrics!definition} (available immediately, without ground truth): prediction confidence distribution (alert if mean confidence drops more than `{python} MonitoringThresholds.confidence_drop_pct_str` relative to baseline). Referral rate (alert if rate changes more than `{python} MonitoringThresholds.referral_change_pct_str` from baseline). Image quality rejection rate (alert if more than `{python} MonitoringThresholds.quality_reject_pct_str` of images fail quality checks).
-- **Operational metrics**: Inference latency (p95 below `{python} MonitoringThresholds.latency_p95_target_ms_str`, alert if above `{python} MonitoringThresholds.latency_alert_ms_str`), consistent with the scenario's well-under-a-second on-device time; throughput (alert if queue depth exceeds `{python} MonitoringThresholds.queue_depth_str` images); and error rate (alert if more than `{python} MonitoringThresholds.error_rate_pct_str` of requests fail).
-- **Data stability metrics**: Feature and prediction distributions compared with a baseline, with alerts when recent traffic moves outside the expected range.
-
-The targets and the alerts trigger different responses. A measured miss of an acceptance target opens a review of the affected site and system version. Crossing one of the displayed alert thresholds, which sit further from the target, escalates that review as urgent. Neither threshold alone chooses retraining. The hierarchy matters because operational metrics surface immediate problems, proxy metrics flag possible model issues without ground truth, and labeled performance evidence arrives later.
+In operation, a clinical screening pipeline pairs immediate operational and proxy signals (latency, error rate, image-quality rejection rate, referral rate, and input distribution stability) with delayed ground-truth model performance (sensitivity, specificity, and subgroup accuracy). Fast proxies surface candidate site issues without waiting for specialist grading, while delayed labels confirm whether predictive quality actually fell before triggering rework; @sec-ml-operations-production-monitoring-5e1b develops this layered monitoring hierarchy and its alert policies in depth.
 
 For the camera upgrade, an immediate color-distribution alert supplies a signal and a site identifier, but until representative labels arrive the team holds evidence of changed inputs, not a measured sensitivity loss, and applies the previously approved exposure limits or alternative screening workflow. Reviewed referrals alone cannot supply those labels, because the routing policy sends only flagged or borderline cases to a specialist. Patients the model cleared as normal are never graded in routine care, so any disease cases the model missed among them remain unseen unless the team also labels a sample of unreferred images. Whether the remedy turns out to be restoring a validated camera configuration or returning to data collection and model development, the fix re-enters the lifecycle at the stage that owns the defect. It leaves only after passing the same release checks, with a revised release manifest, before a controlled rollout.
 

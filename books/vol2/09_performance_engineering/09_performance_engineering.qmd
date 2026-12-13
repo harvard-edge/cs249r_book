@@ -2213,7 +2213,7 @@ Whereas the roofline narrows the set of candidate levers for an individual kerne
 # │ Context: serving-replica paragraph and LayerNorm example in
 # │          @sec-performance-engineering-roofline; also read by the kernel
 # │          levers in @sec-performance-engineering-program-goodput
-# │          (FusionTrafficCalc uses decode_time) and the fallacies
+# │          and the fallacies
 # │          (decode_ms_str, achieved_fp16_util_pct_str).
 # │
 # │ Goal: State the bandwidth floor of one batch-one decode step on the 70B
@@ -2683,128 +2683,19 @@ Even when inter-device communication is well hidden, an accelerator can waste mu
 ↪ Fusion, tiling, graph replay, and compilation are collected for reference in @sec-appdx-dam-taxonomy-kernel-levers.
 :::
 
-```{python}
-#| echo: false
-#| label: fusion-traffic-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FUSION TRAFFIC AND DISPATCH
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: fusion and graph-replay paragraphs of
-# │          @sec-performance-engineering-kernel-levers.
-# │
-# │ Goal: (a) the full-traffic ratio fusion removes for two FP16 intermediates
-# │       of the Llama 2 70B feed-forward shape at a 2048-token batch; (b) the
-# │       eager host-dispatch total of one forward pass against the replica's
-# │       bandwidth-bound decode floor.
-# │ Show: ~1.7x full-traffic ratio; ~12-24 ms per forward pass of eager
-# │       submission against a ~5.2 ms decode floor.
-# │ How: tensor bytes = hidden x batch x FP16; each intermediate written once
-# │      and read once; launch floor from Ops.RuntimeOverheads.KernelLaunch.
-# │
-# │ Note: Reads RooflineDiagnostic.decode_time (S6), which must precede this
-# │       cell.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_time_range
-
-class FusionTrafficCalc:
-    """HBM traffic from unfused intermediates and eager dispatch per forward pass."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    model = Models.Language.Llama2_70B
-    hidden_dim = model.hidden_dim
-    num_layers = model.layers
-    batch_size = 2048  # scenario assumption: tokens per forward pass
-    bytes_fp16 = BYTES_FP16
-    intermediates = 2
-    launch_low = Ops.RuntimeOverheads.KernelLaunch
-    launch_high = 10 * microsecond  # scenario assumption: eager-mode upper end
-    kernels_per_layer = 30  # scenario assumption: decoder layer with 30+ kernels
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    tensor_bytes = hidden_dim * batch_size * bytes_fp16
-    traffic_bytes = 2 * intermediates * tensor_bytes  # each intermediate written once and read once
-    weight_bytes = hidden_dim * hidden_dim * bytes_fp16
-    fused_bytes = 2 * tensor_bytes + weight_bytes
-    unfused_bytes = fused_bytes + traffic_bytes
-    traffic_ratio = (unfused_bytes / fused_bytes).to("").magnitude
-    launch_layer_low = (kernels_per_layer * launch_low).to(microsecond)
-    launch_layer_high = (kernels_per_layer * launch_high).to(microsecond)
-    launch_pass_low = (launch_layer_low * num_layers).to(ms)
-    launch_pass_high = (launch_layer_high * num_layers).to(ms)
-    layer_decode_time = (RooflineDiagnostic.decode_time / num_layers).to(microsecond)  # batch-one, bandwidth-bound
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(1.5 < traffic_ratio < 2.0, f"Fusion should cut full traffic by 1.5-2x, got {traffic_ratio:.2f}")
-    check(120 * MB < traffic_bytes < 150 * MB, f"Expected ~134 MB traffic, got {traffic_bytes.to(MB).magnitude:.1f} MB")
-    check(launch_low < launch_high, "Launch range must be ordered")
-    check(launch_pass_low > 2 * RooflineDiagnostic.decode_time, "Prose says eager dispatch alone exceeds the decode floor several times over")
-    check(launch_layer_low > 2 * layer_decode_time, "Per-layer dispatch should exceed the layer's bandwidth-bound decode time")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=1, commas=False)
-    batch_size_str = fmt_int(batch_size, commas=True)
-    launch_pass_range_ms_str = fmt_time_range(launch_pass_low, launch_pass_high, ms, precision=0)
-```
-
-```{python}
-#| echo: false
-#| label: flash-attention-savings
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TILED-ATTENTION HBM TRAFFIC
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: tiling paragraph of @sec-performance-engineering-kernel-levers.
-# │
-# │ Goal: Compare a simplified naive-attention traffic estimate with an
-# │       idealized tiled-attention lower bound for one Llama 2 70B head at an
-# │       8,192-token sequence, FP16.
-# │ Show: ~65x scenario ratio from never writing the sequence-by-sequence
-# │       score and probability matrices to HBM.
-# │ How: naive writes and reads the score and probability matrices and moves
-# │      Q/K/V/output once; tiled counts one Q/K/V read and one output write.
-# │      Tile reload traffic is schedule dependent and excluded.
-# │
-# │ Note: Trimmed to the ratio and its inputs; label renamed from
-# │       flash-attention-savings-refactor.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_multiple
-
-class FlashAttentionSavings:
-    """Simplified HBM-traffic ratio for tiled attention against naive attention."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    m = Models.Language.Llama2_70B
-    seq_len = 8192  # scenario assumption: long-context training sequence
-    head_dim = m.hidden_dim // m.heads
-    bytes_per_elem = BYTES_FP16
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    naive_bytes_per_head = 4 * seq_len * seq_len * bytes_per_elem + 4 * seq_len * head_dim * bytes_per_elem
-    tiled_bytes_per_head = (3 + 1) * seq_len * head_dim * bytes_per_elem
-    savings_ratio = (naive_bytes_per_head / tiled_bytes_per_head).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(50 < savings_ratio < 80, f"Prose quotes a ratio of about 65x, got {savings_ratio:.1f}x")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    savings_mult_str = fmt_multiple(round(savings_ratio), commas=False, precision=0)
-    seq_len_str = fmt_int(seq_len, commas=True)
-```
-
-Operator fusion\index{Operator fusion!fleet gain} merges a chain of consecutive operations into a single GPU kernel so that intermediate activations remain in registers or shared memory (SRAM) instead of round-tripping through HBM (@fig-fusion-before-after), while replacing multiple host kernel launches with one. It therefore reduces both the memory traffic volume $\DataVolume$ and the host-dispatch portion of $\Latency$. For a linear layer followed by an activation and normalization at the hidden dimension of Llama 2 70B and a batch of `{python} FusionTrafficCalc.batch_size_str` tokens, eliminating the HBM write-and-read of the two intermediates cuts total modeled HBM traffic by a factor of about `{python} FusionTrafficCalc.traffic_ratio_mult_str`. The hardware limit on fusion is register and SRAM pressure, since keeping too many live intermediates per thread reduces SM occupancy and can eventually slow the kernel down. In a profile, successful fusion manifests as fewer kernel launches, fewer measured HBM bytes transferred, and a shorter step duration (@sec-appdx-dam-taxonomy-kernel-levers-fusion). Because fewer launches alone confirm only lower dispatch overhead, hardware counters must also verify that the intermediate HBM transfers disappeared.
+Operator fusion\index{Operator fusion!fleet gain} merges consecutive operations into one kernel so intermediates stay in registers or SRAM rather than round-tripping through HBM (@fig-fusion-before-after), shortening both the memory-traffic ratio $\DataVolume/\Bandwidth$ and the host-dispatch portion of $\Latency$ inside $\UnshardedLocalExecutionTime/\DeviceCount$. Its single-device mechanics and counter verification are recapped in @sec-appdx-dam-taxonomy-kernel-levers-fusion and @tbl-appdx-dam-kernel-levers; at fleet scale, its value is bounded by the share of the step that remains exposed in local memory-bound kernels.
 
 ::: {#fig-fusion-before-after data-explore="original-v2-fusion-before-after" data-explore-key="vol2:fig-fusion-before-after" fig-env="figure" fig-pos="htb" fig-cap="**Fusion Across the HBM Boundary**: Separate kernels write each intermediate tensor to HBM and read it back for the next operation. A fused kernel keeps these intermediates in registers or SRAM as it executes the same chain. The diagram isolates intermediate traffic; common input, weight, and final-output transfers remain outside the drawing. The fused schedule assumes compatible operations and enough on-chip storage for the live working set, including normalization state." fig-alt="Top: separate linear, activation, and normalization kernels connect through two intermediate tensors in an HBM region. Amber arrows mark a write and read for each intermediate. Bottom: the same three operations connect directly inside one registers and SRAM region labeled fused kernel."}
 ![](images/svg/fusion-hbm-boundary.svg)
 :::
 
-Tiling\index{FlashAttention!fleet gain} partitions a computation into blocks sized to fit in on-chip SRAM so that each operand fetched from HBM is reused across many arithmetic operations before eviction. Applied to self-attention (as in FlashAttention [@dao2022]), tiling evaluates attention block by block with online softmax rescaling, keeping the working set in SRAM across successive key and value tiles rather than materializing the quadratic sequence-by-sequence score matrix in HBM (@fig-performance-engineering-flashattention-tiling). The memory saving comes from keeping intermediate scores off HBM rather than omitting attention pairs, and tile sizes must leave SRAM room for the retained online state alongside the operands. For a single attention head of our 70B model at a sequence length of `{python} FlashAttentionSavings.seq_len_str` tokens, an idealized single-pass upper bound—counting one global read of queries, keys, and values and excluding schedule-dependent key and value tile reloads across query blocks—shows that eliminating the score and probability matrix round-trips reduces HBM traffic by roughly `{python} FlashAttentionSavings.savings_mult_str`; realized savings are smaller unless the L2 cache absorbs those repeated reads. Beyond cutting $\DataVolume$, tiling frees substantial HBM capacity, which training jobs reinvest in longer context lengths or larger microbatches and serving replicas reinvest in larger key-value caches. The trade-off is extra arithmetic for online rescaling and, during backpropagation, recomputing attention scores on the fly rather than storing them. Success is verified by the disappearance of quadratic score-matrix allocations and HBM traffic in the memory trace (@sec-appdx-dam-taxonomy-kernel-levers-tiling).
+Tiled attention (as in FlashAttention [@dao2022]) keeps temporary attention score blocks in on-chip SRAM with online softmax rescaling rather than materializing the quadratic score matrix in HBM (@fig-performance-engineering-flashattention-tiling; @sec-appdx-dam-taxonomy-kernel-levers-tiling). Beyond cutting local HBM traffic $\DataVolume$, tiling frees device memory that training fleets reinvest in longer context lengths or larger microbatches and serving replicas reinvest in larger KV caches.
 
 ::: {#fig-performance-engineering-flashattention-tiling data-explore="original-v2-performance-engineering-flashattention-tiling" data-explore-key="vol2:fig-performance-engineering-flashattention-tiling" fig-env="figure" fig-pos="htb" fig-cap="**Tiled Attention and Online State**: For one query tile, the kernel reads relevant key/value tiles from HBM and updates on-chip state after each block. This state contains running row maxima, normalization sums, and output accumulators; the feedback path carries it into the next block. After the last required block, the kernel normalizes and writes the output tile. Score tiles remain temporary on-chip values rather than a sequence-by-sequence HBM allocation. Another query tile can require reading the same key/value tiles again; the diagram does not imply one global read." fig-alt="An HBM region holds query tiles, key/value tiles, and output. Read arrows enter query and key/value tiles in a registers and SRAM region. Both feed block attention, which updates online state. A feedback arrow returns that state to block attention. The state connects to an output tile with a final write arrow returning to HBM."}
 ![](images/svg/flashattention-working-set.svg)
 :::
 
-Graph replay\index{CUDA Graphs!fleet gain} captures a fixed sequence of GPU kernel launches once and replays the entire subgraph with a single host API call, compressing the host-dispatch portion of $\Latency$ while leaving kernel execution itself unchanged. In eager execution, dispatching the kernels of a single forward pass of our 70B model consumes roughly `{python} FusionTrafficCalc.launch_pass_range_ms_str` of host CPU overhead—several times longer than the `{python} RooflineDiagnostic.decode_ms_str` weight-streaming floor of the serving replica's decode step (@sec-performance-engineering-roofline). Eager small-batch decode can therefore be limited by host dispatch. To establish that it is, look for gaps in the device timeline where the GPU waits for the host to issue the next kernel. Distributed training encounters the same regime under strong scaling: when a job expands across more accelerators at a fixed global batch size, per-device kernel durations shrink while the number of kernel launches per step stays constant. The constraint of graph replay is static structure: tensor shapes, memory addresses, and control flow must remain fixed across replays, requiring serving engines with dynamic batch sizes to capture and cache a separate graph for each padded shape bucket. Success is verified when inter-kernel launch gaps vanish from the kernel timeline (@sec-appdx-dam-taxonomy-kernel-levers-replay).
-
-Graph compilation\index{Graph compilation!fleet gain} traces a region of the model into an intermediate computation graph, rewrites the graph, fuses compatible operators, plans static buffer reuse, and generates or autotunes specialized kernels for each fused subgraph—automating fusion, memory planning, and kernel selection in a single pass. Compilation reduces $\DataVolume$ and host dispatch $\Latency$, and when autotuning selects superior tile shapes it increases hardware compute efficiency $\EfficiencyHw$ as well. Because compilation runs before the first retained step (and, without a persistent compilation cache, again after each restart, preemption, or elastic resize to a new mesh), its build duration is a runtime goodput cost that must be amortized across subsequent execution, a cross-factor trade-off quantified in @sec-performance-engineering-compilation-overhead. A recompilation triggered by new input shapes during steady-state execution instead slows retained steps and lowers program goodput. Success is verified by fewer, larger kernels in the timeline and a shorter steady-state step measured after compilation completes (@sec-appdx-dam-taxonomy-kernel-levers-compilation).
+Graph replay\index{CUDA Graphs!fleet gain} (CUDA Graphs; @sec-appdx-dam-taxonomy-kernel-levers-replay) and graph compilation\index{Graph compilation!fleet gain} (@sec-appdx-dam-taxonomy-kernel-levers-compilation) complete the four-lever mapping in @tbl-appdx-dam-kernel-levers, targeting host dispatch $\Latency$, intermediate traffic $\DataVolume$, and autotuned hardware efficiency $\EfficiencyHw$. At fleet scale, eager dispatch surfaces under small-batch decode (where host submission can exceed the serving replica's `{python} RooflineDiagnostic.decode_ms_str` weight-streaming floor) and under strong scaling (where per-device kernel durations shrink while launch counts stay fixed), requiring static shape buckets for graph replay. Graph compilation splits its cost across goodput factors: upfront build time after launch, restart, or elastic resize charges runtime goodput and must be amortized (@sec-performance-engineering-compilation-overhead), whereas shape-triggered recompilation during steady-state execution slows retained steps and lowers program goodput.
 
 Numeric precision also acts on local execution, although unlike the four techniques above it changes the model's arithmetic. This book divides its mechanics between two domain chapters: reduced-precision training (such as FP8), which raises the compute ceiling $\PeakRate$ and halves activation and weight traffic under the numerical stability contract of @sec-distributed-training-fp8, and post-training weight quantization for inference, which reduces weight-streaming bytes $\DataVolume$ in @sec-inference-scale-weight-quantization-serving-097b.
 

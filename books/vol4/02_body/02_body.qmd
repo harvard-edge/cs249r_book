@@ -735,7 +735,7 @@ The sum $\LocalizationBound + \ProtectiveClearanceMargin$ is fixed spatial overh
 ↪ The localization bound $\LocalizationBound$ and its dependence on map corrections are developed in @sec-memory-localization-slam.
 :::
 
-[^fn-std-iso-separation]: **Protective Separation Distance**\index{ISO/TS 15066!separation distance}\index{Speed and separation monitoring!protective separation distance}: For speed and separation monitoring of robot arms, the collaborative-application requirements that ISO 10218-2:2025 incorporates from ISO/TS 15066 (which itself remains published and under revision) write the protective separation distance as $\ProtectiveSeparationDistance = \PersonApproachTravel + \RobotReactionTravel + \RobotStoppingTravel + \IntrusionDistance + \PersonPositionUncertainty + \RobotPositionUncertainty$: the person's travel, the robot's travel during its reaction time and while stopping, an intrusion distance set by the sensing, and the position uncertainties of person and robot [@isots15066; @iso10218part2; @marvel2017implementing]. The robot's terms map onto @eq-body-stopping-distance, with $\SpeedAtDetection\,\PrebrakeDelay$ as $\RobotReactionTravel$, $\SpeedAtDetection^2/(2\CredibleBrakingDeceleration)$ as $\RobotStoppingTravel$, and $\LocalizationBound$ as $\RobotPositionUncertainty$, although ISO 10218-2:2025 excludes the hazards specific to a manipulator riding a mobile platform, the running machine's case. For a learned policy, an unbounded compute tail lengthens the reaction time, which enlarges both $\PersonApproachTravel$ and $\RobotReactionTravel$ and forces the protective field outward.
+[^fn-std-iso-separation]: **Protective Separation Distance**\index{ISO/TS 15066!separation distance}\index{Speed and separation monitoring!protective separation distance}: Collaborative-robot standards (ISO 10218-2:2025, incorporating ISO/TS 15066) combine robot reaction, stopping, and localization terms with human approach travel and sensing intrusion into a protective separation distance [@isots15066; @iso10218part2; @marvel2017implementing]. That separation law and the certified safety functions beneath it are developed in @sec-enforcement.
 
 ::: {#dfn-body-dynamic-stopping-distance .callout-definition title="Dynamic stopping distance"}
 
@@ -2396,54 +2396,9 @@ The integer $\AliasingHarmonicIndex$ identifies the sampling-frequency multiple 
 
 A limit means nothing without the context of its test. Every recorded limit states the payload, ambient temperature, supply voltage, enclosure state, firmware version, and concurrent computational workload of the run. A thermal time constant measured on an open bench does not transfer to the same actuator in a sealed fairing in sunlight, because enclosing the motor raises $\ThermalResistance$ and with it $\ThermalTimeConstant = \ThermalResistance \StatorThermalCapacitance$. The hotter ambient also shrinks the margin below the insulation rating. A rail characterization that omits whether vision-language model inference [@brohan2023rt1; @brohan2023rt2] was running during motor stalls describes an idle board rather than the combined draw of full compute and peak torque.
 
-### Zero-failure bounds and wear over life {#sec-body-statistical-bounds}
+### Wear and drift over life {#sec-body-statistical-bounds}
 
-```{python}
-#| echo: false
-#| label: body-zero-failure-bound-calc
-#| warning: false
-#| message: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ZERO-FAILURE BOUND ON LOADED STOPS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: the zero-failure paragraph in @sec-body-measuring-limits.
-# │ Goal:    Bound the per-stop failure rate that n failure-free loaded stops
-# │          support at 95 percent confidence.
-# │ Show:    n = 3,000; -ln(0.05) = 2.996 (the rule of three); upper limit
-# │          9.99e-4, about one stop in 1,000.
-# │ How:     One-sided zero-failure bound p_upper = -ln(1 - c) / n.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, fmt_percent, check
-
-class ZeroFailureBound:
-    """Upper bound on the per-stop failure rate after n failure-free trials."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    CAMPAIGN = Scenarios.CleanLoadedStopCampaign
-    n_stops = CAMPAIGN.trials  # category: illustrative (failure-free loaded stops)
-    conf = CAMPAIGN.confidence  # category: chosen (one-sided confidence level)
-    p_target = CAMPAIGN.target_rate  # category: illustrative (target per-stop failure rate for the checkpoint)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    coef = CAMPAIGN.result.coefficient
-    p_upper = CAMPAIGN.result.rate_upper
-    one_in = round(CAMPAIGN.result.one_in, -2)
-    target_one_in = round(1 / p_target)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(coef - 2.9957) < 1e-4, f"Unexpected -ln(0.05): {coef}")
-    check(abs(p_upper - 9.986e-4) < 1e-6, f"Unexpected upper bound: {p_upper}")
-    check(one_in == 1000, f"Expected about one stop in 1,000: {one_in}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    n_str = fmt_int(n_stops)
-    conf_pct_str = fmt_percent(conf, precision=0, style="prose")
-    one_in_str = fmt_int(one_in)
-    target_one_in_str = fmt_int(target_one_in)
-```
-
-The absence of a failure during testing bounds the failure rate statistically; it does not establish safety. If the mobile manipulator completes $\ZeroFailureTrialCount =$ `{python} ZeroFailureBound.n_str` loaded stops without a brownout or an overrun, the data support only a per-stop failure rate below roughly $3/\ZeroFailureTrialCount$, the rule of three\index{Rule of three!limit records}, which is about one stop in `{python} ZeroFailureBound.one_in_str` at `{python} ZeroFailureBound.conf_pct_str` confidence. The bound holds only if the trials are independent and stationary, so that one trial does not influence another and the failure probability stays the same from trial to trial.
+The absence of a failure during testing bounds the failure rate statistically rather than proving safety, and any zero-failure bound holds only while trials remain independent and physical conditions stay stationary. On a physical robot, thermal history and mechanical wear shift those conditions between trials and across the machine's service life.
 
 ::: {.column-margin .margin-pointer}
 ↪ The rule of three, and the trial campaigns it sizes, is developed in @sec-evaluation-closed-loop-survival.
@@ -2594,7 +2549,7 @@ Schiaparelli's loss shows why every limit in @tbl-02-limit-record pairs its phys
 A limit governs a decision only together with the conditions, evidence, and detector that travel with it.
 
 - [ ] **Uncertainty vs. margin**: Can you distinguish the uncertainty of a measured deceleration from the margin the machine defends, and explain why only a measured value, or one derived from measurements, can support that margin?
-- [ ] **Zero-failure bound**: Can you estimate how many failure-free loaded stops would bound the per-stop failure rate below one in `{python} ZeroFailureBound.target_one_in_str` at `{python} ZeroFailureBound.conf_pct_str` confidence, and state the two assumptions about the trials that the bound requires?
+- [ ] **Lifecycle degradation**: Can you explain how repeated-stop thermal history, rising battery resistance over life, and growing gearbox backlash each invalidate a limit record's test conditions even when software and firmware stay unchanged?
 - [ ] **Record conditions**: Can you name the condition of the credible-deceleration record that a lowered drive current limit, the inspected floor, and an arm extended forward would each violate?
 - [ ] **Detector**: Can you explain why the Schiaparelli lander's accepted saturation duration failed as a limit in flight, and which detector in @tbl-02-limit-record plays the missing role for the credible deceleration?
 

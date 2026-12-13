@@ -3,7 +3,7 @@ number-offset: [11]
 quiz: benchmarking_quizzes.json
 concepts: benchmarking_concepts.yml
 engine: jupyter
-notation-local: [\AchievedKernelBandwidth, \ActiveInferencePower, \BaselineOnlyCorrectCount, \CalibrationBinCount, \CalibrationBinIndex, \CalibrationTemperature, \CompressedOnlyCorrectCount, \EstimatedAccuracy, \EvaluationSampleCount, \InferenceDutyCycle, \InferenceEnergy, \InterKernelGapTime, \KernelExecutionTime, \McnemarTestStatistic, \MeasurementWindowEnd, \MeasurementWindowStart, \PeakMemoryBandwidth, \ProcessedSampleCount, \RepeatedRunCount, \RepeatedRunMean, \RepeatedRunStandardDeviation, \StandbyPower]
+notation-local: [\AchievedKernelBandwidth, \ActiveInferencePower, \BaselineOnlyCorrectCount, \CalibrationBinCount, \CalibrationBinIndex, \CalibrationTemperature, \CompressedOnlyCorrectCount, \EstimatedAccuracy, \EvaluationSampleCount, \InferenceDutyCycle, \InferenceEnergy, \KernelExecutionTime, \McnemarTestStatistic, \MeasurementWindowEnd, \MeasurementWindowStart, \ProcessedSampleCount, \RepeatedRunCount, \RepeatedRunMean, \RepeatedRunStandardDeviation, \StandbyPower]
 ---
 
 # Benchmarking {#sec-benchmarking}
@@ -1288,33 +1288,7 @@ Making the prediction requires the workload's arithmetic intensity at a named me
 ↪ The H100 ridge point, with a compute-bound matrix multiplication and a memory-bound element-wise kernel placed on either side of it, is collected for reference in @sec-appdx-machine-foundations-concrete-example-a100-analysis-5b30.
 :::
 
-A profiler translates these measurement rules into physical diagnostics by decomposing kernel execution time into the three governing terms of the iron law: data movement, compute throughput, and latency overhead. Comparing the measured utilization of each resource against hardware limits reveals which term dominates the trace.
-
-::: {#psp-benchmarking-measuring-iron-law-terms .callout-perspective title="Measuring the iron law terms"}
-
-Moving from theory to trace means mapping the iron law equation onto a profiler timeline (like Nsight Systems or PyTorch Profiler).
-
-**Measuring the data term** $\left(\frac{\DataVolume}{\Bandwidth}\right)$
-
-*   **Signal**: Look for the "Memory Throughput" or "DRAM Bandwidth" line.
-*   **Formula**: $\AchievedKernelBandwidth = \frac{\DataVolume}{\KernelExecutionTime}$.
-*   **Diagnosis**: If $\AchievedKernelBandwidth \approx \PeakMemoryBandwidth$ (for example, close to the H100's `{python} H100Roofline.h100_bw_tb_per_s_str` peak), bandwidth pressure is a strong candidate bottleneck. Test whether reducing traffic or increasing bandwidth improves time; a high bandwidth reading alone does not establish that changing compute ($\Operations$) has no effect.
-
-**Measuring achieved compute throughput $(\PeakRate \cdot \EfficiencyHw)$**
-
-*   **Signal**: Distinguish "SM Active," the fraction of time the GPU's Streaming Multiprocessors (SMs), its parallel execution cores, have work resident, from executed-operation throughput. A busy multiprocessor does not imply high useful-model FLOP/s.
-*   **Formula**: $\PeakRate \cdot \EfficiencyHw = \frac{\Operations}{\KernelExecutionTime}$, reported in TFLOP/s.
-*   **Diagnosis**: If $\EfficiencyHw \ll 1$ AND $\AchievedKernelBandwidth \ll \PeakMemoryBandwidth$, neither quoted peak is being approached, and these two rates alone cannot say why. Kernels too small to amortize launch latency, dependency stalls, and an inefficient memory-access path are all candidate causes, and profilers separate them.
-
-**Measuring the latency term $(\Latency)$**
-
-*   **Signal**: Look for gaps (empty space) between colored kernel bars on the timeline.
-*   **Formula**: $\text{Kernel gap fraction} = \frac{\InterKernelGapTime}{\KernelExecutionTime+ \InterKernelGapTime}$.
-*   **Diagnosis**: A "Sawtooth" pattern (Compute, Gap, Compute, Gap) suggests exposed waiting; correlate CPU dispatch, dependencies, and transfers before attributing it to software overhead\index{Dispatch overhead reduction!kernel launch batching}. If dispatch dominates, candidates include kernel fusion\index{Operator fusion!latency gap elimination}, covered in @sec-hardware-acceleration-kernel-fusion-7faf, or the CUDA Graphs\index{CUDA graphs!kernel launch replay} of @sec-ml-frameworks-hybrid-approaches-jit-compilation-8954.
-
-:::
-
-Profilers supply the measurements this mapping needs. A framework profiler such as the PyTorch Profiler\index{PyTorch profiler!performance analysis}\index{Framework profiler!performance analysis tool} isolates the dominant layer on the step timeline. A kernel profiler such as NVIDIA Nsight Compute\index{NVIDIA Nsight!systems and compute profiling}\index{Kernel profiler!hardware-level analysis} explains it from on-chip performance counters, the top-down method developed on a training step in @sec-model-training-identifying-bottlenecks-f57f. Counter collection and kernel replay perturb timing, so diagnostic traces are compared against a minimally instrumented run. The benchmarking use is narrower, confirming or refuting a prediction for an isolated operation.
+A profiler translates these measurement rules into physical diagnostics by mapping a single kernel's measured execution time $\KernelExecutionTime$ onto the iron law's resource ceilings: achieved memory bandwidth $\AchievedKernelBandwidth = \DataVolume / \KernelExecutionTime$ tests whether traffic approaches the memory roof, while achieved compute throughput $\PeakRate \cdot \EfficiencyHw = \Operations / \KernelExecutionTime$ tests whether arithmetic approaches the compute roof. When neither rate approaches its ceiling, the gap points to launch latency, dependency stalls, or poor memory coalescing rather than raw hardware limits. For complete step-timeline attribution, model FLOPs utilization accounting (definition \ref{dfn-training-model-flops-utilization-mfu}), and framework versus kernel profiler workflows (such as PyTorch Profiler\index{PyTorch profiler!performance analysis}\index{Framework profiler!performance analysis tool} and NVIDIA Nsight Compute\index{NVIDIA Nsight!systems and compute profiling}\index{Kernel profiler!hardware-level analysis}), @sec-model-training-identifying-bottlenecks-f57f develops the top-down method on a training step; micro-benchmarking uses the same counters strictly to confirm or refute a prediction for an isolated operation, always comparing instrumented traces against a minimally instrumented baseline run.
 
 ### Macro benchmarks {#sec-benchmarking-macro-benchmarks-4283}
 
@@ -1368,7 +1342,7 @@ class ResNet50RooflineCheck:
 
 **Measurement**: In MLPerf Training v3.1, NVIDIA's `{python} ResNet50H100Sustained.mlperf_accelerators_str`-accelerator H100 system trained ResNet-50 at about `{python} ResNet50H100Sustained.measured_ips_str` per accelerator, which delivers about `{python} ResNet50H100Sustained.achieved_tflop_per_s_str` of model arithmetic, `{python} ResNet50H100Sustained.mfu_pct_str` of peak.
 
-**Diagnosis**: The arithmetic ceiling is `{python} ResNet50RooflineCheck.gap_mult_str` the measured rate per accelerator. A convolution kernel may execute below peak even while it occupies the device. Normalization and elementwise layers can spend time moving data, and the device can wait for decoded images or for other accelerators. A step trace shows the time spent in kernels and any exposed waits. Inside a slow kernel, achieved arithmetic throughput and memory bandwidth help distinguish the possible causes (perspective \ref{psp-benchmarking-measuring-iron-law-terms}), and @sec-model-training-identifying-bottlenecks-f57f works that attribution for a training step.
+**Diagnosis**: The arithmetic ceiling is `{python} ResNet50RooflineCheck.gap_mult_str` the measured rate per accelerator. A convolution kernel may execute below peak even while it occupies the device. Normalization and elementwise layers can spend time moving data, and the device can wait for decoded images or for other accelerators. A step trace shows the time spent in kernels and any exposed waits. Inside a slow kernel, achieved arithmetic throughput ($\Operations/\KernelExecutionTime$) and achieved memory bandwidth ($\DataVolume/\KernelExecutionTime$) help distinguish the possible causes, and @sec-model-training-identifying-bottlenecks-f57f works that attribution for a training step.
 
 **Systems insight**: Dividing system throughput by accelerator count gives the average rate per device in this run. Turning the `{python} ResNet50RooflineCheck.gap_mult_str` gap into a speedup estimate requires evidence of which part of the step can be shortened and by how much.
 
@@ -1417,29 +1391,28 @@ When the designers of the Clipper serving system profiled pipelines for lightwei
 \endgroup
 ```
 
-These component-level contributions explain why optimizing any single stage yields diminishing returns on end-to-end performance, an *optimization ceiling* formalized by Amdahl's Law (principle \ref{pri-amdahl})\index{Amdahl's law!optimization ceiling}. The bound itself appears as @eq-amdahl, derived in @sec-hardware-acceleration for an accelerated path; the notebook below applies it to a measured pipeline.
+These component-level contributions explain why optimizing any single stage yields diminishing returns on end-to-end performance, an *optimization ceiling* formalized by Amdahl's Law (principle \ref{pri-amdahl}, @eq-amdahl in @sec-hardware-acceleration)\index{Amdahl's law!optimization ceiling}.
 
 ```{python}
 #| echo: false
 #| label: amdahl-benchmark-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ AMDAHL'S LAW BENCHMARK CALCULATION
+# │ AMDAHL'S LAW BENCHMARK APPLICATION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Callout "Amdahl's Law: Optimization Ceiling"—demonstrates why
-# │          optimizing only the inference component of a pipeline yields
-# │          diminishing end-to-end returns
+# │ Context: @sec-benchmarking-endtoend-vs-component-latency-9952 and Takeaway 4
+# │          —applies @eq-amdahl to a preprocess-bound vision pipeline.
 # │
-# │ Goal: Demonstrate that a 5× inference speedup yields only ~1.8× end-to-end
-# │       improvement when preprocessing dominates the unconstrained pipeline.
-# │ Show: Pre-optimization and post-optimization total latency, Amdahl ceiling.
-# │ How: Apply Amdahl's Law: new total = nonoptimized + optimized/speedup.
-# │
+# │ Goal: Compute the end-to-end speedup and Amdahl ceiling when preprocessing
+# │       accounts for ~44 percent of total pipeline latency.
+# │ Show: Preprocessing time, inference time, component speedup, end-to-end
+# │       speedup, preprocessing share, and Amdahl ceiling.
+# │ How: Evaluate Scenarios.PreprocessBoundVisionPipeline from mlsysim.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check
+from mlsysim.fmt import check
 
 class AmdahlBenchmarkCalc:
-    """Amdahl ceiling: 5× inference speedup → only 1.8× end-to-end when preprocessing dominates."""
+    """Amdahl application: 5x inference speedup yields 1.8x end-to-end when preprocessing dominates."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _pipeline = Scenarios.PreprocessBoundVisionPipeline
@@ -1452,38 +1425,21 @@ class AmdahlBenchmarkCalc:
     bench_opt_inference_ms = _pipeline.accelerated_stage.to("ms").magnitude
     bench_opt_total_ms = _pipeline.accelerated_total.to("ms").magnitude
     bench_e2e_improvement = _pipeline.overall_speedup
-    # The n->inf ceiling is exactly 1/f, matching the prose math.
     amdahl_ceiling = _pipeline.limit
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bench_opt_inference_ms == 2.0, f"Expected optimized inference at 2 ms, got {bench_opt_inference_ms:.1f}")
-    check(abs(bench_total_ms / bench_opt_total_ms - bench_e2e_improvement) < 1e-9, "Amdahl helper must agree with the direct timing arithmetic.")
+    check(abs(bench_total_ms / bench_opt_total_ms - bench_e2e_improvement) < 1e-9, "Amdahl helper must agree with direct timing arithmetic.")
     check(bench_e2e_improvement < bench_inf_speedup, "End-to-end speedup must be below component speedup.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bench_preprocess_ms_str = fmt_time(bench_preprocess_ms, 'millisecond', precision=0, commas=False)
     bench_inference_ms_str = fmt_time(bench_inference_ms, 'millisecond', precision=0, commas=False)
     bench_inf_speedup_mult_str = fmt_multiple(bench_inf_speedup, precision=0, commas=False)
-    bench_total_ms_str = fmt_time(bench_total_ms, 'millisecond', precision=0, commas=False)
     bench_e2e_improvement_mult_str = fmt_multiple(bench_e2e_improvement, precision=1, commas=False)
-    bench_opt_total_ms_str = fmt_time(bench_opt_total_ms, 'millisecond', precision=0, commas=False)
-    bench_opt_inf_ms_str = fmt_time(bench_opt_inference_ms, 'millisecond', precision=0, commas=False)
     amdahl_ceiling_mult_str = fmt_multiple(amdahl_ceiling, precision=2, commas=False)
     preprocess_pct_str = fmt_percent(preprocess_fraction, precision=1, commas=False, style='prose')
-    # Three decimals so the printed reciprocal 1/f matches amdahl_ceiling_mult_str:
-    # 1/0.444 rounds to 2.25x, whereas 1/0.44 would read as 2.27x.
-    preprocess_fraction_str = fmt(preprocess_fraction, precision=3, commas=False)
 ```
 
-::: {#nbk-benchmarking-amdahls-law-optimization-ceiling .callout-notebook title="Amdahl's Law: Optimization ceiling"}
-
-**Problem**: A vision pipeline spends `{python} AmdahlBenchmarkCalc.bench_preprocess_ms_str` on preprocessing (JPEG decode, resize, normalize) and `{python} AmdahlBenchmarkCalc.bench_inference_ms_str` on inference. If inference alone is optimized by `{python} AmdahlBenchmarkCalc.bench_inf_speedup_mult_str`, how much does end-to-end latency actually improve?
-
-**Math**: Assume fixed work, sequential stages, and unchanged preprocessing, with no queueing feedback. Optimizing inference from `{python} AmdahlBenchmarkCalc.bench_inference_ms_str` to `{python} AmdahlBenchmarkCalc.bench_opt_inf_ms_str` reduces total latency from `{python} AmdahlBenchmarkCalc.bench_total_ms_str` to only `{python} AmdahlBenchmarkCalc.bench_opt_total_ms_str`, a `{python} AmdahlBenchmarkCalc.bench_e2e_improvement_mult_str` improvement rather than `{python} AmdahlBenchmarkCalc.bench_inf_speedup_mult_str`. Amdahl's Law formalizes this ceiling: if inference, the part being accelerated, is fraction $\ParallelFraction$ of total latency, then even infinitely fast inference yields at most $1/(1-\ParallelFraction)$ speedup, because the preprocessing fraction $1-\ParallelFraction$ remains. With preprocessing at `{python} AmdahlBenchmarkCalc.preprocess_pct_str` of total latency, the remaining fraction $1-\ParallelFraction$ is `{python} AmdahlBenchmarkCalc.preprocess_fraction_str`, which yields a maximum achievable speedup $1/(1-\ParallelFraction)$ of `{python} AmdahlBenchmarkCalc.amdahl_ceiling_mult_str`, regardless of model optimization.
-
-**Systems insight**: Aggressive model optimization yields disappointing end-to-end results whenever the nonmodel fraction dominates. Any component speedup quoted in isolation shrinks once the untouched stages are measured alongside it, and the shortfall grows as those stages take a larger share of the pipeline. Comprehensive benchmarks must either include preprocessing in measurements or state explicitly that reported speedups apply only to the inference component.
-
-:::
-
-A latency report that supports a deployment decision therefore states which components it includes, the load it was measured under, and whether each figure is a component or an end-to-end number.
+Applying @eq-amdahl to a vision pipeline that spends `{python} AmdahlBenchmarkCalc.bench_preprocess_ms_str` on image preprocessing (`{python} AmdahlBenchmarkCalc.preprocess_pct_str` of total latency) and `{python} AmdahlBenchmarkCalc.bench_inference_ms_str` on model inference shows why measurement boundaries change conclusions: accelerating inference alone by `{python} AmdahlBenchmarkCalc.bench_inf_speedup_mult_str` improves end-to-end latency by only `{python} AmdahlBenchmarkCalc.bench_e2e_improvement_mult_str`, and even an infinitely fast model hits an Amdahl ceiling of `{python} AmdahlBenchmarkCalc.amdahl_ceiling_mult_str`. Comprehensive benchmarks must therefore either include preprocessing inside the measured boundary or state explicitly that reported speedups apply only to the inference component. A latency report that supports a deployment decision states which components it includes, the load it was measured under, and whether each figure is a component or an end-to-end number.
 
 ### Granularity trade-offs and selection criteria {#sec-benchmarking-granularity-tradeoffs-selection-criteria-b7d9}
 
@@ -2592,59 +2548,11 @@ Latency is only half of the serving envelope. Throughput counts how many inferen
 
 Speed alone is insufficient because inference optimizations can change model behavior. Reducing numerical precision can accelerate computation while cutting memory and energy (@sec-model-compression-precision-energy-cc8e), but lower-precision calculations can introduce accuracy degradation. Inference benchmarks therefore evaluate how well models perform under different numerical settings, such as FP32, FP16, and INT8.[^fn-int8-quantized-benchmark] Model compression techniques[^fn-model-compression-benchmarking] further improve efficiency, but their impact on model accuracy varies depending on the task and dataset. Benchmarks help determine whether these optimizations are viable for deployment, ensuring that improvements in efficiency do not come at the cost of unacceptable accuracy loss.
 
-Beyond speed and accuracy, an inference benchmark must also report several resource terms, and each exists because a system can pass the latency test and still fail to deploy. Memory footprint decides whether the model fits the device's budget at all, since inference rarely spans accelerators the way training can. Cold-start performance\index{Cold start latency!serverless AI impact}, the load time plus first-request latency,[^fn-cold-start-latency] exposes initialization cost to the requesting user. It dominates in serverless AI environments[^fn-serverless-ai-inference] and on devices that evict models to free memory. When provisioning, model transfer, runtime initialization, and the first response lie on the user request path, the benchmark must include them; a warm-instance result answers a different question. Scalability records whether added accelerators or concurrent models raise throughput or collide on memory bandwidth, and energy per inference (joules per inference, or QPS/W in the cloud) sets battery life on mobile devices and operating cost in data centers.
-
-```{python}
-#| echo: false
-#| label: cold-start-transfer-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ COLD-START WEIGHT-TRANSFER LOWER BOUND
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: fn-cold-start-latency footnote in Throughput and resource
-# │          metrics, immediately below.
-# │
-# │ Goal:    Compute the physical lower bound on cold-start latency for a
-# │          7-billion-parameter FP16 model over PCIe 4.0.
-# │ Show:    Parameter count, model size in GB, PCIe effective bandwidth, and
-# │          weight-transfer time in milliseconds.
-# │ How:     Model size equals params times bytes per param; transfer time
-# │          equals model size divided by effective PCIe bandwidth.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models
-from mlsysim.core.units import BYTES_FP16, GB, ms, second
-from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_params, fmt_time
-
-class ColdStartTransferCalc:
-    """FP16 weight transfer lower bound for a 7-billion-parameter model on PCIe 4.0."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    model = Models.Language.Llama2_7B
-    params = model.parameters
-    model_size = model.size_in_bytes(BYTES_FP16)
-    pcie_effective_bw = 25 * (GB / second)  # Illustrative PCIe 4.0 effective bandwidth
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    transfer = (model_size / pcie_effective_bw).to(ms)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(model_size.to(GB).magnitude) == 14, f"Expected ~14 GB FP16 weights, got {model_size.to(GB).magnitude:.1f}")
-    check(round(transfer.to(ms).magnitude) == 560, f"Expected ~560 ms transfer, got {transfer.to(ms).magnitude:.0f}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    params_b_str = fmt_params(params, scale='B', precision=0, commas=False)
-    model_size_gb_str = fmt_memory(model_size, unit=GB, precision=0, commas=False)
-    pcie_effective_gb_per_s_str = fmt_bandwidth(pcie_effective_bw, unit=GB / second, precision=0, commas=False)
-    transfer_ms_str = fmt_time(transfer, ms, precision=0, commas=False)
-```
-
-[^fn-cold-start-latency]: **Cold-start latency**\index{Cold start latency!physical lower bound}: The initialization time from idle state includes storage reads, host-to-accelerator transfer, and framework setup. For a `{python} ColdStartTransferCalc.params_b_str`-parameter model in FP16 (~`{python} ColdStartTransferCalc.model_size_gb_str`) already resident in host memory, PCIe 4.0 transfer at `{python} ColdStartTransferCalc.pcie_effective_gb_per_s_str` effective bandwidth alone takes ~`{python} ColdStartTransferCalc.transfer_ms_str`; storage and initialization add to it. This lower bound makes cold-start mitigation (model caching, speculative loading) a systems design requirement.
+Beyond speed and accuracy, an inference benchmark must also report several resource terms, and each exists because a system can pass the latency test and still fail to deploy. Memory footprint decides whether the model fits the device's budget at all, since inference rarely spans accelerators the way training can. Cold-start performance\index{Cold start latency!serverless AI impact}, the load time plus first-request latency, exposes initialization cost to the requesting user in serverless deployments and on devices that evict models to free memory. When provisioning, model transfer, runtime initialization, and the first response lie on the user request path, the benchmark must include them rather than quoting warm-instance latency; @sec-model-serving-model-loading-initialization-cc5a quantifies the underlying storage, PCIe transfer, and initialization bounds. Scalability records whether added accelerators or concurrent models raise throughput or collide on memory bandwidth, and energy per inference (joules per inference, or QPS/W in the cloud) sets battery life on mobile devices and operating cost in data centers.
 
 [^fn-int8-quantized-benchmark]: **INT8 (8-bit integer)**\index{INT8!calibration dependency}: INT8 sits at the aggressive end of the precision hierarchy (FP32 baseline, FP16 halves raw weight storage, INT8 quarters it), and each step demands increasing care to preserve accuracy. Post-training INT8 quantization normally fits its value ranges on a representative calibration dataset (quantization-range calibration, distinct from the confidence calibration of @sec-benchmarking-calibration-confidence-scores-matter-3669); accuracy depends on the model, operator coverage, quantization method, and how well the calibration data represent deployment inputs. INT8 benchmarks must specify whether they use post-training quantization or quantization-aware training and document any range-calibration procedure.
 
 [^fn-model-compression-benchmarking]: **Model compression benchmarking**\index{Model compression!multi-dimensional benchmarking}: Compression impact must be measured across four dimensions simultaneously: accuracy degradation, inference speedup, memory reduction, and energy savings. A technique achieving 10$\times$ size reduction with 1 percent accuracy loss may still be unsuitable if latency misses the deployment target; unstructured pruning, for example, leaves dense execution unchanged unless a compatible sparse representation and kernel exploit the zeros.
-
-[^fn-serverless-ai-inference]: **Serverless AI**\index{Serverless AI!cold-start benchmarking}: Deployment paradigm where models scale from zero instances on demand. Cold-start time varies with the model, runtime, storage path, hardware allocation, and provider. Benchmarks for intermittent workloads must report whether initialization and model loading are included, because warm-instance latency alone can understate user-perceived latency.
 
 ### MLPerf inference benchmarks {#sec-benchmarking-mlperf-inference-benchmarks-e878}
 
@@ -3887,7 +3795,7 @@ The evaluation medium can also add variance of its own, which raises the number 
 
 Reproducibility studies have repeatedly shown that modest benchmark gains can disappear when random seeds, hardware, framework versions, or implementation details change [@henderson2018]. The stochastic processes that @sec-benchmarking-ml-measurement-challenges-60ea identified as measurement noise interact, over a long training run, with hardware-specific behaviors (floating-point rounding, memory layout, compiler optimizations) to produce results that can vary meaningfully across environments.
 
-A deeper layer of non-determinism comes from the parallel hardware itself. Operations such as parallel atomic additions, used during gradient accumulation for the sparse embedding tables of recommendation models such as DLRM, execute in non-deterministic order across threads when concurrent updates target the same memory location. The resulting floating-point summation order changes across runs, and because floating-point addition is not associative (@sec-ml-workflow-reproducibility-technical-debt-4c78), a different order produces bit-for-bit different gradients even with identical inputs and seeds. Enforcing bit-exact reproducibility in these cases requires a deterministic reduction path, which can reduce training throughput, a direct trade-off between reproducibility and performance that benchmark protocols must explicitly address. Without explicit controls for all these sources of variability, benchmark numbers reflect a specific confluence of conditions rather than a system's genuine capability.
+A deeper layer of non-determinism comes from the parallel hardware itself. Operations such as parallel atomic additions, used during gradient accumulation for the sparse embedding tables of recommendation models such as DLRM, execute in non-deterministic order across threads when concurrent updates target the same memory location. The resulting floating-point summation order changes across runs, and because floating-point addition is not associative (@sec-ml-operations-principle-1-reproducibility-d408), a different order produces bit-for-bit different gradients even with identical inputs and seeds. Enforcing bit-exact reproducibility in these cases requires a deterministic reduction path, which can reduce training throughput, a direct trade-off between reproducibility and performance that benchmark protocols must explicitly address. Without explicit controls for all these sources of variability, benchmark numbers reflect a specific confluence of conditions rather than a system's genuine capability.
 
 MLPerf Training addresses this through standardized data preprocessing, target-quality rules, and repeated accepted runs that characterize stochastic variation [@mattson2020mlperf]. The aim is to show that the reported performance reflects system capability rather than a favorable combination of stochastic factors, which a single fast run cannot show.
 
@@ -4618,9 +4526,7 @@ The structural form of label noise determines its downstream impact. Random labe
 
 Even a cleanly labeled dataset must still be tested for whether a model generalizes from training conditions to deployment environments. Standard evaluation protocols assume that training, validation, and test splits are independent and identically distributed (i.i.d.). In production systems, this assumption fails routinely: temporal drift alters consumer behavior, sensor degradation shifts hardware characteristics, and geographic expansion introduces unmodeled subpopulations. When the i.i.d. assumption breaks down, held-out validation accuracy may become a poor predictor of operational performance. The direction and size of the change depend on the shifted population.
 
-Whether or not the population shifts, a finite evaluation certifies behavior only on the population it sampled, and only within the uncertainty its sample size allows. That limit is the verification gap, which the opening of Part IV states formally as its first deployment principle. The gap has two parts, and each limits a different conclusion. The first is coverage. A test set is a sample from a space of possible inputs so large that any test set covers an effectively zero fraction of it. In a $224{\times}224$ RGB image, each of the three 8-bit channels of every pixel multiplies the count of distinct inputs by 256, so the inputs ResNet-50 accepts far outnumber any dataset that could ever be assembled. A score therefore speaks only for inputs drawn the way the test set was drawn, which is why a shift in the deployed population can invalidate a passing result without any change to the model.
-
-The second part of the gap is resolution. Within the sampled population, measured accuracy is an estimate, and its interval narrows only as the test set grows, the binomial limit that @sec-benchmarking-statistical-methodological-issues-7aa5 worked through. Evaluation is therefore statistical evidence and never proof of correctness. A release criterion that respects the gap names the population the test represents, the error tolerance it checks, and the confidence of the resulting bound, and that bound must be re-estimated whenever the deployed population changes.
+Whether or not the population shifts, any finite evaluation faces the **verification gap** (@sec-benchmarking-verification-gap), certifying behavior only on the sampled population within finite-sample uncertainty.
 
 This train-to-production alignment\index{Distribution shift!train-to-production alignment} gap is quantified systematically by the WILDS[^fn-wilds-distribution-shift] benchmark [@koh2021wilds], which evaluates models across distribution shifts spanning hospital systems, camera trap locations, and satellite passes. On Camelyon17-WILDS, the reported baseline trained by empirical risk minimization (ERM), the standard procedure that minimizes average loss on the training set, achieved 93.2 percent in-distribution average accuracy and 70.3 percent out-of-distribution average accuracy across unseen clinical sites. This performance drop occurs despite holding the architecture, hyperparameters, and training compute constant, demonstrating a distribution-dependent performance gap for that fixed model and training procedure. The comparison does not isolate which capacity, representation, or data changes would close it.
 
@@ -4634,166 +4540,7 @@ To detect changes that warrant investigation, serving pipelines can apply the st
 ↪ Live covariate shift detectors feed the statistical distance monitoring and automated drift alerts developed in @sec-ml-operations-data-quality-monitoring-c6b6.
 :::
 
-A failed alignment check raises the question of what to change next, and data-centric AI, introduced in @sec-introduction-datacentric-paradigm-shift-4eca, is the alternative to changing the model. The schematics in @fig-model-vs-data mark the difference by the placement of the padlock and feedback path. In the model-centric panel\index{Model-centric AI!architectural innovation}, the dataset is locked while the feedback loop refines model parameters. In the data-centric panel, the model architecture is locked while the loop returns to training data quality, diversity, and labeling. The bidirectional red arrow marks the two as complementary strategies.
-
-::: {#fig-model-vs-data fig-env="figure" fig-pos="htb" fig-cap="**Development Paradigms**: Model-centric AI iterates on architecture while holding the dataset fixed, whereas data-centric AI iterates on annotations, diversity, and bias while holding the architecture fixed. The double arrow marks the approaches as complementary." fig-alt="Side-by-side diagrams: model-centric AI shows data cylinders feeding CPU with feedback loop to model, data-centric AI shows feedback loop to data instead. Double arrow indicates complementary approaches."}
-
-```{.tikz}
-\begin{tikzpicture}[font=\sffamily]
-\tikzset{Line/.style={line width=1.25pt,black!50,-{Latex[length=3mm,width=2mm]}}
-}
-%CPU
-\tikzset{%
- pics/cpu/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=CPU\picname,scale=\scalefac, every node/.append style={transform shape}]
-\node[fill=\filllcolor,minimum width=66, minimum height=66,
-            rounded corners=2,outer sep=2pt] (C1) {};
-\node[fill=white,minimum width=54, minimum height=54] (C2) {};
-\node[fill=\filllcolor!40,minimum width=44, minimum height=44] (C3) {\large CPU};
-
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=3, minimum height=15,
-           inner sep=0pt,anchor=south](GO\y)at($(C1.north west)!\x!(C1.north east)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=3, minimum height=15,
-           inner sep=0pt,anchor=north](DO\y)at($(C1.south west)!\x!(C1.south east)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=15, minimum height=3,
-           inner sep=0pt,anchor=east](LE\y)at($(C1.north west)!\x!(C1.south west)$){};
-}
-\foreach \x/\y in {0.11/1,0.26/2,0.41/3,0.56/4,0.71/5,0.85/6}{
-\node[fill=\filllcolor,minimum width=15, minimum height=3,
-           inner sep=0pt,anchor=west](DE\y)at($(C1.north east)!\x!(C1.south east)$){};
-}
- \end{scope}
-     }
-  }
-}
-%CPU
-\tikzset{mycylinder/.style={cylinder, shape border rotate=90, aspect=1.3, draw, fill=white,
-minimum width=25mm,minimum height=11mm,line width=\Linewidth,node distance=-0.15},
-pics/data/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=DATA\picname,scale=\scalefac, every node/.append style={transform shape}]
-\node[mycylinder,fill=\filllcolor!50] (A) {};
-\node[mycylinder, above=of A,fill=\filllcolor!30] (B) {};
-\node[mycylinder, above=of B,fill=\filllcolor!10] (C) {};
-\fill[\filllcolor!50!black]($(C.west)!0.12!(C.east)$)circle(3pt);
-\fill[\filllcolor!50!black]($(B.west)!0.12!(B.east)$)circle(3pt);
-\fill[\filllcolor!50!black]($(A.west)!0.12!(A.east)$)circle(3pt);
- \end{scope}
-     }
-  }
-}
-%lokot
-\tikzset{
-pics/lokot/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\fill[fill=\filllcolor](0,0)--(2.7,0)--++(270:1.6)to[out=270,in=0](1.85,-2.45)
---++(180:1.1)to[out=180,in=270](0,-1.3)--cycle;
-\fill[fill=white](1.32,-0.9)+(230:0.3)
-arc[start angle=230, end angle=-50, radius=0.3]--++(280:0.75)--++(180:0.62)--cycle;
-\path[](0.27,0)circle(1pt)coordinate(K1);
-\path[](0.57,0)circle(1pt)coordinate(K2);
-\path[](2.10,0)circle(1pt)coordinate(K3);
-\path[](2.4,0)circle(1pt)coordinate(K4);
-%
-\path[](K1)--++(90:0.6)coordinate(KK1);
-\path[](K2)--++(90:0.5)coordinate(KK2);
-\path[](K4)--++(90:0.6)coordinate(KK4);
-\path[](K3)--++(90:0.5)coordinate(KK3);
-\fill[fill=\filllcolor](K1)--(KK1)to[out=90,in=90,distance=37](KK4)--(K4)
---(K3)--(KK3)to[out=90,in=90,distance=29](KK2)--(K2)--cycle;
-\end{scope}
-    }
-  }
-}
-\pgfkeys{
-  /channel/.cd,
-   Depth/.store in=\Depth,
-  Height/.store in=\Height,
-  Width/.store in=\Width,
-  filllcirclecolor/.store in=\filllcirclecolor,
-  filllcolor/.store in=\filllcolor,
-  drawcolor/.store in=\drawcolor,
-  drawcircle/.store in=\drawcircle,
-  scalefac/.store in=\scalefac,
-  Linewidth/.store in=\Linewidth,
-  picname/.store in=\picname,
-  filllcolor=BrownLine,
-  filllcirclecolor=violet!20,
-  drawcolor=black,
-  drawcircle=violet,
-  scalefac=1,
-  Linewidth=0.5pt,
-  Depth=1.3,
-  Height=0.8,
-  Width=1.1,
-  picname=C
-}
-
-%Data
-\pic[shift={(0,0)}] at  (0,0){data={scalefac=0.75,picname=1,filllcolor=RedLine, Linewidth=1.0pt}};
-%padlock
-\pic[shift={(0,0)}] at  (0.5,2){lokot={scalefac=0.22,picname=1,drawcolor=OrangeLine!70!,
-filllcolor=black!,Linewidth=0.7pt, filllcirclecolor=black}};
-%CPU
-\pic[shift={(0,-0.2)}] at  (4.5,1){cpu={scalefac=0.6,picname=1,filllcolor=BlueLine, Linewidth=0.7pt}};
-\node[below=0.15 of DO3](MO){Model};
-\path[red](MO)-|coordinate(D)(A);
-\node[]at(D){Data};
-\draw[Line,shorten <=4pt,shorten >=11pt](B.east)--++(0:25mm);
-\draw[Line,shorten <=8pt,shorten >=8pt,]($(DE3)!0.5!(DE4)$)--++(0:1)--++(90:1.8)-|
-node[above,text=black](TXT){Systematically enhance the model}($(GO3)!0.5!(GO4)$);
-%
-\scoped[on background layer]
-\node[draw=BackLine,inner xsep=5mm,inner ysep=5mm,
-yshift=2mm,
-fill=BackColor,fit=(D)(DATA1)(CPU1)(TXT),line width=0.75pt](BB){};
-\node[below=4pt of  BB.north,inner sep=0pt,xshift=3,
-anchor=north,fill=BackColor]{\textbf{Model-centric AI}};
-%%%%%%%%%%%%%%%%%
-%right
-%%%%%%%%%%%%%%%%%%%%
-\begin{scope}[node distance=-0.15,shift={(13.5,0)},local bounding box = 2DATA]
-\pic[shift={(0,0)}] at  (0,0){data={scalefac=0.75,picname=2,filllcolor=RedLine, Linewidth=1.0pt}};
-\pic[shift={(0,-0.2)}] at  (4.5,1){cpu={scalefac=0.6,picname=2,filllcolor=BlueLine, Linewidth=0.7pt}};
-\pic[shift={(0,0)}] at  (4.75,1.69){lokot={scalefac=0.22,picname=2,drawcolor=OrangeLine!70!,
-filllcolor=black!,Linewidth=0.7pt, filllcirclecolor=black}};
-%
-\draw[Line,shorten <=4pt,shorten >=11pt](B)--($(LE3)!0.5!(LE4)$);
-
-\node[below=0.15of CPU2](2MO){Model};
-\path[red](2MO)-|coordinate(2D)(DATA2);
-\node[]at(2D){Data};
-
-\draw[Line](CPU2.east)--++(0:1)coordinate(DE)--++(90:1.8)-|
-           node[above,text=black,pos=0.25](2TXT){Systematically enhance the data}(DATA2);
-%
-\scoped[on background layer]
-\node[draw=GreenLine,inner xsep=5mm,inner ysep=5mm,
-           yshift=2mm, fill=GreenL!50,fit=(2D)(DATA2)(CPU2)(2TXT)(DE),line width=0.75pt](2BB){};
-\node[below=4pt of  2BB.north,inner sep=0pt,xshift=3,
-           anchor=north]{\textbf{Data-centric AI}};
-\end{scope}
-%%%%
-\node[double arrow, fill=red!80!black!90,
-           minimum width = 10pt, double arrow head extend=4pt,
-           minimum height=35mm](DA) at($(BB.east)!0.5!(2BB.west)$){};
-\node[below=0.2of DA]{Complementary};
- \end{tikzpicture}
-
-```
-:::
-
-Data-centric AI\index{Data-centric AI!dataset enhancement paradigm} reflects an important shift in understanding that challenges the "more data is always better" assumption: dataset composition matters alongside scale. Initiatives like DataPerf\index{DataPerf!data quality benchmark} [@mazumder2024dataperf] and DataComp\index{DataComp!data-centric benchmark}[^fn-datacomp-filtering-benchmark] have emerged to evaluate how dataset construction affects model performance systematically. In DataComp's compute-controlled setting, a baseline that retained the top 30 percent of the candidate pool by CLIP-based filtering, which scores how well each image matches its caption (@sec-data-selection), outperformed the unfiltered-pool baseline on aggregate downstream evaluation [@beaumont2023]. The result establishes the value of curation for that protocol, not a universal optimal fraction.
+A failed alignment check points toward improving the dataset rather than tuning the architecture, the complementary data-centric paradigm\index{Model-centric AI!architectural innovation}\index{Data-centric AI!dataset enhancement paradigm} established in @sec-introduction-datacentric-paradigm-shift-4eca. Holding the model architecture and training budget fixed turns dataset construction itself into a benchmarkable engineering axis. Initiatives like DataPerf\index{DataPerf!data quality benchmark} [@mazumder2024dataperf] and DataComp\index{DataComp!data-centric benchmark}[^fn-datacomp-filtering-benchmark] have emerged to evaluate how dataset construction affects model performance systematically. In DataComp's compute-controlled setting, a baseline that retained the top 30 percent of the candidate pool by CLIP-based filtering, which scores how well each image matches its caption (@sec-data-selection), outperformed the unfiltered-pool baseline on aggregate downstream evaluation [@beaumont2023]. The result establishes the value of curation for that protocol, not a universal optimal fraction.
 
 [^fn-datacomp-filtering-benchmark]: **DataComp**\index{DataComp!data-centric benchmarking}: Introduced in 2023, DataComp fixes the model family, training code, and compute budget while participants vary dataset construction. Its filtering track isolates the effect of selecting examples from a common candidate pool, making curation strategies comparable without attributing every gain to additional training compute.
 
@@ -4903,6 +4650,89 @@ Dynamic benchmarking frameworks such as Dynabench[^fn-dynabench-dynamic-benchmar
 
 [^fn-dynabench-dynamic-benchmark]: **Dynabench**\index{Dynabench!dynamic evaluation}: Facebook AI Research's 2021 platform for dynamic benchmark generation, where humans craft adversarial inputs that fool current best models. Dynabench addresses the saturation problem, where very high accuracy on static benchmarks may reflect test-set familiarity rather than robust capability, but introduces its own trade-off: dynamic benchmarks are harder to compare across time because the evaluation set changes. Static and dynamic benchmarks serve complementary diagnostic roles.
 
+### The verification gap {#sec-benchmarking-verification-gap}
+
+Even with a clean, representative dataset and a disciplined statistical protocol, a finite benchmark cannot prove that a model will behave correctly on every input it encounters after release. That structural limit is formalized at the opening of Part IV as principle \ref{pri-verification-gap} and summarized in definition \ref{dfn-benchmarking-verification-gap}.
+
+::: {#dfn-benchmarking-verification-gap .callout-definition title="Verification gap"}
+
+***Verification gap***\index{Verification gap!definition} is the structural distance between what a finite test set can verify and what a deployed model encounters in operation, bounded jointly by vanishingly small input-space coverage and finite-sample statistical resolution (principle \ref{pri-verification-gap}).
+
+1.  **Significance**: Every benchmark score is statistical evidence over a named population at a stated error tolerance and confidence level, never a proof of correctness across all possible inputs.
+2.  **Distinction**: Unlike traditional software verification, where structured tests or formal proofs can cover every branch of deterministic logic, high-dimensional learned functions operate over input spaces too vast for exhaustive enumeration, so release gates must combine finite-sample confidence bounds (@sec-benchmarking-statistical-methodological-issues-7aa5) with continuous post-deployment monitoring.
+3.  **Common pitfall**: Treating a point estimate above a release threshold as proof that the model meets its deployment target, without checking either whether the lower confidence bound clears the target or whether production inputs come from the same population as the test set.
+
+:::
+
+The gap splits into two independent limits: coverage and resolution. First, any finite test set covers an effectively zero fraction of the input space, so a passing score speaks only for inputs drawn from the same distribution as the test set; any shift in the deployed population invalidates the evidence without a single weight changing. Second, even within that sampled population, measured accuracy is a binomial estimate whose confidence interval narrows only as the sample size grows. Example \ref{exmp-benchmarking-verification-gap} quantifies both halves on a concrete vision release gate.
+
+```{python}
+#| echo: false
+#| label: verification-gap-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VERIFICATION GAP: INPUT-SPACE CARDINALITY AND RELEASE-GATE RESOLUTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-benchmarking-verification-gap (worked numerical example).
+# │
+# │ Goal:    Contrast ResNet-50 input-space size with finite-sample 95 percent
+# │          confidence bounds for a 95 percent accuracy release gate.
+# │ Show:    Byte count and base-10 exponent of 224x224x3 8-bit RGB images;
+# │          95 percent confidence intervals for 96 percent measured accuracy at
+# │          n = 1,000 and n = 2,500 test images against a 95 percent gate.
+# │ How:     log10(256^(224*224*3)) for cardinality; normal approximation
+# │          z = 1.96 * sqrt(p*(1-p)/n) for two-sided 95 percent intervals.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_pp, check
+
+class VerificationGapCalc:
+    """Input-space cardinality and finite-sample release bounds for ResNet-50."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    img_side = 224  # ResNet-50 input height and width in pixels
+    rgb_channels = 3  # 8-bit RGB channels per pixel
+    levels_per_channel = 256  # 2^8 intensity levels per channel
+    gate_accuracy = 0.95  # illustrative release threshold
+    measured_accuracy = 0.96  # illustrative observed test accuracy
+    n_small = 1000  # illustrative smaller test set
+    n_large = 2500  # illustrative larger test set
+    z_95 = 1.959963984540054  # two-sided 95 percent normal quantile
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    input_bytes = img_side * img_side * rgb_channels
+    log10_cardinality = input_bytes * math.log10(levels_per_channel)
+    half_width_small = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_small)
+    lower_small = measured_accuracy - half_width_small
+    half_width_large = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_large)
+    lower_large = measured_accuracy - half_width_large
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(input_bytes == 150528, f"Expected 150,528 bytes, got {input_bytes}")
+    check(362000 < log10_cardinality < 363000, f"Unexpected cardinality exponent: {log10_cardinality}")
+    check(lower_small < gate_accuracy, "n=1,000 lower bound should fall below the 95% release gate")
+    check(lower_large > gate_accuracy, "n=2,500 lower bound should clear the 95% release gate")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    input_bytes_str = fmt(input_bytes, precision=0, commas=True)
+    log10_card_str = fmt_int(round(log10_cardinality), commas=True)
+    gate_pct_str = fmt_percent(gate_accuracy, precision=0, commas=False, style='prose')
+    measured_pct_str = fmt_percent(measured_accuracy, precision=0, commas=False, style='prose')
+    n_small_str = fmt(n_small, precision=0, commas=True)
+    n_large_str = fmt(n_large, precision=0, commas=True)
+    hw_small_pp_str = fmt_pp(half_width_small * 100, precision=1)
+    lower_small_pct_str = fmt_percent(lower_small, precision=1, commas=False, style='prose')
+    hw_large_pp_str = fmt_pp(half_width_large * 100, precision=1)
+    lower_large_pct_str = fmt_percent(lower_large, precision=1, commas=False, style='prose')
+```
+
+::: {#exmp-benchmarking-verification-gap .callout-example title="Coverage and resolution in a release gate"}
+
+Consider releasing a ResNet-50 vision classifier that accepts $224{\times}224$ 8-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains $256^{150{,}528}$, roughly $10^{362{,}505}$ distinct images (an exponent of `{python} VerificationGapCalc.log10_card_str`). Any benchmark dataset covers an effectively zero fraction of that space.
+
+Now suppose the deployment criterion requires at least `{python} VerificationGapCalc.gate_pct_str` accuracy on the named production population, and a candidate model measures `{python} VerificationGapCalc.measured_pct_str` accuracy on a test set of `{python} VerificationGapCalc.n_small_str` i.i.d. examples. The point estimate sits above the bar, yet the 95 percent binomial confidence interval has a half-width of `{python} VerificationGapCalc.hw_small_pp_str`, placing the lower bound at `{python} VerificationGapCalc.lower_small_pct_str`—still below the `{python} VerificationGapCalc.gate_pct_str` gate. Expanding the test set to `{python} VerificationGapCalc.n_large_str` examples at the same `{python} VerificationGapCalc.measured_pct_str` measured accuracy tightens the half-width to `{python} VerificationGapCalc.hw_large_pp_str` and lifts the lower bound to `{python} VerificationGapCalc.lower_large_pct_str`, clearing the criterion on the sampled population. Even then, the bound holds only while deployed inputs match that population and must be re-estimated whenever conditions shift.
+
+:::
+
 ### Holistic system-model-data evaluation {#sec-benchmarking-holistic-systemmodeldata-evaluation-8fda}
 
 On the camera trap's board, an engineering team can pass every benchmark in isolation and still ship a broken system. Suppose the INT8 vision model clears its frame-rate target on the accelerator, holds top-1 accuracy on daytime validation images, and trains on a cleanly labeled dataset, yet fails at night because infrared frames produce activation ranges outside the quantization-range calibration window fitted on daytime ImageNet images, clipping feature activations on a data distribution the training pipeline never included. A targeted model benchmark across exposure levels would have caught the clipping sensitivity, and a data coverage audit would have caught the missing infrared frames, but neither failure is visible inside the system benchmark alone. Passing system, model, and data benchmarks independently is therefore not enough, because real-world performance emerges from the interaction of all three dimensions and optimizing one axis can expose a hidden vulnerability in another.
@@ -4953,6 +4783,17 @@ Validation under controlled laboratory conditions differs from validation in pro
 ```
 
 Each row of @tbl-predeployment-checklist turns a laboratory blind spot into an explicit pre-release check before live traffic reaches the candidate model.
+
+::: {#chk-benchmarking-power-quality-verification .callout-checkpoint title="Power, quality, and the verification gap"}
+
+The second half of the chapter moved from timing to energy, statistical validity, model quality, and data evaluation. Before reviewing common pitfalls, verify that you can:
+
+- [ ] **Energy boundaries and duty cycles**: Explain why per-inference energy alone misleads on an always-on edge board, and state the three items (boundary, integration window, duty cycle) every power benchmark must declare.
+- [ ] **Statistical resolution**: Explain why comparing two aggregate accuracy scores on a small test set can miss a genuine difference or flag noise, and how paired per-example testing narrows the uncertainty.
+- [ ] **Calibration and slices**: Distinguish overall accuracy from expected calibration error and subgroup slice accuracy, and explain why a quantized model can hold top-1 accuracy while failing a deployment gate.
+- [ ] **Verification gap**: Name both halves of the verification gap (input-space coverage and finite-sample resolution) and state the three quantities a release criterion must specify before a benchmark result supports deployment.
+
+:::
 
 ## Fallacies and Pitfalls {#sec-benchmarking-fallacies-pitfalls-9781}
 
@@ -5177,7 +5018,6 @@ The chapter's measurement formulas fit on one page (@tbl-benchmarking-key-equati
 | **Training throughput**        | $\text{Throughput} = \frac{\ProcessedSampleCount}{\TrainingTime}$                                                                                  | @eq-throughput-benchmark                                 |
 | **Scaling efficiency**         | $\text{Eff}_{\text{scaling}}(\AcceleratorCount) = \frac{\Time(1)}{\AcceleratorCount \times \Time(\AcceleratorCount)} \times 100\%$                 | @eq-scaling-efficiency                                   |
 | **Hardware utilization**       | $\EfficiencyHw = \SustainedComputeRate/ \PeakRate$                                                                                                 | @sec-benchmarking-system-benchmarks-393c                 |
-| **Amdahl ceiling**             | $1/(1-\ParallelFraction)$ for an accelerated fraction $\ParallelFraction$ of latency                                                               | @sec-benchmarking-endtoend-vs-component-latency-9952     |
 | **Energy per inference**       | $\InferenceEnergy= \ActiveInferencePower\times \InferenceLatency$                                                                                  | @sec-benchmarking-power-measurement-techniques-bcc2      |
 | **Duty-cycle average power**   | $\AveragePower= \InferenceDutyCycle \ActiveInferencePower+ (1 - \InferenceDutyCycle) \StandbyPower$                                                | @sec-benchmarking-battery-thermal-benchmarking-79dd      |
 | **Energy over a window**       | $\TotalEnergy = \int_{\MeasurementWindowStart}^{\MeasurementWindowEnd} \DevicePower(\TimeInstant) \, d\TimeInstant$                                | @sec-benchmarking-standardized-power-measurement-7fae    |
@@ -5193,7 +5033,7 @@ The chapter's measurement formulas fit on one page (@tbl-benchmarking-key-equati
 * **Tail latency and production boundaries govern pass or fail**: Fixed laboratory workloads remain proxies whose batch size, thermal state, concurrency, and percentile SLO windows must match deployment so a passing mean never hides failing p99 requests.
 * **Unaccelerated pipeline stages cap component speedups**: In the chapter's vision pipeline, unchanged preprocessing at `{python} AmdahlBenchmarkCalc.preprocess_pct_str` of latency dilutes a `{python} AmdahlBenchmarkCalc.bench_inf_speedup_mult_str` inference speedup to `{python} AmdahlBenchmarkCalc.bench_e2e_improvement_mult_str` end to end, bounded by Amdahl's law (@eq-amdahl) at `{python} AmdahlBenchmarkCalc.amdahl_ceiling_mult_str`.
 * **Energy follows the measurement boundary and duty cycle**: At the modeled duty cycle of the keyword spotter, standby draw accounts for `{python} KwsDutyCycle.idle_share_pct_str` of average power, so energy benchmarks must declare device boundaries, windows, and duty cycles rather than per-inference energy alone.
-* **Statistical resolution bounds every comparison**: Paired per-example tests and repeated-run confidence intervals separate genuine improvements from noise while certifying behavior only on the sampled population at the stated tolerance and confidence.
+* **The verification gap bounds every benchmark**: Because finite test sets cover an effectively zero fraction of the input space and measure accuracy only within finite-sample resolution, paired per-example tests and confidence intervals separate genuine improvements from noise while certifying behavior only on the sampled population at the stated tolerance and confidence.
 * **Efficiency gains require whole-system quality evidence**: INT8 cuts raw weight storage `{python} MobileNetLighthouseSetup.mobilenet_v2_compression_ratio_mult_str` and lowers circuit-level operation energy, yet deployment still depends on whole-device power, calibration, subgroup robustness, and out-of-distribution checks.
 
 :::

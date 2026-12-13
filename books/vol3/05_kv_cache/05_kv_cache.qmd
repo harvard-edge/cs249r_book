@@ -57,7 +57,8 @@ An agent spends much of its life waiting. While a test suite runs or a remote se
 - Distinguish compatible, available prefix reuse from the applicability of the underlying information
 - Calculate the token-weighted prefix hit rate of a radix prefix cache after availability, permission, and block-rounding limits
 - Select a chunked-prefill token budget that bounds the gap between output tokens for ongoing requests
-- Evaluate keep, move, and recompute policies for paused state against memory pressure, resume latency, and lossy approximation risk
+- Evaluate keep, move, and recompute policies for paused state against memory pressure and resume latency
+- Evaluate lossy KV approximation risks against dormant constraints, exact identifiers, and tool-schema syntax
 - Analyze how residence time converts a memory-fit bound into a sustainable turn rate
 
 :::
@@ -1533,6 +1534,12 @@ Calculating how many concurrent request snapshots fit into physical accelerator 
 :::
 
 ::: {.fallacy-pitfall}
+**Fallacy**: *Low perplexity validates KV token eviction or quantization.*
+
+Aggregate language-modeling perplexity averages across predictable prose tokens and barely moves when an eviction heuristic drops a handful of low-attention tokens from earlier turns. In the `r18` connection-pool repair, however, a dormant constraint in the initial system prompt ("do not modify public lock signatures") or an exact commit hash read ten turns earlier receives negligible attention across intermediate build-log turns. An attention-score evictor or sliding window that prunes those positions—or coarse KV quantization that smears their key vectors—keeps conversational perplexity near baseline yet causes the final patch to break the public interface or emit an invalid hash in its tool call (@sec-vol3-kvcache-intrasequence). Because lossy KV policies alter the model's forward pass rather than merely relocating exact blocks, they must be validated on end-to-end task acceptance and schema conformance across long-horizon trajectories rather than perplexity alone.
+:::
+
+::: {.fallacy-pitfall}
 **Pitfall**: *Treating KV storage as the authoritative task record.*
 
 The KV cache is a hardware-bound optimization artifact, not a durable system of record. Dropping the `{python} PausedStateChoice.state_str` repair state from accelerator memory costs approximately `{python} PausedStateChoice.reconstruct_str` of prefill compute to rebuild from raw tokens, and it forfeits zero evidence needed by the task. Retaining or serializing KV cache tensors preserves only intermediate, activation-level computation tied to a specific hardware layout, model architecture, and numerical precision. It does not record the authoritative code revisions, environment observations, or validation evidence that govern an agent's task progression. Systems must persist trajectory history, tool outputs, and verification state in a durable application runtime. The KV cache should always be treated as an ephemeral, recomputable cache over that authoritative token log, reproducible up to floating-point differences across distinct implementations.
@@ -1612,6 +1619,7 @@ Unless a problem states otherwise, use the hypothetical reference deployment in 
 (a) Compute $\KvCacheBytesPerToken$ from @eq-mem-token, the payload $\KvCacheMemory$ of one session, and the resident-fit bound in the pool.
 (b) A multi-head variant of the same model stores 64 key-value heads per layer instead of 8. Compute its fit, and explain why no allocator policy can recover the difference.
 (c) Two proposals would meet the target: storing KV at one byte per element, or having the harness cap retained context. Find the longest retained length that meets the target at two bytes per element. Then argue which proposal to try first and what evidence each must produce before it ships.
+(d) A third proposal keeps two bytes per element but applies an attention-sink sliding window that retains the first 64 tokens and the most recent 8,192 tokens of each 16,384-token session. Check whether this policy meets the 200-session resident-fit target, and explain why an `r18` repair trajectory can still fail even if aggregate perplexity stays unchanged, naming two classes of prompt tokens vulnerable to eviction.
 
 **2. When paging pays (Basic).** Static reservation sizes every request for a cap of 8,192 tokens. The request population's mean final length is 3,072 tokens.
 

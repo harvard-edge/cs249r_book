@@ -2225,133 +2225,7 @@ The position of the jump reveals how many leading bytes are correct, so repeated
 
 The underlying lesson is physical. Computation emits signals, whether as the sound of a cipher machine [@wright1987spycatcher] or of a laptop running a cipher [@genkin2017acoustic], the clicks of a keyboard [@asonov2004], or the current drawn by a processor. For a fleet, the important variant needs no probe at all. On shared hardware, the shared resource itself becomes the measurement instrument. Researchers built a power monitor from logic in their own region of an FPGA shared among users and used it to recover a cryptographic key computed in another user's region [@zhao2018]. The sharing that makes multi-tenancy economical turns caches, memory bandwidth, and power delivery into channels between tenants.
 
-Machine learning systems inherit this risk when accelerators or edge devices process sensitive data near an observable signal. A local speech-recognition device may leak timing or power patterns correlated with commands. An accelerator may reveal layer structure, parameter access patterns, or batch shape through timing, power, or electromagnetic traces. Side-channel defense therefore asks which signals are observable in the deployment environment and whether shielding, constant-time execution, noise, monitoring, or physical access controls can reduce the signal enough to preserve the trust boundary.
-
-#### Learned side-channel analysis {#sec-security-privacy-case-study-deep-learning-sca-b0b3}
-
-Machine learning also changes the attacker's side of this analysis. Extracting a key from noisy power traces requires finding signal patterns associated with secret-dependent computations, and a convolutional neural network can learn those patterns from labeled traces, turning part of the analysis into a learned classification task. The attacker still needs suitable measurements and training data, but can reuse the trained model across repeated attempts under compatible conditions. The SCAAML framework (Side-Channel Attacks Assisted with Machine Learning), developed by researchers at Google, is a widely studied and reproducible demonstration of this learned pipeline [@bursztein2024; @burszteindc27].
-
-Power drawn during an AES S-box substitution depends on the data being processed (@fig-side-channel-curves). The left panel places a possible leakage interval within a longer trace; the right panel magnifies a schematic difference between processed values. Hamming weight counts the ones in a binary value: 1111 has weight 4, 0101 has weight 2, and 0000 has weight 0. The drawing orders amplitudes by that weight to illustrate a leakage model, not a measured law of CMOS switching. Actual leakage depends on circuit structure, state transitions, noise, and countermeasures. A classifier must learn a reproducible relationship in measured traces before these differences can support key recovery.\index{Power traces}
-
-::: {#fig-side-channel-curves fig-env="figure" fig-pos="htb" fig-cap="**Power Traces**: Cryptographic computations reveal subtle, data-dependent variations in power consumption that reflect internal states during specific operations. The traces are schematic: amplitudes are illustrative and follow the Hamming-weight ordering rather than a measured capture." fig-alt="Two line graphs. Left shows three overlapping power traces over six clock cycles in one orange hue, dotted, dashed, and solid; a gray band, outlined as the region magnified on the right, marks the S-box window where the traces peak. Right zooms into that window, where the peaks separate by weight; labels to the right at each peak's height, each led by a short swatch in its trace's line style, read 1111 wt 4, 0101 wt 2, and 0000 wt 0, and a double arrow marks the amplitude gap delta P between 0000 and 1111."}
-
-```{python}
-#| echo: false
-#| warning: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SIDE-CHANNEL POWER TRACES (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-side-channel-curves (schematic Hamming-weight leakage).
-# │ Goal:    Illustrate data-dependent power amplitude separation in an S-box window.
-# │ Show:    Three power traces over six clock cycles and a zoomed view of the
-# │          S-box window where their amplitudes separate by Hamming weight.
-# │ How:     Add a Gaussian S-box pulse, scaled by Hamming weight, to a sinusoidal
-# │          clock carrier and plot the full and zoomed windows side by side.
-# │ Note:    Provenance: Sinusoidal clock carrier plus Gaussian S-box pulse scaled by
-# │          Hamming weight (wt 0, 2, 4); constructed schematic waveform.
-# │ Provenance: Sinusoidal clock carrier plus Gaussian S-box pulse scaled by
-# │             Hamming weight (wt 0, 2, 4); constructed schematic waveform.
-# └─────────────────────────────────────────────────────────────────────────────
-import matplotlib.pyplot as plt
-import numpy as np
-from binder.tools.figures import style as book_style
-
-book_style.set_book_style()
-COLORS = book_style.COLORS
-
-fig, (ax_main, ax_zoom) = plt.subplots(1, 2, figsize=(6.5, 3.1), gridspec_kw={'width_ratios': [1.0, 1.0]})
-
-# Time axis for main plot: 0 to 6 clock cycles
-t_main = np.linspace(0, 6, 500)
-
-clock = 0.6 * np.sin(2 * np.pi * t_main) + 1.2
-sbox_window = np.exp(-(((t_main - 2.45) / 0.38) ** 2))
-
-trace_0000 = clock + 4.9 * sbox_window
-trace_1111 = clock + 6.1 * sbox_window
-trace_0101 = clock + 5.5 * sbox_window
-
-# One hue, ordered by Hamming weight: lighter and dotted = fewer ones.
-c_trace = COLORS['OrangeLine']
-styles = {
-    '0000': dict(color=c_trace, alpha=0.45, linestyle=':'),
-    '0101': dict(color=c_trace, alpha=0.70, linestyle='--'),
-    '1111': dict(color=c_trace, alpha=1.00, linestyle='-'),
-}
-
-# S-box window shaded behind the traces (neutral: a time interval, not a resource)
-ax_main.axvspan(2.1, 2.96, color=COLORS['grid'], alpha=0.35, lw=0, zorder=0)
-
-ax_main.plot(t_main, trace_0000, linewidth=1.5, **styles['0000'])
-ax_main.plot(t_main, trace_0101, linewidth=1.5, **styles['0101'])
-ax_main.plot(t_main, trace_1111, linewidth=1.5, **styles['1111'])
-# Outline of the region magnified in panel (b)
-ax_main.add_patch(plt.Rectangle((2.1, 4.5), 0.86, 3.9, fill=False, ec=COLORS['primary'], lw=0.8, ls='-', zorder=3))
-
-ax_main.set_title('(a) Full power trace', fontsize=10, fontweight='bold', color=COLORS['primary'], loc='left')
-ax_main.set_xlabel('Clock cycles ($t$)')
-ax_main.set_ylabel('Power consumption (mW)')
-ax_main.set_xlim(0, 6)
-ax_main.set_ylim(0, 9.0)
-
-# Zoomed S-box window
-t_zoom = np.linspace(2.1, 2.8, 300)
-clk_z = 0.6 * np.sin(2 * np.pi * t_zoom) + 1.2
-sb_z = np.exp(-(((t_zoom - 2.45) / 0.38) ** 2))
-
-z_0000 = clk_z + 4.9 * sb_z
-z_1111 = clk_z + 6.1 * sb_z
-z_0101 = clk_z + 5.5 * sb_z
-
-ax_zoom.plot(t_zoom, z_0000, linewidth=2.0, **styles['0000'])
-ax_zoom.plot(t_zoom, z_0101, linewidth=2.0, **styles['0101'])
-ax_zoom.plot(t_zoom, z_1111, linewidth=2.0, **styles['1111'])
-
-# Amplitude gap between the lowest and highest Hamming weight at the peak
-i_pk = np.argmax(z_1111)
-t_pk = t_zoom[i_pk]
-ax_zoom.annotate(
-    '', xy=(t_pk, z_1111[i_pk]), xytext=(t_pk, z_0000[i_pk]), arrowprops=dict(arrowstyle='<->', color=COLORS['primary'], lw=1.1, shrinkA=0, shrinkB=0)
-)
-# Label sits directly under the arrow, inside the clear arch below the 0000 peak
-ax_zoom.text(
-    t_pk,
-    z_0000[i_pk] - 0.4,
-    r'$\Delta P$',
-    fontsize=11,
-    color=COLORS['primary'],
-    ha='center',
-    va='center',
-    bbox=dict(facecolor='white', edgecolor='none', pad=1.0),
-)
-
-ax_zoom.set_title('(b) S-box window, zoomed', fontsize=10, fontweight='bold', color=COLORS['primary'], loc='left')
-ax_zoom.set_xlabel('Clock cycles ($t$)')
-ax_zoom.set_ylabel('Power consumption (mW)')
-ax_zoom.set_xlim(2.1, 2.96)
-ax_zoom.set_ylim(4.5, 8.4)
-ax_zoom.set_yticks([5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0])
-
-# Labels at each peak's height, each led by a swatch in its trace's line style
-for name, z, w in (('1111', z_1111, 4), ('0101', z_0101, 2), ('0000', z_0000, 0)):
-    ypk = z.max()
-    ax_zoom.plot([2.635, 2.68], [ypk, ypk], linewidth=2.0, **styles[name])
-    ax_zoom.text(2.695, ypk, f'{name} (wt {w})', fontsize=9, color=COLORS['primary'], ha='left', va='center')
-
-plt.tight_layout()
-plt.show()
-plt.close()
-```
-
-:::
-
-Statistical methods use an explicit leakage model. A neural network instead learns features from labeled traces, and its predictions of an intermediate value are combined across traces to score candidate key bytes. This works only if the learned relationship generalizes to traces not used in training.
-
-In a SCAAML guide, @burszteindc27 used convolutional neural networks (CNNs) to recover AES keys from power traces collected on an STM32F415 microcontroller running the open-source TinyAES implementation. The models predicted intermediate values of the AES algorithm, such as the output of the S-box[^fn-sbox-lookup-table] in the first round, from power traces. The demonstration recovered a full 128-bit key by combining byte-level predictions. Its target was an unprotected implementation, so the number of traces it needed sets no expectation for devices with masking, shuffling, or other countermeasures.
-
-[^fn-sbox-lookup-table]: **S-box (substitution box)**\index{S-box}: The nonlinear byte-substitution table in AES. In the first round, its input combines a plaintext byte with a key byte. Predicting its output is a 256-way classification problem; with the corresponding plaintext byte known, the attacker can map predictions back to candidate key bytes and combine evidence across traces.
-
-Learned side-channel models can reduce the analysis effort or trace count of an attack when suitable training data and measurable leakage are available. In a fleet built from a few part numbers, reusable attack models create correlated risk. Transfer still requires evaluation across devices, firmware, measurement conditions, and countermeasures; matching part numbers alone do not guarantee it. The defensive response must therefore address both the attacker's access to measurements and the leakage of the computation itself.
+Machine learning systems inherit this risk when accelerators or edge devices process sensitive data near an observable signal. A local speech-recognition device may leak timing or power patterns correlated with commands. An accelerator may reveal layer structure, parameter access patterns, or batch shape through timing, power, or electromagnetic traces. Machine learning also aids the attacker: learned side-channel classifiers such as SCAAML [@bursztein2024] extract secret-dependent features directly from labeled power or timing traces without an explicit analytical leakage model, reducing trace counts when measurable leakage is present. In a fleet built from a few hardware part numbers, reusable attack models create correlated risk across homogeneous nodes, though transfer still requires evaluation across devices, firmware, measurement conditions, and countermeasures. Side-channel defense therefore asks which signals are observable in the deployment environment and whether shielding, constant-time execution, noise, monitoring, or physical access controls can reduce the signal enough to preserve the trust boundary.
 
 ### Leaky interfaces {#sec-security-privacy-leaky-interfaces-9206}
 
@@ -3642,13 +3516,15 @@ Hardware primitives supply evidence and enforcement for selected platform proper
 
 Training a robust model inside a locked cluster accomplishes nothing if the exported artifact is packaged as an untrusted pickle file, stored unencrypted, or served behind an API key with no per-principal quota. A trusted platform establishes where a model runs; deployment controls decide who can load it, who can call it, and whether its behavior survives contact with users, operators, and attackers. As models move into edge devices, public APIs, and multi-tenant platforms, serialization, packaging, and endpoint access policies determine whether the integrity, confidentiality, and availability established during training survive inference.
 
-Because @sec-security-privacy-model-extraction-defenses-8f3b already quantified the API-boundary query quotas, output perturbation, and pricing regimes that counter model extraction, deployment-stage controls here focus on artifact custody, cryptographic packaging, and endpoint authentication infrastructure, while the design-stage controls of @sec-security-privacy-secure-model-design-69a6 shape the model's behavior and ownership evidence. Deployment controls also have to survive ordinary optimization work such as quantization, pruning, and knowledge distillation, where performance improvements must not compromise artifact integrity, ownership evidence, or access-control boundaries.
+Because @sec-security-privacy-model-extraction-defenses-8f3b already quantified the API-boundary query quotas, output perturbation, and pricing regimes that counter model extraction, deployment-stage controls here focus on artifact custody, cryptographic packaging, ownership watermarking, and endpoint authentication infrastructure. Deployment controls also have to survive ordinary optimization work such as quantization, pruning, and knowledge distillation, where performance improvements must not compromise artifact integrity, ownership evidence, or access-control boundaries.
 
 Once training is complete, the model must be securely packaged for deployment. Authenticated encryption protects stored artifacts when its keys remain inside the intended trust boundary; a signed manifest authenticates the expected artifact digest before loading. Obfuscation may raise reverse-engineering effort but does not provide the confidentiality contract of encryption. Runtime key custody and the loader's verification policy determine whether packaging protection survives execution.
 
 Deployment environments must enforce access policies at inference endpoints. OAuth\index{OAuth!ML API authentication} supplies delegated authorization; mutual TLS\index{Mutual TLS!ML serving} authenticates certificate-bearing peers; API keys\index{API keys!credential leakage} identify credentials that the service maps to permissions and quotas. Role-based access control (RBAC)\index{RBAC!ML pipeline} can restrict those permissions by operational role. These mechanisms support the query controls in @sec-security-privacy-model-extraction-defenses-8f3b, but a credential is not proof of a unique human or organization. An attacker who can obtain many accounts can still distribute queries across identities, so account issuance, cumulative budgets, and abuse detection remain part of the boundary.
 
-An API key demonstrates possession of a credential and allows the backend to enforce its associated policies. Keeping keys out of source code reduces accidental exposure in version control, but environment variables alone do not prevent leaks through logs, process inspection, or a compromised runtime. Secret retrieval, scoped permissions, rotation, and redacted logging must be designed together. Model verification against an authenticated manifest, input limits, rate controls, and security-event logging complement credential management, while runtime monitoring (@sec-security-privacy-runtime-system-monitoring-a71c) extends these protections into active operation.
+An API key demonstrates possession of a credential and allows the backend to enforce its associated policies. Keeping keys out of source code reduces accidental exposure in version control, but environment variables alone do not prevent leaks through logs, process inspection, or a compromised runtime. Secret retrieval, scoped permissions, rotation, and redacted logging must be designed together. When provenance must survive theft of the weight file itself, model watermarking[^fn-model-watermarking-provenance] embeds verifiable ownership signatures into parameters or trigger-set responses [@adi2018turning], supplying post-theft origin evidence rather than runtime access control. Model verification against an authenticated manifest, input limits, rate controls, and security-event logging complement credential management, while runtime monitoring (@sec-security-privacy-runtime-system-monitoring-a71c) extends these protections into active operation.
+
+[^fn-model-watermarking-provenance]: **Model watermarking**\index{Model watermarking!IP protection}: In trigger-set watermarking, the owner's secret inputs reliably identify the model while normal test accuracy is preserved [@adi2018turning]. The systems challenge is robustness, because a watermark must survive fine-tuning, pruning, and distillation, the same operations an attacker uses to strip ownership marks from a stolen model.
 
 ### Runtime system monitoring {#sec-security-privacy-runtime-system-monitoring-a71c}
 
@@ -3666,13 +3542,11 @@ Validation techniques range from low-level checks of size, type, and value range
 
 In generative systems, input validation can include prompt filtering against an application's content policy. A medical education application, for example, might reject requests to generate fabricated treatment claims. Filters may use keyword lists, regular expressions, or lightweight classifiers that estimate prompt intent. Their effectiveness depends on the policy, detector, and inputs tested, including paraphrases and adversarial prompts. They cannot establish that an accepted prompt will produce an acceptable output, which is why output monitoring remains necessary.
 
-In some applications, distributional checks are also used to assess whether incoming data statistically resembles what the model saw during training. A computer vision pipeline, for instance, might compare the color histogram of an input image to a baseline distribution and flag outliers for manual review or rejection. These validations can be lightweight (heuristics or threshold rules) or learned (small models trained to detect distribution shift or adversarial artifacts). Their value depends on which invalid or hostile inputs they reject and how often they reject legitimate inputs. Since an accepted input can still induce an incorrect result, the next boundary is the model's output.
+At the perimeter, lightweight anomaly screens can also reject gross statistical outliers before they reach the model, though evaluating distributional shift and adversarial input detectors belongs to the robustness discipline of @sec-robust-ai-detection-techniques-0e7e. Because an accepted input can still induce an unsafe or policy-violating result, the next security boundary is the model's output.
 
 #### Output monitoring {#sec-security-privacy-output-monitoring-cf37}
 
-Even when inputs pass validation, adversarial or unexpected behavior may still emerge at the model's output. Output monitoring\index{Output monitoring!runtime containment} observes confidence, prediction entropy, class distribution, or response patterns to flag deviations from expected behavior. A monitor can contain a detected failure when its fallback acts before the output causes harm. Missed detections, delayed alerts, and incorrect fallbacks limit that protection, so detection quality and response timing belong in the same evaluation.
-
-The signal a monitor watches depends on the model's modality. For a discriminative classifier, unexpected changes in confidence, class frequencies, or output entropy can trigger investigation, but do not identify their cause. A legitimate workload change, model defect, or attack can produce similar deviations. Content-moderation monitors can compare predicted "safe" labels with auxiliary reference signals; fraud-detection monitors can flag sudden score changes during high-volume periods. In each case, the system compares the live stream with an expected distribution and applies a chosen response, such as human review or a conservative baseline, while investigation distinguishes the possible causes.
+Even when inputs pass validation, adversarial or policy-violating behavior may still emerge at the model's output. Output monitoring\index{Output monitoring!runtime containment} acts as a runtime containment layer that blocks, quarantines, or escalates responses that violate security or content policies before they reach downstream callers. For discriminative services, sudden shifts in confidence, entropy, or class frequencies can trigger a conservative fallback while investigation separates an active attack from environmental drift or a software fault (@sec-robust-ai-detection-techniques-0e7e, @sec-robust-ai-fault-shift-diagnosis).
 
 Generative text-to-image systems can produce high-fidelity imagery that violates content safety policies, platform guidelines, or user expectations. Downstream postgeneration classifiers mitigate these risks by assessing generated content for violence, nudity, or brand misuse and suppressing, blurring, or rejecting outputs that cross predefined thresholds. Some systems also inspect internal representations (for example, attention maps\index{Attention!maps in security monitoring} or latent embeddings) to anticipate potential misuse before content is rendered.
 
@@ -3686,9 +3560,7 @@ Prompts that pass a filter can still yield graphic outputs, such as the three bl
 
 :::
 
-For language generation, output monitoring targets toxicity, hallucinated claims, and off-distribution responses. For example, a customer support chatbot may be monitored for keyword presence, tonal alignment, or semantic coherence. If a response contains profanity, unsupported assertions, or syntactically malformed text, the system may trigger a rephrasing, initiate a fallback to scripted templates, or halt the response altogether.
-
-Output monitoring can combine rule-based heuristics with learned detectors trained on historical outputs. These detectors feed alerts into incident response pipelines or block outputs before release. Adversarial training aims to improve the model's behavior, while monitoring adds a separate opportunity to detect and contain failures during operation. Any claimed damage bound must account for missed detections, response latency, and the consequences of the selected fallback. Guardrail classifiers such as Llama Guard\index{Llama Guard} and ShieldGemma\index{ShieldGemma} (@sec-security-privacy-llmspecific-threat-vectors-65f2) occupy the same position in the runtime stack, so their own error rates belong in the deployment's safety evaluation.
+For language generation, runtime perimeter guards such as Llama Guard\index{Llama Guard} and ShieldGemma\index{ShieldGemma} (@sec-security-privacy-llmspecific-threat-vectors-65f2) block policy-violating responses and feed incident telemetry into containment workflows. Sizing guardrail false-positive fallback load and evaluating hallucinations or prompt-variation reliability belong to @sec-robust-ai-robustness-generative-ai-941b, while the broader governance surfaces for generative services are developed in @sec-responsible-ai-responsibility-generative-era-3c3e.
 
 #### Integrity checks {#sec-security-privacy-integrity-checks-2989}
 
@@ -3726,23 +3598,13 @@ Once immediate containment is in place, investigation and recovery can begin. Ev
 
 Recovery must repair the boundary that failed. A stolen credential requires revocation and controlled replacement; a compromised loader requires a trusted deployment path; poisoned training data may require dataset repair and retraining. Changes must pass through a secure update process using authenticated artifacts, trusted build pipelines, and validated data. For a prompt injection incident, recovery should examine how untrusted content gained authority over instructions or data access; additional training and filtering may help, but cannot replace enforcing the affected authorization boundary. Postincident review then follows the platform practice of @sec-ml-operations-scale-postincident-reviews-a8f5, with a security review adding three records to it: which boundary failed, which credentials and artifacts were revoked or rebuilt, and which attack cases now enter the evaluation suite.
 
-### Secure model design {#sec-security-privacy-secure-model-design-69a6}
-
-Hardening the serving container does not stop an attacker from querying a high-confidence prediction on an out-of-distribution input or stripping ownership metadata from a stolen weight file. While deployment and runtime controls act on the platform around the model, the model tier above them acts on the learned function itself. Many of the vulnerabilities that platform controls try to catch at serving time can be reduced before deployment by choosing what the model can learn, how it behaves under uncertainty, and what evidence of ownership it carries.
-
-One design strategy is to limit when the system acts on a model prediction. Confidence calibration makes reported confidence more meaningful under the evaluated conditions, while abstention permits the system to defer uncertain predictions. Neither mechanism establishes robustness by construction: an adversarial input may still receive high confidence. Output smoothing and other regularization methods likewise require evaluation under the specified attack. These design choices support behavioral robustness testing rather than replacing it.
-
-Another design-stage consideration is the use of model watermarking,[^fn-model-watermarking-provenance] a technique for embedding verifiable ownership signatures directly into the model's parameters or output behavior [@adi2018turning]. A watermark might be implemented, for example, as a hidden response pattern triggered by specific inputs, or as a parameter-space perturbation that does not affect accuracy but is statistically identifiable. Abstention and watermarking therefore serve different purposes: abstention controls when the system acts, while watermarking supplies evidence about model origin, and each needs its own evaluation.
-
-[^fn-model-watermarking-provenance]: **Model watermarking**\index{Model watermarking!IP protection}: In trigger-set watermarking, the owner's secret inputs reliably identify the model while normal test accuracy is preserved [@adi2018turning]. The systems challenge is robustness, because a watermark must survive fine-tuning, pruning, and distillation, the same operations an attacker uses to strip ownership marks from a stolen model.
-
-Smaller or compressed models can reduce the protected working set and make an isolation boundary less costly to implement. That resource benefit buys no resistance to extraction, memorization, or side channels. A simpler model may be easier to approximate from queries, and leakage depends on the implementation and exposed outputs rather than parameter count alone.
+Model-level behaviors such as selective abstention and output smoothing complement these platform controls by limiting when a service acts on uncertain outputs, though neither establishes adversarial robustness by construction (@sec-robust-ai-selective-prediction, @sec-robust-ai-input-attack-detection-defense-19d3). In high-risk deployments, inspectable decisions also aid security and bias audits without proving vulnerabilities absent.
 
 ::: {.column-margin .margin-pointer}
 ↪ Where explanations belong in a deployed system, and what they cost, is developed in @sec-responsible-ai-architecting-explainability-transparency-75e8.
 :::
 
-In high-risk applications, designers may also prefer models whose decisions reviewers can inspect, which supports investigation of vulnerabilities and biases without establishing their absence. All of these model design choices reflect trade-offs between accuracy, robustness, transparency, and system complexity, and making them before deployment gives engineers an opportunity to evaluate the resulting behavior and resource cost together. Ordinary accuracy evaluation can still miss one risk entirely. A model can retain training examples and later expose them through its outputs, the leakage of @sec-security-privacy-leakage-authorized-outputs, which design choices at this tier do not remove.
+Even with hardened deployment, runtime containment, and inspectable models, ordinary accuracy and security checks miss one exposure entirely: a model can retain training examples and reveal them through authorized outputs (@sec-security-privacy-leakage-authorized-outputs), which requires privacy-preserving data controls.
 
 ### Privacy-preserving data techniques {#sec-security-privacy-privacypreserving-data-techniques-64f8}
 
@@ -3770,7 +3632,12 @@ Gradient inversion attacks\index{Gradient inversion attack!training data reconst
 
 Each client's update carries pairwise masks that cancel in the server's sum, so the coordinator recovers the aggregate without receiving any unmasked update. That protection holds only under stated conditions. Enrollment must be authenticated, the participating clients must complete the round, and at least two noncolluding clients must keep their shared masks from the coordinator. A production protocol must therefore formalize its collusion threshold and its dropout recovery, because a client that departs mid-round strands masks that no longer cancel. The aggregate itself still discloses information, potentially including an individual contribution when combined with other known contributions, so hiding the messages does not by itself provide differential privacy.
 
-Gradient leakage motivates both secure aggregation protocols [@bonawitz2017] and differential privacy, although the trust boundary determines which version of DP applies. Central differential privacy\index{Differential privacy!central} assumes a trusted curator or aggregation service can see raw records or updates before releasing a randomized result. Local differential privacy\index{Differential privacy!local} randomizes each client's protected contribution before the server sees it, reducing trust in the server while often paying a larger utility cost. Secure aggregation limits the server to an aggregate rather than individual updates; a separate, accounted DP mechanism can bound what the released result reveals. Noise added after the server sees the exact aggregate protects the release audience, not that server, so protecting against an untrusted coordinator requires randomization or a trusted computation boundary before it observes the protected result.
+Gradient leakage motivates both secure aggregation protocols [@bonawitz2017] and differential privacy, although the trust boundary determines which version of DP applies (@fig-privacy-risk-flow). Central differential privacy\index{Differential privacy!central} assumes a trusted curator or aggregation service can see raw records or updates before releasing a randomized result. Local differential privacy\index{Differential privacy!local} randomizes each client's protected contribution before the server sees it, reducing trust in the server while often paying a larger utility cost. Secure aggregation limits the server to an aggregate rather than individual updates; a separate, accounted DP mechanism can bound what the released result reveals. Noise added after the server sees the exact aggregate protects the release audience, not that server, so protecting against an untrusted coordinator requires randomization or a trusted computation boundary before it observes the protected result.
+
+::: {#fig-privacy-risk-flow fig-env="figure" fig-pos="htb" fig-cap="**Privacy Boundaries in Federated Training**: Each protection holds only at its own boundary. Raw records stay on clients, secure aggregation protects individual updates under its protocol assumptions, and central differential privacy bounds the released model relative to the specified privacy unit, provided the curator is trusted. Neither implies a universal ordering of privacy strength." fig-alt="Three client cards, each holding a grid of raw-record tiles that stay on the device and a small bar chart of update values clipped at a dashed clip line. Each client sends its update into a secure aggregation region, where the updates appear as uniformly hatched masked bars that merge into a summation node; the region is labeled bounded collusion, dropout. The sum enters a dotted trusted curator region, where an aggregate bar chart gains gray noise segments and a privacy accountant meter shows some budget segments spent per release. Only an arrow to the released model crosses a dashed vertical line marked public."}
+![](images/svg/privacy-flow.svg)
+
+:::
 
 Bandwidth-saving transforms do not substitute for those formal boundaries. Gradient compression can discard coordinates or precision from an update, yet communication savings alone establish no privacy bound. Actual privacy protections instead carry an explicit C$^3$ price across the federated round, as pairwise masking adds client compute, key agreement and masked uploads add communication, and dropout recovery adds protocol-specific coordination governed by participation thresholds and deadlines.
 
@@ -4324,7 +4191,7 @@ class PracticalDPBudget:
     alt_q_str = fmt(q_alt_batch, precision=2, commas=False)
 ```
 
-Consider training a CNN on `{python} PracticalDPBudget.n_records_str` CIFAR-10 images with a target privacy budget of `{python} PracticalDPBudget.target_math`. DP-SGD groups examples into **lots**\index{DP-SGD!lot}, the randomly sampled sets whose clipped gradients are summed and share one noise draw per step; with Poisson sampling the lot size varies from step to step around its expected value. The run uses DP-SGD with:
+Consider training a convolutional neural network (CNN) on `{python} PracticalDPBudget.n_records_str` CIFAR-10 images with a target privacy budget of `{python} PracticalDPBudget.target_math`. DP-SGD groups examples into **lots**\index{DP-SGD!lot}, the randomly sampled sets whose clipped gradients are summed and share one noise draw per step; with Poisson sampling the lot size varies from step to step around its expected value. The run uses DP-SGD with:
 
 - Poisson sampling with expected lot size $\BatchSize=$ `{python} PracticalDPBudget.batch_size_str` (inclusion probability $\LotSamplingProbability= \BatchSize/\DatasetSize =$ `{python} PracticalDPBudget.q_str`)
 - Per-example gradient clipping norm $\GradientClippingNorm=$ `{python} PracticalDPBudget.clip_norm_str`
@@ -4632,6 +4499,75 @@ plt.close()
 :::
 
 These empirical results show why a privacy budget alone does not predict utility. Even on the same dataset and $(\PrivacyBudget, \PrivacyAdditiveSlack)$ guarantee, changing model scale, normalization, or public pretraining shifts accuracy dramatically. When @de2022dp pretrain a WRN-28-10 on public downsampled ImageNet before differentially private fine-tuning on CIFAR-10, test accuracy rises to `{python} PrivacyUtilityGaps.pre_e1_str` percent at $\PrivacyBudget = 1$, `{python} PrivacyUtilityGaps.pre_e2_str` percent at $\PrivacyBudget = 2$, and `{python} PrivacyUtilityGaps.pre_e8_str` percent at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.cifar_eps_str`, and an NFNet-F3 pretrained on JFT-4B reaches `{python} PrivacyUtilityGaps.nfnet_top1_str` percent ImageNet top-1 accuracy at `{python} PrivacyUtilityGaps.nfnet_dp_math`-DP. Comparisons must therefore state which records receive formal differential-privacy protection and which public corpora support pretraining. The figure supplies selected operating curves rather than a universal law, so a deployment needs its own sweep over $\PrivacyBudget$ with its architecture, pretraining boundary, and acceptance criteria held explicit.
+
+```{python}
+#| echo: false
+#| label: price-of-privacy-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE PRICE OF PRIVACY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-security-privacy-privacy-utility-tradeoff-b3e7
+# │
+# │ Goal: Size an illustrative DP-SGD planning scenario.
+# │ Show: Assumed ~3x training cost and ~6% accuracy loss for a configuration
+# │       whose external privacy accountant reports eps=1.
+# │ How: Compare assumed baseline and DP-constrained training costs; this cell
+# │      does not compute epsilon.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import MILLION, USD
+from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_usd
+
+class PrivacyPriceAnalysis:
+    """Size an illustrative differential-privacy planning scenario."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _S = Scenarios.Gpt3PrivacyPlan
+    eps_strong = _S.epsilon_strong
+    eps_mod = _S.epsilon_moderate
+    eps_weak = _S.epsilon_weak
+    base_cost_m = _S.base_cost.to(USD).magnitude / MILLION  # GPT-3-scale baseline
+    acc_drop_strong = _S.accuracy_drop_strong
+    acc_drop_mod = _S.accuracy_drop_moderate
+    clip_fraction_pct = _S.clipped_share
+    cost_mult_strong = _S.cost_multiplier
+    overhead_mod = _S.overhead_moderate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    total_cost_strong = _S.cost_strong.to(USD).magnitude / MILLION
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(cost_mult_strong > 1.5, "Scenario assumes a significant cost increase")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    eps_strong_str = fmt(eps_strong, precision=0, commas=False)
+    eps_mod_str = fmt(eps_mod, precision=0, commas=False)
+    eps_weak_str = fmt(eps_weak, precision=0, commas=False)
+    epochs_mult_str = fmt_multiple(cost_mult_strong, precision=0, commas=False)
+    base_cost_usd_str = fmt_usd(base_cost_m * 1_000_000, scale="M", precision=1, commas=False)
+    cost_strong_usd_str = fmt_usd(total_cost_strong * 1_000_000, scale="M", precision=1, commas=False)
+    acc_drop_strong_pct_str = fmt_percent(round(acc_drop_strong) / 100, precision=0, commas=False, style='prose')
+    overhead_mod_pct_str = fmt_percent(round(overhead_mod) / 100, precision=0, commas=False, style='prose')
+    acc_drop_mod_pct_str = fmt_percent(round(acc_drop_mod) / 100, precision=0, commas=False, style='prose')
+    clip_fraction_pct_str = fmt_percent(round(clip_fraction_pct) / 100, precision=0, commas=False, style='prose')
+```
+
+::: {#psp-security-privacy-price-privacy .callout-perspective title="The price of privacy"}
+
+Training a large language model on sensitive messages with DP-SGD\index{DP-SGD!training cost} reduces training-data extraction risk, but the protection is priced in compute and accuracy.
+
+With the privacy unit, the neighboring relation (adding or removing one unit versus replacing one), and $\PrivacyAdditiveSlack$ fixed, a smaller $\PrivacyBudget$ gives a stronger bound, and every change that lowers it (more noise, a smaller sampling rate, fewer steps) tends to cost accuracy or extra training. The recorded accountant inputs of this section, not the $\PrivacyBudget$ value alone, are what support a reproducible DP-SGD release. The three configurations below are planning assumptions whose $\PrivacyBudget$ values an external accountant would have to confirm, as the CIFAR-10 accountant inputs of @sec-security-privacy-practical-privacy-budget-example-dpsgd-image-classification-2662 illustrate. Read them for the direction of each trade. The noise multiplier sets the noise scale as a multiple of the clipping norm. The stronger configuration doubles the noise multiplier of the weaker one but also trains for more epochs, and more steps by themselves raise $\PrivacyBudget$; only the accountant can confirm that the extra noise more than offsets the extra steps.
+
+**Illustrative stronger-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_strong_str`): The scenario assumes per-example gradients are clipped to norm $\GradientClippingNorm= 1.0$, `{python} PrivacyPriceAnalysis.clip_fraction_pct_str` of updates are affected by clipping, and the noise multiplier is $\PrivacyNoiseMultiplier= 1.0$. It further assumes `{python} PrivacyPriceAnalysis.epochs_mult_str` more epochs, a training-cost increase from a GPT-3-scale baseline of `{python} PrivacyPriceAnalysis.base_cost_usd_str` to approximately `{python} PrivacyPriceAnalysis.cost_strong_usd_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_strong_pct_str`.
+
+**Illustrative weaker-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_mod_str`): The scenario assumes a noise multiplier of $\PrivacyNoiseMultiplier= 0.5$, training overhead of `{python} PrivacyPriceAnalysis.overhead_mod_pct_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_mod_pct_str`.
+
+**Illustrative weakest configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_weak_str`): The scenario assumes less noise and less than 1 percent accuracy loss, with a weaker formal privacy bound than the other two configurations under otherwise comparable accounting assumptions.
+
+These scenarios compare formal privacy bounds, utility, and training cost; none of those quantities alone establishes user trust. Once a fixed model has been trained with differential privacy, ordinary inference is post-processing and does not consume additional training-data privacy budget. Additional privacy loss must be accounted for when a postdeployment mechanism makes new accesses to private data or releases additional differentially private statistics. The key engineering decision is to document and account for every private-data access and communicate the resulting trade-offs to users and regulators.
+
+:::
 
 ### Decision framework for differential privacy deployment trade-offs {#sec-security-privacy-dp-decision-framework-c4a8}
 

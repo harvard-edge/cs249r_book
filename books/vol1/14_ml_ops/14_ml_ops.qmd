@@ -3,7 +3,7 @@ number-offset: [13]
 quiz: ml_ops_quizzes.json
 concepts: ml_ops_concepts.yml
 engine: jupyter
-notation-local: [\AccuracyDecayRate, \AccuracyPayoffPerQuery, \ArtifactVersion, \ConfidenceCriticalQuantile, \DailyQueryVolume, \ExecutionNondeterminism, \IngestionPricePerSample, \MinimumDetectableEffect, \MonitoringAlertCost, \MonitoringComputeCost, \MonitoringCostComponent, \MonitoringIngestionCost, \MonitoringStorageCost, \OutcomeStandardDeviation, \PopulationStabilityBinCount, \PowerCriticalQuantile, \RequiredUsersPerVariant, \RetrainingComputeCost, \RetrainingDeploymentCost, \RetrainingInterval, \RetrainingRiskCost, \RetrainingRunCost, \RetrainingValidationCost, \StorageCapacityPrice, \TelemetryRetentionDuration, \TelemetrySampleSize, \TelemetrySamplingFrequency, \TelemetrySeriesCount, \TrainingPipelineFunction]
+notation-local: [\AccuracyDecayRate, \AccuracyPayoffPerQuery, \ArtifactVersion, \ConfidenceCriticalQuantile, \DailyQueryVolume, \ExecutionNondeterminism, \IngestionPricePerSample, \MinimumDetectableEffect, \MonitoringAlertCost, \MonitoringComputeCost, \MonitoringCostComponent, \MonitoringIngestionCost, \MonitoringStorageCost, \OutcomeStandardDeviation, \PowerCriticalQuantile, \RequiredUsersPerVariant, \RetrainingComputeCost, \RetrainingDeploymentCost, \RetrainingInterval, \RetrainingRiskCost, \RetrainingRunCost, \RetrainingValidationCost, \StorageCapacityPrice, \TelemetryRetentionDuration, \TelemetrySampleSize, \TelemetrySamplingFrequency, \TelemetrySeriesCount, \TrainingPipelineFunction]
 ---
 
 # ML Operations {#sec-ml-operations}
@@ -1001,17 +1001,11 @@ On the ranking service, the three properties operate in concert. Click and sessi
 
 #### Feature stores {#sec-ml-operations-feature-stores-c01c}
 
-Keeping those ranking features consistent across offline training and online serving fails whenever the two paths maintain separate feature code, the root cause of the data-dependency debt in @sec-ml-operations-technical-debt-system-complexity-2762. Without a unified feature layer, feature definitions are typically implemented twice. On the ranking service, a data scientist writes `user_session_length` in Python over historical batch logs, while a systems engineer reimplements the calculation in Java or C++ to meet millisecond serving latencies. Any discrepancy in how the two implementations bound a session or handle missing events trains the model on one feature and serves it with another, degrading accuracy silently in production. Feature stores\index{Feature store!training-serving consistency}[^fn-feature-store-ops] address this divergence by providing an abstraction layer between data engineering and machine learning, implementing the consistency imperative through a single source of truth for feature transformations. In pipelines lacking this abstraction, duplicated feature logic across environments introduces training-serving skew\index{Training-serving skew!accuracy impact}, temporal data leakage, and distribution drift.
+Keeping ranking features consistent across offline training and online serving fails whenever the two paths maintain separate feature code, the root cause of the data-dependency debt in @sec-ml-operations-technical-debt-system-complexity-2762. As established in @sec-data-engineering-feature-stores-bridging-training-serving-55c8, a feature store\index{Feature store!training-serving consistency} prevents training-serving skew\index{Training-serving skew!accuracy impact} and temporal leakage by backing both historical training scans and low-latency online lookups with a single feature definition. From an MLOps standpoint, the feature store's operational role is binding every feature definition version directly into the model registry so that upstream feature updates or deprecations automatically trace to affected models and trigger retraining or validation gates.
 
 ::: {.column-margin .margin-pointer}
-↩ Training-serving skew, a violation of the consistency imperative, is established in @sec-data-engineering-ensuring-trainingserving-consistency-c683.
+↩ Feature stores, dual-tier offline/online storage, and point-in-time joins are established in @sec-data-engineering-feature-stores-bridging-training-serving-55c8.
 :::
-
-[^fn-feature-store-ops]: **Feature store**\index{Feature store!scale}: Uber's Michelangelo platform described a centralized feature store for sharing and serving features across production models [@hermann2017michelangelo]. At that scale, the consistency guarantee must hold under an online latency budget. A feature store differs from a shared library of feature code because its shared feature path must also serve fresh features fast enough for real-time inference.
-
-Feature stores resolve the tension between batch throughput and online latency by keeping two synchronized storage tiers behind one API, an offline store for high-throughput training scans and an online store for point lookups under a tail-latency service-level objective (SLO). Their as-of join also gives each training example only the feature values that existed at its observation time (@sec-data-engineering-feature-stores-bridging-training-serving-55c8). Operations depends on that guarantee because a ranking model trained on leaked features looks excellent offline and fails on live traffic.
-
-Beyond consistency, feature stores support versioning, metadata management, and feature reuse across models. A ranking model and a fraud model built on the same user activity frequently depend on overlapping features that can be centrally maintained, validated, and shared. Integration with data pipelines and model registries preserves lineage. When an upstream feature definition is updated or deprecated, downstream models can be automatically identified and scheduled for retraining.
 
 ##### Training-serving skew: Diagnosis and prevention {#sec-ml-operations-trainingserving-skew-diagnosis-prevention-9dc1}
 
@@ -1039,7 +1033,7 @@ Training-serving skew\index{Training-serving skew!silent accuracy degradation}\i
 
 Two implementations of `user_session_length` are enough to break a model that no one has touched. After a later release of the ranking service's serving path, the model loses 8 percent of its accuracy despite zero alterations to model code or weights. Comparing feature distributions reveals that `user_session_length` has an empirical mean of 45 minutes in the training set but only 12 minutes in online inference. That difference starts the investigation; different user populations could produce it even with identical feature logic. Replaying the same recorded sessions through the versioned training and serving transformations, with the same available events and cutoff, reveals different durations for the same requests. Inspection of those artifacts then identifies feature-definition skew. The offline training pipeline calculated wall-clock duration from the initial event to the final event in a session, whereas the online serving path counted only foreground-active time after filtering idle periods. The model learned decision boundaries against a feature distribution that the serving infrastructure never delivers.
 
-Feature stores resolve this discrepancy by centralizing feature logic into a single versioned definition, extending upstream data pipelines. In @lst-feature-store-consistency, training materializes historical features with point-in-time correctness, serving performs real-time point lookups, and both pipelines reference the identical versioned definition hash rather than independent code paths.
+Operationally, pinning both pipelines to the same versioned feature-definition hash closes this gap. In @lst-feature-store-consistency, training and serving explicitly assert matching schemas and definition hashes against the registry so any version drift fails CI before deployment.
 
 ::: {#lst-feature-store-consistency lst-cap="**Feature Store Consistency**: Unified retrieval reduces training-serving skew by sharing versioned feature definitions across both pipelines."}
 
@@ -1066,9 +1060,7 @@ assert (
 
 :::
 
-Centralizing the definition of `session_length` ensures that both offline and online pipelines execute identical transformation logic, though automated integration tests must still verify value parity. Centralized registries also record metadata and lineage, enabling rapid diagnosis when feature definitions evolve [@hermann2017michelangelo; @feast2019].
-
-The consistency imperative (@sec-ml-operations-principle-3-consistency-imperative-a292) priced this failure per query, and the `user_session_length` divergence in this case study shows how a single feature computed two ways produces such errors, at a cost of 8 percent of the model's accuracy. To prevent those recurring losses without duplicating effort, centralized feature stores amortize the engineering cost of this infrastructure across multiple models and services, translating architectural consistency into measurable operational savings.
+Pinning the definition hash and verifying value parity through automated integration tests ensures that both offline and online pipelines execute identical transformation logic while preserving lineage when definitions evolve [@hermann2017michelangelo; @feast2019]. That enforcement translates the consistency imperative (@sec-ml-operations-principle-3-consistency-imperative-a292) from an aspiration into a repeatable release gate.
 
 ##### Skew detection in CI/CD {#sec-ml-operations-skew-detection-cicd-e361}
 
@@ -1406,7 +1398,7 @@ A versioned model checkpoint is still unsafe to deploy if the serving cluster ru
 
 ## Releasing Models {#sec-ml-operations-production-operations-b76d}
 
-A model that passes every offline check has still not made a single production decision. Between the validated checkpoint and the first user-facing prediction lie packaging, conversion to a serving runtime, staged exposure to live traffic, and a path back if the new version misbehaves. At each step, the artifact users see can drift from the artifact that was evaluated. Deployment transforms a static checkpoint into a versioned, reproducible execution artifact. Serving then allocates accelerator memory, stages input batches, and schedules compute kernels to satisfy latency SLOs under dynamic request loads. The release and recover steps of the operations loop own the seams between the two: proving that what ships is what was validated, limiting how much traffic a bad version can reach, and keeping rollback fast enough to use. On the ranking service each of those seams also costs memory, because any control that keeps two versions alive must hold two copies of the embedding tables.
+A model that passes every offline check has still not made a single production decision. Between the validated checkpoint and the first user-facing prediction lie packaging, conversion to a serving runtime, staged exposure to live traffic, and a path back if the new version misbehaves. At each step, the artifact users see can drift from the artifact that was evaluated. Deployment transforms a static checkpoint into a versioned, reproducible execution artifact. Serving then allocates accelerator memory, stages input batches, and schedules compute kernels to satisfy a latency service-level objective (SLO) under dynamic request loads. The release and recover steps of the operations loop own the seams between the two: proving that what ships is what was validated, limiting how much traffic a bad version can reach, and keeping rollback fast enough to use. On the ranking service each of those seams also costs memory, because any control that keeps two versions alive must hold two copies of the embedding tables.
 
 ### Infrastructure as code {#sec-ml-operations-infrastructure-management-bf8f}
 
@@ -1416,11 +1408,7 @@ Holding two copies of the ranking tables across a staged release only works if s
 
 The specific tool matters less than the property it enforces. Infrastructure-as-code tools such as Terraform\index{Terraform!infrastructure as code} [@terraform] version infrastructure definitions alongside application code. A team can then reproduce the accelerator type, network policy, storage permissions, and scaling limits of a training or serving environment on any cloud provider or on-premises hardware, and can audit and test those definitions in the same CI/CD pipelines as the model. Containerization\index{Containerization!ML deployment} provides the same reproducibility boundary for runtime dependencies. Docker [@docker] packages the model, libraries, and serving code into an isolated unit, and orchestration systems such as Kubernetes\index{Kubernetes!ML orchestration} [@kubernetes_orchestration] deploy that unit repeatedly while keeping resource allocation, scaling, and health management explicit.
 
-To absorb spikes during hyperparameter tuning and surges in prediction traffic, teams use autoscaling\index{Autoscaling!ML workloads}[^fn-autoscaling-ml-workloads] [@aws_autoscaling], which adjusts compute capacity from usage metrics to balance performance and cost. The same infrastructure definitions must also cover on-premises and edge targets when latency, privacy, or regulation keeps part of a deployment off the cloud.
-
-[^fn-autoscaling-ml-workloads]: **ML autoscaling**\index{Autoscaling!ML cold-start trade-off}: Autoscaling adjusts capacity based on demand signals [@aws_autoscaling], but ML serving adds constraints absent from stateless web services. Autoscaling decisions must account for model loading time (cold-start overhead), GPU memory fragmentation, and batching behavior in addition to CPU utilization. Scaling up too slowly violates latency SLOs; scaling down too aggressively forces repeated cold starts that degrade p99 latency.
-
-Infrastructure as code addresses how to provision resources reproducibly, but operators must still decide when and how much capacity to allocate. ML workloads break the assumptions of conventional web provisioning. Training jobs demand high-concurrency bursts across distributed accelerator topologies, creating friction between cluster utilization efficiency and time-to-solution. Inference services require sustained baseline allocations with rapid elastic scale-out to absorb request spikes under strict tail-latency SLOs, a balance that the utilization targets of @sec-ml-operations-hardware-utilization-patterns-5c10 quantify.
+Declarative provisioning must account for single-node accelerator constraints that conventional stateless web deployments ignore: matching driver, CUDA, and runtime versions across one to eight local accelerators, covering on-premises and edge targets when latency or privacy keeps inference off the cloud, and factoring model-loading cold-start overhead (@sec-model-serving-model-loading-initialization-cc5a) into any replica startup or autoscaling\index{Autoscaling!ML workloads} [@aws_autoscaling] policy. Infrastructure as code addresses how to provision a node reproducibly, but operators must still decide how much steady-state headroom to hold under strict tail-latency SLOs, a balance that the utilization patterns of @sec-ml-operations-hardware-utilization-patterns-5c10 quantify.
 
 ### Validating the serving artifact {#sec-ml-operations-model-format-optimization-c9d6}
 
@@ -1804,13 +1792,7 @@ A quality comparison groups predictions by serving period and version, then eval
 
 A mature, well-covered quality metric can still hide a slow decline, because gradual long-term degradation evades coarse detection thresholds. Small day-to-day changes in a quality metric compound into material degradation over a year without tripping monthly alerts. Seasonal patterns compound this complexity; a model trained in summer may perform well through autumn but fail in winter conditions it never observed. Detecting such gradual degradation requires multi-timescale monitoring: performance baselines across multiple time horizons (daily, weekly, quarterly), sliding window comparisons that detect slow trends, and seasonal profiles that account for cyclical variation.
 
-Statistical monitoring has to separate two axes of distribution shift,[^fn-drift-types-ops] because they differ in what a monitor can observe without ground-truth labels. The three kinds of shift defined for the data pipeline in @sec-data-engineering-detecting-responding-data-drift-509a, where the keyword spotter's microphone change is the worked case, fall on those two axes. The first axis is data drift, which combines covariate shift and label shift. Covariate shift[^fn-drift-covariate-shift] changes the input distribution $\InputDistribution$ while the relationship between inputs and labels, $\ConditionalDistribution$, stays stable. Label shift changes how often each label occurs while the inputs typical of each label stay the same. Both reach live traffic as a changed input mix or a changed distribution of predicted scores, so both can usually be detected without labels.
-
-Concept drift\index{Concept drift!changing relationships}, a change in the input-label relationship $\ConditionalDistribution$ beyond what changed label frequencies explain, forms the second axis. If fraudsters begin making transactions that look like ordinary purchases, the same input now has a different correct answer. When the meaning of the same input changes in this way, the input and prediction distributions can remain unchanged while the predictions themselves grow wrong, so detecting concept drift requires labeled outcomes. The degradation equation (@eq-degradation) compares $\TrainingDistribution$ and $\CurrentDistribution$, the training-time and serving-time measurements of the data distribution in which these shifts appear.
-
-[^fn-drift-types-ops]: **Label-free vs. label-dependent detection**\index{Drift detection delay!label latency}: A change in $\InputDistribution$, or in the model's prediction distribution, can be estimated from sufficient samples without labels, although detection is not immediate. Concept drift generally requires labeled outcomes, which in high-stakes domains (medical diagnosis, fraud detection, legal decisions) can take days, weeks, or months. Proxy metrics such as prediction-confidence distributions and output entropy can provide imperfect early warnings that trade false-alarm rate for detection speed.
-
-[^fn-drift-covariate-shift]: **Covariate shift**\index{Drift!covariate shift}: Reweighting works only if every region of inputs seen in deployment had some probability of appearing in training. A new product category absent from training violates that assumption. No change of weights can supply the missing examples. The model may remain confident even when its predictions are wrong.
+Operational monitoring partitions the three distribution shifts established in @sec-data-engineering-detecting-responding-data-drift-509a along one observability axis: what can be detected without ground-truth labels versus what requires delayed outcomes. Covariate shift (changes in $\InputDistribution$) and label shift surface in live input and prediction-score distributions without waiting for labels, though proxy signals such as confidence or entropy trade false-alarm rate for detection speed. Concept drift\index{Concept drift!changing relationships} (changes in $\ConditionalDistribution$ while inputs look normal) cannot be confirmed without labeled outcomes, which in domains such as medical diagnosis or fraud detection can lag by days or months\index{Drift detection delay!label latency}; the degradation equation (@eq-degradation) captures both axes by comparing training-time ($\TrainingDistribution$) and serving-time ($\CurrentDistribution$) distributions.
 
 Operations adds one distinction that the definitions alone do not make. **Model decay**\index{Model decay!definition} is the observed decline in prediction quality over time while the model code stays unchanged, and data drift is only one possible cause of it, alongside concept drift and changes in the surrounding pipeline. Monitoring model outputs alone can miss input drift or mistake a benign output change for quality loss, so operations also tracks the input feature statistics behind the divergence $\StatisticalDivergence$, using the distance measures of feature distribution monitoring (@sec-ml-operations-data-quality-monitoring-c6b6). These statistics can warn earlier than labeled performance because ground-truth feedback is often delayed.
 
@@ -2074,102 +2056,13 @@ schema.require_mean_between(
 
 Schema validation catches structural corruption (missing columns, wrong types, null values) but cannot detect the subtler failure mode where data arrives in the correct format but from a shifted distribution. A feature representing user age can pass every schema check while its mean silently migrates from 32 to 45 over three months as marketing attracts an older demographic. This distributional shift can change model accuracy without producing a structural anomaly; labeled outcomes are needed to determine its effect.
 
-Statistical distance measures quantify this divergence by comparing serving distributions against training baselines, and four are common. The population stability index (PSI)\index{Population stability index!drift detection}[^fn-psi-statistic-origin] suits categorical and binned features, and the Kolmogorov-Smirnov (KS) statistic\index{Kolmogorov-Smirnov test!continuous drift} of the CI/CD distribution screen suits continuous ones. Jensen-Shannon divergence\index{Jensen-Shannon divergence!distribution shift} gives a symmetric, bounded comparison of probability distributions, and the Wasserstein distance, also called earth mover's distance\index{Earth mover's distance!multi-dimensional drift}, measures the probability mass that must move, and how far, to turn one distribution into the other. Each needs an alert threshold, and sample size makes that choice harder than it looks.
-
-[^fn-psi-statistic-origin]: **PSI**\index{Population stability index!credit risk origin}: PSI is widely used in credit-risk scorecard monitoring to compare expected and observed binned populations; Yurdakul and Naranjo analyze its statistical properties [@yurdakul2020]. The common 0.1 and 0.25 bands are useful operational conventions, not universal statistical laws. ML operations adopted PSI because it works on binned categorical or continuous features and provides an interpretable drift score that non-specialists can review.
+Statistical distance measures quantify this divergence by comparing serving distributions against training baselines, including the population stability index (PSI)\index{Population stability index!drift detection} for binned features, the Kolmogorov-Smirnov (KS) statistic\index{Kolmogorov-Smirnov test!continuous drift} for continuous features, Jensen-Shannon divergence\index{Jensen-Shannon divergence!distribution shift}, and Wasserstein distance\index{Earth mover's distance!multi-dimensional drift}. Each needs an alert threshold, and sample size makes that choice harder than it looks.
 
 Applying those distance measures one feature at a time has a structural blind spot, because feature-by-feature comparisons can miss changes in how inputs occur together. Consider two binary sensor flags. In the training population, equal groups have both flags off or both on; in the serving population, equal groups have one flag on and the other off. Each flag is still equally often on and off, so its individual histogram is unchanged, but the relationship between flags has reversed. Even perfect training-serving feature parity would not detect this population change. Monitoring selected feature combinations, relevant cohorts, or a joint-distribution statistic complements marginal screens; labeled outcomes are still needed to determine whether the change harms predictions.
 
-Whether a monitor tracks marginal features or joint cohorts, setting its alert threshold runs into the sample-size sensitivity noted earlier. In high-throughput production monitoring, statistical significance alone is an inadequate alert policy. With large samples, tests such as the two-sample KS test or the chi-square test (the standard test for differences in categorical frequencies) can detect small genuine differences that have little operational significance. The mechanism is the sample-size term in the test's critical value. The KS critical value $\KolmogorovSmirnovCriticalThreshold$ used in the data pipeline's drift test (@sec-data-engineering-quality-validation-monitoring-498f) scales with $\sqrt{(\DriftTestSampleSize_0 + \DriftTestSampleSize_t)/(\DriftTestSampleSize_0 \DriftTestSampleSize_t)}$, so it shrinks roughly as $1/\sqrt{\DriftTestSampleSize}$. A monitor that compares millions of serving requests against a large training sample therefore rejects equality for shifts far smaller than the 0.1 threshold of @lst-ops-validate-skew. These detections are not necessarily statistical false positives, but paging on each one creates unnecessary alerts. Conversely, small-sample edge telemetry may lack power to detect a meaningful change. Monitoring must consider effect size, sampling uncertainty, and the cost of missed change together.
+Whether a monitor tracks marginal features or joint cohorts, setting its alert threshold runs into sample-size sensitivity. In high-throughput production monitoring, statistical significance alone is an inadequate alert policy: with millions of serving requests, two-sample KS and chi-square critical values shrink roughly as the inverse square root of sample size, flagging tiny genuine differences far below the 0.1 cutoff of @lst-ops-validate-skew that have negligible operational impact. Paging on every statistically significant shift creates alert fatigue, whereas small-sample edge telemetry can lack power to detect a meaningful change. Monitoring must therefore weigh effect size, sampling uncertainty, and the cost of missed change together.
 
-Production monitoring therefore combines distribution-distance measures with uncertainty and operational thresholds. The population stability index\index{Population stability index!drift quantification} introduced for the data pipeline in @sec-data-engineering-detecting-responding-data-drift-509a, a symmetric form of KL divergence\index{Kullback-Leibler divergence!distribution comparison} summed across $\PopulationStabilityBinCount$ fixed bins of expected (training) and actual (serving) proportions as $\PopulationStabilityScore = \sum_{i=1}^{\PopulationStabilityBinCount} (\text{actual}_i - \text{expected}_i)\ln(\text{actual}_i / \text{expected}_i)$, is a common choice. Operations adds what the definition leaves open, the response, by turning the conventional scorecard bands into an escalation policy. An illustrative policy has three bands:
-
-- $\PopulationStabilityScore < 0.1$: Below this policy's warning threshold; continue monitoring outcomes and critical slices.
-- $0.1 \le \PopulationStabilityScore < 0.25$: Warning range; investigate population changes and upstream pipeline behavior.
-- $\PopulationStabilityScore \ge 0.25$: Escalation range; notify the owning team under the service's calibrated severity policy. Diagnosis determines whether intervention is needed.
-
-Production monitors require a documented zero-bin policy, such as Laplace smoothing (adding a small count to every bin), because an empty bin on either side yields an undefined logarithm or ratio, and they must preserve fixed bin boundaries across comparison periods. PSI is a drift signal, not an automatic retraining trigger, because divergence alone does not establish that accuracy has changed (principle \ref{pri-statistical-drift}). Every threshold, whether a PSI band or a KS cutoff, must be calibrated per feature against sample size and the cost of missed drift, because a shift that is plainly visible on a histogram can still produce a small aggregate score.
-
-The ranking service monitors user age as an input feature, and a shift toward older cohorts produces the bin-by-bin PSI decomposition in @tbl-psi-age-example.
-
-```{python}
-#| echo: false
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PSI AGE DISTRIBUTION EXAMPLE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-psi-age-example and the prose decomposing user-age drift
-# │          bin by bin in the PSI worked example.
-# │
-# │ Goal:    Compute the Population Stability Index for a six-bin user-age
-# │          distribution shift from training to serving.
-# │ Show:    Total PSI of 0.029, well below the 0.1 warning threshold.
-# │ How:     Sum (serving - training) * ln(serving / training) across bins.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import Ops, Scenarios
-from mlsysim.fmt import fmt, fmt_count, fmt_math, fmt_percent, fmt_pp, check, MarkdownStr
-
-class PSIAgeExample:
-    """Population Stability Index for a six-bin user-age distribution."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    age = Scenarios.RankingUserAgePsi
-    age_bins = age.bins
-    training = age.baseline_shares
-    serving = age.current_shares
-    warning_threshold = Ops.Monitoring.PsiWarnThreshold
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    differences = [actual - expected for expected, actual in zip(training, serving)]
-    log_ratios = [math.log(actual / expected) for expected, actual in zip(training, serving)]
-    contributions = age.terms
-    max_shift = max(abs(d) for d in differences)  # largest per-bin share shift
-    total_psi = age.psi
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(sum(training) - 1.0) < 1e-12, "Training proportions must sum to 1.")
-    check(abs(sum(serving) - 1.0) < 1e-12, "Serving proportions must sum to 1.")
-    check(abs(total_psi - 0.0293) < 0.0001, f"Expected PSI about 0.0293, got {total_psi:.4f}.")
-    check(total_psi < warning_threshold, f"PSI should be below warning threshold, got {total_psi:.4f}.")
-    check(abs(max_shift - 0.03) < 1e-9, f"Prose says several bins shifted by 3 percentage points, got {max_shift:.4f}.")
-    check([round(abs(d), 6) for d in differences].count(round(max_shift, 6)) >= 2, "Prose says several bins shifted by the largest amount.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    training_pct_str = [fmt_percent(value, precision=0, commas=False, style='symbol') for value in training]
-    serving_pct_str = [fmt_percent(value, precision=0, commas=False, style='symbol') for value in serving]
-    difference_str = [MarkdownStr(f"{value:+.2f}") for value in differences]
-    log_ratio_str = [MarkdownStr(f"{value:+.3f}") for value in log_ratios]
-    contribution_str = [fmt(value, precision=4, commas=False) for value in contributions]
-    total_psi_str = fmt(total_psi, precision=3, commas=False)
-    warning_threshold_str = fmt(warning_threshold, precision=1, commas=False)
-    max_shift_pp_str = fmt_pp(max_shift * 100, precision=0)
-    max_shift_pp_attr_str = fmt_pp(max_shift * 100, precision=0, attributive=True)
-    max_shift_math = fmt_math(f"\\pm {max_shift:.2f}")
-```
-
-```{=latex}
-\begingroup
-\renewcommand{\arraystretch}{1.35}
-```
-
-| **Age Bin** |                 **Training**                 |                 **Serving**                 |               **Difference**               |          **ln(Serving/Training)**         |               **Contribution**               |
-|:-----------:|:--------------------------------------------:|:-------------------------------------------:|:------------------------------------------:|:-----------------------------------------:|:--------------------------------------------:|
-|  **18–25**  | `{python} PSIAgeExample.training_pct_str[0]` | `{python} PSIAgeExample.serving_pct_str[0]` | `{python} PSIAgeExample.difference_str[0]` | `{python} PSIAgeExample.log_ratio_str[0]` | `{python} PSIAgeExample.contribution_str[0]` |
-|  **26–35**  | `{python} PSIAgeExample.training_pct_str[1]` | `{python} PSIAgeExample.serving_pct_str[1]` | `{python} PSIAgeExample.difference_str[1]` | `{python} PSIAgeExample.log_ratio_str[1]` | `{python} PSIAgeExample.contribution_str[1]` |
-|  **36–45**  | `{python} PSIAgeExample.training_pct_str[2]` | `{python} PSIAgeExample.serving_pct_str[2]` | `{python} PSIAgeExample.difference_str[2]` | `{python} PSIAgeExample.log_ratio_str[2]` | `{python} PSIAgeExample.contribution_str[2]` |
-|  **46–55**  | `{python} PSIAgeExample.training_pct_str[3]` | `{python} PSIAgeExample.serving_pct_str[3]` | `{python} PSIAgeExample.difference_str[3]` | `{python} PSIAgeExample.log_ratio_str[3]` | `{python} PSIAgeExample.contribution_str[3]` |
-|  **56–65**  | `{python} PSIAgeExample.training_pct_str[4]` | `{python} PSIAgeExample.serving_pct_str[4]` | `{python} PSIAgeExample.difference_str[4]` | `{python} PSIAgeExample.log_ratio_str[4]` | `{python} PSIAgeExample.contribution_str[4]` |
-|   **66+**   | `{python} PSIAgeExample.training_pct_str[5]` | `{python} PSIAgeExample.serving_pct_str[5]` | `{python} PSIAgeExample.difference_str[5]` | `{python} PSIAgeExample.log_ratio_str[5]` | `{python} PSIAgeExample.contribution_str[5]` |
-
-: **PSI Worked Example**: User age distribution drift from training to serving, decomposed across six age bins. The total PSI is `{python} PSIAgeExample.total_psi_str`, well below the `{python} PSIAgeExample.warning_threshold_str` warning threshold, even though several bins shifted by `{python} PSIAgeExample.max_shift_pp_str`. Aggregate PSI summarizes movement across bins; action depends on a calibrated threshold, sample size, and business cost. {#tbl-psi-age-example tbl-colwidths="[13,15,15,16,24,17]"}
-
-```{=latex}
-\endgroup
-```
-
-Summing the six bin contributions yields a total PSI of `{python} PSIAgeExample.total_psi_str`. The difference column is in proportion units, so a `{python} PSIAgeExample.max_shift_pp_attr_str` shift appears as `{python} PSIAgeExample.max_shift_math`. Whenever a bin's serving share falls below its training share, both the difference and the log-ratio are negative, so their product remains positive and opposite shifts across age bins cannot cancel each other out. Even with `{python} PSIAgeExample.max_shift_pp_attr_str` shifts in several bins, the aggregate drift is well below the `{python} PSIAgeExample.warning_threshold_str` warning threshold. Operational action depends on a calibrated threshold, sample size, and business cost.
+The PSI formulation, bin boundaries, and worked drift math are established in @sec-data-engineering-detecting-responding-data-drift-509a and @sec-appdx-data-foundations-measuring-drift-divergence-a6dd [@yurdakul2020]. Operations adds the escalation policy: mapping calibrated score bands onto concrete actions (continued observation, upstream pipeline investigation, or paging the owning team) while remembering that PSI is a drift signal rather than an automatic retraining trigger (principle \ref{pri-statistical-drift}). Because modest shifts of three to five percentage points across several age or cohort bins can still sum to an aggregate PSI well below a conventional 0.1 warning threshold, every threshold must be calibrated per feature against sample size and business cost rather than copied verbatim from generic scorecard rules.
 
 ::: {.column-margin .margin-pointer}
 ↪ KL divergence, its asymmetry, and a worked drift example that computes both KL divergence and PSI are collected for reference in @sec-appdx-data-foundations-measuring-drift-divergence-a6dd.
@@ -3184,191 +3077,7 @@ Clear role definitions matter most at handoff points\index{Notebook to productio
 
 #### Stakeholder communication {#sec-ml-operations-stakeholder-communication-215c}
 
-While cross-functional handoffs govern internal engineering execution, stakeholder communication\index{Stakeholder communication!business alignment}\index{Stakeholder communication!technical translation} sets the shared expectations between technical teams and organizational decision-makers. Those expectations are harder to set for an ML system than for conventional software, because a model's behavior depends on its data and the population it serves, trades accuracy against latency, and can drift. When stakeholders consider only service availability, misalignment can arise regarding expected predictive quality, latency budgets, and maintenance costs.
-
-A frequent communication failure is the unconstrained request to "make the model more accurate." Model accuracy cannot be scaled independently of system costs. Boosting validation accuracy by two percentage points often requires moving to a significantly larger model architecture, incurring higher FLOP counts per sample, increasing memory bandwidth demands, and violating strict inference latency SLOs. Grounding improvement discussions in the Pareto frontier (principle \ref{pri-pareto-frontier}) forces explicit decisions among model accuracy, inference latency budgets, training compute costs, and dataset acquisition expenses.
-
-```{python}
-#| echo: false
-#| label: business-cost-curve-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ BUSINESS COST CURVE OPTIMUM
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Stakeholder-communication paragraph that cites
-# │          @fig-business-cost-curve.
-# │
-# │ Goal:    Derive the cost ratio and the cost-minimizing threshold the prose
-# │          states, from the same error-rate model the figure draws.
-# │ Show:    Missed fraud at $500 is five times a blocked user at $100; the
-# │          total cost bottoms out near 0.34, against 0.50 with equal costs.
-# │ How:     Sigmoid error rates on the figure's 200-point threshold grid;
-# │          argmin of the weighted sum.
-# │
-# │ Note:    The figure cell below keeps its own copy of these parameters
-# │          (figure code is not edited in this pass); the guard pins both to
-# │          0.34.
-# └─────────────────────────────────────────────────────────────────────────────
-import numpy as np
-from mlsysim.fmt import check, fmt, fmt_usd
-
-class BusinessCostCurve:
-    """Cost-minimizing fraud threshold under asymmetric error costs."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    fp_cost = 100  # scenario assumption: dollars per blocked legitimate user
-    fn_cost = 500  # scenario assumption: dollars per missed fraud
-    steepness = 8  # scenario assumption: sigmoid steepness of both error rates
-    fp_center = 0.3  # scenario assumption: threshold where FP rate is one half
-    fn_center = 0.7  # scenario assumption: threshold where FN rate is one half
-    thresholds = np.linspace(0.01, 0.99, 200)  # the figure's threshold grid
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    fp_rate = 1 / (1 + np.exp(steepness * (thresholds - fp_center)))
-    fn_rate = 1 / (1 + np.exp(-steepness * (thresholds - fn_center)))
-    cost_ratio = fn_cost / fp_cost
-    opt_threshold = float(thresholds[np.argmin(fp_rate * fp_cost + fn_rate * fn_cost)])
-    equal_threshold = float(thresholds[np.argmin(fp_rate * fp_cost + fn_rate * fp_cost)])
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(cost_ratio == 5, f"Prose says missed fraud is five times as costly, got {cost_ratio}.")
-    check(round(opt_threshold, 2) == 0.34, f"Prose says the optimum sits near 0.34, got {opt_threshold:.3f}.")
-    check(round(equal_threshold, 2) == 0.50, f"Prose says equal costs put the optimum at 0.50, got {equal_threshold:.3f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    fp_cost_usd_str = fmt_usd(fp_cost, precision=0, commas=False)
-    fn_cost_usd_str = fmt_usd(fn_cost, precision=0, commas=False)
-    opt_threshold_str = fmt(opt_threshold, precision=2, commas=False)
-    equal_threshold_str = fmt(equal_threshold, precision=2, commas=False)
-```
-
-Translating statistical metrics into operational impact requires mapping errors to their consequences, which are rarely symmetric. Accuracy, ROC-AUC, and F1 treat errors symmetrically. The ranking service's errors differ in cost only mildly, so a separate illustrative case with a sharper asymmetry carries the argument. In an automated fraud detection pipeline, a false positive creates friction at checkout while a false negative allows unrecoverable theft. With missed fraud (`{python} BusinessCostCurve.fn_cost_usd_str` per incident) five times as costly as a blocked legitimate user (`{python} BusinessCostCurve.fp_cost_usd_str`), the total cost across classification thresholds reaches its minimum near `{python} BusinessCostCurve.opt_threshold_str`, well left of the symmetric `{python} BusinessCostCurve.equal_threshold_str` baseline (@fig-business-cost-curve).
-
-::: {#fig-business-cost-curve fig-env="figure" fig-pos="htb" fig-cap="**The Business Cost Curve**: An equal-class-weighted illustrative cost index vs. classification threshold. Technical metrics like ROC curves hide the economic reality: errors have different costs. Here, a false negative (missed fraud) costs \$500, while a false positive (blocked user) costs \$100. The system flags a transaction as fraud when its score exceeds the threshold, so a lower threshold flags more transactions. Because missing fraud is $5\times$ more costly, the optimal threshold shifts left of center, making the system more aggressive at flagging suspicious transactions and accepting more false positives to minimize expensive misses. With equal costs the optimum would sit at threshold = 0.50; the asymmetry pulls it toward threshold $\approx 0.34$. A population expected cost would also weight each term by class prevalence. MLOps tunes thresholds as costs and prevalence change." fig-alt="Line chart showing an equal-class-weighted illustrative cost index vs. classification threshold from 0 to 1. Three curves are plotted: false positive cost index (dashed blue) decreasing sigmoidally from left to right, false negative cost index (dashed red) increasing sigmoidally from left to right, and total cost index (solid violet) as their sum forming a U-shape. The optimal threshold is marked with a green dot left of center where the total index is minimized."}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE BUSINESS COST CURVE (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Figure showing Expected Cost vs. Classification Threshold for
-# │          fraud detection with asymmetric error costs.
-# │
-# │ Goal: Demonstrate that the optimal operating point differs from highest accuracy.
-# │ Show: How asymmetric error costs shift the threshold from the 0.5 center.
-# │ How: Plot expected cost curves for False Positives vs. False Negatives.
-# │ Provenance: Constructed asymmetric fraud-detection expected-cost model
-# │             (FP_cost = 100, FN_cost = 500, logistic error-rate curves over threshold).
-# └─────────────────────────────────────────────────────────────────────────────
-# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Demonstrate that the optimal operating point differs from highest accuracy.
-import numpy as np
-from binder.tools.figures import style as book_style
-
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4))
-
-# —Parameters (fraud detection cost scenario) ---
-
-# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-threshold = np.linspace(0.01, 0.99, 200)  # classification thresholds
-FP_cost, FN_cost = 100, 500  # asymmetric error costs
-steepness = 8  # sigmoid steepness
-
-# —Compute error rates (sigmoid model) ---
-# FP_rate: Pr(flag legitimate)—high at low threshold, drops as threshold rises
-# FN_rate: Pr(miss fraud)—low at low threshold, rises as threshold increases
-FP_rate = 1 / (1 + np.exp(steepness * (threshold - 0.3)))
-FN_rate = 1 / (1 + np.exp(-steepness * (threshold - 0.7)))
-total_cost = FP_rate * FP_cost + FN_rate * FN_cost
-
-# —Find optimal threshold ---
-optimal_idx = np.argmin(total_cost)
-opt_thresh = threshold[optimal_idx]
-opt_cost = total_cost[optimal_idx]
-
-# —Plot ---
-
-# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
-ax.plot(threshold, FP_rate * FP_cost, '--', color=COLORS['BlueLine'], label=f'FP Cost (${FP_cost}/blocked user)')
-ax.plot(threshold, FN_rate * FN_cost, '--', color=COLORS['RedLine'], label=f'FN Cost (${FN_cost}/missed fraud)')
-ax.plot(threshold, total_cost, '-', color=COLORS['VioletLine'], linewidth=2.5, label='Total Cost')
-ax.scatter([opt_thresh], [opt_cost], color=COLORS['GreenLine'], s=100, zorder=3, edgecolors='white')
-
-# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.annotate(
-    f"Optimal threshold = {opt_thresh:.2f}",
-    (opt_thresh, opt_cost),
-    xytext=(opt_thresh, 160),
-    ha='center',
-    arrowprops=dict(facecolor=COLORS['GreenLine'], shrinkB=5, linewidth=0.75, arrowstyle='->'),
-    fontsize=10,
-    fontweight='bold',
-    color=COLORS['GreenLine'],
-    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
-)
-ax.set_xlabel('Classification Threshold')
-ax.set_ylabel('Illustrative Cost Index ($)')
-ax.set_xlim(0, 1)
-ax.legend(loc='upper left', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
-plt.show()
-plt.close()
-```
-
-:::
-
-```{python}
-#| echo: false
-#| label: fraud-detection-improvement-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FRAUD DETECTION IMPROVEMENT CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Stakeholder Communication" section - demonstrates how to frame
-# │          technical improvements in business terms.
-# │
-# │ Goal: Translate technical accuracy improvements into business communication.
-# │ Show: How a 2% accuracy gain prevents $2M in annual fraud.
-# │ How: Model financial impact based on transaction volume and asymmetric costs.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_percent, fmt_percent_range, fmt_pp, fmt_usd
-from mlsysim.core.units import MILLION
-
-class FraudDetectionImprovement:
-    """Business framing of a 92% → 94% fraud-dollar capture-rate improvement."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    current_capture_rate = 0.92
-    target_capture_rate = 0.94
-    infra_cost_increase = 0.30  # 30% higher infrastructure cost
-    annual_fraud_exposure = 100_000_000
-    monthly_false_positive_alerts = 250_000
-    false_positive_reduction = 0.20
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    capture_rate_gain = target_capture_rate - current_capture_rate
-    annual_loss_prevented = capture_rate_gain * annual_fraud_exposure
-    false_positives_reduced = monthly_false_positive_alerts * false_positive_reduction
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(annual_loss_prevented) == 2_000_000, f"Expected $2M annual loss prevented, got ${annual_loss_prevented:,.0f}.")
-    check(round(false_positives_reduced) == 50_000, f"Expected 50K fewer false positives, got {false_positives_reduced:,.0f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    current_rate_pct_str = fmt_percent(current_capture_rate, precision=0, commas=False, style='prose')
-    target_rate_pct_str = fmt_percent(target_capture_rate, precision=0, commas=False, style='prose')
-    infra_cost_increase_pct_str = fmt_percent(infra_cost_increase, precision=0, commas=False, style='prose')
-    false_positive_reduction_pct_str = fmt_percent(false_positive_reduction, precision=0, commas=False, style='prose')
-    annual_loss_prevented_usd_str = fmt_usd(
-        annual_loss_prevented,
-        scale="million",
-        precision=0,
-        commas=False,
-    )
-    false_positives_reduced_str = fmt(false_positives_reduced, precision=0, commas=True)
-```
-
-In the same fraud detection case, consider a team evaluating a proposed model upgrade. When stakeholders request improved capture rates, the engineering team frames the initiative as a concrete systems trade-off. Increasing the fraction of fraud dollars captured from `{python} FraudDetectionImprovement.current_rate_pct_str` to `{python} FraudDetectionImprovement.target_rate_pct_str` requires integrating external feature pipelines, extending training duration by two weeks, and accepting `{python} FraudDetectionImprovement.infra_cost_increase_pct_str` higher infrastructure costs. In return, the upgrade prevents an estimated `{python} FraudDetectionImprovement.annual_loss_prevented_usd_str` in annual fraud losses while a separate assumption of a `{python} FraudDetectionImprovement.false_positive_reduction_pct_str` cut in false-positive alerts removes `{python} FraudDetectionImprovement.false_positives_reduced_str` of them per month. Framing model improvements around financial impact, latency budgets, and compute expenditure keeps governance decisions tied to verifiable engineering trade-offs.
-
-A status report to stakeholders must state the evidence directly when monitoring detects distribution drift or an inference regression triggers an automated rollback: the statistical divergence metric, the demographic or tenant cohort affected, the canary rollback target, and the estimated recovery timeline. Dismissing an anomalous output distribution as noise without a hypothesis test lets a silent failure reach production decisions.
+While cross-functional handoffs govern internal engineering execution, stakeholder communication\index{Stakeholder communication!business alignment}\index{Stakeholder communication!technical translation} sets shared expectations between technical teams and organizational decision-makers. Because a deployed model trades accuracy against latency and cost along a Pareto frontier (principle \ref{pri-pareto-frontier}) and can drift under changing inputs, operational status reports must communicate verifiable evidence rather than availability alone. When monitoring detects distribution drift or an inference regression triggers an automated rollback, the report must state the statistical divergence metric, the affected demographic or tenant cohort, the canary rollback target, and the estimated recovery timeline so stakeholders make release and mitigation decisions from evidence rather than unverified optimism.
 
 {{< margin-video "https://www.youtube.com/watch?v=UyEtTyeahus&list=PLkDaE6sCZn6GMoA0wbpJLi3t34Gd8l0aK&index=5" "Deployment Challenges" "DeepLearningAI" >}}
 
@@ -3703,84 +3412,7 @@ Six months after launch, the keyword spotter's detection rate had fallen four pe
 
 Keyword spotting partitions its computation across three tiers. The microcontroller runs the audio front end and the `{python} OpsRunningCases.kws_kb_str` INT8 DS-CNN continuously in its always-on island (the low-power domain of the chip that stays awake while the rest sleeps), a companion device or hub runs a heavier verification model when the detector fires, and the cloud aggregates fleet statistics and retrains.
 
-The partition is not peculiar to keyword spotting. A published sleep-staging wearable, the Oura Ring\index{Oura Ring!wearable ML case study}\index{Edge AI!Oura Ring case study}, uses the same three tiers, and its published evaluation makes the work of each tier concrete [@altini2021promise]. The ring captures accelerometry, optical photoplethysmography (PPG)[^fn-ppg-signal-quality] for pulse rate and heart-rate variability, and skin temperature, and its 15–22 mAh battery rules out continuous Bluetooth Low Energy (BLE) streaming. Sensor preprocessing and lightweight activity classification run in the ring's microcontroller firmware, the heavier multi-sensor sleep-stage sequence model runs on the companion phone during periodic synchronization, and historical aggregation and retraining run in the cloud. The versioning, telemetry, over-the-air, and lifecycle controls described later are a design for the keyword spotter informed by that partition, not a reported account of any vendor's production system.
-
-[^fn-ppg-signal-quality]: **Photoplethysmography (PPG)**\index{Photoplethysmography!data quality challenge}: Optical technique that infers blood-volume changes from variations in detected light after illuminating tissue. For ML operations, PPG introduces a data quality challenge absent in controlled environments. Motion artifacts from wrist movement corrupt the signal, creating a data drift pattern where the same physiological state produces different input distributions depending on user activity. Models must either filter corrupted windows before inference or learn to be robust to motion noise, and monitoring must distinguish genuine physiological changes from artifact-induced distribution shift.
-
-```{python}
-#| echo: false
-#| label: oura-validation-gap-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ OURA SLEEP-STAGE VALIDATION GAP
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Oura case study context and motivation prose plus the PSG ground
-# │          truth footnote.
-# │
-# │ Goal:    Quantify the Oura sleep-stage accuracy gain and how much of the
-# │          PSG inter-scorer-agreement ceiling it closes.
-# │ Show:    22 percentage-point gain closes about 85-88 percent of the gap.
-# │ How:     Compare accelerometer-only and enhanced model accuracies against
-# │          the published 82-83 percent human inter-scorer agreement band.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import ReferenceStats
-from mlsysim.core.units import hour
-from mlsysim.fmt import (
-    check,
-    fmt_count,
-    fmt_int,
-    fmt_percent,
-    fmt_percent_range,
-    fmt_pp,
-    fmt_time,
-)
-
-class OuraValidationGap:
-    """Oura sleep-stage accuracy relative to PSG inter-scorer agreement."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    study = ReferenceStats.OuraSleepStudy
-    participants = study.Participants
-    recording_nights = study.RecordingNights
-    recording_hours = study.RecordingHours
-    cross_validation_folds = study.CrossValidationFolds
-    accel_only_accuracy = study.AccelOnlyAccuracy
-    enhanced_accuracy = study.EnhancedAccuracy
-    scorer_agreement_low = study.PsgScorerAgreementLow
-    scorer_agreement_high = study.PsgScorerAgreementHigh
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    accuracy_gain = enhanced_accuracy - accel_only_accuracy
-    gap_closed_high_ceiling = accuracy_gain / (scorer_agreement_high - accel_only_accuracy)
-    gap_closed_low_ceiling = accuracy_gain / (scorer_agreement_low - accel_only_accuracy)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(accuracy_gain * 100) == 22, f"Expected 22 percentage-point gain, got {accuracy_gain * 100:.1f}.")
-    check(
-        0.84 <= gap_closed_high_ceiling <= gap_closed_low_ceiling <= 0.89, "Oura enhanced model should close about 85-88% of the PSG agreement gap."
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    participants_str = fmt_count(participants, label="participant")
-    recording_nights_str = fmt_count(recording_nights, label="night")
-    cross_validation_fold_count_str = fmt_int(cross_validation_folds, commas=False)
-    accel_only_pct_str = fmt_percent(accel_only_accuracy, precision=0, commas=False, style='prose')
-    enhanced_pct_str = fmt_percent(enhanced_accuracy, precision=0, commas=False, style='prose')
-    scorer_low_pct_str = fmt_percent(scorer_agreement_low, precision=0, commas=False, style='prose')
-    scorer_high_pct_str = fmt_percent(scorer_agreement_high, precision=0, commas=False, style='prose')
-    gain_pp_attr_str = fmt_pp(round(accuracy_gain * 100), precision=0, commas=False, style="prose", attributive=True)
-    gap_closed_pct_range_str = fmt_percent_range(
-        gap_closed_high_ceiling,
-        gap_closed_low_ceiling,
-        precision=(1, 0),
-        commas=False,
-        style="prose",
-    )
-```
-
-#### Model development and evaluation {#sec-ml-operations-oura-model-development-9791}
-
-Evaluating an edge model against a reference standard is the same step on which the keyword spotter's monitoring depends. The ring's reference labels come from polysomnography (PSG)\index{Polysomnography!label uncertainty}, the laboratory-grade multichannel physiological recording used as the clinical reference for sleep staging. The evaluation paired the ring with simultaneous laboratory PSG for `{python} OuraValidationGap.participants_str` and `{python} OuraValidationGap.recording_nights_str` of data. Under `{python} OuraValidationGap.cross_validation_fold_count_str`-fold cross-validation, four-stage sleep classification reached `{python} OuraValidationGap.accel_only_pct_str` accuracy from movement alone and `{python} OuraValidationGap.enhanced_pct_str` once heart-rate and temperature features were added [@altini2021promise], which is the evidence that justified the ring's heavier phone-tier model. The reference itself is noisy, because individual human PSG scorers interpreting the same recordings agree with each other at only about `{python} OuraValidationGap.scorer_low_pct_str` to `{python} OuraValidationGap.scorer_high_pct_str` [@altini2021promise]. The `{python} OuraValidationGap.gain_pp_attr_str` gain closes roughly `{python} OuraValidationGap.gap_closed_pct_range_str` of the gap between the movement-only baseline and that human agreement, a relative benchmark rather than a hard upper bound. Pairwise agreement captures disagreement between individual raters, whereas an adjudicated consensus panel averages out individual rater noise and a single fixed scorer applies one consistent convention. A consistent model evaluated against either reference can therefore exceed pairwise human agreement.
+The partition is not peculiar to keyword spotting: battery-constrained wearables such as sleep-staging rings (for example, Oura Ring\index{Oura Ring!wearable ML case study}\index{Edge AI!Oura Ring case study}, which runs lightweight sensor filtering on a microcontroller, sequence inference on a companion phone, and retraining in the cloud [@altini2021promise]) face the same three-tier split and the same noisy-reference problem. Even laboratory reference labels such as polysomnography (PSG)\index{Polysomnography!label uncertainty} carry inter-scorer disagreement and motion-artifact noise from optical photoplethysmography (PPG)\index{Photoplethysmography!data quality challenge} sensors, illustrating why offline edge accuracy is always bounded by reference-label quality rather than exact ground truth.
 
 The keyword spotter faces the same evaluation problem with a weaker reference. Its labels come from reviewed recordings, and because the device uploads audio only when it wakes, a spoken wake word that the detector misses leaves no recording at all (@sec-data-engineering-detecting-responding-data-drift-509a). Measuring the false rejections behind the four-point drop therefore takes a separate, consented collection, and the evaluation set must be versioned by microphone revision so that a hardware change appears as a slice rather than being averaged away. Deploying the retrained model across the tiers then adds requirements that no offline study covers: reproducible quantization, numerical validation of the converted model on the device, and a runtime energy budget.
 
@@ -4218,8 +3850,8 @@ The keyword spotter and ClinAIOps cases separate stable MLOps principles from th
 
 ::: {#chk-ml-ops-case-transfer .callout-checkpoint title="Transferring the operational principles"}
 
-- [ ] **Evidence and design**: Separate the wearable study's reported offline accuracy from the keyword spotter's deployment and monitoring design, and name two proxy signals the spotter can report without uploading audio.
-- [ ] **Feedback quality**: Explain why human scorer agreement is not a strict accuracy ceiling and why a clinician override is not automatically a verified patient outcome.
+- [ ] **Evidence and design**: Separate offline edge validation from the keyword spotter's field deployment and monitoring design, and name two proxy signals the spotter can report without uploading audio.
+- [ ] **Feedback quality**: Explain why noisy edge reference standards limit offline labels and why a clinician override is not automatically a verified patient outcome.
 - [ ] **Shared principle**: Choose one MLOps principle and explain how battery limits and clinical accountability lead to different implementations of it.
 
 :::
@@ -4307,13 +3939,12 @@ The chapter's operating rules fit on one page (@tbl-ml-ops-key-equations). Toget
 | **Retraining criterion**        | $\text{Retrain if: } \FiniteChange\text{Accuracy} \times \text{Value per Point} > \text{Training Cost} + \text{Deployment Risk}$                                                          | @eq-retrain-decision                            |
 | **A/B sample size**             | $\RequiredUsersPerVariant= \frac{2(\ConfidenceCriticalQuantile+ \PowerCriticalQuantile)^2 \OutcomeStandardDeviation^2}{\MinimumDetectableEffect^2}$                                       | @eq-ab-sample-size                              |
 | **Detection delay**             | Evidence budget in labeled examples divided by the labeled-outcome arrival rate                                                                                                           | Notebook \ref{nbk-ml-ops-drift-detection-delay} |
-| **Population stability index**  | $\PopulationStabilityScore = \sum_{i=1}^{\PopulationStabilityBinCount} (\text{actual}_i - \text{expected}_i) \times \ln\left(\frac{\text{actual}_i}{\text{expected}_i}\right)$            | @sec-ml-operations-data-quality-monitoring-c6b6 |
 | **Telemetry cost rate**         | $\text{Cost rate} \approx \TelemetrySeriesCount \TelemetrySamplingFrequency\left(\IngestionPricePerSample+ \TelemetrySampleSize \TelemetryRetentionDuration \StorageCapacityPrice\right)$ | @eq-observability-cost                          |
 | **Monitoring benefit and cost** | $\text{Monitoring Benefit/Cost} = \frac{\text{Incidents Prevented} \times \text{Avg Incident Cost}}{\text{Annual Monitoring Cost}}$                                                       | @eq-monitoring-roi                              |
 | **Accuracy decay**              | $\AccuracyAfterDeployment(\DeploymentAge) = \InitialAccuracy \cdot e^{-\AccuracyDecayRate \DeploymentAge}$                                                                                | @eq-accuracy-decay                              |
 | **Optimal retraining interval** | $\RetrainingInterval^* \approx \sqrt{\frac{2 \cdot \RetrainingRunCost}{\DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \AccuracyDecayRate}}$                   | @eq-optimal-retrain                             |
 
-: **Key Equations**: The chapter's operating rules in the notation of the sections that derive them, in chapter order. The skew cost and retraining criterion are stated with the principles, the sample size with A/B testing, the delay, PSI, and cost rules with monitoring, and the decay and interval with the retraining decision; the interval is the square-root approximation valid while decay over one interval is small. {#tbl-ml-ops-key-equations tbl-colwidths="[22,58,20]"}
+: **Key Equations**: The chapter's operating rules in the notation of the sections that derive them, in chapter order. The skew cost and retraining criterion are stated with the principles, the sample size with A/B testing, the delay and cost rules with monitoring, and the decay and interval with the retraining decision; the interval is the square-root approximation valid while decay over one interval is small. {#tbl-ml-ops-key-equations tbl-colwidths="[22,58,20]"}
 
 ::: {.callout-takeaways title="Perfectly available, perfectly wrong"}
 

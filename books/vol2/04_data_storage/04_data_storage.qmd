@@ -1021,46 +1021,35 @@ class HbmTierBandwidth:
 ```
 ```{python}
 #| echo: false
-#| label: data-storage-hbm-model-budget
+#| label: data-storage-hbm-headroom-recap
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ HBM MODEL-MEMORY BUDGET — 175B WEIGHTS + ADAM
+# │ HBM PERSISTENT SLICE RECAP — 175B REPLICA
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-storage-tier0-hbm. The FP16-weights and Adam-optimizer figures
-# │          in the memory-budget paragraph.
-# │ Goal:    Pin the weights/optimizer footprint to the canonical GPT-3 parameter
-# │          count and dtype byte widths so they cannot drift.
-# │ Show:    FP16 weight footprint (GB) and the Adam-state derivation.
-# │ How:     weights = N * BYTES_FP16; Adam = N * BYTES_ADAM_STATE (= FP32 * 2 states).
+# │ Context: @sec-storage-tier0-hbm reminder citing @sec-compute-node-memory.
+# │ Goal:    Recall per-GPU persistent state (~44 GB) on an 80 GB H100 so
+# │          prefetch headroom is concrete without re-deriving the full table.
+# │ Show:    state_per_gpu_gb_str (~44 GB) and hbm_capacity_gb_str (80 GB).
+# │ How:     Scenarios.DenseLLMPretrainingStep2K.state_per_gpu and H100 HBM.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, ReferenceStats
-from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE
-from mlsysim.fmt import check, fmt, fmt_math, fmt_memory
+from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity
 
-class HbmModelBudget:
+class HbmHeadroomRecap:
+    """Recap per-GPU persistent state slice in the shared 64-GPU replica."""
+
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    params = Models.Language.GPT3.parameters
-    bytes_fp16 = BYTES_FP16
-    bytes_fp32 = BYTES_FP32
-    adam_bytes = BYTES_ADAM_STATE
-    adam_states = 2  # Adam keeps two states per parameter: momentum and variance
+    run_step = Scenarios.DenseLLMPretrainingStep2K
+    state_per_gpu = run_step.state_per_gpu
+    hbm_capacity = run_step.fleet.node.accelerator.memory.capacity
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    weights_fp16 = memory_from_params(params, bytes_fp16 / param)
-    adam = memory_from_params(params, adam_bytes / param)
-    master_weights = memory_from_params(params, bytes_fp32 / param)
-    live_state = 2 * weights_fp16 + master_weights + adam
+    # No derived values: formats scenario state_per_gpu and device capacity directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs((adam_bytes - bytes_fp32 * adam_states).to(byte).magnitude) < 1e-9, "Adam state bytes must equal FP32 * 2 states")
-    check(
-        4 < (weights_fp16 / Hardware.Cloud.H100.memory.capacity).to("").magnitude <= 5,
-        "Prose says the FP16 weights alone need at least five H100 accelerators",
-    )
+    check(abs(state_per_gpu.to(GB).magnitude - 43.75) < 1e-6, "Expected 43.75 GB persistent state per GPU")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=True)
-    master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=0, commas=True)
-    live_state_tb_str = fmt_memory(live_state, unit=TB, precision=2, commas=False)
+    state_per_gpu_gb_str = fmt_memory(round(state_per_gpu.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
+    hbm_capacity_gb_str = fmt_memory_capacity(hbm_capacity, unit=GiB, precision=0, commas=False)
 ```
 
 ### Tier 0 GPU HBM {#sec-storage-tier0-hbm}
@@ -1071,116 +1060,11 @@ The scarcest resource in the system sits closest to the arithmetic. On the H100 
 ↩ High-bandwidth memory packaging, the 3D stacking and through-silicon vias behind this bandwidth, is established in @sec-compute-hbm.
 :::
 
-For placing the unpartitioned running model, the immediate constraint is *capacity*. Once state fits, HBM bandwidth can still limit execution. The node-memory budget of @sec-compute-node-memory already shows how far one 80 GB device falls short of the 175B running example. The FP16 weights alone, `{python} HbmModelBudget.weights_fp16_gb_str`, need at least five H100 accelerators. The mixed-precision contract this chapter checkpoints also retains `{python} HbmModelBudget.master_weights_gb_str` of FP32 master weights, so weights, gradients, master weights, and Adam moments occupy `{python} HbmModelBudget.live_state_tb_str` before activations and communication buffers. State that does not fit in one HBM pool must be split across accelerators or kept outside HBM and fetched when needed. Splitting it across the cluster makes the run possible, but every shard becomes a separate piece of state that lower tiers must stage, save, and restore in step with the others. HBM scarcity is what forces the rest of the hierarchy to exist, and HBM is the destination that every lower tier exists to serve.
-
-Because HBM capacity is so limited relative to both model size and dataset size, the accelerator processes data in batches. Each batch occupies a fraction of HBM for the duration of one forward-backward pass, then is discarded to make room for the next. The rate at which batches must be supplied sets the bandwidth requirement for all lower tiers.
-
-The HBM headroom on each 80 GB H100 depends on the memory reserved for activations and communication buffers. Varying these two allowances shows how sensitive the budget is to the implementation of the 175B training job (@tbl-hbm-memory-budget). The table treats partitioning as a storage layout, and the chapter keeps this one layout throughout. Tensor parallelism splits each layer `{python} StorageFuelLineContext.tp_degree_str` ways across the GPUs of one node, and pipeline parallelism places successive groups of layers on `{python} StorageFuelLineContext.pp_degree_str` nodes, so one complete replica of the model and its training state spans `{python} StorageFuelLineContext.replica_gpus_str` GPUs, each holding a 1/`{python} StorageFuelLineContext.replica_gpus_digits_str` slice. Data parallelism repeats that replica `{python} StorageFuelLineContext.run_replicas_str` times across the running cluster, and every replica holds an identical copy of the state. Sharding the replicated optimizer and gradient state across data-parallel replicas is the second stage of the Zero Redundancy Optimizer (ZeRO), a training technique in its own right; its third stage also partitions the weights. This layout needs neither, because the unsharded slices already fit. Here only the resulting per-GPU slices matter, because they set the storage pressure HBM sees.
+As the node-memory budget in @sec-compute-node-memory establishes, partitioning the 175B running model and its mixed-precision Adam state across one `{python} StorageFuelLineContext.replica_gpus_str`-GPU replica (`{python} StorageFuelLineContext.tp_degree_str`-way tensor parallelism inside each node across `{python} StorageFuelLineContext.pp_degree_str` pipeline nodes, repeated `{python} StorageFuelLineContext.run_replicas_str` times across the running cluster) still places roughly `{python} HbmHeadroomRecap.state_per_gpu_gb_str` of persistent weights, master weights, gradients, and optimizer moments on every `{python} HbmHeadroomRecap.hbm_capacity_gb_str` H100. Adding activations, communication buffers, and framework workspaces leaves tight HBM headroom for prefetched input batches, so a deeper input queue pays only if the device budget can hold it. Sharding replicated optimizer and gradient state across data-parallel replicas (ZeRO Stage 2) or partitioning weights as well (ZeRO Stage 3) relieves that pressure when unsharded slices no longer fit.
 
 ::: {.column-margin .margin-pointer}
 ↪ Sharded data parallelism (ZeRO and FSDP), which partitions optimizer, gradient, and weight state across workers, is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
 :::
-
-```{python}
-#| echo: false
-#| label: hbm-memory-budget-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ HBM MEMORY BUDGET FOR 175B TRAINING
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-hbm-memory-budget.
-# │ Goal:    Compute per-GPU memory allocations for the shared 175B layout: one
-# │          TP8 x PP8 replica of 64 GPUs holding unsharded mixed-precision Adam
-# │          state (Scenarios.DenseLLMPretrainingStep2K, the running cluster).
-# │ Show:    Per-GPU weight, gradient, master-weight, and optimizer memory; the
-# │          activation and communication ranges; the total range and its share
-# │          of the 80 GB device.
-# │ How:     Every state component is split evenly across the replica's 64 GPUs;
-# │          data-parallel replicas hold identical copies, so none is sharded
-# │          across replicas.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_memory, fmt_memory_capacity, fmt_percent_range, fmt_qty_range
-
-class HbmMemoryBudget:
-    """Per-GPU HBM budget for 175B training in the shared replica layout."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    run_step = Scenarios.DenseLLMPretrainingStep2K
-    fleet = run_step.fleet  # the chapter's running cluster
-    params = run_step.replica.workload.parameters
-    replica_gpus = run_step.replica.replica_gpus
-    activation_min = 10 * GB  # scenario activation-memory minimum assumption
-    activation_max = 20 * GB  # scenario activation-memory maximum assumption
-    comm_min = 2 * GB  # scenario communication-buffer minimum assumption
-    comm_max = 4 * GB  # scenario communication-buffer maximum assumption
-    hbm_capacity = fleet.node.accelerator.memory.capacity
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    full_weight = params * BYTES_FP16
-    full_optimizer = params * 2 * BYTES_FP32
-    full_master_weights = params * BYTES_FP32
-    full_gradient = full_weight
-    weight_per_gpu = full_weight / replica_gpus
-    optimizer_per_gpu = full_optimizer / replica_gpus
-    gradient_per_gpu = full_gradient / replica_gpus
-    master_weights_per_gpu = full_master_weights / replica_gpus
-    state_per_gpu = weight_per_gpu + gradient_per_gpu + master_weights_per_gpu + optimizer_per_gpu
-    total_min = weight_per_gpu + optimizer_per_gpu + master_weights_per_gpu + activation_min + gradient_per_gpu + comm_min
-    total_max = weight_per_gpu + optimizer_per_gpu + master_weights_per_gpu + activation_max + gradient_per_gpu + comm_max
-    total_min_pct = (total_min / hbm_capacity).to("").magnitude * 100
-    total_max_pct = (total_max / hbm_capacity).to("").magnitude * 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    weight_per_gpu_gb_val = weight_per_gpu.to(GB).magnitude
-    optimizer_per_gpu_gb_val = optimizer_per_gpu.to(GB).magnitude
-    check(replica_gpus == 64, "Shared replica spans 64 GPUs (TP8 x PP8)")
-    check(abs(weight_per_gpu_gb_val - 5.46875) < 1e-9, f"Expected 5.47 GB weights/GPU, got {weight_per_gpu_gb_val}")
-    check(abs(optimizer_per_gpu_gb_val - 21.875) < 1e-9, "Adam moments split over the 64-GPU replica")
-    check(abs(master_weights_per_gpu.to(GB).magnitude - 10.9375) < 1e-9, "FP32 master weights split over the replica")
-    check(abs((state_per_gpu - run_step.state_per_gpu).to(GB).magnitude) < 1e-9, "Table state rows must sum to the step's 43.75 GB state per GPU")
-    check(fleet is StorageFuelLineContext.run_cluster, "Budget describes the chapter's running cluster")
-    check(abs(hbm_capacity.to(GiB).magnitude - 80) < 1e-9, "Caption and prose name an 80 GB (binary) device")
-    check(total_max < hbm_capacity, "Budget should fit within 80 GB HBM under these assumptions")
-    check(0.6 < total_min / hbm_capacity and total_max / hbm_capacity < 0.85, "Prose and caption say the budget occupies most of the device")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    hbm_capacity_gb_str = fmt_memory_capacity(hbm_capacity, unit=GiB, precision=0, commas=False)
-    hbm_capacity_decimal_str = fmt_memory(hbm_capacity, unit=GB, precision=1, commas=False)  # the share divides by this
-    replica_gpus_str = fmt(replica_gpus, precision=0, commas=False)
-    weight_per_gpu_gb_str = fmt_memory(weight_per_gpu, unit=GB, precision=1, commas=False)
-    optimizer_per_gpu_gb_str = fmt_memory(optimizer_per_gpu, unit=GB, precision=1, commas=False)
-    master_weights_per_gpu_gb_str = fmt_memory(master_weights_per_gpu, unit=GB, precision=1, commas=False)
-    gradient_per_gpu_gb_str = fmt_memory(gradient_per_gpu, unit=GB, precision=1, commas=False)
-    activation_range_str = fmt_qty_range(activation_min, activation_max, GB, precision=0, commas=False)
-    comm_range_str = fmt_qty_range(comm_min, comm_max, GB, precision=0, commas=False)
-    total_range_str = fmt_qty_range(
-        total_min,
-        total_max,
-        GB,
-        precision=1,
-        commas=False,
-    )
-    total_pct_range_str = fmt_percent_range(
-        round(total_min_pct) / 100,  # whole percents: 55.8 / 85.9 = 65, 67.8 / 85.9 = 79
-        round(total_max_pct) / 100,
-        precision=0,
-        commas=False,
-        style="prose",
-    )
-```
-
-| **Component**                             |                     **Size per GPU**                     |
-|:------------------------------------------|:--------------------------------------------------------:|
-| Model Weights (FP16, replica slice)       |     `{python} HbmMemoryBudget.weight_per_gpu_gb_str`     |
-| Optimizer State (replica slice)           |   `{python} HbmMemoryBudget.optimizer_per_gpu_gb_str`    |
-| FP32 Master Weights (replica slice)       | `{python} HbmMemoryBudget.master_weights_per_gpu_gb_str` |
-| Activations (variable by sequence length) |     `{python} HbmMemoryBudget.activation_range_str`      |
-| Gradient Buffers (FP16, replica slice)    |    `{python} HbmMemoryBudget.gradient_per_gpu_gb_str`    |
-| Communication Buffers (NCCL)              |        `{python} HbmMemoryBudget.comm_range_str`         |
-| **Total Occupied**                        |      **`{python} HbmMemoryBudget.total_range_str`**      |
-
-: **HBM Memory Budget for 175B-Parameter Training**: Per-GPU allocation when one replica of a 175B model and its unsharded mixed-precision Adam state is split across `{python} StorageFuelLineContext.replica_gpus_str` GPUs, `{python} StorageFuelLineContext.tp_degree_str` ways inside each node and across a pipeline of `{python} StorageFuelLineContext.pp_degree_str` nodes. The weight, optimizer, master-weight, and gradient rows are each GPU's 1/`{python} HbmMemoryBudget.replica_gpus_str` slice. The activation and communication ranges are illustrative assumptions. The resulting budget occupies most of an `{python} HbmMemoryBudget.hbm_capacity_gb_str` HBM device, leaving limited buffer for the incoming data pipeline. Any delay in fetching the next batch from host memory risks starving the accelerator. {#tbl-hbm-memory-budget}
-
-Under these assumptions, the total memory footprint ranges over `{python} HbmMemoryBudget.total_range_str` in decimal gigabytes, about `{python} HbmMemoryBudget.total_pct_range_str` of the HBM pool (the device's nominal `{python} HbmMemoryBudget.hbm_capacity_gb_str` is a binary capacity, `{python} HbmMemoryBudget.hbm_capacity_decimal_str` in decimal gigabytes). The remaining headroom shrinks further once fragmentation and framework workspaces are included, and that headroom is all the incoming data pipeline has to work with. An input batch and its activations occupy HBM for one training step, while model weights and optimizer state persist across steps. Prefetching the next batch therefore competes with the live training footprint for scarce capacity; a deeper input queue is useful only if the memory budget can accommodate it.
 
 From the data pipeline's perspective, Tier 0 is not a storage tier to be managed but a constraint to be satisfied. The pipeline's purpose is to ensure that the batch the accelerator needs *next* is already resident in HBM before the *current* batch's computation completes. If it arrives late, the accelerator stalls. If it arrives early, it consumes HBM that could hold activations. The tension between "just in time" and "just too late" defines the pipeline's buffer management strategy, quantified in @sec-storage-pipeline-equation.
 
@@ -1942,7 +1826,7 @@ class MetadataMeltdownCounts:
 
 Striping\index{Striping!data distribution} and aggregation\index{Aggregation!small-file mitigation} solve different problems. Striping distributes large files across data servers, whereas aggregation, the shard packaging of @sec-storage-data-formats, reduces the number of files the MDS must track. Realized bandwidth then depends on the reader. A read contained within one stripe uses a single server, while enough concurrent reads spanning stripes can draw from several servers at once. Wider striping therefore helps only when read sizes and concurrency exploit those paths, and small files usually need fewer stripes.
 
-Parallel file systems provide a shared namespace and lock management that support coordinated checkpoints\index{Checkpointing!shared namespace coordination} [@schmuck2002gpfs], but the two ML write patterns need different guarantees from them. Immutable training shards remove conflicts with concurrent writers once the dataset version has been published, so readers need only agree on which completed version belongs to the run. A checkpoint needs more. File-system locks coordinate individual writes, and a completed write to one file does not establish that the other shards are complete, so a multi-file generation needs an application-level publication protocol, which declares it restorable only after every shard has persisted. @Sec-storage-checkpointing states that protocol.
+Parallel file systems provide a shared namespace and lock management that support coordinated checkpoints\index{Checkpointing!shared namespace coordination} [@schmuck2002gpfs], but the two ML write patterns need different guarantees from them. Immutable training shards remove conflicts with concurrent writers once the dataset version has been published, so readers need only agree on which completed version belongs to the run. A checkpoint needs more. File-system locks coordinate individual writes, and a completed write to one file does not establish that the other shards are complete, so a multi-file generation needs an application-level publication protocol (@sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670) built on the storage tier's atomic commit primitives.
 
 The performance of a parallel file system depends on the *balance* of load across OSS nodes as well as their *number*. If a shard uses 10 of 100 equally provisioned OSS nodes, those servers offer at most 10 percent of the system's aggregate server bandwidth. Realized delivery can be lower because of client limits, request size, or insufficient concurrency. Conversely, when many concurrent readers draw on shards striped across all 100 servers, demand spreads over every server and realized bandwidth can approach the system's rating, provided the clients and network keep pace. Placement and access scheduling therefore matter alongside the number of storage servers, and a simple shard-assignment calculation shows how readers can bunch on one shard even when aggregate storage capacity looks ample.
 
@@ -2190,7 +2074,7 @@ Applying this streaming architecture to the running example makes the design con
 
 That request parallelism is what object storage rewards. Each of the `{python} ObjectStreamContext.concurrent_requests_str` GET requests is independent and can be served by a different storage node within the cloud provider's infrastructure, and the count grows with the fleet. With each request fetching a 256 MB chunk of a shard, aggregate throughput depends on the provider's internal bandwidth, request-rate quotas, and above all the network link between the compute cluster's virtual private cloud (VPC, its isolated network inside the provider) and the object-storage endpoint rather than the store's internal media bandwidth. At the provisioned service rates above, even that network cap exceeds what the running job needs. Organizations that co-locate compute and storage in the same cloud availability zone (one isolated data-center site of a provider) also reduce cross-network latency, lowering the required prefetch buffer depth for jobs with short steps and improving overall pipeline efficiency.
 
-Once the network path sustains that streaming throughput, correctness depends on the store's consistency contract, and many object storage services provide strong read-after-write consistency\index{Consistency!read-after-write}, which means that a subsequent read of an acknowledged object sees the completed write. Amazon S3 announced strong read-after-write consistency for object writes and overwrites, together with strongly consistent listing, in December 2020 [@aws2020s3]. The relevant contract is the documented behavior of the chosen backend, not a blanket assumption about object storage. Per-object consistency still does not make a checkpoint spanning many objects atomic, so the publication protocol of @sec-storage-checkpointing applies here as it does on a file system.
+Once the network path sustains that streaming throughput, correctness depends on the store's consistency contract, and many object storage services provide strong read-after-write consistency\index{Consistency!read-after-write}, which means that a subsequent read of an acknowledged object sees the completed write. Amazon S3 announced strong read-after-write consistency for object writes and overwrites, together with strongly consistent listing, in December 2020 [@aws2020s3]. The relevant contract is the documented behavior of the chosen backend, not a blanket assumption about object storage. Per-object consistency still does not make a checkpoint spanning many objects atomic, so multi-object publication still relies on the coordinator commit protocol of @sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670 built over the store's atomic primitives.
 
 Seeing the latest object version does not guarantee that its bytes arrived intact, and the scale of ML datasets makes them vulnerable to silent data corruption\index{Silent data corruption!bit flips and degradation}: subtle bit flips in the storage medium or during network transfer that can introduce training artifacts nearly impossible to diagnose. Object storage services provide per-object checksums\index{Checksum!object storage verification} that verify integrity on upload, copy, or download; Amazon S3, for example, documents checksum options including CRC-family and cryptographic hashes [@awsS3ObjectIntegrity]. Parallel file systems often rely on underlying RAID or erasure coding for physical integrity but may not provide end-to-end checksums visible to the application. A well-engineered large-scale ML pipeline computes and stores a checksum for each data shard during preprocessing and verifies it when the shard is first loaded by a training worker. The verification overhead is negligible compared to the cost of training on corrupted data, and checkpoints need the same check, because a flipped bit in restored state can make training diverge silently after recovery.
 
@@ -3801,7 +3685,7 @@ After the `{python} StorageFuelLineContext.run_accels_str` accelerators of the r
 
 Under the resumable mixed-precision Adam\index{Adam optimizer!checkpoint state size} contract of @sec-storage-fuel-line, the `{python} CheckpointModelIntro.gpt3_params_b_str` parameter model's `{python} CheckpointModelIntro.ckpt_total_gb_str` checkpoint comprises `{python} CheckpointModelIntro.weights_fp16_gb_str` of FP16 model weights, `{python} CheckpointModelIntro.master_weights_fp32_gb_str` of FP32 master weights, and `{python} CheckpointModelIntro.adam_moments_gb_str` for the two FP32 Adam moments, while learning-rate-scheduler state, random-number-generator state, and the data-loader cursor add negligible bytes and gradients are recomputed after restore. When a save triggers, every participating worker process, called a rank, writes its assigned shard at once, producing the checkpoint storm introduced in @sec-storage-workload-inversion.
 
-Keeping that burst tractable requires the write-once rule, under which a coordinated save writes each unique byte once, whatever the parallel layout. In the running layout of @tbl-hbm-memory-budget, each node holds the 1/`{python} StorageFuelLineContext.pp_degree_digits_str` of a replica's state that belongs to its pipeline stage, and all `{python} StorageFuelLineContext.run_replicas_str` replicas hold identical copies of it. A coordinated save therefore assigns each replica a disjoint 1/`{python} StorageFuelLineContext.run_replicas_digits_str` of every stage slice, so each of the `{python} StorageFuelLineContext.run_nodes_str` nodes writes about 1/`{python} StorageFuelLineContext.run_nodes_str` of the checkpoint. The third ZeRO stage (ZeRO-3), which partitions the weights as well, makes that even split the natural one, because every rank already owns a distinct slice.
+Keeping that burst tractable requires the write-once rule, under which a coordinated save writes each unique byte once, whatever the parallel layout. In the running `{python} StorageFuelLineContext.replica_gpus_digits_str`-GPU replica layout recalled from @sec-compute-node-memory, each node holds the 1/`{python} StorageFuelLineContext.pp_degree_digits_str` of a replica's state that belongs to its pipeline stage, and all `{python} StorageFuelLineContext.run_replicas_str` replicas hold identical copies of it. A coordinated save therefore assigns each replica a disjoint 1/`{python} StorageFuelLineContext.run_replicas_digits_str` of every stage slice, so each of the `{python} StorageFuelLineContext.run_nodes_str` nodes writes about 1/`{python} StorageFuelLineContext.run_nodes_str` of the checkpoint. The third ZeRO stage (ZeRO-3), which partitions the weights as well, makes that even split the natural one, because every rank already owns a distinct slice.
 
 Breaking the write-once rule is a real risk even in the running layout, where a save in which every replica writes the full state it holds would multiply the checkpoint bytes by the replica count. Its cost is clearest in a deliberately extreme thought experiment, a smaller model whose complete resumable state is written once per GPU of the book's reference cluster.
 
@@ -3968,7 +3852,7 @@ In the second phase, a background process asynchronously copies the local checkp
 
 If a node fails before its copy completes, the new generation may lose a required shard. Replication to peer nodes' NVMe drives can protect against a single-node loss, provided replicas occupy independent failure domains. Waiting for that replication extends the pause beyond the local-only calculation. A design that resumes earlier must retain the previous committed generation until the new one reaches its declared durability boundary.
 
-Durability alone does not make a distributed checkpoint restorable. Each rank writes its checksummed shard under an immutable generation identifier. Only after every shard has persisted does a coordinator publish a manifest\index{Checkpointing!manifest publication} naming the complete shard set. That commit uses an atomic primitive of the target tier, an operation that takes effect completely or not at all. A file system offers a create or rename. An object store offers a conditional create, which succeeds only if the name is still unused, or a versioned pointer, a small record that names the current generation. A crash can then leave garbage to collect but never an incomplete generation that appears valid.
+Durability alone does not make a distributed checkpoint restorable. The storage tier supplies the atomic commit primitive that separates staged shards ($\TimeInstant_1$) from a restorable generation ($\TimeInstant_3$): a file system provides atomic create or rename, while an object store provides conditional create or a versioned pointer. A crash can then leave unreferenced shards to collect rather than an incomplete generation that appears valid, while the coordinator's manifest-published-last protocol is developed in @sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670.\index{Checkpointing!manifest publication}
 
 ::: {.column-margin .margin-pointer}
 ↪ The commit rule behind this ordering, a two-phase commit over the shard set, and the consistency of the cut that a manifest names are developed in @sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670.
@@ -5031,6 +4915,14 @@ class StorageFallaciesBandwidth:
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
     bw_ratio_mult_str = fmt_multiple(round(bw_ratio_val), precision=0, commas=True)
 ```
+
+::: {.fallacy-pitfall}
+
+**Fallacy**: *Data loading can be fixed after deployment.*
+
+Teams that optimize only GPU kernels and communication can still find their accelerators waiting for input. The data loading pipeline must sustain the cluster's consumption rate across storage, preprocessing, and host-to-GPU transfer. Even when pre-tokenized language-model shards require modest raw read bandwidth (@sec-storage-fuel-line), tokenization, sequence packing, and shuffling can shift the bottleneck onto host CPU workers or shared storage concurrency. Local NVMe staging and prefetching relieve a measured bottleneck, but neither substitutes for sizing and testing the complete path at fleet concurrency before deployment.
+
+:::
 
 ::: {.fallacy-pitfall}
 

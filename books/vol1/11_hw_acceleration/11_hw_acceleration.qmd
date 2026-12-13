@@ -760,7 +760,7 @@ class EnergyGapAnchor:
     dram_byte_vs_fp16_str = fmt_int(round(dram_byte_vs_fp16), commas=False)
 ```
 
-The deeper mismatch is energy\index{Energy!data movement cost}, because a DRAM access costs about two orders of magnitude more than the arithmetic that consumes its operand. The ratio shifts with what is compared. Per event, accessing a 32-bit value from DRAM costs about `{python} EnergyGapAnchor.dram_pj_str` in the 45 nm estimates of @horowitz2014, roughly `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the `{python} EnergyGapAnchor.fp32_mul_pj_str` of one FP32 multiply, the same ratio @tbl-energy-movement-cost reported for the data pipeline. Per byte, one DRAM byte against one FP16 operation gives the roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap quoted with the iron law in @sec-introduction-iron-law-ml-systems-c32a. Exact values vary by technology node and design, but that gap, the energy-movement principle (\ref{pri-energy-movement}), makes data movement a primary optimization target [@sze2017]. Purpose-built accelerators such as TPUs sustain high utilization on dense kernels because systolic arrays and similar structures maximize data reuse while minimizing movement.
+The deeper mismatch is energy\index{Energy!data movement cost}, because a DRAM access costs about two orders of magnitude more than the arithmetic that consumes its operand. The ratio shifts with what is compared. Per event, accessing a 32-bit value from DRAM costs about `{python} EnergyGapAnchor.dram_pj_str` in the 45 nm estimates of @horowitz2014, roughly `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the `{python} EnergyGapAnchor.fp32_mul_pj_str` of one FP32 multiply. Per byte, one DRAM byte against one FP16 operation gives a roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap, explaining the data-movement energy previewed alongside the iron law in @sec-introduction-iron-law-ml-systems-c32a. Exact values vary by technology node and design, but that gap, the energy-movement principle (\ref{pri-energy-movement}), makes data movement a primary optimization target [@sze2017]. Purpose-built accelerators such as TPUs sustain high utilization on dense kernels because systolic arrays and similar structures maximize data reuse while minimizing movement.
 
 Data access can dominate the energy budget of a memory-intensive kernel.[^fn-von-neumann-bottleneck] On a logarithmic scale, representative 45 nm operation energies span more than four orders of magnitude, from an INT8 addition ($0.03\text{ pJ}$) and an FP32 multiply ($3.7\text{ pJ}$) to an off-chip DRAM fetch ($640\text{ pJ}$) (@fig-energy-hierarchy). Ordered by cost, these per-event energies form the chapter's energy ladder. Arithmetic and reads from a small on-chip SRAM array occupy its low rungs, with an INT8 addition cheapest and an FP32 multiply and an SRAM read close to each other, while an off-chip DRAM access sits at the top. An accelerator therefore saves the most energy by keeping operands on the low rungs, and systolic arrays and on-chip buffers earn their silicon area by avoiding the top one.
 
@@ -954,12 +954,11 @@ The hardware units that exploit these patterns are **AI compute primitives**\ind
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ DENSE LAYER WEIGHT MATRIX
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @lst-dense_layer_def and @lst-loop_level_dense captions,
-# │          @sec-hardware-acceleration-vector-operations-19bf, and
-# │          @sec-hardware-acceleration-matrix-operations-neural-networks-527a.
+# │ Context: @lst-dense_layer_def and @lst-loop_level_dense captions, and
+# │          @sec-hardware-acceleration-vector-operations-19bf.
 # │ Goal:    Count the multiply-accumulate operations of a 256-to-512 dense
 # │          layer over a batch of 32.
-# │ Show:    The per-sample MAC and parameter count, the layer dimensions, the
+# │ Show:    The per-sample MAC count, the layer dimensions, the
 # │          batch MAC count, and the number of 8-lane vector chunks.
 # │ How:     Multiply the scenario layer dimensions; divide the batch MAC count
 # │          by the vector width.
@@ -988,7 +987,6 @@ class WeightMatrixCalc:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wm_macs_str = fmt_count(wm_params_value, label="MAC")
-    wm_params_str = fmt_count(wm_params_value, label="parameter")
     wm_out_str = fmt_int(wm_output_features, commas=False)
     wm_in_str = fmt_int(wm_input_features, commas=False)
     wm_batch_str = fmt_int(wm_batch_size, commas=False)
@@ -1099,58 +1097,7 @@ Vector operations excel at element-wise transformations such as activation funct
 
 Evaluating a dense layer one vector dot product at a time wastes reuse: each weight row is loaded for one sample and discarded before the next sample in the batch arrives, and each input vector is re-read for every output neuron. Matrix multiplication\index{Matrix multiplication!neural network workhorse} eliminates this redundant traffic by organizing work across two-dimensional tiles of weights, activations, and gradients, accounting for much of the arithmetic in dense neural networks [@goodfellow2016deep]. Hardware and libraries tile those dimensions, splitting them into blocks small enough to stay in fast memory (@sec-hardware-acceleration-tiling-principle), so the weights and activations in each block are reused across the whole tile while partial sums accumulate locally, though small or irregular matrices can still leave tile capacity unused.
 
-#### Matrix operations in neural networks {#sec-hardware-acceleration-matrix-operations-neural-networks-527a}
-
-Neural network computations decompose into hierarchical matrix operations\index{Matrix operation!hierarchical decomposition}. @Lst-linear_matrix_hierarchy captures this hierarchy through a linear layer that transforms input features into output neurons over a batch. This listing and @lst-matrix_patterns store each sample as a column (the column-batch convention named in the code), so the weight matrix sits on the left of the product; the arithmetic is the same as in the row-per-sample loops of @lst-loop_level_dense. The expansion also adds an optional ReLU; it illustrates the arithmetic rather than the framework API's internal tensor layout or an activation implicit in `nn.Linear`.
-
-::: {#lst-linear_matrix_hierarchy lst-cap="**Linear-Layer Operation Hierarchy**: The example expands a linear layer into a matrix multiply and bias broadcast, then applies element-wise ReLU, separating the matrix and vector work that hardware must execute."}
-
-```{.python}
-layer = nn.Linear(256, 512)  # Layer transforms 256 inputs to 512 outputs
-output = layer(input_batch)  # Process a batch of 32 samples
-
-# Framework Internal: Core operations (column-batch convention)
-Z = matmul(weights, input)  # Matrix: transforms [256×32]
-# input to [512×32] output
-Z = Z + bias  # Vector: adds bias to each
-# output independently
-output = relu(Z)  # Vector: applies activation to
-# each element independently
-```
-
-:::
-
-The scale of this matrix work follows from the layer dimensions. Each output neuron (`{python} WeightMatrixCalc.wm_out_str` total) must process all input features (`{python} WeightMatrixCalc.wm_in_str` total) for every sample in the batch (`{python} WeightMatrixCalc.wm_batch_str` samples). The weight matrix alone contains `{python} WeightMatrixCalc.wm_in_str` $\times$ `{python} WeightMatrixCalc.wm_out_str` = `{python} WeightMatrixCalc.wm_params_str` that define these transformations, illustrating why efficient matrix multiplication dominates performance considerations.
-
-Neural networks employ matrix operations across architectural patterns beyond simple linear layers. Convolution operations\index{Convolution!matrix multiplication equivalence} transform into matrix multiplications through the im2col technique\index{im2col!convolution to matrix},[^fn-im2col-memory-tradeoff] enabling efficient execution on matrix-optimized hardware. @Lst-matrix_patterns writes a linear layer, attention's query-key scores, and an im2col convolution each as a matrix multiplication.
-
-[^fn-im2col-memory-tradeoff]: **Im2col (image-to-column)**\index{im2col!memory-compute trade-off}: The im2col lowering of @sec-network-architectures-computational-mapping-824c turns convolution into a matrix multiplication by unfolding each receptive-field patch into one row or column of a dense matrix. Because that matrix duplicates overlapping values, production libraries often use implicit-GEMM or direct-convolution kernels to obtain matrix-friendly execution without materializing it.
-
-::: {#lst-matrix_patterns lst-cap="**Matrix Patterns Across Architectures**: Linear layers, attention mechanisms, and convolutions all reduce key work to matrix multiplications, making matrix hardware the shared primitive across modern neural architectures."}
-
-```{.python}
-hidden = matmul(weights, inputs)
-# weights: [out_dim x in_dim], inputs: [in_dim x tokens]
-# Result combines all inputs for each output
-
-# Attention Mechanisms - Multiple matrix operations
-Q = matmul(Wq, inputs)
-# Project inputs to query space [query_dim x tokens]
-K = matmul(Wk, inputs)
-# Project inputs to key space [key_dim x tokens]
-attention = matmul(Q.T, K)
-# Compare all query tokens with all key tokens [tokens x tokens]
-
-# Convolutions - Matrix multiply after reshaping
-patches = im2col(input)
-# Convert [H x W x C] image to matrix of patches
-output = matmul(kernel, patches)
-# Apply kernels to all patches simultaneously
-```
-
-:::
-
-These examples differ in tensor shape and reuse pattern, which determines how efficiently each multiplication occupies a matrix unit. Linear layers reuse one weight matrix across a batch; attention forms projections and then a token-to-token score matrix; convolution reuses each kernel across many image patches. Expressing all three as matrix multiplication exposes a common interface to hardware, but it does not make their execution costs identical. Batch size, sequence length, channel count, and tiling determine whether operands are reused locally or repeatedly fetched from memory. For ResNet-50 the lowering is nearly total: every convolution and the final fully connected layer become matrix multiplications, so almost all of its operations run on whatever matrix hardware the accelerator provides. The INT8 profile of @sec-model-compression is in effect a statement about that hardware.
+As established in @sec-network-architectures-computational-mapping-824c, dense projections, attention scores, and convolutions all lower to general matrix multiplications (via im2col or direct matrix-blocking kernels), giving hardware a shared compute primitive across architectures. What differs on the silicon is tensor shape and operand reuse, which determines how efficiently each multiplication occupies a matrix unit. Linear layers reuse one weight matrix across a batch; attention forms projections and then a token-to-token score matrix; convolution reuses each kernel across many image patches. Expressing all three as matrix multiplication exposes a common interface to hardware, but it does not make their execution costs identical. Batch size, sequence length, channel count, and tiling determine whether operands are reused locally or repeatedly fetched from memory. For ResNet-50 the lowering is nearly total: every convolution and the final fully connected layer become matrix multiplications, so almost all of its operations run on whatever matrix hardware the accelerator provides. The INT8 profile of @sec-model-compression is in effect a statement about that hardware.
 
 #### Matrix operations hardware acceleration {#sec-hardware-acceleration-matrix-operations-hardware-acceleration-514a}
 
@@ -2298,50 +2245,7 @@ Because deep neural networks manipulate millions or billions of parameters acros
 
 ### The AI memory wall {#sec-hardware-acceleration-understanding-ai-memory-wall-3ea9}
 
-Upgrading to an accelerator with twice the peak FLOP/s yields zero speedup when a workload's weights and activations already saturate memory bandwidth, pinning execution time at $\frac{\DataVolume}{\Bandwidth}$. On an accelerator the **AI memory wall**\index{Memory wall!AI accelerators} is chiefly this bandwidth ceiling, set by the parameter volumes and activation tensors of deep learning rather than by the single-access latency gap of the classic CPU formulation. Adding more memory capacity does not remove it either, because a model that fits comfortably in device memory still waits on the rate at which its bytes reach the compute units of @sec-hardware-acceleration-compute-units-execution-models-f406. The energy side of the wall was set out with the energy ladder in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5: an off-chip DRAM access costs about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of the FP32 multiply that consumes its operand (@fig-energy-hierarchy). The memory wall adds the time side of the same imbalance, which grows with every hardware generation.
-
-```{python}
-#| echo: false
-#| label: memory-wall-h100-specs-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEMORY WALL H100 SPECIFICATIONS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-hardware-acceleration-quantifying-computememory-performance-gap-1526
-# │          (compute versus DRAM bandwidth scaling paragraph).
-# │ Goal:    Anchor the memory-wall argument with one accelerator's compute and
-# │          bandwidth figures.
-# │ Show:    The H100's dense FP16 and FP8 peak throughput and its HBM
-# │          bandwidth.
-# │ How:     Read the H100 compute and memory specifications from the registry.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
-
-class MemoryWallH100Specs:
-    """H100 peak throughput and bandwidth for the memory-wall scaling prose."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    h100_peak_flops = Hardware.Cloud.H100.compute.peak_flops
-    h100_bandwidth = Hardware.Cloud.H100.memory.bandwidth
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry specifications.
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_peak_flops, unit=TFLOP / second, precision=0, commas=False)
-    h100_fp8_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.precision_flops["fp8"], unit=TFLOP / second, precision=0, commas=True)
-    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bandwidth, unit=TB / second, precision=2, commas=False)
-```
-
-#### Quantifying the compute-memory performance gap {#sec-hardware-acceleration-quantifying-computememory-performance-gap-1526}
-
-Over the past two decades, peak computational capabilities have grown substantially faster than DRAM bandwidth\index{Memory Bandwidth!scaling trends} [@gholami2024]. This divergence stems from physical scaling constraints: while transistor scaling and dense systolic arrays multiply arithmetic throughput, memory bandwidth remains bounded by pin counts, package-substrate routing density, and interface signaling power. Representative high-end accelerators can deliver on the order of $10^3$ TFLOP/s of peak tensor throughput (for example, NVIDIA H100 delivering `{python} MemoryWallH100Specs.h100_fp16_tflop_per_s_str` in FP16 or `{python} MemoryWallH100Specs.h100_fp8_tflop_per_s_str` in dense FP8) while providing approximately `{python} MemoryWallH100Specs.h100_bw_tb_per_s_str` of memory bandwidth [@choquette2023]. This implies that on the order of $10^2$ FLOP of work per byte moved is required to fully use the compute, a threshold @sec-hardware-acceleration-hardware-balance calls the ridge point and that exceeds the arithmetic intensity of many practical neural network workloads.
-
-When a workload's arithmetic intensity falls below this threshold, data transfer ($\frac{\DataVolume}{\Bandwidth}$) sets the larger of the two modeled time bounds. Accelerators attempt to tolerate memory latency (typically hundreds of clock cycles for off-chip DRAM) by maintaining thousands of concurrent execution threads and switching between active warps while memory requests remain in flight. However, when memory bandwidth saturates or when register pressure limits occupancy (the number of warps resident on a streaming multiprocessor at once, which falls as each thread claims more registers), the scheduler runs out of independent instructions to issue. Compute pipelines then stall, leaving high-throughput tensor cores idle while waiting for operands. Moving those bytes also costs power, because driving a wide off-chip memory interface consumes a substantial fraction of the chip's power budget and leaves less for arithmetic [@horowitz2014; @sze2017].
-
-The time gap and the energy ladder describe the same pressure from two sides: each byte fetched from DRAM costs more time relative to the arithmetic it feeds with every generation, on top of its energy cost. The TPU v1's performance-per-watt advantage (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}) came largely from minimizing that off-chip movement through systolic arrays and large on-chip SRAM [@jouppi2017].
+Inside an accelerator, the **AI memory wall**\index{Memory wall!AI accelerators} established in @sec-ml-systems-deployment-spectrum-71be manifests as an off-chip bandwidth ceiling: once tensor arithmetic throughput outpaces pin- and power-limited DRAM bandwidth [@gholami2024; @choquette2023], execution time pins to $\frac{\DataVolume}{\Bandwidth}$ even when the model fits in memory and thousands of concurrent warps try to hide access latency. The threshold arithmetic intensity needed to keep compute units fed (formalized as the ridge point in @sec-hardware-acceleration-hardware-balance) keeps climbing across generations while each off-chip byte simultaneously incurs the `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` energy penalty over an FP32 multiply (@fig-energy-hierarchy; @horowitz2014; @sze2017). Minimizing off-chip movement through systolic arrays and large on-chip SRAM is what drove the TPU v1's performance-per-watt jump in example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock} [@jouppi2017].
 
 ```{python}
 #| echo: false
@@ -5808,29 +5712,27 @@ No worksheet reduces accelerator selection to a single headline specification. A
 
 ### Energy per request {#sec-hardware-acceleration-hardware-sustainability-e902}
 
-For a sustained inference service, energy per useful inference becomes an important hardware-selection criterion\index{Hardware sustainability!carbon footprint}. Operational emissions depend on workload throughput, measured system power, utilization, cooling overhead, and the electricity mix; embodied emissions (manufacturing and end-of-life hardware emissions) add another lifecycle cost, an accounting developed in @sec-responsible-engineering-tco-calculation-methodology-7cb0. Peak performance per watt\index{Performance per watt!efficiency metric}\index{Energy efficiency!TFLOP/s per watt} is therefore a screening metric, not a substitute for end-to-end energy per request. The following scenario shows how useful throughput and a common power boundary determine the servers needed for the same inference service.
+For a sustained inference service, energy per useful inference becomes an important hardware-selection criterion\index{Hardware sustainability!carbon footprint}. Operational emissions depend on workload throughput, measured system power, utilization, cooling overhead, and the electricity mix; embodied emissions (manufacturing and end-of-life hardware emissions) add another lifecycle cost, an accounting developed in @sec-responsible-engineering-tco-calculation-methodology-7cb0. Peak performance per watt\index{Performance per watt!efficiency metric}\index{Energy efficiency!TFLOP/s per watt} is therefore a screening metric, not a substitute for end-to-end energy per request. The following single-server scenario shows how useful throughput and a common whole-server power boundary determine joules per completed request.
 
 ```{python}
 #| echo: false
 #| label: carbon-roi-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CARBON ROI OF SPECIALIZED SILICON
+# │ OPERATIONAL ENERGY PER REQUEST ON SPECIALIZED SILICON
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "An illustrative operational-energy comparison" callout
 # │
-# │ Goal: Compare operational energy for the same inference service.
-# │ Show: Fleet counts, joules per served request, and annual emissions.
-# │ How: Size fleets from useful throughput with capacity headroom, then
-# │      apply matched whole-server wall power and a common grid factor.
+# │ Goal: Compare single-server joules per completed inference request.
+# │ Show: Whole-server wall power, useful throughput at operating headroom,
+# │       joules per served request, and the energy reduction ratio.
+# │ How:  E_req = P_wall / (throughput * operating_fraction).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import Infrastructure, BILLION, HOURS_PER_DAY, DAYS_PER_YEAR
-from mlsysim.core.units import watt, second, hour, joule, kWh, kg, metric_ton
-from mlsysim.fmt import check, fmt_count, fmt_rate, fmt_percent, fmt_time, fmt_power, fmt_energy, fmt_carbon_intensity, fmt_emissions
+from mlsysim.core.units import watt, second, joule
+from mlsysim.fmt import check, fmt_rate, fmt_percent, fmt_power, fmt_energy, fmt_multiple
 
 class CarbonRoiCalc:
-    """Hypothetical matched-service comparison; no product measurements."""
+    """Hypothetical matched-service single-server energy comparison."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     cpu_power = 100 * watt  # hypothetical whole CPU-server wall power
@@ -5838,70 +5740,44 @@ class CarbonRoiCalc:
     cpu_rate = 100 / second  # supplied useful requests/s at the latency target
     npu_rate = 1000 / second  # same model, inputs, quality, and latency target
     operating_fraction = 0.8  # scenario policy: reserve capacity for variation
-    inferences_per_day = 1 * BILLION  # hypothetical daily service target
-    duration = HOURS_PER_DAY * hour
-    carbon_intensity = Infrastructure.Grids.US_Avg.carbon_intensity_kg_kwh * kg / kWh
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    cpu_daily_capacity = (cpu_rate * operating_fraction * duration).to_base_units().magnitude
-    npu_daily_capacity = (npu_rate * operating_fraction * duration).to_base_units().magnitude
-    cpu_servers = math.ceil(inferences_per_day / cpu_daily_capacity)
-    npu_servers = math.ceil(inferences_per_day / npu_daily_capacity)
-    cpu_energy_day = (cpu_servers * cpu_power * duration).to(kWh)
-    npu_energy_day = (npu_servers * npu_power * duration).to(kWh)
-    cpu_energy_request = (cpu_energy_day / inferences_per_day).to(joule)
-    npu_energy_request = (npu_energy_day / inferences_per_day).to(joule)
-    energy_savings_day = cpu_energy_day - npu_energy_day
-    cpu_co2_year = (cpu_energy_day * DAYS_PER_YEAR * carbon_intensity).to(metric_ton)
-    co2_saved_year = (energy_savings_day * DAYS_PER_YEAR * carbon_intensity).to(metric_ton)
+    cpu_served_rate = cpu_rate * operating_fraction
+    npu_served_rate = npu_rate * operating_fraction
+    cpu_energy_request = (cpu_power / cpu_served_rate).to(joule)
+    npu_energy_request = (npu_power / npu_served_rate).to(joule)
+    energy_reduction = (cpu_energy_request / npu_energy_request).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        (cpu_servers - 1) * cpu_daily_capacity < inferences_per_day <= cpu_servers * cpu_daily_capacity,
-        "CPU fleet must be the smallest meeting reserved-capacity target.",
-    )
-    check(
-        (npu_servers - 1) * npu_daily_capacity < inferences_per_day <= npu_servers * npu_daily_capacity,
-        "NPU fleet must be the smallest meeting reserved-capacity target.",
-    )
-    check(cpu_servers == 145 and npu_servers == 15, "Unexpected fleet sizing for this scenario.")
-    check(abs(cpu_energy_request.to(joule).magnitude - 1.2528) < 1e-9, "CPU joules/request must include the complete provisioned fleet.")
-    check(abs(npu_energy_request.to(joule).magnitude - 0.2592) < 1e-9, "NPU joules/request must include the complete provisioned fleet.")
-    check(0 * metric_ton < co2_saved_year < cpu_co2_year, "Savings must be positive and below baseline emissions.")
+    check(abs(cpu_energy_request.to(joule).magnitude - 1.25) < 1e-9, "CPU joules/request should equal 1.25 J.")
+    check(abs(npu_energy_request.to(joule).magnitude - 0.25) < 1e-9, "NPU joules/request should equal 0.25 J.")
+    check(abs(energy_reduction - 5.0) < 1e-9, f"Expected 5x energy reduction, got {energy_reduction}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_power_w_str = fmt_power(cpu_power, unit=watt, precision=0)
     npu_power_w_str = fmt_power(npu_power, unit=watt, precision=0)
     cpu_rate_str = fmt_rate(cpu_rate.to(1 / second).magnitude, "requests/s", precision=0)
     npu_rate_str = fmt_rate(npu_rate.to(1 / second).magnitude, "requests/s", precision=0)
+    cpu_served_rate_str = fmt_rate(cpu_served_rate.to(1 / second).magnitude, "requests/s", precision=0)
+    npu_served_rate_str = fmt_rate(npu_served_rate.to(1 / second).magnitude, "requests/s", precision=0)
     operating_fraction_pct_str = fmt_percent(operating_fraction, precision=0, style='prose')
-    duration_h_str = fmt_time(duration, unit=hour, precision=0)
-    cpu_daily_capacity_str = fmt_count(cpu_daily_capacity, precision=0)
-    npu_daily_capacity_str = fmt_count(npu_daily_capacity, precision=0)
-    cpu_servers_str = fmt_count(cpu_servers, precision=0)
-    npu_servers_str = fmt_count(npu_servers, precision=0)
-    workload_str = fmt_count(inferences_per_day, scale="billion", commas=False, scale_style="word")
-    cpu_energy_day_kwh_str = fmt_energy(cpu_energy_day, unit=kWh, precision=0)
-    npu_energy_day_kwh_str = fmt_energy(npu_energy_day, unit=kWh, precision=0)
-    cpu_energy_request_j_str = fmt_energy(cpu_energy_request, unit=joule, precision=4)
-    npu_energy_request_j_str = fmt_energy(npu_energy_request, unit=joule, precision=4)
-    carbon_intensity_str = fmt_carbon_intensity(carbon_intensity, unit=kg / kWh, precision=3)
-    co2_saved_str = fmt_emissions(co2_saved_year, unit=metric_ton, precision=1)
+    cpu_energy_request_j_str = fmt_energy(cpu_energy_request, unit=joule, precision=2)
+    npu_energy_request_j_str = fmt_energy(npu_energy_request, unit=joule, precision=2)
+    energy_reduction_mult_str = fmt_multiple(energy_reduction, precision=0, commas=False)
 ```
 
 ::: {#nbk-hw-acceleration-carbon-roi-specialized-silicon .callout-notebook title="An illustrative operational-energy comparison"}
 
-**Problem**: An inference service must complete `{python} CarbonRoiCalc.workload_str` requests per day. Which of two hypothetical server platforms uses less operational energy for that service?
+**Problem**: Which of two hypothetical single-server platforms uses less operational energy per completed inference request at the same latency and accuracy target?
 
-**Supplied observations**: For the same model, input distribution, accuracy, and latency target, a CPU server sustains `{python} CarbonRoiCalc.cpu_rate_str`, and an NPU-equipped server sustains `{python} CarbonRoiCalc.npu_rate_str`. Their whole-server wall powers are `{python} CarbonRoiCalc.cpu_power_w_str` and `{python} CarbonRoiCalc.npu_power_w_str`, respectively, including hosts and attached accelerators. These are hypothetical observations for this exercise, not product benchmarks. Assume requests arrive steadily through the day. Both fleets operate at no more than `{python} CarbonRoiCalc.operating_fraction_pct_str` of the supplied throughput to reserve capacity for arrival-rate variation. Assume the listed wall power throughout the `{python} CarbonRoiCalc.duration_h_str` day, including spare capacity. Facility cooling and embodied emissions are outside this operational boundary.
+**Supplied observations**: For the same model, input distribution, accuracy, and latency target, a CPU server sustains `{python} CarbonRoiCalc.cpu_rate_str`, and an NPU-equipped server sustains `{python} CarbonRoiCalc.npu_rate_str`. Their whole-server wall powers are `{python} CarbonRoiCalc.cpu_power_w_str` and `{python} CarbonRoiCalc.npu_power_w_str`, respectively, including hosts and attached accelerators. These are hypothetical observations for this exercise, not product benchmarks. Both servers operate at `{python} CarbonRoiCalc.operating_fraction_pct_str` of supplied throughput to reserve headroom for arrival-rate variation, while drawing their listed wall power throughout. Facility cooling and embodied emissions lie outside this single-server operational boundary.
 
 **Calculation**:
 
-1. **Size the fleets from useful work.** Multiplying useful throughput by the operating fraction and the day length gives `{python} CarbonRoiCalc.cpu_daily_capacity_str` requests per CPU server per day and `{python} CarbonRoiCalc.npu_daily_capacity_str` per NPU-equipped server. Divide the daily target by each capacity and round up to whole servers. The service requires `{python} CarbonRoiCalc.cpu_servers_str` CPU servers or `{python} CarbonRoiCalc.npu_servers_str` NPU-equipped servers.
-2. **Account for the provisioned fleet.** Server count multiplied by wall power and day length yields `{python} CarbonRoiCalc.cpu_energy_day_kwh_str` per day for CPUs and `{python} CarbonRoiCalc.npu_energy_day_kwh_str` for NPUs. Dividing each fleet's energy by the same completed-request target gives `{python} CarbonRoiCalc.cpu_energy_request_j_str` per request and `{python} CarbonRoiCalc.npu_energy_request_j_str` per request. These values include capacity headroom and integer fleet rounding.
-3. **Translate the energy difference.** At a common grid carbon intensity (emissions per kilowatt-hour) of `{python} CarbonRoiCalc.carbon_intensity_str`, the NPU-equipped fleet avoids approximately `{python} CarbonRoiCalc.co2_saved_str` of operational CO~2~ emissions per year at the stated system boundary.
+1. **Account for capacity headroom.** Multiplying useful throughput by the operating fraction gives `{python} CarbonRoiCalc.cpu_served_rate_str` on the CPU server and `{python} CarbonRoiCalc.npu_served_rate_str` on the NPU-equipped server.
+2. **Compute joules per completed request.** Dividing whole-server wall power by sustained served throughput gives `{python} CarbonRoiCalc.cpu_energy_request_j_str` per request on the CPU server and `{python} CarbonRoiCalc.npu_energy_request_j_str` per request on the NPU-equipped server, a `{python} CarbonRoiCalc.energy_reduction_mult_str` cut in operational energy per completed request.
 
-**Decision**: Choose the NPU-equipped fleet if the objective is to minimize operational energy under these supplied conditions. Each server draws more power, but its greater useful throughput reduces the required fleet enough to lower joules per completed request. This conclusion depends on meeting the same quality and latency targets; a faster peak arithmetic rate alone would not establish the advantage. A procurement decision must additionally compare acquisition costs, software support, and embodied emissions.
+**Decision**: Choose the NPU-equipped server if the objective is to minimize operational energy per request under these supplied conditions. The server draws twice the wall power, yet its tenfold useful-throughput advantage lowers joules per completed request by `{python} CarbonRoiCalc.energy_reduction_mult_str`. This conclusion holds only when both platforms meet the same quality and latency targets; @sec-responsible-engineering-environmental-impact-0292 converts this per-request energy margin into annual operational CO~2~ emissions and weighs it against embodied manufacturing carbon.
 
 :::
 
@@ -6052,60 +5928,11 @@ Procurement decisions frequently target peak arithmetic throughput while overloo
 
 :::
 
-```{python}
-#| echo: false
-#| label: fp-multigpu-scaling-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ F&P: MULTI-GPU SCALING OVERHEAD
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Fallacy about linear multi-GPU scaling
-# │
-# │ Goal: Demonstrate why multi-GPU scaling is sublinear.
-# │ Show: The communication overhead of gradient synchronization.
-# │ How: Contrast local compute throughput with NVLink bandwidth for an 8-GPU node.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
-
-class FpMultigpuScalingCalc:
-    """NVLink gradient-sync overhead quantifying sublinear multi-GPU scaling."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    nvlink_bw = Hardware.Cloud.A100.nvlink.bandwidth  # datasheet bidirectional total (for display)
-    nvlink_bw_beta = Hardware.Cloud.A100.nvlink.bandwidth_per_direction  # one-way rate for transfer math
-    gradient_size = 1.0 * GB  # scenario assumption
-    step_time = 50 * millisecond  # scenario assumption
-    gpu_count = Systems.Nodes.DGX_A100.accelerators_per_node
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    ring_transfer_multiplier = 2 * (gpu_count - 1) / gpu_count
-    transfer_volume = gradient_size * ring_transfer_multiplier
-    sync_time = (transfer_volume / nvlink_bw_beta).to(millisecond)
-    sync_overhead_pct = (sync_time / step_time).to_base_units().magnitude * 100
-    no_overlap_speedup = (gpu_count * step_time / (step_time + sync_time)).to_base_units().magnitude
-    no_overlap_efficiency_pct = no_overlap_speedup / gpu_count * 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(sync_time.magnitude, 2) == 5.83, f"Sync time mismatch: {sync_time}")
-    check(round(sync_overhead_pct, 1) == 11.7, f"Sync overhead mismatch: {sync_overhead_pct}")
-    check(round(no_overlap_efficiency_pct, 1) == 89.6, f"Efficiency mismatch: {no_overlap_efficiency_pct}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    fp_nvlink_bw_gb_per_s_str = fmt_bandwidth(nvlink_bw, unit=GB / second, precision=0, commas=False)
-    fp_ring_transfer_mult_str = fmt_multiple(ring_transfer_multiplier, precision=2, commas=False)
-    fp_sync_time_ms_str = fmt_time(sync_time, 'millisecond', precision=2, commas=False)
-    fp_sync_overhead_pct_str = fmt_percent(sync_overhead_pct / 100, precision=1, commas=False, style='prose')
-    fp_no_overlap_speedup_mult_str = fmt_multiple(no_overlap_speedup, precision=1, commas=False)
-    fp_no_overlap_efficiency_pct_str = fmt_percent(no_overlap_efficiency_pct / 100, precision=1, commas=False, style='prose')
-    fp_gradient_gb_str = fmt_memory(gradient_size, unit=GB, precision=0, commas=False)
-    fp_step_time_ms_str = fmt_time(step_time, 'millisecond', precision=0, commas=False)
-```
-
 ::: {.fallacy-pitfall}
 
 **Fallacy**: *Hardware acceleration benefits scale linearly with additional accelerators.*
 
-Distributed training need not deliver $8\times$ throughput on eight accelerators because exposed inter-chip communication can reduce parallel efficiency. Synchronizing gradients across ranks via ring AllReduce makes each rank send and receive about twice the gradient payload (@eq-training-ring-allreduce), or `{python} FpMultigpuScalingCalc.fp_ring_transfer_mult_str` payloads across eight devices. With an interconnect such as NVLink providing `{python} FpMultigpuScalingCalc.fp_nvlink_bw_gb_per_s_str` bidirectional bandwidth (half that per direction), transmitting a `{python} FpMultigpuScalingCalc.fp_gradient_gb_str` gradient payload consumes `{python} FpMultigpuScalingCalc.fp_sync_time_ms_str`. For a model with a `{python} FpMultigpuScalingCalc.fp_step_time_ms_str` compute step, this data exchange adds `{python} FpMultigpuScalingCalc.fp_sync_overhead_pct_str` communication overhead before counting software collective latency. Without compute-communication pipelining, an eight-accelerator node reaches only `{python} FpMultigpuScalingCalc.fp_no_overlap_speedup_mult_str` speedup (`{python} FpMultigpuScalingCalc.fp_no_overlap_efficiency_pct_str` parallel efficiency). Stragglers, barrier synchronizations, and collective protocol overhead widen the gap between linear expectations and physical cluster scaling.
+Adding accelerators inside a node does not multiply throughput linearly because bandwidth drops sharply at each physical boundary, from on-package HBM down to inter-chip NVLink, PCIe, and host-network links, turning inter-device synchronization into a hardware bottleneck. As derived for single-node multi-GPU training in @sec-model-training-singlenode-multigpu-training-c87f (@eq-training-ring-allreduce), every rank in a ring AllReduce must ship nearly twice the gradient volume over the inter-chip fabric, so any traffic that cannot be overlapped behind backward-pass compute directly subtracts from parallel efficiency. Barrier synchronizations, stragglers, and collective protocol overhead widen this gap whenever workloads outgrow local memory bandwidth and cross onto slower physical interconnects.
 
 :::
 

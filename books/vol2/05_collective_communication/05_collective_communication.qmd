@@ -848,7 +848,7 @@ The cost column previews the algorithms derived in @sec-communication-collective
 
 : **The Six Collective Primitives**: What each primitive computes, its primary use, and its communication cost, ordered from root-centered patterns (Broadcast, Reduce) to the fully destination-specific AllToAll. The order describes routing, not cost. {#tbl-collective-primitives tbl-colwidths="[14,30,27,29]"}
 
-Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}. The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020]. Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching determine peak memory. That memory saving is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69; the communication it adds is priced in @sec-communication-fsdp-patterns.
+Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}. The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020]. Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. From the collective runtime's standpoint, an on-demand AllGather sits on the critical path while its latency-versus-bandwidth regime still depends on chunk size, group size, and topology.
 
 The same AllGather/ReduceScatter pair also appears in sequence parallelism, which splits activations along the sequence dimension. There an AllGather reconstructs the activation view needed for a local operation, and a later ReduceScatter redistributes the result along that dimension. A primitive's semantics stay fixed even when the tensor dimension being sharded changes, so every schedule developed for the pair applies to both uses.
 
@@ -856,25 +856,7 @@ Beyond defining data-movement dependencies, collective operations carry explicit
 
 Reduction order introduces a second, numerical contract. Floating-point addition is not associative, so ring, tree, and switch-assisted reductions (in which network switches do the adding, developed in @sec-communication-sharp) may accumulate the same values in different orders and produce different low-order bits [@goldberg1991]. A correct AllReduce therefore guarantees the specified reduction over all contributions, not bitwise identity across algorithms, rank counts, or hardware. Reproducibility-sensitive workloads must fix the algorithm and process-group configuration or use a reproducible accumulation\index{Numerical reproducibility!reduction order} scheme; ordinary training should treat small order-dependent differences as numerical behavior while still checking for larger rank disagreement.
 
-AllToAll scales differently from AllReduce with cluster size, and @sec-communication-alltoall develops the bound that governs it. With the six contracts defined, every row of @tbl-parallelism-communication-mapping now names a primitive whose output and traffic pattern are precise. The sharded data-parallel row repays closer study, because sharding changes how often those primitives run rather than which ones run.
-
-### FSDP communication patterns {#sec-communication-fsdp-patterns}
-
-Sharding every parameter, gradient, and optimizer-state tensor across $\DeviceCount$ data-parallel ranks saves memory, but it replaces one end-of-step reduction with a stream of collective calls inside the forward and backward passes. Under fully sharded data parallelism [@rajbhandari2020], each rank holds only $1/\DeviceCount$ of a layer's weights. It must call AllGather before the layer's forward pass to assemble the full weights. After the backward pass, it calls ReduceScatter to leave each rank the gradient for its own shard, and then frees the temporary full weights.
-
-Trading resident memory for on-demand assembly multiplies the collective call count\index{FSDP!memory trade-off}. With one communication group per layer, a schedule that holds each layer's gathered weights until its backward pass finishes issues $2\LayerCount$ collective calls per step (one forward AllGather and one backward ReduceScatter per layer) where data parallelism can reduce its whole gradient in one AllReduce. To keep peak parameter memory down, full-resharding FSDP instead frees the full weights right after each layer's forward pass and runs a second AllGather before that layer's backward pass, raising the count to about $3\LayerCount$ calls per step.
-
-Total byte volume changes far less than that call count. Because each AllGather and ReduceScatter over a large group moves nearly $\CollectiveTensorSize$ bytes per rank across all layers combined, where $\CollectiveTensorSize$ is the model-sized payload without optimizer state, the $2\LayerCount$-call schedule sends roughly the AllReduce's $2\CollectiveTensorSize$ per rank and the resharded $3\LayerCount$-call schedule sends about $3\CollectiveTensorSize$ ($1.5\times$) when parameters and gradients travel at the same width. Different parameter and reduction datatypes shift that ratio.
-
-The higher call count carries its own price, because every call pays a startup cost. Denoting the effective per-call startup cost across a collective's schedule rounds by $\CollectiveCallStartupLatency$ (decomposed round by round in @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e), this overhead contributes approximately $2\LayerCount\CollectiveCallStartupLatency$ per step before overlap, or $3\LayerCount\CollectiveCallStartupLatency$ with resharding. FSDP is therefore more sensitive to $\CollectiveCallStartupLatency$ than a single whole-gradient reduction even though its bytes barely change. The counts describe one grouping policy, since FSDP units need not coincide with layers and data parallelism can also split its reduction into several calls to enable overlap. FSDP implementations mitigate the startup cost through prefetching\index{Prefetching} and communication-stream pipelining (issuing collectives on a stream separate from computation), but the relevant $\CollectiveCallStartupLatency$ must come from a matched collective benchmark rather than a wire-latency specification, following the calibration discipline in @sec-communication-nccl-reality.
-
-::: {.column-margin .margin-pointer}
-↪ The ZeRO stages and the reshard-after-forward FSDP schedule, with the memory each saves and the communication each adds, are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
-:::
-
-Selecting the right collective algorithm at each invocation requires distinguishing transfer cost from dependency exposure. An FSDP AllGather sits on the critical path\index{FSDP!AllGather latency sensitivity}, because a layer cannot compute until its full parameters arrive. Its transfer can nevertheless be bandwidth-bound when the parameter tensor is large. Prefetching can hide part of that gather, while a ReduceScatter can overlap with the remaining backward computation under the overlap limits developed in @sec-communication-overlap. Neither dependency alone selects Ring or Tree, whose size-dependent trade-offs are derived in @sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545; message size, group size, topology, and the available overlap window jointly determine the useful schedule.
-
-The primitives specify what must be communicated, and sharding shows how often a training step invokes them. Choosing a schedule for each invocation first requires a price for every round of an exchange.
+AllToAll scales differently from AllReduce with cluster size, and @sec-communication-alltoall develops the bound that governs it. With the six contracts defined, every row of @tbl-parallelism-communication-mapping now names a primitive whose output and traffic pattern are precise; how sharded data parallelism schedules those calls across layers is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. Choosing a collective schedule for each invocation first requires a price for every round of an exchange.
 
 ## Pricing Collectives by Rounds and Chunks {#sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}
 
@@ -3923,7 +3905,7 @@ The overlap strategy interacts with algorithm choice from @sec-communication-col
 
 ### Bucket fusion {#sec-communication-bucket-fusion}
 
-The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full $\CollectiveCallStartupLatency$ overhead. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
+The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
 
 The optimal bucket size\index{Bucket fusion!size tuning} depends on gradient-ready times, tensor sizes, and network characteristics. Smaller buckets can start communication sooner when waiting for more gradients would consume the overlap window. Larger buckets can amortize startup when repeated small transfers dominate. Neither choice follows from the model family alone; the useful measure is the resulting training-step time, including the exposed final transfer. PyTorch's `bucket_cap_mb` parameter in DDP allows tuning this trade-off.
 
@@ -4102,9 +4084,122 @@ The table follows from the chapter's cost model. A backend's memory path and top
 
 ### Calibrating collective communication models {#sec-communication-nccl-reality}
 
-When an engineer runs the `nccl-tests` benchmark suite on a new cluster and compares the reported `AllReduce` time against the naive point-to-point expression $\MessageStartupLatency+\CollectivePayloadSize/\LinkBandwidth$, the achieved bandwidth appears to be roughly half of the link specification even on a healthy fabric. The naive expression omits the collective's traffic factor, about 2 for a ring. Bus bandwidth, defined in @sec-network-fabrics-performance-model, multiplies the measured rate of tensor size over completion time by the ring's factor whichever schedule ran, so it is a normalization that matches the traffic only for a ring. The bandwidth-latency trade-off (principle \ref{pri-alpha-beta-model}) provides accurate first-order predictions only when it models the same collective that the benchmark executes. For a ring AllReduce over $\DeviceCount$ ranks and an $\CollectivePayloadSize$-byte tensor, the first-order cost is $2(\DeviceCount-1)\MessageStartupLatency+ 2(\DeviceCount-1)\CollectivePayloadSize/(\DeviceCount\LinkBandwidth)$, whereas a tree, a hierarchical schedule, and a switch-assisted reduction each carry their own step counts and traffic factors. NCCL also selects protocols, channels, and algorithms according to message size and detected topology, making those runtime choices part of the experimental condition [@jeaugey2017nccl; @nvidiaNcclUserGuide].
+When an engineer runs the `nccl-tests` benchmark suite on a new cluster and compares the reported `AllReduce` time against the naive point-to-point expression $\MessageStartupLatency+\CollectivePayloadSize/\LinkBandwidth$, the achieved bandwidth appears to be roughly half of the link specification even on a healthy fabric. The naive expression omits the collective's traffic factor, about 2 for a ring. Bus bandwidth multiplies the measured rate of tensor size over completion time by the ring's factor whichever schedule ran, so it is a normalization that matches the traffic only for a ring. The bandwidth-latency trade-off (principle \ref{pri-alpha-beta-model}) provides accurate first-order predictions only when it models the same collective that the benchmark executes. For a ring AllReduce over $\DeviceCount$ ranks and an $\CollectivePayloadSize$-byte tensor, the first-order cost is $2(\DeviceCount-1)\MessageStartupLatency+ 2(\DeviceCount-1)\CollectivePayloadSize/(\DeviceCount\LinkBandwidth)$, whereas a tree, a hierarchical schedule, and a switch-assisted reduction each carry their own step counts and traffic factors. NCCL also selects protocols, channels, and algorithms according to message size and detected topology, making those runtime choices part of the experimental condition [@jeaugey2017nccl; @nvidiaNcclUserGuide].
 
-A calibrated collective model\index{Performance modeling!collective calibration} therefore records the operation, reduction datatype, rank count, tensor size, algorithm and protocol, topology, rank placement, and achieved bus bandwidth. It then fits effective $\MessageStartupLatency$ and $\LinkBandwidth$ to measurements from that same configuration, as @sec-network-fabrics-performance-model does for one measured NCCL AllReduce. Comparing predicted and observed time under this contract reveals software overhead or topology loss without mistaking a collective's algorithmic traffic factor for library inefficiency. The resulting parameters apply only to the measured regime; changing the collective, process group, topology, or library version requires recalibration. A calibrated model selects a collective schedule and sizes its overlap window. Attributing an observed training-step regression to kernels, memory, communication, or contention is a broader measurement task, which the program goodput analysis of @sec-performance-engineering-profiling develops.
+A calibrated collective model\index{Performance modeling!collective calibration} therefore records the operation, reduction datatype, rank count, tensor size, algorithm and protocol, topology, rank placement, and achieved bus bandwidth. It then fits effective $\MessageStartupLatency$ and $\LinkBandwidth$ to measurements from that same configuration. Comparing predicted and observed time under this contract reveals software overhead or topology loss without mistaking a collective's algorithmic traffic factor for library inefficiency. The resulting parameters apply only to the measured regime; changing the collective, process group, topology, or library version requires recalibration.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED ALL-REDUCE CROSSOVER
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-nccl-reality and @fig-nccl-allreduce-measured.
+# │
+# │ Goal: Test the two-parameter model against a measured collective sweep.
+# │ Show: 8x H100 all-reduce: ~17 µs floor to 512 KB, 274 GB/s asymptotic
+# │       algorithm bandwidth; model knee ~5 MB; measured time up to ~1.7×
+# │       the model between 8 and 128 MB.
+# │ How: Local vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv:
+# │      floor = median time for sizes <= 64 KiB; bandwidth = algbw at the
+# │      largest size; model T = floor + size / bandwidth.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import statistics
+from mlsysim import Hardware, load_series
+from mlsysim.core.units import GB, MB, byte, second
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_multiple
+
+class MeasuredAllReduce:
+    """Two-parameter fit to a measured eight-GPU NCCL all-reduce sweep."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rows = load_series("vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv").entries
+    _cut = 64 * 1024  # floor up to 64 KiB
+    _mid_lo, _mid_hi = 8 * 2**20, 128 * 2**20
+    nvlink_h100_perdir = Hardware.Cloud.H100.nvlink.bandwidth_per_direction
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    floor_us = (lambda rows=rows, cut=_cut: float(statistics.median(r["oop_time_us"] for r in rows if r["size_bytes"] <= cut)))()
+    largest = rows[-1]["size_bytes"] * byte
+    bw_gbps = float(rows[-1]["oop_algbw_GBps"])
+    peak_busbw_gbps = float(max(r["oop_busbw_GBps"] for r in rows))
+    knee_b = floor_us * 1e-6 * bw_gbps * 1e9
+    _mid = (lambda rows=rows, lo=_mid_lo, hi=_mid_hi: [r for r in rows if lo <= r["size_bytes"] <= hi])()
+    mid_ratio = (lambda mid=_mid, fl=floor_us, bw=bw_gbps: max(r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1e9) * 1e6) for r in mid))()
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(largest == 16 * 2**30 * byte, "The final tick represents 16 GiB")
+    check(12 <= floor_us <= 20, f"Prose quotes the measured floor (about 17 microseconds), got {floor_us:.1f}.")
+    check(2e6 <= knee_b <= 6e6, f"Prose says the model knee sits at a few MB, got {knee_b / 1e6:.1f} MB.")
+    check(1.5 <= mid_ratio <= 2.2, f"Prose says measured time runs up to about twice the model mid-range, got {mid_ratio:.2f}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    largest_str = fmt_memory(largest, unit=GB, precision=2, commas=False)
+    floor_us_str = fmt_int(round(floor_us))
+    bw_str = fmt_bandwidth(round(bw_gbps) * GB / second, unit=GB / second, precision=0)
+    peak_busbw_str = fmt_bandwidth(round(peak_busbw_gbps) * GB / second, unit=GB / second, precision=0)
+    knee_mb_str = fmt_int(round(knee_b / 1e6))
+    mid_ratio_mult_str = fmt_multiple(round(mid_ratio, 1))
+    nvlink_h100_perdir_str = fmt_bandwidth(nvlink_h100_perdir, unit=GB / second, precision=0, commas=False)
+```
+
+A measured collective shows both regimes and where the two-parameter model needs care. NVIDIA publishes the full output of the standard NCCL AllReduce benchmark on one node of eight H100 GPUs connected by NVLink, sweeping message sizes from 8 bytes to approximately `{python} MeasuredAllReduce.largest_str` [@nvidia2026exemplarnccl]. The run crosses no external network, so it tests the two-parameter form itself, free of external switch paths and fabric congestion. The two-parameter model can be built from two summary values of that sweep, the median time of the small messages as $\MessageStartupLatency$ and the delivered rate of the largest message as $\LinkBandwidth$, and set beside the measured time (@fig-nccl-allreduce-measured). The small messages sit on a floor of about `{python} MeasuredAllReduce.floor_us_str` µs regardless of size, and the largest messages approach `{python} MeasuredAllReduce.bw_str` of algorithm bandwidth, defined as the tensor size divided by completion time.
+
+The benchmark multiplies that algorithm bandwidth by $2(8-1)/8 = 1.75$, the bytes a ring AllReduce sends across each GPU's links per tensor byte reduced, to report `{python} MeasuredAllReduce.peak_busbw_str` of bus bandwidth. The benchmark applies this factor whichever schedule ran, including when NVLink switches combine values in the network (@sec-communication-sharp) and move fewer bytes per GPU than a ring, so the figure is a normalization rather than a link measurement and can exceed NVLink's `{python} MeasuredAllReduce.nvlink_h100_perdir_str` per direction.
+
+Between the two extremes, the model places this fitted collective's knee near `{python} MeasuredAllReduce.knee_mb_str` MB, far above the `{python} MessageFusion.n_star_kb_str` crossover of a single NDR path, but the measured time runs up to `{python} MeasuredAllReduce.mid_ratio_mult_str` the model's prediction for messages between roughly 1 MB and 1 GB. Across that middle range, chunks are not yet large enough to fill every parallel NVLink channel and amortize per-round protocol overhead, so delivered bandwidth is still ramping toward its peak. The model is therefore close at the two ends and optimistic in the middle, and that middle range is where the gradient buckets of data-parallel training often fall.
+
+::: {#fig-nccl-allreduce-measured fig-env="figure" fig-pos="htb" fig-cap="**Measured AllReduce Time against the Two-Parameter Model**: NCCL AllReduce time on one node of eight H100 GPUs over NVLink for message sizes on logarithmic axes (points), with the two-parameter model built from the measured small-message floor and the largest message's delivered bandwidth (solid line) and its two asymptotes (dotted). The horizontal axis uses binary prefixes. The largest message is approximately `{python} MeasuredAllReduce.largest_str` in decimal units. The model is close at both ends; between roughly 1 MB and 1 GB the measurement runs above it. One early small-message point is a timing outlier. Data from @nvidia2026exemplarnccl; whether NVLink SHARP was enabled for this run is not stated." fig-alt="Log-log plot of AllReduce time in microseconds from about 10 to 60,000 against message size from 8 bytes to about 17 gigabytes. Apart from one outlier, the smallest messages take about 17 microseconds. Time rises gradually at first, then grows in proportion to message size. A solid model line follows the flat floor, bends near 5 megabytes, and joins the linear asymptote; between about 1 megabyte and 1 gigabyte the measured points sit above the line by up to about 1.7 times. Dotted lines mark the floor and the bandwidth asymptote."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED ALL-REDUCE CROSSOVER (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-nccl-allreduce-measured.
+# │
+# │ Goal: Overlay measured all-reduce time on the two-parameter model.
+# │ Show: Measured points, model line, floor and bandwidth asymptotes.
+# │ How: MeasuredAllReduce (above); book_style.setup_plot().
+# │ Provenance:
+# │   - Data (measured): vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv
+# │     (@nvidia2026exemplarnccl; 32 out-of-place 8x H100 NVLink AllReduce rows)
+# │     loaded via MeasuredAllReduce.
+# │   - Curve (modeled): two-parameter alpha + n/beta curve anchored at the
+# │     measured small-message median floor and 16 GiB delivered bandwidth.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(7.2, 3.8))
+_C = MeasuredAllReduce
+_x = np.array([r["size_bytes"] for r in _C.rows])
+_t = np.array([r["oop_time_us"] for r in _C.rows])
+_xx = np.logspace(np.log10(_x.min()), np.log10(_x.max()), 200)
+ax.plot(_xx, [_C.floor_us + s / (_C.bw_gbps * 1e9) * 1e6 for s in _xx], color=COLORS["BlueLine"], lw=1.8, label="Two-parameter model", zorder=2)
+ax.plot(_xx, np.full_like(_xx, _C.floor_us), ":", color=COLORS["primary"], lw=1, zorder=1)
+ax.plot(_xx, _xx / (_C.bw_gbps * 1e9) * 1e6, ":", color=COLORS["primary"], lw=1, zorder=1)
+ax.scatter(_x, _t, s=22, color=COLORS["RedLine"], label="Measured (8× H100, NVLink)", zorder=3)
+ax.axvline(_C.knee_b, color=COLORS["grid"], lw=1, ls="--", zorder=0)
+ax.text(_C.knee_b * 1.15, 3e4, f"model knee\n≈ {_C.knee_b / 1e6:.0f} MB", fontsize=9, color=COLORS["primary"], va="top")
+ax.set_xscale("log", base=2)
+ax.set_yscale("log")
+_xt = [8, 1024, 2**20, 2**30, 16 * 2**30]
+ax.set_xticks(_xt)
+ax.set_xticklabels(["8 B", "1 KiB", "1 MiB", "1 GiB", "16 GiB"])
+ax.minorticks_off()
+ax.set_ylim(8, 1.2e5)
+ax.set_xlabel("Message size")
+ax.set_ylabel("AllReduce time (µs, log scale)")
+ax.legend(fontsize=9, loc="upper left", frameon=True, framealpha=0.95)
+plt.show()
+plt.close()
+```
+
+:::
+
+A calibrated model selects a collective schedule and sizes its overlap window. Attributing an observed training-step regression to kernels, memory, communication, or contention is a broader measurement task, which the program goodput analysis of @sec-performance-engineering-profiling develops.
 
 Communication diagnosis begins by comparing the workload against a matched bare-collective baseline and recording the selected algorithm, protocol, rank placement, and achieved bandwidth. A healthy baseline with a slow training step points to invocation granularity, contention, stragglers, or insufficient overlap rather than the fabric alone. Profiler traces and the attribution workflow separate those causes.
 

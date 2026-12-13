@@ -3,7 +3,7 @@ number-offset: [13]
 quiz: robust_ai_quizzes.json
 concepts: robust_ai_concepts.yml
 engine: jupyter
-notation-local: [\AcceptedInputSet, \AlternateModelInput, \AutoencoderReconstructionError, \BaselineFeatureMean, \BaselineFeatureStandardDeviation, \CalibrationExampleCount, \CertifiedRadius, \ComparisonSampleEmpiricalCdf, \ComparisonSampleSize, \ConformalQuantileRank, \ConformalScoreQuantile, \CorruptedModelWeight, \CurrentFeatureMean, \CurrentFeatureStandardDeviation, \DeviceSilentCorruptionProbability, \ExpectedCategoryFrequency, \ExponentBitIndex, \FeatureCategoryCount, \FeatureCategoryIndex, \InfluenceFunction, \InputCoordinateCount, \KsCriticalCoefficient, \LipschitzConstant, \NonconformityScore, \ObservedCategoryCount, \ParameterizedPredictor, \PearsonFitStatistic, \PerturbationNormOrder, \PopulationStabilitySmoothingConstant, \PositiveClassInput, \RadialBasisKernelCoefficient, \RandomizedSmoothingNoise, \ReferenceSampleEmpiricalCdf, \SelectiveAcceptanceScore, \SelfConsistencySampleCount, \SmoothedClassifier, \SmoothedRunnerUpProbability, \SmoothedTopClassProbability, \SmoothingNoiseStandardDeviation, \TestExample, \TrainingExample, \WeightRangeBound]
+notation-local: [\AcceptedInputSet, \AlternateModelInput, \AutoencoderReconstructionError, \BaselineFeatureMean, \BaselineFeatureStandardDeviation, \CalibrationExampleCount, \CertifiedRadius, \ComparisonSampleEmpiricalCdf, \ComparisonSampleSize, \ConformalQuantileRank, \ConformalScoreQuantile, \CorruptedModelWeight, \CurrentFeatureMean, \CurrentFeatureStandardDeviation, \DeviceSilentCorruptionProbability, \ExpectedCategoryFrequency, \ExponentBitIndex, \FeatureCategoryCount, \FeatureCategoryIndex, \InfluenceFunction, \InputCoordinateCount, \KsCriticalCoefficient, \LipschitzConstant, \NonconformityScore, \ObservedCategoryCount, \ParameterizedPredictor, \PearsonFitStatistic, \PerturbationNormOrder, \PopulationStabilitySmoothingConstant, \PositiveClassInput, \RandomizedSmoothingNoise, \ReferenceSampleEmpiricalCdf, \SelectiveAcceptanceScore, \SelfConsistencySampleCount, \SmoothedClassifier, \SmoothedRunnerUpProbability, \SmoothedTopClassProbability, \SmoothingNoiseStandardDeviation, \TestExample, \TrainingExample, \WeightRangeBound]
 ---
 
 # Robust AI {#sec-robust-ai}
@@ -1091,56 +1091,7 @@ The three-level framework turns drift detection from reactive troubleshooting in
 
 ### Monitoring and adaptation strategies {#sec-robust-ai-monitoring-adaptation-strategies-f305}
 
-The fraud example compared two features of one service against one baseline. A fleet runs the same comparison for thousands of features across many replicas, regions, and model versions, so the design of the monitor itself determines what the fleet can detect and what detection costs. The decision rules above still apply; the new questions are which statistic to compute where, and what to change once the evidence warrants a model update.
-
-```{python}
-#| echo: false
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DISTRIBUTION SHIFT METRICS (LEGO)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-robust-ai-monitoring-adaptation-strategies-f305—drift detection
-# │
-# │ Goal: Quantify sensitivity and performance of drift detection metrics.
-# │ Show: ~150 ms latency for 10K MMD samples; PSI thresholds (0.1--0.25).
-# │ How: Constant thresholds and an H100-class latency scenario.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
-from mlsysim import Ops
-
-class DistributionShiftMetrics:
-    """Namespace for drift detection metrics and performance."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    n_samples_mmd = 10 * THOUSAND
-    mmd_latency_ms = 150  # scenario assumption: ms on an H100-class accelerator
-    n_samples_ks = THOUSAND
-
-    psi_warn = Ops.Monitoring.PsiWarnThreshold
-    psi_critical = Ops.Monitoring.PsiCriticalThreshold
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # (Simplified benchmarks for this scenario)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    from mlsysim.fmt import check
-
-    check(psi_critical > psi_warn, "Critical threshold must be above warning")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    from mlsysim.fmt import fmt, fmt_time
-
-    mmd_n_samples_str = fmt(n_samples_mmd, precision=0)
-    mmd_latency_ms_str = fmt_time(mmd_latency_ms, 'millisecond', precision=0, commas=False)
-    ks_n_samples_str = fmt(n_samples_ks, precision=0)
-    psi_warn_thresh_str = fmt(psi_warn, precision=1, commas=False)
-    psi_critical_thresh_str = fmt(psi_critical, precision=2, commas=False)
-```
-
-Each statistic carries a computational and sampling price, and the price decides where and how often it runs. In this illustrative H100-class monitoring scenario, one MMD comparison with radial basis function kernels, which score two inputs as more similar the closer they lie (with kernel bandwidth coefficient $\RadialBasisKernelCoefficient = 1.0$), over a window of `{python} DistributionShiftMetrics.mmd_n_samples_str` samples takes an assumed `{python} DistributionShiftMetrics.mmd_latency_ms_str` per window. Run hourly on sampled traffic, that is a small fraction of one accelerator's time, but the direct estimator's cost grows with the square of the window size, so doubling the window to gain detection power roughly quadruples the cost. The per-feature two-sample KS tests\index{Kolmogorov-Smirnov test!univariate drift limitation} use `{python} DistributionShiftMetrics.ks_n_samples_str` samples per window in this scenario. Each costs $\mathcal{O}(\DriftTestSampleSize\log \DriftTestSampleSize)$, dominated by sorting its window, which is cheap enough to run on every window for every feature. These tests, however, miss joint changes that preserve each feature's marginal distribution. The design therefore runs the cheap marginal tests continuously and reserves the joint kernel test for periodic, sampled checks. Neither sample count is a universal detection minimum, because statistical power depends on the shift and significance level, just as the PSI values from `{python} DistributionShiftMetrics.psi_warn_thresh_str` to `{python} DistributionShiftMetrics.psi_critical_thresh_str` in this scenario serve as investigation triggers rather than universal statistical thresholds.
-
-High-dimensional and temporal traffic requires more than one fleet-wide scalar. Marginal feature monitors can remain flat while correlations, sequence structure, or a small cohort changes. A production design therefore combines cheap per-feature alarms with embedding- or kernel-space tests, cohort slices, rolling windows at several durations, and change-point checks. Where these statistics run, on each replica or centrally from exported samples or sketches, sets both the telemetry load on the C$^3$ communication axis and the evidence the detector sees. The windows must preserve seasonality and event context: comparing Monday traffic with Sunday traffic can manufacture an alert, while averaging a week can hide an abrupt one-hour failure. Monitor design is part of the hypothesis, not a neutral wrapper around the model.
+Choosing drift statistics requires balancing statistical blind spots against estimator complexity. Per-feature two-sample Kolmogorov-Smirnov (KS)\index{Kolmogorov-Smirnov test!univariate drift limitation} and PSI tests cost $\mathcal{O}(\DriftTestSampleSize\log \DriftTestSampleSize)$ per feature window and scale cleanly to high-dimensional services, but they miss joint-distribution shifts that leave every marginal distribution unchanged; direct kernel MMD or embedding-space tests detect those multivariate shifts at $\mathcal{O}(\DriftTestSampleSize^2)$ window cost and therefore run on periodic sampled slices. How the fleet places those detectors across replicas versus central aggregators, sets rolling-window cadence and seasonality baselines, and routes alerts to owners is developed in @sec-ml-operations-scale-hierarchical-monitoring-architecture-407d.
 
 ::: {.column-margin .margin-pointer}
 ↩ The fleet monitoring hierarchy that decides where drift statistics run and which signals reach an owner is established in @sec-ml-operations-scale-hierarchical-monitoring-architecture-407d.
@@ -1721,7 +1672,7 @@ Poisoned records can resemble legitimate data, so clean aggregate validation acc
 3. **Robust training objectives** reduce the weight that extreme residuals receive for poisoned samples that evade ingestion filtering, although they do not by themselves bound parameter updates.
 4. **Post-training checks** test the trained model's behavior on the poisoning objectives that aggregate accuracy hides before the model is released.
 
-Each layer covers a distinct point along the data path and has its own blind spot, so no single detector can substitute for end-to-end controls. Representation learning sits beneath all four as a foundation rather than a fifth gate: it reduces the model's reliance on brittle features that poisoned instances can exploit, but it cannot prove that the training corpus is uncompromised.
+Each layer covers a distinct point along the data path and has its own blind spot, so no single detector can substitute for end-to-end controls.
 
 For the recommendation system, the interception layer in @fig-adversarial-attack-injection examines contributed ratings before they reach training. Its decisions must preserve provenance so later model failures can be traced back to the accepted records.
 
@@ -1931,17 +1882,7 @@ For federated and distributed contributors the release gate takes the same form.
 
 The operating rule is layered: authenticate and govern sources before ingestion, sanitize suspicious data before training, limit surviving outliers during optimization, test the trained model on the poisoning objectives before release, and preserve lineage so an incident can be traced back to the compromised source. Data poisoning remains an active research area, but production systems should treat the training corpus as a supply chain rather than a passive dataset.
 
-The four layers act on records, objectives, and the trained model. A representation that does not lean on brittle shortcuts gives a poisoned shortcut less to exploit, and the same property helps the model survive ordinary deployment variation, so representation learning serves the poisoning defense and the environmental pillar at once. Beyond detecting and correcting shifts after they occur (@sec-robust-ai-environmental-shifts-a2cf), a complementary approach builds shift-resilient representations from the start, drawing on transfer-learning and domain-adaptation foundations [@pan2010].
-
-### Self-supervised representations for robustness {#sec-robust-ai-selfsupervised-learning-robustness-0c94}
-
-Supervised models often overfit to whichever labeled shortcut is easiest to exploit, such as a background texture, an annotation artifact, or a narrow phrasing pattern, and fail when deployment shifts or a poisoning attack targets that cue. Self-supervised learning (SSL)\index{Self-supervised learning!robustness} changes the source of supervision so the model learns by solving pretext tasks\index{Self-supervised learning!pretext task robustness} that require structure in the data itself. A pretraining task that rewards stable structure across views, missing tokens, or masked image patches gives the representation a chance to learn signals that survive more deployment variation.
-
-Contrastive learning methods such as SimCLR [@chen2020simclr] make this idea concrete by pushing different views of the same example toward a shared representation. The model is rewarded for treating a crop, color shift, or augmentation as the same underlying object rather than as a new class-specific cue. **Masked language modeling**\index{Masked language modeling!definition} in BERT [@devlin2019] and masked autoencoding in vision\index{Masked autoencoder!representation robustness} [@he2022] use a different route: they hide part of the input and force the model to reconstruct or predict it from context. Both families provide supervision beyond the downstream task labels. Whether the resulting representations transfer better depends on the pretraining data, objective, and deployment shift; removing task labels does not remove shortcut learning.
-
-That transfer benefit is the main systems reason to use SSL in a robustness pipeline. Larger unlabeled corpora expose the model to domains, transformations, and rare cases that would be too expensive to label exhaustively. The same uncurated scale widens the poisoning surface, so SSL pretraining data still needs the ingress and sanitization controls described earlier. In production, SSL usually acts as a foundation rather than a complete defense: pretrain on broad unlabeled data, fine-tune on the supervised task, then apply the adversarial, drift, and poisoning defenses established earlier in this chapter to the task-specific model. Multi-task training can preserve some of this benefit by keeping a self-supervised objective active while the supervised task pulls the representation toward the deployment metric.
-
-The limitation is that SSL is not a robustness guarantee. A contrastive or masked-pretraining objective can still learn brittle shortcuts, and an attacker who understands the pretext task can target those shortcuts directly. The theory explaining when SSL improves robustness remains incomplete, and the compute cost can be substantial because pretraining moves work earlier in the lifecycle. Whether broader representation learning lowers the expected cost of drift, relabeling, and robust fine-tuning enough to justify the added pretraining budget is a per-service calculation. When the model generates open-ended text rather than discrete class labels, the robustness contract itself must expand beyond label stability.
+Self-supervised pretraining\index{Self-supervised learning!robustness} can reduce a downstream model's reliance on narrow task-label shortcuts and improve shift transfer, yet it offers no robustness guarantee and the broad uncurated corpora it relies on widen the poisoning ingress surface, requiring the same provenance and sanitization controls established above. When the model generates open-ended text rather than discrete class labels, the robustness contract itself must expand beyond label stability.
 
 ## Robustness of Generative Models {#sec-robust-ai-robustness-generative-ai-941b}
 
@@ -1973,7 +1914,115 @@ Language interfaces also carry the input-level attacker into text. Prompt inject
 
 A common deployment pattern adds **output guardrails**\index{Output guardrail!definition}, lightweight classifiers that scan generated text for policy violations\index{Output guardrail!policy enforcement} or toxicity before the response returns to the user. A guardrail threshold trades the same two quantities as a selective-prediction threshold. Each false positive refuses or escalates a legitimate response, so the false-positive rate multiplied by the legitimate-request rate estimates false refusals or escalations; each false negative is residual risk that reaches the user. Total diverted load also includes correctly flagged harmful responses. The arrival rate at each refusal, retrieval, or human path is the incoming request rate multiplied by the fraction routed to that path under the policy, counting both true and false flags. Choosing the threshold from a curve measured on representative traffic, rather than from the classifier's default, allows the team to compare that load with the path's capacity.
 
-Running that guardrail in production adds latency and assurance obligations of its own. Because the classifier executes on every response, its inference time counts against the serving deadline, and because it is itself a model with a decision boundary, it must pass the adaptive evaluation of @sec-robust-ai-evaluation-testing-4b54 against an attacker who knows it is there. Like token entropy, self-consistency, and retrieval verifiers, those guardrail scores also depend on the integrity of the serving runtime and hardware that compute them.
+Running that guardrail in production adds latency and assurance obligations of its own. Because the classifier executes on every response, its inference time counts against the serving deadline, and because it is itself a model with a decision boundary, it must pass the adaptive evaluation of @sec-robust-ai-evaluation-testing-4b54 against an attacker who knows it is there. Notebook \ref{nbk-robust-ai-generative-routing-budget} prices both the self-consistency compute multiplier and the guardrail's diverted fallback load against a fixed verifier budget.
+
+```{python}
+#| echo: false
+#| label: generative-routing-budget-notebook
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GENERATIVE SELF-CONSISTENCY & GUARDRAIL FALLBACK BUDGET (NOTEBOOK)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "Budgeting self-consistency and output guardrails" .callout-notebook
+# │
+# │ Goal: Quantify K-sample self-consistency compute overhead (with shared KV
+# │       prefill) and output-guardrail diverted fallback load against a fixed
+# │       verifier capacity budget.
+# │ Show: Selective 20% K=5 routing cuts the all-traffic 4.2x cost to 1.64x;
+# │       an aggressive 4% FPR guardrail floods a 20 req/s verifier at 44.3 req/s
+# │       (nearly 90% false flags), while 1% FPR fits at 14.0 req/s.
+# │ How: Illustrative serving-fleet budget using shared-prefill decode scaling
+# │      and base-rate Bayes/diverted-load arithmetic.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import ms, second
+from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_time
+
+class GenerativeRoutingBudget:
+    """Illustrative K-sample self-consistency and output-guardrail capacity budget."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    qps = 1000.0  # illustrative incoming request rate (req/s)
+    prefill_t = 20.0 * ms  # single-request prompt prefill work
+    decode_t = 80.0 * ms  # single-sample decode work
+    k_samples = 5  # self-consistency samples per escalated request
+    escalate_share = 0.20  # share escalated by cheap entropy pre-filter
+    violation_rate = 0.005  # 0.5% base rate of policy-violating outputs
+    verifier_cap = 20.0  # fallback verifier / review budget (req/s)
+    tpr_a, fpr_a = 0.90, 0.04  # aggressive threshold A
+    tpr_b, fpr_b = 0.80, 0.01  # precision-tuned threshold B
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    base_req_t = prefill_t + decode_t
+    k_req_t = prefill_t + k_samples * decode_t
+    k_mult = float(k_req_t / base_req_t)
+    selective_avg_t = (1.0 - escalate_share) * base_req_t + escalate_share * k_req_t
+    selective_mult = float(selective_avg_t / base_req_t)
+
+    viol_qps = qps * violation_rate
+    legit_qps = qps * (1.0 - violation_rate)
+    tp_a = viol_qps * tpr_a
+    fn_a = viol_qps * (1.0 - tpr_a)
+    fp_a = legit_qps * fpr_a
+    diverted_a = tp_a + fp_a
+    fp_share_a = fp_a / diverted_a
+    cap_ratio_a = diverted_a / verifier_cap
+
+    tp_b = viol_qps * tpr_b
+    fn_b = viol_qps * (1.0 - tpr_b)
+    fp_b = legit_qps * fpr_b
+    diverted_b = tp_b + fp_b
+    cap_util_b = diverted_b / verifier_cap
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(k_mult - 4.2) < 1e-6, f"Expected 4.2x shared-prefill multiplier, got {k_mult}")
+    check(abs(selective_mult - 1.64) < 1e-6, f"Expected 1.64x selective multiplier, got {selective_mult}")
+    check(diverted_a > verifier_cap and diverted_b < verifier_cap, "Threshold A must exceed and B must fit verifier capacity")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    qps_str = fmt(qps, precision=0, commas=True)
+    prefill_ms_str = fmt_time(prefill_t, ms, precision=0, commas=False)
+    decode_ms_str = fmt_time(decode_t, ms, precision=0, commas=False)
+    base_ms_str = fmt_time(base_req_t, ms, precision=0, commas=False)
+    k_ms_str = fmt_time(k_req_t, ms, precision=0, commas=False)
+    k_samples_str = fmt(k_samples, precision=0, commas=False)
+    escalate_pct_str = fmt_percent(escalate_share, precision=0, commas=False, style="prose")
+    k_mult_str = fmt_multiple(k_mult, precision=1, commas=False)
+    selective_ms_str = fmt_time(selective_avg_t, ms, precision=0, commas=False)
+    selective_mult_str = fmt_multiple(selective_mult, precision=2, commas=False)
+    violation_pct_str = fmt_percent(violation_rate, precision=1, commas=False, style="prose")
+    verifier_cap_str = fmt(verifier_cap, precision=0, commas=False)
+    tpr_a_pct_str = fmt_percent(tpr_a, precision=0, commas=False, style="prose")
+    fpr_a_pct_str = fmt_percent(fpr_a, precision=0, commas=False, style="prose")
+    tp_a_str = fmt(tp_a, precision=1, commas=False)
+    fn_a_str = fmt(fn_a, precision=1, commas=False)
+    fp_a_str = fmt(fp_a, precision=1, commas=False)
+    diverted_a_str = fmt(diverted_a, precision=1, commas=False)
+    fp_share_a_pct_str = fmt_percent(fp_share_a, precision=1, commas=False, style="prose")
+    cap_ratio_a_mult_str = fmt_multiple(cap_ratio_a, precision=1, commas=False)
+    tpr_b_pct_str = fmt_percent(tpr_b, precision=0, commas=False, style="prose")
+    fpr_b_pct_str = fmt_percent(fpr_b, precision=0, commas=False, style="prose")
+    tp_b_str = fmt(tp_b, precision=0, commas=False)
+    fn_b_str = fmt(fn_b, precision=0, commas=False)
+    fp_b_str = fmt(fp_b, precision=2, commas=False)
+    diverted_b_str = fmt(diverted_b, precision=2, commas=False)
+    cap_util_b_pct_str = fmt_percent(cap_util_b, precision=1, commas=False, style="prose")
+```
+
+::: {#nbk-robust-ai-generative-routing-budget .callout-notebook title="Budgeting self-consistency and output guardrails"}
+
+**Problem**: Consider an illustrative generative serving fleet handling `{python} GenerativeRoutingBudget.qps_str` requests per second where a single response spends `{python} GenerativeRoutingBudget.prefill_ms_str` in prompt prefill and `{python} GenerativeRoutingBudget.decode_ms_str` in decode (`{python} GenerativeRoutingBudget.base_ms_str` total). The team evaluates (a) $\SelfConsistencySampleCount =$ `{python} GenerativeRoutingBudget.k_samples_str`-sample self-consistency with shared KV prefill applied either to all traffic or selectively to the `{python} GenerativeRoutingBudget.escalate_pct_str` highest-entropy prompts, and (b) an output guardrail protecting a fallback verifier provisioned for `{python} GenerativeRoutingBudget.verifier_cap_str` requests per second when `{python} GenerativeRoutingBudget.violation_pct_str` of generations violate policy. How do the compute and fallback budgets behave under aggressive versus precision-tuned thresholds?
+
+**Math**:
+
+1. **Self-consistency compute**: Sharing prefill across $\SelfConsistencySampleCount =$ `{python} GenerativeRoutingBudget.k_samples_str` samples costs `{python} GenerativeRoutingBudget.prefill_ms_str` $+$ `{python} GenerativeRoutingBudget.k_samples_str` $\times$ `{python} GenerativeRoutingBudget.decode_ms_str` $=$ `{python} GenerativeRoutingBudget.k_ms_str` per checked request (`{python} GenerativeRoutingBudget.k_mult_str` the baseline). Running it on all traffic multiplies fleet compute by `{python} GenerativeRoutingBudget.k_mult_str`, whereas gating it to the `{python} GenerativeRoutingBudget.escalate_pct_str` uncertain slice brings mean per-request work to `{python} GenerativeRoutingBudget.selective_ms_str` (`{python} GenerativeRoutingBudget.selective_mult_str` baseline).
+2. **Aggressive guardrail (threshold A: `{python} GenerativeRoutingBudget.tpr_a_pct_str` recall, `{python} GenerativeRoutingBudget.fpr_a_pct_str` false-positive rate)**: Of `{python} GenerativeRoutingBudget.qps_str` requests per second, `{python} GenerativeRoutingBudget.tp_a_str` are true violations caught (`{python} GenerativeRoutingBudget.fn_a_str` per second slip past as residual risk) and `{python} GenerativeRoutingBudget.fp_a_str` are false flags on legitimate answers. Total diverted load reaches `{python} GenerativeRoutingBudget.diverted_a_str` requests per second, `{python} GenerativeRoutingBudget.cap_ratio_a_mult_str` the `{python} GenerativeRoutingBudget.verifier_cap_str`-request-per-second fallback budget, with `{python} GenerativeRoutingBudget.fp_share_a_pct_str` of verifier capacity consumed by false alarms.
+3. **Precision-tuned guardrail (threshold B: `{python} GenerativeRoutingBudget.tpr_b_pct_str` recall, `{python} GenerativeRoutingBudget.fpr_b_pct_str` false-positive rate)**: True catches are `{python} GenerativeRoutingBudget.tp_b_str` per second (`{python} GenerativeRoutingBudget.fn_b_str` per second residual risk) and false flags drop to `{python} GenerativeRoutingBudget.fp_b_str` per second. Total diverted load falls to `{python} GenerativeRoutingBudget.diverted_b_str` requests per second (`{python} GenerativeRoutingBudget.cap_util_b_pct_str` of the fallback budget).
+
+**Systems insight**: Because policy violations are rare, the false-positive rate on legitimate traffic governs fallback-queue saturation far more than true-positive recall does. Both self-consistency sampling and output guardrails therefore belong inside one coupled capacity contract: pre-filter expensive multi-sample checks onto uncertain traffic, and pick the guardrail threshold on the measured risk-versus-load curve so the fallback verifier stays below saturation while residual risk stays explicitly bounded.
+
+:::
+
+Like token entropy, self-consistency, and retrieval verifiers, those guardrail scores also depend on the integrity of the serving runtime and hardware that compute them.
 
 ## System-Level Faults {#sec-robust-ai-diagnosing-the-masquerade-9f21}
 
@@ -2022,6 +2071,17 @@ The paired replay in @fig-paired-pipeline-replay isolates the first changed stag
 Comparing only the final scores would expose a behavioral change without locating it. Comparing intermediate tensors directs the acceptance test and rollback toward preprocessing before a retraining decision.
 
 The diagnostic discipline is therefore to read the system-level evidence before accepting the drift or attack hypothesis the surface symptom suggests, because each pillar suggests a different intervention and more than one cause can be active at once. Skipping that diagnosis, or mistaking a passed clean-data or single-norm test for comprehensive protection, produces the recurring engineering pitfalls examined next.
+
+::: {#chk-robust-ai-poisoning-generative-faults .callout-checkpoint title="Poisoning, generative reliability, and fault diagnosis"}
+
+These checks verify the end-to-end operating contracts across poisoning defense, generative serving, and silent-fault triage:
+
+- [ ] **Generative evidence contract**: state what must accompany a reported hallucination rate (reference evidence source, prompt family, decoding settings, and domain slice), and explain why token entropy and multi-sample self-consistency are priced routing signals rather than factuality scores.
+- [ ] **Guardrail capacity trade-off**: explain why reducing a guardrail's false-positive rate by a few percentage points can cut diverted fallback load more than changing true-positive recall when policy violations have a low base rate.
+- [ ] **Layered poisoning defense**: identify which of the four poisoning defense layers (ingress provenance, sanitization, robust objectives, post-training behavioral tests) catches a clean-label backdoor whose trigger preserves aggregate validation accuracy.
+- [ ] **Fault-versus-shift triage**: describe how release-boundary timing, version-pinned golden-input tensor replay, and infrastructure telemetry separate a preprocessing library bug from environmental covariate shift before triggering retraining.
+
+:::
 
 ## Fallacies and Pitfalls {#sec-robust-ai-fallacies-pitfalls-087e}
 
