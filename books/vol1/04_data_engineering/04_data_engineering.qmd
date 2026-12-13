@@ -3107,8 +3107,9 @@ class KWSLeakageCalc:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     utterances_per_speaker = 10  # illustrative recordings contributed per speaker
     train_ratio = 0.80  # 80/20 train-validation split ratio
-    leaked_val_acc = 0.96  # illustrative detection rate when speakers overlap
+    leaked_val_acc = 0.99  # illustrative detection rate when speakers overlap (exceeds 98% target)
     unseen_speaker_acc = 0.88  # illustrative detection rate on held-out speakers
+    detection_target = KWSProblemTargets.kws_accuracy_target / 100.0
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     val_ratio = 1.0 - train_ratio
@@ -3119,7 +3120,11 @@ class KWSLeakageCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.89 < p_speaker_leaked < 0.90, f"Unexpected speaker overlap probability: {p_speaker_leaked:.4f}")
-    check(abs(inflation_pp - 8.0) < 1e-9, f"Expected 8 pp inflation, got {inflation_pp}")
+    check(
+        leaked_val_acc >= detection_target > unseen_speaker_acc,
+        f"Illustrative leaked ({leaked_val_acc}) and unseen ({unseen_speaker_acc}) rates must straddle target ({detection_target})",
+    )
+    check(abs(inflation_pp - 11.0) < 1e-9, f"Expected 11 pp inflation, got {inflation_pp}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     utterances_str = fmt(utterances_per_speaker, precision=0, commas=False)
@@ -3467,7 +3472,7 @@ Each image sits on disk as a `{python} FeedingProblem.compressed_image_kb_str` J
 ↩ The bottleneck principle is established in @sec-ml-systems-bottleneck-principle-3514.
 :::
 
-Which bytes are counted matters as much as how many. After decoding and conversion to an FP32 tensor, the same image occupies `{python} FeedingProblem.decoded_image_kb_str`, about `{python} FeedingProblem.decode_expansion_str` times its compressed size, so a loader that converts on the host moves `{python} FeedingProblem.req_bw_gb_per_s_str` through host memory and across the host-to-accelerator link. Many loaders ship 8-bit pixels instead and convert on the accelerator to avoid that cost. Compression thus trades storage bandwidth for CPU decode work. A pipeline that caches pre-decoded tensors on disk to skip that work pays the full `{python} FeedingProblem.req_bw_gb_per_s_str` at the storage tier instead, and it freezes the random crops that augmentation would otherwise vary from epoch to epoch. Applying the same supply-to-demand calculation gives a modeled throughput loss of `{python} FeedingProblem.tensor_tax_pct_str` relative to the sustained baseline. Storage and delivery apply this slowest-stage bound to the storage tiers (@sec-data-engineering-storage-bandwidth-budget-5d2a) and then to the CPU decode workers (@sec-data-engineering-data-ingestion-8efc) without re-deriving it.
+Which bytes are counted matters as much as how many. After decoding and conversion to an FP32 tensor, the same image occupies `{python} FeedingProblem.decoded_image_kb_str`, about `{python} FeedingProblem.decode_expansion_str` times its compressed size, so a loader that converts on the host moves `{python} FeedingProblem.req_bw_gb_per_s_str` through host memory and across the host-to-accelerator link. Many loaders ship 8-bit pixels instead and convert on the accelerator to avoid that cost. Compression thus trades storage bandwidth for CPU decode work. A pipeline that caches pre-decoded FP32 tensors on disk to skip that work pays the full `{python} FeedingProblem.req_bw_gb_per_s_str` at the storage tier instead; caching only decoded pixels still lets the loader draw fresh random crops and distortions online each epoch, whereas caching post-augmentation tensors freezes any random transforms applied before the cache. Applying the same supply-to-demand calculation gives a modeled throughput loss of `{python} FeedingProblem.tensor_tax_pct_str` relative to the sustained baseline. Storage and delivery apply this slowest-stage bound to the storage tiers (@sec-data-engineering-storage-bandwidth-budget-5d2a) and then to the CPU decode workers (@sec-data-engineering-data-ingestion-8efc) without re-deriving it.
 
 Distance costs energy as well as time: moving bytes from storage or across a network consumes far more energy than local arithmetic [@horowitz2014], so every redundant or uninformative record removed early by deduplication saves storage bandwidth, interconnect traffic, and movement energy across every later epoch.
 

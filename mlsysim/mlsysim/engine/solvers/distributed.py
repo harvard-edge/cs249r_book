@@ -314,7 +314,7 @@ class DistributedModel(ForwardModel):
         zero_stage : int
             ZeRO stage (0, 1, 2, 3) for sharding resident training state.
             Step timing retains the gradient AllReduce overlap proxy at every
-            stage; post-update parameter AllGather (stages 1-3) and
+            stage; post-update parameter AllGather (stages 1-2) and on-demand
             forward/backward parameter gathers (stage 3) are not modeled
             separately.
         is_lora : bool
@@ -326,13 +326,14 @@ class DistributedModel(ForwardModel):
             Whether to overlap DP communication with backward pass compute.
         overlap_efficiency : float
             Maximum fraction of DP communication eligible for overlap (0.0-1.0).
-            Actual overlap is bounded by ``W``, the backward compute in the final
-            contributing pipeline microbatch of the final accumulation microstep
+            Actual overlap is bounded by ``W``, the backward compute in the last
+            nonempty pipeline microbatch of the optimizer update
             (``local_batch // launches`` sequences when ``local_batch >= launches``,
             or 1 sequence when trailing slots are empty). Retains the AllReduce
-            overlap proxy at ZeRO stages 1-3 (post-update AllGather unmodeled
-            separately). Default 0.85 is an assumed modeling input, not a
-            measured guarantee.
+            overlap proxy across ZeRO stages (omitting separate timing for
+            post-update parameter AllGather at stages 1-2 and on-demand
+            parameter gathers at stage 3). Default 0.85 is an assumed modeling
+            input, not a measured guarantee.
         congestion_factor : float
             Multiplicative factor on communication time to account for
             network congestion (1.0 = ideal, 1.5-2.0 = shared fabric,
