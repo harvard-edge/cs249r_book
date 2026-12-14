@@ -145,12 +145,17 @@ local function process_quiz_questions(questions, section_id)
     -- does not stick. We bypass by using an onclick handler that does
     -- an in-page scroll and calls preventDefault(), neutralising the
     -- new-tab behaviour Quarto injects.
-    local onclick_q = string.format(
-      'event.preventDefault();document.getElementById(\'%s\').scrollIntoView({behavior:\'smooth\',block:\'start\'});history.pushState(null,\'\',\'#%s\');',
-      aid, aid)
-    local onclick_a = string.format(
-      'event.preventDefault();document.getElementById(\'%s\').scrollIntoView({behavior:\'smooth\',block:\'start\'});history.pushState(null,\'\',\'#%s\');',
-      qid, qid)
+    -- The target callout is collapsed (<details>), so open it before
+    -- scrolling; otherwise the reader lands on a closed box. Scroll to
+    -- just below the fixed header (which holds the announcement banner),
+    -- or the callout's title ends up hidden behind it.
+    local jump = 'event.preventDefault();var t=document.getElementById(\'%s\');' ..
+      'if(t){var d=t.querySelector(\'details\');if(d){d.open=true;}' ..
+      'var h=document.getElementById(\'quarto-header\');var o=h?h.getBoundingClientRect().bottom:0;' ..
+      'window.scrollTo({top:t.getBoundingClientRect().top+window.scrollY-o-12,behavior:\'smooth\'});}' ..
+      'history.pushState(null,\'\',\'#%s\');'
+    local onclick_q = string.format(jump, aid, aid)
+    local onclick_a = string.format(jump, qid, qid)
     next_link = string.format('[See Answers →](#%s){.question-label onclick="%s"}', aid, onclick_q)
     back_link = string.format('[← Back to Questions](#%s){.answer-label onclick="%s"}', qid, onclick_a)
   end
