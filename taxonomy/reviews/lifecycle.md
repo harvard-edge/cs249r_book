@@ -1,6 +1,6 @@
 # Public maintenance workflow
 
-The supported interface is `python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]`. Omit `--apply` to inspect the candidate first. Each change requires its exact baseline, sources with locators and support, rationale, reviewer identity and kind, and all baseline incident relationship IDs. Application validates the candidate before replacing files and preserves originals for recovery. It does not commit or publish.
+From the standalone source directory, use `python -m mlsys_taxonomy review REVIEW.json OUTPUT_DIR [--apply]`. In a full MLSysBook checkout, use `python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]` from the repository root for the additional chapter checks. Omit `--apply` to inspect the candidate first. Each change requires its exact baseline, sources with locators and support, rationale, reviewer identity and kind, and all baseline incident relationship IDs. Application validates the candidate before replacing files and preserves originals for recovery. It does not commit or publish.
 
 | Operation | Representation and required decision |
 |---|---|
@@ -25,3 +25,10 @@ Record the version and canonical source SHA-256 for vocabulary changes. For a re
 This interface deliberately cannot declare a normative or independently reviewed release. Human review and evaluation must actually occur, and the existing reviewed-release governance gate remains in force. The public draft process has no mandatory model-family quorum. Historical campaigns remain replayable under their original rules; their study-specific conditions are not standards requirements.
 
 For an added or reclassified entry term, include `terms: {"term": {"kind": "narrower", "rationale": "..."}}` on the concept change, with source evidence. Allowed kinds are synonym, acronym, narrower, broader, implementation, and related. Every added alias requires a decision; unchanged terms can be classified with empty `fields`. Only explicit synonym/acronym decisions emit SKOS alternative labels. Other terms remain retrieval entries.
+
+A related term may include an ordered list of other active concept IDs in
+`see_also`. An exact search shows those definitions alongside the original
+entry. For example, the [goodput review](book-alignment/accepted-search-referrals.json)
+distinguishes fleet capacity from allocated time and statistical progress.
+The referrals guide retrieval only. They create no field relationships or
+chapter assignments. Revisit incoming referrals before retiring a concept.

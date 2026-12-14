@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import jsonschema
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 from .provenance import (
     validate_term_provenance_sidecar,
 )
@@ -29,7 +29,7 @@ except ModuleNotFoundError:  # pragma: no cover
 SCHEMA_REL_PATH = Path("taxonomy/schema/mlsys-taxonomy.linkml.yml")
 
 
-REPO_SCHEMA_PATH = Path(__file__).resolve().parents[4] / SCHEMA_REL_PATH
+REPO_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / SCHEMA_REL_PATH.name
 
 
 SCOPE_REF_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
@@ -616,7 +616,7 @@ def validate_schema_sync(root: Path, field_model: dict | None = None) -> None:
         name: set((edef.get("permissible_values") or {}).keys())
         for name, edef in raw_enums.items()
     }
-    from ..taxonomy_coverage import STATUSES
+    from ..evaluation.coverage import STATUSES
 
     expected = {
         "ChecklistStatusEnum": set(STATUSES),
@@ -668,7 +668,7 @@ def validate_schema_sync(root: Path, field_model: dict | None = None) -> None:
 
     brief_path = root / ".claude/workflows/taxonomy-refresh/briefs/common.md"
     if brief_path.exists():
-        brief_text = brief_path.read_text()
+        brief_text = brief_path.read_text(encoding="utf-8")
         match = re.search(
             r"Relation vocabulary \(use only these (\d+)\):\s*([a-z0-9,\s-]+)\.",
             brief_text,

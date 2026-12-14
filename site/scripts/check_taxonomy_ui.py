@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from check_taxonomy_relationships import check_relationships
+from check_taxonomy_relationships import check_relationships, restrict_to_site
 
 
 def check(url: str) -> None:
@@ -22,6 +22,7 @@ def check(url: str) -> None:
             page = browser.new_page(
                 viewport={"width": width, "height": 1000}, reduced_motion="reduce"
             )
+            restrict_to_site(page, url)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.context.grant_permissions(["clipboard-read", "clipboard-write"])
@@ -114,12 +115,20 @@ def check(url: str) -> None:
                 ("pass^k", "Repeated-run consistency"),
                 ("runtime goodput", "Training goodput"),
                 ("MPG", "ML productivity goodput"),
+                ("ML goodput", "ML productivity goodput"),
+                ("grader isolation", "Verifier isolation"),
+                ("recovery demonstrations", "Imitation learning"),
                 ("backprop", "Automatic differentiation"),
                 ("affine quantization", "Quantization"),
                 ("belief expiry", "Belief validity horizon"),
             ):
                 search.fill(query)
                 expect(page.locator("#bok-results .bok-res-label").first).to_have_text(label)
+
+            search.fill("ML goodput")
+            labels = page.locator("#bok-results .bok-res-label").all_text_contents()
+            assert {"ML productivity goodput", "Training goodput", "Statistical goodput"} <= set(labels)
+            expect(page.locator("#bok-results")).to_contain_text("allocated time")
 
             search.fill("DP")
             labels = page.locator("#bok-results .bok-res-label").all_text_contents()
@@ -160,9 +169,25 @@ def check(url: str) -> None:
             page.goto(f"{url}#concept=mlsys.requirements")
             expect(page.locator("#bok-entry-body")).to_contain_text("Related book passages")
             expect(page.locator(".bok-readings h3")).to_have_text("Background reading")
+            for heading in ("bok-book-title", "bok-reading-title"):
+                page.locator(f"[data-jump='{heading}']").click()
+                expect(page.locator(f"#{heading}")).to_be_focused()
+                expect(page.locator(f"#{heading}")).to_be_in_viewport()
+
+            # A question can involve several field edges. Follow it from
+            # either endpoint, preserving the chapter's exact section.
+            graph = page.request.get(f"{url}framework-data.json").json()
+            examples = graph["chapter_examples"]
+            assert examples, "The book edition lost its chapter links"
+            example = next((e for e in examples if e["source"] == "mlsys.active-learning"), examples[0])
+            for endpoint in (example["source"], example["target"]):
+                page.goto(f"{url}#concept={endpoint}")
+                card = page.locator(".bok-examples li").filter(has_text=example["question"])
+                expect(card).to_have_count(1)
+                expect(card.locator(f'a[href="{example["url"]}"]')).not_to_have_count(0)
             page.goto(url)
             page.locator("details.bok-about", has=page.locator("#bok-gaps")).locator("summary").click()
-            for gap in page.request.get(f"{url}framework-data.json").json()["framework"]["gaps"]:
+            for gap in graph["framework"]["gaps"]:
                 expect(page.locator("#bok-gaps")).to_contain_text(gap["reason"])
             page.goto(f"{url}#group=stack")
             expect(page.locator("#band-stack")).to_be_in_viewport()

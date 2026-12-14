@@ -419,6 +419,11 @@ def test_public_release_downloads_validate_end_to_end():
         assert c["references"] == source.get("references", families[source["family"]])
         assert c["references"] and set(c["references"]) <= readings
         assert all(t["term"] in c["aliases"] for t in c["reviewed_terms"])
+        for term in c["reviewed_terms"]:
+            if "see_also" in term:
+                assert term["kind"] == "related"
+                assert set(term["see_also"]) < authored.keys()
+                assert c["id"] not in term["see_also"]
 
     # 4. SKOS Turtle (.ttl) contains all prefixes, 17 object properties, collections, and concepts.
     ttl_text = rel_map["mlsys-taxonomy.ttl"]

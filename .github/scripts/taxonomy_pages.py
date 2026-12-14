@@ -1,0 +1,64 @@
+"""Request a Pages build when necessary and check the public taxonomy.
+
+This repository publishes the root of gh-pages. A GITHUB_TOKEN push alone
+does not guarantee a Pages build. The two downloads identify the book and
+standalone editions independently, even across retries of a release.
+"""
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+PUBLIC = "https://mlsysbook.ai/taxonomy/"
+
+
+def pages_api(path: str, method: str = "GET") -> dict:
+    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/pages/{path}"
+    return json.loads(
+        subprocess.check_output(["gh", "api", "--method", method, endpoint])
+    )
+
+
+def matches_public(dist: Path, revision: str) -> bool:
+    """Check the public page, manifest, checksum and archive without sending credentials."""
+    for name in (
+        "downloads/manifest.json",
+        "standalone-site.zip.sha256",
+        "index.html",
+        "standalone-site.zip",
+    ):
+        expected = (dist / name).read_bytes()
+        with urlopen(f"{PUBLIC}{name}?revision={revision}", timeout=10) as response:
+            if response.read(len(expected) + 1) != expected:
+                return False
+    return True
+
+
+def verify(dist: Path, revision: str) -> None:
+    """Require successful publication of the destination commit before reporting success."""
+    latest = pages_api("builds/latest")
+    if latest.get("commit") != revision or latest["status"] == "errored":
+        pages_api("builds", "POST")
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        result = pages_api("builds/latest")
+        if result.get("commit") == revision and result["status"] == "built":
+            try:
+                if matches_public(dist, revision):
+                    print(f"Verified both taxonomy editions at {revision}")
+                    return
+            except (URLError, TimeoutError) as exc:
+                print(f"Waiting for the public downloads ({exc})")
+        time.sleep(15)
+    raise SystemExit(f"Unable to verify the public taxonomy at {revision}")
+
+
+if __name__ == "__main__":
+    destination = subprocess.check_output(
+        ["git", "-C", "destination", "rev-parse", "HEAD"], text=True
+    ).strip()
+    verify(Path("dist"), destination)

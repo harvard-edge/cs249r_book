@@ -49,14 +49,22 @@
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="${ICON_EXPAND}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span class="bok-viz-expand-label">Expand to full screen</span></button>`;
   const visited = [];
+  const examplesOf = new Map();
+  const referrals = new Map();
 
   async function load() {
     try {
-      const response = await fetch('framework-data.json', { cache: 'no-cache' });
-      if (!response.ok) throw new Error(response.statusText);
-      data = await response.json();
+      const embedded = $('bok-data');
+      if (embedded) {
+        data = JSON.parse(embedded.textContent);
+      } else {
+        const response = await fetch('framework-data.json', { cache: 'no-cache' });
+        if (!response.ok) throw new Error(response.statusText);
+        data = await response.json();
+      }
     } catch (error) {
-      $('bok-matrix').innerHTML = '<p class="bok-loading">The taxonomy could not be loaded. Read the <a href="framework-reference.md">written taxonomy</a> instead.</p>';
+      $('bok-home').hidden = false;
+      $('bok-matrix').innerHTML = '<p class="bok-loading" role="alert">The taxonomy could not be loaded. Read the <a href="framework-reference.md">written taxonomy</a> instead.</p>';
       return;
     }
     index();
@@ -100,7 +108,16 @@
     }
     readings = new Map((data.readings || []).map((r) => [r.id, r]));
     linksOf = new Map();
-    for (const link of data.book_links) push(linksOf, link.concept, link);
+    for (const link of data.book_links || []) push(linksOf, link.concept, link);
+    for (const example of data.chapter_examples || []) {
+      push(examplesOf, example.source, example);
+      push(examplesOf, example.target, example);
+    }
+    for (const terms of Object.values(data.reviewed_terms || {})) {
+      for (const { term, see_also } of terms) {
+        for (const id of see_also || []) push(referrals, searchKey(term), id);
+      }
+    }
     gapsOf = new Map();
     for (const gap of fw.gaps || []) if (gap.subject_row) push(gapsOf, gap.subject_row, gap);
     const used = new Set(areas.flatMap((a) => a.rows.flatMap((r) => r.contexts || [])));
@@ -216,12 +233,16 @@
     const g = data.framework.guides || { roles: [], learning_paths: [] };
     const roleOpts = (g.roles || []).map((r) => `<option value="role:${esc(r.id)}">Role: ${esc(r.label)}</option>`).join('');
     const pathOpts = (g.learning_paths || []).map((p) => `<option value="path:${esc(p.id)}">Path: ${esc(p.label)}</option>`).join('');
-    const volOpts = Object.entries(VOLUME).map(([k, v]) => `<option value="vol:${esc(k)}">Book: ${esc(v)}</option>`).join('');
-    el.innerHTML = `<span class="bok-filter-label">Overlay</span><select id="bok-overlay-select" aria-label="Annotate matrix with a role, learning path, or volume">
+    // Standalone builds have no textbook. Only offer overlays with resolved chapters.
+    const linkedVolumes = new Set([...rows.values()].flatMap(row => (row.book_chapters || []).map(ch => ch.volume)));
+    const volOpts = Object.entries(VOLUME).filter(([id]) => linkedVolumes.has(id)).map(([k, v]) => `<option value="vol:${esc(k)}">Book: ${esc(v)}</option>`).join('');
+    const label = volOpts ? 'Annotate matrix with a role, learning path, or volume' : 'Annotate matrix with a role or learning path';
+    el.setAttribute('aria-label', label);
+    el.innerHTML = `<span class="bok-filter-label">Overlay</span><select id="bok-overlay-select" aria-label="${label}">
       <option value="">None</option>
       ${roleOpts ? `<optgroup label="By role (● Core · ○ Working)">${roleOpts}</optgroup>` : ''}
       ${pathOpts ? `<optgroup label="Learning paths (Steps 1..N)">${pathOpts}</optgroup>` : ''}
-      <optgroup label="MLSysBook volume">${volOpts}</optgroup>
+      ${volOpts ? `<optgroup label="MLSysBook volume">${volOpts}</optgroup>` : ''}
     </select>`;
   }
 
@@ -439,6 +460,8 @@
     const { version } = data.framework;
     const { content_revision } = data.release;
     const tag = { [`${kind}_id`]: id, version, content_revision };
+    // A link copied from a local file should work on someone else's machine.
+    const shareURL = location.protocol === 'file:' ? data.url : location.href;
     if (kind === 'concept' && homeOf.has(id)) tag.subject_id = homeOf.get(id).id;
     const feedback = new URL('https://github.com/harvard-edge/cs249r_book/issues/new');
     feedback.search = new URLSearchParams({
@@ -447,7 +470,7 @@
     });
     return `<div class="bok-entry-actions" aria-label="Use this ${kind}">
         <button type="button" data-copy="id" data-value="${esc(id)}">Copy ID</button>
-        <button type="button" data-copy="link" data-value="${esc(new URL(`#${kind}=${encodeURIComponent(id)}`, location.href))}">Copy link</button>
+        <button type="button" data-copy="link" data-value="${esc(new URL(`#${kind}=${encodeURIComponent(id)}`, shareURL))}">Copy link</button>
         ${kind !== 'area' ? `<button type="button" data-copy="tag" data-value="${esc(JSON.stringify(tag))}">Copy JSON tag</button>` : ''}
         <a href="${esc(feedback.href)}">Suggest a correction</a>
       </div>
@@ -501,7 +524,7 @@
           ${covers ? `<p class="bok-text-label">Covers</p><ul class="bok-list">${covers}</ul>` : ''}
           ${entryActions('subject', row)}</div>
         ${facts([['Identifier', `<code>${esc(row.id)}</code>`], ['Code', esc(row.code)], ['Area', `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>`], ['Group', esc(group.label)],
-          ['Concepts', String(row.concepts.length)], ['Systems', esc(contexts)], ['Taught in', chapters]])}
+          ['Concepts', String(row.concepts.length)], ['Systems', esc(contexts)], ['Related chapters', chapters]])}
       </div>
       ${conceptTable(row.concepts, 'Concepts')}
       ${conceptTable(row.secondary_concepts || [], 'Related concepts from other subjects')}
@@ -771,8 +794,9 @@
     const reviewed = data.reviewed_terms?.[c.id] || [];
     const label = `Search terms · ${c.aliases.map(esc).join(', ')}`;
     if (!reviewed.length) return `<p class="bok-aliases">${label}</p>`;
-    const notes = reviewed.map(({ term, kind, rationale }) =>
-      `<li><strong>${esc(term)}</strong> (${esc(kind)}) ${esc(rationale)}</li>`).join('');
+    const notes = reviewed.map(({ term, kind, rationale, see_also }) =>
+      `<li><strong>${esc(term)}</strong> (${esc(kind)}) ${esc(rationale)}
+        ${see_also ? 'Compare ' + see_also.map(conceptLink).join(' and ') + '.' : ''}</li>`).join('');
     return `<details class="bok-aliases"><summary>${label}</summary>
       <p>A search term can name a narrower case, an implementation, or a related idea.</p>
       <ul class="bok-list">${notes}</ul></details>`;
@@ -784,9 +808,28 @@
     const direct = c.reading_scope === 'concept';
     const items = links.map((r) =>
       `<li><a href="${esc(r.url)}">${esc(r.title)}</a><br>${esc(r.scope)}</li>`).join('');
-    return `<div class="bok-readings"><h3 class="bok-section">${direct ? 'Further reading' : 'Background reading'}</h3>
+    return `<div class="bok-readings"><h3 class="bok-section" id="bok-reading-title" tabindex="-1">${direct ? 'Further reading' : 'Background reading'}</h3>
       ${direct ? '' : '<p class="bok-text">These readings cover the broader topic and may not discuss this particular concept.</p>'}
       <ul class="bok-list">${items}</ul></div>`;
+  }
+
+  // A chapter can use several edges to answer one question. Keep every
+  // section link, but ask the question only once per chapter.
+  function chapterExamples(id) {
+    const chapters = new Map();
+    for (const example of examplesOf.get(id) || []) push(chapters, example.chapter, example);
+    if (!chapters.size) return '';
+    const items = Array.from(chapters.values(), (examples) => {
+      const first = examples[0];
+      const links = examples.map(ex => {
+        const other = ex.source === id ? ex.target : ex.source;
+        return `<a href="${esc(ex.url)}">${esc(concepts.get(other).label)} ↗</a>`;
+      });
+      return `<li><span>${esc(VOLUME[first.volume] || first.volume)} · ${esc(first.chapter_title)}</span>
+        <strong>${esc(first.question)}</strong>${links.join(' · ')}</li>`;
+    });
+    return `<aside class="bok-examples" aria-label="Worked examples in the books">
+      <ul>${items.join('')}</ul></aside>`;
   }
 
   function renderConcept() {
@@ -802,24 +845,39 @@
     const passages = (linksOf.get(id) || []).map((l) => `<tr><td>${esc(VOLUME[l.volume] || l.volume)}</td><td><a href="${esc(l.url)}">${esc(l.chapter_title)}</a></td><td>${esc(l.label)}</td></tr>`).join('');
     const chapters = (row?.book_chapters || []).map((ch) => `<tr><td>${esc(VOLUME[ch.volume] || ch.volume)}</td><td><a href="${esc(ch.url)}">${esc(ch.title)}</a></td><td>${esc(nm(row))}</td></tr>`).join('');
     const links = (outgoing.get(id)?.length || 0) + (incoming.get(id)?.length || 0);
+    const books = passages ? 'Related book passages' : chapters ? 'Chapters on the broader subject' : '';
+    const reading = readingList(c);
+    const examples = chapterExamples(id);
     $('bok-entry-body').innerHTML = `<div class="bok-entry-head">
         <div><h2>${esc(c.label)}</h2>
           <p class="bok-lead">${esc(c.definition)}</p>
           ${searchTerms(c)}
+          <div class="bok-jumps">
+            ${books ? `<button type="button" data-jump="bok-book-title">${books} ↓</button>` : ''}
+            ${reading ? '<button type="button" data-jump="bok-reading-title">Readings ↓</button>' : ''}
+          </div>
           ${entryActions('concept', c)}
           ${c.scope === 'background' ? '<p class="bok-text">A background concept, from an adjacent discipline that ML systems build on.</p>' : ''}</div>
         ${facts([['Identifier', `<code>${esc(id)}</code>`], ['Introduced in', esc(c.added_in)], ['Subject', row ? subjectLink(row) : ''], ['Area', area ? `<a href="#area=${esc(area.id)}">${esc(area.code || '')} ${esc(nm(area))}</a>` : ''],
           ['Also part of', also], ['Relationships', String(links)]])}
       </div>
+      ${examples}
       <figure class="bok-mapbox"><div class="bok-canvas" id="bok-canvas" role="img" aria-label="Concept map of ${esc(c.label)}; the relationships table lists the same links as text"></div>
         <figcaption>Read each group from the selected concept: for example, “is limited by” names its constraints. Incoming relationships are on the left and outgoing relationships on the right. Full statements and conditions appear below. Select a concept to move to it, or open the <a href="#view=concept" style="text-decoration:underline">full field coupling map</a>.</figcaption></figure>
       ${relationshipTable(id)}
-      ${passages || chapters ? `<h3 class="bok-section">${passages ? 'Related book passages' : 'Chapters on the broader subject'}</h3><table class="bok-table"><thead><tr><th>Volume</th><th>Chapter</th><th>${passages ? 'Passage' : 'Subject'}</th></tr></thead><tbody>${passages || chapters}</tbody></table>` : ''}
-      ${readingList(c)}
+      ${books ? `<h3 class="bok-section" id="bok-book-title" tabindex="-1">${books}</h3><table class="bok-table"><thead><tr><th>Volume</th><th>Chapter</th><th>${passages ? 'Passage' : 'Subject'}</th></tr></thead><tbody>${passages || chapters}</tbody></table>` : ''}
+      ${reading}
       ${relateHtml(id)}
       ${visited.length > 1 ? `<p class="bok-trail"><span>Your path</span>${visited.slice(-8).map((x) => conceptLink(x)).join('<span aria-hidden="true">→</span>')}</p>` : ''}
-      <p class="bok-note">Relationships are editorial drafts, each holding under its stated condition. Book links do not assess teaching depth.</p>`;
+      <p class="bok-note">Relationships are editorial drafts, each holding under its stated condition.${passages || chapters ? ' Book links do not assess teaching depth.' : ''}</p>`;
     wirePicker('bok-relate', 'bok-relate-list', (r) => { location.hash = `${conceptHref(id)}&to=${encodeURIComponent(r.id)}`; }, ['Concept']);
+    for (const button of $('bok-entry-body').querySelectorAll('[data-jump]')) {
+      button.onclick = () => {
+        const section = $(button.dataset.jump);
+        section.focus({ preventScroll: true });
+        section.scrollIntoView({ block: 'start' });
+      };
+    }
     drawMap(id, $('bok-canvas'));
   }
 
@@ -2317,9 +2375,22 @@
       if (t.split(/[^a-z0-9]+/).some((w) => w.startsWith(q))) return 40 * weight;
       return t.includes(q) ? 20 * weight : 0;
     };
+    // An exact reviewed search term can suggest a more specific definition.
+    // Keep its historical entry visible and never infer equivalence from it.
+    const alternatives = referrals.get(q) || [];
     if (kinds.includes('Concept')) for (const c of concepts.values()) {
-      const s = Math.max(identity(c.id), c.label.toLowerCase() === raw ? 160 : 0, score(c.label, 1.2), ...(c.aliases || []).map((a) => score(a, 1.1)), score(c.definition, 0.3));
-      if (s) scored.push({ s, kind: 'Concept', id: c.id, label: c.label, where: homeOf.get(c.id)?.code || '', description: c.definition, subject: homeOf.get(c.id)?.label || '', matched: c.id === replacement ? `retired ID ${raw}` : (c.aliases || []).find((a) => score(a, 1.1) > score(c.label, 1.2)) || '' });
+      const rank = alternatives.indexOf(c.id);
+      const s = Math.max(identity(c.id), c.label.toLowerCase() === raw ? 160 : 0,
+        rank < 0 ? 0 : 115 - rank, score(c.label, 1.2),
+        ...(c.aliases || []).map((a) => score(a, 1.1)), score(c.definition, 0.3));
+      if (!s) continue;
+      const term = (data.reviewed_terms?.[c.id] || []).find(t => searchKey(t.term) === q);
+      const matched = c.id === replacement ? `retired ID ${raw}` :
+        (c.aliases || []).find(a => score(a, 1.1) > score(c.label, 1.2));
+      const context = rank >= 0 ? 'Compare this definition' :
+        term?.see_also ? term.rationale : matched ? `Matched search term · ${matched}` : '';
+      scored.push({ s, kind: 'Concept', id: c.id, label: c.label, where: homeOf.get(c.id)?.code || '',
+        description: c.definition, subject: homeOf.get(c.id)?.label || '', context });
     }
     if (kinds.includes('Subject')) for (const r of rows.values()) {
       const s = Math.max(identity(r.id), score(r.label, 1), score(r.code, 1.5), score(r.definition, 0.25));
@@ -2355,7 +2426,7 @@
       input.removeAttribute('aria-activedescendant');
     };
     const show = () => {
-      list.innerHTML = found.map((r, i) => `<li id="${listId}-${i}" role="option" aria-selected="${i === active}" data-i="${i}"><span class="bok-res-kind">${r.kind}</span><span class="bok-res-label">${esc(r.label)}</span><span class="bok-res-where">${esc(r.where)}</span><span class="bok-res-description">${esc(r.description || '')}</span>${r.subject || r.matched ? `<span class="bok-res-context">${esc(r.subject || '')}${r.matched ? ` · Matched search term: ${esc(r.matched)}` : ''}</span>` : ''}</li>`).join('')
+      list.innerHTML = found.map((r, i) => `<li id="${listId}-${i}" role="option" aria-selected="${i === active}" data-i="${i}"><span class="bok-res-kind">${r.kind}</span><span class="bok-res-label">${esc(r.label)}</span><span class="bok-res-where">${esc(r.where)}</span><span class="bok-res-description">${esc(r.description || '')}</span>${r.subject || r.context ? `<span class="bok-res-context">${esc([r.subject, r.context].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')
         || (input.value.trim().length >= 2 ? '<li class="bok-noresult" role="option" aria-disabled="true">No matches. Try a broader term or a subject code.</li>' : '');
       list.hidden = !list.innerHTML;
       input.setAttribute('aria-expanded', String(!list.hidden));
@@ -2428,7 +2499,8 @@
     const subject = [p.get('subject'), p.get('row')].find((id) => rows.has(id)) || null;
     const area = areas.some((a) => a.id === p.get('area')) ? p.get('area') : null;
     Object.assign(state, { area, subject, concept, to: concepts.has(p.get('to')) ? p.get('to') : null, term: concepts.has(p.get('term')) ? p.get('term') : null });
-    state.overlay = p.get('overlay') || null;
+    const overlay = p.get('overlay');
+    state.overlay = overlay && [...$('bok-overlay-select').options].some(o => o.value === overlay) ? overlay : null;
     state.pathStep = 0;
     if (p.get('role')) state.activeRole = p.get('role');
     if (p.get('symptom')) {
@@ -2565,7 +2637,8 @@
       if (top) {
         const rect = top.getBoundingClientRect();
         if (rect.top < 0 || (location.hash && rect.top > window.innerHeight * 0.55)) {
-          top.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          // A pending toolbar animation can override the next fragment jump in WebKit.
+          top.scrollIntoView({ block: 'start', behavior: 'instant' });
         }
       }
     }
