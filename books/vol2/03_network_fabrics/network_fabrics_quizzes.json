@@ -2,7 +2,7 @@
   "metadata": {
     "source_file": "books/vol2/03_network_fabrics/03_network_fabrics.qmd",
     "schema_version": 2,
-    "generated_on": "2026-09-01",
+    "generated_on": "2026-12-14",
     "total_sections": 12,
     "sections_with_quizzes": 11,
     "sections_without_quizzes": 1
@@ -15,46 +15,38 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Network fabric as the gradient bus in distributed training",
-            "Bandwidth cliff between intra-node NVLink and inter-node InfiniBand",
-            "Impact of synchronization latency on GPU compute utilization",
-            "Demands of AllReduce, AllGather, and AllToAll collectives"
+            "Exposed communication in the Fleet Law",
+            "The per-direction bandwidth cliff at the node boundary"
           ],
-          "question_strategy": "Establish the foundational role of the network fabric as a synchronization backbone, highlighting the 9x per-direction bandwidth cliff and the weakest-link property of synchronous training.",
-          "difficulty_progression": "Progress from conceptual understanding of the gradient bus to quantitative evaluation of the intra-node versus inter-node bandwidth cliff.",
-          "integration": "Connects accelerator compute capacity with the communication cost imposed at scale.",
-          "ranking_explanation": "Critical introductory concepts that frame the entire chapter's focus on collective communication."
+          "question_strategy": "An MCQ locates the communication time a step pays, then a numeric MCQ computes the node-boundary cliff with unit-slip distractors.",
+          "difficulty_progression": "Recognition of the exposed term, then two-step per-direction arithmetic.",
+          "integration": "Applies the Fleet Law overlap term and the bandwidth hierarchy from earlier chapters to the fabric.",
+          "ranking_explanation": "The exposed-communication framing and the 9x cliff anchor every later level."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "On an H100 GPU server, why does moving gradient synchronization across node boundaries create a severe 'bandwidth cliff,' and by what factor does per-direction bandwidth drop when transitioning from local NVLink to a single NDR InfiniBand port?",
+            "question": "In the Fleet Law, which portion of communication lengthens each training step?",
             "choices": [
-              "Bandwidth drops by roughly $2\\times$ because optical conversion adds latency while maintaining similar wire transfer rates",
-              "Bandwidth drops by roughly $50\\times$ because inter-node links must encapsulate packets in kernel TCP/IP stacks",
-              "Bandwidth drops by roughly $9\\times$ (from $450\\text{ GB/s}$ per direction to $50\\text{ GB/s}$ per port) due to the physical distance and switching constraints of inter-node cables",
-              "Bandwidth drops by roughly $100\\times$ because inter-node communication requires staging all gradients through CPU system RAM"
+              "Transfer time that runs during backward computation",
+              "Total gradient bytes each rank sends per step",
+              "Transfer time not hidden behind independent computation",
+              "NVLink transfer time inside each node's fast domain"
             ],
-            "answer": "The correct answer is C. On an H100 system, per-direction NVLink bandwidth is $450\\text{ GB/s}$ (half of its $900\\text{ GB/s}$ bidirectional total), whereas a single NDR InfiniBand port delivers $50\\text{ GB/s}$ ($400\\text{ Gb/s}$), representing an approximate $9\\times$ bandwidth cliff. The assertion of a $2\\times$ drop significantly underestimates the physical disparity between on-chassis copper traces and multi-meter inter-node cabling. The claim of a $50\\times$ drop mistakenly assumes inter-node traffic uses kernel TCP/IP rather than RDMA. The assertion of a $100\\times$ drop confuses GPUDirect RDMA transfers with legacy CPU bounce buffering.",
-            "learning_objective": "Compare intra-node and inter-node interconnect bandwidths across GPU generations."
+            "answer": "The correct answer is C. The Fleet Law charges only the nonoverlapped term, communication time minus overlapped time, to the step. Transfer time that runs during backward computation is exactly what the overlap term credits, so it does not lengthen the step.",
+            "learning_objective": "Identify which communication time the Fleet Law charges to a step."
           },
           {
-            "question_type": "SHORT",
-            "question": "In a 1,024-GPU synchronous training job on a 175B-parameter model, a degraded inter-node link carries a required collective transfer. Explain when its delay can leave the other participating GPUs waiting, and why the link fault alone does not establish a job-wide slowdown.",
-            "answer": "If the degraded link delays the last required collective completion on the job's critical path, workers that finish their dependent work earlier wait at the synchronization boundary. The exposed delay depends on the participating group, routing, collective schedule, and overlap with independent computation; a fault on an unused path or a transfer whose delay remains hidden need not lengthen the step. The relevant evidence is a matched step and transfer timeline, not the existence of a degraded link elsewhere in the fleet.",
-            "learning_objective": "Explain how synchronous collective communication creates a bulk-synchronous bottleneck in multi-GPU training."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: AllToAll collective communication is less demanding on network fabric bisection bandwidth than AllReduce because each GPU only sends data to a single designated peer.",
-            "answer": "False. In AllToAll, each participant sends a distinct portion to every other participant, creating many simultaneous source-destination pairs. This can stress bisection bandwidth and path diversity. Ring AllReduce exchanges with logical neighbors at each step, but its physical cross-sectional traffic still depends on rank placement and routing.",
-            "learning_objective": "Analyze the communication demands of AllToAll versus AllReduce collective patterns."
-          },
-          {
-            "question_type": "FILL",
-            "question": "In a distributed training cluster, the network fabric functions as the global ______, analogous to the internal memory bus in a single workstation, moving parameter updates and activation tensors between accelerators.",
-            "answer": "gradient bus. The fabric carries parameter updates between workers, making its bandwidth and synchronization delays central constraints on distributed training throughput.",
-            "learning_objective": "Identify the conceptual role of the network fabric in distributed machine learning architectures."
+            "question_type": "MCQ",
+            "question": "An H100's NVLink provides 900 GB/s bidirectional, and its NDR port carries 400 Gb/s per direction. How large is the per-direction bandwidth cliff at the node boundary?",
+            "choices": [
+              "1.1×",
+              "9×",
+              "18×",
+              "72×"
+            ],
+            "answer": "The correct answer is B. Compare like with like: 900 GB/s / 2 = 450 GB/s per direction, and 400 Gb/s / 8 = 50 GB/s, so 450 / 50 = 9×. The 18× choice divides the bidirectional NVLink total by a one-way port rate.",
+            "learning_objective": "Calculate the per-direction bandwidth cliff at the node boundary."
           }
         ]
       }
@@ -66,52 +58,45 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Data-center workload inversions (traffic, flow types, metrics, loss tolerance, congestion)",
-            "Limitations of ECMP flow hashing on elephant flows",
-            "Tail latency and the Bulk Synchronous Parallel (BSP) model",
-            "The five-level model of ML networking"
+            "Static ECMP hashing and elephant flows",
+            "Tail latency at the BSP barrier",
+            "Traffic patterns mapped to fabric metrics"
           ],
-          "question_strategy": "Examine the five core inversions that separate distributed ML networking from traditional web services and introduce the five-level model hierarchy.",
-          "difficulty_progression": "Move from architectural contrasts (ECMP hash collisions, losslessness) to structural ordering of the five-level model.",
-          "integration": "Shows why general-purpose enterprise Ethernet fails for large-scale synchronous training.",
-          "ranking_explanation": "Essential conceptual pivot that justifies specialized ML fabric designs."
+          "question_strategy": "An MCQ with true-but-irrelevant distractors isolates the ECMP mechanism, a SHORT explains the barrier, and an MCQ maps a traffic pattern to its metric.",
+          "difficulty_progression": "Mechanism recognition, then explanation, then applying the traffic-metric map.",
+          "integration": "Builds on synchronous tight coupling from the introduction chapter.",
+          "ranking_explanation": "The inversions justify every specialized fabric choice that follows."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why can standard Equal-Cost Multi-Path (ECMP) routing produce persistent hot spots when a distributed ML training job has a small number of large gradient flows?",
+            "question": "Under ECMP, why does a hot spot from a few gradient elephant flows persist through the collective?",
             "choices": [
-              "ECMP hashes each flow to one path, so several large gradient flows can collide on one link while other equal-cost paths remain underused",
-              "ECMP introduces non-deterministic packet reordering that corrupts the internal state of GPU tensor cores",
-              "ECMP relies on centralized SDN controllers that cannot update routing tables at microsecond timescales",
-              "ECMP requires all switches in the fabric to maintain complete copies of the global model parameters"
+              "Each flow keeps the single path its static hash chose",
+              "Synchronized workers wait at a barrier for the slowest transfer",
+              "Oversubscribed uplinks carry less capacity than the downlinks",
+              "Lost packets force resending from the missing sequence point"
             ],
-            "answer": "The correct answer is A. A large population of independent small flows can distribute load more evenly under hashing, but ECMP does not guarantee balance. With few long-lived gradient flows, several hashes can select the same path, and the imbalance can persist through the collective while other paths remain underused. The actual result depends on the flow population, hashes, traffic volumes, and provisioned paths. The statement regarding packet reordering corrupting GPU tensor cores misattributes network-layer reordering to hardware compute corruption. The option referencing slow centralized SDN controllers confuses distributed IP routing with SDN control planes. The claim about switch hardware holding model parameters confuses network routing state with accelerator memory.",
-            "learning_objective": "Evaluate why static flow hashing fails under large-scale ML collective traffic."
+            "answer": "The correct answer is A. ECMP hashes each flow onto one equal-cost path, so elephant flows hashed together share a link for their lifetime while other links idle. Oversubscription shrinks a tier's capacity, but it does not pin flows together.",
+            "learning_objective": "Explain why static ECMP hashing creates persistent hot spots."
           },
           {
             "question_type": "SHORT",
-            "question": "Contrast how packet loss is handled in traditional web-scale TCP/IP networks versus RDMA-based ML fabrics (such as RoCEv2), and explain why packet loss in an ML cluster can cause a large performance drop.",
-            "answer": "TCP with selective acknowledgments can retransmit missing regions. Reliable RDMA transports also recover loss, but the recovery granularity depends on the RNIC implementation. A Go-Back-N-style RNIC can retransmit data after the missing packet, extending the completion tail seen by synchronized workers; selective-recovery implementations can repair a smaller region. The performance penalty therefore depends on recovery behavior and the collective critical path, rather than following from RDMA alone.",
-            "learning_objective": "Compare packet loss recovery mechanisms and their performance implications in TCP/IP versus RDMA fabrics."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "Arrange the five levels of the high-performance ML network fabric model in ascending order of abstraction, from physical signaling up to cluster orchestration:\n(1) Switch and Topology\n(2) Cluster Design\n(3) Wire and Link\n(4) Fabric Behavior\n(5) Transport and Performance Model",
-            "answer": "The correct sequence is: (3) Wire and Link -> (5) Transport and Performance Model -> (1) Switch and Topology -> (4) Fabric Behavior -> (2) Cluster Design.",
-            "learning_objective": "Classify networking mechanisms within the five-level ML fabric model."
+            "question": "Why does tail latency, rather than average transfer time, decide when a bulk-synchronous training step ends?",
+            "answer": "Under BSP every worker waits at a barrier for the last required transfer, so the slowest completion sets step time while others idle. An average hides that late transfer. Check that you linked the barrier to its slowest participant.",
+            "learning_objective": "Explain why the BSP barrier makes tail latency govern step time."
           },
           {
             "question_type": "MCQ",
-            "question": "Which performance metric is the primary optimization target in an ML training network fabric, and why?",
+            "question": "Which metric best predicts the cost of a pipeline stage's point-to-point activation handoff?",
             "choices": [
-              "Average per-flow throughput, because web data centers maximize aggregate data volume across millions of independent users",
-              "Jitter buffer depth, because audio and video streaming protocols require bounded inter-packet arrival gaps",
-              "Maximum hop count across the core, because reducing total cable length minimizes physical fiber deployment costs",
-              "Collective completion time under load, because a Bulk Synchronous Parallel barrier waits for the last required transfer; p99 transfer latency helps characterize the tail"
+              "Delivered bisection bandwidth across the cluster cut",
+              "Path diversity and egress balance across worker pairs",
+              "Isolation of its traffic from synchronization flows",
+              "Startup latency plus size over bandwidth"
             ],
-            "answer": "The correct answer is D. In distributed ML training under the Bulk Synchronous Parallel (BSP) paradigm, all GPUs must reach a synchronization barrier before any worker can proceed. Consequently, the last required transfer can determine barrier completion and extend the step. The p99 transfer latency summarizes a distribution; it is not the maximum completion time of a particular collective. The choice focusing on average per-flow throughput reflects traditional web-service optimization rather than synchronous ML collectives. The option mentioning jitter buffers pertains to real-time multimedia streaming rather than RDMA bulk transfers. The choice concerning physical fiber deployment costs addresses cabling economics rather than the operational performance metric governing synchronization.",
-            "learning_objective": "Analyze why tail latency dominates network fabric design under synchronous training workloads."
+            "answer": "The correct answer is D. A pipeline handoff is one point-to-point transfer on the critical path, so startup cost, size over bandwidth, and hop count set its time. Bisection bandwidth instead predicts a global reduction that loads a whole cluster cut.",
+            "learning_objective": "Match a pipeline handoff to the fabric metric that predicts it."
           }
         ]
       }
@@ -123,52 +108,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "PAM4 vs NRZ signaling and noise margin trade-offs",
-            "Forward Error Correction (FEC) latency overhead",
-            "Cabling media reach and cost (DAC vs AOC vs Pluggable Optics)",
-            "SerDes power consumption and link budget limits"
+            "Copper reach and cluster geometry",
+            "FEC latency accumulating per switch"
           ],
-          "question_strategy": "Assess understanding of the physical layer constraints (signaling, error correction, media selection, SerDes energy) that shape cluster geometry.",
-          "difficulty_progression": "Progress from signaling theory (PAM4/FEC) to cable selection trade-offs and transceiver power budgets.",
-          "integration": "Establishes the irreducible physical latency floor and reach boundaries for higher levels.",
-          "ranking_explanation": "Foundational physical constraints that dictate cluster layout and fixed startup latency."
+          "question_strategy": "A SHORT ties rack density to copper reach, then a numeric MCQ accumulates FEC latency with a links-versus-switches distractor.",
+          "difficulty_progression": "Explaining a design pressure, then a one-step per-hop sum.",
+          "integration": "Sets up the startup-latency floor that Level 2 formalizes.",
+          "ranking_explanation": "Link physics fixes per-hop latency and the geometry every higher level inherits."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "What is the primary physical trade-off introduced by adopting PAM4 (Pulse Amplitude Modulation 4-level) instead of NRZ (Non-Return-to-Zero) signaling in $400\\text{ Gb/s}$ and $800\\text{ Gb/s}$ network fabrics?",
-            "choices": [
-              "PAM4 triples the baud rate on the physical wire but eliminates the need for receiver equalization",
-              "PAM4 doubles the data rate per symbol by using four voltage levels, but the reduced noise margin requires Forward Error Correction (FEC) with an implementation-dependent latency cost",
-              "PAM4 replaces electrical copper signaling with optical coherent modulation, restricting maximum cable length to under $50\\text{ cm}$",
-              "PAM4 eliminates link-level bit errors entirely, removing the need for physical layer error detection at the cost of doubling SerDes power consumption"
-            ],
-            "answer": "The correct answer is B. PAM4 transmits 2 bits per symbol using 4 discrete voltage levels, doubling throughput without doubling the symbol rate. However, the voltage gap between adjacent levels shrinks by a factor of 3 compared to NRZ, requiring Reed-Solomon Forward Error Correction (RS-FEC) whose processing latency depends on the PHY and module implementation. The choice claiming PAM4 triples the baud rate while eliminating equalization is incorrect because PAM4 maintains the symbol rate while requiring more complex equalization. The option stating PAM4 replaces copper with optical coherent modulation confuses electrical modulation with optical transceivers. The assertion that PAM4 eliminates bit errors contradicts the physical reality that smaller noise margins increase raw bit error rates.",
-            "learning_objective": "Evaluate the trade-offs between PAM4 and NRZ signaling in high-speed network fabrics."
-          },
-          {
             "question_type": "SHORT",
-            "question": "Why can increasing per-lane signaling rate shorten passive Direct Attach Copper reach, and how should the resulting link budget constrain AI rack design?",
-            "answer": "Higher signaling frequencies increase copper attenuation, consuming the available loss margin. Usable reach depends on lane rate, cable construction, connectors, and active components rather than aggregate port rate alone. Designers keep passive paths within the validated channel budget and consider active cables or optics when the required distance exceeds it; a rack boundary by itself does not determine the medium.",
-            "learning_objective": "Analyze link budget and attenuation constraints on high-speed copper cabling in dense AI racks."
+            "question": "Why do cluster architects pack accelerators into racks as densely as rack power allows?",
+            "answer": "Passive copper is the cheapest, lowest-latency medium but spans only a few meters, and that reach shrinks as lane rates rise. Longer links need optics that cost more and burn module power. Check that you tied density to copper reach.",
+            "learning_objective": "Explain how copper reach drives dense rack packing."
           },
           {
             "question_type": "MCQ",
-            "question": "In a modern multi-thousand GPU cluster using $400\\text{ Gb/s}$ pluggable optical transceivers, why is transceiver power consumption a critical design constraint at the facility level?",
+            "question": "Assume 100 to 200 ns of FEC latency per switch. What one-way FEC latency does a leaf-spine-leaf route between two leaves add?",
             "choices": [
-              "Pluggable transceivers require cryogenic cooling to prevent optical fiber dispersion",
-              "Optical transceivers consume no power during active data transfer but draw high surge currents during idle states",
-              "Counting one selected spine-side module on each of 20,000 links at $20\\text{ W}$ per module gives a $400\\text{ kW}$ endpoint subtotal, before opposite-end modules and other fabric power",
-              "Optical modules dissipate heat directly into the switch ASIC die, reducing switch processing clock frequencies by $50\\%$"
+              "100–200 ns",
+              "200–400 ns",
+              "300–600 ns",
+              "600–1,200 ns"
             ],
-            "answer": "The correct answer is C. The scenario counts one selected spine-side module per physical link, giving $20{,}000 \\times 20\\text{ W} = 400\\text{ kW}$ for those endpoints. A complete optical link has a module at each end; the opposite endpoints, switch electronics, and cooling are outside this subtotal. The separate $25\\text{ W}$ per-port budget also includes the selected switch-side SerDes. Standard datacom optics do not require cryogenic cooling, and active conversion consumes power while data moves.",
-            "learning_objective": "Calculate and evaluate the power overhead of optical interconnects in large-scale AI clusters."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Direct Attach Copper (DAC) cables introduce higher propagation and serialization latency than Active Optical Cables (AOC) over a 2-meter intra-rack link because copper has higher electrical resistance than optical fiber.",
-            "answer": "False. Passive DAC avoids electrical-to-optical and optical-to-electrical conversion, but both high-speed copper and optical paths can include PHY and FEC processing. Actual latency depends on the complete path, signaling, and implementation; electrical resistance alone does not establish a latency ordering or a universal under-3-meter winner.",
-            "learning_objective": "Compare latency profiles of Direct Attach Copper versus optical cabling."
+            "answer": "The correct answer is C. Each switch decodes and re-encodes, so FEC accumulates per traversal: 3 switches × 100–200 ns = 300–600 ns. The 200–400 ns choice counts the two inter-switch links instead of the three switches traversed.",
+            "learning_objective": "Calculate FEC latency accumulated across a multi-switch path."
           }
         ]
       }
@@ -180,58 +145,45 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "RDMA and GPUDirect kernel-bypass mechanisms",
-            "InfiniBand vs RoCEv2 transport stacks and flow control",
-            "Losslessness and Go-Back-N retransmission penalties",
-            "The alpha-beta performance model and crossover point calculations"
+            "Where InfiniBand and RoCE place losslessness",
+            "The alpha-beta crossover",
+            "Go-Back-N recovery cost"
           ],
-          "question_strategy": "Test transport layer mechanisms (RDMA, GPUDirect, losslessness) and quantitative application of the alpha-beta performance model.",
-          "difficulty_progression": "Progress from protocol architecture to worked quantitative calculations of the alpha-beta crossover.",
-          "integration": "Bridges physical link characteristics to software collective execution time.",
-          "ranking_explanation": "Core transport modeling section containing essential mathematical models for the chapter."
+          "question_strategy": "An MCQ contrasts loss-prevention mechanisms, a numeric MCQ computes the crossover with bits-versus-bytes slips, and a SHORT sizes a resend window.",
+          "difficulty_progression": "Mechanism recognition, then one-step crossover arithmetic, then a recovery prediction.",
+          "integration": "Connects the FEC latency floor from Level 1 to the startup term of the model.",
+          "ranking_explanation": "The reliable-delivery contract and the alpha-beta model are the chapter's core quantitative tools."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "How does GPUDirect RDMA optimize the end-to-end data path during a multi-node AllReduce gradient exchange compared to traditional host-staged network transfers?",
+            "question": "How does an InfiniBand link keep switch buffers from overflowing?",
             "choices": [
-              "It allows the network interface card (NIC) to read and write GPU High Bandwidth Memory directly over the PCIe bus without staging data through host CPU system RAM",
-              "It compresses floating-point tensors in GPU L2 cache before writing them directly to the optical switch buffer",
-              "It enables the GPU to execute TCP/IP checksum offloading in CUDA streaming multiprocessors",
-              "It re-routes inter-node gradient traffic over host SATA storage buses to bypass network switch congestion"
+              "Senders transmit only into buffer space the receiver advertised",
+              "A filling port sends PAUSE frames to stop its upstream neighbor",
+              "Switches mark packets so senders slow before queues fill",
+              "Endpoints retransmit only the missing packets after a drop"
             ],
-            "answer": "The correct answer is A. Traditional network transfers require copying gradient data from GPU memory to CPU system RAM, and then through the OS kernel buffer before reaching the NIC. GPUDirect RDMA enables peer-to-peer DMA over PCIe between the GPU memory and the NIC, eliminating intermediate host copies, reducing CPU utilization and host-staging overhead. The choice claiming tensor compression in GPU L2 cache describes a data compression technique rather than RDMA DMA bypass. The option regarding GPU-executed TCP/IP checksums is incorrect because GPUDirect RDMA offloads the data path to the NIC rather than executing transport checksums on GPU cores. The claim regarding SATA storage buses confuses storage interfaces with accelerator network interconnects.",
-            "learning_objective": "Explain the architectural mechanism and performance benefits of GPUDirect RDMA."
+            "answer": "The correct answer is A. InfiniBand uses credit-based flow control, so a sender waits for credits instead of overrunning a buffer, and losslessness is native to the link. PAUSE frames and ECN marking are how RoCE assembles that behavior on Ethernet.",
+            "learning_objective": "Identify the mechanism that makes InfiniBand links lossless."
           },
           {
             "question_type": "MCQ",
-            "question": "An engineer observes that upgrading network links from $200\\text{ Gb/s}$ (HDR) to $400\\text{ Gb/s}$ (NDR) reduces the transfer time of a $10\\text{ KB}$ pipeline control message by only about $11\\%$, whereas the same upgrade halves the transfer time of a $350\\text{ MB}$ gradient tensor. How does the $\\MessageStartupLatency$-$\\LinkBandwidth$ performance model explain this discrepancy?",
+            "question": "A modeled NDR path has 1.5 µs startup latency and 50 GB/s bandwidth. Near what message size do startup and transmission costs become equal?",
             "choices": [
-              "Switch routing tables drop small packets more frequently than large packets due to flowlet timeouts",
-              "High-bandwidth optical transceivers disable forward error correction for messages larger than $1\\text{ MB}$",
-              "PCIe bus arbitration introduces dynamic power throttling on transfers smaller than $64\\text{ KB}$",
-              "The $10\\text{ KB}$ message falls below the crossover point ($\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency\\LinkBandwidth \\approx 75\\text{ KB}$), where fixed startup latency $\\MessageStartupLatency$ dominates, while the $350\\text{ MB}$ message is in the bandwidth-dominated regime ($\\PointToPointMessageSize \\gg \\LatencyBandwidthCrossoverSize$)"
+              "7.5 KB",
+              "9.4 KB",
+              "75 KB",
+              "600 KB"
             ],
-            "answer": "The correct answer is D. In the Hockney $\\MessageStartupLatency$-$\\LinkBandwidth$ model ($\\PointToPointTransferTime(\\PointToPointMessageSize) = \\MessageStartupLatency + \\PointToPointMessageSize/\\LinkBandwidth$), the crossover point $\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency\\LinkBandwidth$ marks the transition between regimes. For NDR InfiniBand ($\\MessageStartupLatency \\approx 1.5\\,\\MicroUnitPrefix\\text{s}$, $\\LinkBandwidth \\approx 50\\text{ GB/s}$), $\\LatencyBandwidthCrossoverSize \\approx 75\\text{ KB}$. A $10\\text{ KB}$ message is in the latency-dominated regime ($\\PointToPointMessageSize < \\LatencyBandwidthCrossoverSize$), where fixed startup overhead $\\MessageStartupLatency$ (SerDes, FEC, switch hops) accounts for nearly all transfer time, so doubling $\\LinkBandwidth$ provides negligible benefit. A $350\\text{ MB}$ message is deeply bandwidth-dominated ($\\PointToPointMessageSize \\gg \\LatencyBandwidthCrossoverSize$), so transfer time scales inversely with $\\LinkBandwidth$. The option regarding switch routing tables dropping small packets confuses routing policies with transfer time physics. The claim about transceivers disabling FEC for large messages is factually false. The choice suggesting PCIe power throttling on small transfers misidentifies the source of the latency floor.",
-            "learning_objective": "Apply the $\\MessageStartupLatency$-$\\LinkBandwidth$ performance model to differentiate latency-dominated and bandwidth-dominated transfer regimes."
+            "answer": "The correct answer is C. The crossover is where startup equals transmission time: 1.5 µs × 50 GB/s = 75 KB. The 9.4 KB choice divides by 8 as if 50 GB/s were gigabits per second.",
+            "learning_objective": "Calculate the alpha-beta crossover message size."
           },
           {
             "question_type": "SHORT",
-            "question": "Given an InfiniBand fabric with startup latency $\\MessageStartupLatency = 1.5\\,\\MicroUnitPrefix\\text{s}$ and bandwidth $\\LinkBandwidth = 50\\text{ GB/s}$, calculate the crossover message size $\\LatencyBandwidthCrossoverSize$. Explain what architectural changes can reduce transfer time for messages below $\\LatencyBandwidthCrossoverSize$.",
-            "answer": "The crossover message size is calculated as $\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency \\cdot \\LinkBandwidth = 1.5\\,\\MicroUnitPrefix\\text{s} \\times 50\\text{ GB/s} = 75\\text{ KB}$. For messages smaller than $75\\text{ KB}$, transfer time is dominated by the fixed startup latency $\\MessageStartupLatency$ rather than link bandwidth. To reduce transfer time in this regime, architects must reduce $\\MessageStartupLatency$ by minimizing switch hop counts (such as using rail-optimized or flatter topologies), decreasing physical cable propagation distances, or reducing physical-layer FEC overhead, rather than increasing link bandwidth.",
-            "learning_objective": "Calculate the $\\MessageStartupLatency$-$\\LinkBandwidth$ crossover point and determine architectural strategies for latency-dominated transfers."
-          },
-          {
-            "question_type": "FILL",
-            "question": "On an RNIC that discards out-of-order arrivals rather than retaining them, ______ recovery retransmits from the missing sequence point after packet loss.",
-            "answer": "Go-Back-N. This recovery scheme retransmits from the missing packet, potentially repeating later data; other RNIC designs support more selective recovery.",
-            "learning_objective": "Identify the packet recovery mechanism used by RDMA over Converged Ethernet."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: InfiniBand and RoCEv2 achieve losslessness through identical mechanisms because both protocols expose the standard user-space Verbs API to the application.",
-            "answer": "False. InfiniBand normally prevents buffer-overflow loss through link-level credits. Many RoCE deployments instead combine PFC with congestion control, while PFC-free designs rely on stronger endpoint recovery. A shared Verbs API does not specify identical flow-control or recovery mechanisms.",
-            "learning_objective": "Compare hardware and link-layer losslessness mechanisms in InfiniBand and RoCEv2."
+            "question": "A Go-Back-N RNIC at 50 GB/s drops one packet 900 MB into a 1 GB transfer. Loss detection takes one 5 µs round trip. Roughly how much does it resend?",
+            "answer": "About 250 KB, at most 50 GB/s × 5 µs. It resends from the lost packet onward, everything sent before it learned of the loss, not the 900 MB already delivered. Check that you bounded the resend by detection delay.",
+            "learning_objective": "Calculate the Go-Back-N resend window after a packet loss."
           }
         ]
       }
@@ -243,64 +195,45 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Top-of-Rack switches, radix, and rack-level failure domains",
-            "Fat-tree (Clos) non-blocking topologies and scaling formulas",
-            "Rail-optimized topologies and same-rank latency dividends",
-            "Dragonfly and 3D Torus alternatives for specialized workloads"
+            "Rail-optimized traffic isolation",
+            "Oversubscription and cluster throughput",
+            "Torus bisection under AllToAll"
           ],
-          "question_strategy": "Evaluate topological trade-offs across fat-tree, rail-optimized, dragonfly, and torus architectures.",
-          "difficulty_progression": "Progress from Clos scaling formulas and oversubscription penalties to rail-optimized cabling dividends and torus trade-offs.",
-          "integration": "Connects switch hardware capacity to cluster-scale bisection bandwidth and collective scaling efficiency.",
-          "ranking_explanation": "Major architectural design section that determines physical cabling and switch costs."
+          "question_strategy": "An MCQ maps traffic to rails, a numeric SHORT prices oversubscription, and an MCQ diagnoses which pattern a torus cut limits.",
+          "difficulty_progression": "Recognition of rail isolation, then two-step throughput arithmetic, then regime comparison.",
+          "integration": "Revisits the traffic-metric map and the 3D parallelism placement from the bandwidth hierarchy.",
+          "ranking_explanation": "Bisection economics and traffic-matched wiring are the chapter's central design decisions."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A cluster designer builds a three-tier non-blocking fat-tree network using radix-64 switches ($\\SwitchRadix = 64$). What is the maximum number of hosts this fabric can support at 1:1 bisection bandwidth subscription, and how many total switches are required across all tiers?",
+            "question": "In a rail-optimized fabric, which traffic stays on a single rail's switch network?",
             "choices": [
-              "$2{,}048$ hosts and $128$ switches",
-              "$16{,}384$ hosts and $1{,}024$ switches",
-              "$65{,}536$ hosts and $5{,}120$ switches",
-              "$262{,}144$ hosts and $20{,}480$ switches"
+              "Tensor-parallel activations between GPUs inside one node",
+              "Expert routing between GPUs in different local slots",
+              "Pipeline handoffs that cross between local slot positions",
+              "Data-parallel gradients between same-slot GPUs across nodes"
             ],
-            "answer": "The correct answer is C. For a $\\SwitchRadix$-ary three-tier non-blocking fat-tree, the maximum host count is given by $\\FatTreeHostCount = \\SwitchRadix^3 / 4 = (64)^3 / 4 = 262{,}144 / 4 = 65{,}536$. The total switch count across core, aggregation, and edge tiers is $5\\SwitchRadix^2 / 4 = 5(4{,}096) / 4 = 5{,}120$ switches. The choice of 2,048 hosts matches a standalone two-tier fabric ($\\SwitchRadix^2/2$ hosts, which needs only $\\SwitchRadix + \\SwitchRadix/2 = 96$ switches), not a full three-tier fabric. The choices of 16,384 hosts and 262,144 hosts represent arithmetic miscalculations of the cubic Clos scaling formula.",
-            "learning_objective": "Calculate host capacity and switch count for multi-tier Clos fat-tree topologies."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "Why does a rail-optimized network topology significantly reduce synchronization latency for 3D-parallel training jobs compared to a standard uniform fat-tree?",
-            "choices": [
-              "It replaces optical fiber cables with liquid-cooled copper buses across all rows",
-              "It physically connects all GPUs of the same local rank (e.g., all GPU 0s) across server nodes to dedicated rail switches, allowing same-rail transfers within a leaf group to use a single switch hop",
-              "It eliminates the need for intra-node NVLink by routing all tensor-parallel traffic through Top-of-Rack switches",
-              "It dynamically routes all AllReduce packets through the GPU display engine to bypass PCIe contention"
-            ],
-            "answer": "The correct answer is B. In 3D-parallel LLM training, data-parallel AllReduce occurs exclusively between GPUs holding the same model shard (identical local ranks). Rail-optimized topologies dedicate separate switch planes (rails) to each GPU rank index, allowing same-rank transfers within a leaf group to complete in a single switch traversal; larger rails and cross-group transfers still traverse additional switches. The option mentioning liquid-cooled copper buses confuses physical packaging with network topology. The choice claiming it eliminates intra-node NVLink is incorrect because a fast local fabric remains advantageous for intra-node tensor parallelism. The option proposing routing packets through the GPU display engine is technically absurd.",
-            "learning_objective": "Analyze the structural design and latency benefits of rail-optimized network topologies."
+            "answer": "The correct answer is D. Rails cable each GPU slot to its own switch, and data-parallel replicas hold the same shard in the same slot, so their gradients stay on one rail. Tensor-parallel activations never reach the rails; they stay on the node's NVSwitch.",
+            "learning_objective": "Identify which traffic a rail-optimized topology isolates."
           },
           {
             "question_type": "SHORT",
-            "question": "A cluster operator considers saving capital expenditure by building a $4:1$ oversubscribed spine in a 1,024-GPU training cluster. Explain the quantitative and economic impact of this design on a 100 GB per GPU AllReduce collective during distributed training.",
-            "answer": "A $4:1$ oversubscribed spine reduces the available bisection capacity by a factor of four, from $25.6\\text{ TB/s}$ to $6.4\\text{ TB/s}$ in this example. The bandwidth-bound portion of an AllReduce crossing that cut can consequently take up to four times as long under saturation. The actual penalty depends on placement, collective algorithm, and overlap; the 100 GB payload alone does not establish a dollar loss. The economic comparison must include added accelerator waiting time alongside switch savings.",
-            "learning_objective": "Evaluate the performance and economic cost of network spine oversubscription on distributed collectives."
+            "question": "A workload spends 30% of each step communicating across a cut. A 4:1 oversubscribed spine stretches that communication 4×. What fraction of cluster throughput is lost?",
+            "answer": "About 47%. Relative throughput = 1 / (0.70 + 0.30 × 4) = 1 / 1.90 ≈ 0.53, because computation stays fixed while communication quadruples. Check that you stretched only the communication share, not the whole step.",
+            "learning_objective": "Calculate the throughput loss from an oversubscribed spine."
           },
           {
             "question_type": "MCQ",
-            "question": "Why did Google adopt a 3D torus topology for its TPU Pods, and what communication workload exposes the primary structural limitation of this topology?",
+            "question": "Which traffic is most likely to be limited by a 3D torus's narrow bisection?",
             "choices": [
-              "The 3D torus minimizes cabling cost and external switch hardware by leveraging direct neighbor-to-neighbor links that suit structured transformer collectives, but suffers high hop count ($\\mathcal{O}(\\TopologyEndpointCount^{1/3})$) and bisection congestion under irregular AllToAll traffic from Mixture-of-Experts (MoE) models",
-              "The 3D torus provides full non-blocking bisection bandwidth for random permutation traffic, but fails when running ring AllReduce due to cyclic buffer dependencies",
-              "The 3D torus eliminates Forward Error Correction requirements, but cannot support FP16 numerical precision",
-              "The 3D torus reduces power consumption by disabling physical link SerDes, but restricts cluster scale to 32 nodes"
+              "A ring AllReduce scheduled along each torus dimension",
+              "Tensor-parallel exchanges inside one node's NVLink domain",
+              "A pipeline handoff between neighboring stages on the grid",
+              "An MoE AllToAll among widely separated expert ranks"
             ],
-            "answer": "The correct answer is A. A 3D torus connects nodes directly to adjacent grid neighbors without external switches, offering low cabling cost and excellent locality for structured 2D/3D nearest-neighbor collectives (such as pipeline and data-parallel rings in standard transformers). However, global communication requires traversing the mesh diameter ($\\mathcal{O}(\\TopologyEndpointCount^{1/3})$ hops), and irregular AllToAll token routing in MoE models congests the limited bisection bandwidth ($\\TopologyEndpointCount^{2/3}$ scaling). The option claiming torus provides non-blocking bisection bandwidth contradicts the mesh bisection constraint. The choice regarding FEC and numerical precision confuses physical transport with numerical representations. The option claiming SerDes is disabled is physically impossible for high-speed interconnects.",
-            "learning_objective": "Compare 3D torus and fat-tree topologies across regular versus irregular collective communication patterns."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: In a data center network, aggregate bandwidth (the sum of all endpoint link rates) and bisection bandwidth ($\\BisectionBandwidth$) are identical metrics.",
-            "answer": "False. Aggregate bandwidth is the sum of all edge link capacities connected to servers, whereas bisection bandwidth ($\\BisectionBandwidth$) is the minimum capacity across any cut that divides the cluster into two equal halves. A star topology with 1,000 $400\\text{ Gb/s}$ endpoints has high aggregate bandwidth ($400\\text{ Tb/s}$), but its bisection bandwidth is constrained by the central switch's cross-sectional capacity, which may be significantly lower if oversubscribed.",
-            "learning_objective": "Distinguish aggregate edge bandwidth from bisection bandwidth in network topologies."
+            "answer": "The correct answer is D. An AllToAll sends much of its traffic between distant endpoints, driving it into the torus's narrow cut. A ring along each dimension moves data only between neighbors, so it leans little on the bisection.",
+            "learning_objective": "Analyze which traffic pattern a torus's bisection limits."
           }
         ]
       }
@@ -312,64 +245,45 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Priority Flow Control (PFC) mechanisms and congestion spreading",
-            "DCQCN (ECN-based) vs HPCC (INT-based) end-to-end congestion control",
-            "Adaptive routing and packet spraying vs static ECMP hashing",
-            "The incast problem, switch buffer overflow kinetics, and mitigations"
+            "Congestion spreading under PFC",
+            "Deadlock versus PFC storm",
+            "Incast buffer overflow time"
           ],
-          "question_strategy": "Evaluate dynamic fabric behaviors, congestion control protocols, and queue dynamics that govern tail latency.",
-          "difficulty_progression": "Progress from flow control failure modes (PFC cascades) to protocol comparisons (DCQCN vs HPCC) and buffer overflow kinetics.",
-          "integration": "Explains why theoretical bisection bandwidth degrades under realistic collective traffic without congestion control.",
-          "ranking_explanation": "Crucial operational section that addresses the primary causes of tail-latency spikes and cluster freezes."
+          "question_strategy": "A SHORT explains how PFC spreads congestion, an MCQ separates deadlock from a storm, and a numeric MCQ times an incast overflow.",
+          "difficulty_progression": "Explaining the mechanism, then diagnosing a failure, then net-rate arithmetic.",
+          "integration": "Returns to the BSP barrier and the RoCE PFC mechanism from Level 2.",
+          "ranking_explanation": "Lossless hazards and behavior under load decide whether provisioned bandwidth survives real traffic."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "In a RoCEv2 fabric, what is 'congestion spreading', which stalls victim flows, and what mechanism causes it?",
-            "choices": [
-              "Optical dispersion in fiber cables causing packet corruption across adjacent wavelength channels",
-              "High ambient temperatures in switch chassis causing SerDes circuits to throttle line rates across all ports",
-              "Software hypervisors duplicating tenant packets across multiple Virtual Functions",
-              "Priority Flow Control (PFC) PAUSE frames propagating upstream from a single congested egress port, filling upstream switch buffers and pausing unrelated flows that share those intermediate switches"
-            ],
-            "answer": "The correct answer is D. When a switch port experiences buffer buildup (e.g., from an incast burst), PFC emits PAUSE frames upstream to prevent packet loss. As upstream buffers fill with paused traffic, those switches in turn send PAUSE frames to their upstream neighbors. This backpressure cascade can propagate across multiple switch tiers, blocking unrelated traffic (victim flows) that happens to traverse the paused intermediate switches. The option citing optical dispersion confuses physical-layer fiber physics with link-layer flow control. The choice attributing slowdown to thermal SerDes throttling describes a hardware thermal response rather than network congestion. The option describing hypervisor packet duplication confuses virtualization routing with link backpressure.",
-            "learning_objective": "Analyze the mechanism and system risks of PFC congestion spreading in lossless Ethernet fabrics."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "How does High Precision Congestion Control (HPCC) achieve faster convergence and lower queue buildup during incast bursts compared to DCQCN?",
-            "choices": [
-              "HPCC drops all out-of-order packets at the edge switch and forces senders to switch to TCP cubic",
-              "HPCC uses In-Network Telemetry (INT) to append precise switch queue depth, link utilization, and timestamps to packet headers, allowing senders to estimate available capacity and adjust rates rapidly",
-              "HPCC disables Priority Flow Control and relies exclusively on application-level checkpointing to tolerate packet loss",
-              "HPCC increases switch buffer sizes to $10\\text{ GB}$ per port to eliminate the possibility of buffer overflows"
-            ],
-            "answer": "The correct answer is B. DCQCN relies on coarse, binary Explicit Congestion Notification (ECN) marking and reactive Congestion Notification Packets (CNP), requiring multiple RTTs to converge via heuristic multiplicative decrease. HPCC leverages In-Network Telemetry (INT) where programmable switch ASICs embed precise metadata (exact queue depth, link load, timestamps) directly into packet headers, enabling senders to estimate available capacity and adjust rates rapidly rather than infer congestion from binary marks alone. The choice stating HPCC drops packets and falls back to TCP cubic contradicts RDMA design principles. The option claiming PFC is disabled with reliance on checkpointing misrepresents congestion control. The option suggesting $10\\text{ GB}$ switch buffers is economically and physically infeasible on high-radix switch silicon.",
-            "learning_objective": "Compare telemetry-based end-to-end congestion control (HPCC) with binary ECN marking (DCQCN)."
-          },
-          {
             "question_type": "SHORT",
-            "question": "During a synchronized fan-in phase such as flat gradient aggregation, describe the physical conditions that create the 'incast problem' at a switch port, and calculate the time required to overflow a $32\\text{ MB}$ switch buffer when 256 GPUs each transmit at $50\\text{ GB/s}$ toward a single $50\\text{ GB/s}$ ($400\\text{ Gb/s}$) egress port.",
-            "answer": "Incast occurs during synchronized fan-in phases (flat aggregation or synchronized reads, not bandwidth-optimal ring AllReduce) when multiple senders simultaneously transmit line-rate traffic to a single destination or aggregation port. With 256 senders at $50\\text{ GB/s}$, the aggregate offered load is $256 \\times 50\\text{ GB/s} = 12.8\\text{ TB/s}$. The egress port drains data at $50\\text{ GB/s}$, resulting in a net buffer fill rate of $12.8\\text{ TB/s} - 0.05\\text{ TB/s} = 12.75\\text{ TB/s}$. The time to overflow a $32\\text{ MB}$ buffer is: $\\BufferOverflowTime = 32\\text{ MB} / 12.75\\text{ TB/s} \\approx 2.51\\,\\MicroUnitPrefix\\text{s}$. This microsecond-scale overflow instantly triggers PFC pause cascades or packet drops.",
-            "learning_objective": "Calculate buffer overflow time during many-to-one incast bursts and explain the underlying traffic dynamics."
+            "question": "PFC keeps a full port from dropping packets. Why can it still stall flows that never touch that port?",
+            "answer": "Each PAUSE moves the queue upstream: the paused switch fills and pauses its own senders, so backpressure climbs tier by tier onto unrelated links. Check that you traced the pause propagating upstream.",
+            "learning_objective": "Explain how PFC backpressure spreads congestion to unrelated flows."
           },
           {
             "question_type": "MCQ",
-            "question": "Why does packet spraying improve fabric bisection bandwidth utilization in InfiniBand networks, and why is standard Ethernet historically hesitant to use it?",
+            "question": "Traffic injection has stopped, yet a lossless class stays frozen until a watchdog drops packets. Which failure is this?",
             "choices": [
-              "Packet spraying distributes individual packets of an elephant flow across all available equal-cost paths to eliminate hash collisions; suitable InfiniBand implementations support this through routing and endpoint ordering mechanisms, whereas standard Ethernet avoids reordering due to the high software/NIC cost of reassembly",
-              "Packet spraying encrypts packets with unique keys across paths, which InfiniBand decrypts in hardware while Ethernet lacks AES accelerators",
-              "Packet spraying routes packets over wireless backup links, which Ethernet switches do not support",
-              "Packet spraying reduces packet header size from 40 bytes to 4 bytes, doubling Ethernet wire efficiency"
+              "A PFC storm sustained by one slow-draining receiver",
+              "An ECMP hash collision pinning flows to one link",
+              "A cyclic buffer dependency among full switch queues",
+              "An incast burst overflowing a single egress buffer"
             ],
-            "answer": "The correct answer is A. Packet spraying eliminates ECMP hot spots by distributing packets of a single elephant flow across multiple parallel paths. Suitable InfiniBand routing and endpoint implementations preserve the required ordering while using multiple paths; arbitrary packet spraying is not safe without that support. Standard Ethernet historically avoided packet spraying because out-of-order delivery triggers false packet loss assumptions in TCP or requires large on-chip reassembly buffers in RoCE NICs (prompting alternatives like flowlet switching or UEC next-gen transports). The option alleging encryption across paths confuses load balancing with cryptographic security. The choice mentioning wireless backup links is unrelated to data center fabrics. The option claiming header reduction from 40 to 4 bytes confuses routing with packet compression.",
-            "learning_objective": "Explain packet spraying load balancing and contrast transport-layer reordering requirements across InfiniBand and Ethernet."
+            "answer": "The correct answer is C. In a cyclic dependency each full queue waits on its paused successor, so no queue drains even after injection stops. A PFC storm differs because it ends when the slow drainer recovers.",
+            "learning_objective": "Distinguish a buffer-dependency deadlock from a PFC storm."
           },
           {
-            "question_type": "ORDER",
-            "question": "Place the following events in order to illustrate how an incast burst escalates into a cluster-wide PFC congestion storm in a RoCEv2 fabric:\n(1) The downstream switch buffer reaches its high-water mark and emits PFC PAUSE frames upstream\n(2) Upstream switches pause their transmission queues, causing their own ingress buffers to fill with traffic destined for other ports\n(3) Multiple GPU senders simultaneously initiate flat-aggregation transfers targeting a common aggregation node\n(4) Second-tier upstream switches emit PAUSE frames to unrelated sender nodes, freezing victim flows across the fabric\n(5) The common destination switch egress queue is oversubscribed by the combined line-rate traffic",
-            "answer": "The correct sequence is: (3) Multiple GPU senders simultaneously initiate flat-aggregation transfers targeting a common aggregation node -> (5) The common destination switch egress queue is oversubscribed by the combined line-rate traffic -> (1) The downstream switch buffer reaches its high-water mark and emits PFC PAUSE frames upstream -> (2) Upstream switches pause their transmission queues, causing their own ingress buffers to fill with traffic destined for other ports -> (4) Second-tier upstream switches emit PAUSE frames to unrelated sender nodes, freezing victim flows across the fabric.",
-            "learning_objective": "Order the escalation of link-layer backpressure from localized incast to cluster-wide PFC freeze."
+            "question_type": "MCQ",
+            "question": "256 senders each inject 50 GB/s toward one 50 GB/s egress port with a 32 MB buffer. Roughly how soon does the buffer overflow?",
+            "choices": [
+              "2.5 µs",
+              "20 µs",
+              "640 µs",
+              "5,100 µs"
+            ],
+            "answer": "The correct answer is A. The queue grows at arrivals minus service: 32 MB / (12.8 TB/s − 0.05 TB/s) ≈ 2.5 µs. The 640 µs choice divides by the egress rate alone, which is how long a full buffer takes to drain.",
+            "learning_objective": "Calculate incast buffer overflow time from arrival and service rates."
           }
         ]
       }
@@ -381,52 +295,19 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "GPU-to-GPU gradient bus and communication-computation overlap",
-            "Overlap limits for gradients computed at the end of backpropagation",
-            "NVIDIA DGX SuperPOD architecture (InfiniBand, rail-optimized, ConnectX)",
-            "Meta Grand Teton architecture (RoCEv2, multi-vendor Ethernet, PFC watchdogs)"
+            "InfiniBand versus RoCE production fabrics"
           ],
-          "question_strategy": "Examine production supercomputing deployments and case studies, contrasting end-to-end InfiniBand (SuperPOD) versus RoCEv2 (Grand Teton) implementations.",
-          "difficulty_progression": "Move from algorithmic overlap limits (the exposed last mile) to system-level case study trade-offs.",
-          "integration": "Integrates all lower levels into coherent production supercomputing clusters.",
-          "ranking_explanation": "Capstone engineering section showing real-world commercial and hyperscale implementations."
+          "question_strategy": "One SHORT contrasts where the two production fabrics obtain losslessness.",
+          "difficulty_progression": "A single comparison item for a short case-study section.",
+          "integration": "Revisits the credit-based flow control and PFC contrast from Level 2 in a production setting.",
+          "ranking_explanation": "The case studies integrate the five levels but add little new mechanism."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "In a 3D-parallel training architecture (combining Tensor, Pipeline, and Data Parallelism) across a cluster of 8-GPU nodes, how should each parallelism dimension be mapped to the network hierarchy to optimize communication efficiency?",
-            "choices": [
-              "Data Parallelism within the node over NVLink, Pipeline Parallelism across the leaf switches, and Tensor Parallelism across the core spine switches",
-              "Tensor Parallelism within the node over high-bandwidth NVLink, Pipeline Parallelism across immediate inter-node links, and Data Parallelism across the cluster fabric with backward-pass overlap",
-              "Tensor Parallelism across the multi-hop core network, Data Parallelism within the CPU socket, and Pipeline Parallelism over PCIe storage buses",
-              "All three parallelism dimensions mapped uniformly across all network tiers using round-robin flow allocation"
-            ],
-            "answer": "The correct answer is B. Tensor Parallelism requires continuous, low-latency all-gather/reduce-scatter of activations at every layer, making the ultra-high-bandwidth NVLink domain of a single node a preferred placement ($900\\text{ GB/s}$ aggregate bidirectional, or $450\\text{ GB/s}$ per direction). Pipeline Parallelism exchanges activations only at pipeline stage boundaries (point-to-point transfers), easily mapping across inter-node links. Data Parallelism exchanges full gradient tensors across all replicas, which can be overlapped with backward computation across the broader cluster fabric. The option placing Tensor Parallelism across spine switches adds inter-node transfer costs to fine-grained activation exchanges. The choice involving CPU sockets and PCIe storage buses misidentifies accelerator data paths. The option suggesting uniform round-robin mapping ignores the per-direction $9\\times$ bandwidth cliff between the local fabric and a single inter-node port.",
-            "learning_objective": "Design optimal mappings of 3D parallelism strategies onto the hierarchical network fabric."
-          },
-          {
             "question_type": "SHORT",
-            "question": "Why can communication-computation overlap not hide the last mile of the gradient exchange in distributed training, and what does that leave on the critical path?",
-            "answer": "During backpropagation, gradients are computed in reverse order, from the final layers to the first. Gradients computed early in the backward pass can overlap their AllReduce with the backward computation still to come. The gradients computed at the end of backpropagation have little computation left behind which to hide their transfer, so that last part of the exchange is exposed on the critical path and every GPU waits for it before the next step.",
-            "learning_objective": "Explain the fundamental limit of communication-computation overlap during backpropagation."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "What is the primary operational and architectural motivation for Meta adopting RoCEv2 over commodity Ethernet in its Grand Teton clusters rather than dedicated InfiniBand?",
-            "choices": [
-              "RoCEv2 provides lower physical-layer forward error correction latency than InfiniBand",
-              "Ethernet cabling is physically immune to transceiver symbol errors",
-              "Commodity Ethernet enables multi-vendor switch and optics sourcing, supply chain resilience, and unified management tooling with web serving infrastructure, despite requiring careful PFC and routing tuning",
-              "InfiniBand switches cannot support link rates exceeding $100\\text{ Gb/s}$"
-            ],
-            "answer": "The correct answer is C. Meta deployed 400G RoCEv2 clusters (such as Grand Teton for Llama 3) to leverage multi-vendor hardware availability (e.g., Arista, OCP switches), avoid proprietary hardware single-sourcing, and integrate network management into existing data-center monitoring stacks. The trade-off is higher operational complexity: tuning PFC watchdogs, collective routing, and congestion control to approximate InfiniBand's native hardware losslessness. The option claiming RoCEv2 has lower FEC latency is false, as physical signaling for equivalent line rates incurs a similar FEC latency overhead. The choice claiming Ethernet cabling is immune to symbol errors is physically inaccurate. The assertion that InfiniBand caps at $100\\text{ Gb/s}$ is false, as InfiniBand NDR operates at $400\\text{ Gb/s}$ and XDR at $800\\text{ Gb/s}$.",
-            "learning_objective": "Compare the architectural and operational trade-offs of deploying RoCEv2 Ethernet versus InfiniBand at hyperscale."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: An NVIDIA DGX SuperPOD scalable unit eliminates inter-node optical transceiver costs by connecting all 32 DGX nodes in the scalable unit using passive direct-attach copper cables to the core spine switches.",
-            "answer": "False. In the stated multi-rack, row-scale layout, paths to the spine exceed the representative passive DAC reach and require an appropriate active cable or optical medium. Reach depends on per-lane signaling, cable construction, connectors, and the actual path length; copper is not categorically prohibited by crossing a rack boundary.",
-            "learning_objective": "Analyze physical media placement in modular AI cluster architectures."
+            "question": "Meta accepted RoCE's congestion-tuning burden for its Grand Teton cluster. What did building on Ethernet buy it?",
+            "answer": "Multi-vendor switch supply and reuse of its front-end fleet's optics and management tooling, avoiding a separate InfiniBand island. Check that you named an operational benefit, not a speed advantage.",
+            "learning_objective": "Explain why Meta built its Grand Teton cluster on Ethernet."
           }
         ]
       }
@@ -438,46 +319,19 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "SR-IOV hardware NIC virtualization and Virtual Functions",
-            "DMA kernel bypass in virtualized environments",
-            "Traffic isolation using Virtual Lanes (VLs) and Traffic Classes",
-            "Preventing noisy-neighbor interference from storage checkpoints"
+            "SR-IOV bandwidth slices as hard ceilings"
           ],
-          "question_strategy": "Test concepts of hardware-assisted network virtualization, tenant isolation, and Quality of Service (QoS) mechanisms.",
-          "difficulty_progression": "Progress from SR-IOV architecture to multi-tenant QoS traffic isolation scenarios.",
-          "integration": "Shows how expensive physical clusters are safely shared across competing workloads without performance degradation.",
-          "ranking_explanation": "Essential operational mechanisms for multi-tenant and cloud AI infrastructure."
+          "question_strategy": "One TF targets the misconception that idle neighbors free a capped virtual function.",
+          "difficulty_progression": "A single misconception check for a short section.",
+          "integration": "Connects to RDMA's kernel bypass, which SR-IOV preserves for tenants.",
+          "ranking_explanation": "Sharing and isolation is a secondary concept with one crisp testable claim."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "How does Single Root I/O Virtualization (SR-IOV) enable near-bare-metal RDMA performance in multi-tenant cloud GPU environments?",
-            "choices": [
-              "It allows a physical NIC to present multiple independent Virtual Functions (VFs) directly to guest VMs or containers, bypassing the host hypervisor and OS kernel for DMA operations",
-              "It emulates a 10 GbE software NIC inside the KVM kernel module to buffer gradient bursts",
-              "It compresses tenant network streams using the host CPU's AVX-512 vector units before transmission",
-              "It dynamically converts InfiniBand packets into TCP/IP frames at the virtual switch layer"
-            ],
-            "answer": "The correct answer is A. SR-IOV allows a single physical PCIe NIC to instantiate multiple hardware-level Virtual Functions (VFs), each equipped with dedicated queue pairs, doorbell registers, and DMA channels. By assigning a VF directly to a virtual machine via PCIe passthrough, the guest OS initiates direct RDMA DMA transactions without hypervisor interception, achieving within a few percent of bare-metal performance. The choice describing 10 GbE software emulation introduces massive CPU overhead and high latency. The option suggesting CPU AVX-512 compression describes software payload processing rather than NIC hardware virtualization. The option proposing InfiniBand-to-TCP packet conversion violates RDMA kernel-bypass operation.",
-            "learning_objective": "Explain the hardware virtualization mechanism of SR-IOV and Virtual Functions in RDMA fabrics."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain how Virtual Lanes (VLs) in InfiniBand (or Traffic Classes in RoCEv2) reduce the impact of a multi-gigabyte storage checkpoint burst on the iteration time of an active distributed training job on a shared cluster.",
-            "answer": "InfiniBand virtual lanes maintain separate buffering and credit state, so a storage lane exhausting its credits need not block a gradient lane. Mapping traffic to separate lanes must be paired with arbitration and bandwidth policy because both still share the physical link. RoCE uses Ethernet traffic classes and configured QoS mechanisms for an analogous separation. These mechanisms reduce interference; they do not create additional capacity or guarantee zero queuing delay.",
-            "learning_objective": "Analyze traffic isolation and QoS mechanisms in multi-tenant ML networks."
-          },
-          {
             "question_type": "TF",
-            "question": "True or False: Configuring SR-IOV Virtual Functions (VFs) with strict bandwidth limits (such as capping each VF at $50\\text{ Gb/s}$ on a $400\\text{ Gb/s}$ NIC) allows a training job to dynamically burst up to $400\\text{ Gb/s}$ during AllReduce if other VFs on the host are idle.",
-            "answer": "False. When strict rate limiting or static bandwidth partitioning is configured on an SR-IOV Virtual Function at the hardware NIC level, the NIC hardware enforces a hard transmission ceiling. The tenant workload cannot exceed its allocated slice (e.g., $50\\text{ Gb/s}$), even if all other VFs on the physical port are completely idle, unless dynamic bandwidth-sharing policies (such as Enhanced Transmission Selection with excess credit sharing) are explicitly configured.",
-            "learning_objective": "Evaluate bandwidth partitioning and burst limitations in hardware-enforced NIC virtualization."
-          },
-          {
-            "question_type": "FILL",
-            "question": "In InfiniBand fabrics, traffic isolation is achieved using independent logical channels called ______, which maintain separate credit-based buffer management on the same physical link.",
-            "answer": "virtual lanes. Separate buffer and credit state isolate backpressure between traffic classes while sharing the physical link and its finite bandwidth.",
-            "learning_objective": "Identify the InfiniBand hardware mechanism used for traffic isolation and QoS."
+            "question": "True or False: A training job whose SR-IOV virtual function is capped at 50 Gb/s on a 400 Gb/s NIC can burst to line rate when other VFs sit idle.",
+            "answer": "False. A configured VF limit is a hard ceiling: it keeps neighbors from stealing bandwidth, but it also keeps the job from bursting past its slice.",
+            "learning_objective": "Explain why a configured VF bandwidth slice caps peak throughput."
           }
         ]
       }
@@ -489,58 +343,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Silent waste and economic impact of degraded transceivers",
-            "Hardware port counters as evidence (data, discards, symbol errors) correlated across layers",
-            "Silent degradation failure modes (speed negotiation, lane loss)",
-            "Benchmarking tools (ib_write_bw, ib_write_lat, all-pairs matrix) and systematic debug workflow"
+            "Silent degradation detection",
+            "Top-down debugging workflow"
           ],
-          "question_strategy": "Assess practical observability, hardware counter interpretation, and systematic troubleshooting sequences across the networking stack.",
-          "difficulty_progression": "Progress from counter interpretation and economic impact to step-by-step diagnostic ordering.",
-          "integration": "Connects physical telemetry with application-level training throughput and cost management.",
-          "ranking_explanation": "Critical operational knowledge required to maintain cluster health and avoid multi-thousand-dollar silent waste."
+          "question_strategy": "An MCQ asks which check exposes a link that stays up at half rate, then an ORDER reconstructs the triage sequence.",
+          "difficulty_progression": "Recognizing a detection signal, then sequencing the full workflow.",
+          "integration": "The triage order retraces the five-level model from the top down.",
+          "ranking_explanation": "Silent fabric waste is a primary concept, and the workflow is the chapter's operational procedure."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A training job has slowed by a few percent. On one link, the port counters show a rising symbol-error count, and its data counters show lower throughput than links serving comparable traffic. What does this counter evidence establish on its own?",
+            "question": "A link silently trained at HDR instead of NDR, halving its bandwidth. Which telemetry identifies that cause directly?",
             "choices": [
-              "The transceiver on that link is defective and must be replaced before the job resumes",
-              "The link is a candidate cause, to be confirmed by correlating its negotiated rate, lane state, and transport behavior with the job's slow collective",
-              "The fabric is congested, so PFC and ECN thresholds must be retuned",
-              "Nothing useful, because port counters cannot reflect training performance"
+              "Symbol-error counts read from the switch port counters",
+              "Negotiated link rate compared with the deployment baseline",
+              "PFC pause-frame counts on switches along the path",
+              "Link-down event counts on both ends of the link"
             ],
-            "answer": "The correct answer is B. Symbol errors and reduced data counts are evidence of a degrading signal on that link, but a counter alone does not identify a defective cable or transceiver. Correlating the counters with negotiated rate, lane state, and transport behavior, and checking that the link lies on the slow collective's path, narrows the cause. Replacing hardware on counter evidence alone skips that confirmation, retuning PFC and ECN assumes congestion that the symbol errors do not show, and dismissing the counters ignores the physical-layer evidence they carry.",
-            "learning_objective": "Interpret fabric port counters as evidence to correlate across layers rather than as a diagnosis."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain the concept of 'silent degradation' in an AI cluster fabric, give a concrete physical example of how it occurs, and describe its economic impact on a large synchronous training run.",
-            "answer": "Silent degradation occurs when a network link suffers severe bandwidth or latency degradation without failing completely or generating an explicit link-down alert. For example, a damaged connector pin or optical transceiver fault may cause a link to negotiate at HDR ($200\\text{ Gb/s}$) instead of NDR ($400\\text{ Gb/s}$), or silently drop from 4 physical lanes to 2. If the affected path limits a required collective transfer and extends its critical path, the participating workers can lose useful compute time while waiting. The chapter's assumed $2\\text{--}3\\%$ iteration slowdown illustrates the resulting GPU-hour and dollar cost over a month-long 1,024-GPU run; neither that slowdown nor its propagation to every worker follows from the link fault alone.",
-            "learning_objective": "Analyze silent network degradation and evaluate its economic impact on synchronous training."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "What is the primary purpose of constructing an 'All-Pairs Bandwidth Matrix' before launching a distributed training job?",
-            "choices": [
-              "To run point-to-point bandwidth benchmarks (such as `ib_write_bw`) across all node pairs and visualize a heatmap of underperforming node pairs that warrant investigation of paths and endpoints",
-              "To pre-allocate GPU memory buffers for all possible tensor-parallel communication patterns",
-              "To calculate the exact gradient loss trajectory of the neural network architecture",
-              "To calibrate the clock frequency of the CPU PCIe root complex"
-            ],
-            "answer": "The correct answer is A. An All-Pairs Bandwidth Matrix is generated by executing point-to-point RDMA throughput tests (e.g., using `ib_write_bw`) between every pair of nodes in a cluster allocation. The resulting heatmap identifies underperforming node pairs for investigation before a multi-week training job. Routing information and matched physical, transport, and endpoint telemetry are needed to distinguish a shared switch or cable problem from endpoint limitations; the matrix alone does not identify the failed component. The option proposing pre-allocation of GPU memory buffers describes a runtime memory pool task rather than network validation. The choice regarding gradient loss trajectory confuses training convergence with network testing. The option regarding CPU PCIe clock calibration is unrelated to cluster-wide network benchmarking.",
-            "learning_objective": "Apply all-pairs network benchmarking tools to detect fabric performance anomalies."
+            "answer": "The correct answer is B. The link stays up at HDR, so only its negotiated rate, checked against the NDR baseline, exposes the halving. Symbol errors signal a degrading wire, but they do not report the rate the link trained to.",
+            "learning_objective": "Identify the telemetry that reveals a link trained at reduced rate."
           },
           {
             "question_type": "ORDER",
-            "question": "Order the recommended diagnostic steps when investigating an unexpected slowdown in a multi-node GPU training job, moving from application symptoms down to physical causes:\n(1) Inspect switch PFC pause and ECN congestion counters along the network path\n(2) Run point-to-point RDMA bandwidth tests (`ib_write_bw`) between candidate nodes\n(3) Check GPU compute and SM utilization (using `nvidia-smi` or `dcgmi`)\n(4) Validate physical layer health by checking symbol errors and CRC discard counters\n(5) Enable NCCL debug logging (`NCCL_DEBUG=INFO`) to identify transport selection and detected topology",
-            "answer": "The correct sequence is: (3) Check GPU compute and SM utilization (using nvidia-smi or dcgmi) -> (5) Enable NCCL debug logging (NCCL_DEBUG=INFO) to identify transport selection and detected topology -> (2) Run point-to-point RDMA bandwidth tests (ib_write_bw) between candidate nodes -> (1) Inspect switch PFC pause and ECN congestion counters along the network path -> (4) Validate physical layer health by checking symbol errors and CRC discard counters.",
-            "learning_objective": "Order the systematic debugging workflow for distributed training network bottlenecks."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: In a healthy, properly configured lossless InfiniBand or RoCEv2 fabric, the `PortXmitDiscards` counter on switch ports should periodically increment under heavy AllReduce traffic to signal senders to back off.",
-            "answer": "False. Packet discards are not the intended congestion signal in a fabric configured to avoid overflow loss. Operators should investigate new discard increments, while checking the counter definition and interval. Credits, ECN, and configured PFC provide the normal flow-control and congestion signals; a historical nonzero counter alone does not diagnose an active fault.",
-            "learning_objective": "Evaluate error and discard counter baselines in lossless network fabrics."
+            "question": "Order the triage steps for a training job running slower than expected:\n(1) Check PFC and ECN counters on the path\n(2) Check GPU utilization against the step timeline\n(3) Check symbol errors and CRC counts\n(4) Run pairwise `ib_write_bw` tests between nodes\n(5) Inspect collective-library debug logs",
+            "answer": "The correct order is: (2) GPU utilization, (5) collective-library logs, (4) pairwise `ib_write_bw` tests, (1) PFC and ECN counters, (3) symbol and CRC errors. The search moves top down from application symptoms through transport to the physical wire, narrowing suspects before replacing hardware.",
+            "learning_objective": "Sequence the top-down fabric triage workflow."
           }
         ]
       }
@@ -552,52 +380,19 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Ultra Ethernet Consortium (UEC) transport and link-layer innovations",
-            "Switch ASIC density scaling (102.4 Tb/s) and topology flattening",
-            "Co-Packaged Optics (CPO) physical mechanics, power savings, and thermal limits",
-            "Disaggregated CXL memory fabrics and persistent physical limits"
+            "Spending switch capacity on radix to flatten topology"
           ],
-          "question_strategy": "Examine emerging architectural and physical innovations aimed at breaking the copper link budget and scaling boundaries.",
-          "difficulty_progression": "Progress from protocol convergence (UEC) to physical optics (CPO) and composable CXL memory architectures.",
-          "integration": "Shows how future hardware generations push past the physical walls of copper and power.",
-          "ranking_explanation": "Forward-looking technology section addressing long-term scaling constraints."
+          "question_strategy": "One FILL asks which switch property rises when capacity buys ports rather than port rate.",
+          "difficulty_progression": "A single application item linking new silicon to fat-tree scaling.",
+          "integration": "Revisits the fat-tree host-count formulas from Level 3.",
+          "ranking_explanation": "The durable lesson of new technologies is which physical bound they move."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "How does Co-Packaged Optics (CPO) physically reduce interconnect power consumption compared to traditional pluggable optical transceivers?",
-            "choices": [
-              "It replaces optical lasers with superconducting RF antennas that operate without electrical resistance",
-              "It integrates silicon photonics directly onto the processor or switch package substrate, shortening the electrical SerDes trace from centimeters to millimeters and eliminating power-hungry signal conditioning",
-              "It removes the need for fiber optic cables by transmitting data through free-space infrared beams inside the server rack",
-              "It downsamples 16-bit floating-point tensors to 1-bit integers directly inside the optical waveguide"
-            ],
-            "answer": "The correct answer is B. In traditional pluggable architectures, high-speed electrical signals must travel several centimeters across PCBs from the switch ASIC to the faceplate transceiver, requiring high-power SerDes equalization and retimers. Co-Packaged Optics (CPO) integrates silicon photonics chiplets directly onto the same substrate as the switch/compute ASIC, reducing the electrical trace to millimeters and saving approximately $50\\%$ of transceiver power (roughly $1.28\\text{ kW}$ per $51.2\\text{ Tb/s}$ switch). The option alleging superconducting RF antennas is science fiction. The choice proposing free-space infrared beams inside racks misidentifies guided optical fiber architectures. The option describing tensor downsampling inside waveguides confuses optical transmission with algorithmic quantization.",
-            "learning_objective": "Explain the physical mechanism and efficiency gains of Co-Packaged Optics."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "How does increasing switch ASIC capacity to $102.4\\text{ Tb/s}$ with $1.6\\text{ Tb/s}$ ports impact the topology and latency of a multi-thousand GPU cluster compared to building the same cluster with $400\\text{ Gb/s}$ switches?",
-            "answer": "A $102.4\\text{ Tb/s}$ ASIC offers aggregate capacity equivalent to 256 ports at $400\\text{ Gb/s}$, or 64 ports at $1.6\\text{ Tb/s}$. These are bandwidth equivalents, not automatically interchangeable physical port counts. A flatter topology becomes possible when usable radix, breakout support, endpoint rates, and placement permit it. Removing a tier then reduces switch traversals and optical links, but neither a two-tier design nor a halving of transceiver count follows from aggregate ASIC bandwidth alone.",
-            "learning_objective": "Analyze the topological and latency impact of higher-radix, next-generation switch silicon."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "What is the primary design goal of the Ultra Ethernet Consortium (UEC) transport specification for AI and HPC workloads?",
-            "choices": [
-              "To mandate standard TCP Reno congestion control across all high-performance computing clusters",
-              "To replace physical Ethernet cabling with proprietary wireless mesh interconnects",
-              "To develop an open, multi-vendor Ethernet transport featuring multi-path packet spraying, flexible packet ordering, and improved congestion control and recovery to reduce reliance on PFC",
-              "To deprecate GPU-to-GPU direct memory access in favor of host CPU centralized message queues"
-            ],
-            "answer": "The correct answer is C. Ultra Ethernet Transport combines multipath packet spraying, flexible ordering, congestion-control changes, and AI/HPC telemetry within an open Ethernet ecosystem. Its reliability goal is to bound the completion-time penalty of congestion and loss while reducing dependence on PFC. These design goals do not guarantee immunity from every congestion or recovery failure. TCP Reno and centralized host message queues do not describe this transport architecture.",
-            "learning_objective": "Evaluate the architecture and design goals of the Ultra Ethernet Consortium (UEC) specification."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Disaggregated composable architectures using CXL memory pooling eliminate the $\\MessageStartupLatency$-$\\LinkBandwidth$ communication costs between processors and remote memory pools.",
-            "answer": "False. While CXL memory pooling decouples compute and memory into composable resource pools with load/store semantics, cross-chassis memory access still traverses physical wires and switches. It remains governed by physical $\\MessageStartupLatency$-$\\LinkBandwidth$ latency and bandwidth constraints, SerDes power limits, and bisection capacity; disaggregation relocates the synchronization boundary rather than eliminating physical transfer costs.",
-            "learning_objective": "Evaluate physical communication limits in disaggregated and composable architectures."
+            "question_type": "FILL",
+            "question": "Spending a 102.4 Tb/s switch ASIC on four times as many 400G ports, rather than faster ports, raises its ____, which can remove a fat-tree tier.",
+            "answer": "radix. Two-tier fat-tree host count grows as radix squared over two, so more ports per switch let fewer tiers suffice. Also accepted: port count.",
+            "learning_objective": "Identify how spending switch capacity on ports flattens topology."
           }
         ]
       }
@@ -609,52 +404,39 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Bandwidth fallacy in the latency-dominated regime",
-            "Lossless RoCE versus InfiniBand: comparing complete transport stacks, not link rates",
-            "Oversubscription false economy in synchronous training",
-            "TCP benchmarking fallacies and adaptive routing limitations"
+            "Bandwidth upgrades for latency-bound messages",
+            "TCP benchmarks as fabric validation",
+            "Adaptive routing versus placement"
           ],
-          "question_strategy": "Challenge common misconceptions and operational fallacies in AI network design and validation.",
-          "difficulty_progression": "Progress from benchmark tool fallacies (iperf vs RDMA) to routing and oversubscription pitfalls.",
-          "integration": "Reinforces core analytical principles by exposing high-cost real-world engineering mistakes.",
-          "ranking_explanation": "Essential practical wisdom that prevents costly infrastructure procurement and operational errors."
+          "question_strategy": "A numeric MCQ tests the bandwidth fallacy, a TF the validation fallacy, and a SHORT the routing-versus-placement pitfall.",
+          "difficulty_progression": "Applying the alpha-beta model, then evaluating a validation claim, then analyzing a capacity limit.",
+          "integration": "Draws on the alpha-beta model, adaptive routing, and oversubscription from earlier levels.",
+          "ranking_explanation": "These three misconceptions most often waste fabric spending or hide real bottlenecks."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why is using standard TCP benchmark tools like `iperf` to validate an ML cluster network fabric considered a major operational fallacy?",
+            "question": "A 10 KB control message runs on a path with 1.5 µs startup latency. Upgrading from HDR (200 Gb/s) to NDR (400 Gb/s), how much does its transfer time drop?",
             "choices": [
-              "`iperf` measures the TCP path, whose throughput depends on host processing, offloads, and tuning; it does not validate the RDMA path exercised by distributed training",
-              "`iperf` only operates over wireless IEEE 802.11 interfaces and cannot bind to physical QSFP56 ports",
-              "`iperf` automatically enables InfiniBand credit-based flow control on standard Ethernet switches",
-              "`iperf` encrypts all network packets with 4096-bit RSA keys, causing false GPU thermal throttling"
+              "About 2%",
+              "About 10%",
+              "About 21%",
+              "About 50%"
             ],
-            "answer": "The correct answer is A. TCP and RDMA exercise different transport and host-processing paths, so a TCP benchmark cannot establish RDMA or collective performance. TCP throughput depends on host configuration and has no universal fixed ceiling. RDMA-specific tools such as `ib_write_bw` test the relevant data path; collective benchmarks then test synchronization and topology effects. The wireless-only and automatic InfiniBand flow-control claims are incorrect.",
-            "learning_objective": "Analyze why TCP benchmarks are inadequate for validating RDMA-based ML fabrics."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "An infrastructure team claims: 'Adaptive routing completely eliminates the need for topology-aware job placement in our GPU cluster.' Why is this assertion a critical pitfall?",
-            "choices": [
-              "Adaptive routing only functions when all GPU servers are manufactured by the same vendor",
-              "Adaptive routing disables link-layer CRC error checking on optical switches",
-              "Adaptive routing forces all AllReduce operations to execute sequentially across a single ring",
-              "Adaptive routing balances traffic across existing paths, but it cannot synthesize bisection bandwidth that does not exist if a job is split across an oversubscribed or constrained network boundary"
-            ],
-            "answer": "The correct answer is D. Adaptive routing can direct packets away from congested queues onto less loaded eligible paths, reducing imbalance from static hash collisions. However, it cannot generate physical bandwidth where none exists. For a tightly coupled 1,024-GPU job spanning two spine pods, a collective is limited by their boundary when its crossing traffic exceeds what the boundary can deliver within the communication budget. Adaptive routing can reduce path imbalance but cannot increase that capacity; topology-aware placement can reduce crossing traffic. Both must be evaluated against the actual collective schedule, and neither guarantees efficient delivery by itself. The choices claiming single-vendor restrictions, CRC disabling, or forced sequential ring execution are factually incorrect.",
-            "learning_objective": "Evaluate the complementary roles and limitations of adaptive routing versus topology-aware scheduling."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain why upgrading an InfiniBand fabric from HDR ($200\\text{ Gb/s}$) to NDR ($400\\text{ Gb/s}$) yields less than a $15\\%$ reduction in transfer time for a $10\\text{ KB}$ control message, and state the condition under which bandwidth upgrades deliver linear performance gains.",
-            "answer": "For a $10\\text{ KB}$ message, transfer time is governed by the $\\MessageStartupLatency$-$\\LinkBandwidth$ model ($\\PointToPointTransferTime(\\PointToPointMessageSize) = \\MessageStartupLatency + \\PointToPointMessageSize/\\LinkBandwidth$). With the same assumed $\\MessageStartupLatency = 1.5\\,\\MicroUnitPrefix\\text{s}$ on both paths, HDR takes $1.5 + 0.4 = 1.9\\,\\MicroUnitPrefix\\text{s}$ and NDR takes $1.5 + 0.2 = 1.7\\,\\MicroUnitPrefix\\text{s}$, a reduction of about $10.5\\%$. Startup contributes about $79\\%$ of the HDR total and $88\\%$ of the NDR total. Doubling bandwidth halves the transmission term while leaving startup unchanged. Bandwidth upgrades deliver near-linear speedups only in the bandwidth-dominated regime ($\\PointToPointMessageSize \\gg \\LatencyBandwidthCrossoverSize$), such as multi-megabyte to gigabyte gradient AllReduce transfers.",
-            "learning_objective": "Explain the diminishing returns of network bandwidth upgrades in latency-dominated regimes."
+            "answer": "The correct answer is B. Time falls from 1.5 + 0.4 = 1.9 µs to 1.5 + 0.2 = 1.7 µs, about 10%, because startup latency dominates. The 50% choice assumes time scales with bandwidth, which holds only far above the crossover.",
+            "learning_objective": "Calculate the payoff of a bandwidth upgrade for a latency-bound message."
           },
           {
             "question_type": "TF",
-            "question": "True or False: Lossless RoCEv2 Ethernet fabrics provide the exact same operational simplicity and fault immunity as InfiniBand fabrics because both support zero-packet-loss guarantees.",
-            "answer": "False. InfiniBand uses native credit-based flow control, while many RoCE deployments use Ethernet PFC with endpoint congestion control and recovery. PFC introduces pause-based storms and cyclic-dependency risks, but credits alone do not make InfiniBand immune to deadlock: routing and resource dependencies still matter. PFC-free RoCE designs make a different recovery trade-off.",
-            "learning_objective": "Compare operational risk and failure modes in lossless Ethernet versus InfiniBand."
+            "question": "True or False: A high iperf TCP throughput result validates a fabric's readiness for an RDMA training job.",
+            "answer": "False. iperf exercises the kernel TCP path, not the RDMA data path the job uses; validation needs RDMA tools such as perftest plus collective tests.",
+            "learning_objective": "Evaluate whether TCP benchmarks can validate an RDMA fabric."
+          },
+          {
+            "question_type": "SHORT",
+            "question": "A 1,024-GPU job spans two oversubscribed spine groups, and its collective crosses between them. Why can't adaptive routing alone restore collective time?",
+            "answer": "Adaptive routing only spreads traffic across existing paths; it adds no capacity. When crossing traffic exceeds the group-to-group links, every path is full, so only placement that reduces crossing traffic helps. Check that you separated imbalance from capacity.",
+            "learning_objective": "Analyze why adaptive routing cannot fix an oversubscribed cut."
           }
         ]
       }
@@ -664,7 +446,7 @@
       "section_title": "Summary",
       "quiz_data": {
         "quiz_needed": false,
-        "rationale": "Summary sections recap the chapter; the body and fallacy quizzes already test this material, and a quiz here would render after the chapter connection."
+        "rationale": "Summary sections recap the chapter; the body and fallacy quizzes already test this material."
       }
     }
   ]
