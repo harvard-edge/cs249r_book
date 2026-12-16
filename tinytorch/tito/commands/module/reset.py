@@ -7,7 +7,9 @@ Simple reset functionality:
 """
 
 import json
+import shutil
 from argparse import ArgumentParser, Namespace
+from datetime import datetime
 from typing import Optional
 
 from rich.panel import Panel
@@ -15,7 +17,7 @@ from rich.table import Table
 
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
-from ...core.modules import get_module_mapping, normalize_module_number
+from ...core.modules import get_module_mapping, normalize_module_number, student_notebook_path
 from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
 
@@ -100,6 +102,25 @@ class ModuleResetCommand(BaseCommand):
             console.print()
             return False
 
+    def _back_up_notebook(self, module_name: str) -> bool:
+        """Copy the student's notebook aside before a reset overwrites it. False if that failed.
+
+        The copy (tensor.ipynb.backup-<time>) sits next to the notebook; it doesn't end
+        in .ipynb, so nothing that looks for the module's notebook picks it up.
+        """
+        notebook = student_notebook_path(self.config.project_root, module_name)
+        if not notebook.exists():
+            return True
+        backup = notebook.with_name(f"{notebook.name}.backup-{datetime.now():%Y%m%d-%H%M%S}")
+        try:
+            shutil.copy2(notebook, backup)
+        except OSError as e:
+            self.console.print(f"[red]❌ Could not back up {notebook.name} ({e}); nothing was reset.[/red]")
+            return False
+        rel = backup.relative_to(self.config.project_root).as_posix()
+        self.console.print(f"[dim]💾 Your previous notebook is kept as {rel}[/dim]")
+        return True
+
     def _reset_single_module(self, module_number: str, exercise: bool = False) -> int:
         """Reset a single module by recreating notebook from src/."""
         console = self.console
@@ -122,6 +143,8 @@ class ModuleResetCommand(BaseCommand):
         console.print()
         console.print(f"[cyan]Resetting module {normalized}: {module_name}[/cyan]")
         console.print()
+        if not self._back_up_notebook(module_name):
+            return 1
 
         # Convert src/ to notebook in modules/
         tier = "student" if exercise else None
@@ -184,6 +207,9 @@ class ModuleResetCommand(BaseCommand):
             src_path = self.config.project_root / "src" / module_name
             if not src_path.exists():
                 console.print(f"[yellow]  ⚠ Source not found, skipping[/yellow]")
+                continue
+            if not self._back_up_notebook(module_name):
+                failed_modules.append(module_name)
                 continue
 
             success = convert_py_to_notebook(
@@ -269,7 +295,8 @@ class ModuleResetCommand(BaseCommand):
         # Handle --all (reset all modules)
         if getattr(args, 'all', False):
             if not args.force:
-                if not self._confirm_reset("This will reset ALL modules and clear all progress."):
+                if not self._confirm_reset("This will reset ALL modules and clear all progress.\n"
+                                       "Each current notebook is kept as a backup next to it."):
                     console.print("[cyan]Reset cancelled.[/cyan]")
                     return 0
             return self._reset_all_modules(exercise=exercise)
@@ -295,7 +322,8 @@ class ModuleResetCommand(BaseCommand):
 
         # Confirm reset
         if not args.force:
-            if not self._confirm_reset(f"This will reset module {normalized} ({module_name}) to its pristine state."):
+            if not self._confirm_reset(f"This will reset module {normalized} ({module_name}) to its pristine state.\n"
+                                       "Your current notebook is kept as a backup next to it."):
                 console.print("[cyan]Reset cancelled.[/cyan]")
                 return 0
 

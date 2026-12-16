@@ -2254,7 +2254,7 @@ if missing:
             "  [bold green]tito module view 01[/bold green]      - Open Module 01 notebook\n"
             "  [bold green]tito module resume 01[/bold green]    - Resume working on Module 01 (continue)\n"
             "  [bold green]tito module complete 01[/bold green]  - Complete Module 01 (test + export)\n"
-            "  [bold yellow]tito module reset 01[/bold yellow]    - Reset Module 01 to clean state (with backup)\n\n"
+            "  [bold yellow]tito module reset 01[/bold yellow]    - Reset Module 01 to clean state (keeps a backup copy)\n\n"
             "[bold]Smart Defaults:[/bold]\n"
             "  [bold]tito module resume[/bold]        - Resume last worked module\n"
             "  [bold]tito module complete[/bold]      - Complete current module\n"
