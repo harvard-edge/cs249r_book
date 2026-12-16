@@ -1333,11 +1333,12 @@ class ModuleWorkflowCommand(BaseCommand):
         env['PYTHONIOENCODING'] = 'utf-8'
 
         runner = """
-import json, linecache, re, sys
+import json, linecache, sys
 from pathlib import Path
 p = Path(sys.argv[1])  # the notebook: used as the filename in tracebacks
-MAGIC = str(p) + ' (magic)'  # filename for code run inside %time, %%capture, ...
-OURS = (str(p), MAGIC)
+MAGIC = str(p) + ' (magic'  # filenames for code run inside %time, %%capture, ...
+def ours(filename):
+    return filename == str(p) or filename.startswith(MAGIC)
 expected = set(json.loads(sys.argv[2]))
 seen = set()
 # notebook_code(), sent as UTF-8 bytes whatever this process's stdin encoding;
@@ -1346,37 +1347,45 @@ code = sys.stdin.buffer.read().decode('utf-8')
 
 # Magics and !shell lines arrive as get_ipython().run_line_magic(...) and the
 # like (see cell_as_python). In Jupyter %time, %timeit and %%capture run the
-# student's code, so it runs here once (timing options such as -n 10 dropped).
-# Every other magic and !shell line does nothing.
+# student's code, so it runs here once, as Jupyter would run it: through
+# IPython's transformer (it may hold magics too), options parsed by IPython,
+# errors raised. Every other magic and !shell line does nothing.
 ns = {'__name__': '__main__'}
-TIMEIT_OPTIONS = re.compile(r'^(?:\\s*-(?:[nrp]\\s*\\d+|[tcqo]))+\\s+')
-def _run_once(source):
-    try:  # a magic's code can hold magics too
-        from IPython.core.inputtransformer2 import TransformerManager
-        source = TransformerManager().transform_cell(source)
-    except ImportError:
+_magic_runs = 0
+def _run(source):
+    global _magic_runs
+    from IPython.core.inputtransformer2 import TransformerManager
+    source = TransformerManager().transform_cell(source)
+    _magic_runs += 1
+    name = f"{MAGIC} {_magic_runs})"  # one name per run, so a traceback quotes its own lines
+    linecache.cache[name] = (len(source), None, source.splitlines(True), name)
+    exec(compile(source, name, 'exec'), ns)
+def _timeit_statement(line):
+    from IPython.core.magic import Magics, magics_class
+    @magics_class
+    class _Options(Magics):
         pass
-    try:
-        compiled = compile(source, MAGIC, 'exec')
-    except SyntaxError:  # say so: silently skipping it could hide a failing test
-        print(f"⚠️  Could not run outside Jupyter, skipped: {source.strip()[:60]}", flush=True)
-        return
-    linecache.cache[MAGIC] = (len(source), None, source.splitlines(True), MAGIC)
-    exec(compiled, ns)
+    # The option spec of IPython's own %timeit (IPython/core/magics/execution.py).
+    return _Options(shell=None).parse_options(
+        line, 'n:r:tcp:qov:', posix=False, strict=False, preserve_non_opts=True)[1]
 class _QuietShell:
     def run_line_magic(self, name, line, *args, **kwargs):
-        if name in ('time', 'timeit'):
-            _run_once(TIMEIT_OPTIONS.sub('', line))
+        if name == 'time':
+            _run(line)
+        elif name == 'timeit':
+            _run(_timeit_statement(line))
     def run_cell_magic(self, name, line, cell, *args, **kwargs):
+        if name == 'timeit':
+            _run(_timeit_statement(line))  # %%timeit's line is its setup code
         if name in ('time', 'timeit', 'capture'):
-            _run_once(cell)
+            _run(cell)
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
 _shell = _QuietShell()
 ns['get_ipython'] = lambda: _shell
 
 def record_test(frame, event, arg):
-    if event == 'call' and frame.f_code.co_filename in OURS:
+    if event == 'call' and ours(frame.f_code.co_filename):
         seen.add(frame.f_code.co_name)
 # Tracebacks read source lines by filename; without this they quote lines of
 # the raw .ipynb JSON, not the student's code.
@@ -1386,9 +1395,11 @@ try:
     exec(compile(code, str(p), 'exec'), ns)
 except BaseException as exc:
     import traceback
-    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename in OURS]
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if ours(f.filename)]
     test = next((f.name for f in reversed(frames) if f.name.startswith('test_')), None)
     line = frames[-1].line.strip() if frames and frames[-1].line else ''
+    if isinstance(exc, SyntaxError) and exc.text:  # a magic's code that doesn't compile
+        line = exc.text.strip()
     reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     where = f" at `{line}`" if line else ''
     print(f"❌ {test or 'notebook code'}: {reason}{where}", flush=True)
