@@ -487,9 +487,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 return 1
 
         # Check if module notebook exists, create if not (or recreate if --exercise requested)
-        module_dir = self.config.project_root / "modules" / module_name
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_file = module_dir / f"{short_name}.ipynb"
+        notebook_file = student_notebook_path(self.config.project_root, module_name)
         if not notebook_file.exists() or exercise:
             # Create module from src/ using export
             src_dir = self.config.project_root / "src" / module_name
@@ -597,9 +595,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # Check for the notebook file itself, not just the directory: see the
         # matching comment in start_module for why directory-existence alone is
         # not a reliable signal that a notebook actually exists.
-        module_dir = self.config.project_root / "modules" / module_name
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_file = module_dir / f"{short_name}.ipynb"
+        notebook_file = student_notebook_path(self.config.project_root, module_name)
 
         if not notebook_file.exists():
             self.console.print(f"[yellow]⚠️  Module {normalized} not started yet[/yellow]")
@@ -911,8 +907,7 @@ class ModuleWorkflowCommand(BaseCommand):
 
             # Find the notebook file to open directly
             # Notebook uses short name (e.g., "tensor.ipynb" not "01_tensor.ipynb")
-            short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-            notebook_path = module_dir / f"{short_name}.ipynb"
+            notebook_path = student_notebook_path(self.config.project_root, module_name)
             if not notebook_path.exists():
                 # Fallback: look for any .ipynb file
                 notebooks = list(module_dir.glob("*.ipynb"))
@@ -1210,8 +1205,7 @@ class ModuleWorkflowCommand(BaseCommand):
             module_name = module_mapping[module_num]
 
             # Check if notebook exists
-            short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-            notebook_path = self.config.project_root / "modules" / module_name / f"{short_name}.ipynb"
+            notebook_path = student_notebook_path(self.config.project_root, module_name)
 
             if not notebook_path.exists():
                 console.print(f"  [dim]⏭️  Module {module_num}: {module_name} (no notebook)[/dim]")
@@ -1383,13 +1377,12 @@ class ModuleWorkflowCommand(BaseCommand):
         module complete for work the student never did.
         """
         project_root = self.config.project_root
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_path = project_root / "modules" / module_name / f"{short_name}.ipynb"
+        notebook_path = student_notebook_path(project_root, module_name)
 
         if not notebook_path.exists():
             module_num = module_name.split("_", 1)[0]
             error = (
-                f"Notebook not found: modules/{module_name}/{short_name}.ipynb "
+                f"Notebook not found: modules/{module_name}/{notebook_path.name} "
                 f"(run: tito module start {module_num})"
             )
             if verbose:
@@ -1736,8 +1729,7 @@ if missing:
         """
         import json
 
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_path = self.config.project_root / "modules" / module_name / f"{short_name}.ipynb"
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
         if not notebook_path.exists():
             return {'ok': True, 'error': None}
         try:
@@ -1773,8 +1765,7 @@ if missing:
         import re
 
         root = self.config.project_root
-        short_name = module_name.split("_", 1)[-1]
-        notebook_path = root / "modules" / module_name / f"{short_name}.ipynb"
+        notebook_path = student_notebook_path(root, module_name)
         source_path = root / "src" / module_name / f"{module_name}.py"
         try:
             reference = source_path.read_text(encoding="utf-8")
@@ -1836,9 +1827,9 @@ if missing:
             return 1
         target = contract["target"]
         root = self.config.project_root
-        short_name = module_name.split("_", 1)[-1]
-        notebook_path = root / "modules" / module_name / f"{short_name}.ipynb"
-        relative_target = Path(*target.split(".")).with_suffix(".py")
+        notebook_path = student_notebook_path(root, module_name)
+        from ..export_utils import export_file_path
+        relative_target = export_file_path(target, Path())
         destination = root / "tinytorch" / relative_target
         try:
             from nbdev.export import nb_export
