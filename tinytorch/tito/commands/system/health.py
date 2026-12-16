@@ -121,9 +121,9 @@ class HealthCommand(BaseCommand):
         nb_table.add_column("Detail", style="dim", width=35)
 
         # 1. Can we import the tinytorch package at all? Importing it also
-        # imports every export present, so a student's broken export (a syntax
-        # error, an exception at import) surfaces here as well; the export
-        # checks below name the file.
+        # imports the exports present; tinytorch/__init__.py tolerates an
+        # ImportError inside one, but other errors (a syntax error, an
+        # exception at import) surface here. The checks below name the file.
         try:
             import tinytorch
             nb_table.add_row(

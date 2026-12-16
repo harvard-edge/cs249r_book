@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from ..base import BaseCommand
-from ...core.progress import complete_command, read_progress, rebuild_order
+from ...core.progress import complete_command, empty_progress, read_progress, rebuild_order, save_progress
 
 class ResetCommand(BaseCommand):
     @property
@@ -262,17 +262,10 @@ class ResetCommand(BaseCommand):
         if args.backup:
             self._create_backup()
 
-        # Reset all data files
+        # Reset all data files; progress first, through the shared writer.
         tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-
-        # Reset progress.json
-        progress_file = tito_dir / "progress.json"
-        progress_file.write_text(json.dumps({
-            "version": "1.0",
-            "completed_modules": [],
-            "completion_dates": {}
-        }, indent=2), encoding='utf-8')
+        if not save_progress(self.config.project_root, empty_progress(), console):
+            return 1
 
         # Reset milestones.json
         milestones_file = tito_dir / "milestones.json"
@@ -290,7 +283,7 @@ class ResetCommand(BaseCommand):
 
         console.print(Panel(
             "[green]✅ All progress reset![/green]\n\n"
-            "You're ready to start fresh.\\n"
+            "You're ready to start fresh.\n"
             "Run: [cyan]tito module start 01[/cyan]",
             title="🔄 Reset Complete",
             border_style="green"
@@ -328,16 +321,8 @@ class ResetCommand(BaseCommand):
         if args.backup:
             self._create_backup()
 
-        # Reset progress.json
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-
-        progress_file = tito_dir / "progress.json"
-        progress_file.write_text(json.dumps({
-            "version": "1.0",
-            "completed_modules": [],
-            "completion_dates": {}
-        }, indent=2), encoding='utf-8')
+        if not save_progress(self.config.project_root, empty_progress(), console):
+            return 1
 
         console.print(Panel(
             "[green]✅ Module progress reset![/green]\n\n"

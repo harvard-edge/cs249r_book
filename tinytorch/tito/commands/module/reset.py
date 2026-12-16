@@ -133,8 +133,8 @@ class ModuleResetCommand(BaseCommand):
         if success:
             # Update progress tracking (remove from completed)
             if not self._update_progress_tracking(normalized, module_name):
-                console.print(f"[red]❌ Module {normalized}'s notebook was recreated, but it is still "
-                              "recorded complete.[/red]")
+                console.print(f"[red]❌ Module {normalized}'s notebook was recreated, but its progress "
+                              "record could not be updated.[/red]")
                 console.print("💡 Check that you can write to the .tito/ folder, then run this again.")
                 return 1
 
