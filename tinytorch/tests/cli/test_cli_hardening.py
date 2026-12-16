@@ -506,14 +506,18 @@ def test_module_reset_all_clears_progress(tmp_path):
 # The notebook runner (tito/core/notebook_runner.py), run directly
 # ---------------------------------------------------------------------------
 
-def _run_notebook(tmp_path, code, required_tests=()):
+def _run_notebook(tmp_path, code, required_tests=(), env=None, cells=None):
+    """Run code (or notebook cells, transformed as tito does) through the runner."""
     import json
     import subprocess
     from tito.core import notebook_runner
 
+    if cells is not None:
+        code = notebook_runner.notebook_code(
+            {"cells": [{"cell_type": "code", "source": cell} for cell in cells]})
     return subprocess.run(
         [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"), json.dumps(list(required_tests))],
-        input=code, capture_output=True, text=True, encoding="utf-8", timeout=60,
+        input=code, capture_output=True, text=True, encoding="utf-8", timeout=60, env=env,
     )
 
 
@@ -527,10 +531,75 @@ def test_notebook_runner_names_the_failing_test_and_line(tmp_path):
 def test_notebook_runner_fails_when_a_required_test_never_ran(tmp_path):
     result = _run_notebook(tmp_path, "def test_unit_x():\n    pass\n", ["test_unit_x"])
     assert result.returncode != 0
-    assert "Required inline tests did not run: test_unit_x" in result.stderr
+    assert "Required inline tests did not run: test_unit_x" in result.stdout
 
 
 def test_notebook_runner_keeps_titos_modules_out_of_the_students_imports(tmp_path):
     # tito/core/progress.py sits next to the runner; a student's `import progress` must not find it.
     result = _run_notebook(tmp_path, "import progress\n")
     assert result.returncode != 0 and "ModuleNotFoundError" in result.stdout
+
+
+RAN = "the Python in this cell ran"
+
+
+@pytest.mark.parametrize("cell, error", [
+    (f"%timeit pass\nassert False, '{RAN}'", "AssertionError"),          # Python beside a magic
+    (f"%%time\nassert False, '{RAN}'", "AssertionError"),                # magics that run their code
+    (f"%%capture\nassert False, '{RAN}'", "AssertionError"),
+    (f"%time assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit -n 1 -r 1 assert False, '{RAN}'", "AssertionError"),       # timing options
+    (f"%timeit -n1 -r1 -v result assert False, '{RAN}'", "AssertionError"),  # an option with a value
+    (f"%%timeit -n 1 -r 1 assert False, '{RAN}'\npass", "AssertionError"),  # %%timeit's setup line
+    (f"%%timeit -n 1 -r 1 x = 1\nassert x == 2, '{RAN}'", "AssertionError"),  # %%timeit's body
+    (f"%%capture\n%time x = 1\nassert False, '{RAN}'", "AssertionError"),  # a magic inside a magic
+    (f"%time raise SyntaxError('{RAN}')", "SyntaxError"),                 # the student's own SyntaxError
+    (f"%%capture\nif True print('{RAN}')", "SyntaxError"),               # a syntax error inside a magic
+])
+def test_notebook_runner_runs_magic_code_as_jupyter_does(tmp_path, cell, error):
+    result = _run_notebook(tmp_path, "", cells=["x = 0", cell])
+    assert result.returncode == 1, result
+    failure = [line for line in result.stdout.splitlines() if line.startswith("❌")]
+    assert len(failure) == 1 and f"{error}: " in failure[0] and RAN in failure[0], result.stdout
+
+
+@pytest.mark.parametrize("cell", ["import sys\nsys.exit(0)", "import sys\nsys.exit()",
+                                  "raise SystemExit", "raise KeyboardInterrupt"])
+def test_notebook_runner_fails_when_student_code_exits(tmp_path, cell):
+    result = _run_notebook(tmp_path, "", cells=['print("loading...", end="")', cell])
+    assert result.returncode == 1, result
+    assert any(line.startswith("❌ notebook code: ") for line in result.stdout.splitlines()), result.stdout
+
+
+def test_notebook_runner_keeps_the_project_on_the_path_under_safe_path(tmp_path):
+    """Under `python -P` the runner's folder isn't on sys.path, so it must not drop sys.path[0]."""
+    env = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH=str(tmp_path))
+    (tmp_path / "student_helper.py").write_text("VALUE = 1\n")
+    result = _run_notebook(tmp_path, "import student_helper\n", env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_module_reset_backups_never_overwrite_each_other(tmp_path):
+    import io
+    from tito.commands.module.reset import ModuleResetCommand
+
+    notebook = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
+    notebook.parent.mkdir(parents=True)
+    cmd = ModuleResetCommand(CLIConfig.from_project_root(tmp_path))
+    cmd.console = Console(file=io.StringIO())
+    for version in ("first", "second", "third"):  # all within one second
+        notebook.write_text(version)
+        assert cmd._back_up_notebook("01_tensor") is True
+    backups = sorted(p.read_text() for p in notebook.parent.glob("tensor.ipynb.backup-*"))
+    assert backups == ["first", "second", "third"]
+
+
+def test_kernel_listing_reports_a_missing_jupyter_as_not_installed(monkeypatch):
+    import subprocess
+    from tito.core import virtual_env_manager
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=1, stdout="", stderr="/venv/bin/python3: No module named jupyter"))
+    with pytest.raises(FileNotFoundError):
+        virtual_env_manager.list_kernelspecs()

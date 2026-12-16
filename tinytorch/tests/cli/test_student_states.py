@@ -200,7 +200,7 @@ def test_m6_syntax_error_in_course_source_is_not_blamed_on_the_student(started):
 
 
 def test_m6_notebook_magics_do_not_break_completion(started):
-    """Students add %timeit / !pip cells; tito runs the Python around them, not the magics."""
+    """Students add %timeit / !pip cells; tito runs them as Jupyter would, and runs no shell lines."""
     shell_marker = started.base / "shell-ran.txt"
     started.add_code_cell(f"%timeit Tensor([1, 2]) + Tensor([3, 4])\n!touch {shell_marker}")
     marker = started.base / "writefile-ran.txt"
@@ -221,19 +221,11 @@ def test_m6_notebook_magics_do_not_break_completion(started):
 RAN = "the Python in this cell ran"
 
 
+# Each magic case end to end once; the rest run against the runner directly in
+# test_cli_hardening.py (test_notebook_runner_runs_magic_code_as_jupyter_does).
 @pytest.mark.parametrize("cell, error", [
-    (f"%timeit pass\nassert False, '{RAN}'", "AssertionError"),          # Python beside a magic
-    (f"%%time\nassert False, '{RAN}'", "AssertionError"),                # magics that run their code
-    (f"%%capture\nassert False, '{RAN}'", "AssertionError"),
-    (f"%time assert False, '{RAN}'", "AssertionError"),
-    (f"%timeit assert False, '{RAN}'", "AssertionError"),
-    (f"%timeit -n 1 -r 1 assert False, '{RAN}'", "AssertionError"),       # timing options
-    (f"%timeit -n1 -r1 -v result assert False, '{RAN}'", "AssertionError"),  # an option with a value
-    (f"%%timeit -n 1 -r 1 assert False, '{RAN}'\npass", "AssertionError"),  # %%timeit's setup line
-    (f"%%timeit -n 1 -r 1 x = 1\nassert x == 2, '{RAN}'", "AssertionError"),  # %%timeit's body
-    (f"%%capture\n%time x = 1\nassert False, '{RAN}'", "AssertionError"),  # a magic inside a magic
-    (f"%time raise SyntaxError('{RAN}')", "SyntaxError"),                 # the student's own SyntaxError
-    (f"%%capture\nif True print('{RAN}')", "SyntaxError"),               # a syntax error inside a magic
+    (f"%%timeit -n 1 -r 1 x = 1\nassert x == 2, '{RAN}'", "AssertionError"),
+    (f"%%capture\nif True print('{RAN}')", "SyntaxError"),
 ])
 def test_m6_python_next_to_a_magic_still_runs(started, cell, error):
     started.add_code_cell(cell)
@@ -245,7 +237,8 @@ def test_m6_python_next_to_a_magic_still_runs(started, cell, error):
 
 
 @pytest.mark.parametrize("timing", ["%%timeit -n1 -r1 prediction = 42\nassert prediction == 42",
-                                    "%timeit -n1 -r1 prediction = 42"])
+                                    "%timeit -n1 -r1 prediction = 42",
+                                    "%%timeit -n1 -r1\n%time prediction = 42"])  # nested
 @pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "complete", "--all")])
 def test_m6_timeit_does_not_change_the_notebooks_variables(started, timing, args):
     """IPython times code inside a function: its assignments never reach the notebook."""
@@ -255,6 +248,17 @@ def test_m6_timeit_does_not_change_the_notebooks_variables(started, timing, args
     result = started.tito(*args)
     assert result.code != 0, result
     assert "BAD PREDICTION" in result.out, result
+    assert "01" not in _recorded(started)
+    assert_clean(result, allow_traceback=True)
+
+
+@pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "complete", "--all")])
+def test_m6_a_notebook_that_calls_sys_exit_is_not_complete(started, args):
+    """sys.exit(0) ends the run 'successfully'; it must not certify the module."""
+    started.add_code_cell('print("loading...", end="")\nimport sys\nsys.exit(0)')
+    result = started.tito(*args)
+    assert result.code != 0, result
+    assert "sys.exit(0)" in result.out, result
     assert "01" not in _recorded(started)
     assert_clean(result, allow_traceback=True)
 
@@ -494,14 +498,6 @@ def test_m15_corrupted_progress_is_kept_and_a_new_record_started(completed):
     assert "01" in _recorded(completed), "completing 01 again did not start a new record"
 
 
-def test_m15_unknown_module_ids_in_progress_are_ignored(completed):
-    completed.progress_file.write_text('{"completed_modules": ["01", "99", "\u00b2"]}', encoding="utf-8")
-    result = completed.tito("system", "health")
-    assert result.code == 0, result
-    assert "1/20" in result.out.replace(" ", ""), result
-    assert_clean(result)
-
-
 @pytest.mark.parametrize("record", [
     {"completed_modules": ["01", "99", "\u00b2"]},                     # unknown ids
     {"completed_modules": ["1"]},                                        # short form
@@ -561,12 +557,40 @@ def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed,
 
 def test_m15_module_reset_keeps_a_backup_of_the_students_notebook(completed):
     completed.add_code_cell("# my own notes, written by the student")
+    before = completed.notebook().read_bytes()
     result = completed.tito("module", "reset", "01", "--force")
     assert result.code == 0, result
     backups = list(completed.notebook().parent.glob("tensor.ipynb.backup-*"))
-    assert len(backups) == 1 and "my own notes" in backups[0].read_text(encoding="utf-8"), backups
+    assert len(backups) == 1 and backups[0].read_bytes() == before, backups
     assert "my own notes" not in completed.notebook().read_text(encoding="utf-8")
     assert_clean(result)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions, non-root")
+def test_m15_reset_all_changes_nothing_when_a_backup_fails(started):
+    folder = started.notebook().parent
+    folder.chmod(0o555)  # the backup can't be written next to the notebook
+    try:
+        result = started.tito("module", "reset", "--all", "--force")
+    finally:
+        folder.chmod(0o755)
+    assert result.code != 0 and "nothing was reset" in result.out, result
+    assert "01" in started.progress()["started_modules"], "progress was cleared"
+    assert not list((started.root / "modules").glob("02_*/*.ipynb")), "other notebooks were reset"
+    assert_clean(result)
+
+
+def test_m15_after_resetting_a_module_every_command_agrees_on_the_next_step(completed):
+    """A reset module is not 'last worked': status, health and resume must not send the student back to it."""
+    assert completed.tito("module", "start", "02", "--no-jupyter").code == 0
+    assert completed.tito("module", "reset", "02", "--force").code == 0
+    for args in (("module", "status"), ("system", "health")):
+        result = completed.tito(*args)
+        assert "Next: tito module start 02" in result.out, result
+        assert "complete 02" not in result.out, result
+    resume = completed.tito("module", "resume")  # no module worked on: it says so, launches nothing
+    assert "02 not started yet" not in resume.out and "Next: tito module start 02" in resume.out, resume
+    assert_clean(resume)
 
 
 def test_m15_resetting_all_progress_empties_the_record(completed):
