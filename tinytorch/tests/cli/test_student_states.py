@@ -209,6 +209,7 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     started.add_code_cell('note = """\n!not a shell line, just text\n"""\nassert note.startswith("\\n!")')
     started.add_code_cell("mixed = 41\n%timeit pass\nmixed += 1")  # Python and a magic in one cell
     started.add_code_cell("assert mixed == 42")
+    started.add_code_cell("%%timeit -n 1 -r 1 setup = 5\nassert setup == 5")  # setup line runs first
     result = started.tito("module", "complete", "01")
     assert result.code == 0, result
     assert "01" in _recorded(started)
@@ -226,6 +227,9 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     "%timeit -n 1 -r 1 assert False, 'the Python in this cell ran'",    # timing options
     "%%capture\n%time x = 1\nassert False, 'the Python in this cell ran'",  # a magic inside a magic
     "%time raise SyntaxError('the Python in this cell ran')",          # the student's own SyntaxError
+    "%timeit -n1 -r1 -v result assert False, 'the Python in this cell ran'",  # an option with a value
+    "%%timeit -n 1 -r 1 assert False, 'the Python in this cell ran'\npass",   # %%timeit's setup line
+    "%%capture\nif True print('the Python in this cell ran')",          # a syntax error inside a magic
 ])
 def test_m6_python_next_to_a_magic_still_runs(started, cell):
     started.add_code_cell(cell)
@@ -233,6 +237,16 @@ def test_m6_python_next_to_a_magic_still_runs(started, cell):
     assert result.code != 0, result
     assert "the Python in this cell ran" in result.out, result
     assert "default_exp" not in result.out, "the failure quoted the wrong line"
+    assert_clean(result, allow_traceback=True)
+
+
+def test_m6_a_failure_inside_a_magic_quotes_its_own_line(started):
+    started.add_code_cell("%%capture\ndef fails():\n    assert False, 'the failing line'")
+    started.add_code_cell("%%capture\nunrelated = 72\nfails()")
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "at `assert False, 'the failing line'`" in result.out, result
+    assert "unrelated = 72" not in result.out, result
     assert_clean(result, allow_traceback=True)
 
 
@@ -302,8 +316,10 @@ def test_m10_a_gap_in_earlier_modules_locks_later_ones(completed):
                  ("module", "start", "04", "--no-jupyter")):
         result = completed.tito(*args)
         assert result.code != 0, result
-        # complete names the first missing module; start's lock panel lists them all
-        assert "module 01 first" in result.out.lower() or "01_tensor" in result.out, result
+        if args[1] == "complete":  # names the first missing module
+            assert "module 01 first" in result.out.lower(), result
+        else:  # start's lock panel lists every missing module
+            assert "Missing Prerequisites" in result.out and "01_tensor" in result.out, result
         assert_clean(result)
     assert _recorded(completed) == ["02"]
     status = completed.tito("module", "status")
@@ -367,6 +383,20 @@ def test_m13_recorded_complete_but_export_missing_says_rebuild(completed):
     assert "tito module complete 01" in result.out, result
     assert not CORRUPT_WORDING.search(result.out), result
     assert_clean(result)
+
+
+def test_m13_started_module_with_its_notebook_deleted_recovers(completed):
+    """The folder is kept, the .ipynb is gone: the advice must lead somewhere that works."""
+    assert completed.tito("module", "start", "02", "--no-jupyter").code == 0
+    notebook = completed.root / "modules" / "02_activations" / "activations.ipynb"
+    notebook.unlink()
+    status = completed.tito("module", "status")
+    assert "Next: tito module start 02, then tito module complete 02" in status.out, status
+    for args in (("module", "start", "02", "--no-jupyter"), ("module", "complete", "02")):
+        step = completed.tito(*args)
+        assert step.code == 0, step
+        assert_clean(step)
+    assert notebook.exists() and _recorded(completed) == ["01", "02"]
 
 
 def test_m14_reset_keep_progress_then_following_healths_advice_recovers(completed):
@@ -503,7 +533,17 @@ def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed,
         tito_dir.chmod(0o755)
     assert result.code != 0, result
     assert "Could not save .tito/progress.json" in result.out, result
+    assert "successfully" not in result.out, result
     assert completed.progress_file.read_bytes() == before
+    assert_clean(result)
+
+
+def test_m15_resetting_all_progress_empties_the_record(completed):
+    # module reset --all regenerates every notebook (~1 min); its clearing step is
+    # covered by test_cli_hardening.py::test_module_reset_all_clears_progress.
+    result = completed.tito("package", "reset", "--force", "progress")
+    assert result.code == 0, result
+    assert _recorded(completed) == []
     assert_clean(result)
 
 

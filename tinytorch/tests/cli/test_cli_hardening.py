@@ -484,3 +484,19 @@ def test_list_kernelspecs_rejects_listings_that_are_not_a_kernel_table(monkeypat
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
     with pytest.raises(ValueError):
         list_kernelspecs()
+
+
+def test_module_reset_all_clears_progress(tmp_path):
+    """The clearing step of `tito module reset --all` (the full command rebuilds every notebook)."""
+    import io
+    import json
+    from tito.commands.module.reset import ModuleResetCommand
+
+    (tmp_path / ".tito").mkdir()
+    progress = tmp_path / ".tito" / "progress.json"
+    progress.write_text(json.dumps({"completed_modules": ["01", "02"], "started_modules": ["03"]}))
+    cmd = ModuleResetCommand(CLIConfig.from_project_root(tmp_path))
+    cmd.console = Console(file=io.StringIO())
+    assert cmd._clear_all_progress() is True
+    record = json.loads(progress.read_text())
+    assert record["completed_modules"] == [] and record["started_modules"] == []
