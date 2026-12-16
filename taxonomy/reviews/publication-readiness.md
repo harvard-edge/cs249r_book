@@ -1,5 +1,7 @@
 # Readiness of the prepared editorial draft
 
+> Historical review of the revision identified below. See the [current build and publication guide](../ARCHITECTURE.md#publishing) for the release procedure and [reference](../REFERENCE.md) for the current commands.
+
 Candidate: `0.4-draft`, canonical source SHA-256 `929e9eddc790630af71b5076f11c32f350fc623d6cdf8361641ad51407d34c4f`. This report concerns the working tree, not the preexisting Git index.
 
 The local editorial preparation is complete. The candidate can be reviewed for publication as an explicitly provisional draft. It is not a certified standard or an independently validated community reference. Nothing has been committed, pushed, or deployed.

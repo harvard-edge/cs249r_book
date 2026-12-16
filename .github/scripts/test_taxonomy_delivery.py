@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import yaml
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -17,6 +18,24 @@ SCRIPTS = Path(__file__).resolve().parent
 def write(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value, encoding="utf-8")
+
+
+@pytest.mark.parametrize("workflow", ["staffml-validate-dev", "staffml-validate-vault"])
+def test_staffml_builds_can_resolve_book_links(workflow):
+    """The vocabulary stands alone, but StaffML also resolves chapter titles."""
+    config = yaml.safe_load((SCRIPTS.parent / "workflows" / f"{workflow}.yml").read_text())
+    jobs = [
+        job["steps"]
+        for job in config["jobs"].values()
+        if any("vault build " in step.get("run", "") for step in job.get("steps", []))
+    ]
+    assert jobs
+    for steps in jobs:
+        checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+        paths = checkout.get("with", {}).get("sparse-checkout", "").splitlines()
+        if paths:
+            assert "/taxonomy/" in paths
+            assert "/books/vol[1-4]/[0-9][0-9]_*/*.qmd" in paths
 
 
 def test_relocate_resources(tmp_path):
@@ -118,6 +137,7 @@ def test_publish_isolated_subtree(tmp_path, monkeypatch, branch):
     }
     write(stage / manifest, json.dumps(metadata))
     with ZipFile(stage / "standalone-site.zip", "w") as bundle:
+        bundle.writestr("index.html", "portable explorer")
         bundle.write(stage / manifest, manifest)
         bundle.write(stage / download, download)
     digest = sha256((stage / "standalone-site.zip").read_bytes()).hexdigest()
@@ -139,6 +159,14 @@ def test_publish_isolated_subtree(tmp_path, monkeypatch, branch):
     write(stage / manifest, json.dumps(dict(metadata, content_revision="stale")))
     assert subprocess.run(command, check=False).returncode != 0
     write(stage / manifest, json.dumps(metadata))
+    # A new checksum alone cannot make a data-only archive a working site.
+    with ZipFile(stage / "standalone-site.zip", "w") as bundle:
+        bundle.write(stage / manifest, manifest)
+        bundle.write(stage / download, download)
+    digest = sha256((stage / "standalone-site.zip").read_bytes()).hexdigest()
+    write(stage / "standalone-site.zip.sha256", digest + "  standalone-site.zip\n")
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode and "Missing standalone explorer entry page" in result.stderr
     write(stage / "standalone-site.zip", "corruption")
     assert subprocess.run(command, check=False).returncode != 0
     assert published == git(tmp_path / "mirror", "rev-parse", branch)

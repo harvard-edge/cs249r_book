@@ -78,7 +78,7 @@ python3 taxonomy/reviews/structured-generation/verify.py
 
 The compiler checks the schema, identifiers, graph invariants, provenance consistency, and recorded coverage and agreement inputs. The build generates the public formats and downstream lookup data. Coverage and agreement commands recompute recorded judgments; they do not obtain new judgments or establish that a sample was independent of construction. The worked-example verifier checks its pinned baseline and review inventory, not the technical truth of its recommendations.
 
-Vocabulary changes must preserve the provenance chain. For corrections to existing draft records, use the public `binder/tools/audit/review_taxonomy.py` command described in [Maintaining the taxonomy](README.md#maintaining-the-taxonomy). Each accepted review records exact before/after content, sources and their support, rationale, reviewer identity and kind, and incident relationships. The command previews and validates before application, retains original files, and restores originals after ordinary write or validation failures. It is not a crash-atomic multi-file transaction.
+Vocabulary changes must preserve the provenance chain. For corrections to existing draft records, follow [Maintaining the taxonomy](REFERENCE.md#maintaining-the-taxonomy). Use `python3 -m mlsys_taxonomy review` in the standalone source directory or `python3 binder/tools/audit/review_taxonomy.py` from the repository root to check book passages as well. Each accepted review records exact before/after content, sources and their support, rationale, reviewer identity and kind, and incident relationships. The command previews and validates before application, retains original files, and restores originals after ordinary write or validation failures. It is not a crash-atomic multi-file transaction.
 
 This correction path replaces mandatory model-family agreement with accountable source-backed editorial decisions. Model assistance is optional; model agreement does not establish correctness. Historical campaigns keep their historical validation rules and evidence limitations. The same interface supports additions, moves, explicit splits and retirements, typed entry-term decisions, and draft version transitions; see the [maintenance operations](reviews/lifecycle.md). A separate command freezes versioned draft archives. Earlier private refresh scripts are not a required public maintenance interface.
 
@@ -132,6 +132,11 @@ The [editorial dispositions](reviews/dispositions.md) record compound-entry deci
 ## Publication and maintenance decisions
 
 An editorial draft may invite public review while clearly stating its limitations. Before proposing publication, an editor must inspect the final diff and rendered site, check downloadable formats and downstream identities, record unresolved decisions, and confirm that the public description matches the evidence. Publication is a separate approval; generating files does not authorize deployment.
+
+The current schema labels a draft `editorial-draft`, a release candidate
+`release-candidate`, and a reviewed standard `normative-release`. An earlier
+study charter used different wording for release candidates. The schema and
+the governance checks apply to current submissions.
 
 A reviewed release requires additional evidence: domain-expert review of contested meanings and relationships, human indexing and navigation trials with recorded methods, a checked standards claim, and a versioned archival record. These activities are not reported as completed. Earlier board sizes, model quorums, sampling thresholds, and source-independence formulas were project study designs; none is imposed by ANSI/NISO, ISO, or W3C.
 

@@ -63,7 +63,9 @@ Historical rules are preserved for replay and remain distinct from the everyday 
 
 `field_graph.py` and `framework.py` load and render the field. `visualization/explorer.py` places the shared HTML in `_workspace.qmd` inside a static page. Quarto includes the same workspace in its website. Both use `study.js`, `study.css` and the bundled graph library. The portable page embeds the compiled `framework-data.json` as inert JSON so local files can open without a web server. The Quarto page reads that file over HTTP.
 
-To exercise the extracted site offline, install `playwright==1.58.0`, run `python -m playwright install chromium`, then run `python tests/check_offline.py _build/site` from the taxonomy directory. The standalone workflow runs this test on the unpacked ZIP.
+Follow the [offline browser checks](REFERENCE.md#standalone-build-and-browser-tests)
+to test search, navigation and direct entry. Run them against the extracted ZIP
+to exercise exactly what a reader receives.
 
 The book adapter resolves stable IDs against the field and checks chapter selections, examples and quotations against the manuscript. A chapter may introduce a local example or a learning goal without creating a field concept. The chapter controls teaching order. The vocabulary controls field meanings and relationships. `books/config/taxonomy-scope.yml` records the intended emphases of the volumes. The book adapter never promotes a proposed match to human approval.
 
@@ -98,12 +100,57 @@ For a live release, the validation workflow reads the HTML chapters from the Pag
 
 The public URL is `/taxonomy/`. Only taxonomy publishers write this subtree. The landing site leaves it alone. Both destinations contain the book-aware explorer, `standalone-site.zip` and its checksum. The portable archive can also be hosted independently. The publisher checks revision agreement and download integrity, bundles the presentation assets under the taxonomy path and preserves previous release archives. The public site and live Pages deployment are the same destination.
 
+### Release checklist
+
+1. Start with the [book checks](REFERENCE.md#connections-to-the-book) and
+   run the standalone build in a separate directory. Rebuild after changing
+   the changelog. The first release entry supplies `downloads/changes.txt`.
+2. Push the reviewed commit to `dev`. Wait for **Taxonomy · Validate (Dev)**
+   and **Taxonomy · Preview (Dev)** on that commit. Check the
+   [preview](https://harvard-edge.github.io/cs249r_book_dev/taxonomy/)
+   in light and dark themes on a phone, a tablet and a desktop. Search for
+   a stable ID, open its subject and passage, inspect a matrix cell and
+   follow a connection in a volume map.
+3. After release approval, select **Taxonomy · Publish (Live)** on the
+   reviewed branch and enter `PUBLISH`. It checks the recent validation,
+   builds the selected commit against published chapters and replaces
+   only `taxonomy/` on Pages. This action leaves the books and landing page
+   in place.
+4. Compare the [live manifest](https://mlsysbook.ai/taxonomy/downloads/manifest.json)
+   with the intended vocabulary revision. Verify the standalone checksum,
+   open the extracted site offline, and test a published chapter link.
+   A successful preview alone cannot confirm publication.
+
+The packaging script adds localized assets to the rendered tree. Run it on
+a fresh copy of the Quarto output. Keep that copy separate from the build
+directory so a later render cannot pick up an old ZIP or asset directory.
+
+### Checking a rendered site
+
+With the repository root as your working directory, serve the Quarto output
+using `python3 -m http.server 8768 --bind 127.0.0.1 --directory site/_build`.
+Use the directory URL with its trailing slash. Run the checks in a second
+terminal with Playwright and Chromium installed. The layout check also
+requires Google Chrome.
+
+```sh
+url=http://127.0.0.1:8768/taxonomy/
+python3 site/scripts/check_taxonomy_ui.py "$url"
+python3 site/scripts/check_taxonomy_relationships.py "$url" --deep
+python3 site/scripts/check_concept_map_layout.py "${url}index.html"
+```
+
+Inspect the announcement, navigation and search at narrow widths. The
+relationship grid scrolls within its frame on a phone. The page itself
+should stay within the viewport. Open a populated cell and check that
+its statements describe the selected direction.
+
 ## Safe maintenance
 
 1. Edit vocabulary content through an accepted review; change code when the rules or representation change.
 2. Preserve identifiers, exact history, and old receipt interpretation. New reviews fingerprint the current implementation. Historical receipts keep their original digests. A historical replay and a comparison with today’s script digests answer different questions.
 3. Run the regression suite listed in `.github/workflows/taxonomy-validate-dev.yml`. Add a test for a changed invariant or failure path, not merely for a helper's implementation.
-4. Run `binder concepts check` and `binder concepts build --check`. Check StaffML after identity, home, or scope changes. Website changes additionally require rendered inspection. With the built site served locally, run `python3 site/scripts/check_taxonomy_ui.py <preview-url>` for browser interaction checks and `python3 site/scripts/check_concept_map_layout.py <preview-url>` for concept-map geometry and statement parity.
+4. Run `./binder/binder concepts build`, `./binder/binder concepts check` and `./binder/binder concepts build --check`. Check StaffML after identity, home, or scope changes. Website changes additionally require rendered inspection. Run the [browser checks](#checking-a-rendered-site) against the served site.
 5. Compare generated outputs for a behavior-preserving refactor. Changing file organization should not alter vocabulary meaning or public formats.
 
 Coverage is measured separately from pass/fail. A green suite does not imply every branch was exercised. Historical evaluation and release verification need their own fixtures and evidence; report their coverage separately from routine editorial operations.

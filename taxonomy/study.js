@@ -2730,11 +2730,36 @@
     }
   }
 
+  // Keep the book links accessible without covering the explorer on small screens.
+  // Leave other announcements, including deployment notices, in their original form.
+  function compactBookLinks(header) {
+    const links = header.querySelector('#quarto-announcement p:has(.mls-ann-line)');
+    if (!links) return;
+    const narrow = window.matchMedia('(max-width: 1199px), (max-height: 540px)');
+    const details = document.createElement('details');
+    details.className = 'bok-book-links';
+    const summary = document.createElement('summary');
+    summary.textContent = 'About the books';
+    details.append(summary);
+    const update = () => {
+      if (narrow.matches && !details.isConnected) {
+        links.replaceWith(details);
+        details.append(links);
+      } else if (!narrow.matches && details.isConnected) {
+        details.replaceWith(links);
+        details.open = false;
+      }
+    };
+    update();
+    narrow.addEventListener('change', update);
+  }
+
   function bind() {
     $('bok-entry-body').addEventListener('click', copyEntry);
     compact.addEventListener('change', placeSearch);
     const siteHeader = document.getElementById('quarto-header');
     if (siteHeader) {
+      compactBookLinks(siteHeader);
       const updateHeaderOffset = () => $('bok-root').style.setProperty('--bok-header-offset', `${siteHeader.getBoundingClientRect().height + 16}px`);
       updateHeaderOffset();
       new ResizeObserver(updateHeaderOffset).observe(siteHeader);
