@@ -19,7 +19,6 @@ from pathlib import Path
 from rich.panel import Panel
 
 from ..base import BaseCommand
-from ...core.modules import get_module_mapping
 
 
 class SystemResetCommand(BaseCommand):
@@ -66,8 +65,9 @@ class SystemResetCommand(BaseCommand):
                 "  • [bold]tinytorch/[/bold] - All exported module code (core, perf, olympics)\n"
                 + ("" if args.keep_progress else "  • [bold]Progress tracking[/bold] - Completion history\n") +
                 "\n"
-                "[dim]The src/ files remain untouched - you can rebuild everything with:[/dim]\n"
-                "  [cyan]tito module complete --all[/cyan]",
+                "[dim]The src/ files remain untouched. Your notebooks are removed, so you\n"
+                "start again from the first module with:[/dim]\n"
+                "  [cyan]tito module start 01[/cyan]",
                 title="🔄 System Reset",
                 border_style="red"
             ))
@@ -91,7 +91,6 @@ class SystemResetCommand(BaseCommand):
         modules_dir = project_root / "modules"
         modules_cleared = 0
         if modules_dir.exists():
-            module_mapping = get_module_mapping()
             for item in modules_dir.iterdir():
                 if item.is_dir() and item.name[0].isdigit():
                     try:
@@ -163,8 +162,8 @@ class SystemResetCommand(BaseCommand):
                 console.print(Panel(
                     f"[green]✅ Reset complete![/green]\n\n"
                     f"Cleared: {', '.join(summary) if summary else 'nothing to clear'}\n\n"
-                    "[dim]To rebuild the package:[/dim]\n"
-                    "  [cyan]tito module complete --all[/cyan]",
+                    "[dim]Start again from the first module:[/dim]\n"
+                    "  [cyan]tito module start 01[/cyan]",
                     title="🔄 System Reset Complete",
                     border_style="green"
                 ))

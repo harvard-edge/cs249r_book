@@ -166,27 +166,35 @@ class ResetCommand(BaseCommand):
         # Milestone 06 needs (#2229 follow-up).
         from ..export_utils import generated_export_files
         files_removed = 0
+        failures = 0
         for py_file in generated_export_files(self.config.project_root):
+            rel_path = py_file.relative_to(tinytorch_path).as_posix()
             try:
-                rel_path = py_file.relative_to(tinytorch_path)
-                reset_text.append(f"  🗑️  tinytorch/{rel_path}\n", style="red")
                 py_file.unlink()
+                reset_text.append(f"  🗑️  tinytorch/{rel_path}\n", style="red")
                 files_removed += 1
             except Exception as e:
-                reset_text.append(f"  ❌ Failed to remove {py_file}: {e}\n", style="red")
+                reset_text.append(f"  ❌ Could not remove tinytorch/{rel_path}: {e}\n", style="red")
+                failures += 1
 
         # Remove __pycache__ directories
         for pycache in tinytorch_path.rglob("__pycache__"):
             if pycache.is_dir():
                 reset_text.append(f"  🗑️  {pycache}/\n", style="red")
-                shutil.rmtree(pycache)
+                shutil.rmtree(pycache, ignore_errors=True)
 
         # Remove .pytest_cache if it exists
         pytest_cache = self.config.project_root / ".pytest_cache"
         if pytest_cache.exists():
             reset_text.append(f"  🗑️  .pytest_cache/\n", style="red")
-            shutil.rmtree(pytest_cache)
+            shutil.rmtree(pytest_cache, ignore_errors=True)
 
+        if failures:
+            reset_text.append(f"\n❌ Reset incomplete: {failures} generated file(s) could not be removed.\n",
+                              style="bold red")
+            reset_text.append("💡 Check the files' permissions, then run this again.\n", style="yellow")
+            console.print(Panel(reset_text, title="Reset Incomplete", border_style="red"))
+            return 1
         if files_removed > 0:
             reset_text.append(f"\n✅ Reset complete! Removed {files_removed} generated files.\n", style="bold green")
             reset_text.append("\n💡 Next steps:\n", style="bold yellow")
