@@ -307,28 +307,7 @@ class ModuleWorkflowCommand(BaseCommand):
             'reset',
             help='Reset module to clean state'
         )
-        reset_parser.add_argument(
-            'module_number',
-            nargs='?',
-            default=None,
-            help='Module number to reset (01, 02, etc.)'
-        )
-        reset_parser.add_argument(
-            '--all',
-            action='store_true',
-            help='Reset ALL modules to pristine state'
-        )
-        reset_parser.add_argument(
-            '--force',
-            action='store_true',
-            help='Skip confirmation prompts'
-        )
-        reset_parser.add_argument(
-            '--exercise', '--assignment',
-            action='store_true',
-            dest='exercise',
-            help='Reset to student exercise notebook with implementation stubs',
-        )
+        ModuleResetCommand(self.config).add_arguments(reset_parser)  # one definition of its flags
 
         # STATUS command - show progress
         status_parser = subparsers.add_parser(
