@@ -329,11 +329,11 @@ def _module_progress_to_int(module_value):
         return None
 
 
-def _load_completed_module_numbers() -> set:
+def _load_completed_module_numbers(project_root: Path = Path(".")) -> set:
     """Completed module numbers (ints) from the shared progress reader."""
     from ..core.progress import read_progress
 
-    return {int(mid) for mid in read_progress(Path("."))[0]["completed_modules"]}
+    return {int(mid) for mid in read_progress(project_root)[0]["completed_modules"]}
 
 
 def _required_modules_for(milestone: dict) -> list[int]:
@@ -1415,12 +1415,6 @@ class MilestoneCommand(BaseCommand):
         else:
             console.print(f"\n[bold cyan]🔍 Checking prerequisites for Milestone {milestone_id}...[/bold cyan]\n")
 
-            # Check module completion status using module workflow
-            from .module.workflow import ModuleWorkflowCommand
-
-            module_workflow = ModuleWorkflowCommand(self.config)
-            progress_data = module_workflow.get_progress_data()
-
             # Determine required modules based on what we're running
             # If running specific part(s), use per-part requirements if available
             # Otherwise use milestone-level requirements
@@ -1430,14 +1424,7 @@ class MilestoneCommand(BaseCommand):
                 required_modules.update(part_reqs)
             required_modules = sorted(required_modules)
 
-            completed_modules = progress_data.get('completed_modules', [])
-
-            # Convert completed to set of integers. Handles "01" and "01_tensor".
-            completed_set = {
-                module_num
-                for module_num in (_module_progress_to_int(m) for m in completed_modules)
-                if module_num is not None
-            }
+            completed_set = _load_completed_module_numbers(self.config.project_root)
             missing_modules = [m for m in required_modules if m not in completed_set]
 
             if missing_modules:
@@ -1480,7 +1467,7 @@ class MilestoneCommand(BaseCommand):
             for module_num in required_modules:
                 console.print(f"  [green]✓[/green] Module {module_num:02d} exports available")
 
-            _warn_on_stale_exports(console, module_workflow.config.project_root, required_modules)
+            _warn_on_stale_exports(console, self.config.project_root, required_modules)
 
             console.print(f"\n[green]✅ YOUR Tiny🔥Torch is ready![/green]\n")
 

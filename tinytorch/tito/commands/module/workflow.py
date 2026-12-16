@@ -533,11 +533,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # Check for milestone unlocks
         milestones = self._get_milestones_for_module(module_num)
         if milestones:
-            completed_nums = {
-                int(str(module).split("_", 1)[0])
-                for module in completed
-                if str(module).split("_", 1)[0].isdigit()
-            }
+            completed_nums = {int(mid) for mid in completed}
             for mid, mname, required in milestones:
                 if module_num in required:
                     modules_left = len([r for r in required if r not in completed_nums and r >= module_num])
@@ -2164,7 +2160,7 @@ if missing:
         prerequisites.
         """
         import json
-        from ..milestone import MILESTONE_SCRIPTS, _module_progress_to_int, _required_modules_for
+        from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
         # Check which milestones have been run successfully.
         milestones_file = self.config.project_root / ".tito" / "milestones.json"
@@ -2177,11 +2173,7 @@ if missing:
             except Exception:
                 pass
 
-        completed_set = {
-            module_num
-            for module_num in (_module_progress_to_int(m) for m in completed_modules)
-            if module_num is not None
-        }
+        completed_set = {int(mid) for mid in completed_modules}  # ids from the clean record
 
         result = []
         for mid, milestone in sorted(MILESTONE_SCRIPTS.items()):
@@ -2281,14 +2273,9 @@ if missing:
             import json
             from datetime import datetime
             from rich import box
-            from ..milestone import MILESTONE_SCRIPTS, _module_progress_to_int, _required_modules_for
+            from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
-            progress = self.get_progress_data()
-            completed = {
-                module_num
-                for module_num in (_module_progress_to_int(m) for m in progress.get("completed_modules", []))
-                if module_num is not None
-            }
+            completed = {int(mid) for mid in self.get_progress_data()["completed_modules"]}
 
             milestones_file = self.config.project_root / ".tito" / "milestones.json"
             milestones_file.parent.mkdir(parents=True, exist_ok=True)

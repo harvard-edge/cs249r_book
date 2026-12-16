@@ -18,6 +18,7 @@ from rich.table import Table
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
 from ...core.modules import get_module_mapping, normalize_module_number
+from ...core.progress import module_id, read_progress, save_progress
 
 
 class ModuleResetCommand(BaseCommand):
@@ -229,33 +230,16 @@ class ModuleResetCommand(BaseCommand):
             return 0
 
     def _update_progress_tracking(self, module_number: str, module_name: str) -> None:
-        """Remove module from completed progress in .tito/progress.json."""
-        console = self.console
-
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-        progress_file = tito_dir / "progress.json"
-
-        if progress_file.exists():
-            try:
-                with open(progress_file, "r", encoding='utf-8') as f:
-                    progress = json.load(f)
-
-                # Remove from completed and started modules
-                if "completed_modules" in progress:
-                    if module_number in progress["completed_modules"]:
-                        progress["completed_modules"].remove(module_number)
-
-                if "started_modules" in progress:
-                    if module_number in progress["started_modules"]:
-                        progress["started_modules"].remove(module_number)
-
-                progress["last_updated"] = datetime.now().isoformat()
-
-                with open(progress_file, "w", encoding='utf-8') as f:
-                    json.dump(progress, f, indent=2)
-            except Exception as e:
-                console.print(f"[dim]Could not update progress: {e}[/dim]")
+        """Remove the module from the started and completed lists in .tito/progress.json."""
+        root = self.config.project_root
+        record, problem = read_progress(root)
+        if problem:  # don't overwrite a record we could not read
+            self.console.print(f"[dim]Could not update progress: {problem}[/dim]")
+            return
+        mid = module_id(module_number)
+        for key in ("started_modules", "completed_modules"):
+            record[key] = [m for m in record[key] if m != mid]
+        save_progress(root, record, self.console)
 
     def _clear_all_progress(self) -> None:
         """Clear all progress tracking in .tito/ directory."""
