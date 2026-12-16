@@ -24,6 +24,7 @@ from ..export_utils import (
     convert_py_to_notebook,
     discover_modules,
     ensure_writable_target,
+    export_file_path,
     get_export_target,
     validate_notebook_integrity,
 )
@@ -269,7 +270,7 @@ class DevExportCommand(BaseCommand):
                 export_target = self._get_export_target(module_path)
                 notebook_name = notebook_path.name
                 target_display = (
-                    f"tinytorch/{export_target.replace('.', '/')}.py"
+                    export_file_path(export_target).as_posix()
                     if export_target != "unknown"
                     else "tinytorch/..."
                 )

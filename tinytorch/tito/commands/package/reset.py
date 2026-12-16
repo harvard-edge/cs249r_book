@@ -161,19 +161,19 @@ class ResetCommand(BaseCommand):
         reset_text = Text()
         reset_text.append("🗑️  Removing all exported files:\n", style="bold red")
 
-        # Remove only files the exporter writes (each src module's `#| default_exp`
-        # target). A blanket rglob also deleted tracked, hand-maintained files such
-        # as tinytorch/models/transformer.py, which Milestone 06 needs (2026-12-16).
+        # Remove only files the exporter wrote. A blanket rglob also deleted
+        # tracked, hand-written files such as tinytorch/models/transformer.py,
+        # which Milestone 06 needs (#2229 follow-up).
+        from ..export_utils import generated_export_files
         files_removed = 0
-        for py_file in self._generated_export_files(tinytorch_path):
-            if py_file.exists():
-                try:
-                    rel_path = py_file.relative_to(tinytorch_path)
-                    reset_text.append(f"  🗑️  tinytorch/{rel_path}\n", style="red")
-                    py_file.unlink()
-                    files_removed += 1
-                except Exception as e:
-                    reset_text.append(f"  ❌ Failed to remove {py_file}: {e}\n", style="red")
+        for py_file in generated_export_files(self.config.project_root):
+            try:
+                rel_path = py_file.relative_to(tinytorch_path)
+                reset_text.append(f"  🗑️  tinytorch/{rel_path}\n", style="red")
+                py_file.unlink()
+                files_removed += 1
+            except Exception as e:
+                reset_text.append(f"  ❌ Failed to remove {py_file}: {e}\n", style="red")
 
         # Remove __pycache__ directories
         for pycache in tinytorch_path.rglob("__pycache__"):
@@ -198,18 +198,6 @@ class ResetCommand(BaseCommand):
                               title="Nothing to Reset", border_style="yellow"))
 
         return 0
-
-    def _generated_export_files(self, tinytorch_path: Path) -> list:
-        """The package files `tito` generates from src/, one per module."""
-        from ..export_utils import discover_modules, get_export_target
-
-        src_dir = self.config.project_root / "src"
-        files = []
-        for module_name in discover_modules(src_dir):
-            target = get_export_target(src_dir / module_name)
-            if target != "unknown":
-                files.append(tinytorch_path.joinpath(*target.split(".")).with_suffix(".py"))
-        return files
 
     def _create_backup(self) -> Path:
         """Create timestamped backup of .tito folder."""
