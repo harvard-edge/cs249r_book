@@ -1,7 +1,6 @@
 """Learner-map contracts: provenance, aggregation, and repeatable generation."""
 
 import json
-from pathlib import Path
 import shutil
 
 import pytest
@@ -139,10 +138,13 @@ def test_chapter_subjects_and_node_links_have_independent_sources(curriculum, mo
     )
     payload = site / "framework-data.json"
     payload.write_text("{}")  # A previous build must never drive the new catalog.
-    monkeypatch.setattr(
-        "core.field_graph.field_artifacts",
-        lambda root, graph: {payload: json.dumps(field).encode()},
-    )
+
+    def compile_field(root, graph, *, passage_available=None):
+        # Local chapters should retain passages ahead of the deployed books.
+        assert passage_available is None
+        return {payload: json.dumps(field).encode()}
+
+    monkeypatch.setattr("core.field_graph.field_artifacts", compile_field)
     build(curriculum)
     manifest = json.loads((curriculum / "books/_build/concepts/chapters.json").read_text())
     assert manifest["vol1"]["01_intro"]["taxonomy_subjects"] == [

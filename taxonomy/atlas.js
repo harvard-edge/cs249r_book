@@ -13,7 +13,7 @@ window.MLSysVolume = (() => {
           "'": "&#39;",
         })[c],
     );
-  function init(catalog, openMap, focusNodes, saveSelection, traceStatement) {
+  function init(catalog, openMap, focusNodes, saveSelection, traceStatement, select) {
     let autoFocused = false;
     let data = null;
     const state = new URLSearchParams(location.hash.slice(1));
@@ -115,11 +115,16 @@ window.MLSysVolume = (() => {
         });
         context.querySelectorAll(".locate-concept").forEach((b) => {
           b.onclick = () => {
-            if (question?.contains(b)) traceStatement(example.edge);
-            else $("reset-view").click();
-            focusNodes([b.dataset.concept], null, true);
-            document.querySelector(".map-frame").scrollIntoView({ block: "nearest" });
-            const el = document.getElementById("concept-" + b.dataset.concept);
+            const id = b.dataset.concept;
+            if (question?.contains(b)) {
+              traceStatement(example.edge);
+              document.querySelector(".map-frame").scrollIntoView({ block: "nearest" });
+            } else {
+              $("concept-search").value = "";
+              select(id, true);
+            }
+            focusNodes([id], null, true);
+            const el = document.getElementById("concept-" + id);
             el?.classList.remove("located");
             void el?.getBoundingClientRect();
             el?.classList.add("located");

@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from ..concept_graph import PAGE_URL, SITE_DIR, ConceptGraphError
+from ..common import PAGE_URL, SITE_DIR, ConceptGraphError
 from .schema import get_enum_values, validate_https_url
 
 PREFIX = PAGE_URL

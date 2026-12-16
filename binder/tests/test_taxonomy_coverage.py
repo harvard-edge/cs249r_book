@@ -13,7 +13,12 @@ def repo(tmp_path):
     concepts = tmp_path / "taxonomy"
     (concepts / "coverage").mkdir(parents=True)
     (concepts / "taxonomy.yml").symlink_to(REPO_ROOT / "taxonomy/taxonomy.yml")
-    (tmp_path / "books").symlink_to(REPO_ROOT / "books")
+    # Resolve chapter references against the manuscripts. Keep books/_build
+    # in the fixture so the sample checklist cannot replace an author's report.
+    books = tmp_path / "books"
+    books.mkdir()
+    for volume in (REPO_ROOT / "books").glob("vol[1-4]"):
+        (books / volume.name).symlink_to(volume, target_is_directory=True)
     return tmp_path
 
 
@@ -39,7 +44,8 @@ def test_numbers_are_computed_and_weighted_by_sources(repo):
     assert summary["homed_pct"] == 66.7
     assert summary["weighted_covered_pct"] == 60.0
     assert report["errors"] == []
-    assert (repo / "books/_build/concepts/taxonomy-coverage.md").exists()
+    output = repo / "books/_build/concepts/taxonomy-coverage.md"
+    assert output.exists() and output.resolve().is_relative_to(repo.resolve())
 
 
 @pytest.mark.parametrize("topic,error", [

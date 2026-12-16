@@ -10,7 +10,7 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 from .legacy_policy import (
     _INTERNAL_LINEAGE_PREFIXES,
     BOOTSTRAP_GRANDFATHERED_ALIAS_EXCEPTIONS,

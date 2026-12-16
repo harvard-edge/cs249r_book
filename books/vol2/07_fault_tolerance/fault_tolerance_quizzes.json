@@ -2,10 +2,10 @@
   "metadata": {
     "source_file": "books/vol2/07_fault_tolerance/07_fault_tolerance.qmd",
     "schema_version": 2,
-    "generated_on": "2026-09-01",
-    "total_sections": 16,
+    "generated_on": "2026-12-14",
+    "total_sections": 17,
     "sections_with_quizzes": 15,
-    "sections_without_quizzes": 1
+    "sections_without_quizzes": 2
   },
   "sections": [
     {
@@ -15,32 +15,100 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Mathematical scaling of MTBF across large accelerator clusters",
-            "Soft-error FIT rates and the absolute necessity of ECC in high-density HBM"
+            "Synchronous fragility under one failed device"
           ],
-          "question_strategy": "Combine quantitative cluster MTBF calculations with reasoning about memory soft-error budgets.",
-          "difficulty_progression": "Begins with cluster MTBF and availability arithmetic, then moves to the HBM soft-error budget that makes ECC a precondition.",
-          "integration": "Links single-device MTTF to multi-device fleet failure cadence and sets the foundation for checkpoint scheduling and recovery pipelines.",
-          "ranking_explanation": "Tier 1 foundational section that establishes the mathematical and physical basis for why distributed ML systems must treat failure as continuous operation."
+          "question_strategy": "One MCQ asks why a single hung GPU stalls a synchronous job.",
+          "difficulty_progression": "A single Understand item that opens the chapter with a win.",
+          "integration": "Revisits synchronous tight coupling from the introduction in a failure setting.",
+          "ranking_explanation": "The barrier dependency is the reason every later recovery mechanism exists."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A production cluster operates 10,000 GPUs, where each individual GPU exhibits an independent MTTF of 50,000 hours and an availability of 99.99%. What is the resulting GPU-only cluster MTBF, and what is the probability that all 10,000 GPUs are simultaneously operational at any random instant?",
+            "question": "In a 10,000-GPU synchronous training job, one GPU hangs. Why does the whole job stop making progress?",
             "choices": [
-              "Cluster MTBF is 50 hours; simultaneous cluster availability is approximately 90.5%.",
-              "Cluster MTBF is 500 hours; simultaneous cluster availability is approximately 99.0%.",
-              "Cluster MTBF is 5.0 hours; simultaneous cluster availability is approximately 36.8%.",
-              "Cluster MTBF is 0.5 hours; simultaneous cluster availability is approximately 1.0%."
+              "Each collective waits for every rank in its process group",
+              "Every other worker must recompute the hung GPU's gradients",
+              "The remaining ranks must repeat their backward passes",
+              "Gradient traffic crosses the fabric's bisection on every step"
             ],
-            "answer": "The correct answer is C. The cluster MTBF scales inversely with component count: $\\SystemMtbf = \\ComponentMttf / \\DeviceCount = 50{,}000 / 10{,}000 = 5.0$ hours. The simultaneous availability follows the product of individual reliabilities: $\\SystemReliability = (0.9999)^{10{,}000} \\approx e^{-1} \\approx 0.368$ (36.8%). The 50-hour option incorrectly divides 50,000 by 1,000 instead of 10,000 and overestimates availability. The 500-hour and 0.5-hour options miscalculate the linear $1/\\DeviceCount$ scaling by one or two orders of magnitude.",
-            "learning_objective": "Calculate the system-level MTBF and availability scaling for large accelerator clusters."
+            "answer": "The correct answer is A. A synchronous collective cannot complete until every rank contributes, so one stalled device idles all its peers. Nobody recomputes or repeats work; its peers simply wait at the collective.",
+            "learning_objective": "Explain why one stalled device halts a synchronous training group.",
+            "prerequisites": [
+              {
+                "concept": "Synchronous collectives wait for every rank in the process group",
+                "taught_in": "sec-communication-collective-operations-collective-operations-collective-operation-vocabulary-fdc7"
+              },
+              {
+                "concept": "One stalled device halts a synchronous training group",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b"
+              },
+              {
+                "concept": "Bisection bandwidth (distractor)",
+                "taught_in": "sec-network-fabrics-topology"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "section_id": "#sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef",
+      "section_title": "The Mathematics of Inevitable Failure",
+      "quiz_data": {
+        "quiz_needed": true,
+        "rationale": {
+          "focus_areas": [
+            "System MTBF as component MTTF over N",
+            "Series composition with redundant components"
+          ],
+          "question_strategy": "A FILL item applies MTTF/N, then an MCQ asks why redundant supplies drop out of the cascade.",
+          "difficulty_progression": "One-step arithmetic first, then analysis of the composition rule.",
+          "integration": "Connects to the reliability gap from the introduction through the same series logic.",
+          "ranking_explanation": "Fleet failure rate is the chapter's first primary concept and sets every later budget."
+        },
+        "questions": [
+          {
+            "question_type": "FILL",
+            "question": "Under the GPU-only model, each GPU has a 50,000-hour MTTF. A 1,000-GPU synchronous job has a system MTBF of about ____ hours.",
+            "answer": "50. System MTBF is component MTTF divided by the number of required components: 50,000 h / 1,000 = 50 h.",
+            "learning_objective": "Calculate GPU-only system MTBF from component MTTF and count.",
+            "prerequisites": [
+              {
+                "concept": "MTTF versus system MTBF",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef"
+              },
+              {
+                "concept": "System MTBF equals component MTTF divided by component count",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef"
+              }
+            ]
           },
           {
-            "question_type": "SHORT",
-            "question": "Using an illustrative unprotected-memory soft-error rate of 250 FIT/Mbit and 80 GiB of HBM per device, explain why a 1,024-GPU training cluster needs ECC protection.",
-            "answer": "Using the chapter's 80 GiB device capacity gives about $7.04\\times10^8$ Mbit across 1,024 GPUs. Multiplying by 250 FIT/Mbit yields about $1.76\\times10^{11}$ FIT. Since 1 FIT is one event per billion hours, this is about 176 raw memory errors per hour, approximately one every 20 seconds. ECC corrects covered error patterns before they become application-visible; the residual job-interrupting and silent-corruption rates depend on the protection scheme, not the raw rate alone.",
-            "learning_objective": "Analyze why high-density memory subsystems dominate the soft-error failure budget in distributed ML clusters."
+            "question_type": "MCQ",
+            "question": "In the 10,000-GPU cascade, each node's six power supplies run in 4+2 redundancy. Why do the supplies add nothing to the per-GPU failure rate?",
+            "choices": [
+              "The six supplies share the node's electrical load",
+              "No single supply failure can stop the node",
+              "Shared node rates are divided across the node's eight GPUs",
+              "Supply MTTF exceeds the GPU's 50,000-hour MTTF"
+            ],
+            "answer": "The correct answer is B. Only components whose single failure stops the node enter the series sum, and the 4+2 set tolerates any two lost supplies. Dividing a shared rate across eight GPUs shrinks the per-GPU term but never makes it zero.",
+            "learning_objective": "Explain why redundant components drop out of a series failure sum.",
+            "prerequisites": [
+              {
+                "concept": "Series composition of failure rates",
+                "taught_in": "sec-fault-tolerance-reliability-quantitative-analysis"
+              },
+              {
+                "concept": "Redundant components drop out of the first-order series sum",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255"
+              },
+              {
+                "concept": "Prorating shared node rates across a node's GPUs",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255"
+              }
+            ]
           }
         ]
       }
@@ -52,32 +120,74 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Failure scope and the nesting of failure domains",
-            "Value-corrupting (Byzantine) failures versus fail-stop failures"
+            "Manifestation axis: value corruption versus gray failure",
+            "Scope axis: correlated failure domains"
           ],
-          "question_strategy": "Test the scope axis through blast-radius ordering and the manifestation axis through a silent, value-corrupting worker.",
-          "difficulty_progression": "Starts with ordering failure domains by blast radius, then classifies a live worker that sends corrupted gradients.",
-          "integration": "Prepares the persistence-based hardware response and the check-and-verify defenses that follow.",
-          "ranking_explanation": "Moved from the Failure Analysis quiz so each question renders after the section that teaches it."
+          "question_strategy": "One MCQ classifies a live worker sending wrong values; one MCQ asks which fault a rack placement under one power feed survives.",
+          "difficulty_progression": "Classification first, then applying scope to a placement decision.",
+          "integration": "Uses the series and parallel composition rules from the previous section.",
+          "ranking_explanation": "Manifestation and scope are the two axes whose errors cost the most in practice."
         },
         "questions": [
           {
-            "question_type": "ORDER",
-            "question": "Sequence the following failure domains in ascending order of their physical containment hierarchy and typical blast radius (from smallest number of affected GPUs to largest):\n(1) Top-of-rack (ToR) switch failure isolating 32–64 GPUs\n(2) Single GPU hardware lockup affecting 1 GPU\n(3) Multi-rack Power Distribution Unit (PDU) failure affecting 100–500 GPUs\n(4) Node-level power loss (a fault that exhausts a node's redundant PSUs) affecting 8 GPUs\n(5) Regional power grid disruption affecting all GPUs in a data center",
-            "answer": "The correct sequence is (2) -> (4) -> (1) -> (3) -> (5).\n- (2) Single GPU hardware lockup: Affects 1 GPU.\n- (4) Node-level power loss (redundant PSUs exhausted): Affects 8 GPUs.\n- (1) Top-of-rack (ToR) switch failure: Affects 32–64 GPUs.\n- (3) Multi-rack Power Distribution Unit (PDU) failure: Affects 100–500 GPUs.\n- (5) Regional power grid disruption: Affects all GPUs across the data center region.",
-            "learning_objective": "Classify infrastructure failure domains by hierarchical containment and blast radius."
+            "question_type": "MCQ",
+            "question": "A worker runs at normal speed and sends every gradient on schedule, but its gradients are wrong. On the manifestation axis, what failure is this?",
+            "choices": [
+              "Fail-stop",
+              "Degraded (gray failure)",
+              "Correlated",
+              "Value-corrupting"
+            ],
+            "answer": "The correct answer is D. A value-corrupting worker keeps participating while sending wrong results, so it passes every liveness check; Byzantine failure is the broader model of arbitrary behavior. A gray failure also passes liveness checks, but it shows up as slowness.",
+            "learning_objective": "Classify a live worker that sends wrong values by manifestation.",
+            "prerequisites": [
+              {
+                "concept": "Three-axis taxonomy: persistence, manifestation, scope",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c"
+              },
+              {
+                "concept": "Value-corrupting and Byzantine failures",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24"
+              },
+              {
+                "concept": "Gray failure",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c"
+              },
+              {
+                "concept": "Fail-stop failure",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failstop-failures-5cdd"
+              },
+              {
+                "concept": "Correlated failure as a scope term",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-correlated-failures-95e8"
+              }
+            ]
           },
           {
             "question_type": "MCQ",
-            "question": "During a distributed AllReduce operation, a single GPU rank experiences a silent bit flip in an exponent calculation. The rank does not crash, passes network timeouts, and contributes an anomalously large gradient to the collective average. How is this failure categorized, and what is its primary danger to the training run?",
+            "question": "Three serving replicas run in three different racks under one shared power feed. Which single fault does this placement survive?",
             "choices": [
-              "Byzantine failure; it silently poisons model weights and gradients while bypassing standard process-liveness and timeout detection.",
-              "Fail-stop failure; it immediately halts the AllReduce collective and triggers an automated container restart.",
-              "Transient network failure; it is automatically corrected by underlying InfiniBand packet retransmission protocols.",
-              "Benign gray failure; it is absorbed by stochastic gradient descent with zero impact on final convergence."
+              "An outage of their shared power domain",
+              "A bug in their shared driver version",
+              "A top-of-rack switch failure",
+              "A full data center region outage"
             ],
-            "answer": "The correct answer is A. This is a Byzantine failure because the defective component continues participating in collective communication while transmitting mathematically corrupted data, silently poisoning global model parameters without triggering fail-stop crash handlers. Categorizing this as a fail-stop failure is incorrect because fail-stop components cease operation and are caught by timeout mechanisms. Categorizing this as a transient packet loss error confuses network transport retries with silent arithmetic corruption. Categorizing this as a benign gray failure that self-corrects through stochastic gradient descent is incorrect because exponent bit flips can scale gradients by orders of magnitude, causing divergence or NaN collapse.",
-            "learning_objective": "Compare Byzantine failures and silent data corruption against fail-stop failures in synchronous distributed training."
+            "answer": "The correct answer is C. A top-of-rack switch isolates only its own rack, so the other two replicas keep serving. A power-domain outage takes all three down, because redundancy protects only against hazards whose domains the replicas span independently.",
+            "learning_objective": "Identify which fault a given replica placement survives.",
+            "prerequisites": [
+              {
+                "concept": "Failure domains and their nesting",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-correlated-failures-95e8"
+              },
+              {
+                "concept": "Redundancy protects only when replicas span independent domains for the hazard",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-correlated-failures-95e8"
+              },
+              {
+                "concept": "Software-version failure domain",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-correlated-failures-95e8"
+              }
+            ]
           }
         ]
       }
@@ -89,60 +199,39 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Fault persistence (transient, intermittent, permanent) and the fleet response each demands",
-            "Asymmetric vulnerability of IEEE 754 floating-point representations (sign vs exponent vs mantissa)",
-            "Fleet-scale fault rates: defective processors and memory errors as routine operating conditions",
-            "Permanent datapath defects (stuck-at faults) that corrupt results without crashing",
-            "Layered detection (ECC and CRC, screening, statistical checks, gray-failure detection)",
-            "Hardware lifecycle phases and the role of burn-in testing to filter infant mortality"
+            "Fault persistence and the fleet response"
           ],
-          "question_strategy": "Evaluate how physical faults surface as fleet symptoms and which detection layer and recovery action each one calls for.",
-          "difficulty_progression": "Starts with persistence classification, examines floating-point bit vulnerability, names gray failures, and analyzes stuck-at datapath faults.",
-          "integration": "Connects physical circuit defects to software-level gradient divergence, preparing students for fault injection and verification.",
-          "ranking_explanation": "Tier 1 technical section providing the foundational hardware taxonomy referenced throughout detection and recovery sections."
+          "question_strategy": "One MCQ maps an intermittent fault's evidence to drain-and-screen.",
+          "difficulty_progression": "A single Apply item on choosing the response from persistence evidence.",
+          "integration": "Builds on the persistence axis introduced in the failure taxonomy.",
+          "ranking_explanation": "Persistence decides retry, quarantine, or replacement, the operational core of the section."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A cluster node passes cold-boot diagnostics and memory tests during morning maintenance, but repeatedly produces incorrect matrix multiplication results under sustained thermal load during large-batch backward passes. What type of fault does this represent, and what is the appropriate operational response?",
+            "question": "A node crashes a job, passes a reboot test, then fails again under the next job's sustained load. What should the fleet do?",
             "choices": [
-              "Transient fault; retry the exact batch on the same node since the fault will disappear automatically.",
-              "Intermittent fault; collect runtime telemetry under load, quarantine the node, and replace or repair it rather than returning it directly to production.",
-              "Permanent stuck-at-0 fault; immediately discard all training checkpoints because the device cannot execute any instructions.",
-              "Software race condition; upgrade the host OS kernel and increase the AllReduce heartbeat timeout threshold."
+              "Drain it and readmit only after it passes stress screening",
+              "Retry the failed step and keep the node in service",
+              "Replace the component and restore from a pre-fault checkpoint",
+              "Retire it as a wear-out failure at end of life"
             ],
-            "answer": "The correct answer is B. The recurring load-dependent signature is consistent with an intermittent fault and warrants quarantine and tests under the conditions that exposed it. Passing a cold-boot test does not clear that risk. Thermal correlation alone does not exclude software or runtime defects; replay and telemetry must corroborate hardware attribution before repair or replacement. Retrying without validation risks recurring corruption.",
-            "learning_objective": "Classify hardware faults by their temporal signature and determine appropriate mitigation strategies."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Compare the impact of a single-bit flip in the sign bit versus a single-bit flip in the exponent bits of an IEEE 754 floating-point weight or gradient tensor during neural network training.",
-            "answer": "A sign-bit flip reverses the value, potentially changing the direction of an update. An exponent-bit flip can change its scale by orders of magnitude or create a nonfinite value, so it can be more damaging than a low mantissa-bit error. The effect depends on the original bit pattern, operation, and error masking; not every exponent error immediately causes divergence.",
-            "learning_objective": "Analyze the vulnerability of floating-point numerical representations to single-bit hardware upsets."
-          },
-          {
-            "question_type": "FILL",
-            "question": "A node that stays alive and keeps answering heartbeats but runs slowly or erratically, so that timeouts never fire, is said to suffer a ____ failure.",
-            "answer": "The correct answer is gray (a gray failure). Because the node never stops responding, fail-stop detection through heartbeats and timeouts cannot catch it; the fleet must detect it through straggler analysis and performance evidence instead.",
-            "learning_objective": "Identify failure modes that evade timeout-based detection and require performance-based evidence."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "How does a permanent stuck-at fault in a specialized accelerator's Tensor Core multiply-accumulate unit manifest differently during training compared to a traditional processor crash?",
-            "choices": [
-              "It causes an immediate kernel execution timeout that terminates the local process group within milliseconds.",
-              "It corrupts operating system page tables, forcing an immediate kernel panic and node reboot.",
-              "It triggers a PCIe bus reset that automatically redirects subsequent GEMM operations to host CPU memory.",
-              "It can produce repeatable incorrect values in computations using the defective datapath while the process remains alive."
-            ],
-            "answer": "The correct answer is D. A stuck-at datapath defect can repeatedly corrupt affected computations without raising a process exception. The visible effect depends on which instructions, values and lanes use the faulty circuit, and whether later operations mask the error. It need not affect every matrix multiplication or always cause divergence. The other choices incorrectly require a crash, bus reset or automatic CPU fallback.",
-            "learning_objective": "Compare the manifestation of permanent datapath faults in specialized accelerator matrix units against scalar processor faults."
-          },
-          {
-            "question_type": "TF",
-            "question": "Because electronic components exhibit a constant failure rate during their useful life phase under the exponential reliability model, cluster operators should assign newly delivered accelerator nodes directly to multi-week foundation model pretraining runs without prior burn-in testing.",
-            "answer": "False. Newly manufactured hardware can exhibit elevated early-life failure rates from manufacturing defects, marginal packaging, and assembly flaws. Operators screen new or repaired nodes under qualified stress procedures before assigning expensive long jobs. Temperature, voltage, duration, and acceptance criteria depend on the component and procedure; a generic burn-in duration is not an operating specification or a guarantee of later reliability.",
-            "learning_objective": "Evaluate the operational risks of bypassing burn-in screening for newly deployed accelerator hardware."
+            "answer": "The correct answer is A. A fault that returns under a specific load is intermittent, so the node stays suspect until it passes stress tests under that load. Replacement fits a permanent fault that repeats on every retry, which this node did not do.",
+            "learning_objective": "Choose the fleet response that matches an intermittent hardware fault.",
+            "prerequisites": [
+              {
+                "concept": "Intermittent versus permanent versus transient faults",
+                "taught_in": "sec-ft-fault-persistence-response"
+              },
+              {
+                "concept": "Drain, stress-test, and readmit an intermittent node",
+                "taught_in": "sec-ft-fault-persistence-response"
+              },
+              {
+                "concept": "Wear-out phase of the hazard curve (distractor)",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-bathtub-curve-hardware-lifecycle-7d8a"
+              }
+            ]
           }
         ]
       }
@@ -154,46 +243,60 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "SDC cumulative risk across 100,000+ GPU fleets and repeated collective reductions",
-            "Check-and-verify invariants: CRC digests, gradient checksums, redundant reductions",
-            "Why full modular redundancy (DMR/TMR) does not transfer to fleet training and how fleets spend redundancy selectively",
-            "Transition from fail-stop crash detection to Byzantine verification in training pipelines"
+            "Limits of ECC and CRC coverage",
+            "Selective verification versus full redundancy"
           ],
-          "question_strategy": "Test the mathematical inevitability of SDC at scale and evaluate concrete verification mechanisms.",
-          "difficulty_progression": "Calculates fleet SDC exposure, analyzes checksum verification mechanisms, contrasts safety-critical modular redundancy with fleet economics, and tests Byzantine principles.",
-          "integration": "Connects collective communication in distributed training to Byzantine fault tolerance.",
-          "ranking_explanation": "Tier 2 specialized section covering the critical check-and-verify paradigm for silent data corruption."
+          "question_strategy": "An MCQ shows why transport checks miss arithmetic errors; a SHORT item compares a hot spare with dual modular redundancy.",
+          "difficulty_progression": "Mechanism recognition first, then a cost and coverage comparison.",
+          "integration": "Extends the Byzantine manifestation from the failure taxonomy to concrete defenses.",
+          "ranking_explanation": "Silent data corruption verification is a primary concept that liveness checks cannot reach."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "In a 100,000-GPU training cluster where each device has an illustrative SDC probability of $10^{-6}$ per GPU-hour, what is the expected SDC exposure and failure cadence during continuous AllReduce training with 2-second step times?",
+            "question": "A rank computes a wrong local gradient, and AllReduce delivers it to every rank with no link error. Why does no transport check flag it?",
             "choices": [
-              "The cluster experiences roughly 55.6 GPU-hours of exposure per 2-second step, resulting in an expected SDC event approximately every 18,000 steps (every ~10 hours).",
-              "The cluster experiences an SDC event on every single step because 100,000 GPUs exceed the reliability threshold.",
-              "The cluster experiences an SDC event once every 1,000 days because $10^{-6}$ is negligible for 2-second steps.",
-              "The cluster experiences an SDC event exactly every 50,000 hours regardless of cluster size."
+              "CRCs verify transmitted bytes, not the arithmetic that produced them",
+              "AllReduce averaging dilutes one rank's error across all ranks",
+              "ECC corrects the flipped bit before the gradient leaves memory",
+              "Gradient clipping bounds the update a bad value can cause"
             ],
-            "answer": "The correct answer is A. For a 2-second step ($2/3600 = 1/1800$ hours), 100,000 GPUs accumulate $100{,}000 / 1800 \\approx 55.56$ GPU-hours of exposure per step. With an individual rate of $10^{-6}$ per GPU-hour, the probability of at least one SDC per step is $1 - (1 - 10^{-6})^{55.56} \\approx 5.56 \\times 10^{-5}$. The expected number of steps between SDC events is $1 / (5.56 \\times 10^{-5}) \\approx 18{,}000$ steps, which equals $18{,}000 \\times 2 / 3600 = 10$ hours. The single-step claim exaggerates probability by orders of magnitude. The 1,000-day and 50,000-hour options ignore the $100{,}000\\times$ fleet accumulation factor.",
-            "learning_objective": "Calculate how silent data corruption risk compounds across fleet-scale collective communication operations."
+            "answer": "The correct answer is A. Link CRCs and ECC protect stored and transmitted bits, so wrong values computed before transmission arrive intact and pass. Averaging does not remove the error; the corrupted contribution still enters every rank's reduced gradient.",
+            "learning_objective": "Explain why transport checksums miss arithmetic corruption.",
+            "prerequisites": [
+              {
+                "concept": "CRC and ECC protect stored and transmitted bits, not arithmetic",
+                "taught_in": "sec-ft-hardware-fault-detection-mitigation-8f7f"
+              },
+              {
+                "concept": "AllReduce reduces contributions without validating them",
+                "taught_in": "sec-ft-sdc-verification-fleet-scale"
+              },
+              {
+                "concept": "Gradient clipping does not reconstruct a correct gradient",
+                "taught_in": "sec-fault-tolerance-reliability-physics-silent-corruption-5d5d"
+              }
+            ]
           },
           {
             "question_type": "SHORT",
-            "question": "Explain what gradient checksums and redundant computation can each detect during AllReduce, and why checksums alone cannot establish the arithmetic correctness of every worker contribution.",
-            "answer": "Checksums can detect changed bytes in transport or storage, and digests of supposedly identical reduced buffers can expose disagreement. A worker can compute an incorrect gradient and then checksum those incorrect bytes successfully. Detecting that arithmetic fault requires independent recomputation, replay, invariants, or statistical evidence. Those checks can block suspect updates within their coverage; they are not a universal guarantee against arbitrary faulty workers.",
-            "learning_objective": "Design check-and-verify mechanisms to detect silent data corruption during distributed collective reductions."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Safety-critical embedded systems use dual or triple modular redundancy to detect or mask hardware faults. Explain why the same approach does not transfer to a 10,000-GPU training fleet, and describe how fleets spend redundancy instead.",
-            "answer": "Dual and triple modular redundancy run every computation two or three times, paying 100 or 200 percent hardware overhead so that a single wrong output is caught or outvoted within one control deadline. That price is reasonable for a small vehicle computer where one wrong output is dangerous. For fleet training it would double or triple the cost of the most expensive computation the organization runs, to guard against corruption events that arrive far less often than once per step and that rollback to a clean checkpoint can repair. Fleets therefore spend redundancy selectively: screening removes defective devices, cheap statistical checks run continuously, hot spares absorb drained nodes, and full recomputation is reserved for suspected corruption.",
-            "learning_objective": "Evaluate why full modular redundancy is uneconomic for fleet training and how selective redundancy replaces it."
-          },
-          {
-            "question_type": "FILL",
-            "question": "A component that remains active but sends arbitrary, corrupted, or conflicting data requires ____ fault tolerance reasoning rather than only fail-stop detection.",
-            "answer": "Byzantine. Such faults require explicit assumptions about faulty participants and independent validation; ordinary byte-integrity checks alone cannot prove that a local gradient was computed correctly.",
-            "learning_objective": "Apply Byzantine fault tolerance principles to protect parameter updates against silent data corruption."
+            "question": "Why do training fleets use a reactive hot spare with replay rather than dual modular redundancy against silent corruption?",
+            "answer": "Dual modular redundancy runs every computation twice, adding 100 percent compute. A hot spare costs one idle device per pool but catches only corruption that monitors and replay flag. Check that you named both overhead and coverage.",
+            "learning_objective": "Compare hot-spare verification with dual modular redundancy.",
+            "prerequisites": [
+              {
+                "concept": "Dual and triple modular redundancy overhead",
+                "taught_in": "sec-ft-sdc-verification-fleet-scale"
+              },
+              {
+                "concept": "Reactive hot spare with replay",
+                "taught_in": "sec-ft-sdc-verification-fleet-scale"
+              },
+              {
+                "concept": "Coverage trade-off of selective verification",
+                "taught_in": "sec-ft-sdc-verification-fleet-scale"
+              }
+            ]
           }
         ]
       }
@@ -205,46 +308,35 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Memory management bugs and accelerator memory leak accumulation dynamics",
-            "Concurrency failures: race conditions, deadlocks, and pipeline stalls in distributed training",
-            "Data pipeline silent bugs (token truncation, label masking) vs fail-stop syntax errors",
-            "Reliability evidence gates (boundary unit tests, integration replay, fault injection, restore drills) and the decisions each authorizes"
+            "Reliability tests tied to recovery decisions"
           ],
-          "question_strategy": "Test students on why software faults in ML systems are uniquely damaging due to silent gradient poisoning rather than explicit crashes.",
-          "difficulty_progression": "Examines GPU memory leak dynamics, contrasts concurrency failure modes, evaluates silent data loader bugs, and sequences the gates that should catch a preprocessing defect.",
-          "integration": "Bridges low-level memory allocation and pipeline synchronization to high-level training stability.",
-          "ranking_explanation": "Tier 1 section addressing software defects across frameworks, dependencies, and data loaders."
+          "question_strategy": "One MCQ asks which test separates a software or input defect from suspect hardware.",
+          "difficulty_progression": "A single Apply item choosing among the section's reliability gates.",
+          "integration": "Contrasts with the hardware fault responses of the two preceding sections.",
+          "ranking_explanation": "Deterministic replay is the gate that decides between repairing code and draining hardware."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why are GPU memory leaks in 70B+ parameter distributed training pipelines particularly destructive and difficult to diagnose compared to standard CPU memory leaks?",
+            "question": "A loss spike appears mid-run. Which reliability test shows whether it comes from the data and code or from the device?",
             "choices": [
-              "GPU memory is dynamically swapped to NVMe disk automatically, causing unpredictable I/O thrashing rather than out-of-memory errors.",
-              "GPU allocators immediately throw segmentation faults upon the first unreleased tensor, preventing any batch execution.",
-              "Accelerator memory is scarce (40–80 GB per device) and shared across weights, optimizer state, and activations; a small leak per batch gradually builds over hundreds of steps until triggering an un-checkpointed OOM crash mid-run.",
-              "GPU memory leaks only occur when using mixed-precision BF16 formats and disappear entirely when switching to FP32 weights."
+              "A boundary unit test of tokenizer limits",
+              "A checkpoint restore drill against the committed manifest",
+              "Deterministic replay of the batch on known-good hardware",
+              "A dependency rollback to the last known-good runtime"
             ],
-            "answer": "The correct answer is C. Model, gradient, optimizer, and activation state can leave little accelerator-memory headroom. Retaining a graph or tensor every step gradually consumes that headroom until allocation fails, potentially far from the leak’s origin. Changing precision affects capacity but does not fix the leak; ordinary device allocations do not automatically spill to disk.",
-            "learning_objective": "Analyze the accumulation mechanics and failure risks of accelerator memory leaks in distributed training."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Contrast a pipeline deadlock with a data race condition in distributed parallel training in terms of their system symptoms and impact on model convergence.",
-            "answer": "A deadlock prevents progress because stages wait on cyclic dependencies; utilization may be low or misleadingly high if communication kernels spin. A data race allows unsynchronized accesses to mutable state, producing timing-dependent results or corrupted updates while execution continues. Neither fault has a universal utilization percentage, so diagnosis requires progress counters, dependency traces, and correctness checks.",
-            "learning_objective": "Compare synchronization failure modes across distributed parallel training paradigms."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Justify why a silent data preprocessing defect (such as unintended prompt truncation or incorrect token masking) presents a much higher compute and financial risk than a syntax error that crashes on the first batch.",
-            "answer": "A syntax error usually stops execution early and gives direct feedback, limiting wasted work. A silent preprocessing defect can preserve valid shapes while changing the objective, allowing expensive training to continue before evaluation exposes the problem. The loss depends on when the defect is detected, which state or data it affected, and whether valid checkpoints permit recovery; it need not invalidate the entire run.",
-            "learning_objective": "Justify why silent software transformations in data pipelines present higher business and compute risk than fail-stop software errors."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "A preprocessing change silently truncates prompts and discards the system prompt. Sequence the reliability gates in the order that should catch the defect, from earliest and cheapest to the final proof that recovery works:\n(1) A fault-injection test showing that the resulting alert blocks publication or rolls back to a known-good state\n(2) A boundary unit test asserting that tokenizer limits, system prompts, and masks survive preprocessing\n(3) An integration replay that follows one recorded batch through loading, sharding, collation, and model input construction",
-            "answer": "The correct sequence is (2) -> (3) -> (1).\n- (2) The boundary unit test catches the tokenizer defect before any distributed execution.\n- (3) Integration replay confirms that batch shapes and metadata survive the full input path.\n- (1) Fault injection demonstrates that, if corruption does slip through, the detector fires and recovery satisfies its objectives before corrupted state commits.",
-            "learning_objective": "Design a layered software validation pipeline in which each gate exercises a specific invariant and authorizes a specific decision."
+            "answer": "The correct answer is C. Replaying the recorded batch on hardware known to be good shows whether the spike follows the input and code or the device. A boundary unit test runs before launch, so it cannot explain a spike that has already appeared.",
+            "learning_objective": "Select the test that separates software defects from hardware faults.",
+            "prerequisites": [
+              {
+                "concept": "Deterministic replay on known-good hardware separates software from hardware defects",
+                "taught_in": "sec-ft-software-fault-detection-prevention"
+              },
+              {
+                "concept": "Boundary unit test, restore drill, dependency rollback (distractors)",
+                "taught_in": "sec-ft-software-fault-detection-prevention"
+              }
+            ]
           }
         ]
       }
@@ -256,52 +348,33 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Failure cost by workload: allocation cost per hour, recoverable state, and recovery time",
-            "Expected cost per training run and the marginal investment criterion",
-            "Hot-spare break-even on the chapter's 10,000-GPU cluster",
-            "Scale reversing the verdict on the same protection"
+            "Fault-tolerance investment criterion"
           ],
-          "question_strategy": "An MCQ on the marginal investment criterion, an MCQ on why failure cost varies across workloads, a SHORT that works the hot-spare break-even from the section's own inputs, and a TF that targets the belief that a protection worth buying at one scale is worth buying at every scale.",
-          "difficulty_progression": "Investment criterion -> failure cost by workload -> quantitative break-even -> scale-dependent verdict.",
-          "integration": "Prices the failure rates of the hardware, silent-corruption, and software sections, and sets up the checkpoint interval as the same marginal balance applied to one decision variable.",
-          "ranking_explanation": "Tier 1: the section introduces the economic model that decides which fault-tolerance mechanisms the rest of the chapter should deploy."
+          "question_strategy": "One SHORT item applies the marginal criterion to the same hot spare at two scales.",
+          "difficulty_progression": "A single Apply item using the section's worked numbers.",
+          "integration": "Reuses the cascade's failure cadence and the GPU-only table's 8-GPU MTBF.",
+          "ranking_explanation": "The scale reversal is the section's central lesson about when protection pays."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "The expected cost of a training run is modeled as base compute, plus expected failures times the cost per failure, plus the cost of fault-tolerance mechanisms. Under this model, when does one more unit of fault-tolerance investment lower the total expected cost?",
-            "choices": [
-              "Whenever it reduces the expected number of failures, regardless of what it costs.",
-              "Whenever the cluster is large enough to fail several times per day.",
-              "While the reduction in expected failure cost it buys exceeds its own marginal cost.",
-              "Whenever total fault-tolerance spending stays below the base compute cost of the run."
-            ],
-            "answer": "The correct answer is C. The investment criterion compares the marginal cost of protection with the marginal reduction in expected failure cost; additional protection pays while the second exceeds the first. Reducing failures at any price ignores that protection itself adds cost, and a large, frequently failing cluster usually satisfies the criterion but does not define it. Comparing protection with base compute is not the test, because base compute is held fixed.",
-            "learning_objective": "Apply the marginal investment criterion to decide whether an added fault-tolerance mechanism lowers expected run cost."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "A 175B-parameter language model trains on 10,000 GPUs at about \\$2 per GPU-hour, and a ViT-Large model trains for two days on a much smaller allocation. Both checkpoint once a day. Why can one failure cost the language model run roughly \\$0.5M of compute but the vision run only tens of thousands of dollars?",
-            "choices": [
-              "Each GPU in the language model run fails more often, so every failure destroys more work.",
-              "Lost progress is priced by what the allocation costs per hour and how much state must be recovered, so up to a day of rework on a 10,000-GPU allocation costs about \\$0.5M while a smaller allocation loses far less per day.",
-              "Vision checkpoints are larger than language model checkpoints, which shortens vision recovery.",
-              "Vision runs carry no state beyond their weights, so they can resume from any data position at no cost."
-            ],
-            "answer": "The correct answer is B. At 10,000 GPUs and about \\$2 per GPU-hour, a day of lost progress costs about \\$0.5M before schedule delay, while a smaller vision allocation burns far less per hour. The per-device failure rate is the same physics in both runs, so the gap comes from what each hour of the allocation costs. The checkpoint-size claim is reversed, since the 175B checkpoint is terabytes against a single-digit-gigabyte vision checkpoint, and vision runs still carry augmentation and data-order state.",
-            "learning_objective": "Explain why the cost of a single failure varies by orders of magnitude across workloads."
-          },
-          {
             "question_type": "SHORT",
-            "question": "On the 10,000-GPU cluster, about 6.2 failures per day each stall every GPU during recovery, at about \\$2 per GPU-hour. An idle eight-GPU hot-spare node costs about \\$384 per day. Estimate how much recovery time the spare must save per failure to pay for itself, and state the condition attached to that estimate.",
-            "answer": "Shaving one minute from each recovery is worth about 6.2 failures times 10,000 GPUs times \\$2 per hour divided by 60, or roughly \\$2,100 per day, so each second saved per failure is worth about \\$34 per day and the spare breaks even near 11 seconds saved per failure. The estimate holds only if the spare is refilled before the next failure arrives, about 3.9 hours later, and if the time saved is real recovery time while the fleet waits. At fleet scale, idle capacity that shortens recovery is cheap relative to the GPU-time it protects.",
-            "learning_objective": "Calculate the break-even recovery-time saving for a hot-spare node and identify the assumption it depends on."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: A hot-spare node that pays for itself beside a 10,000-GPU training cluster is also a sound investment beside an eight-GPU job, because the node and its daily cost are identical.",
-            "answer": "False. The spare's benefit scales with how often failures occur and how many GPUs wait during each recovery. An eight-GPU job fails rarely and idles few GPUs per recovery, so the spare would sit idle far longer than it could save. Scale reverses the verdict on the same hardware.",
-            "learning_objective": "Evaluate how cluster scale changes the return on the same fault-tolerance investment."
+            "question": "An idle hot-spare node costs about \\$384 per day. Why does it pay for itself beside the 10,000-GPU cluster but not beside an 8-GPU job?",
+            "answer": "At 6.2 failures per day, each minute cut from every recovery saves about \\$2,100 daily, so 11 seconds per recovery covers the spare. An 8-GPU job fails about once in 260 days. Check that you weighed cost against failure frequency.",
+            "learning_objective": "Apply the investment criterion to a hot spare at two scales.",
+            "prerequisites": [
+              {
+                "concept": "Fault-tolerance investment criterion (marginal cost versus marginal reduction in expected failure cost)",
+                "taught_in": "sec-fault-tolerance-investing-protection"
+              },
+              {
+                "concept": "Cluster failure cadence from the worked cascade",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255"
+              },
+              {
+                "concept": "GPU-only MTBF of a small job",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef"
+              }
+            ]
           }
         ]
       }
@@ -313,71 +386,54 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Recovery point and recovery time objectives as the contract a checkpoint policy must satisfy",
-            "Young-Daly optimal interval derivation and cluster scaling consequences",
-            "Checkpoint payload composition: FP32 AdamW optimizer states vs weights",
-            "Synchronous vs asynchronous vs incremental checkpointing trade-offs",
-            "Coordination protocols: centralized vs distributed sharded checkpointing, 2PC, consistency models"
+            "Young-Daly checkpoint interval",
+            "Coordinated checkpoint protocol and manifest publication"
           ],
-          "question_strategy": "Test mathematical optimization of checkpoint intervals, storage hierarchy dynamics, and distributed coordination protocols.",
-          "difficulty_progression": "Begins with the RPO and RTO recovery contract, tests Young-Daly interval scaling, evaluates sharded checkpointing mechanics, checks optimizer state dominance, designs coordination protocol steps, and examines consistency models.",
-          "integration": "Core anchor section linking failure rates directly to storage bandwidth and recovery schedules.",
-          "ranking_explanation": "Tier 1 essential section covering the primary state preservation mechanism in distributed ML."
+          "question_strategy": "A FILL item computes the Young-Daly interval; an ORDER item sequences the coordinated checkpoint with the manifest last.",
+          "difficulty_progression": "Two-step napkin math first, then the commit protocol that makes a checkpoint restorable.",
+          "integration": "Uses the cascade's 3.87-hour MTBF from the mathematics section as the interval input.",
+          "ranking_explanation": "The interval and the consistent, committed cut are the section's two primary concepts."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A team checkpoints every 30 minutes with asynchronous flushing. It promises a recovery point objective (RPO) of 15 minutes and a recovery time objective (RTO) of 10 minutes, and reloading the checkpoint alone takes 12 minutes. Which assessment is correct?",
-            "choices": [
-              "Both promises hold, because the Young-Daly interval already minimizes expected waste.",
-              "The RPO holds because asynchronous flushing removes the write from the critical path, but the RTO fails.",
-              "The RTO holds because detection and warmup overlap with checkpoint reload, but the RPO fails.",
-              "Both promises fail, because a 30-minute interval cannot bound lost progress below 30 minutes without a more frequent durable log or replica, and a 12-minute reload alone exceeds the 10-minute RTO before detection, replacement, and warmup are counted."
-            ],
-            "answer": "The correct answer is D. Lost progress can reach a full interval, and asynchronous flushing can leave the last durable generation older still, so a 15-minute RPO needs a more frequent durable log or replica. Recovery time covers detection, replacement, restore, and warmup, so a 12-minute reload alone breaks a 10-minute RTO. The Young-Daly interval minimizes expected waste but does not certify these service constraints, and asynchronous flushing shortens the training pause without making the newest checkpoint durable sooner.",
-            "learning_objective": "Evaluate whether a checkpoint policy satisfies stated recovery point and recovery time objectives."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "A training cluster quadruples in size from 1,000 GPUs to 4,000 GPUs, reducing its system MTBF by a factor of 4. Assuming checkpoint write time $\\CheckpointWriteTime$ remains constant, calculate by what factor the Young-Daly optimal checkpoint interval $\\OptimalCheckpointInterval$ changes.",
-            "answer": "Under the Young-Daly formula $\\OptimalCheckpointInterval = \\sqrt{2 \\cdot \\CheckpointWriteTime \\cdot \\SystemMtbf}$, the optimal interval scales with the square root of $\\SystemMtbf$. When $\\SystemMtbf$ decreases by a factor of 4, substituting $\\SystemMtbf / 4$ yields $\\sqrt{2 \\cdot \\CheckpointWriteTime \\cdot (\\SystemMtbf / 4)} = \\frac{1}{2}\\OptimalCheckpointInterval$. The optimal interval halves (becomes $2\\times$ more frequent), not $4\\times$, due to the square-root relationship.",
-            "learning_objective": "Calculate the mathematical scaling of the Young-Daly optimal checkpoint interval as cluster size increases."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "How does sharded checkpointing (such as in ZeRO-3 or PyTorch FSDP) differ from centralized checkpointing in terms of I/O parallelism and recovery requirements?",
-            "choices": [
-              "Sharded checkpointing requires every worker to broadcast its state to all peers before writing, doubling network communication overhead.",
-              "Sharded checkpointing writes a single monolithic file from Rank 0, minimizing storage metadata operations.",
-              "Each worker writes only its locally partitioned parameter and optimizer shard directly to storage in parallel, aggregating storage fabric bandwidth but requiring all shards to be present and consistent during recovery.",
-              "Sharded checkpointing stores only model weights, discarding optimizer state to achieve sub-second write times."
-            ],
-            "answer": "The correct answer is C. Under ZeRO-3/FSDP sharded checkpointing, each worker saves only its local partition of weights and optimizer states (e.g., $\\approx 10$ GB per worker instead of 10 TB total), parallelizing write bandwidth across the cluster. The trade-off is recovery complexity: all worker shards must be present, and changing the worker count upon restart requires remapping and resharding state. Broadcasting state to all peers describes redundant replication. Writing a monolithic file from Rank 0 describes centralized checkpointing. Discarding optimizer state would prevent deterministic optimizer resumption.",
-            "learning_objective": "Compare sharded checkpointing with centralized checkpointing in terms of I/O parallelism and recovery complexity."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain the memory composition breakdown of checkpoint files for large language models trained with mixed-precision AdamW, detailing why optimizer states dominate storage requirements.",
-            "answer": "In the chapter’s reference mixed-precision AdamW format, BF16/FP16 weights occupy 2 bytes per parameter, separate FP32 master weights occupy 4 bytes, and the two FP32 moment tensors occupy 8 bytes. Optimizer-side state therefore accounts for 12 of 14 bytes per parameter, about 86 percent, or 840 GB of a 980 GB checkpoint for a 70B model before metadata. Implementations with different state formats require their own payload calculation.",
-            "learning_objective": "Analyze the composition of checkpoint storage payloads across model weights and optimizer states."
+            "question_type": "FILL",
+            "question": "A cluster has a full-system MTBF of 3.87 hours (13,932 s) and a 24.5 s checkpoint write. The Young-Daly interval is about ____ minutes.",
+            "answer": "13.8 (accept 14). $\\sqrt{2 \\times 24.5 \\text{ s} \\times 13{,}932 \\text{ s}} \\approx 826$ s, or about 13.8 min, where write overhead and expected rework are equal.",
+            "learning_objective": "Calculate the Young-Daly interval from write time and MTBF.",
+            "prerequisites": [
+              {
+                "concept": "Young-Daly interval sqrt(2 * write time * MTBF)",
+                "taught_in": "sec-fault-tolerance-young-daly"
+              },
+              {
+                "concept": "Full-system MTBF and checkpoint write time of the reference cluster",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-checkpoint-interval-failure-analysis-c28d"
+              },
+              {
+                "concept": "Balance of write overhead against expected rework",
+                "taught_in": "sec-fault-tolerance-young-daly"
+              }
+            ]
           },
           {
             "question_type": "ORDER",
-            "question": "Sequence the 6 steps of a standard distributed sharded checkpoint coordination protocol in chronological order:\n(1) Coordinator confirms all writes and commits checkpoint metadata\n(2) Each worker writes its local state shard directly to persistent storage\n(3) Coordinator broadcasts checkpoint completion signal, allowing next barrier clearance\n(4) Coordinator broadcasts checkpoint initiation request with a unique checkpoint ID\n(5) Each worker reaches a consistent execution state via barrier synchronization\n(6) Each worker reports shard write completion back to the coordinator",
-            "answer": "The correct sequence is (4) -> (5) -> (2) -> (6) -> (1) -> (3).\n- (4) Coordinator broadcasts checkpoint initiation request with checkpoint ID.\n- (5) Workers reach consistent step boundary via barrier synchronization.\n- (2) Workers write their respective state shards in parallel.\n- (6) Workers report write completion to the coordinator.\n- (1) Coordinator commits metadata once all shards are verified.\n- (3) Coordinator broadcasts completion signal so normal training resumes.",
-            "learning_objective": "Design the operational phases of a distributed sharded checkpoint protocol."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "What is the primary advantage of adopting a bounded asynchronous checkpoint consistency model over a strict synchronous checkpoint model in a 10,000-GPU cluster?",
-            "choices": [
-              "It can reduce barrier waiting by letting workers progress within a bounded step window while retaining compatible shard versions or replay information to construct a consistent recovery cut.",
-              "It guarantees that all workers write their state at the exact same nanosecond without requiring any communication with a coordinator.",
-              "It eliminates the need for persistent storage by maintaining checkpoints entirely in L2 cache memory.",
-              "It ensures that lost computation after a hardware crash is always zero steps."
-            ],
-            "answer": "The correct answer is A. A bounded-asynchronous protocol can reduce barrier waiting, but bounded step skew alone does not make saved shards mutually consistent. The manager must retain compatible versions or sufficient replay information to reconstruct a valid cut before publishing a recoverable generation. This differs from asynchronous flushing of one synchronized snapshot, which overlaps I/O without relaxing recovery consistency. The other choices do not provide a valid persistent recovery protocol.",
-            "learning_objective": "Evaluate consistency models and two-phase commit protocols for distributed checkpointing."
+            "question": "The coordinator has broadcast a checkpoint request. Order the remaining steps of the synchronous protocol:\n1. Coordinator publishes the manifest naming every shard\n2. Workers reach a consistent step at a barrier\n3. Each worker writes its shard with a digest\n4. Each worker confirms its durable write\n5. Coordinator broadcasts completion; training resumes",
+            "answer": "The correct order is: 2, 3, 4, 1, 5. Writing and confirming shards is the prepare phase of two-phase commit; publishing the manifest last is the commit, so a crash before it leaves only the previous generation restorable.",
+            "learning_objective": "Sequence the coordinated checkpoint protocol with the manifest last.",
+            "prerequisites": [
+              {
+                "concept": "Synchronous coordinated checkpoint protocol",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              },
+              {
+                "concept": "Two-phase commit prepare and commit phases",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              },
+              {
+                "concept": "Manifest publication defines a committed generation",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              }
+            ]
           }
         ]
       }
@@ -389,72 +445,91 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Decomposition of recovery time: $\\FailureRecoveryTime = \\FailureDetectionTime + \\JobRestartTime + \\CheckpointLoadTime + \\RecoveryWarmupTime$",
-            "Failure detection mechanisms: heartbeats, adaptive timeouts, collective timeouts, loss spike anomaly detection",
-            "Warm restart vs cold restart trade-offs (state preservation vs software complexity)",
-            "Automated recovery pipelines (monitoring, classification, action selection, validation)",
-            "Distinguishing stragglers from failures and the replacement break-even criterion",
-            "Loss-signature evidence and the replay-before-drain response"
+            "Epoch fencing against stale writers",
+            "Gray failure detection by progress metrics",
+            "Recovery time versus checkpoint overhead at scale"
           ],
-          "question_strategy": "Examine the operational components of recovery latency, timeout tuning trade-offs, and straggler economics.",
-          "difficulty_progression": "Decomposes the recovery time equation, contrasts warm and cold restarts, evaluates straggler replacement economics, sequences the recovery procedure, and analyzes heartbeat timeout safety.",
-          "integration": "Connects checkpoint data to automated cluster scheduling and runtime failure mitigation.",
-          "ranking_explanation": "Tier 1 operational section detailing detection latencies, recovery stages, and straggler handling."
+          "question_strategy": "An MCQ on fencing, an MCQ on detecting a slow but live rank, and a SHORT item on how recovery cost scales.",
+          "difficulty_progression": "Mechanism recognition, then diagnosis, then a scaling comparison.",
+          "integration": "Connects the recovery budget back to the Young-Daly overhead from checkpointing.",
+          "ranking_explanation": "Fencing, gray failures, and the recovery budget are the section's primary concepts."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A 10,000-GPU training job experiences a GPU failure. The cluster implements cold restart, where $\\FailureDetectionTime = 30\\text{ s}$, $\\JobRestartTime = 3\\text{ min}$, $\\CheckpointLoadTime = 36\\text{ s}$, and $\\RecoveryWarmupTime = 2\\text{ min}$. If the cluster MTBF is 5 hours, what is the daily compute loss incurred solely from recovery time?",
+            "question": "A worker paused by a partition resumes after its replacement has started writing. What stops its stale checkpoint write?",
             "choices": [
-              "Approximately 0.5 minutes daily, wasting 5 GPU-hours per day.",
-              "Approximately 6.6 minutes daily, wasting 100 GPU-hours per day.",
-              "Approximately 15 minutes daily, wasting 500 GPU-hours per day.",
-              "Approximately 29.3 minutes daily, wasting roughly 4,880 GPU-hours per day across the fleet."
+              "Its expired lease tells the worker to stop writing",
+              "A heartbeat timeout terminates its process on the node",
+              "The store rejects writes carrying an older epoch token",
+              "Restore discards shards that do not match their digests"
             ],
-            "answer": "The correct answer is D. Recovery takes $30+180+36+120=366$ seconds, or 6.1 minutes. At $24/5=4.8$ failures per day, the first-order lost time is $4.8\\times6.1=29.28$ minutes per day. Across 10,000 GPUs this is $10{,}000\\times29.28/60=4{,}880$ GPU-hours, about 2.03 percent of daily capacity. The other choices fail to combine failure frequency, recovery duration, and fleet size.",
-            "learning_objective": "Calculate the total recovery time budget and compound daily compute loss across large accelerator clusters."
+            "answer": "The correct answer is C. Recovery advances the epoch each protected resource enforces, so any write stamped with the old token is rejected. Lease expiry changes the coordinator's ownership decision, but a paused worker never learns it and can still reach storage.",
+            "learning_objective": "Explain how epoch fencing blocks writes from a stale worker.",
+            "prerequisites": [
+              {
+                "concept": "Epoch fencing tokens enforced at protected resources",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-recovery-procedures-002d"
+              },
+              {
+                "concept": "Why a lease alone is insufficient",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-recovery-procedures-002d"
+              },
+              {
+                "concept": "Heartbeat timeout detection",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failure-detection-mechanisms-efed"
+              },
+              {
+                "concept": "Digest check on restore (distractor)",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              }
+            ]
+          },
+          {
+            "question_type": "MCQ",
+            "question": "In a 1,024-GPU synchronous job, one GPU throttles to half speed but answers every heartbeat. Which signal exposes it?",
+            "choices": [
+              "Heartbeat arrival within the timeout window",
+              "A loss-spike check on the global training loss",
+              "A checksum of its gradient buffer in transit",
+              "Its step time against the median across ranks"
+            ],
+            "answer": "The correct answer is D. A gray failure stays alive while every peer waits at the barrier, so only a progress metric compared across ranks isolates it. The global loss can look normal, because the slow rank still computes correct gradients.",
+            "learning_objective": "Identify the progress signal that exposes a slow but live rank.",
+            "prerequisites": [
+              {
+                "concept": "Gray failure passes liveness checks",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c"
+              },
+              {
+                "concept": "Per-rank step time compared with the median across ranks",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distinguishing-stragglers-failures-285d"
+              },
+              {
+                "concept": "Synchronous barrier makes peers wait on a slow rank",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failstop-failures-5cdd"
+              }
+            ]
           },
           {
             "question_type": "SHORT",
-            "question": "Compare a warm restart with a cold restart for a single-GPU failure in a 1,000-GPU cluster in terms of recovery latency, memory state guarantees, and software complexity.",
-            "answer": "A cold restart stops the worker group and restores a valid checkpoint, trading a full reload and warmup for simpler state handling. A warm restart keeps surviving processes, but a replacement must reconstruct state at the survivors' committed step or the group must roll back to a common recovery point; combining an older shard with advanced survivor state is unsafe. The chapter's 4–10-minute cold and 30–90-second warm ranges are planning examples, not guarantees. Warm recovery additionally requires runtime support for membership changes and communicator reconstruction, with cold restart as a safety net.",
-            "learning_objective": "Compare warm and cold restart mechanisms for distributed training failure recovery."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "In a compute-dominated 1,000-GPU synchronous job, one GPU remains at half speed, reducing useful cluster throughput by approximately half. What comparison determines whether replacing it is worth the interruption?",
-            "choices": [
-              "Throughput drops by only 0.1% (1/1000th); the straggler should always be tolerated to avoid restart overhead.",
-              "Compare the useful work lost during replacement, restart, and replay with the work recovered by removing the slowdown over its expected remaining duration.",
-              "Cluster throughput remains 100% because asynchronous gradient buffering absorbs all rank jitter.",
-              "Throughput drops by 100% because any slow rank immediately triggers an NCCL assertion crash."
-            ],
-            "answer": "The correct answer is B. Once the straggler is detected, if the slowdown is expected to persist for $\\SlowdownPersistenceUpdateCount$ useful updates, replacement pays off when $\\SlowdownPersistenceUpdateCount(\\DegradedStepTime - \\HealthyStepTime) > \\JobRestartTime + \\CheckpointLoadTime + \\RecoveryWarmupTime + \\LostWorkReplayTime$, combining post-detection recovery (restart, checkpoint load, and warmup) with uncheckpointed-step replay (or $\\CheckpointWriteTime$ if a graceful checkpoint precedes draining). A transient may clear before this threshold; cluster MTBF does not determine the remaining slowdown horizon.",
-            "learning_objective": "Evaluate the economic and throughput break-even criteria for proactively replacing stragglers."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "Sequence the six sequential operational stages executed by the chapter’s stated cold-restart recovery path after classifying a hard worker failure:\n(1) Resource Reclamation: Scheduler marks defective node as draining and requests spare node\n(2) Job Termination: Broadcast termination signal to tear down invalidated communicator\n(3) Checkpoint Loading: Workers read local partition state shards from distributed storage\n(4) Training Resumption: Data loaders restore recorded position and sampling state, and training resumes\n(5) Job Restart: Launch fresh container processes and re-initialize training runtime binary\n(6) State Synchronization: Workers execute rendezvous and re-initialize NCCL communicators",
-            "answer": "The correct sequence is (2) -> (1) -> (5) -> (3) -> (6) -> (4).\n- (2) Job Termination: Tear down dead communicator across surviving workers.\n- (1) Resource Reclamation: Isolate and drain failed node; provision replacement.\n- (5) Job Restart: Launch replacement container and re-initialize execution runtime.\n- (3) Checkpoint Loading: Workers load durable parameter and optimizer shards.\n- (6) State Synchronization: Reconstruct NCCL communicators and verify step parity.\n- (4) Training Resumption: Restore the recorded input-stream position and sampling state, then resume training.",
-            "learning_objective": "Design the end-to-end operational stages of an automated failure recovery pipeline."
-          },
-          {
-            "question_type": "TF",
-            "question": "In heartbeat failure detection ($\\HeartbeatTimeout = \\HeartbeatInterval + \\TimeoutSafetyMultiplier\\NetworkDelayStandardDeviation$), reducing the safety multiplier $\\TimeoutSafetyMultiplier$ to a very small value (e.g., $\\TimeoutSafetyMultiplier=1$) is universally optimal because it minimizes detection latency $\\FailureDetectionTime$ without any operational downsides.",
-            "answer": "False. A smaller multiplier shortens the waiting threshold but can increase false failure declarations when healthy workers are delayed. The resulting recovery can discard useful work. Whether those costs exceed faster detection benefits depends on measured delay tails, failure rates and recovery costs; there is no universally optimal multiplier.",
-            "learning_objective": "Analyze the trade-off between detection latency and false positive failure declarations in heartbeat monitoring."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "During pretraining of a foundation model, the training loss curve exhibits gradual divergence over 50 steps without any thrown exceptions or NaNs in the logs. Based on common ML failure signatures, which failure hypothesis and investigation path should be considered?",
-            "choices": [
-              "Learning rate warm-up is too fast; double the learning rate and continue training.",
-              "A disk full error occurred on the central coordinator; delete log files to resume execution.",
-              "The tokenizer encountered an unknown character; restart training from Step 0.",
-              "Silent data corruption or subtle distributed rank desynchronization may have occurred; investigate with independent replay, quarantine confirmed faulty hardware, and roll back to a known-good checkpoint prior to divergence."
-            ],
-            "answer": "The correct answer is D. Silent corruption or rank desynchronization is a plausible failure class and warrants independent checks and replay. Gradual loss divergence alone does not diagnose faulty hardware: data defects and numerical instability can look similar. Isolate the cause before draining a node, and restore a validated earlier checkpoint when state is corrupted. Increasing the learning rate without diagnosis can worsen the incident.",
-            "learning_objective": "Analyze root causes from training loss curve signatures and select appropriate recovery responses."
+            "question": "With a fixed recovery time per failure, why does recovery eventually cost more than optimized checkpointing as a cluster grows?",
+            "answer": "Failures arrive in proportion to GPU count, so fixed-cost recovery overhead grows linearly with cluster size. Optimized checkpoint waste grows only with its square root, because the interval adapts. Check that you contrasted linear with square-root growth.",
+            "learning_objective": "Compare how recovery and checkpoint overheads scale with cluster size.",
+            "prerequisites": [
+              {
+                "concept": "Recovery overhead grows linearly with cluster size at fixed recovery time",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-recovery-procedures-002d"
+              },
+              {
+                "concept": "Optimized checkpoint waste grows with the square root of cluster size",
+                "taught_in": "sec-fault-tolerance-young-daly"
+              },
+              {
+                "concept": "Failure rate proportional to GPU count",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef"
+              }
+            ]
           }
         ]
       }
@@ -466,59 +541,33 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Elastic training definition and transition from fixed-size checkpoint-restart",
-            "Recovery adaptation mechanisms: batch size rescaling, learning rate recalibration, gradient accumulation, data loader redistribution",
-            "Spot instance preemption economics and resilience",
-            "Framework support: PyTorch Elastic (TorchElastic), DeepSpeed, Ray Train, Horovod Elastic",
-            "Workload-specific state invariants (LLM curriculum, recommendation freshness, vision augmentation, scientific ML)"
+            "State resharding after losing an unreplicated shard"
           ],
-          "question_strategy": "Evaluate how elastic recovery reshapes worker groups and preserves training invariants through a coordinated membership change.",
-          "difficulty_progression": "Tests elastic adaptation fundamentals, analyzes learning rate and accumulation adjustments, evaluates spot preemption economics, contrasts state invariants across workloads, and identifies the rendezvous protocol.",
-          "integration": "Bridges fixed-size checkpoint recovery to dynamic cluster resource management.",
-          "ranking_explanation": "Tier 1 architectural section covering dynamic resizing, hyperparameter adaptation, and workload invariants."
+          "question_strategy": "One SHORT item asks why ownership reassignment cannot replace a missing shard.",
+          "difficulty_progression": "A single Analyze item on the elastic state invariant.",
+          "integration": "Revisits ZeRO and FSDP sharding from distributed training in a recovery setting.",
+          "ranking_explanation": "Reconstructable state is the elastic invariant most often assumed away."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "When an 8-GPU node fails during a 1,024-GPU training run and no spare nodes are available, how does an elastic training framework enable the job to continue without idling the remaining 1,016 GPUs?",
-            "choices": [
-              "It automatically pauses the run and waits indefinitely until physical hardware repair replaces the defective node.",
-              "It shifts the missing 8 ranks of computation entirely to host CPU threads without changing the communication topology.",
-              "It can rebuild the worker group and restore valid state on the survivors when memory and parallelism permit, preserving data and batch invariants; 99.2% retained device count does not guarantee the same fraction of throughput.",
-              "It ignores the lost node and allows the remaining workers to continue training without synchronizing gradients."
-            ],
-            "answer": "The correct answer is C. Elastic recovery can resume at a changed worker count when the remaining allocation supports the model state and parallel decomposition. The runtime must recover missing shards, establish membership, and preserve the logical input stream; training code must preserve batch size or validate the changed optimization policy. A worker-group restart may still be required, and retained device count alone does not determine throughput. Fixed-size recovery instead waits to regain its required allocation. Ignoring the lost participant does not repair its collective or state dependencies.",
-            "learning_objective": "Explain how elastic training transforms hard capacity loss into temporary throughput degradation."
-          },
-          {
             "question_type": "SHORT",
-            "question": "When an elastic training job resizes its worker count $\\DeviceCount$, compare using gradient accumulation adjustment versus learning rate recalibration to preserve optimization dynamics.",
-            "answer": "Increasing gradient accumulation can preserve examples per update when workers are lost; halving worker count requires doubling accumulation if the microbatch is unchanged. It does not guarantee identical updates because reduction order and microbatch-dependent statistics can change, and communication and overlap determine wall time. If the global batch changes, linear or square-root learning-rate scaling offers candidate policies that must be validated for the optimizer, schedule, and workload; neither guarantees convergence stability.",
-            "learning_objective": "Design mathematical adaptation rules for learning rate and gradient accumulation during worker group resizing."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "How does elastic recovery transform the economics of training large foundation models on preemptible cloud 'spot' instances?",
-            "choices": [
-              "It can resume at reduced scale after preemption when state and parallelism fit the survivors, reducing waiting for replacement capacity; net savings still depend on lost work, recovery cost, and preemption frequency.",
-              "It forces cloud providers to guarantee $100\\%$ uptime for spot instances by running redundant dummy processes.",
-              "It eliminates all network communication requirements, allowing spot instances to train completely independently without synchronizing weights.",
-              "It converts spot instances into dedicated on-demand instances at zero additional billing charge."
-            ],
-            "answer": "The correct answer is A. Fixed-size jobs can checkpoint and restart after reacquiring their required allocation; elasticity can reduce that waiting by resuming with fewer workers when memory, state, and parallelism constraints permit. Both paths pay for lost work, restoration, and group reconstruction. A discounted device-hour price therefore does not establish lower cost per retained training result: frequent preemption or expensive recovery can erase the apparent savings. The other choices invent guarantees or remove necessary synchronization.",
-            "learning_objective": "Evaluate the economic and architectural requirements of running distributed ML workloads on preemptible cloud instances."
-          },
-          {
-            "question_type": "TF",
-            "question": "For large recommendation systems with multi-terabyte embedding tables, checkpoint and recovery strategies must always prioritize strict full-state reproducibility over embedding freshness to avoid business revenue loss.",
-            "answer": "False. Recovery must satisfy both the workload's state-validity contract and its measured tolerance for stale embeddings. Incremental checkpoints can reconstruct an exact generation from a base and required deltas, while tiered placement can shorten restoration. Neither technique inherently trades consistency for freshness; accepting approximate or stale state requires a separate validated recovery contract.",
-            "learning_objective": "Compare recovery state invariants between dense foundation models and embedding-heavy recommendation architectures."
-          },
-          {
-            "question_type": "FILL",
-            "question": "In PyTorch Elastic (TorchElastic), the coordinator-backed synchronization protocol by which surviving and restarted workers discover each other, establish communication, and agree on new rank and world size assignments is called ____.",
-            "answer": "The correct answer is rendezvous (or the rendezvous mechanism). The rendezvous protocol provides consensus on cluster membership before initializing the new communication group.",
-            "learning_objective": "Explain the role of the rendezvous protocol in elastic worker group management."
+            "question": "A fully sharded ZeRO job with no replication loses one worker. Why can't the survivors simply take over ownership of the lost shard?",
+            "answer": "The lost worker held the only live copy of its parameters and optimizer state, and reassigning ownership cannot recreate missing values. The job must reload a durable checkpoint generation, then reshard across survivors. Check that you separated ownership from data.",
+            "learning_objective": "Explain why resharding requires recovering the lost shard's values first.",
+            "prerequisites": [
+              {
+                "concept": "ZeRO/FSDP sharding of parameters and optimizer state",
+                "taught_in": "sec-distributed-training-systems-systems-data-parallelism-6132"
+              },
+              {
+                "concept": "Loss of the only live copy of a shard requires recovery from a replica or checkpoint",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-elastic-training-mechanisms-49b1"
+              },
+              {
+                "concept": "Durable checkpoint generation",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              }
+            ]
           }
         ]
       }
@@ -530,65 +579,56 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Stateless vs stateful serving: request routing, failure impact, and state reconstruction",
-            "Redundancy math: $\\RedundantServiceAvailability = 1 - (1 - \\ReplicaAvailability)^{\\RedundantReplicaCount}$ and failure domain independence",
-            "Active-Active vs Active-Passive replication trade-offs",
-            "Failover mechanisms: health checking (liveness, readiness, inference probes), load balancing, session affinity",
-            "Stateful LLM serving challenges: KV cache loss, prefix/prompt caching, recommendation feature stores"
+            "Replica availability under independence",
+            "Stateful failover for an LLM conversation"
           ],
-          "question_strategy": "Evaluate how sub-second serving latency budgets transform fault tolerance from batch checkpointing to real-time state migration and replica routing.",
-          "difficulty_progression": "Calculates replica availability, examines KV cache state vulnerability, compares replication topologies, contrasts stateless and stateful failover, analyzes failover dependencies, and compares state storage architectures.",
-          "integration": "Transitions reliability from multi-hour batch training to millisecond-level inference serving.",
-          "ranking_explanation": "Tier 1 serving section establishing the fundamental mechanisms of inference resilience."
+          "question_strategy": "A FILL item applies the parallel availability formula; an MCQ asks what failover must rebuild for a stateful session.",
+          "difficulty_progression": "One-step arithmetic first, then a state-recovery decision.",
+          "integration": "Applies the parallel composition rule from the mathematics section to serving replicas.",
+          "ranking_explanation": "Replication and state location decide whether serving failover is a retry or a reconstruction."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A single inference serving replica provides an availability of $99\\%$ ($\\ReplicaAvailability = 0.99$, corresponding to 3.65 days of downtime per year). What is the theoretical annual downtime when deploying 3 independent replicas in an active-active parallel configuration ($\\RedundantServiceAvailability = 1 - (1 - \\ReplicaAvailability)^3$), and why is real-world availability typically lower?",
-            "choices": [
-              "Annual downtime is 52.6 minutes; real-world availability is lower because load balancers introduce $10\\%$ packet loss.",
-              "Annual downtime is 3.65 days; real-world availability is unchanged because adding replicas does not change individual failure rates.",
-              "Annual downtime is 0 seconds; three replicas provide mathematically absolute fault tolerance under all operating conditions.",
-              "Annual downtime drops to approximately 31.5 seconds ($99.9999\\%$ availability); real-world availability is lower because correlated failures (shared power, top-of-rack switches, DNS, software bugs) violate the independence assumption."
-            ],
-            "answer": "The correct answer is D. The formula for $\\RedundantReplicaCount=3$ independent replicas yields $\\RedundantServiceAvailability = 1 - (1 - 0.99)^3 = 1 - (0.01)^3 = 1 - 10^{-6} = 0.999999$ ($99.9999\\%$ availability, or $365 \\times 24 \\times 3600 \\times 10^{-6} \\approx 31.5$ seconds downtime/year). In practice, shared failure domains (such as common top-of-rack switches, power feeds, shared feature stores, or buggy model code deployed across all replicas) introduce correlation that prevents achieving six-nines availability. Two independent 99-percent replicas yield about 52.6 minutes of annual downtime, whereas three yield about 31.5 seconds. The 3.65-day option ignores redundancy entirely. Absolute zero downtime is physically impossible. This idealized formula also assumes reliable routing and enough ready capacity on the surviving replicas to serve demand; independence alone does not establish request-level availability.",
-            "learning_objective": "Calculate redundant replica availability and identify factors that violate component independence."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain why losing the key-value (KV) cache of an active 128K-token conversation during a GPU failure in stateful LLM serving severely degrades user latency, and describe how prefix caching mitigates this impact.",
-            "answer": "The replacement replica must reconstruct any lost per-session KV state before continuing generation, adding prefill latency. A surviving replica with a matching cached prefix can avoid recomputing that prefix, but the uncached conversation suffix still needs processing. Prefix caching helps only when reusable state remains available; it does not automatically replicate every session cache or eliminate failover latency.",
-            "learning_objective": "Analyze the latency and state preservation challenges of transformer KV caches in stateful inference serving."
+            "question_type": "FILL",
+            "question": "Two independent replicas each have 99 percent availability, and either can meet the service target alone. Service availability is ____ percent.",
+            "answer": "99.99. $1 - (1 - 0.99)^2 = 1 - 0.0001 = 0.9999$, assuming no shared power, network, or software fault.",
+            "learning_objective": "Calculate service availability from independent replica availability.",
+            "prerequisites": [
+              {
+                "concept": "Parallel availability 1 - (1 - A)^n for independent replicas",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-redundancy-replication-2239"
+              },
+              {
+                "concept": "Independence assumption and shared-domain caveat",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-redundancy-replication-2239"
+              }
+            ]
           },
           {
             "question_type": "MCQ",
-            "question": "What is the primary operational trade-off between Active-Active and Active-Passive replication strategies in ML inference serving clusters?",
+            "question": "A multi-turn LLM replica crashes; the conversation transcript lives in a durable external store. What must the replacement do before serving the next turn?",
             "choices": [
-              "Active-Active replication requires $100\\%$ manual failover by human operators, whereas Active-Passive replication is fully automated.",
-              "Active-Active distributes traffic across all live replicas to maximize resource utilization but requires reserve headroom to absorb traffic when a replica fails; Active-Passive maintains synchronized standby replicas that sit idle during normal operation, simplifying failover at higher resource cost.",
-              "Active-Active replication can only be deployed on CPU clusters, whereas Active-Passive replication is exclusive to GPUs.",
-              "Active-Active replication guarantees zero latency during network partitions, whereas Active-Passive replication triples inference compute requirements."
+              "Reload model weights and answer from the new turn alone",
+              "Rebuild the KV cache by reprocessing the retained history",
+              "Copy the KV cache out of the crashed replica's memory",
+              "Wait for the crashed replica to pass readiness again"
             ],
-            "answer": "The correct answer is B. In Active-Active serving, all replicas actively process incoming requests, maximizing infrastructure efficiency, but the cluster must operate below peak capacity (with headroom) so surviving replicas are not overwhelmed when one fails. In Active-Passive serving, dedicated standby replicas remain idle while tracking state or heartbeats, ensuring clean failover capacity at the cost of paying for idle hardware. The other choices mischaracterize automation, hardware support, and network partition physics.",
-            "learning_objective": "Compare active-active and active-passive replication strategies for model inference workloads."
-          },
-          {
-            "question_type": "TF",
-            "question": "In stateless model serving (such as single-image classification), a crashed GPU replica requires complex distributed state synchronization and session rollback before a client's request can be retried on another node.",
-            "answer": "False. A stateless request supplies the input needed by another compatible, ready replica, so no session-state restoration is required. A retry still needs surviving capacity, safe operation semantics, the original deadline and a bounded retry budget. Routing or detection delays can remain; statelessness does not guarantee immediate successful completion.",
-            "learning_objective": "Compare request failover mechanisms between stateless and stateful model serving systems."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "After a serving replica suffers a GPU fault, what dependencies must hold before requests can safely use alternate replicas, and which recovery work can proceed concurrently?",
-            "answer": "Health evidence must remove the failed replica from routing. Alternate replicas must be ready and have capacity; stateful requests also need their required context restored or reconstructed. Retried work must be safe, remain within its original deadline and retry budget, and pass admission control. Provisioning a replacement can proceed concurrently with rerouting to existing ready replicas. Detection, routing propagation and state recovery can add delay; failover is not necessarily seamless.",
-            "learning_objective": "Analyze the automated health detection and traffic rerouting stages during inference replica failover."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Compare session affinity with external distributed state stores (such as Redis) for managing stateful conversational inference sessions in terms of failover speed and infrastructure complexity.",
-            "answer": "Session affinity keeps a conversation on the replica holding its KV cache, avoiding remote state access but exposing that session to cache loss when the replica fails. An external store can preserve conversation context so another replica can recover it. Unless KV state was also preserved, the replacement still recomputes the cache. The trade-off includes state-transfer latency and another storage dependency.",
-            "learning_objective": "Compare session affinity against distributed state stores for stateful inference fault tolerance."
+            "answer": "The correct answer is B. The KV cache is derived state, so a replacement can recompute it from the token history while that history survives. Answering from the new turn alone is a stateless retry, which drops the conversation's context.",
+            "learning_objective": "Explain how stateful failover reconstructs a lost KV cache.",
+            "prerequisites": [
+              {
+                "concept": "KV cache as derived state recomputable from token history",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-stateless-vs-stateful-serving-0a60"
+              },
+              {
+                "concept": "Stateful versus stateless serving failover",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-stateless-vs-stateful-serving-0a60"
+              },
+              {
+                "concept": "Readiness probes (distractor)",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-failover-mechanisms-5ddd"
+              }
+            ]
           }
         ]
       }
@@ -600,59 +640,33 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Graceful degradation dimensions: quality, latency, coverage, freshness, feature completeness",
-            "Model fallback cascades (primary, secondary, tertiary, static)",
-            "Tiered feature fallback (Critical, Important, Useful, Optional)",
-            "Load shedding: random versus priority-based shedding, and admission control at system entry points",
-            "Degradation monitoring, alerting, and hysteresis"
+            "Hysteresis in degradation control"
           ],
-          "question_strategy": "Test students on designing deliberate quality-for-availability trade-offs when serving capacity is compromised.",
-          "difficulty_progression": "Compares load-shedding policies, evaluates feature degradation tiers, examines model fallback cascades, tests pre-engineering requirements, and identifies load shedding.",
-          "integration": "Connects serving failover to downstream dependency protection and capacity management.",
-          "ranking_explanation": "Tier 1 resilience section establishing graceful degradation strategies, fallback ladders, and load shedding."
+          "question_strategy": "One SHORT item diagnoses oscillation between primary and fallback paths.",
+          "difficulty_progression": "A single Apply item on the degradation control loop.",
+          "integration": "Builds on the fallback ladder that serving redundancy hands off to.",
+          "ranking_explanation": "Hysteresis is what makes a validated ladder stable in production."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A serving system under overload must drop some requests. Why does priority-based load shedding generally serve the product better than random shedding?",
-            "choices": [
-              "Random shedding drops more total requests than priority-based shedding at the same load.",
-              "Priority-based shedding eliminates the need for admission control at the system entry point.",
-              "Random shedding treats every request as equally valuable, while priority-based shedding degrades according to a predeclared contract, serving interactive and revenue-generating requests before background or analytics work.",
-              "Priority-based shedding guarantees that no request misses its latency target during overload."
-            ],
-            "answer": "The correct answer is C. Both policies preserve capacity by dropping a fraction of demand, so neither inherently drops fewer requests. Random shedding ignores request value, whereas priority-based shedding turns degradation into an explicit policy that protects the most valuable traffic first. Admission control is still needed to reject work at entry, and no shedding policy guarantees every surviving request meets its target.",
-            "learning_objective": "Compare load-shedding policies by how they allocate unavoidable service loss across request classes."
-          },
-          {
             "question_type": "SHORT",
-            "question": "Explain the four-tier feature degradation strategy (Critical, Important, Useful, Optional) and describe how it maintains service availability when feature store dependencies degrade.",
-            "answer": "The example policy blocks requests missing Critical features, substitutes validated defaults for Important features, uses cached values for Useful features, and omits Optional features. Its 5–10%, 2–5%, and less-than-2% quality-loss ranges are illustrative policy budgets, not inherent effects of those categories. Defaults and cached representations must be compatible with the model, and measured fallback quality must satisfy the chosen budget before deployment.",
-            "learning_objective": "Design tiered feature degradation policies to maintain inference service availability during feature store outages."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "An image classification service deploys a model cascade: ViT-Large (307M params, primary, 88% acc), EfficientNet-B4 (19M params, secondary, 83% acc), and MobileNet-V3 (5.4M params, tertiary, 75% acc). How should the serving tier execute model fallback during severe traffic spikes or partial accelerator outages?",
-            "choices": [
-              "It dynamically routes incoming requests to lighter secondary and tertiary models based on queue depth and p99 latency triggers with hysteresis, maintaining low latency and high availability at measured accuracy cost.",
-              "It executes all three models simultaneously on every request and votes on the majority class.",
-              "It drops all incoming traffic until additional ViT-Large GPU replicas finish provisioning.",
-              "It converts the ViT-Large model into a text-only classifier to save memory."
-            ],
-            "answer": "The correct answer is A. Model fallback ladders dynamically shift traffic to lighter, lower-compute models when queue depths or tail latency violate SLOs, preserving response availability while sacrificing a bounded percentage of accuracy. Hysteresis ensures the system does not oscillate rapidly between tiers. Executing all three adds their unequal compute costs rather than reducing load. Dropping traffic violates availability goals. Converting vision models to text-only is nonsensical.",
-            "learning_objective": "Evaluate multi-tier model fallback cascades for graceful quality-latency trade-offs."
-          },
-          {
-            "question_type": "TF",
-            "question": "Graceful degradation is an automatic emergent property of standard microservice architectures that requires no explicit pre-engineering or offline fallback validation.",
-            "answer": "False. Graceful degradation requires extensive pre-engineering: fallback models must be pre-deployed or precomputed, default feature stores populated, degradation triggers (latency, error rate) instrumented, fallback accuracy validated against reduced SLOs, and hysteresis policies implemented to prevent oscillation.",
-            "learning_objective": "Justify the requirement for proactive architectural design and validation in graceful degradation systems."
-          },
-          {
-            "question_type": "FILL",
-            "question": "The fault-tolerance strategy of selectively dropping lower-priority background requests during severe load spikes to protect latency SLOs for high-priority interactive requests is known as load ____.",
-            "answer": "The correct answer is shedding (or load shedding / priority load shedding). Load shedding protects system stability by proactively dropping a portion of demand before saturation causes cascading timeouts.",
-            "learning_objective": "Explain load shedding strategies used to protect serving availability under extreme resource saturation."
+            "question": "A service flips between its primary and fallback models every few seconds as p99 latency hovers near the trigger. What fixes this, and why?",
+            "answer": "Add hysteresis: require sustained improvement before traffic returns to the primary path. Separate entry and exit conditions keep a signal hovering near one threshold from causing oscillation. Check that you named different conditions for entering and leaving fallback.",
+            "learning_objective": "Apply hysteresis to stop oscillation between serving modes.",
+            "prerequisites": [
+              {
+                "concept": "Hysteresis between primary and fallback modes",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-graceful-degradation-strategies-e85e"
+              },
+              {
+                "concept": "p99 tail latency as a trigger signal",
+                "taught_in": "sec-storage-pipeline-equation"
+              },
+              {
+                "concept": "Fallback model in a degradation ladder",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-graceful-degradation-strategies-e85e"
+              }
+            ]
           }
         ]
       }
@@ -664,46 +678,39 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Why distributed ML systems are hard to debug: nondeterminism, Heisenbugs, scale, partial failures",
-            "Three pillars of observability: metrics (when/where), logs (event context), traces (request path)",
-            "ML-specific debugging: NaN propagation, mixed-precision loss scaling, data validation",
-            "Serving failure patterns and cascade diagnosis"
+            "Matching observability pillars to evidence"
           ],
-          "question_strategy": "Test diagnostic reasoning across distributed observability signals, loss curve signatures, and numerical precision faults.",
-          "difficulty_progression": "Analyzes training loss signatures, examines Heisenbug mechanics, correlates observability signals in cascade failures, analyzes NaN propagation, and evaluates metric correlation.",
-          "integration": "Connects telemetry and tracing tools to rapid incident triage and root-cause analysis.",
-          "ranking_explanation": "Tier 1 diagnostic section providing observability pillars, numerical debugging methods, and signature response maps."
+          "question_strategy": "One MCQ asks which pillar records what happened inside a slow service.",
+          "difficulty_progression": "A single Analyze item based on the cascade-failure diagnosis.",
+          "integration": "Connects to the serving failure modes of the previous two sections.",
+          "ranking_explanation": "Joining metrics, traces, and logs is the section's core diagnostic method."
         },
         "questions": [
           {
-            "question_type": "SHORT",
-            "question": "Explain why Heisenbugs are particularly pervasive and challenging to diagnose in distributed collective communication (e.g., NCCL AllReduce) libraries.",
-            "answer": "Heisenbugs occur when the act of observing or instrumenting a software system alters its timing and masks the underlying defect. In distributed collective communication, inserting detailed logging, tracing hooks, or debug barriers alters packet transmission timing and synchronization barriers across ranks, inadvertently resolving the precise race condition, thread interleaving, or network jitter that triggered the deadlock or corruption in production.",
-            "learning_objective": "Analyze the diagnostic challenges posed by Heisenbugs and timing perturbations in distributed collective libraries."
-          },
-          {
             "question_type": "MCQ",
-            "question": "In a production ML recommendation service, p99 latency suddenly jumps from 45 ms to 800 ms with a 15% error rate. How do the three pillars of observability (Metrics, Traces, Logs) work together to diagnose the root cause?",
+            "question": "p99 latency jumps from 45 ms to 800 ms, and traces show the feature-service span at 700 ms. Which evidence shows what happened inside that service?",
             "choices": [
-              "Metrics reveal that GPU utilization is 100%; Traces show that all requests are identical; Logs show that user passwords were typed incorrectly.",
-              "Metrics reveal the exact timing and scope of the latency spike; distributed Traces isolate the feature-service span consuming 700 ms (instead of normal 12 ms); structured Logs reveal repeated connection timeouts to the embedding cache followed by a database miss storm.",
-              "Traces generate automatic pull requests to fix the bug; Metrics execute the rollback; Logs alert the end users.",
-              "The three pillars cannot be correlated because each uses completely incompatible timestamp formats."
+              "Its p99 latency metric over the incident window",
+              "Its structured log entries during the incident",
+              "Its 700 ms span in the request trace",
+              "Its readiness probe reporting the service healthy"
             ],
-            "answer": "The correct answer is B. Metrics identify the symptom's timing and scope; traces locate the excessive delay in the feature-service span; logs connect cache timeouts with increased direct database requests. Together they narrow the failure path and support containment through a circuit breaker and validated fallback. They do not yet distinguish a failed cache process from a network or resource problem, so targeted repair requires corroborating evidence. The other choices misstate the functions of observability or deny the shared identifiers that allow correlation.",
-            "learning_objective": "Analyze metrics, distributed traces, and structured logs to diagnose cascade failures in ML pipelines."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain the numerical mechanism of NaN propagation during backward gradient computation in FP16 mixed-precision training, and describe how loss scaling prevents gradient underflow.",
-            "answer": "Invalid operations such as zero divided by zero can produce NaN, which propagates through most arithmetic into gradients and optimizer state. Overflow can first produce infinity and later cause NaN through an invalid combination. Loss scaling raises small FP16 gradients above the underflow range, then unscales them before the update. Dynamic scaling must also detect nonfinite gradients and skip invalid updates; scaling alone does not cure arbitrary NaNs.",
-            "learning_objective": "Analyze numerical debugging techniques and loss scaling mechanisms in mixed-precision training."
-          },
-          {
-            "question_type": "TF",
-            "question": "In distributed tracing systems utilizing OpenTelemetry, capturing execution time across microservices is sufficient for incident triage without recording structured trace and span correlation identifiers in service logs.",
-            "answer": "False as a general sufficiency claim. Trace timing helps locate delayed spans, while trace and span identifiers in structured logs link those spans to local events and exceptions. Other evidence may still support initial triage without that linkage, but missing correlation makes exact request-level diagnosis harder.",
-            "learning_objective": "Evaluate the role of trace and span context propagation in distributed log correlation."
+            "answer": "The correct answer is B. Logs record events inside a service, here repeated timeouts to the user embedding cache. The 700 ms span locates the delay but cannot say what caused it; the p99 metric only shows when.",
+            "learning_objective": "Match each observability pillar to the evidence it supplies.",
+            "prerequisites": [
+              {
+                "concept": "Metrics, traces, and logs supply different evidence",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-observability-pillars-0e45"
+              },
+              {
+                "concept": "Trace spans locate latency",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-observability-pillars-0e45"
+              },
+              {
+                "concept": "Cascade-failure diagnosis example",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-common-failure-patterns-3306"
+              }
+            ]
           }
         ]
       }
@@ -715,46 +722,43 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Fault models vs error models and the injection level",
-            "The abstraction gap between software-based fault injection and physical beam/FPGA testing",
-            "Bridging tools (e.g. Fidelity) mapping hardware error behaviors to software visible states",
-            "Decision-level injection that exercises detection, fencing, and manifest checks"
+            "Fault injection at the decision level"
           ],
-          "question_strategy": "Evaluate how fault injection tools validate resilience and identify the architectural limits of software-only fault simulation.",
-          "difficulty_progression": "Tests the abstraction gap in software tools, examines multi-level error masking, compares hardware vs software injection, and analyzes bridging frameworks.",
-          "integration": "Links hardware fault physics to experimental validation tools used in production.",
-          "ranking_explanation": "Tier 1 technical section detailing fault injection methods, error models, and validation frameworks."
+          "question_strategy": "One MCQ asks which injected fault exercises stale-writer rejection.",
+          "difficulty_progression": "A single Apply item matching an injection to the recovery decision it tests.",
+          "integration": "Reuses the fencing rules from failure detection and recovery.",
+          "ranking_explanation": "A recovery path is trustworthy only for the fault model it has been exercised against."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why might a software-based fault injection framework (such as PyTorchFI) overestimate a neural network's vulnerability to radiation-induced soft errors when compared against physical beam testing on real silicon?",
+            "question": "A team wants evidence that a stale worker cannot write after replacement. Which injected fault exercises that recovery decision?",
             "choices": [
-              "Software-based tools only inject faults into 8-bit integer quantized models, whereas physical radiation only affects 64-bit floating point registers.",
-              "Physical radiation only damages power delivery networks and never alters logic gate states in operational GPUs.",
-              "Software injection tools can only simulate permanent stuck-at faults and cannot model transient bit flips.",
-              "Software injection mutates high-level tensor variables directly, completely bypassing microarchitectural and circuit-level masking (such as ECC correction, speculative instruction discarding, and dead registers) that absorb soft errors in hardware."
+              "Corrupt the bytes of one checkpoint shard",
+              "Flip bits in one layer's activations",
+              "Delay one rank's heartbeat past the timeout",
+              "Partition a worker from the rendezvous service"
             ],
-            "answer": "The correct answer is D. In physical hardware, many single-event upsets are masked by circuit-level defenses (ECC, parity checks) or microarchitectural factors (errors on unused registers, speculative instructions that get squashed, or overwritten memory addresses before reads occur). Software-level fault injection bypasses these hardware filtering stages and directly perturbs active software tensors, leading to higher observed failure rates than physical beam experiments. The other options misstate data types, radiation physics, and the capabilities of software tools.",
-            "learning_objective": "Evaluate the abstraction gap between software-based fault injection and physical hardware fault mechanisms."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain why killing a rank mid-collective, partitioning a node from the rendezvous service, and corrupting one checkpoint shard are more valuable fleet-recovery experiments than tensor bit flips alone.",
-            "answer": "Each experiment exercises a recovery decision rather than only a corrupted value. Killing a rank or delaying its heartbeat tests whether detection timeouts fire and the worker group is rebuilt; partitioning a node from rendezvous tests whether membership and fencing stop the old owner from writing; corrupting a shard tests whether restore rejects a generation whose manifest digests do not match. A tensor bit flip tests how software responds to a wrong value, but it does not show that the detector fires before the protected commit or that recovery stays within its lost-work and recovery-time bounds.",
-            "learning_objective": "Design fault-injection experiments that exercise recovery decisions at the level where they are made."
-          },
-          {
-            "question_type": "TF",
-            "question": "Software-based fault injection frameworks are universally preferred over FPGA-based injection for production resilience certification because software tools capture register-level gate timing violations and physical alpha-particle strikes with higher fidelity.",
-            "answer": "False. Software injection trades physical fidelity for scale and controllable experiments. FPGA-based injection can expose lower-level state in the implemented design, while beam testing probes the actual device under physical radiation. Neither an FPGA implementation nor a tensor-level simulation automatically reproduces every timing, packaging, or fault-propagation behavior of production silicon.",
-            "learning_objective": "Compare the fidelity and scalability trade-offs between hardware-based and software-based fault injection methodologies."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain how fault-injection frameworks such as Fidelity bridge the abstraction gap between low-level hardware faults and high-level software models.",
-            "answer": "Such frameworks model how lower-level faults in registers, memory and numerical units become software-visible errors, then use that mapping to guide scalable software injection. The mapping narrows the abstraction gap; its fidelity depends on the modeled hardware, fault distribution and calibration. It does not automatically establish coverage of every production fault.",
-            "learning_objective": "Analyze how bridging frameworks map microarchitectural hardware faults to software-level tensor perturbations."
+            "answer": "The correct answer is D. Partitioning a worker from rendezvous forces a membership change, which exercises the epoch and fencing rules. Corrupting a shard is also a useful injection, but it tests the manifest digest check, not stale-writer rejection.",
+            "learning_objective": "Choose an injection that exercises a specific recovery decision.",
+            "prerequisites": [
+              {
+                "concept": "Injecting faults at the level where recovery decisions are made",
+                "taught_in": "sec-ft-fault-injection-tools-frameworks"
+              },
+              {
+                "concept": "Partition from rendezvous exercises membership and fencing",
+                "taught_in": "sec-ft-fault-injection-tools-frameworks"
+              },
+              {
+                "concept": "Epoch fencing against stale writers",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-recovery-procedures-002d"
+              },
+              {
+                "concept": "Shard corruption tests the manifest digest check",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc"
+              }
+            ]
           }
         ]
       }
@@ -763,57 +767,8 @@
       "section_id": "#sec-fault-tolerance-reliability-reliability-case-studies-927f",
       "section_title": "Case Studies",
       "quiz_data": {
-        "quiz_needed": true,
-        "rationale": {
-          "focus_areas": [
-            "Meta OPT-175B: 992 A100s, 35+ manual and ~70 automatic restarts, train-log freshness monitoring, loss spike rollbacks",
-            "Google TPUv4 Pod resilience: 4,096 chips, 64 cubes, OCS optical circuit switching, dynamic topology reconstitution",
-            "Netflix chaos engineering: continuous failure injection for ML serving dependencies and fallback validation",
-            "Google TPUv4 operating statistics and the case for automated reconfiguration"
-          ],
-          "question_strategy": "Evaluate real-world production engineering trade-offs across large-scale training and serving deployments.",
-          "difficulty_progression": "Analyzes TPUv4 optical topology switching, contrasts Meta OPT physical vs numerical resilience, evaluates Netflix chaos principles, and reasons from TPUv4 operating statistics.",
-          "integration": "Grounds the chapter's theoretical concepts in documented industry production architectures.",
-          "ranking_explanation": "Tier 2 case study section illustrating production scale fault tolerance at Meta, Google, and Netflix."
-        },
-        "questions": [
-          {
-            "question_type": "MCQ",
-            "question": "Why does Google's TPUv4 recovery design combine OCS-based replacement of unhealthy cubes with fault-tolerant routing for supported link-outage patterns?",
-            "choices": [
-              "Because TPU chips have zero local memory and cannot execute software routing algorithms.",
-              "Because optical circuit switches are cheaper than standard copper Ethernet cables for intra-rack links.",
-              "A machine outage can remove a required job participant, requiring a healthy replacement cube; a link outage can instead require a supported alternate communication path. The response must preserve the job's communication topology.",
-              "Because OCS switches completely eliminate the need for checkpointing during multi-month training jobs."
-            ],
-            "answer": "The correct answer is C. OCS allows the recovery system to assemble job-sized slices from healthy spare cubes after machine outages. Fault-tolerant routing handles supported OCS outage patterns when alternate paths remain available. Replacing a participant and repairing a communication path are distinct responses; neither follows from the failed-device count alone. The other choices misrepresent memory architecture or economics, or incorrectly eliminate checkpointing.",
-            "learning_objective": "Analyze how optical circuit switching enables topology-preserving fault tolerance in tightly coupled accelerator pods."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "During the training of Meta's OPT-175B model on 992 A100 GPUs, describe how the team addressed both physical hardware failures and mathematical loss spikes.",
-            "answer": "For physical hardware failures (at least 35 manual and an estimated 70+ automatic restarts over two months from ECC memory errors, network issues, and lost GPUs), the team relied on restart from the latest checkpoint, with train-log freshness monitoring (a 15-minute threshold, later relaxed to one hour) contributing to detection delay; polling and response could extend the idle window. For mathematical loss spikes (numerical divergence and gradient overflow), the team rolled back to an earlier clean checkpoint and resumed with a reduced learning rate (ultimately roughly two-thirds of GPT-3's rate). The two remedies differ, which is why the run had to retain checkpoint history rather than only its newest snapshot.",
-            "learning_objective": "Compare physical hardware fault recovery and algorithmic numerical divergence recovery in large-scale LLM training."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "What fundamental principle of ML serving resilience is demonstrated by Netflix's chaos engineering practice?",
-            "choices": [
-              "Resilience is an active practice of continuous verification: intentionally injecting latency, terminating feature caches, and simulating dependency outages under controlled conditions to empirically verify that fallback hierarchies function before real outages occur.",
-              "Fault tolerance code should only be executed during unplanned production disasters to minimize server load.",
-              "Machine learning models should never rely on external feature stores or databases.",
-              "Chaos testing is only applicable to CPU-based web servers and cannot be used in GPU inference clusters."
-            ],
-            "answer": "The correct answer is A. Netflix's chaos engineering principles establish that fault tolerance mechanisms (such as model fallbacks, circuit breakers, and feature defaults) rot if left unexercised. Regularly injecting synthetic faults in production and staging verifies that fallback paths actually satisfy latency and availability SLOs when real dependencies fail. The other options contradict chaos engineering principles or assert false restrictions on ML systems.",
-            "learning_objective": "Evaluate the role of chaos engineering and active failure injection in validating ML serving fallback paths."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Google's TPUv4 study reports daily failure rates of 0.08 percent of TPU machines, 0.005 percent of ICI cables, and 0.04 percent of OCS units. Explain why such small daily fractions still require an automated reconfiguration control plane rather than manual repair.",
-            "answer": "Small daily fractions multiply across thousands of machines, cables, and switches, so the pod meets a steady stream of failures rather than an occasional emergency. Each failure can interrupt a job that needs its slice's full communication topology, so the response must assemble a healthy slice from spare cubes or route around a failed link quickly and repeatedly. Health monitoring and topology software that run this loop automatically keep availability high; a manual repair process would leave jobs waiting for every routine event.",
-            "learning_objective": "Analyze how fleet-scale failure statistics justify automated topology reconfiguration."
-          }
-        ]
+        "quiz_needed": false,
+        "rationale": "Case studies apply detection, checkpointing, topology recovery, and chaos testing already quizzed in earlier sections; the budget goes to the sections that teach them."
       }
     },
     {
@@ -823,52 +778,77 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Fallacy: Hardware failures are the only concern (neglecting software and data loader bugs)",
-            "Pitfall: Setting checkpoint intervals by intuition vs Young-Daly calculations",
-            "Pitfall: Assuming failure independence in MTBF calculations (correlated power/switch domains)",
-            "Pitfall: Adding GPUs without accounting for recovery overhead (the reliability scaling ceiling)"
+            "ECC versus end-to-end correctness",
+            "Checkpoint interval by intuition",
+            "Elasticity versus checkpointing"
           ],
-          "question_strategy": "Examine common misconceptions and counterintuitive mathematics in distributed reliability engineering.",
-          "difficulty_progression": "Calculates Young-Daly vs intuitive intervals, analyzes correlated failure underestimation, evaluates the reliability scaling ceiling, and tests hardware ECC limitations.",
-          "integration": "Synthesizes mathematical and architectural concepts to correct prevalent industry fallacies.",
-          "ranking_explanation": "Tier 1 critical thinking section correcting major reliability misconceptions in distributed ML systems."
+          "question_strategy": "A TF item corrects the ECC misconception, an MCQ recomputes an intuitive interval, and a SHORT item evaluates trading checkpoints for elasticity.",
+          "difficulty_progression": "Misconception first, then napkin math, then an evaluation of a design proposal.",
+          "integration": "Draws on silent corruption, Young-Daly, and elastic recovery from across the chapter.",
+          "ranking_explanation": "These three misconceptions each lead directly to wasted compute or lost progress."
         },
         "questions": [
           {
+            "question_type": "TF",
+            "question": "True or False: Because GPU memory has ECC and links have CRCs, silent data corruption is negligible for a 10,000-GPU training run.",
+            "answer": "False. ECC and CRCs protect stored and transmitted bits, not arithmetic, so rare per-device corruption becomes an operating condition at fleet scale.",
+            "learning_objective": "Explain why ECC does not make silent corruption negligible.",
+            "prerequisites": [
+              {
+                "concept": "ECC and CRC protect stored and transmitted bits, not arithmetic",
+                "taught_in": "sec-ft-hardware-fault-detection-mitigation-8f7f"
+              },
+              {
+                "concept": "Rare per-device SDC accumulates at fleet scale",
+                "taught_in": "sec-ft-sdc-verification-fleet-scale"
+              }
+            ]
+          },
+          {
             "question_type": "MCQ",
-            "question": "An engineering team operates a 1,000-GPU training cluster with a system MTBF of 50 hours ($3{,}000\\text{ minutes}$) and a checkpoint write time of 5 minutes. The team intuitively chooses to checkpoint 'every 15 minutes to stay safe.' According to the Young-Daly formula, what is the mathematically optimal interval, and what is the consequence of the team's intuitive choice?",
+            "question": "A 1,000-GPU cluster has a GPU-only MTBF of 50 hours, and one checkpoint takes 5 minutes to write. What is the Young-Daly interval?",
             "choices": [
-              "Optimal interval is 15 minutes; the intuitive choice is mathematically perfect.",
-              "The first-order optimum is approximately 173 minutes (~2.9 hours); writing every 15 minutes adds more checkpoint overhead than it saves in expected rework under this model.",
-              "Optimal interval is 50 hours; checkpointing every 15 minutes causes disk sectors to wear out in days.",
-              "Optimal interval is 1 minute; checkpointing every 15 minutes risks losing 100% of the training dataset."
+              "About 22 minutes",
+              "About 122 minutes",
+              "About 173 minutes",
+              "About 245 minutes"
             ],
-            "answer": "The correct answer is B. Applying the Young-Daly formula: $\\OptimalCheckpointInterval = \\sqrt{2 \\cdot \\CheckpointWriteTime \\cdot \\SystemMtbf} = \\sqrt{2 \\times 5 \\times 3000} = \\sqrt{30{,}000} \\approx 173.2\\text{ minutes}$ (approx. 2.9 hours). Setting an interval of 15 minutes deviates by more than an order of magnitude, spending massive cluster time on unnecessary storage writes. The 15-minute, 50-hour, and 1-minute options misapply the square-root law or make exaggerated failure claims. A stricter recovery point objective can justify a shorter interval even when it increases expected waste.",
-            "learning_objective": "Calculate Young-Daly optimal intervals to demonstrate why intuition-based checkpoint scheduling causes excessive I/O overhead."
+            "answer": "The correct answer is C. $\\sqrt{2 \\times 5 \\text{ min} \\times 3{,}000 \\text{ min}} \\approx 173$ min, so hourly saves run nearly three times too often. About 122 minutes drops the factor of 2 inside the square root.",
+            "learning_objective": "Calculate an optimal interval to test an intuitive checkpoint policy.",
+            "prerequisites": [
+              {
+                "concept": "Young-Daly interval",
+                "taught_in": "sec-fault-tolerance-young-daly"
+              },
+              {
+                "concept": "GPU-only MTBF of a 1,000-GPU cluster",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef"
+              },
+              {
+                "concept": "Intuitive checkpoint intervals versus the optimum",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-fallacies-pitfalls-74b8"
+              }
+            ]
           },
           {
             "question_type": "SHORT",
-            "question": "Explain what a GPU-only independent-failure estimate, $\\SystemMtbf = \\ComponentMttf/\\DeviceCount$, omits about shared failure domains and their recovery consequences.",
-            "answer": "The independent-component formula omits separate shared failure modes such as power or switch outages, and it says nothing about their blast radius. Add those fault domains and their recovery consequences explicitly. Correlation alone does not necessarily increase the count of distinct incidents for fixed marginal component rates; a shared outage can group many component failures into one large event.",
-            "learning_objective": "Justify why independent component reliability models fail to capture the risk and blast radius of correlated infrastructure failures."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "Why does adding more GPUs ($\\DeviceCount$) to a distributed training job eventually encounter a 'reliability ceiling' where total wall-clock training time increases rather than decreases?",
-            "choices": [
-              "Because GPUs consume more electrical power than data center transformers can supply.",
-              "Because floating-point numbers lose precision when divided across more than 1,000 workers.",
-              "Because the Python interpreter cannot spawn more than 512 concurrent threads.",
-              "Because aggregate cluster failure rate scales linearly ($\\DeviceCount\\ComponentFailureRate$), shrinking system MTBF until the cumulative time lost to failure detection, job restarts, checkpoint loading, and rework exceeds the marginal compute speedup of additional parallelism."
-            ],
-            "answer": "The correct answer is D. Under independent failures, adding workers increases the aggregate failure rate. Recovery and replay can eventually cost more than the marginal compute speedup, and this reliability ceiling applies on top of the Amdahl ceiling. Whole-run useful goodput must count only retained progress and include recovery time in the denominator, so its reliability penalty grows with the number of workers.",
-            "learning_objective": "Evaluate the reliability ceiling where aggregate cluster failure overhead outpaces parallel compute scaling."
-          },
-          {
-            "question_type": "TF",
-            "question": "Because modern accelerator hardware incorporates hardware ECC on High Bandwidth Memory and CRC on interconnects, application-level gradient checksums and loss validation checks are redundant and unnecessary in 10,000-GPU clusters.",
-            "answer": "False. ECC and CRC protect the error patterns covered by their implementations within storage and transport boundaries. They do not validate arbitrary arithmetic or software transformations. Checksums test byte integrity or agreement, while replay, independent computation, invariants and statistical checks provide different evidence about computed results. Coverage must match the declared fault model; no single check establishes end-to-end correctness.",
-            "learning_objective": "Evaluate the limitations of hardware ECC and justify the necessity of end-to-end software verification against silent data corruption."
+            "question": "A team adds elastic resizing and proposes checkpointing less often. Evaluate the proposal.",
+            "answer": "Reject it. Resizing still needs a consistent recovery state to rebuild lost shards, optimizer state, and data position. Checkpoint frequency stays set by failure rate, write cost, and the recovery contract. Check that you called elasticity complementary.",
+            "learning_objective": "Evaluate a proposal to trade checkpoint frequency for elasticity.",
+            "prerequisites": [
+              {
+                "concept": "Elastic resizing still needs a consistent recovery state",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-elastic-training-mechanisms-49b1"
+              },
+              {
+                "concept": "Checkpoint frequency set by failure rate, write cost, and recovery contract",
+                "taught_in": "sec-fault-tolerance-young-daly"
+              },
+              {
+                "concept": "Elasticity as complementary to checkpointing",
+                "taught_in": "sec-fault-tolerance-reliability-reliability-fallacies-pitfalls-74b8"
+              }
+            ]
           }
         ]
       }
@@ -878,7 +858,7 @@
       "section_title": "Summary",
       "quiz_data": {
         "quiz_needed": false,
-        "rationale": "Summary sections recap the chapter; the body and fallacy quizzes already test this material, and a quiz here would render after the chapter connection."
+        "rationale": "Summary sections recap the chapter; the body and fallacy quizzes already test this material."
       }
     }
   ]

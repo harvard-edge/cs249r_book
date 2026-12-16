@@ -14,6 +14,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 import yaml
@@ -46,7 +47,10 @@ OBSERVE = """deep => {
     const read = (root, selector, fn) => Array.from(root.querySelectorAll(selector), fn);
     const text = el => el.textContent.trim();
     const summary = () => read(panel, '.bok-viz-panel-sub', text);
+    const svg = stage.querySelector('svg');
     const result = {
+        visible: !!svg && svg.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+          && svg.getBoundingClientRect().width > 0 && svg.getBoundingClientRect().height > 0,
         title: text(panel.querySelector('.bok-viz-panel-title')),
         summary: summary(),
         description: text(stage.querySelector('desc')),
@@ -265,6 +269,19 @@ def check_panel(key, detail, lists, areas, subjects, cells):
         assert sorted(group["items"]) == sorted(lists[name]), (key, name, "statements")
 
 
+def restrict_to_site(page, url):
+    """Keep third-party fonts and analytics out of repeatable browser checks."""
+    origin = urlsplit(url).netloc
+
+    def handle(route):
+        if urlsplit(route.request.url).netloc == origin:
+            route.continue_()
+        else:
+            route.abort()
+
+    page.route("**/*", handle)
+
+
 def check_relationships(page, deep=False, output=None, source_path=SOURCE):
     """Check a loaded taxonomy home page. Keep browser observations even on failure."""
     if not __debug__:
@@ -293,6 +310,7 @@ def check_relationships(page, deep=False, output=None, source_path=SOURCE):
             view = page.evaluate(OBSERVE, deep)
             observed["views"][key] = view
             try:
+                assert view["visible"], "diagram is hidden or has no area"
                 assert view["title"] == button.text_content(), view["title"]
                 check_view(source, edges, mode, view, deep)
             except AssertionError as exc:
@@ -314,6 +332,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(reduced_motion="reduce")
+        restrict_to_site(page, args.url)
         page.goto(args.url, wait_until="networkidle")
         check_relationships(page, args.deep, args.output, args.source)
         browser.close()

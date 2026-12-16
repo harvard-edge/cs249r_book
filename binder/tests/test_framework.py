@@ -42,6 +42,14 @@ def test_missing_optional_framework_preserves_old_build(tmp_path):
     assert framework_artifacts(tmp_path, {}, None) == {}
 
 
+def test_standalone_explorer_omits_chapter_examples(candidate):
+    root, _, field = candidate
+    field["book_links"] = []
+    framework = load_framework(root, field, resolve_chapters=False)
+    artifacts = framework_artifacts(root, field, framework, portable=True)
+    assert "chapter_examples" not in json.loads(artifacts[root / "taxonomy/framework-data.json"])
+
+
 def test_candidate_home_links_and_empty_contexts_do_not_claim_coverage(candidate):
     root, original, field = candidate
     before = deepcopy(field)
