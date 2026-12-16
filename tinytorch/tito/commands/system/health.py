@@ -11,9 +11,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
+from ...core.modules import get_module_mapping, student_notebook_path
 from ...core.progress import read_progress
+from ..export_utils import module_export_file
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
-from ..module.workflow import student_notebook_path
 
 class HealthCommand(BaseCommand):
     @property
@@ -142,44 +143,49 @@ class HealthCommand(BaseCommand):
                 nb_table.add_row("TinyTorch package", "[red]❌ Import fails[/red]", type(e).__name__)
                 issues.append(f"import tinytorch fails ({type(e).__name__}: {e})")
 
-        # tensor.py is the student's Module 01 export. A fresh checkout has no
-        # exports at all (they are gitignored), so "absent" is only a problem
-        # once Module 01 is recorded complete. A file that IS present must
-        # always import, whatever the progress record says (#2229).
-        progress, progress_problem = read_progress(self.config.project_root)
+        # A fresh checkout has no exports at all (they are gitignored), so a
+        # missing export is only a problem once its module is recorded complete.
+        # tensor.py, once present, must always import, whatever the record says (#2229).
+        root = self.config.project_root
+        progress, progress_problem = read_progress(root)
         if progress_problem:
             nb_table.add_row("Progress record", "[red]❌ Unreadable[/red]", ".tito/progress.json")
             issues.append(progress_problem)
         completed = progress['completed_modules']
         module_01_done = '01' in completed
+        module_mapping = get_module_mapping()
 
-        # How to rebuild Module 01: `complete` needs the notebook, which a
-        # `system reset` removes even with --keep-progress.
-        notebook = student_notebook_path(self.config.project_root, "01_tensor")
-        rebuild = ("tito module complete 01" if notebook.exists()
-                   else "tito module start 01, then tito module complete 01")
+        def rebuild(mid: str) -> str:
+            """`complete` needs the notebook, which a `system reset` removes even with --keep-progress."""
+            if student_notebook_path(root, module_mapping[mid]).exists():
+                return f"tito module complete {mid}"
+            return f"tito module start {mid}, then tito module complete {mid}"
+
         # Each fix goes on its own line so a narrow terminal never splits the command.
         fix_prefix = "\n    "
 
-        # 2. Is Module 01's export there?
-        core_dir = self.config.project_root / "tinytorch" / "core"
+        # 2. Does every completed module still have its export?
+        core_dir = root / "tinytorch" / "core"
         tensor_file = core_dir / "tensor.py"
         tensor_present = tensor_file.exists()
-        if tensor_present:
+        lost = {}  # module id -> its missing export, relative to the project
+        for mid in completed:
+            export = module_export_file(module_mapping[mid], root / "tinytorch")
+            if export is not None and not export.exists():
+                lost[mid] = export.relative_to(root).as_posix()
+        if lost:
+            nb_table.add_row("Core module files", "[red]❌ Missing[/red]", "rebuild them (see issues below)")
+            issues.append(
+                f"Module(s) {', '.join(lost)} are recorded complete but their exports "
+                f"({', '.join(lost.values())}) are missing (removed by a reset or a clean?)."
+                f"{fix_prefix}Rebuild them, in order:"
+                + "".join(f"{fix_prefix}{rebuild(mid)}" for mid in sorted(lost))
+            )
+        elif tensor_present:
             nb_table.add_row(
                 "Core module files",
                 "[green]✅ OK[/green]",
                 f"{len(list(core_dir.glob('*.py')))} files in tinytorch/core/"
-            )
-        elif module_01_done:
-            nb_table.add_row(
-                "Core module files",
-                "[red]❌ Missing[/red]",
-                "rebuild it (see issues below)"
-            )
-            issues.append(
-                "Module 01 is recorded complete but its export tinytorch/core/tensor.py "
-                f"is missing (removed by a reset or a clean?).{fix_prefix}Rebuild it: {rebuild}"
             )
         else:
             nb_table.add_row(
@@ -211,7 +217,7 @@ class HealthCommand(BaseCommand):
                 nb_table.add_row("Tensor import", "[red]❌ Failed[/red]", escape(import_error[:35]))
                 issues.append(
                     f"tinytorch/core/tensor.py is present but does not import ({import_error})."
-                    f"{fix_prefix}Fix Module 01 in your notebook, then run: {rebuild}"
+                    f"{fix_prefix}Fix Module 01 in your notebook, then run: {rebuild('01')}"
                 )
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?
@@ -286,9 +292,6 @@ class HealthCommand(BaseCommand):
         # (Python version, disk space, memory) -- nothing module-related --
         # instead of actual per-module status. Read the real completion
         # data directly instead.
-        from ...core.modules import get_module_mapping
-
-        module_mapping = get_module_mapping()
         completed_count = len(completed)
         total_count = len(module_mapping)
 
