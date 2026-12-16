@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 **Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
 
+## 0.4-draft (December 16, 2026)
+
+- Remove “copy-on-write workspace” from the search terms for ephemeral sandbox. Copy-on-write controls when writes allocate private storage. The sandbox policy controls when task state is discarded. The Volume III checklist now records partial coverage of workspace provisioning.
+
 ## 0.4-draft (December 13, 2026)
 
 - Check the vocabulary against production engineering decisions. Add data catalogs, out-of-core learning, negative transfer, automated machine learning, warm-started hyperparameter search, asynchronous inference, and instance type selection.
