@@ -161,9 +161,9 @@ class ResetCommand(BaseCommand):
         reset_text = Text()
         reset_text.append("🗑️  Removing all exported files:\n", style="bold red")
 
-        # Remove only files the exporter wrote. A blanket rglob also deleted
-        # tracked, hand-written files such as tinytorch/models/transformer.py,
-        # which Milestone 06 needs (#2229 follow-up).
+        # Remove only the generated files. A blanket rglob also deleted tracked,
+        # hand-written files such as tinytorch/models/transformer.py, which
+        # Milestone 06 needs (#2229 follow-up).
         from ..export_utils import generated_export_files
         files_removed = 0
         for py_file in generated_export_files(self.config.project_root):

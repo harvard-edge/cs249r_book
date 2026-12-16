@@ -100,34 +100,23 @@ class SystemResetCommand(BaseCommand):
                     except Exception as e:
                         errors.append(f"modules/{item.name}: {e}")
 
-        # 2. Clear exported package files (tinytorch/core/, tinytorch/perf/, tinytorch/olympics.py)
-        # Keep __init__.py files and hand-written tinytorch/extensions/
+        # 2. Clear the generated package files (same list as `package reset`);
+        # __init__.py files and the hand-written extensions/ and models/ stay.
+        from ..export_utils import generated_export_files
         core_cleared = 0
         package_cleared = 0
-        for subpkg in ["core", "perf"]:
-            subpkg_dir = project_root / "tinytorch" / subpkg
-            if subpkg_dir.exists():
-                for py_file in subpkg_dir.glob("*.py"):
-                    if py_file.name != "__init__.py":
-                        try:
-                            py_file.unlink()
-                            if subpkg == "core":
-                                core_cleared += 1
-                            package_cleared += 1
-                        except Exception as e:
-                            errors.append(f"tinytorch/{subpkg}/{py_file.name}: {e}")
-                # Clean bytecode cache
-                for pycache in subpkg_dir.glob("**/__pycache__"):
-                    if pycache.is_dir():
-                        shutil.rmtree(pycache, ignore_errors=True)
-
-        olympics_file = project_root / "tinytorch" / "olympics.py"
-        if olympics_file.exists():
+        for py_file in generated_export_files(project_root):
             try:
-                olympics_file.unlink()
+                py_file.unlink()
                 package_cleared += 1
+                if py_file.parent.name == "core":
+                    core_cleared += 1
             except Exception as e:
-                errors.append(f"tinytorch/olympics.py: {e}")
+                errors.append(f"{py_file.relative_to(project_root).as_posix()}: {e}")
+        for subpkg in ("core", "perf"):
+            for pycache in (project_root / "tinytorch" / subpkg).glob("**/__pycache__"):
+                if pycache.is_dir():
+                    shutil.rmtree(pycache, ignore_errors=True)
 
         # 3. Reset progress (unless --keep-progress)
         progress_reset = False
