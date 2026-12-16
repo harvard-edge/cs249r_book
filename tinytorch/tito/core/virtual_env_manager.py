@@ -69,7 +69,8 @@ def list_kernelspecs():
     """Registered Jupyter kernels as {name: spec}, from `jupyter kernelspec list --json`.
 
     Returns None when Jupyter runs but can't list them. Raises FileNotFoundError
-    when Jupyter isn't installed. Shared by `tito setup` and `tito system health`
+    when Jupyter isn't installed, and ValueError when the listing isn't the
+    expected JSON object. Shared by `tito setup` and `tito system health`
     so both judge the kernel the same way: by its name, not by "tinytorch"
     appearing anywhere in a text listing (which also matched directory paths).
     """
@@ -81,7 +82,11 @@ def list_kernelspecs():
     )
     if result.returncode != 0:
         return None
-    return json.loads(result.stdout).get("kernelspecs", {})
+    data = json.loads(result.stdout)
+    kernels = data.get("kernelspecs", {}) if isinstance(data, dict) else None
+    if not isinstance(kernels, dict):
+        raise ValueError("unexpected `jupyter kernelspec list --json` output")
+    return kernels
 
 
 def same_interpreter(path_a: str, path_b: str) -> bool:

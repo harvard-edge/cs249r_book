@@ -318,7 +318,7 @@ class HealthCommand(BaseCommand):
             kernels = list_kernelspecs()
         except FileNotFoundError:
             return "[dim]○ Skipped[/dim]", "jupyter not installed", None
-        except ValueError:  # the listing isn't JSON: Jupyter itself is misbehaving
+        except ValueError:  # the listing isn't the expected JSON: Jupyter itself is misbehaving
             return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec output unreadable", None
         except Exception:
             return "[dim]○ Skipped[/dim]", "could not check", None
@@ -342,10 +342,10 @@ class HealthCommand(BaseCommand):
             if kernel_name not in kernels:
                 continue
             try:
-                kernel_json = Path(kernels[kernel_name].get("resource_dir", "")) / "kernel.json"
+                kernel_json = Path(kernels[kernel_name]["resource_dir"]) / "kernel.json"
                 argv = json.loads(kernel_json.read_text(encoding="utf-8")).get("argv", [])
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):  # malformed entry
                 continue
-            if argv:
+            if argv and isinstance(argv[0], str):
                 return argv[0]  # First element is the Python path
         return None
