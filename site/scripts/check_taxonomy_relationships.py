@@ -47,7 +47,10 @@ OBSERVE = """deep => {
     const read = (root, selector, fn) => Array.from(root.querySelectorAll(selector), fn);
     const text = el => el.textContent.trim();
     const summary = () => read(panel, '.bok-viz-panel-sub', text);
+    const svg = stage.querySelector('svg');
     const result = {
+        visible: !!svg && svg.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+          && svg.getBoundingClientRect().width > 0 && svg.getBoundingClientRect().height > 0,
         title: text(panel.querySelector('.bok-viz-panel-title')),
         summary: summary(),
         description: text(stage.querySelector('desc')),
@@ -307,6 +310,7 @@ def check_relationships(page, deep=False, output=None, source_path=SOURCE):
             view = page.evaluate(OBSERVE, deep)
             observed["views"][key] = view
             try:
+                assert view["visible"], "diagram is hidden or has no area"
                 assert view["title"] == button.text_content(), view["title"]
                 check_view(source, edges, mode, view, deep)
             except AssertionError as exc:

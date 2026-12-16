@@ -27,9 +27,14 @@ a [subject tag](REFERENCE.md#tagging-with-the-taxonomy) may suffice.
 
 ## Open the downloaded site
 
-Extract all of `standalone-site.zip` and open `index.html` in a browser.
+Download [the standalone explorer](https://mlsysbook.ai/taxonomy/standalone-site.zip)
+and its [SHA-256 checksum](https://mlsysbook.ai/taxonomy/standalone-site.zip.sha256).
+[Verify the download](ARCHITECTURE.md#reproducing-a-build), extract the entire
+ZIP, and open `index.html` in a browser.
 Keep the files together. Search, maps, guides, and data downloads work
 offline. **Copy link** produces a public URL to share with other readers.
+Use the [online explorer](https://mlsysbook.ai/taxonomy/) for the same
+vocabulary with links to published chapters and their concept maps.
 
 ## Build the taxonomy on its own
 

@@ -1,5 +1,7 @@
 # Taxonomy implementation refactor
 
+> Historical review of the revision identified below. See the [current build and publication guide](../../ARCHITECTURE.md#publishing) for the release procedure and [reference](../../REFERENCE.md) for the current commands.
+
 The taxonomy code now has explicit module ownership under `binder/cli/core/taxonomy/`; see [Architecture](../../ARCHITECTURE.md). Existing binder commands and the public hierarchy imports remain available. Compatibility modules retain earlier Python imports without duplicating implementation.
 
 The authored vocabulary, identifiers, schema, provenance history, and public formats were preserved. The download comparison reproduces 12 existing artifacts byte for byte using the complete field/book projection. Canonical source SHA-256: `929e9eddc790630af71b5076f11c32f350fc623d6cdf8361641ad51407d34c4f`. The initial comparison used an incomplete field projection and was corrected to use the same loader as the build; the saved receipt is the completed comparison.

@@ -67,7 +67,7 @@ The report distinguishes `unreviewed`, `current`, and `stale`. It reports curren
 
 ## Changes and review
 
-The `decision_hashes` helper in `binder/cli/core/concept_coverage.py` computes fingerprints from the declaration, its claim, cited manuscript sections, and the field concepts referenced by a decision. An unrelated section edit or unrelated field addition does not invalidate a targeted mapping. Removed targets and changed or missing evidence reopen review. Decisions without field targets depend on the full semantic vocabulary inventory, so additions and definition changes conservatively reopen those boundary decisions.
+The `decision_hashes` helper in `taxonomy/src/book/concept_coverage.py` computes fingerprints from the declaration, its claim, cited manuscript sections, and the field concepts referenced by a decision. An unrelated section edit or unrelated field addition does not invalidate a targeted mapping. Removed targets and changed or missing evidence reopen review. Decisions without field targets depend on the full semantic vocabulary inventory, so additions and definition changes conservatively reopen those boundary decisions.
 
 The generated inventory exposes expected hashes for existing decisions. Updating a hash alone does not constitute review. The build never updates the ledger or accepts suggestions automatically. This first version retains one current decision per inventory ID; Git history preserves prior versions.
 

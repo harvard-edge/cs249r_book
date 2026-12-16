@@ -38,6 +38,8 @@ def check_downloads(read):
 
 
 with ZipFile(archive) as bundle:
+    if "index.html" not in bundle.namelist() or not bundle.read("index.html").strip():
+        raise SystemExit("Missing standalone explorer entry page")
     portable = check_downloads(bundle.read)
 book = check_downloads(lambda name: (site / name).read_bytes())
 if not book.get("content_revision") or portable["content_revision"] != book["content_revision"]:

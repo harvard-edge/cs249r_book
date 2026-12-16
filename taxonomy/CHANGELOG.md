@@ -6,6 +6,10 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (December 16, 2026)
 
+- Download the standalone explorer and its SHA-256 checksum at https://mlsysbook.ai/taxonomy/. Extract the ZIP and open index.html to browse offline. The source directory builds independently with Python and Graphviz.
+- Follow the same concepts into four volumes on the website. The public edition links to sections that readers can open. The development preview also includes manuscript sections awaiting publication.
+- Check chapter relationships against the passages that support them. The chapter mappings remain proposals pending human review.
+
 - Remove “copy-on-write workspace” from the search terms for ephemeral sandbox. Copy-on-write controls when writes allocate private storage. The sandbox policy controls when task state is discarded. The Volume III checklist now records partial coverage of workspace provisioning.
 
 ## 0.4-draft (December 13, 2026)

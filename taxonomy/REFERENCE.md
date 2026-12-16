@@ -122,8 +122,8 @@ describes proposed mappings to external vocabularies.
 
 The standalone build checks the recorded [coverage checklists](coverage/)
 and [tagging decisions](agreement/) and writes `_build/reports/coverage.json`
-and `_build/reports/agreement.json`. Recomputing an existing record reproduces
-the original comparison. To assess use on fresh material, follow the
+and `_build/reports/agreement.json`. These reports summarize recorded judgments
+against the current revision. They do not repeat the original evaluation. To assess use on fresh material, follow the
 [independent review protocol](reviews/human-review.md). The [historical study](METHOD.md#historical-study-and-evidence-recovery)
 explains what can be recovered from the [preserved records](method-study/).
 
@@ -300,12 +300,15 @@ missing from the vocabulary can enter [editorial review](#maintaining-the-taxono
 separately. See the [chapter authoring guide](https://github.com/harvard-edge/cs249r_book/blob/dev/docs/CONCEPT_MAPS.md)
 for a worked example.
 
-Run these commands from the full repository root in the book development
-environment.
+Run these commands from the full repository root in an activated Python
+environment with Graphviz on the path. The book CLI also needs Rich.
+After changing the vocabulary, build first so that the check compares the
+new StaffML labels with the current records.
 
 ```sh
-./binder/binder concepts check
+python3 -m pip install -r taxonomy/requirements.txt 'rich>=13'
 ./binder/binder concepts build
+./binder/binder concepts check
 ./binder/binder concepts build --check
 ./binder/binder concepts audit
 ```

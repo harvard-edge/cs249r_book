@@ -15,9 +15,49 @@ from playwright.sync_api import expect, sync_playwright
 from check_taxonomy_relationships import check_relationships, restrict_to_site
 
 
+def check_compact_layout(browser, url: str) -> None:
+    """Exercise the Quarto header and a grid cell with a touch-sized viewport."""
+    page = browser.new_page(
+        viewport={"width": 320, "height": 700}, has_touch=True, reduced_motion="reduce"
+    )
+    restrict_to_site(page, url)
+    page.goto(url, wait_until="networkidle")
+    expect(page.locator("#bok-search")).to_be_visible()
+    # A second row for site search used to consume the top of narrow screens.
+    menu = page.locator("#quarto-header .navbar-toggler").bounding_box()
+    search = page.locator("#quarto-search").bounding_box()
+    assert menu and search and menu["y"] <= search["y"] + search["height"] / 2 <= menu["y"] + menu["height"]
+    book_links = page.locator("#quarto-announcement .mls-ann-line").first
+    if book_links.count() and page.locator("#quarto-announcement").is_visible():
+        toggle = page.locator(".bok-book-links summary")
+        expect(book_links).to_be_hidden()
+        toggle.tap()
+        expect(book_links).to_be_visible()
+        toggle.tap()
+        expect(book_links).to_be_hidden()
+    for width, height in ((320, 700), (844, 390), (768, 1024)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        header = page.locator("#quarto-header").bounding_box()
+        assert header and header["height"] < height / 2, (width, header)
+        page.locator('[data-coupling-mode="dsm"]').tap()
+        cell = page.locator('[data-grid-row="0"][data-grid-col="0"]')
+        cell.tap()
+        expect(cell).to_have_class("viz-dsm-cell is-selected")
+        panel = page.locator("#bok-coupling-panel")
+        area = panel.locator("button[data-dsm-area]")
+        expect(area).to_be_visible()
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth"), width
+        area.tap()
+        expect(page.locator("#bok-explore-area")).to_have_value(cell.get_attribute("data-dsm-from"))
+        expect(page.locator("#bok-explore-target")).to_have_value("")
+    page.close()
+
+
 def check(url: str) -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
+        check_compact_layout(browser, url)
         for width, dark in ((1440, False), (390, False), (1440, True)):
             page = browser.new_page(
                 viewport={"width": width, "height": 1000}, reduced_motion="reduce"
