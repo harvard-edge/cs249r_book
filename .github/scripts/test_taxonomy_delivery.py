@@ -209,8 +209,14 @@ def test_pages_rejects_stale_downloads(tmp_path, monkeypatch):
     write(tmp_path / "index.html", "index")
     write(tmp_path / "standalone-site.zip", "archive")
     responses = iter([b"checked", b"old", b"checked", b"current", b"index", b"archive"])
-    monkeypatch.setattr(
-        pages, "urlopen", lambda *args, **kwargs: BytesIO(next(responses))
-    )
+
+    def read_public(request, timeout):
+        assert request.full_url.startswith(pages.PUBLIC)
+        assert request.full_url.endswith("?revision=abc")
+        assert request.get_header("User-agent").startswith("MLSysBook-Taxonomy-Publish/")
+        assert not request.has_header("Authorization")
+        return BytesIO(next(responses))
+
+    monkeypatch.setattr(pages, "urlopen", read_public)
     assert not pages.matches_public(tmp_path, "abc")
     assert pages.matches_public(tmp_path, "abc")
