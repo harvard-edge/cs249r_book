@@ -1169,7 +1169,7 @@ class ModuleWorkflowCommand(BaseCommand):
         if not skip_tests:
             step("Step 1/4: Running Unit Tests")
             unit_result = self._run_inline_unit_tests(module_name, verbose=verbose)
-            if unit_result['failed'] > 0:
+            if unit_result['failed'] > 0:  # a non-zero runner exit always parses as a failure
                 return fail(f"Unit tests failed for {module_name}", tests=unit_result.get('tests'))
             if verbose:
                 self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")

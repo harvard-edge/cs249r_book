@@ -9,9 +9,10 @@ runner below.
 
 As a child process (`python notebook_runner.py NOTEBOOK TESTS_JSON`, with the
 code on stdin), `main` runs that code once with a stand-in for IPython's
-get_ipython(). It prints one `❌ <test>: <error> at `<line>`` line for the
-first failure, then fails (non-zero exit) if anything raised or a required
-test never ran.
+get_ipython(). The exit code is the verdict: 0 only when the code ran to the
+end and every required test ran. Anything raised, even sys.exit(0) in student
+code, exits 1 after one `❌ <test>: <error> at `<line>`` line on its own line,
+which tito shows as the reason.
 
 It is a separate process so that student code (sys.exit, a runaway loop under
 a timeout, global state) cannot affect tito. The child imports only the
@@ -71,6 +72,9 @@ class _NotebookRun:
         self.namespace = {"__name__": "__main__", "get_ipython": lambda: _StandInShell(self)}
         self.called = set()
         self._magic_runs = 0
+        # The namespace code runs in now: a %timeit body gets a copy, and a magic
+        # nested inside it (%%timeit holding %time x = 1) must use that copy too.
+        self._active = [self.namespace]
 
     def is_ours(self, filename: str) -> bool:
         return filename == self.filename or filename.startswith(self.magic_prefix)
@@ -82,11 +86,19 @@ class _NotebookRun:
         exec(compile(source, filename, "exec"), namespace)
 
     def execute_magic_code(self, source: str, namespace: dict = None) -> None:
-        """Code a magic runs. It may hold magics itself, and each run gets its own
-        filename, so a traceback quotes that code's own lines."""
+        """Code a magic runs, in `namespace` or else the active one. It may hold
+        magics itself, and each run gets its own filename, so a traceback quotes
+        that code's own lines."""
         self._magic_runs += 1
-        self.execute(cell_as_python(source), f"{self.magic_prefix} {self._magic_runs})",
-                     self.namespace if namespace is None else namespace)
+        self._active.append(self._active[-1] if namespace is None else namespace)
+        try:
+            self.execute(cell_as_python(source), f"{self.magic_prefix} {self._magic_runs})",
+                         self._active[-1])
+        finally:
+            self._active.pop()
+
+    def copy_of_active_namespace(self) -> dict:
+        return dict(self._active[-1])
 
     def record_call(self, frame, event, arg) -> None:
         """sys.setprofile hook: note every function the notebook's code calls."""
@@ -111,11 +123,11 @@ class _StandInShell:
         if name == "time":
             self._run.execute_magic_code(line)
         elif name == "timeit":
-            self._run.execute_magic_code(_timeit_statement(line), dict(self._run.namespace))
+            self._run.execute_magic_code(_timeit_statement(line), self._run.copy_of_active_namespace())
 
     def run_cell_magic(self, name, line, cell, *args, **kwargs):
         if name == "timeit":
-            timing = dict(self._run.namespace)  # setup (the magic's line) and body share it
+            timing = self._run.copy_of_active_namespace()  # setup (the magic's line) and body share it
             self._run.execute_magic_code(_timeit_statement(line), timing)
             self._run.execute_magic_code(cell, timing)
         elif name in ("time", "capture"):
@@ -146,9 +158,13 @@ def _failure_line(exc: BaseException, run: _NotebookRun) -> str:
     line = frames[-1].line.strip() if frames and frames[-1].line else ""
     if isinstance(exc, SyntaxError) and exc.text:  # a magic's code that doesn't compile
         line = exc.text.strip()
-    reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    if isinstance(exc, SystemExit):
+        reason = f"the notebook called sys.exit({exc.code if exc.code is not None else ''})"
+    else:
+        reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     where = f" at `{line}`" if line else ""
-    return f"❌ {test or 'notebook code'}: {reason}{where}"
+    # Leading newline: student output may have left the cursor mid-line (print(..., end="")).
+    return f"\n❌ {test or 'notebook code'}: {reason}{where}"
 
 
 def main(argv: list) -> None:
@@ -160,18 +176,24 @@ def main(argv: list) -> None:
     sys.setprofile(run.record_call)
     try:
         run.execute(code, run.filename, run.namespace)
-    except BaseException as exc:
-        print(_failure_line(exc, run), flush=True)
-        raise  # the traceback goes to stderr and the exit code is non-zero
-    finally:
+    except BaseException as exc:  # SystemExit and KeyboardInterrupt from student code too
         sys.setprofile(None)
+        import traceback
+        print(_failure_line(exc, run), flush=True)
+        traceback.print_exc()
+        sys.exit(1)  # never re-raise: SystemExit(0) would exit 0 and pass the module
+    sys.setprofile(None)
     missing = required_tests - run.called
     if missing:
-        raise RuntimeError("Required inline tests did not run: " + ", ".join(sorted(missing)))
+        print(f"\n❌ notebook code: Required inline tests did not run: {', '.join(sorted(missing))}", flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
     # Run as a script, Python puts tito/core/ first on sys.path; drop it so
     # tito's own modules (config, progress, ...) can't shadow a student's imports.
-    del sys.path[0]
+    # Only that entry: under `python -P` it isn't there, and sys.path[0] is the
+    # project root that tito put on PYTHONPATH.
+    here = Path(__file__).resolve().parent
+    sys.path[:] = [entry for entry in sys.path if not entry or Path(entry).resolve() != here]
     main(sys.argv)
