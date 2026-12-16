@@ -39,7 +39,7 @@ if sys.platform == "win32" or os.name == "nt":
 os.environ['TINYTORCH_QUIET'] = '1'
 
 from .core.config import CLIConfig
-from .core.virtual_env_manager import get_venv_path
+from .core.virtual_env_manager import get_venv_bin_dir, get_venv_path
 from .core.console import get_console, print_banner, print_error, print_ascii_logo
 from .core.exceptions import TinyTorchCLIError
 from .core.theme import Theme
@@ -430,16 +430,21 @@ The learning cycle for each module:
             # Guard against running outside a virtual environment unless explicitly allowed
             if parsed_args.command not in ['setup', None]:
                 # Check both sys.prefix (traditional activation) and VIRTUAL_ENV (direnv/PATH-based)
-                in_venv = sys.prefix != sys.base_prefix or os.environ.get("VIRTUAL_ENV") is not None
+                in_venv = sys.prefix != sys.base_prefix or bool(os.environ.get("VIRTUAL_ENV"))
                 allow_system = os.environ.get("TITO_ALLOW_SYSTEM") == "1"
                 if not in_venv and not allow_system:
-                    if get_venv_path().exists():  # honours VENV_PATH / .tinyrc
-                        advice = ("Activate your project venv (for example, source .venv/bin/activate) "
+                    venv = get_venv_path()  # honours VENV_PATH / .tinyrc
+                    activate = get_venv_bin_dir(venv) / "activate"
+                    # One instruction per line: a long path must not wrap a command.
+                    if venv.exists():
+                        advice = ("Activate your project venv:\n"
+                                  f"  source {activate}\n"
                                   "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.")
                     else:
                         # Nothing to activate yet: the student skipped install/setup.
-                        advice = ("This project has no .venv yet. Create it with: tito setup\n"
-                                  "then activate it (for example, source .venv/bin/activate).")
+                        advice = (f"This project has no virtual environment yet ({venv}).\n"
+                                  "Create it with: tito setup\n"
+                                  f"then activate it:\n  source {activate}")
                     print_error(
                         "TinyTorch must run inside a virtual environment.\n" + advice,
                         "Virtual Environment Required"
