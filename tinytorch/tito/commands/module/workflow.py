@@ -1348,17 +1348,19 @@ code = sys.stdin.buffer.read().decode('utf-8')
 # like (see cell_as_python). In Jupyter %time, %timeit and %%capture run the
 # student's code, so it runs here once, as Jupyter would run it: through
 # IPython's transformer (it may hold magics too), options parsed by IPython,
-# errors raised. Every other magic and !shell line does nothing.
+# errors raised, and %timeit's assignments kept out of the notebook (IPython
+# times code inside a function, so `x = 1` there leaves x unchanged).
+# Every other magic and !shell line does nothing.
 ns = {'__name__': '__main__'}
 _magic_runs = 0
-def _run(source):
+def _run(source, namespace=ns):
     global _magic_runs
     from IPython.core.inputtransformer2 import TransformerManager
     source = TransformerManager().transform_cell(source)
     _magic_runs += 1
     name = f"{MAGIC} {_magic_runs})"  # one name per run, so a traceback quotes its own lines
     linecache.cache[name] = (len(source), None, source.splitlines(True), name)
-    exec(compile(source, name, 'exec'), ns)
+    exec(compile(source, name, 'exec'), namespace)
 def _timeit_statement(line):
     from IPython.core.magic import Magics, magics_class
     @magics_class
@@ -1372,11 +1374,13 @@ class _QuietShell:
         if name == 'time':
             _run(line)
         elif name == 'timeit':
-            _run(_timeit_statement(line))
+            _run(_timeit_statement(line), dict(ns))
     def run_cell_magic(self, name, line, cell, *args, **kwargs):
         if name == 'timeit':
-            _run(_timeit_statement(line))  # %%timeit's line is its setup code
-        if name in ('time', 'timeit', 'capture'):
+            timing = dict(ns)  # setup (the magic's line) and body share it, as in IPython
+            _run(_timeit_statement(line), timing)
+            _run(cell, timing)
+        elif name in ('time', 'capture'):
             _run(cell)
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
