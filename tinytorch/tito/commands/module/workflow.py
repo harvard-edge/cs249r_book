@@ -7,6 +7,7 @@ Implements the natural workflow:
 3. tito module complete 01 → Tests, exports, updates progress
 """
 
+import ast
 import re
 import os
 import subprocess
@@ -18,26 +19,19 @@ from typing import Dict, List, Optional
 from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
-from rich.progress import Progress, SpinnerColumn, TextColumn
-from rich.prompt import Confirm
 
 from ..base import BaseCommand
 from .reset import ModuleResetCommand
 from .test import ModuleTestCommand
-from ...core.exceptions import ModuleNotFoundError
-from ...core import auth
-from ...core.submission import SubmissionHandler, auto_sync_after_completion
+from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
-from ...core.progress import read_progress, save_progress
+from ...core.progress import missing_prerequisites, read_progress, save_progress
 from ...core.modules import (
-    get_module_mapping,
-    get_module_name,
-    get_module_display_name,
-    get_next_module,
-    normalize_module_number,
-    get_total_modules,
-    module_exists,
     get_all_module_metadata,
+    get_module_display_name,
+    get_module_mapping,
+    normalize_module_number,
+    student_notebook_path,
 )
 
 
@@ -124,11 +118,6 @@ def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
             digest.update(source.replace("\r\n", "\n").encode("utf-8"))
             digest.update(b"\n\x00cell\x00\n")
     return digest.hexdigest()
-
-
-def student_notebook_path(project_root: Path, module_name: str) -> Path:
-    short_name = module_name.split("_", 1)[-1]
-    return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
 
 
 def _export_record_path(project_root: Path) -> Path:
@@ -676,7 +665,6 @@ class ModuleWorkflowCommand(BaseCommand):
         progress record would claim work the package doesn't contain (#2229
         follow-up). Shared by single and --all completion.
         """
-        import ast
 
         export_path = self._get_export_path_for_module(module_name)
         export_file = self.config.project_root / export_path
@@ -1295,67 +1283,6 @@ class ModuleWorkflowCommand(BaseCommand):
         )
 
 
-    def run_module_tests(self, module_name: str, verbose: bool = True) -> int:
-        """
-        Run comprehensive tests for a module:
-        1. Inline unit tests (from the student's notebook in modules/XX_modulename/)
-        2. Progressive integration tests (from tests/XX_modulename/test_XX_modulename_progressive.py)
-        """
-        from rich import box
-
-        project_root = Path.cwd()
-        total_passed = 0
-        total_failed = 0
-
-        # Phase 1: Run inline unit tests
-        if verbose:
-            self.console.print("[bold cyan]Phase 1: Unit Tests[/bold cyan] [dim](inline tests from module)[/dim]")
-            self.console.print()
-
-        unit_result = self._run_inline_unit_tests(module_name, verbose)
-        total_passed += unit_result['passed']
-        total_failed += unit_result['failed']
-
-        if unit_result['failed'] > 0:
-            self.console.print(f"\n[red]❌ Unit tests failed ({unit_result['failed']} failures)[/red]")
-            self.console.print()
-            return 1
-
-        if verbose and unit_result['passed'] > 0:
-            self.console.print(f"[green]✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed[/green]")
-            self.console.print()
-
-        # Phase 2: Run integration tests
-        if verbose:
-            self.console.print("[bold cyan]Phase 2: Integration Tests[/bold cyan] [dim](progressive integration)[/dim]")
-            self.console.print()
-
-        integration_result = self._run_integration_tests(module_name, verbose)
-        total_passed += integration_result['passed']
-        total_failed += integration_result['failed']
-
-        if integration_result['failed'] > 0:
-            self.console.print(f"\n[red]❌ Integration tests failed ({integration_result['failed']} failures)[/red]")
-            self.console.print()
-            return 1
-
-        if verbose and integration_result['passed'] > 0:
-            self.console.print(f"[green]✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed[/green]")
-            self.console.print()
-
-        # Summary panel
-        if verbose and total_passed > 0:
-            self.console.print(Panel(
-                f"[bold green]✅ All tests passed ({total_passed}/{total_passed})[/bold green]\n\n"
-                f"Unit tests: {unit_result['passed']}  •  Integration tests: {integration_result['passed']}",
-                title="Test Results",
-                border_style="green",
-                box=box.ROUNDED
-            ))
-            self.console.print()
-
-        return 0
-
     def _run_inline_unit_tests(self, module_name: str, verbose: bool) -> Dict[str, int]:
         """Run the inline unit tests in the student's notebook and parse the output.
 
@@ -1758,7 +1685,6 @@ if missing:
 
         Reject missing tests and mismatched exports before executing student code.
         """
-        import ast
         import json
         import re
 
@@ -1815,7 +1741,6 @@ if missing:
 
     def export_module(self, module_name: str) -> int:
         """Validate a fresh export before replacing the student's package file."""
-        import ast
         import tempfile
         from pathlib import Path
 

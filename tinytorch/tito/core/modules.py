@@ -63,6 +63,12 @@ def _discover_modules() -> Dict[str, str]:
     return mapping
 
 
+def student_notebook_path(project_root: Path, module_name: str) -> Path:
+    """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
+    short_name = module_name.split("_", 1)[-1]
+    return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
 def get_module_mapping() -> Dict[str, str]:
     """Get the module number to folder name mapping (auto-discovered)."""
     return _discover_modules().copy()

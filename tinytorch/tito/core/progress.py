@@ -41,11 +41,17 @@ def module_id(entry) -> Optional[str]:
     if isinstance(entry, bool) or not isinstance(entry, (int, str)):
         return None
     prefix = str(entry).split("_", 1)[0]
-    # isascii(): str.isdigit() also accepts "²", which int() rejects.
-    if not (prefix.isascii() and prefix.isdigit()):
+    # isascii(): str.isdigit() also accepts "²", which int() rejects; the length
+    # cap keeps int() away from huge digit strings (it refuses past 4,300 digits).
+    if not (prefix.isascii() and prefix.isdigit() and len(prefix) <= 3):
         return None
     candidate = f"{int(prefix):02d}"
     return candidate if candidate in get_module_mapping() else None
+
+
+def missing_prerequisites(mid: str, completed) -> list:
+    """The modules before `mid` that are not complete yet: each module needs every earlier one."""
+    return [m for m in sorted(get_module_mapping()) if m < mid and m not in completed]
 
 
 def _clean(data: dict) -> dict:

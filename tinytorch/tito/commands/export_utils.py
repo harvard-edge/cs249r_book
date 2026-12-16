@@ -72,6 +72,17 @@ def export_file_path(export_target: str, package_dir: Path = Path("tinytorch")) 
     return package_dir.joinpath(*export_target.split(".")).with_suffix(".py")
 
 
+def module_export_file(module_name: str, package_dir: Path = Path("tinytorch")) -> Optional[Path]:
+    """The file a module's export becomes (01_tensor → tinytorch/core/tensor.py), or None.
+
+    Read from SOURCE_MAPPINGS, so it needs no src/ folder.
+    """
+    for parts, source in SOURCE_MAPPINGS.items():
+        if Path(source).parent.name == module_name:
+            return export_file_path(".".join(parts), package_dir)
+    return None
+
+
 def generated_export_files(project_root: Path) -> List[Path]:
     """The generated package files that exist now: the only ones safe to delete.
 
