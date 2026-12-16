@@ -629,8 +629,9 @@ class ModuleWorkflowCommand(BaseCommand):
         """Return the generated package path for a module based on default_exp."""
         from ..export_utils import get_export_target
 
-        module_path = Path("modules") / module_name
-        export_target = get_export_target(module_path)
+        # Resolve against the project root, not the cwd: students run tito from
+        # inside modules/NN_name/ too (2026-12-16).
+        export_target = get_export_target(self.config.project_root / "src" / module_name)
         if export_target != "unknown":
             return f"tinytorch/{export_target.replace('.', '/')}.py"
 
@@ -1067,6 +1068,20 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
             else:
                 self.console.print(f"   [dim]No integration tests for this module[/dim]")
+
+        # With --skip-export nothing was built in this run, so only record the
+        # module if an export from an earlier run is actually there. Otherwise
+        # the record would claim work the package doesn't contain (2026-12-16).
+        if skip_export:
+            existing = self.config.project_root / self._get_export_path_for_module(module_name)
+            if not existing.exists():
+                self.console.print()
+                self.console.print(
+                    f"[red]   ❌ Not recording Module {normalized}: --skip-export was given and "
+                    f"{existing.relative_to(self.config.project_root)} does not exist yet.[/red]"
+                )
+                self.console.print(f"   💡 Run: [bold cyan]tito module complete {normalized}[/bold cyan]")
+                return 1
 
         # Step 4: Update progress tracking
         self.console.print()
