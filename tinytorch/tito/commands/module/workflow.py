@@ -25,7 +25,7 @@ from .reset import ModuleResetCommand
 from .test import ModuleTestCommand
 from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
-from ...core.progress import missing_prerequisites, read_progress, save_progress
+from ...core.progress import complete_command, missing_prerequisites, read_progress, save_progress
 from ...core.modules import (
     get_all_module_metadata,
     get_module_display_name,
@@ -2089,11 +2089,17 @@ if missing:
 
         # Add rows for each module (show all modules - no collapsing)
         for num, name in sorted(module_mapping.items()):
-            # Determine status
+            # Determine status. A gap before a module locks it even if it was
+            # started: complete would refuse it (see missing_prerequisites).
+            missing = missing_prerequisites(num, completed)
             if num in completed:
                 status = "✅ Done"
                 status_style = "green"
                 next_action = "─"
+            elif missing:
+                status = "🔒 Locked"
+                status_style = "dim"
+                next_action = f"Complete module {missing[0]} first"
             elif num in started:
                 if num == last_worked:
                     status = "🚀 Working"
@@ -2104,15 +2110,9 @@ if missing:
                     status_style = "cyan"
                     next_action = f"tito module resume {num}"
             else:
-                missing = missing_prerequisites(num, completed)
-                if not missing:
-                    status = "⏳ Ready"
-                    status_style = "dim"
-                    next_action = f"tito module start {num}"
-                else:
-                    status = "🔒 Locked"
-                    status_style = "dim"
-                    next_action = f"Complete module {missing[0]} first"
+                status = "⏳ Ready"
+                status_style = "dim"
+                next_action = f"tito module start {num}"
 
             status_table.add_row(
                 num,
@@ -2139,16 +2139,15 @@ if missing:
                         self.console.print(f"  [yellow]🎯 {milestone_id} - {milestone_name} [Ready to run][/yellow]")
                 self.console.print()
 
-        # Next steps
-        if last_worked:
-            if last_worked not in completed:
-                self.console.print(f"💡 Next: [bold cyan]tito module complete {last_worked}[/bold cyan]")
-            else:
-                next_num = f"{int(last_worked) + 1:02d}"
-                if next_num in module_mapping:
-                    self.console.print(f"💡 Next: [bold cyan]tito module start {next_num}[/bold cyan]")
+        # Next step: the first module not complete. Modules unlock in order, so
+        # nothing after it can be completed first.
+        first_open = next((m for m in sorted(module_mapping) if m not in completed), None)
+        if first_open is None:
+            pass  # every module is done
+        elif first_open in started or first_open == last_worked:
+            self.console.print(f"💡 Next: [bold cyan]{complete_command(self.config.project_root, first_open)}[/bold cyan]")
         else:
-            self.console.print("💡 Next: [bold cyan]tito module start 01[/bold cyan]")
+            self.console.print(f"💡 Next: [bold cyan]tito module start {first_open}[/bold cyan]")
 
         return 0
 

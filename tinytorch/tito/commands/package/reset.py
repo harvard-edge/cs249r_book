@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from ..base import BaseCommand
-from ...core.progress import read_progress
+from ...core.progress import complete_command, read_progress, rebuild_order
 
 class ResetCommand(BaseCommand):
     @property
@@ -199,11 +199,12 @@ class ResetCommand(BaseCommand):
         if files_removed > 0:
             reset_text.append(f"\n✅ Reset complete! Removed {files_removed} generated files.\n", style="bold green")
             # Progress is kept, so every module it lists needs its export back.
-            completed = read_progress(self.config.project_root)[0]["completed_modules"]
+            root = self.config.project_root
+            completed = read_progress(root)[0]["completed_modules"]
             if completed:
-                reset_text.append("\n💡 Rebuild the modules you completed, in order:\n", style="bold yellow")
-                for mid in sorted(completed):
-                    reset_text.append(f"  tito module complete {mid}\n", style="white")
+                reset_text.append("\n💡 Rebuild your modules, in order:\n", style="bold yellow")
+                for mid in rebuild_order(completed, completed):
+                    reset_text.append(f"  {complete_command(root, mid)}\n", style="white")
             else:
                 reset_text.append("\n💡 Start with: tito module start 01\n", style="bold yellow")
 

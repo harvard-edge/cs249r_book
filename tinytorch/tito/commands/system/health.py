@@ -11,8 +11,8 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
-from ...core.modules import get_module_mapping, student_notebook_path
-from ...core.progress import read_progress
+from ...core.modules import get_module_mapping
+from ...core.progress import complete_command, read_progress, rebuild_order
 from ..export_utils import module_export_file
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
 
@@ -155,12 +155,6 @@ class HealthCommand(BaseCommand):
         module_01_done = '01' in completed
         module_mapping = get_module_mapping()
 
-        def rebuild(mid: str) -> str:
-            """`complete` needs the notebook, which a `system reset` removes even with --keep-progress."""
-            if student_notebook_path(root, module_mapping[mid]).exists():
-                return f"tito module complete {mid}"
-            return f"tito module start {mid}, then tito module complete {mid}"
-
         # Each fix goes on its own line so a narrow terminal never splits the command.
         fix_prefix = "\n    "
 
@@ -179,7 +173,8 @@ class HealthCommand(BaseCommand):
                 f"Module(s) {', '.join(lost)} are recorded complete but their exports "
                 f"({', '.join(lost.values())}) are missing (removed by a reset or a clean?)."
                 f"{fix_prefix}Rebuild them, in order:"
-                + "".join(f"{fix_prefix}{rebuild(mid)}" for mid in sorted(lost))
+                + "".join(f"{fix_prefix}{complete_command(root, mid)}"
+                          for mid in rebuild_order(list(lost), completed))
             )
         elif tensor_present:
             nb_table.add_row(
@@ -217,7 +212,7 @@ class HealthCommand(BaseCommand):
                 nb_table.add_row("Tensor import", "[red]❌ Failed[/red]", escape(import_error[:35]))
                 issues.append(
                     f"tinytorch/core/tensor.py is present but does not import ({import_error})."
-                    f"{fix_prefix}Fix Module 01 in your notebook, then run: {rebuild('01')}"
+                    f"{fix_prefix}Fix Module 01 in your notebook, then run: {complete_command(root, '01')}"
                 )
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?

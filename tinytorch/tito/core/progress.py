@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
 
-from .modules import get_module_mapping
+from .modules import get_module_mapping, student_notebook_path
 
 PROGRESS_FILE = Path(".tito") / "progress.json"
 _ID_LISTS = ("started_modules", "completed_modules")
@@ -52,6 +52,24 @@ def module_id(entry) -> Optional[str]:
 def missing_prerequisites(mid: str, completed) -> list:
     """The modules before `mid` that are not complete yet: each module needs every earlier one."""
     return [m for m in sorted(get_module_mapping()) if m < mid and m not in completed]
+
+
+def rebuild_order(targets, completed) -> list:
+    """The modules to (re)complete, in order, so every target ends up complete.
+
+    That is the targets plus any earlier module not complete yet: after Module
+    01 is reset, rebuilding 02 first would be refused (see missing_prerequisites).
+    """
+    if not targets:
+        return []
+    return sorted(set(targets) | set(missing_prerequisites(max(targets), completed)))
+
+
+def complete_command(project_root: Path, mid: str) -> str:
+    """How to complete a module from where the student is: start it first if its notebook is gone."""
+    if student_notebook_path(project_root, get_module_mapping()[mid]).exists():
+        return f"tito module complete {mid}"
+    return f"tito module start {mid}, then tito module complete {mid}"
 
 
 def _clean(data: dict) -> dict:
