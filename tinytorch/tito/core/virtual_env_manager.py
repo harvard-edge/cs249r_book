@@ -91,10 +91,14 @@ def same_interpreter(path_a: str, path_b: str) -> bool:
     symlink to the base interpreter, so resolving the executable itself would
     call a kernel on the base Python a match for tito running in the venv.
     A bare name such as "python3" (common in kernel.json) is looked up on PATH.
+    A path that doesn't exist is never a match: a kernel pointing at a deleted
+    interpreter can't start.
     """
-    def folder(path: str) -> Path:
+    def folder(path: str):
         if os.sep not in path and (os.altsep is None or os.altsep not in path):
             path = shutil.which(path) or path
-        return Path(path).absolute().parent.resolve()
+        exe = Path(path).absolute()
+        return exe.parent.resolve() if exe.is_file() else None
 
-    return folder(path_a) == folder(path_b)
+    folder_a = folder(path_a)
+    return folder_a is not None and folder_a == folder(path_b)

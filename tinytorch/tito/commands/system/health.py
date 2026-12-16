@@ -315,6 +315,8 @@ class HealthCommand(BaseCommand):
             kernels = list_kernelspecs()
         except FileNotFoundError:
             return "[dim]○ Skipped[/dim]", "jupyter not installed", None
+        except ValueError:  # the listing isn't JSON: Jupyter itself is misbehaving
+            return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec output unreadable", None
         except Exception:
             return "[dim]○ Skipped[/dim]", "could not check", None
         if kernels is None:
