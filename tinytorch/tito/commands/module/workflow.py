@@ -562,8 +562,11 @@ class ModuleWorkflowCommand(BaseCommand):
         self.console.print(info_table)
         self.console.print()
 
-        # Mark as started
-        self.mark_module_started(normalized)
+        # Mark as started. The notebook is ready either way, but say so and
+        # fail if the record couldn't be saved, rather than report success.
+        if not self.mark_module_started(normalized):
+            self.console.print("💡 Check that you can write to the .tito/ folder, then run this again.")
+            return 1
 
         if no_jupyter:
             # CI/testing mode - just create notebook, don't open Jupyter
@@ -1012,11 +1015,8 @@ class ModuleWorkflowCommand(BaseCommand):
         # Validate sequential completion: all previous modules must be completed
         module_num = int(normalized)
         if module_num > 1:
-            progress = self.get_progress_data()
-            completed = progress.get('completed_modules', [])
             prev_num = f"{module_num - 1:02d}"
-
-            if prev_num not in completed:
+            if prev_num not in self.completed_module_ids():
                 self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
                 self.console.print(f"[yellow]⚠️  You must complete module {prev_num} first[/yellow]")
                 self.console.print(f"💡 Run: [bold cyan]tito module complete {prev_num}[/bold cyan]")
@@ -1885,7 +1885,7 @@ if missing:
             self.console.print(f"[red]❌ Export failed: {error}[/red]")
             return 1
 
-    def _read_progress(self) -> tuple:
+    def read_progress(self) -> tuple:
         """Read .tito/progress.json once: return (record, problem).
 
         problem is None when the file is fine or absent (a fresh checkout), and
@@ -1911,28 +1911,46 @@ if missing:
         except (OSError, ValueError) as e:
             return empty, (f".tito/progress.json can't be read ({type(e).__name__}), so your "
                            f"completed modules aren't being tracked. {restore}.")
-        if not isinstance(data, dict) or not isinstance(data.get('completed_modules', []), list):
+        def is_id_list(value) -> bool:
+            return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+        if not (isinstance(data, dict) and is_id_list(data.get('completed_modules', []))
+                and is_id_list(data.get('started_modules', []))):
             return empty, (".tito/progress.json is not in the expected format, so your completed "
                            f"modules aren't being tracked. {restore}.")
         return data, None
 
     def get_progress_data(self) -> dict:
         """Get current progress data from .tito/progress.json (empty if unreadable)."""
-        return self._read_progress()[0]
+        return self.read_progress()[0]
 
     def progress_file_problem(self) -> Optional[str]:
         """Why .tito/progress.json can't be used, or None when it's fine or absent."""
-        return self._read_progress()[1]
+        return self.read_progress()[1]
 
-    def completed_module_ids(self) -> List[str]:
-        """Completed modules as two-digit IDs ("01"), whatever form the record stored."""
-        return [normalize_module_number(str(entry))
-                for entry in self.get_progress_data().get('completed_modules', [])]
+    def completed_module_ids(self, record: Optional[dict] = None) -> List[str]:
+        """Completed modules as two-digit IDs ("01"), counting only real modules.
+
+        Accepts "1", "01" or "01_tensor". Pass a record from read_progress() to
+        avoid reading the file again.
+        """
+        record = self.get_progress_data() if record is None else record
+        known = get_module_mapping()
+        ids = []
+        for entry in record.get('completed_modules', []):
+            try:
+                module_id = normalize_module_number(entry)
+            except ValueError:  # e.g. "²": str.isdigit() accepts it, int() does not
+                continue
+            if module_id in known and module_id not in ids:
+                ids.append(module_id)
+        return ids
 
     def save_progress_data(self, progress: dict) -> bool:
         """Save progress data to .tito/progress.json. Returns False (after saying why) if it couldn't."""
         import json
         import shutil
+        import tempfile
         from datetime import datetime
 
         tito_dir = self.config.project_root / ".tito"
@@ -1952,9 +1970,16 @@ if missing:
             progress['last_updated'] = datetime.now().isoformat()
             # Write a temp file and rename it over the old one, so an interrupted
             # save leaves the previous record intact instead of half a file.
-            tmp_file = tito_dir / "progress.json.tmp"
-            tmp_file.write_text(json.dumps(progress, indent=2), encoding="utf-8")
-            os.replace(tmp_file, progress_file)
+            # The temp name is unique, so two tito processes saving at once
+            # can't publish each other's half-written file.
+            fd, tmp_name = tempfile.mkstemp(dir=tito_dir, prefix="progress.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(progress, f, indent=2)
+                os.replace(tmp_name, progress_file)
+            finally:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
             return True
         except Exception as e:
             self.console.print(f"[red]❌ Could not save .tito/progress.json: {escape(str(e))}[/red]")
@@ -1970,8 +1995,8 @@ if missing:
         progress = self.get_progress_data()
         return module_number in progress.get('completed_modules', [])
 
-    def mark_module_started(self, module_number: str) -> None:
-        """Mark a module as started."""
+    def mark_module_started(self, module_number: str) -> bool:
+        """Mark a module as started. Returns False if the record couldn't be saved."""
         progress = self.get_progress_data()
 
         if 'started_modules' not in progress:
@@ -1981,7 +2006,7 @@ if missing:
             progress['started_modules'].append(module_number)
 
         progress['last_worked'] = module_number
-        self.save_progress_data(progress)
+        return self.save_progress_data(progress)
 
     def update_last_worked(self, module_number: str) -> None:
         """Update the last worked module."""
