@@ -72,6 +72,21 @@ def complete_command(project_root: Path, mid: str) -> str:
     return f"tito module start {mid}, then tito module complete {mid}"
 
 
+def next_step(project_root: Path, record: dict) -> Optional[str]:
+    """The command to run next, or None when every module is complete.
+
+    Modules unlock in order, so it is always about the first module not complete:
+    complete it if the student started it, else start it.
+    """
+    completed = record["completed_modules"]
+    first_open = next((m for m in sorted(get_module_mapping()) if m not in completed), None)
+    if first_open is None:
+        return None
+    if first_open in record["started_modules"] or first_open == record["last_worked"]:
+        return complete_command(project_root, first_open)
+    return f"tito module start {first_open}"
+
+
 def _clean(data: dict) -> dict:
     """The record with every module reference normalized and unknown ones dropped."""
     record = {**empty_progress(), **data}

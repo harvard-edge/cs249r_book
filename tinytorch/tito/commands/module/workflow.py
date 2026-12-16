@@ -25,7 +25,7 @@ from .reset import ModuleResetCommand
 from .test import ModuleTestCommand
 from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
-from ...core.progress import complete_command, missing_prerequisites, read_progress, save_progress
+from ...core.progress import missing_prerequisites, next_step, read_progress, save_progress
 from ...core.modules import (
     get_all_module_metadata,
     get_module_display_name,
@@ -438,7 +438,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # dead-end the student on "already started"; fall through to the
         # recreate-from-src/ logic below instead.
         if self.is_module_started(normalized):
-            if (self.config.project_root / "modules" / module_name).exists():
+            if student_notebook_path(self.config.project_root, module_name).exists():
                 if not exercise:
                     self.console.print(f"[yellow]⚠️  Module {normalized} already started[/yellow]")
                     self.console.print(f"💡 Did you mean: [bold cyan]tito module resume {normalized}[/bold cyan]")
@@ -725,8 +725,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # intentionally preserving started_modules/completed_modules.
         # Recreate it from src/ instead of dead-ending inside _open_jupyter
         # with "directory not found" and no way forward.
-        module_dir = self.config.project_root / "modules" / module_name
-        if not module_dir.exists():
+        if not student_notebook_path(self.config.project_root, module_name).exists():
             self.console.print(f"[yellow]⚠️  Module {normalized} was started before, but its notebook is missing[/yellow]")
             self.console.print(f"[cyan]🔁 Recreating it from source...[/cyan]")
             if not self._create_module_from_src(module_name):
@@ -2153,15 +2152,9 @@ if missing:
                         self.console.print(f"  [yellow]🎯 {milestone_id} - {milestone_name} [Ready to run][/yellow]")
                 self.console.print()
 
-        # Next step: the first module not complete. Modules unlock in order, so
-        # nothing after it can be completed first.
-        first_open = next((m for m in sorted(module_mapping) if m not in completed), None)
-        if first_open is None:
-            pass  # every module is done
-        elif first_open in started or first_open == last_worked:
-            self.console.print(f"💡 Next: [bold cyan]{complete_command(self.config.project_root, first_open)}[/bold cyan]")
-        else:
-            self.console.print(f"💡 Next: [bold cyan]tito module start {first_open}[/bold cyan]")
+        step = next_step(self.config.project_root, self.get_progress_data())
+        if step:
+            self.console.print(f"💡 Next: [bold cyan]{step}[/bold cyan]")
 
         return 0
 

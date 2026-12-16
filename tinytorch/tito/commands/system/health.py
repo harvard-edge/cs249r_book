@@ -12,7 +12,7 @@ from rich.table import Table
 
 from ..base import BaseCommand
 from ...core.modules import get_module_mapping
-from ...core.progress import complete_command, read_progress, rebuild_order
+from ...core.progress import complete_command, next_step, read_progress, rebuild_order
 from ..export_utils import module_export_file
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
 
@@ -291,10 +291,11 @@ class HealthCommand(BaseCommand):
         total_count = len(module_mapping)
 
         status_text = f"[bold]{completed_count}/{total_count}[/bold] modules completed"
-        if completed_count < total_count:
-            next_modules = [m for m in sorted(module_mapping) if m not in completed]
-            if next_modules:
-                status_text += f"\n[dim]Next: tito module start {next_modules[0]}[/dim]"
+        step = next_step(root, progress)
+        if lost:  # the rebuild comes first; it is spelled out in the issues above
+            status_text += "\n[dim]Next: rebuild your modules (see the issues above)[/dim]"
+        elif step:
+            status_text += f"\n[dim]Next: {step}[/dim]"
         else:
             status_text += "\n[dim]All modules complete![/dim]"
 
