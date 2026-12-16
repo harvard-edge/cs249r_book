@@ -17,9 +17,9 @@ import json
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
-from ..concept_graph import PAGE_URL, SITE_DIR
+from ..common import PAGE_URL, SITE_DIR
 from ..field_graph import load_taxonomy_yaml
-from ..taxonomy_warrant import compute_warrant
+from ..evaluation.warrant import compute_warrant
 from .schema import SCHEMA_REL_PATH
 
 NAME = "ML Systems Taxonomy"
@@ -100,7 +100,7 @@ def staffml_labels_payload(framework: dict, field: dict) -> dict:
     }
 
 
-def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, bytes]:
+def release_artifacts(root: Path, framework: dict, field: dict, *, portable: bool = False) -> dict[Path, bytes]:
     """Generate the public release downloads (`taxonomy/downloads/*`) and StaffML labels bundle (`staffml/app/src/data/mlsys-taxonomy.json`).
 
     Validates both compiled JSON documents (`TaxonomyReleaseDocument` and `StaffMLLabelsDocument`)
@@ -126,6 +126,11 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     relationships = field.get("relationships", [])
     relations = field.get("relations", [])
     warrant = compute_warrant(root, field["concepts"], field.get("book_links", []))
+    if portable:
+        # The field edition can count checklist entries. The two other
+        # collections are outside its inputs, so zero would be misleading.
+        for counts in warrant.values():
+            del counts["corpus_chapters"], counts["user_proxy"]
     # Draft amendments can share a version. Cite the actual vocabulary bytes.
     digest = sha256((root / SITE_DIR / "taxonomy.yml").read_bytes()).hexdigest()
     revision = f"urn:sha256:{digest}"
@@ -139,6 +144,11 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
         base_note = "Release candidate under external governance review; not yet a normative release."
     else:
         base_note = "Externally governed normative release of the ML Systems Taxonomy."
+    if portable:
+        base_note += (
+            " Standalone edition. Evidence counts cover checklists only. "
+            "The manuscript, passage links and StaffML questions are excluded."
+        )
     meta = {
         "name": NAME,
         "version": version,
@@ -155,8 +165,11 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
 
     def reviewed_terms(concept):
         decisions = term_records.get(concept["id"], {}).get("entry_term_decisions", {})
-        return [{"term": term, "kind": decisions[term]["kind"], "rationale": decisions[term]["rationale"]}
-                for term in concept.get("aliases", []) if term in decisions]
+        public = ("kind", "rationale", "see_also")
+        return [
+            {"term": term, **{k: decisions[term][k] for k in public if k in decisions[term]}}
+            for term in concept.get("aliases", []) if term in decisions
+        ]
 
     # Callers may supply either authored records or the enriched field graph.
     # The latter already includes inherited references and their original scope.
@@ -212,7 +225,7 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
         writer.writerow([c["id"], c["label"], "; ".join(c.get("aliases", [])), c["definition"], subject["code"], subject["label"],
                          area["label"], group["label"], "yes" if c.get("scope") == "background" else "no",
                          "; ".join(sorted({f'{p["volume"]}: {p["chapter"]}' for p in passages.get(c["id"], [])})),
-                         c.get("added_in", ""), *(warrant[c["id"]][k] for k in ("literary", "corpus_chapters", "organizational", "user_proxy")),
+                         c.get("added_in", ""), *(warrant[c["id"]].get(k, "") for k in ("literary", "corpus_chapters", "organizational", "user_proxy")),
                          subject.get("id", ""), area.get("id", ""), group.get("id", ""), version, revision])
 
     # SKOS (Turtle).
@@ -258,7 +271,7 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     ttl = prefixes + [f"{scheme} a skos:ConceptScheme ;", f"  dct:title {lit(NAME)} ;", f'  owl:versionInfo "{version}" ;',
                       f'  dct:identifier "{revision}" ;',
                       f"  dct:creator {lit(AUTHOR)} ;", f"  dct:license <{LICENSE['url']}> ;",
-                      f"  dct:description {lit(meta['note'])} ;", f"  dct:conformsTo <https://www.w3.org/TR/skos-reference/> ;",
+                      f"  dct:description {lit(meta['note'])} ;", "  dct:conformsTo <https://www.w3.org/TR/skos-reference/> ;",
                       f"  dct:requires <{PAGE_URL}relation/> ;",
                       "  skos:hasTopConcept " + ", ".join(iri("concept", c) for c in top) + " .", ""]
 
@@ -327,7 +340,7 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
             ("relation", "edge"), ("statement", "edge"), ("conditions", "edge")]
     graph = ['<?xml version="1.0" encoding="UTF-8"?>', '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
              *[f'  <key id="{k}" for="{scope}" attr.name="{k}" attr.type="string"/>' for k, scope in keys],
-             f'  <graph id="mlsys-taxonomy" edgedefault="directed">',
+             '  <graph id="mlsys-taxonomy" edgedefault="directed">',
              f'    <data key="content_revision">{revision}</data>']
     for c in field["concepts"]:
         group, area, subject = home.get(c["id"], ({"label": ""}, {"label": ""}, {"code": "", "label": ""}))
@@ -373,10 +386,20 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     # GitHub Pages has no content negotiation. Give each resource a static
     # entry point that redirects to its view and advertises the RDF.
     def stub(path, title, target):
+        # Keep identifiers canonical while navigating the local copy, including
+        # on hosts where the archive is mounted under a nested URL.
+        base = PAGE_URL
+        if portable:
+            base = "../" * len(Path(path).parts)
+            relative = target.removeprefix(PAGE_URL)
+            # A directory URL opens a file listing when browsing a local ZIP.
+            if not relative or relative.startswith("#"):
+                relative = "index.html" + relative
+            target = base + relative
         result[root / SITE_DIR / path / "index.html"] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{xml_escape(title)}</title>'
             f'<meta http-equiv="refresh" content="0; url={target}"><link rel="canonical" href="{PAGE_URL}{path}">'
-            f'<link rel="alternate" type="text/turtle" href="{PAGE_URL}downloads/mlsys-taxonomy.ttl"></head>'
+            f'<link rel="alternate" type="text/turtle" href="{base}downloads/mlsys-taxonomy.ttl"></head>'
             f'<body><a href="{target}">{xml_escape(title)}</a></body></html>\n').encode()
 
     for group in outline["groups"]:
@@ -403,7 +426,7 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
             json.dumps(compile_json_schema(root, "TaxonomyReleaseDocument"), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         ).encode()
         staffml_data_dir = root / "staffml/app/src/data"
-        if staffml_data_dir.is_dir():
+        if not portable and staffml_data_dir.is_dir():
             staffml_payload = staffml_labels_payload(framework, field)
             validate_linkml(staffml_payload, "StaffMLLabelsDocument", root, "staffml taxonomy labels")
             result[staffml_data_dir / "mlsys-taxonomy.json"] = (

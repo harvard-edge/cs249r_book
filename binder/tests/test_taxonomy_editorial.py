@@ -21,6 +21,23 @@ def example():
     return doc, review
 
 
+def test_related_search_can_suggest_other_active_concepts(example):
+    doc, review = example
+    doc["concepts"].append({"id": "other"})
+    change = review["changes"][0]
+    change["fields"] = {}
+    term = {"kind": "related", "rationale": "A search can refer to either definition.", "see_also": ["other"]}
+    change["terms"] = {"wrong": term}
+    assert apply_review(doc, review) == doc
+    for targets in ([], ["c"], ["missing"], ["other", "other"], [None], "other"):
+        term["see_also"] = targets
+        with pytest.raises(ConceptGraphError, match="see_also"):
+            apply_review(doc, review)
+    term.update(kind="synonym", see_also=["other"])
+    with pytest.raises(ConceptGraphError, match="see_also"):
+        apply_review(doc, review)
+
+
 def test_replay_keeps_input_and_alias_history(example):
     doc, review = example
     after = apply_review(doc, review)

@@ -16,9 +16,20 @@ SITE_BUILD_TAXONOMY_DIR = ROOT / "site" / "_build" / "taxonomy"
 # Authoring, schema, benchmark, and documentation files that must NEVER be staged into site/taxonomy/.
 INTERNAL_ONLY = {
     "README.md",
+    "REFERENCE.md",
+    "LICENSE.md",
     "ARCHITECTURE.md",
     "CHANGELOG.md",
     "requirements.txt",
+    "requirements-lock.txt",
+    "src",
+    "mlsys_taxonomy.py",
+    "__pycache__",
+    "tests",
+    "_build",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
     "taxonomy.yml",
     "mlsysbook-alignment.yml",
     "coverage-ledger.yml",
@@ -252,10 +263,14 @@ if __name__ == "__main__":
     if os.environ.get("TAXONOMY_PRESTAGED") == "1" and SITE_TAXONOMY_DIR.is_dir():
         verify_staged_site_taxonomy(require_built=False)
         raise SystemExit(0)
-    sys.path.insert(0, str(ROOT / "binder"))
-    from cli.commands.concepts import run
+    sys.path.insert(0, str(TAXONOMY_DIR))
+    from mlsys_taxonomy.book.commands import run
 
-    if not run(ROOT, ["build"]):
+    if published := os.environ.get("TAXONOMY_PUBLISHED_BOOKS"):
+        from mlsys_taxonomy.book.concept_graph import build
+
+        build(ROOT, published_books=Path(published))
+    elif not run(ROOT, ["build"]):
         raise SystemExit(1)
     stage_site_taxonomy()
     verify_staged_site_taxonomy()

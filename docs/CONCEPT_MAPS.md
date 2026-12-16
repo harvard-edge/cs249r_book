@@ -1,15 +1,66 @@
 # Chapter concept maps and the explorer
 
-The chapter `*_concepts.yml` files are the source of truth for teaching contracts
-and book-derived maps. The independent field reference model and book alignment
-are described below. The chapter files' existing
-`primary_concepts`, `secondary_concepts`, `claims`, `touches`, and `previews`
-retain their editorial ownership meaning. An optional `learner_graph` extension
-unpacks those teaching claims into learner concepts and explanatory relationships.
+A field concept has one stable ID, preferred label, definition and home in
+[`taxonomy/taxonomy.yml`](../taxonomy/taxonomy.yml). A chapter selects what to
+teach in `*_concepts.yml`. Its question, teaching order, worked example and
+supporting passage belong to the book. The [book adapter](../taxonomy/src/book/) joins these records at build time. Binder invokes the adapter. The [field explorer](../taxonomy/README.md#build-the-taxonomy-on-its-own) builds independently.
+
+## Authoring a chapter view
+
+Select a field relationship by ID in `concept_map.learner_graph.field_example`.
+Choose the question first. Read the relationship in its stored direction,
+including its conditions, then verify that the chapter supports the comparison.
+The [Model Serving contract](../books/vol1/13_model_serving/model_serving_concepts.yml)
+illustrates how two comparisons of batching can lead to different conclusions.
+
+- Write a `question` and one or more `links`. Each link has a `relationship` ID,
+  a short `context` explaining the application, a local `section` ID and a
+  verbatim `quote` of at least six words from that section. Preserve manuscript
+  markup. The adapter checks the quote after normalizing whitespace. A matching
+  quote establishes traceability. Editors still check the reasoning.
+- Optionally add a `check` with a `question` and an `answer`. Include the
+  assumption that would change the answer.
+- The adapter resolves the endpoints, terms, subject links, predicate, conditions
+  and definitions from the taxonomy. The HTML filter displays this small map
+  after the learning objectives. Readers can then explore the volume graph.
+- For a learner node using a field term, write `label_from: mlsys.tiling`
+  in place of a literal `label`. The node needs an explicit passage link
+  to that ID in [the book alignment](../taxonomy/mlsysbook-alignment.yml).
+  The ID selects the term when the passage links to several concepts.
+  A local `summary` explains what the term does here. The viewer retrieves
+  the field definition separately.
+- Use a local `label` for a teaching distinction. For example, the data
+  locality invariant in System Paradigms rules out remote execution when
+  transfer alone costs too much time. Its field link points to execution
+  placement. The field term *data locality* concerns memory accesses.
+- Keep local reasoning in `learner_graph.relationships` when it depends
+  on chapter-specific assumptions. An arrow in a volume map can express a
+  step in an argument. Sharing a subject never establishes that step.
 
 The same records generate chapter viewers, website maps, per-volume catalogs,
-and the series teaching overview. JSON, DOT, SVG, and standalone HTML are build
-artifacts, not alternative authoring sources.
+and the series teaching overview. Edit the inputs and regenerate the JSON,
+DOT, SVG and HTML. The [author comparison](CONCEPT_COVERAGE_AUDIT.md) is a
+local build output.
+
+### Checking a rendered volume
+
+Append `#chapter-concepts` to a chapter URL to open its example. The author
+comparison uses this link. A separate link in the example opens the supporting
+section in the same tab.
+
+After rendering the volume, serve its HTML over HTTP. Point the browser
+check at the directory containing the chapter folders. For a server rooted at
+`books/_build/html-vol1`, run
+
+```sh
+./binder/binder concepts build --check --vol1
+python3 site/scripts/check_chapter_concepts.py vol1 http://localhost:8000/vol1/
+```
+
+The first command checks the generated files against the sources. The second
+uses Playwright and Chromium to open each example at desktop and phone widths.
+It checks the question's visibility, relationship direction and conditions,
+definitions, subject links, section destinations and embedded volume map.
 
 ## Student navigation and information architecture
 
@@ -87,7 +138,7 @@ From the repository root:
 ./binder/binder concepts check --vol1
 ./binder/binder concepts refresh --vol1
 ./binder/binder concepts build --vol1
-./binder/binder concepts build --check
+./binder/binder concepts build --check --vol1
 ```
 
 - `check` validates authored records without generating assets.
@@ -102,9 +153,10 @@ From the repository root:
   series catalog and website map assets are always refreshed together.
 - `build --check` reports missing or stale generated artifacts without writing them.
 
-Install PyYAML and Graphviz (`dot`) before building. The site workflows and book
-container definitions declare these dependencies. Exact SVG layout depends on the
-installed Graphviz version and fonts; repeated builds in one environment are stable.
+Install Graphviz (`dot`) and run
+`python3 -m pip install -r taxonomy/requirements.txt 'rich>=13'` in a virtual
+environment. Exact SVG layout depends on the Graphviz version and fonts.
+Omit the volume flag from both build commands to check the full series.
 
 Every volume's HTML pre-render hook calls the same generator. An HTML-only Lua
 filter inserts a collapsed explorer immediately after the chapter's learning
@@ -408,213 +460,41 @@ steps in the repeatable workflow.
 
 ## Field reference model and book alignment
 
-The field landscape is independent of the book-derived volume maps. Its single
-source of truth is `taxonomy/taxonomy.yml`, governed by the LinkML
-metamodel `taxonomy/schema/mlsys-taxonomy.linkml.yml` (`UnifiedTaxonomyModel`):
-5 subject groups (`F, S, P, Q, T`), 20 areas, and 101 subject rows, stable
-`mlsys.*` identities (each with a primary `home:` subject pointer), definitions,
-navigation families, per-concept applicability, external reading references,
-17 controlled relations and conditioned propositions, practitioner guides (roles,
-symptoms, learning paths), and the explicit SKOS hierarchy slice (`skos_hierarchy`).
-Subject concept lists (`row.concepts`) and `views[id=all]` are derived automatically
-by the compiler from `Concept.home` and `concepts`. A global concept has
-no chapter owner. The chapter YAML contracts remain authoritative for what the
-books teach; they are not definitions of the field's boundary.
+The [field vocabulary](../taxonomy/taxonomy.yml) defines the engineering
+concepts, their home subjects, and the conditions on each relationship.
+The [LinkML schema](../taxonomy/schema/mlsys-taxonomy.linkml.yml) defines the
+record formats. Chapter order and teaching depth belong to the books.
 
-`taxonomy/mlsysbook-alignment.yml` supplies a separate many-to-many overlay
-of explicitly authored field-concept-to-book-concept links. These are related
-passages, not inferred synonyms. The compiler resolves the exact existing learner
-ID, chapter section, URL, and current section hash. Deleted identities fail the
-build. An unmapped concept remains in the field model and means **no link
-recorded yet**, never **absent from the book**. Alignment depth is currently
-`not-assessed`; this first overlay does not certify adequacy.
+A chapter can teach a narrower example of a field concept. For example,
+a serving chapter can ask how a batching timeout affects a waiting request.
+The chapter owns that question and cites the passage where it is answered.
+The [book alignment](../taxonomy/mlsysbook-alignment.yml) can direct a reader
+from dynamic batching to that passage. That link identifies related reading.
+It makes no claim about how thoroughly the chapter teaches the topic.
 
-Field concepts have independent scope labels. Generative-model techniques can
-belong to the serving family without becoming universal ML systems core.
-Retrieval, idempotency, and compensation retain their cross-domain identities;
-agent applications do not take ownership of them. Basic mathematical and
-programming background is a stated boundary rather than an attempted inventory
-of adjacent disciplines.
-
-Field relationships carry direction, predicate, kind, conditions, reading basis,
-and draft status. Curriculum references justify topic selection; they do not
-prove each proposition. All first-model relationships are explicitly editorial
-synthesis. The validator rejects unsupported `reviewed` labels until a
-version-bound review contract is implemented. Prerequisites and task-specific
-learning routes require a separate authored overlay; no relation is inferred
-from name similarity, adjacency, chapter order, or connectivity.
-
-The same `binder concepts check` and `build` pipeline validates the field model.
-`build --check` detects stale field data and diagrams as well as book maps.
-Generated `field-data.json`, `field-all.svg`, `field-overview.svg`, their DOT
-sources are ignored build artifacts. Invalid field
-records fail before existing outputs are replaced. No external model or network
-request is needed during a build.
-
-The field data feeds the ML Systems Taxonomy page (`taxonomy/index.qmd`). The
-older field browser (`taxonomy/field.qmd`) was retired on 2026-11-16 and now
-forwards to the taxonomy, carrying `#concept=<id>` across; it keeps publishing
-`field-data.json`, the field SVGs, `taxonomy.ttl`, and `taxonomy-reference.md`
-so existing links to those files still work. Downloaded SVGs are static field
-views; this does not enroll them into the PDF/EPUB books.
-
-Focused concept views lay out an explicitly authored concept and its immediate
-neighbors separately for readable labels. The neighborhood contains only
-existing concepts and existing propositions. **Back to landscape** restores the
-previous overview or full-map viewport. This deliberate change of view differs
-from a book overlay, which highlights links without rearranging the landscape.
-
-This remains a selective first field reference draft. Further work includes
-independent source-passage verification for individual propositions, additional
-concepts and relationships justified by engineering tasks, curated learning
-routes, deeper book alignments, and human/student evaluation. Node counts,
-connectedness, reference counts, and AI review agreement do not establish
-completeness or learning benefit.
-
-The student-facing explorer defaults to links across all books and routes reading
-into MLSysBook sections. External reading references remain in the authoring
-registry for editorial review and are not rendered as student destinations.
-The independent concept identities still support cross-chapter navigation.
-
-## Taxonomy design proposal
-
-Status: design draft, not an implemented taxonomy or a reviewed field standard.
-
-The proposed resource is **MLSysBook Taxonomy of Machine Learning Systems**.
-It organizes the subject independently of chapter order while routing students
-into the books. Its scope is engineering systems that learn from data: defining
-objectives, acquiring and representing data, learning, executing models,
-distributing work, serving requests, evaluating behavior, and operating systems
-under resource and responsibility constraints. Agent and physical systems are
-explicit application extensions. Adjacent mathematics, statistics, programming,
-and control topics enter where needed to explain a systems decision; this is
-not a replacement taxonomy for those entire disciplines.
-
-### Standards and subject references
-
-Use [W3C SKOS](https://www.w3.org/TR/skos-reference/) for the vocabulary model:
-concept identity, preferred labels, aliases, definitions, broader/narrower
-relationships, collections, and mappings between vocabularies. SKOS supplies
-representation semantics, not an ML systems topic inventory. The existing YAML
-registry remains the proposed authoring source; SKOS/RDF would be a generated
-exchange format. This export and its additional validation are not implemented.
-
-Use [CS2023 knowledge areas](https://csed.acm.org/knowledge-areas/) as a broad
-curriculum comparison across AI, architecture, data management, systems,
-parallel/distributed computing, security, and software engineering. Use the
-existing registry's CMU Deep Learning Systems, Stanford CS329S, Full Stack Deep
-Learning, and specialist references to investigate domain coverage. These are
-comparison sources, not endorsements, proof of completeness, or substitutes
-for reviewing individual concept definitions. External references serve the
-editorial process; student destinations remain MLSysBook resources.
-
-### Separate hierarchy, facets, and propositions
-
-The current `families` are navigation groupings. They must not be automatically
-exported as broader concepts: grouping membership alone establishes no broader
-meaning. Review candidate topics and their narrower concepts explicitly. Allow
-multiple broader concepts where justified, and record a placement rationale.
-Check that the hierarchy is acyclic and that its meaning is consistent.
-
-Keep facets separate from broader/narrower links. Candidate facets include
-lifecycle activity, execution environment, model regime, and application context.
-For example, distributed execution is relevant to both training and serving;
-physical-system context cuts across data, evaluation, and deployment. These
-facets should reuse concept IDs or controlled facet values rather than duplicate
-concept definitions. They are proposed dimensions, not approved assignments.
-
-Keep existing technical propositions separate: quantization changes numerical
-precision, changes memory traffic, and requires reassessing evaluation metrics.
-None of these arrows is a taxonomy parent. Prerequisites likewise require their
-own authoring and assumptions rather than inference from hierarchy or proximity.
-
-### Authoring and change contract
-
-Extend the existing concept record rather than creating a second inventory.
-A proposed concept record includes its stable ID, preferred label, genuine
-aliases, definition, scope note, broader IDs, collection/facet memberships,
-editorial references, and review status. The field registry owns these subject
-records. Chapter YAML continues to own teaching commitments. The alignment
-registry owns links to book sections; future slide/lab links require explicit
-resource records. Resource locations never determine concept identity.
-
-Adding a concept requires a distinct meaning, a useful systems question, a
-scope boundary, and an editorial placement review. Renaming preserves the ID;
-merging or retiring a concept requires a recorded replacement and migration of
-incoming links. Review claims should be bound to a version and reviewer record.
-AI suggestions and similarity searches may propose changes but do not approve
-identities, hierarchy, prerequisites, or coverage.
-
-The proposed build checks unique IDs and preferred labels, alias collisions,
-missing targets, self-links, hierarchy cycles, duplicate assertions, and broken
-resource identities. Generate inverse narrower links from authored broader
-links rather than maintaining both. Preserve the existing conditional technical
-relationships. If RDF exchange is added, validate the export against SKOS rules
-and a project application profile; SHACL is an established option for RDF
-constraints: https://www.w3.org/TR/shacl/.
-
-### Publication and maintenance
-
-Generate an expandable topic browser, the existing focused relationship maps,
-and a written taxonomy reference from the same approved records. Publish scope,
-definitions, inclusion rules, version history, and known boundaries alongside
-the taxonomy. Do not label it the first or definitive ML systems taxonomy
-without a separate literature review. Keep draft proposals distinguishable from
-reviewed releases.
-
-Start with repository YAML and the existing build pipeline. Evaluate VocBench
-if collaborative visual editing becomes necessary; establish a single direction
-of synchronization before introducing another editor. A graph database or OWL
-reasoner is not required for the initial browsing and navigation tasks.
-
-The next implementation slice is one reviewed branch demonstrating hierarchy,
-facets, conditioned relationships, and book links together. Evaluate it through
-student tasks such as locating an explanation, identifying a neighboring topic,
-and navigating between chapters before classifying the full registry. This
-proposal changes no live student navigation or concept ownership.
-
-### Implemented taxonomy pilot
-
-The explicit SKOS hierarchy slice lives under `skos_hierarchy` in the canonical
-`taxonomy/taxonomy.yml`. It reuses field
-concept IDs and defines two additional subject topics, with explicit draft
-broader/narrower placements for parallel execution strategies and learning
-paradigms. Learning paradigms may overlap; their sibling placement asserts
-neither disjointness nor a lesson sequence. The broader field inventory remains
-in navigation collections, not an invented complete hierarchy.
-
-Each collection names its field family; membership is derived from the existing
-concept family assignment. Definitions are not copied into the taxonomy file.
-Collection guiding questions are scope notes. Pilot top concepts are explicit;
-unplaced field concepts are not automatically promoted to taxonomy roots.
-The normal concept build validates and exports the taxonomy to SKOS Turtle and
-a written draft reference. The field explorer renders the pilot hierarchy and
-collections and opens the existing focused concept map for leaf selections.
-External sources remain editorial references rather than student destinations.
-
-These artifacts implement the initial sketch. Hierarchy review so far is AI
-critique informed by published standards and curricula, not direct human expert
-feedback or an observed learner study. Human review requests must identify a
-recipient and include an accessible reviewed artifact rather than a localhost
-link. No community endorsement, novelty, or exhaustive coverage is claimed.
+The [book adapter](../taxonomy/src/book/) checks chapter IDs, evidence quotes,
+and section anchors. If a passage changes, inspect the section before renewing
+its [coverage decision](CONCEPT_COVERAGE_AUDIT.md). A missing link means
+that no link is recorded. Search the manuscript before concluding that a
+topic is absent. Keep automated proposals distinct from human decisions.
 
 ### Student navigation
 
-The explorer presents topics, a topic-scoped concept list, and concept detail.
-Collections use a plain list; only explicitly classified branches have hierarchy
-disclosures. Global search matches labels, aliases, and definitions, then opens
-a result in its topic context. Book sections are the primary reading action.
-Text connections are the default view, with a supplementary focused map tab.
-The expanded map opens in its own tab and retains an explorer return link.
+In a chapter, open **Explore the concepts in this chapter** to follow the
+local question, inspect a relationship, or visit the concept's home chapter.
+**See the full taxonomy** opens the [field explorer](https://mlsysbook.ai/taxonomy/).
+Students can start with a term or a subject, follow a relationship, and
+check when it holds. Concept pages distinguish readings selected for that
+concept from background readings for a broader family.
 
-On phones the interface shows one navigation step at a time. The browser history
-is authoritative: topic/concept transitions push state, while tab, zoom, and pan
-changes replace it. Inline return controls use the matching prior history entry
-when available. Search adds one entry when a search session begins. Restoration
-retains the selected topic, concept, search, tab, and map viewport, with a saved
-list focus target for returning to a long concept list. A measured header offset
-keeps focus and sticky navigation clear of the site's responsive header.
+The website links to published chapter sections. A link to a section that
+exists only in the manuscript becomes available after the section and the
+taxonomy are both published. The portable explorer works without the book
+and omits chapter navigation. The legacy field page forwards concept links
+to the explorer.
 
-Editorial status and interchange downloads remain available under About this
-taxonomy / For editors. This presentation does not change taxonomy assertions,
-concept definitions, or chapter ownership.
+See the [explorer guide](../taxonomy/REFERENCE.md#website) for navigation,
+[downloads and citation](../taxonomy/REFERENCE.md#codes-downloads-and-citation)
+for JSON, SKOS and other exports, and the [method](../taxonomy/METHOD.md)
+for the limits of this editorial draft. Use the [book commands](#commands)
+to regenerate and check maps after an edit.

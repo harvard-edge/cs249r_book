@@ -28,7 +28,7 @@ A reviewed term's `kind` describes the term relative to its record. A classifica
 
 ## Trial mapping to MeSH
 
-Source **ML Systems Taxonomy 0.4-draft**, [revision](../taxonomy.yml) `urn:sha256:11ddea44b5c0ac0e52821267c8aac657eccd5cc5a14ac45a416dfb5953aaf39d`. Target **NLM MeSH Descriptor Data 2027**, as displayed by the linked records on December 13, 2026. The reviewer was a model-assisted terminology editor. These are proposals for human review. The published graph asserts no cross-vocabulary equivalence from this exercise.
+Source **ML Systems Taxonomy 0.4-draft**, [revision recorded in the history](../provenance.yml) `urn:sha256:11ddea44b5c0ac0e52821267c8aac657eccd5cc5a14ac45a416dfb5953aaf39d`. Target **NLM MeSH Descriptor Data 2027**, as displayed by the linked records on December 13, 2026. The reviewer was a model-assisted terminology editor. These are proposals for human review. The published graph asserts no cross-vocabulary equivalence from this exercise.
 
 | Local concept | MeSH record | Proposal from local to MeSH | Evidence and boundary |
 |---|---|---|---|

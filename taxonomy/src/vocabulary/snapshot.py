@@ -13,6 +13,19 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
+def deterministic_zip(files: dict[str, bytes]) -> bytes:
+    """Use the same path ordering, permissions and timestamp for every build."""
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for name, data in sorted(files.items()):
+            # ZipInfo defaults to the DOS epoch rather than the local clock.
+            member = ZipInfo(name)
+            member.create_system = 3
+            member.external_attr = 0o100644 << 16
+            archive.writestr(member, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+    return stream.getvalue()
+
+
 def bundle_downloads(site: Path, exports: dict[Path, bytes], release: dict) -> dict:
     """Add a deterministic ZIP and a manifest of the exact public files.
 
@@ -38,15 +51,7 @@ def bundle_downloads(site: Path, exports: dict[Path, bytes], release: dict) -> d
     files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
     exports[out / "manifest.json"] = files["manifest.json"]
 
-    stream = BytesIO()
-    with ZipFile(stream, "w") as archive:
-        for name, data in sorted(files.items()):
-            # ZipInfo defaults to the DOS epoch rather than the local clock.
-            member = ZipInfo(name)
-            member.create_system = 3
-            member.external_attr = 0o100644 << 16
-            archive.writestr(member, data, compress_type=ZIP_DEFLATED, compresslevel=9)
-    archive_bytes = stream.getvalue()
+    archive_bytes = deterministic_zip(files)
     digest = sha256(archive_bytes).hexdigest()
     path = Path("releases") / f"mlsys-taxonomy-{release['version']}-{digest}.zip"
     exports[site / path] = archive_bytes
