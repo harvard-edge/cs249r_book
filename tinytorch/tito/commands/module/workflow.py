@@ -15,6 +15,7 @@ from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -57,6 +58,27 @@ _EXPORT_DIRECTIVES = ("default_exp", "export", "exporti", "exports")
 def _cell_source(cell: dict) -> str:
     source = cell.get("source", "")
     return "".join(source) if isinstance(source, list) else str(source)
+
+
+def _neutralize_magics(source: str) -> str:
+    """Turn IPython magics and shell escapes (`%timeit ...`, `!pip ...`) into `pass`.
+
+    They are not Python, so compiling a notebook that uses them would raise a
+    spurious SyntaxError. `pass` at the same indentation keeps the line numbers
+    and any enclosing block valid.
+    """
+    return "\n".join(
+        line[: len(line) - len(line.lstrip())] + "pass" if line.lstrip().startswith(("%", "!")) else line
+        for line in source.splitlines()
+    )
+
+
+def notebook_code(notebook: dict) -> str:
+    """All code cells as one Python source, as if run top to bottom (magics neutralized)."""
+    return "\n".join(
+        _neutralize_magics(_cell_source(cell))
+        for cell in notebook.get("cells", []) if cell.get("cell_type") == "code"
+    )
 
 
 def _is_export_cell(source: str) -> bool:
@@ -627,16 +649,32 @@ class ModuleWorkflowCommand(BaseCommand):
 
     def _get_export_path_for_module(self, module_name: str) -> str:
         """Return the generated package path for a module based on default_exp."""
-        from ..export_utils import get_export_target
+        from ..export_utils import export_file_path, get_export_target
 
-        # Resolve against the project root, not the cwd: students run tito from
-        # inside modules/NN_name/ too (2026-12-16).
+        # Read src/ from the project root, not the cwd, so this is right from
+        # any folder (students also run tito inside modules/NN_name/).
         export_target = get_export_target(self.config.project_root / "src" / module_name)
         if export_target != "unknown":
-            return f"tinytorch/{export_target.replace('.', '/')}.py"
+            return export_file_path(export_target).as_posix()
 
         short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
         return f"tinytorch/core/{short_name}.py"
+
+    def _skipped_export_problem(self, module_name: str) -> Optional[str]:
+        """Why a module can't be recorded under --skip-export, or None if it can.
+
+        With --skip-export nothing is built in this run, so the module is only
+        recorded when an earlier run left a non-empty export. Otherwise the
+        progress record would claim work the package doesn't contain (#2229
+        follow-up). Shared by single and --all completion.
+        """
+        export_path = self._get_export_path_for_module(module_name)
+        export_file = self.config.project_root / export_path
+        if not export_file.exists():
+            return f"--skip-export was given and {export_path} does not exist yet."
+        if export_file.stat().st_size == 0:
+            return f"--skip-export was given and {export_path} is empty."
+        return None
 
     def _get_primary_export_label(self, module_name: str) -> str:
         """Return a concise user-facing label for the module's exported API."""
@@ -1022,7 +1060,7 @@ class ModuleWorkflowCommand(BaseCommand):
             syntax_check = self._check_notebook_syntax(module_name)
             if not syntax_check['ok']:
                 self.console.print()
-                self.console.print(f"[red]   ❌ {syntax_check['error']}[/red]")
+                self.console.print(f"[red]   ❌ {escape(syntax_check['error'])}[/red]")
                 self.console.print("   💡 Fix the syntax error in your notebook and try again")
                 return 1
 
@@ -1069,17 +1107,11 @@ class ModuleWorkflowCommand(BaseCommand):
             else:
                 self.console.print(f"   [dim]No integration tests for this module[/dim]")
 
-        # With --skip-export nothing was built in this run, so only record the
-        # module if an export from an earlier run is actually there. Otherwise
-        # the record would claim work the package doesn't contain (2026-12-16).
         if skip_export:
-            existing = self.config.project_root / self._get_export_path_for_module(module_name)
-            if not existing.exists():
+            problem = self._skipped_export_problem(module_name)
+            if problem:
                 self.console.print()
-                self.console.print(
-                    f"[red]   ❌ Not recording Module {normalized}: --skip-export was given and "
-                    f"{existing.relative_to(self.config.project_root)} does not exist yet.[/red]"
-                )
+                self.console.print(f"[red]   ❌ Not recording Module {normalized}: {problem}[/red]")
                 self.console.print(f"   💡 Run: [bold cyan]tito module complete {normalized}[/bold cyan]")
                 return 1
 
@@ -1240,13 +1272,18 @@ class ModuleWorkflowCommand(BaseCommand):
         if not skip_export:
             syntax_check = self._check_notebook_syntax(module_name)
             if not syntax_check['ok']:
-                self.console.print(f"[red]❌ {syntax_check['error']}[/red]")
+                self.console.print(f"[red]❌ {escape(syntax_check['error'])}[/red]")
                 return 1
 
-        # Export to package
+        # Export to package, or confirm an earlier export exists
         if not skip_export:
             export_result = self.export_module(module_name)
             if export_result != 0:
+                return 1
+        else:
+            problem = self._skipped_export_problem(module_name)
+            if problem:
+                self.console.print(f"[red]❌ {problem}[/red]")
                 return 1
 
         # Run integration tests (after export)
@@ -1367,7 +1404,7 @@ class ModuleWorkflowCommand(BaseCommand):
         contract = self._notebook_contract(module_name)
         if not contract["ok"]:
             if verbose:
-                self.console.print(f"[red]❌ {contract['error']}[/red]")
+                self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
             return {'passed': 0, 'failed': 1,
                     'tests': [{'name': 'notebook_contract', 'passed': False, 'error': contract['error']}],
                     'returncode': 1}
@@ -1384,16 +1421,15 @@ class ModuleWorkflowCommand(BaseCommand):
         runner = """
 import json, sys
 from pathlib import Path
-p = Path(sys.argv[1])
+p = Path(sys.argv[1])  # the notebook: used as the filename in tracebacks
 expected = set(json.loads(sys.argv[2]))
 seen = set()
-nb = json.loads(p.read_text(encoding='utf-8'))
-code = '\\n'.join(''.join(c['source']) for c in nb['cells'] if c['cell_type'] == 'code')
+code = sys.stdin.read()  # notebook_code(); stdin then hits EOF, so input() can't hang
 def record_test(frame, event, arg):
     if event == 'call' and frame.f_code.co_filename == str(p):
         seen.add(frame.f_code.co_name)
 # Tracebacks read source lines by filename; without this they quote lines of
-# the raw .ipynb JSON, not the student's code (2026-12-16).
+# the raw .ipynb JSON, not the student's code.
 import linecache
 linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
 sys.setprofile(record_test)
@@ -1421,6 +1457,7 @@ if missing:
         try:
             result = subprocess.run(
                 cmd,
+                input=contract["code"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -1441,16 +1478,7 @@ if missing:
         tests_run = self._parse_test_output(result.stdout, result.stderr, result.returncode)
 
         if verbose:
-            for test in tests_run:
-                icon = "✅" if test['passed'] else "❌"
-                color = "green" if test['passed'] else "red"
-                self.console.print(f"   [{color}]{icon} {test['name']}[/{color}]")
-                if not test['passed'] and test.get('error'):
-                    # Show error on next line with indentation
-                    error_lines = test['error'].split('\n')
-                    for error_line in error_lines[:3]:  # Show first 3 lines of error
-                        if error_line.strip():
-                            self.console.print(f"      [dim red]{error_line.strip()}[/dim red]")
+            self._print_test_results(tests_run)
 
         passed = sum(1 for t in tests_run if t['passed'])
         failed = sum(1 for t in tests_run if not t['passed'])
@@ -1539,16 +1567,7 @@ if missing:
             })
 
         if verbose:
-            for test in tests_run:
-                icon = "✅" if test['passed'] else "❌"
-                color = "green" if test['passed'] else "red"
-                self.console.print(f"   [{color}]{icon} {test['name']}[/{color}]")
-                if not test['passed'] and test.get('error'):
-                    # Show error on next line with indentation
-                    error_lines = test['error'].split('\n')
-                    for error_line in error_lines[:3]:  # Show first 3 lines of error
-                        if error_line.strip():
-                            self.console.print(f"      [dim red]{error_line.strip()}[/dim red]")
+            self._print_test_results(tests_run)
 
         passed = sum(1 for t in tests_run if t['passed'])
         failed = sum(1 for t in tests_run if not t['passed'])
@@ -1559,6 +1578,20 @@ if missing:
             'tests': tests_run,
             'returncode': result.returncode
         }
+
+    def _print_test_results(self, tests: list) -> None:
+        """One line per test; a failure's first three error lines go underneath.
+
+        Test names and errors come from the student's code, so they are escaped:
+        Rich would otherwise eat text such as `x[index]` as markup.
+        """
+        for test in tests:
+            icon, color = ("✅", "green") if test['passed'] else ("❌", "red")
+            self.console.print(f"   [{color}]{icon} {escape(test['name'])}[/{color}]")
+            if not test['passed'] and test.get('error'):
+                for error_line in test['error'].split('\n')[:3]:
+                    if error_line.strip():
+                        self.console.print(f"      [dim red]{escape(error_line.strip())}[/dim red]")
 
     def _parse_test_output(self, stdout: str, stderr: str, returncode: int) -> list:
         """
@@ -1715,15 +1748,7 @@ if missing:
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
                 continue
-            source = cell.get("source", "")
-            if isinstance(source, list):
-                source = "".join(source)
-            # Drop IPython magics and shell escapes, which are not valid Python
-            # and would otherwise raise a spurious SyntaxError.
-            code = "\n".join(
-                ln for ln in source.splitlines()
-                if not ln.lstrip().startswith(("%", "!"))
-            )
+            code = _neutralize_magics(_cell_source(cell))
             if not code.strip():
                 continue
             try:
@@ -1753,11 +1778,7 @@ if missing:
         source_path = root / "src" / module_name / f"{module_name}.py"
         try:
             reference = source_path.read_text(encoding="utf-8")
-            notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
-            code = "\n".join(
-                "".join(cell["source"]) for cell in notebook["cells"]
-                if cell["cell_type"] == "code"
-            )
+            code = notebook_code(json.loads(notebook_path.read_text(encoding="utf-8")))
             directive = r"^#\|\s*default_exp\s+([\w.]+)\s*$"
             targets = re.findall(directive, reference, re.M)
             if len(targets) != 1 or not all(part.isidentifier() for part in targets[0].split(".")):
@@ -1769,12 +1790,14 @@ if missing:
                 if explicit_target != target:
                     raise ValueError(f"Notebook export target must be {target}, not {explicit_target}")
             expected_tests = {
-                node.name for node in ast.parse(reference).body
+                node.name for node in ast.parse(reference, filename=str(source_path)).body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and (node.name.startswith("test_unit_") or node.name == "test_module")
             }
             definitions = {
-                node.name for node in ast.parse(code).body
+                # A label, not the real path: given a file that exists, CPython
+                # quotes the "offending line" from disk, i.e. raw notebook JSON.
+                node.name for node in ast.parse(code, filename=f"<{notebook_path.name}>").body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             }
             if not expected_tests or "test_module" not in expected_tests:
@@ -1782,14 +1805,21 @@ if missing:
             missing = expected_tests - definitions
             if missing:
                 raise ValueError("Notebook is missing required tests: " + ", ".join(sorted(missing)))
-            return {"ok": True, "target": target, "tests": sorted(expected_tests), "error": None}
+            return {"ok": True, "target": target, "tests": sorted(expected_tests),
+                    "code": code, "error": None}
         except SyntaxError as error:
-            # The student's code doesn't parse; the locked cells are probably fine.
             bad_line = (error.text or "").strip()
+            where = f" ({error.msg})" + (f" at `{bad_line}`" if bad_line else "")
+            if error.filename == str(source_path):
+                # The course's own source is broken: not the student's mistake.
+                return {"ok": False, "error": (
+                    f"The course source src/{module_name}/{source_path.name} has a syntax error{where}. "
+                    "This is a TinyTorch problem, not your code; please report it."
+                )}
+            # The student's code doesn't parse; the locked cells are probably fine.
             return {"ok": False, "error": (
-                f"Your notebook {notebook_path.name} has a Python syntax error ({error.msg})"
-                + (f" at `{bad_line}`" if bad_line else "")
-                + ". Fix it and run the command again."
+                f"Your notebook {notebook_path.name} has a Python syntax error{where}. "
+                "Fix it and run the command again."
             )}
         except (OSError, ValueError, KeyError, TypeError) as error:
             return {"ok": False, "error": f"Cannot certify {notebook_path.name}: {error}. Restore the module's header and locked test cells."}
@@ -1802,7 +1832,7 @@ if missing:
 
         contract = self._notebook_contract(module_name)
         if not contract["ok"]:
-            self.console.print(f"[red]❌ {contract['error']}[/red]")
+            self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
             return 1
         target = contract["target"]
         root = self.config.project_root
