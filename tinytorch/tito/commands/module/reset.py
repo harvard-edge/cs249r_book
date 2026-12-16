@@ -8,8 +8,6 @@ Simple reset functionality:
 
 import json
 from argparse import ArgumentParser, Namespace
-from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 from rich.panel import Panel
@@ -18,7 +16,7 @@ from rich.table import Table
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
 from ...core.modules import get_module_mapping, normalize_module_number
-from ...core.progress import module_id, read_progress, save_progress
+from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
 
 class ModuleResetCommand(BaseCommand):
@@ -134,7 +132,11 @@ class ModuleResetCommand(BaseCommand):
 
         if success:
             # Update progress tracking (remove from completed)
-            self._update_progress_tracking(normalized, module_name)
+            if not self._update_progress_tracking(normalized, module_name):
+                console.print(f"[red]❌ Module {normalized}'s notebook was recreated, but it is still "
+                              "recorded complete.[/red]")
+                console.print("💡 Check that you can write to the .tito/ folder, then run this again.")
+                return 1
 
             console.print()
             console.print(
@@ -198,7 +200,9 @@ class ModuleResetCommand(BaseCommand):
         # Reset progress tracking
         console.print()
         console.print("[cyan]Clearing progress tracking...[/cyan]")
-        self._clear_all_progress()
+        if not self._clear_all_progress():
+            console.print("[red]  ✗ Could not clear progress; check that you can write to .tito/[/red]")
+            return 1
         console.print("[green]  ✓ Progress cleared[/green]")
 
         # Summary
@@ -229,40 +233,33 @@ class ModuleResetCommand(BaseCommand):
             )
             return 0
 
-    def _update_progress_tracking(self, module_number: str, module_name: str) -> None:
-        """Remove the module from the started and completed lists in .tito/progress.json."""
+    def _update_progress_tracking(self, module_number: str, module_name: str) -> bool:
+        """Remove the module from the started and completed lists. False if the record wasn't updated."""
         root = self.config.project_root
         record, problem = read_progress(root)
         if problem:  # don't overwrite a record we could not read
-            self.console.print(f"[dim]Could not update progress: {problem}[/dim]")
-            return
+            self.console.print(f"[yellow]⚠️  {problem}[/yellow]")
+            return False
         mid = module_id(module_number)
         for key in ("started_modules", "completed_modules"):
             record[key] = [m for m in record[key] if m != mid]
-        save_progress(root, record, self.console)
+        return save_progress(root, record, self.console)
 
-    def _clear_all_progress(self) -> None:
-        """Clear all progress tracking in .tito/ directory."""
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-
-        # Reset .tito/progress.json
-        progress_file = tito_dir / "progress.json"
-        progress_file.write_text(json.dumps({
-            "version": "1.0",
-            "started_modules": [],
-            "completed_modules": [],
-            "last_worked": None,
-            "last_updated": datetime.now().isoformat()
-        }, indent=2), encoding='utf-8')
-
-        # Reset milestones
-        milestones_file = tito_dir / "milestones.json"
-        milestones_file.write_text(json.dumps({
-            "version": "1.0",
-            "completed_milestones": [],
-            "completion_dates": {}
-        }, indent=2), encoding='utf-8')
+    def _clear_all_progress(self) -> bool:
+        """Empty the progress record and the milestone ledger. False if either couldn't be written."""
+        root = self.config.project_root
+        if not save_progress(root, empty_progress(), self.console):
+            return False
+        try:
+            (root / ".tito" / "milestones.json").write_text(json.dumps({
+                "version": "1.0",
+                "completed_milestones": [],
+                "completion_dates": {}
+            }, indent=2), encoding='utf-8')
+        except OSError as e:
+            self.console.print(f"[red]❌ Could not reset .tito/milestones.json: {e}[/red]")
+            return False
+        return True
 
     def run(self, args: Namespace) -> int:
         """Execute the reset command."""
