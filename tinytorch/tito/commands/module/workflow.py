@@ -61,39 +61,30 @@ def _cell_source(cell: dict) -> str:
     return "".join(source) if isinstance(source, list) else str(source)
 
 
-def _is_ipython_only(source: str) -> bool:
-    """True for a cell that is not Python but is valid IPython (%magics, !shell).
+def cell_as_python(source: str) -> str:
+    """A code cell as the plain Python that Jupyter actually runs.
 
-    Students add such cells (`%timeit t + t`, `%%writefile`, `!pip install`).
-    The CLI runs and parses notebooks as plain Python, so these cells are left
-    out whole: none of them is part of the module's exported code or its locked
-    tests, and rewriting lines inside them could change what valid code does.
-    IPython's own transformer decides; it ships with ipykernel.
+    IPython's own transformer turns `%timeit x` into
+    `get_ipython().run_line_magic('timeit', 'x')`, a whole `%%writefile` cell
+    into one run_cell_magic call (its body stays a string), and `!pip ...` into
+    get_ipython().system(...); ordinary Python is left as it is. The CLI then
+    compiles and runs the result with a get_ipython() whose magics do nothing
+    (see the runner in _run_inline_unit_tests), so a student's %timeit or
+    !pip line neither breaks the module nor hides the Python around it.
+    Without IPython the cell is returned unchanged.
     """
-    def compiles(code: str) -> bool:
-        try:
-            compile(code, "<cell>", "exec")
-            return True
-        except (SyntaxError, ValueError):
-            return False
-
-    if compiles(source):
-        return False
     try:
         from IPython.core.inputtransformer2 import TransformerManager
-    except ImportError:  # no IPython: recognise a cell that opens with a magic or shell line
-        first = next((line.lstrip() for line in source.splitlines() if line.strip()), "")
-        return first.startswith(("%", "!"))
-    return compiles(TransformerManager().transform_cell(source))
+    except ImportError:
+        return source
+    return TransformerManager().transform_cell(source)
 
 
 def notebook_code(notebook: dict) -> str:
-    """The notebook's Python code cells as one source, in order (IPython-only cells left out)."""
+    """The notebook's code cells, in order, as the Python Jupyter runs (see cell_as_python)."""
     return "\n".join(
-        source
-        for source in (_cell_source(cell) for cell in notebook.get("cells", [])
-                       if cell.get("cell_type") == "code")
-        if not _is_ipython_only(source)
+        cell_as_python(_cell_source(cell))
+        for cell in notebook.get("cells", []) if cell.get("cell_type") == "code"
     )
 
 
@@ -1405,6 +1396,12 @@ seen = set()
 # notebook_code(), sent as UTF-8 bytes whatever this process's stdin encoding;
 # stdin then hits EOF, so a stray input() in the notebook can't hang the run.
 code = sys.stdin.buffer.read().decode('utf-8')
+# Magics and !shell lines arrive as get_ipython().run_line_magic(...) and the
+# like (see cell_as_python); outside Jupyter they do nothing.
+class _QuietShell:
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+_shell = _QuietShell()
 def record_test(frame, event, arg):
     if event == 'call' and frame.f_code.co_filename == str(p):
         seen.add(frame.f_code.co_name)
@@ -1414,7 +1411,7 @@ import linecache
 linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
 sys.setprofile(record_test)
 try:
-    exec(compile(code, str(p), 'exec'), {'__name__': '__main__'})
+    exec(compile(code, str(p), 'exec'), {'__name__': '__main__', 'get_ipython': lambda: _shell})
 except BaseException as exc:
     import traceback
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == str(p)]
@@ -1727,8 +1724,8 @@ if missing:
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
                 continue
-            code = _cell_source(cell)
-            if not code.strip() or _is_ipython_only(code):
+            code = cell_as_python(_cell_source(cell))
+            if not code.strip():
                 continue
             try:
                 compile(code, f"{notebook_path.name}[cell {idx}]", "exec")

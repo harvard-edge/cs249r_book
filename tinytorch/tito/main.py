@@ -522,6 +522,13 @@ def _enter_project_root(root: Path) -> None:
 
 def main() -> int:
     """Main entry point for the CLI."""
+    # A terminal that can't show emoji (e.g. Windows output redirected to a
+    # cp1252 file) would otherwise crash tito on its first banner.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     cli = TinyTorchCLI()
     _enter_project_root(cli.config.project_root)
     return cli.run(sys.argv[1:])
