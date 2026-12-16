@@ -227,9 +227,10 @@
   function taxonomyHTML(node) {
     const related = catalog.taxonomy_concepts?.[node.id];
     if (!related?.length) return "";
-    const links = related.map(({ id, label, code }) =>
-      `<a class="read-link" href="${fieldUrl}#concept=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label)} <small>${esc(code)} ↗</small></a>`);
-    return `<div class="reader-taxonomy"><h3>Related in the ML Systems Taxonomy</h3>${links.join("<br>")}</div>`;
+    const links = related.map(({ id, label, code, definition }) =>
+      `<a class="read-link" href="${fieldUrl}#concept=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label)} <small>${esc(code)} ↗</small></a>` +
+      (definition ? `<p class="field-definition">${esc(definition)}</p>` : ""));
+    return `<div class="reader-taxonomy"><h3>Related in the ML Systems Taxonomy</h3>${links.join("")}</div>`;
   }
   function select(id, focusDetail = false) {
     if (!byId.has(id)) return;
@@ -246,9 +247,15 @@
     renderIndex();
     $("focus-connections").disabled = false;
     document.body.classList.add("has-selection");
-    document.querySelector(".volume-concept-reader").scrollTop = 0;
+    const reader = document.querySelector(".volume-concept-reader");
+    reader.scrollTop = 0;
     saveSelection();
-    if (focusDetail) $("concept-detail").focus({ preventScroll: false });
+    if (focusDetail) {
+      // Keep the heading below the sticky close button in a chapter's overlay.
+      const overlay = document.body.classList.contains("embedded-map");
+      $("concept-detail").focus({ preventScroll: overlay });
+      if (overlay) reader.scrollIntoView({ block: "nearest" });
+    }
   }
   function matches() {
     const q = $("concept-search").value.trim().toLowerCase();
@@ -410,8 +417,12 @@
     point.x = (left + right) / 2;
     point.y = (top + bottom) / 2;
     const screen = point.matrixTransform(matrix);
+    // Pan a named concept into the space beside the detail panel when it fits.
+    const panel = keepZoom && document.querySelector(".embedded-map.has-selection .volume-concept-reader");
+    const space = panel && panel.getBoundingClientRect().left - frameBox.left;
+    const width = space && space >= elements[0].getBoundingClientRect().width ? space : frame.clientWidth;
     frame.scrollTo({
-      left: frame.scrollLeft + screen.x - frameBox.left - frame.clientWidth / 2,
+      left: frame.scrollLeft + screen.x - frameBox.left - width / 2,
       top: frame.scrollTop + screen.y - frameBox.top - frame.clientHeight / 2,
       behavior: "auto",
     });
@@ -582,7 +593,7 @@
       emphasize([]);
     }
   }
-  atlas = window.MLSysVolume.init(catalog, navigateMap, focusNodes, saveSelection, traceStatement);
+  atlas = window.MLSysVolume.init(catalog, navigateMap, focusNodes, saveSelection, traceStatement, select);
   $("focus-connections").onclick = () => {
     if (!selected) return;
     focusNodes([

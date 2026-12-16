@@ -7,6 +7,7 @@ These packets document targeted review of the existing vocabulary. The packets r
 | [Production decisions](production.md) | Data discovery, training, deployment, and cost | Model-assisted comparison with an external engineering checklist |
 | [Research and teaching boundaries](frontier.md) | Definitions, technical readings, book proposals, and the EuroMLSys check | Model-assisted review of the draft, with limitations recorded |
 | [Adoption and interoperability](adoption.md) | Generic relationships, search terms, and a trial MeSH mapping | Corrections applied, independent human review pending |
+| [Search referrals](book-alignment/accepted-search-referrals.json) | Goodput measures, grader isolation, and recovery demonstrations | Model-reviewed search links with sources and definitions. No synonym or hierarchy change. |
 | [Structured generation](structured-generation/REVIEW.md) | Constraints, decoding, sampling, validation, and stopping | Selected definition and edge boundary corrections applied; sampling conditions qualified; alias treatment remains open |
 | [Mechanism boundaries](mechanism-boundaries/REVIEW.md) | Sparse attention, memory coalescing, and interrupt latency | Sparse-attention and interrupt-latency corrections applied; combined memory entry deferred |
 | [Method variants](method-variants/REVIEW.md) | Conformal prediction, export, numerical formats, encoders, sharing, and vector indexes | Definition, alias, and condition corrections applied; export/JIT edge deferred |

@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlparse
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 
 
 def _require(ok, message):
@@ -54,7 +54,7 @@ def _validate_terms(change: dict, record: dict, fields: dict, collection: str) -
         _require(
             collection == "concepts"
             and isinstance(decision, dict)
-            and set(decision) == {"kind", "rationale"},
+            and {"kind", "rationale"} <= set(decision) <= {"kind", "rationale", "see_also"},
             "term decision needs kind and rationale",
         )
         _require(
@@ -74,6 +74,17 @@ def _validate_terms(change: dict, record: dict, fields: dict, collection: str) -
             and len(decision["rationale"].strip()) >= 15,
             "explain term equivalence or difference",
         )
+        if "see_also" in decision:
+            targets = decision["see_also"]
+            _require(
+                decision["kind"] == "related"
+                and isinstance(targets, list)
+                and bool(targets)
+                and all(isinstance(t, str) and t.strip() for t in targets)
+                and len(set(targets)) == len(targets)
+                and change["id"] not in targets,
+                "see_also requires distinct alternative concepts for a related term",
+            )
 
 
 def _validate_impact(change: dict, fields: dict, operation: str) -> None:
@@ -393,6 +404,9 @@ def apply_review(doc: dict, review: dict) -> dict:
     }
     # Fail rather than silently retagging relationships or assignments.
     for change in changes:
+        for decision in change.get("terms", {}).values():
+            _require(set(decision.get("see_also", [])) <= active,
+                     "see_also must point to active concepts")
         if change["collection"] == "field_sources":
             _require(change["id"] in readings, "a new reading needs a reference")
         if change.get("operation") == "resolve":

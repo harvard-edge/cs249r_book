@@ -56,7 +56,7 @@
   <b><a href="https://mlsysbook.ai/studysheets/">📝 Study Sheets</a></b> •
   <b><a href="https://mlsysbook.ai/instructors/">🎓 Instructors</a></b> •
   <b><a href="https://mlsysbook.ai/staffml/">💼 StaffML</a></b> •
-  <b><a href="taxonomy/">Taxonomy</a></b>
+  <b><a href="https://mlsysbook.ai/taxonomy/">Taxonomy</a></b>
 </p>
 
 <p align="center">📚 <b>Volume I is forthcoming in print from MIT Press.</b></p>
@@ -922,6 +922,7 @@ These people have improved the textbooks, the software, and the teaching materia
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/RinZ27"><img src="https://avatars.githubusercontent.com/u/222222878?v=4?v=4?s=50" width="50px;" alt="Rin"/><br /><sub><b>Rin</b></sub></a><br />🧑‍💻</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/prawalpokharel"><img src="https://avatars.githubusercontent.com/u/57414987?v=4?v=4?s=50" width="50px;" alt="Prawal Pokharel"/><br /><sub><b>Prawal Pokharel</b></sub></a><br />🔎</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/cverrier"><img src="https://avatars.githubusercontent.com/u/17490658?v=4?v=4?s=50" width="50px;" alt="Clément Verrier"/><br /><sub><b>Clément Verrier</b></sub></a><br />🪲</td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/abdullahgarcia"><img src="https://avatars.githubusercontent.com/u/1493300?v=4?v=4?s=50" width="50px;" alt="Abdullah Garcia"/><br /><sub><b>Abdullah Garcia</b></sub></a><br />🪲</td>
     </tr>
   </tbody>
 </table>
@@ -955,6 +956,7 @@ These people have improved the textbooks, the software, and the teaching materia
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/asgalon"><img src="https://avatars.githubusercontent.com/u/45242704?v=4?v=4?s=50" width="50px;" alt="Peter Koellner"/><br /><sub><b>Peter Koellner</b></sub></a><br />🪲 ✍️</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/hzeljko"><img src="https://avatars.githubusercontent.com/hzeljko?v=4?s=50" width="50px;" alt="Zeljko Hrcek"/><br /><sub><b>Zeljko Hrcek</b></sub></a><br />🧑‍💻</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/nyxst4ck"><img src="https://avatars.githubusercontent.com/u/289980115?v=4?v=4?s=50" width="50px;" alt="nyxst4ck"/><br /><sub><b>nyxst4ck</b></sub></a><br />✍️</td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/arashmparsa"><img src="https://avatars.githubusercontent.com/u/236871152?v=4?v=4?s=50" width="50px;" alt="Arash Mehrabi Parsa"/><br /><sub><b>Arash Mehrabi Parsa</b></sub></a><br />🪲</td>
     </tr>
   </tbody>
 </table>
