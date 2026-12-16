@@ -81,6 +81,8 @@ def list_kernelspecs():
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
     )
     if result.returncode != 0:
+        if "No module named jupyter" in result.stderr:
+            raise FileNotFoundError("jupyter is not installed")
         return None
     data = json.loads(result.stdout)
     kernels = data.get("kernelspecs", {}) if isinstance(data, dict) else None

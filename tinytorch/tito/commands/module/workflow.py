@@ -14,7 +14,7 @@ import subprocess
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from rich.markup import escape
 from rich.panel import Panel
@@ -575,7 +575,7 @@ class ModuleWorkflowCommand(BaseCommand):
 
     def _get_export_path_for_module(self, module_name: str) -> str:
         """Return the generated package path for a module based on default_exp."""
-        from ..export_utils import export_file_path, get_export_target
+        from ..export_utils import export_file_path, get_export_target, module_export_file
 
         # Read src/ from the project root, not the cwd, so this is right from
         # any folder (students also run tito inside modules/NN_name/).
@@ -583,6 +583,10 @@ class ModuleWorkflowCommand(BaseCommand):
         if export_target != "unknown":
             return export_file_path(export_target).as_posix()
 
+        # No src/ to read: use the fixed export list (09 is core.spatial, 14+ aren't core.*).
+        known = module_export_file(module_name)
+        if known:
+            return known.as_posix()
         short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
         return f"tinytorch/core/{short_name}.py"
 
@@ -1234,7 +1238,7 @@ class ModuleWorkflowCommand(BaseCommand):
         )
 
 
-    def _run_inline_unit_tests(self, module_name: str, verbose: bool) -> Dict[str, int]:
+    def _run_inline_unit_tests(self, module_name: str, verbose: bool) -> Dict[str, Any]:
         """Run the inline unit tests in the student's notebook and parse the output.
 
         Only the working notebook in modules/ is certified (#2117). There is
@@ -1321,7 +1325,7 @@ class ModuleWorkflowCommand(BaseCommand):
             'returncode': result.returncode
         }
 
-    def _run_integration_tests(self, module_name: str, verbose: bool) -> Dict[str, int]:
+    def _run_integration_tests(self, module_name: str, verbose: bool) -> Dict[str, Any]:
         """Run progressive integration tests using pytest."""
         project_root = self.config.project_root
 

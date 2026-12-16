@@ -416,15 +416,11 @@ class UpdateCommand(BaseCommand):
 
     def _verify_completed_modules(self) -> None:
         """Verify student's completed modules still import cleanly after an update."""
-        progress_file = self.config.project_root / ".tito" / "progress.json"
-        if not progress_file.exists():
-            return
+        from ...core.progress import read_progress
 
+        if not read_progress(self.config.project_root)[0]["completed_modules"]:
+            return
         try:
-            data = json.loads(progress_file.read_text(encoding="utf-8"))
-            completed = data.get("completed_modules", [])
-            if not completed:
-                return
 
             res = subprocess.run(
                 [sys.executable, "-c", "import tinytorch; from tinytorch.core import *"],
