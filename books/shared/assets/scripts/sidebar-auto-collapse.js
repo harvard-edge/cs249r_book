@@ -241,7 +241,7 @@ document.addEventListener('DOMContentLoaded', function() {
   function fixQuizNumbering() {
     // Only visit callouts not already processed, so repeat passes are cheap
     const quizCallouts = document.querySelectorAll(
-      '.callout-quiz-question:not([data-quiz-number-fixed]), .callout-quiz-answer:not([data-quiz-number-fixed])'
+      '.callout-quiz-question:not([data-quiz-number-fixed])'
     );
 
     quizCallouts.forEach(callout => {
@@ -283,10 +283,8 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   // Quiz callouts are collapsed <details>. When a URL points at one
-  // (#quiz-question-... or #quiz-answer-...), open it so the reader
-  // does not land on a closed box. In-page jumps open their target in
-  // the link's onclick (inject_quizzes.lua); this covers loads and
-  // back/forward navigation.
+  // (#quiz-question-<section anchor>), open it so the reader does not
+  // land on a closed box, on page load and on back/forward navigation.
   function openQuizTarget() {
     const hash = window.location.hash;
     if (!hash || !hash.startsWith('#quiz-')) return;
