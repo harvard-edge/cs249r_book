@@ -1393,9 +1393,22 @@ code = '\\n'.join(''.join(c['source']) for c in nb['cells'] if c['cell_type'] ==
 def record_test(frame, event, arg):
     if event == 'call' and frame.f_code.co_filename == str(p):
         seen.add(frame.f_code.co_name)
+# Tracebacks read source lines by filename; without this they quote lines of
+# the raw .ipynb JSON, not the student's code (2026-12-16).
+import linecache
+linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
 sys.setprofile(record_test)
 try:
     exec(compile(code, str(p), 'exec'), {'__name__': '__main__'})
+except BaseException as exc:
+    import traceback
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == str(p)]
+    test = next((f.name for f in reversed(frames) if f.name.startswith('test_')), None)
+    line = frames[-1].line.strip() if frames and frames[-1].line else ''
+    reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    where = f" at `{line}`" if line else ''
+    print(f"❌ {test or 'notebook code'}: {reason}{where}", flush=True)
+    raise
 finally:
     sys.setprofile(None)
 missing = expected - seen
@@ -1578,8 +1591,9 @@ if missing:
                     'error': error
                 })
 
-        # A crash after some tests printed ✅ still fails the run.
-        if tests and returncode != 0:
+        # A crash after some tests printed ✅ still fails the run. When the
+        # runner already named the failing test, that line is the message.
+        if tests and returncode != 0 and all(t['passed'] for t in tests):
             error_msg = stderr.strip() if stderr.strip() else stdout.strip()
             tests.append({
                 'name': 'module_execution',
@@ -1770,7 +1784,15 @@ if missing:
             if missing:
                 raise ValueError("Notebook is missing required tests: " + ", ".join(sorted(missing)))
             return {"ok": True, "target": target, "tests": sorted(expected_tests), "error": None}
-        except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
+        except SyntaxError as error:
+            # The student's code doesn't parse; the locked cells are probably fine.
+            bad_line = (error.text or "").strip()
+            return {"ok": False, "error": (
+                f"Your notebook {notebook_path.name} has a Python syntax error ({error.msg})"
+                + (f" at `{bad_line}`" if bad_line else "")
+                + ". Fix it and run the command again."
+            )}
+        except (OSError, ValueError, KeyError, TypeError) as error:
             return {"ok": False, "error": f"Cannot certify {notebook_path.name}: {error}. Restore the module's header and locked test cells."}
 
     def export_module(self, module_name: str) -> int:
