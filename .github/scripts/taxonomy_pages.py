@@ -7,6 +7,7 @@ standalone editions independently, even across retries of a release.
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -14,6 +15,17 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 PUBLIC = "https://mlsysbook.ai/taxonomy/"
+
+
+# Cloudflare Web Analytics can insert a single beacon before the closing
+# body tag. Match its markup narrowly so other HTML changes still fail.
+_BEACON = re.compile(
+    rb'<script (?:type="module"|defer) '
+    rb'src="https://static\.cloudflareinsights\.com/beacon\.min\.js/v[0-9a-f]+" '
+    rb'integrity="sha512-[A-Za-z0-9+/=]+" '
+    rb"data-cf-beacon='\{[^'<>\r\n]*\}' "
+    rb'crossorigin="anonymous"></script>\r?\n(?=</body>)'
+)
 
 
 def pages_api(path: str, method: str = "GET") -> dict:
@@ -38,7 +50,14 @@ def matches_public(dist: Path, revision: str) -> bool:
             headers={"User-Agent": "MLSysBook-Taxonomy-Publish/1.0 (+https://github.com/harvard-edge/cs249r_book)"},
         )
         with urlopen(request, timeout=10) as response:
-            if response.read(len(expected) + 1) != expected:
+            # Allow bounded room for the beacon only on the HTML response.
+            limit = len(expected) + (4096 if name == "index.html" else 0)
+            actual = response.read(limit + 1)
+            if len(actual) > limit:
+                return False
+            if name == "index.html" and actual != expected:
+                actual = _BEACON.sub(b"", actual, count=1)
+            if actual != expected:
                 return False
     return True
 

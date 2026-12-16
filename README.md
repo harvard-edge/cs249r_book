@@ -923,6 +923,7 @@ These people have improved the textbooks, the software, and the teaching materia
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/prawalpokharel"><img src="https://avatars.githubusercontent.com/u/57414987?v=4?v=4?s=50" width="50px;" alt="Prawal Pokharel"/><br /><sub><b>Prawal Pokharel</b></sub></a><br />🔎</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/cverrier"><img src="https://avatars.githubusercontent.com/u/17490658?v=4?v=4?s=50" width="50px;" alt="Clément Verrier"/><br /><sub><b>Clément Verrier</b></sub></a><br />🪲</td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/abdullahgarcia"><img src="https://avatars.githubusercontent.com/u/1493300?v=4?v=4?s=50" width="50px;" alt="Abdullah Garcia"/><br /><sub><b>Abdullah Garcia</b></sub></a><br />🪲</td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/ducnt3"><img src="https://avatars.githubusercontent.com/u/20330314?v=4?v=4?s=50" width="50px;" alt="Duc Nguyen Tien"/><br /><sub><b>Duc Nguyen Tien</b></sub></a><br />🧑‍💻</td>
     </tr>
   </tbody>
 </table>

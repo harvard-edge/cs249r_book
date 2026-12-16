@@ -220,3 +220,47 @@ def test_pages_rejects_stale_downloads(tmp_path, monkeypatch):
     monkeypatch.setattr(pages, "urlopen", read_public)
     assert not pages.matches_public(tmp_path, "abc")
     assert pages.matches_public(tmp_path, "abc")
+
+
+def test_pages_allows_only_the_cdn_beacon_in_html(tmp_path, monkeypatch):
+    """Serve identical bytes except for one recognized analytics tag."""
+    from io import BytesIO
+    import taxonomy_pages as pages
+
+    index = b"<body>Taxonomy\n</body></html>"
+    beacon = (
+        b'<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v123abc" '
+        b'integrity="sha512-aBc+2/==" data-cf-beacon=\'{"version":"1"}\' '
+        b'crossorigin="anonymous"></script>\n'
+    )
+    files = {
+        "downloads/manifest.json": b"manifest",
+        "standalone-site.zip.sha256": b"checksum",
+        "index.html": index,
+        "standalone-site.zip": b"archive",
+    }
+    for name, data in files.items():
+        write(tmp_path / name, data.decode())
+
+    def read_public(request, timeout):
+        name = request.full_url.removeprefix(pages.PUBLIC).split("?")[0]
+        return BytesIO(files[name])
+
+    monkeypatch.setattr(pages, "urlopen", read_public)
+    served = index.replace(b"</body>", beacon + b"</body>")
+    files["index.html"] = served
+    assert pages.matches_public(tmp_path, "abc")
+    for changed in (
+        served.replace(b"Taxonomy", b"Stale"),
+        served.replace(b"static.cloudflareinsights.com", b"other.example"),
+        served.replace(beacon, beacon * 2),
+        served.replace(beacon, b"<script>unexpected()</script>" + beacon),
+        served.replace(b"</script>", b" unexpected()</script>"),
+        beacon + index,
+        index + b"x" * 5000,
+    ):
+        files["index.html"] = changed
+        assert not pages.matches_public(tmp_path, "abc")
+    files["index.html"] = served
+    files["standalone-site.zip"] += b"extra"
+    assert not pages.matches_public(tmp_path, "abc")
