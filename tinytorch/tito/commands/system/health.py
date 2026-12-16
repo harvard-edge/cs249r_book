@@ -7,6 +7,7 @@ import os
 import subprocess
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -116,7 +117,10 @@ class HealthCommand(BaseCommand):
         nb_table.add_column("Status", justify="center", width=15)
         nb_table.add_column("Detail", style="dim", width=35)
 
-        # 1. Can we import the tinytorch package at all?
+        # 1. Can we import the tinytorch package at all? Importing it also
+        # imports every export present, so a student's broken export (a syntax
+        # error, an exception at import) surfaces here as well; the export
+        # checks below name the file.
         try:
             import tinytorch
             nb_table.add_row(
@@ -124,33 +128,38 @@ class HealthCommand(BaseCommand):
                 "[green]✅ OK[/green]",
                 f"v{getattr(tinytorch, '__version__', 'unknown')}"
             )
-        except ImportError as e:
-            nb_table.add_row(
-                "TinyTorch package",
-                "[red]❌ Not importable[/red]",
-                "run: pip install -e ."
-            )
-            issues.append("tinytorch package not importable — run: pip install -e .")
+        except Exception as e:  # a broken export can raise anything
+            if isinstance(e, ModuleNotFoundError) and e.name == "tinytorch":
+                nb_table.add_row(
+                    "TinyTorch package",
+                    "[red]❌ Not importable[/red]",
+                    "run: pip install -e ."
+                )
+                issues.append("tinytorch package not importable — run: pip install -e .")
+            else:
+                nb_table.add_row("TinyTorch package", "[red]❌ Import fails[/red]", type(e).__name__)
+                issues.append(f"import tinytorch fails ({type(e).__name__}: {e})")
 
         # tensor.py is the student's Module 01 export. A fresh checkout has no
         # exports at all (they are gitignored), so "absent" is only a problem
         # once Module 01 is recorded complete. A file that IS present must
-        # always import, whatever the progress record says (#2229, 2026-12-16).
+        # always import, whatever the progress record says (#2229).
         from ..module.workflow import ModuleWorkflowCommand
-        from ...core.modules import normalize_module_number
         workflow = ModuleWorkflowCommand(self.config)
         progress_problem = workflow.progress_file_problem()
         if progress_problem:
             nb_table.add_row("Progress record", "[red]❌ Unreadable[/red]", ".tito/progress.json")
             issues.append(progress_problem)
-        progress = workflow.get_progress_data()
-        completed = []
-        for entry in progress.get('completed_modules', []) or []:
-            try:
-                completed.append(normalize_module_number(str(entry)))
-            except Exception:
-                pass
+        completed = workflow.completed_module_ids()
         module_01_done = '01' in completed
+
+        # How to rebuild Module 01: `complete` needs the notebook, which a
+        # `system reset` removes even with --keep-progress.
+        notebook = self.config.project_root / "modules" / "01_tensor" / "tensor.ipynb"
+        rebuild = ("tito module complete 01" if notebook.exists()
+                   else "tito module start 01, then tito module complete 01")
+        # Each fix goes on its own line so a narrow terminal never splits the command.
+        fix_prefix = "\n    "
 
         # 2. Is Module 01's export there?
         core_dir = self.config.project_root / "tinytorch" / "core"
@@ -166,11 +175,11 @@ class HealthCommand(BaseCommand):
             nb_table.add_row(
                 "Core module files",
                 "[red]❌ Missing[/red]",
-                "rebuild: tito module complete 01"
+                "rebuild it (see issues below)"
             )
             issues.append(
                 "Module 01 is recorded complete but its export tinytorch/core/tensor.py "
-                "is missing (removed by a reset or a clean?). Rebuild it: tito module complete 01"
+                f"is missing (removed by a reset or a clean?).{fix_prefix}Rebuild it: {rebuild}"
             )
         else:
             nb_table.add_row(
@@ -199,10 +208,10 @@ class HealthCommand(BaseCommand):
                     "from tinytorch.core.tensor import Tensor"
                 )
             else:
-                nb_table.add_row("Tensor import", "[red]❌ Failed[/red]", import_error[:35])
+                nb_table.add_row("Tensor import", "[red]❌ Failed[/red]", escape(import_error[:35]))
                 issues.append(
-                    f"tinytorch/core/tensor.py is present but does not import ({import_error}). "
-                    "Fix Module 01 in your notebook, then run: tito module complete 01"
+                    f"tinytorch/core/tensor.py is present but does not import ({import_error})."
+                    f"{fix_prefix}Fix Module 01 in your notebook, then run: {rebuild}"
                 )
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?
@@ -244,7 +253,7 @@ class HealthCommand(BaseCommand):
         # ── Issues Summary ──
         if issues:
             console.print(Panel(
-                "\n".join(f"  • {issue}" for issue in issues),
+                "\n".join(f"  • {escape(issue)}" for issue in issues),
                 title=f"⚠️  {len(issues)} issue{'s' if len(issues) > 1 else ''} found",
                 border_style="yellow"
             ))
@@ -296,44 +305,47 @@ class HealthCommand(BaseCommand):
         # Non-zero when any issue was reported, so scripts/CI can gate on it.
         return 1 if issues else 0
 
+    def _kernelspecs(self):
+        """`jupyter kernelspec list --json` as {name: spec}, or None if Jupyter can't list.
+
+        Raises FileNotFoundError when Jupyter isn't installed at all.
+        """
+        import json
+
+        result = subprocess.run(
+            [sys.executable, "-m", "jupyter", "kernelspec", "list", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
+        )
+        if result.returncode != 0:
+            return None
+        return json.loads(result.stdout).get("kernelspecs", {})
+
     def _check_jupyter_kernel(self):
         """Check if a TinyTorch Jupyter kernel is registered."""
         try:
-            result = subprocess.run(
-                [sys.executable, "-m", "jupyter", "kernelspec", "list"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
-            )
-            if result.returncode == 0 and "tinytorch" in result.stdout:
-                return "[green]✅ Registered[/green]", "tinytorch kernel found"
-            elif result.returncode == 0:
-                # Jupyter works but no tinytorch kernel
-                return (
-                    "[yellow]⚠️  No tinytorch kernel[/yellow]",
-                    "run: python -m ipykernel install --user --name tinytorch"
-                )
-            else:
+            kernels = self._kernelspecs()
+            # Match the kernel by name: a plain-text search of the listing also
+            # matched "tinytorch" in any kernel's directory path.
+            if kernels is None:
                 return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec list failed"
+            if "tinytorch" in kernels:
+                return "[green]✅ Registered[/green]", "tinytorch kernel found"
+            return (
+                "[yellow]⚠️  No tinytorch kernel[/yellow]",
+                "run: python -m ipykernel install --user --name tinytorch"
+            )
         except FileNotFoundError:
             return "[dim]○ Skipped[/dim]", "jupyter not installed"
         except Exception:
             return "[dim]○ Skipped[/dim]", "could not check"
 
     def _get_kernel_python(self):
-        """Get the Python executable path used by the default or tinytorch Jupyter kernel."""
+        """Get the Python executable path used by the tinytorch kernel, else the default python3 one."""
         try:
             import json
 
-            # Try tinytorch kernel first, then python3 default
+            kernels = self._kernelspecs() or {}
             for kernel_name in ("tinytorch", "python3"):
-                result = subprocess.run(
-                    [sys.executable, "-m", "jupyter", "kernelspec", "list", "--json"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
-                )
-                if result.returncode != 0:
-                    return None
-
-                data = json.loads(result.stdout)
-                kernels = data.get("kernelspecs", {})
                 if kernel_name in kernels:
                     kernel_dir = kernels[kernel_name].get("resource_dir", "")
                     kernel_json = Path(kernel_dir) / "kernel.json"
