@@ -7,12 +7,14 @@ whole package has already been exported (``tests/conftest.py`` insists on it and
 starting point from the current sources, whatever state the host tree is in, so
 the student-state tests mean the same thing before and after CI's export step.
 
-Commands run as real subprocesses through ``python -m tito.main``, which is what
-the installed ``tito`` console script does (no ``chdir``, unlike ``bin/tito``).
+Commands run as real subprocesses through ``python -m tito.main``, the same
+entry point as the installed ``tito`` console script.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -20,8 +22,9 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -101,6 +104,11 @@ class StudentTree:
 
     # ── running ─────────────────────────────────────────────────────────────
     def env(self) -> dict:
+        """The environment of a student shell after ``source .venv/bin/activate``.
+
+        Built from scratch, not copied: CI's TITO_ALLOW_SYSTEM, the developer's
+        PYTHONPATH and HOME must not leak in. A student never has them.
+        """
         # An activated venv puts its bin/ first; `python -m jupyter <sub>` finds
         # `jupyter-<sub>` on PATH, so without this a stray user-level Jupyter wins.
         env = {
@@ -123,9 +131,10 @@ class StudentTree:
                 env[key] = os.environ[key]
         return env
 
-    def tito(self, *args: str, cwd: Optional[Path] = None, timeout: int = 300) -> Result:
-        proc = subprocess.run(
-            [sys.executable, "-m", "tito.main", *args],
+    def _run(self, argv: Sequence[str], cwd: Optional[Path], timeout: int) -> subprocess.CompletedProcess:
+        """Run in this tree with no terminal on stdin (so prompts can't hang a test)."""
+        return subprocess.run(
+            [sys.executable, *argv],
             cwd=cwd or self.root,
             env=self.env(),
             stdin=subprocess.DEVNULL,
@@ -136,14 +145,15 @@ class StudentTree:
             errors="replace",
             timeout=timeout,
         )
+
+    def tito(self, *args: str, cwd: Optional[Path] = None, timeout: int = 300) -> Result:
+        """Run ``tito <args>`` as a student would; stderr is merged into ``out``."""
+        proc = self._run(["-m", "tito.main", *args], cwd, timeout)
         return Result(list(args), proc.returncode, proc.stdout)
 
     def python(self, code: str) -> Result:
-        proc = subprocess.run(
-            [sys.executable, "-c", code], cwd=self.root, env=self.env(),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", timeout=120,
-        )
+        """Run a Python snippet with this tree's environment (imports resolve here)."""
+        proc = self._run(["-c", code], None, 120)
         return Result(["python", "-c", "…"], proc.returncode, proc.stdout)
 
     # ── state helpers ───────────────────────────────────────────────────────
@@ -168,6 +178,18 @@ class StudentTree:
     def export(self, rel: str = "core/tensor.py") -> Path:
         return self.root / "tinytorch" / rel
 
+    def source(self, module: str = "01_tensor") -> Path:
+        """The course's own module source, src/NN_name/NN_name.py."""
+        return self.root / "src" / module / f"{module}.py"
+
+    def add_code_cell(self, source: str, module: str = "01_tensor") -> None:
+        """Append a code cell, as a student does when experimenting."""
+        path = self.notebook(module)
+        nb = json.loads(path.read_text(encoding="utf-8"))
+        nb["cells"].append({"cell_type": "code", "execution_count": None, "metadata": {},
+                            "outputs": [], "source": source})
+        path.write_text(json.dumps(nb, indent=1), encoding="utf-8")
+
     def edit_notebook(self, old: str, new: str, module: str = "01_tensor", count: int = 1) -> None:
         """Replace text in the first code cell(s) that contain ``old``."""
         path = self.notebook(module)
@@ -186,7 +208,15 @@ class StudentTree:
 
 # ── output checks shared by every test ──────────────────────────────────────
 
+# "tito" followed by subcommand/flag-shaped words, on one line.
 _HINT = re.compile(r"\btito((?:[ \t]+(?:--?[a-z][\w-]*|[a-z0-9][\w.-]*))+)")
+
+# Words that end a hint: prose resumes after the command ("tito system health for a check").
+_PROSE = {
+    "a", "an", "and", "after", "again", "before", "first", "for", "from", "if", "in",
+    "is", "it", "next", "now", "on", "or", "the", "then", "to", "when", "will", "with",
+    "cli", "command", "commands", "instead", "yourself",
+}
 
 
 def suggested_commands(output: str) -> List[List[str]]:
@@ -194,7 +224,6 @@ def suggested_commands(output: str) -> List[List[str]]:
     hints = []
     for match in _HINT.finditer(output):
         args = []
-        # A command ends where prose resumes ("tito system health for a check").
         for token in match.group(1).split():
             if token in _PROSE:
                 break
@@ -204,23 +233,24 @@ def suggested_commands(output: str) -> List[List[str]]:
     return hints
 
 
-_PROSE = {
-    "a", "an", "and", "after", "again", "before", "first", "for", "from", "if", "in",
-    "is", "it", "next", "now", "on", "or", "the", "then", "to", "when", "will", "with",
-    "cli", "command", "commands", "instead", "yourself",
-}
+@lru_cache(maxsize=1)
+def _cli_parser():
+    """The real argparse parser, built once from this checkout's tito."""
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
+    from tito.main import TinyTorchCLI
+
+    return TinyTorchCLI().create_parser()
 
 
 def unparseable_hints(output: str) -> List[str]:
     """Hints that the real CLI parser rejects (renamed or removed commands)."""
-    sys.path.insert(0, str(PROJECT_ROOT))
-    from tito.main import TinyTorchCLI
-
-    parser = TinyTorchCLI().create_parser()
+    parser = _cli_parser()
     bad = []
     for args in suggested_commands(output):
         try:
-            parser.parse_args(args)
+            with contextlib.redirect_stderr(io.StringIO()):  # argparse prints usage on error
+                parser.parse_args(args)
         except SystemExit as exc:
             if exc.code not in (0, None):
                 bad.append("tito " + " ".join(args))
