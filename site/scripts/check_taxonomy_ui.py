@@ -40,10 +40,17 @@ def check_compact_layout(browser, url: str) -> None:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         header = page.locator("#quarto-header").bounding_box()
         assert header and header["height"] < height / 2, (width, header)
-    page.locator('[data-coupling-mode="dsm"]').tap()
-    cell = page.locator('[data-grid-row="0"][data-grid-col="0"]')
-    cell.tap()
-    expect(cell).to_have_class("viz-dsm-cell is-selected")
+        page.locator('[data-coupling-mode="dsm"]').tap()
+        cell = page.locator('[data-grid-row="0"][data-grid-col="0"]')
+        cell.tap()
+        expect(cell).to_have_class("viz-dsm-cell is-selected")
+        panel = page.locator("#bok-coupling-panel")
+        area = panel.locator("button[data-dsm-area]")
+        expect(area).to_be_visible()
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth"), width
+        area.tap()
+        expect(page.locator("#bok-explore-area")).to_have_value(cell.get_attribute("data-dsm-from"))
+        expect(page.locator("#bok-explore-target")).to_have_value("")
     page.close()
 
 
