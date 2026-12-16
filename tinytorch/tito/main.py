@@ -433,7 +433,7 @@ The learning cycle for each module:
                 in_venv = sys.prefix != sys.base_prefix or os.environ.get("VIRTUAL_ENV") is not None
                 allow_system = os.environ.get("TITO_ALLOW_SYSTEM") == "1"
                 if not in_venv and not allow_system:
-                    if (self.config.project_root / ".venv").exists():
+                    if get_venv_path().exists():  # honours VENV_PATH / .tinyrc
                         advice = ("Activate your project venv (for example, source .venv/bin/activate) "
                                   "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.")
                     else:
