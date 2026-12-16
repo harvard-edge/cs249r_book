@@ -124,6 +124,14 @@ class TinyTorchCLI:
     def __init__(self):
         """Initialize the CLI application."""
         self.config = CLIConfig.from_project_root()
+        # Run from the project root, as bin/tito always has. Students also run
+        # the installed `tito` from inside modules/NN_name/ (a Jupyter terminal
+        # opens there), and many commands build paths like Path(".tito") or
+        # Path("src") relative to the cwd. Only move when the detected root is
+        # really a TinyTorch checkout (2026-12-16).
+        root = self.config.project_root
+        if (root / "tito").is_dir() and (root / "src").is_dir() and Path.cwd() != root:
+            os.chdir(root)
         self.console = get_console()
         self._tito_dir = self.config.project_root / '.tito'
         # SINGLE SOURCE OF TRUTH: All valid commands registered here
