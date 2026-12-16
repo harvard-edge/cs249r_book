@@ -12,6 +12,7 @@ A professional command-line interface with proper architecture:
 import argparse
 import logging
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Dict, Type, Optional, List
@@ -43,6 +44,7 @@ from .core.virtual_env_manager import get_venv_bin_dir, get_venv_path
 from .core.console import get_console, print_banner, print_error, print_ascii_logo
 from .core.exceptions import TinyTorchCLIError
 from .core.theme import Theme
+from rich.markup import escape
 from rich.panel import Panel
 from .commands.base import BaseCommand
 from .commands.system import SystemCommand
@@ -434,7 +436,8 @@ The learning cycle for each module:
                 allow_system = os.environ.get("TITO_ALLOW_SYSTEM") == "1"
                 if not in_venv and not allow_system:
                     venv = get_venv_path()  # honours VENV_PATH / .tinyrc
-                    activate = get_venv_bin_dir(venv) / "activate"
+                    # Quoted for the shell (paths may have spaces), escaped for Rich ("[env]").
+                    activate = escape(shlex.quote(str(get_venv_bin_dir(venv) / "activate")))
                     # One instruction per line: a long path must not wrap a command.
                     if venv.exists():
                         advice = ("Activate your project venv:\n"
@@ -442,7 +445,7 @@ The learning cycle for each module:
                                   "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.")
                     else:
                         # Nothing to activate yet: the student skipped install/setup.
-                        advice = (f"This project has no virtual environment yet ({venv}).\n"
+                        advice = (f"This project has no virtual environment yet ({escape(str(venv))}).\n"
                                   "Create it with: tito setup\n"
                                   f"then activate it:\n  source {activate}")
                     print_error(
