@@ -344,21 +344,25 @@ def _health_output(tmp_path, monkeypatch, completed):
                         lambda: ("[green]✅ Registered[/green]", "ok"))
     monkeypatch.setattr(cmd, "_get_kernel_python", lambda: None)
     monkeypatch.setitem(sys.modules, "tinytorch.core.tensor", None)
-    cmd.run(SimpleNamespace())
-    return buf.getvalue()
+    code = cmd.run(SimpleNamespace())
+    return code, buf.getvalue()
 
 
 def test_health_missing_tensor_before_module_01_is_not_corruption(tmp_path, monkeypatch):
-    out = _health_output(tmp_path, monkeypatch, [])
-    assert "corrupted" not in out
-    assert "Cannot import Tensor" not in out
+    _, out = _health_output(tmp_path, monkeypatch, [])
+    assert "corrupt" not in out
+    assert "recorded complete" not in out
     assert "Not built yet" in out
 
 
 def test_health_missing_tensor_after_module_01_is_reported(tmp_path, monkeypatch):
-    out = _health_output(tmp_path, monkeypatch, ["01"])
-    assert "tinytorch/core/tensor.py missing" in out
-    assert "Cannot import Tensor" in out
+    # The subprocess version with a real fresh tree is
+    # test_student_states.py::test_m13_recorded_complete_but_export_missing_says_rebuild.
+    code, out = _health_output(tmp_path, monkeypatch, ["01"])
+    assert code == 1
+    assert "recorded complete" in out
+    assert "tito module complete 01" in out
+    assert "corrupt" not in out
 
 
 # ---------------------------------------------------------------------------

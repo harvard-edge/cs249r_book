@@ -132,66 +132,78 @@ class HealthCommand(BaseCommand):
             )
             issues.append("tinytorch package not importable — run: pip install -e .")
 
-        # tensor.py is the student's Module 01 export, so it is only expected
-        # once Module 01 is marked complete.
+        # tensor.py is the student's Module 01 export. A fresh checkout has no
+        # exports at all (they are gitignored), so "absent" is only a problem
+        # once Module 01 is recorded complete. A file that IS present must
+        # always import, whatever the progress record says (#2229, 2026-12-16).
         from ..module.workflow import ModuleWorkflowCommand
-        progress = ModuleWorkflowCommand(self.config).get_progress_data()
-        completed = progress.get('completed_modules', [])
+        from ...core.modules import normalize_module_number
+        workflow = ModuleWorkflowCommand(self.config)
+        progress_problem = workflow.progress_file_problem()
+        if progress_problem:
+            nb_table.add_row("Progress record", "[red]❌ Unreadable[/red]", ".tito/progress.json")
+            issues.append(progress_problem)
+        progress = workflow.get_progress_data()
+        completed = []
+        for entry in progress.get('completed_modules', []) or []:
+            try:
+                completed.append(normalize_module_number(str(entry)))
+            except Exception:
+                pass
         module_01_done = '01' in completed
 
-        # 2. Does tinytorch/core/tensor.py exist? (the most common failure point)
+        # 2. Is Module 01's export there?
         core_dir = self.config.project_root / "tinytorch" / "core"
         tensor_file = core_dir / "tensor.py"
-        if tensor_file.exists():
+        tensor_present = tensor_file.exists()
+        if tensor_present:
             nb_table.add_row(
                 "Core module files",
                 "[green]✅ OK[/green]",
                 f"{len(list(core_dir.glob('*.py')))} files in tinytorch/core/"
             )
-        elif not module_01_done:
+        elif module_01_done:
+            nb_table.add_row(
+                "Core module files",
+                "[red]❌ Missing[/red]",
+                "rebuild: tito module complete 01"
+            )
+            issues.append(
+                "Module 01 is recorded complete but its export tinytorch/core/tensor.py "
+                "is missing (removed by a reset or a clean?). Rebuild it: tito module complete 01"
+            )
+        else:
             nb_table.add_row(
                 "Core module files",
                 "[dim]○ Not built yet[/dim]",
                 "start with Module 01"
             )
-        else:
-            nb_table.add_row(
-                "Core module files",
-                "[red]❌ Missing[/red]",
-                "tinytorch/core/tensor.py not found"
-            )
-            issues.append("tinytorch/core/tensor.py missing — package may be corrupted")
 
-        # 3. Can the Tensor class actually be imported?
-        try:
-            from tinytorch.core.tensor import Tensor
-            if Tensor is not None:
+        # 3. Does the Tensor class import? Only meaningful once there is an export.
+        if not tensor_present:
+            nb_table.add_row(
+                "Tensor import",
+                "[dim]○ Not built yet[/dim]" if not module_01_done else "[dim]○ Skipped[/dim]",
+                "run: tito module start 01" if not module_01_done else "export missing (see above)"
+            )
+        else:
+            try:
+                from tinytorch.core.tensor import Tensor
+                import_error = None if Tensor is not None else "Tensor is None"
+            except Exception as e:  # a half-written export can raise anything
+                import_error = f"{type(e).__name__}: {e}"
+            if import_error is None:
                 nb_table.add_row(
                     "Tensor import",
                     "[green]✅ OK[/green]",
                     "from tinytorch.core.tensor import Tensor"
                 )
             else:
-                nb_table.add_row(
-                    "Tensor import",
-                    "[yellow]⚠️  None[/yellow]",
-                    "Module 01 may not be exported yet"
+                nb_table.add_row("Tensor import", "[red]❌ Failed[/red]", import_error[:35])
+                issues.append(
+                    f"tinytorch/core/tensor.py is present but does not import ({import_error}). "
+                    "Fix Module 01 in your notebook, then run: tito module complete 01"
                 )
-                issues.append("Tensor is None — complete Module 01: tito module complete 01")
-        except ImportError as e:
-            if not module_01_done:
-                nb_table.add_row(
-                    "Tensor import",
-                    "[dim]○ Not built yet[/dim]",
-                    "run: tito module start 01"
-                )
-            else:
-                nb_table.add_row(
-                    "Tensor import",
-                    "[red]❌ Failed[/red]",
-                    str(e)[:35]
-                )
-                issues.append(f"Cannot import Tensor: {e}")
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?
         kernel_status, kernel_detail = self._check_jupyter_kernel()
