@@ -493,12 +493,10 @@ class SetupCommand(BaseCommand):
 
     def check_jupyter_kernel(self) -> bool:
         """Check if a TinyTorch Jupyter kernel is registered."""
+        from ..core.virtual_env_manager import list_kernelspecs
+
         try:
-            result = subprocess.run(
-                [sys.executable, "-m", "jupyter", "kernelspec", "list"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
-            )
-            return result.returncode == 0 and "tinytorch" in result.stdout
+            return "tinytorch" in (list_kernelspecs() or {})
         except Exception:
             return False
 

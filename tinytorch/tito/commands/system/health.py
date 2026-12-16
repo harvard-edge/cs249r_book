@@ -4,7 +4,6 @@ Health command for TinyTorch CLI: environment health check and validation.
 
 import sys
 import os
-import subprocess
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from rich.markup import escape
@@ -12,6 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
+from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
 
 class HealthCommand(BaseCommand):
     @property
@@ -128,7 +128,7 @@ class HealthCommand(BaseCommand):
                 "[green]✅ OK[/green]",
                 f"v{getattr(tinytorch, '__version__', 'unknown')}"
             )
-        except Exception as e:  # a broken export can raise anything
+        except (Exception, SystemExit) as e:  # a broken export can raise anything, even exit()
             if isinstance(e, ModuleNotFoundError) and e.name == "tinytorch":
                 nb_table.add_row(
                     "TinyTorch package",
@@ -146,11 +146,11 @@ class HealthCommand(BaseCommand):
         # always import, whatever the progress record says (#2229).
         from ..module.workflow import ModuleWorkflowCommand
         workflow = ModuleWorkflowCommand(self.config)
-        progress_problem = workflow.progress_file_problem()
+        progress, progress_problem = workflow.read_progress()
         if progress_problem:
             nb_table.add_row("Progress record", "[red]❌ Unreadable[/red]", ".tito/progress.json")
             issues.append(progress_problem)
-        completed = workflow.completed_module_ids()
+        completed = workflow.completed_module_ids(progress)
         module_01_done = '01' in completed
 
         # How to rebuild Module 01: `complete` needs the notebook, which a
@@ -199,7 +199,7 @@ class HealthCommand(BaseCommand):
             try:
                 from tinytorch.core.tensor import Tensor
                 import_error = None if Tensor is not None else "Tensor is None"
-            except Exception as e:  # a half-written export can raise anything
+            except (Exception, SystemExit) as e:  # a half-written export can raise anything
                 import_error = f"{type(e).__name__}: {e}"
             if import_error is None:
                 nb_table.add_row(
@@ -215,16 +215,16 @@ class HealthCommand(BaseCommand):
                 )
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?
-        kernel_status, kernel_detail = self._check_jupyter_kernel()
+        kernel_status, kernel_detail, kernels = self._check_jupyter_kernel()
         nb_table.add_row("Jupyter kernel", kernel_status, kernel_detail)
         if "❌" in kernel_status or "⚠️" in kernel_status:
             issues.append(kernel_detail)
 
         # 5. Check that this Python == the Jupyter kernel's Python
         #    (catches the exact mismatch that causes ModuleNotFoundError in notebooks)
-        kernel_python = self._get_kernel_python()
+        kernel_python = self._get_kernel_python(kernels)
         if kernel_python:
-            if os.path.realpath(kernel_python) == os.path.realpath(sys.executable):
+            if same_interpreter(kernel_python, sys.executable):
                 nb_table.add_row(
                     "Kernel ↔ tito Python",
                     "[green]✅ Match[/green]",
@@ -305,55 +305,42 @@ class HealthCommand(BaseCommand):
         # Non-zero when any issue was reported, so scripts/CI can gate on it.
         return 1 if issues else 0
 
-    def _kernelspecs(self):
-        """`jupyter kernelspec list --json` as {name: spec}, or None if Jupyter can't list.
+    def _check_jupyter_kernel(self):
+        """(status, detail, kernels) for the kernel row.
 
-        Raises FileNotFoundError when Jupyter isn't installed at all.
+        kernels is the {name: spec} listing, reused by the interpreter check
+        below so Jupyter is asked once; None when it couldn't be listed.
         """
+        try:
+            kernels = list_kernelspecs()
+        except FileNotFoundError:
+            return "[dim]○ Skipped[/dim]", "jupyter not installed", None
+        except Exception:
+            return "[dim]○ Skipped[/dim]", "could not check", None
+        if kernels is None:
+            return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec list failed", None
+        if "tinytorch" in kernels:
+            return "[green]✅ Registered[/green]", "tinytorch kernel found", kernels
+        return (
+            "[yellow]⚠️  No tinytorch kernel[/yellow]",
+            "run: python -m ipykernel install --user --name tinytorch",
+            kernels,
+        )
+
+    def _get_kernel_python(self, kernels):
+        """The Python the tinytorch kernel runs (else the default python3 kernel's), or None."""
         import json
 
-        result = subprocess.run(
-            [sys.executable, "-m", "jupyter", "kernelspec", "list", "--json"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
-        )
-        if result.returncode != 0:
+        if not kernels:
             return None
-        return json.loads(result.stdout).get("kernelspecs", {})
-
-    def _check_jupyter_kernel(self):
-        """Check if a TinyTorch Jupyter kernel is registered."""
-        try:
-            kernels = self._kernelspecs()
-            # Match the kernel by name: a plain-text search of the listing also
-            # matched "tinytorch" in any kernel's directory path.
-            if kernels is None:
-                return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec list failed"
-            if "tinytorch" in kernels:
-                return "[green]✅ Registered[/green]", "tinytorch kernel found"
-            return (
-                "[yellow]⚠️  No tinytorch kernel[/yellow]",
-                "run: python -m ipykernel install --user --name tinytorch"
-            )
-        except FileNotFoundError:
-            return "[dim]○ Skipped[/dim]", "jupyter not installed"
-        except Exception:
-            return "[dim]○ Skipped[/dim]", "could not check"
-
-    def _get_kernel_python(self):
-        """Get the Python executable path used by the tinytorch kernel, else the default python3 one."""
-        try:
-            import json
-
-            kernels = self._kernelspecs() or {}
-            for kernel_name in ("tinytorch", "python3"):
-                if kernel_name in kernels:
-                    kernel_dir = kernels[kernel_name].get("resource_dir", "")
-                    kernel_json = Path(kernel_dir) / "kernel.json"
-                    if kernel_json.exists():
-                        spec = json.loads(kernel_json.read_text(encoding='utf-8'))
-                        argv = spec.get("argv", [])
-                        if argv:
-                            return argv[0]  # First element is the Python path
-        except Exception:
-            pass
+        for kernel_name in ("tinytorch", "python3"):
+            if kernel_name not in kernels:
+                continue
+            try:
+                kernel_json = Path(kernels[kernel_name].get("resource_dir", "")) / "kernel.json"
+                argv = json.loads(kernel_json.read_text(encoding="utf-8")).get("argv", [])
+            except (OSError, ValueError, AttributeError):
+                continue
+            if argv:
+                return argv[0]  # First element is the Python path
         return None
