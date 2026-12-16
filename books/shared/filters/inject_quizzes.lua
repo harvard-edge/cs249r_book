@@ -116,8 +116,30 @@ end
 
 local function create_quiz_div(div_id, div_class, items, navigation)
   local blocks = pandoc.Blocks{pandoc.OrderedList(items)}
-  blocks:extend(markdown(navigation))
+  if navigation then blocks:extend(markdown(navigation)) end
   return pandoc.Div(blocks, pandoc.Attr(div_id, {"callout", div_class}, {}))
+end
+
+-- HTML: each question carries its own answer in a closed <details> right under
+-- it, so a reader checks one answer without leaving the section (December 2026;
+-- this replaced the chapter-end "Self-Check Answers" list and its jump links).
+-- For an MCQ the item records the keyed choice (1-4) in data-key; the stylesheet
+-- highlights that choice once the answer is open (_base-styles.scss).
+local function inline_item(q)
+  local blocks = question_blocks(q, false)
+  blocks:insert(pandoc.RawBlock("html",
+    '<details class="quiz-reveal"><summary>Answer</summary><div class="quiz-reveal-body">'))
+  blocks:extend(markdown(q.answer))
+  if q.learning_objective then
+    blocks:extend(markdown("*Learning Objective*: " .. q.learning_objective))
+  end
+  blocks:insert(pandoc.RawBlock("html", '</div></details>'))
+  local attrs = {}
+  if q.question_type == "MCQ" then
+    local letter = (q.answer or ""):match("^The correct answer is ([A-D])%.")
+    if letter then attrs["data-key"] = tostring(letter:byte() - 64) end
+  end
+  return {pandoc.Div(blocks, pandoc.Attr("", {"quiz-item"}, attrs))}
 end
 
 -- Keep numbering identical on the question and answer sides.
@@ -126,6 +148,13 @@ local function process_quiz_questions(questions, section_id)
   local clean = section_id:gsub("^#", "")
   local qid   = "quiz-question-" .. clean
   local aid   = "quiz-answer-" .. clean
+  if FORMAT ~= "latex" then
+    for _, q in ipairs(questions) do
+      if not q.hidden then table.insert(ql, inline_item(q)) end
+    end
+    if #ql == 0 then return nil, nil end
+    return create_quiz_div(qid, "callout-quiz-question", ql, nil), nil
+  end
   for _, q in ipairs(questions) do
     if not q.hidden then
       table.insert(ql, question_blocks(q, false))
@@ -145,12 +174,17 @@ local function process_quiz_questions(questions, section_id)
     -- does not stick. We bypass by using an onclick handler that does
     -- an in-page scroll and calls preventDefault(), neutralising the
     -- new-tab behaviour Quarto injects.
-    local onclick_q = string.format(
-      'event.preventDefault();document.getElementById(\'%s\').scrollIntoView({behavior:\'smooth\',block:\'start\'});history.pushState(null,\'\',\'#%s\');',
-      aid, aid)
-    local onclick_a = string.format(
-      'event.preventDefault();document.getElementById(\'%s\').scrollIntoView({behavior:\'smooth\',block:\'start\'});history.pushState(null,\'\',\'#%s\');',
-      qid, qid)
+    -- The target callout is collapsed (<details>), so open it before
+    -- scrolling; otherwise the reader lands on a closed box. Scroll to
+    -- just below the fixed header (which holds the announcement banner),
+    -- or the callout's title ends up hidden behind it.
+    local jump = 'event.preventDefault();var t=document.getElementById(\'%s\');' ..
+      'if(t){var d=t.querySelector(\'details\');if(d){d.open=true;}' ..
+      'var h=document.getElementById(\'quarto-header\');var o=h?h.getBoundingClientRect().bottom:0;' ..
+      'window.scrollTo({top:t.getBoundingClientRect().top+window.scrollY-o-12,behavior:\'smooth\'});}' ..
+      'history.pushState(null,\'\',\'#%s\');'
+    local onclick_q = string.format(jump, aid, aid)
+    local onclick_a = string.format(jump, qid, qid)
     next_link = string.format('[See Answers →](#%s){.question-label onclick="%s"}', aid, onclick_q)
     back_link = string.format('[← Back to Questions](#%s){.answer-label onclick="%s"}', qid, onclick_a)
   end
@@ -366,8 +400,10 @@ local function insert_quizzes(doc)
   local current_answer_block = nil
 
   local function flush_section()
-    if current_quiz_block and current_answer_block then
+    if current_quiz_block then
       table.insert(section_blocks, current_quiz_block)
+    end
+    if current_answer_block then
       table.insert(chapter_answers, current_answer_block)
     end
     for _, blk in ipairs(section_blocks) do
@@ -450,7 +486,8 @@ local function insert_quizzes(doc)
       if quiz then
         local q, a = process_quiz_questions(quiz, current_section_id)
         -- Only set quiz blocks if questions were not all hidden
-        if q and a then
+        -- (HTML builds return no separate answer block)
+        if q then
           current_quiz_block, current_answer_block = q, a
           quizzes_injected = quizzes_injected + 1
         end

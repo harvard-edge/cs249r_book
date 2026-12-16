@@ -2,10 +2,10 @@
   "metadata": {
     "source_file": "books/vol2/05_collective_communication/05_collective_communication.qmd",
     "schema_version": 2,
-    "generated_on": "2026-09-01",
+    "generated_on": "2026-12-14",
     "total_sections": 13,
-    "sections_with_quizzes": 12,
-    "sections_without_quizzes": 1
+    "sections_with_quizzes": 11,
+    "sections_without_quizzes": 2
   },
   "sections": [
     {
@@ -15,39 +15,26 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Local-versus-global scaling asymmetry in distributed training",
-            "Per-node communication volume invariance in Ring AllReduce",
-            "Ring AllReduce neighbor exchange versus all-pairs exchange"
+            "Ring AllReduce per-worker traffic",
+            "Gradient synchronization budget"
           ],
-          "question_strategy": "Open with an applied diagnostic MCQ on why GPU utilization drops when scaling cluster size, probe per-node volume scaling in a SHORT question, and test the misconception of quadratic per-rank traffic in a TF question.",
-          "difficulty_progression": "Foundational scaling intuition (local vs global asymmetry) -> Quantitative scaling analysis (Ring volume invariant) -> Misconception test (AllReduce vs AllToAll traffic).",
-          "integration": "Builds on single-node hardware acceleration and the fabric and storage chapters that precede it, framing collective communication as the physical realization of the Distribution Layer in the Fleet Stack that the following distributed training chapter builds on.",
-          "ranking_explanation": "This opening section defines gradient synchronization and the ring budget; three questions test those ideas, and the mapping and GPUDirect items moved to the section that teaches them."
+          "question_strategy": "A TF item corrects the all-pairs misconception, then a FILL item prices the 70B gradient ring budget.",
+          "difficulty_progression": "Conceptual misconception first, then two-step napkin math.",
+          "integration": "Uses the Fleet Law communication term from the introduction as the cost being priced.",
+          "ranking_explanation": "Gradient synchronization is the chapter's central case, so its scaling and size come first."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A dense-model training run triples its GPU count from 64 to 192 while holding the global work per update fixed. Step time drops by only 30%, and per-GPU compute utilization falls. Which scaling mechanism should the team investigate, without treating these aggregates as proof of the cause?",
-            "choices": [
-              "Backpropagation stops functioning correctly across multiple nodes because gradients cannot be computed concurrently across independent data batches.",
-              "Floating-point accumulation during gradient reduction becomes numerically unstable when more than 64 GPUs participate in the collective.",
-              "Host CPU memory bandwidth saturates because all optimizer states must be shuffled through host DRAM on every multi-node step.",
-              "Local compute can shrink while global synchronization and shared-link transfers remain exposed; rank-aligned traces are needed to determine whether communication actually limits the step."
-            ],
-            "answer": "The correct answer is D. Under fixed global work, added workers can reduce local computation while required exchanges retain startup, byte-transfer, and coordination costs. Those costs may then occupy more of the critical path. Step time and utilization alone do not identify communication as the cause: input stalls, placement, kernel efficiency, or stragglers can produce similar symptoms. Compare rank-aligned readiness and transfer traces with matched collective measurements before selecting an intervention.",
-            "learning_objective": "Analyze why per-GPU compute utilization drops as distributed training scales using the local-compute versus global-communication asymmetry."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "A logical Ring AllReduce cost model uses a 140 GB input per rank, corresponding to the model-wide BF16 gradient size of a 70B-parameter model. Holding that input fixed, a team expects per-rank sent volume to grow over 100 times when the group grows from 8 to 1,000 ranks. Explain why the expectation is false and why time can still increase. Treat this as transfer arithmetic, not a claim that a full replicated training state fits on one GPU.",
-            "answer": "The expectation is false because Ring AllReduce decouples per-node byte volume from cluster size: each participant transfers exactly $2 \\cdot \\frac{\\DeviceCount-1}{\\DeviceCount} \\cdot \\CollectivePayloadSize$ bytes sent, and the same volume received, across the scatter-reduce and all-gather phases. For $\\DeviceCount=8$, each GPU transfers $2 \\cdot (7/8) \\cdot 140\\text{ GB} = 245\\text{ GB}$; for $\\DeviceCount=1{,}000$, each GPU transfers $2 \\cdot (999/1000) \\cdot 140\\text{ GB} = 279.72\\text{ GB}$, an increase of only 14%, approaching the asymptotic $2\\CollectivePayloadSize = 280\\text{ GB}$ ceiling. What actually causes synchronization time to increase at large scale is not per-node volume, but: (1) the linear growth in sequential latency hops ($2(\\DeviceCount-1)\\MessageStartupLatency$), which adds barrier overhead; (2) the physical transition from high-bandwidth intra-node NVLink (450 GB/s one-way) to lower-bandwidth inter-node InfiniBand (50 GB/s per port); and (3) network switch hops and straggler delays that amplify across thousands of participants.",
-            "learning_objective": "Calculate per-node Ring AllReduce communication volume and identify the physical mechanisms that increase synchronization overhead at large scale."
-          },
-          {
             "question_type": "TF",
-            "question": "True or False: In synchronous data-parallel distributed training, using Ring AllReduce causes each GPU network bandwidth requirement to scale quadratically with the number of GPUs $\\DeviceCount$ because every worker must open a direct communication socket to every other worker in the cluster.",
-            "answer": "False. A ring exchanges chunks with neighbors. Each rank sends $2(\\DeviceCount-1)\\CollectivePayloadSize/\\DeviceCount$ bytes and receives the same amount; this approaches $2\\CollectivePayloadSize$ in each direction. AllToAll has $\\DeviceCount(\\DeviceCount-1)$ directed peer relationships, but quadratic peer count does not imply quadratic bytes or bisection demand when the total per-rank payload is fixed.",
-            "learning_objective": "Distinguish the linear ring neighbor topology of Ring AllReduce from the quadratic connection pattern of AllToAll."
+            "question": "True or False: In ring AllReduce, each worker sends data to every other worker, so per-worker bytes grow in proportion to cluster size.",
+            "answer": "False. Each worker exchanges chunks only with its ring neighbors and sends $2(N-1)/N$ times the gradient, approaching twice the gradient however many workers join.",
+            "learning_objective": "Explain why per-worker ring AllReduce traffic stays nearly constant with scale."
+          },
+          {
+            "question_type": "FILL",
+            "question": "A 70B-parameter model communicates its full gradient in BF16 (2 bytes per parameter). A ring over 50 GB/s links needs about ____ seconds of transfer per step.",
+            "answer": "5.6. Gradient: $7 \\times 10^{10} \\times 2$ B = 140 GB; ring time ≈ $2 \\times 140$ GB / 50 GB/s = 5.6 s.",
+            "learning_objective": "Calculate the bandwidth-only ring AllReduce time for a full gradient."
           }
         ]
       }
@@ -59,39 +46,38 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Latency floor, bandwidth, and per-message protocol overhead as separate terms of a communication budget",
-            "Communication energy as bytes sent times the energy per bit of every boundary crossed",
-            "Accounting boundaries for energy-per-bit comparisons"
+            "Per-message software overhead and kernel bypass",
+            "Communication energy per bit"
           ],
-          "question_strategy": "A classification MCQ on which physical term governs small versus large transfers, a SHORT that sets up the energy of one ring reduction from the section's 1 GB buffer and 35 pJ/bit fabric figure, and a TF that targets the belief that energy per bit follows distance.",
-          "difficulty_progression": "Classification of budget terms -> quantitative energy setup -> misconception about distance and accounting boundaries.",
-          "integration": "Applies the kernel-bypass transports and link limits of the network fabrics chapter to collective traffic, and prepares the per-step energy and time pricing used by the collective algorithms that follow.",
-          "ranking_explanation": "Tier 2 minimal quiz: a short section, but it owns the communication energy rule and the boundary discipline that later energy comparisons rely on."
+          "question_strategy": "An MCQ separates the physical floor from the software costs kernel bypass removes, then an MCQ prices collective energy with unit-slip distractors.",
+          "difficulty_progression": "Recognition of which limit software can change, then two-step energy arithmetic.",
+          "integration": "Revisits kernel-bypass RDMA from the network fabrics chapter as the lever on per-message cost.",
+          "ranking_explanation": "Startup overhead and energy per bit are the two physical costs the rest of the chapter schedules against."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "On the same fabric, one collective exchanges thousands of 4 KB messages per step while another moves a single 1 GB fused buffer. Which term governs each cost, and which lever addresses it?",
+            "question": "A job already uses kernel-bypass RDMA. Which cost still sets a latency floor on every message, regardless of size?",
             "choices": [
-              "Both are bandwidth-bound, so a faster link shortens both by the same factor.",
-              "The small messages pay per-message latency and protocol overhead on every send, so fusing messages or using a kernel-bypass transport helps; the 1 GB buffer is governed by per-byte transfer, so moving fewer bytes or adding bandwidth helps.",
-              "The small messages are bandwidth-bound because there are many of them, while the 1 GB buffer is latency-bound because a large transfer takes the longest path.",
-              "Both are latency-bound, because the speed of light sets a floor on every message regardless of its size."
+              "Copy overhead in the host kernel networking stack",
+              "Link bandwidth once a transfer fills the pipe",
+              "Speed-of-light propagation through the fiber",
+              "Staging each transfer through host socket buffers"
             ],
-            "answer": "The correct answer is B. Latency and protocol overhead are paid once per message, so thousands of small sends accumulate fixed costs that fusion and kernel-bypass transports such as RDMA reduce, while a 1 GB buffer spends nearly all its time on per-byte transfer. Treating both as bandwidth-bound misses the fixed per-message cost that a faster link cannot remove, and treating both as latency-bound ignores that the propagation floor is microseconds while the large transfer takes far longer.",
-            "learning_objective": "Classify a collective's cost as dominated by per-message overhead or per-byte transfer and select the lever that addresses it."
+            "answer": "The correct answer is C. Propagation costs about 5 µs per kilometer of fiber, physics that no software path removes. Host-stack copy overhead is tempting, but kernel bypass is exactly what strips it to a few microseconds.",
+            "learning_objective": "Identify the data-movement limit that kernel bypass cannot remove."
           },
           {
-            "question_type": "SHORT",
-            "question": "A 10,000-rank ring AllReduce reduces a 1 GB gradient buffer over a fabric path that costs about 35 pJ per bit. Set up the energy of one reduction and explain what the result implies for algorithm and placement choices.",
-            "answer": "Each rank sends about twice the payload, so the ring moves roughly 20 TB, or about $1.6 \\times 10^{14}$ bits, and at 35 pJ per bit one reduction costs about 5.6 kJ, paid again at every synchronous step. Communication energy is the bytes an algorithm sends multiplied by the energy per bit of every boundary those bytes cross, so an algorithm that sends fewer bytes, or a placement that keeps more traffic inside the node, saves energy as directly as it saves time. The 35 pJ figure charges only the fabric path, so it must not be compared with a whole-system estimate until both use the same boundary.",
-            "learning_objective": "Calculate the transfer energy of a collective from bytes sent and energy per bit, and explain why fewer bytes or more local placement reduces it."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Energy per transferred bit grows in proportion to physical distance, so a transfer that travels twice as far costs about twice the energy.",
-            "answer": "False. Each broader path activates different components, such as on-package links, intra-node crossbars, serializers, optical transceivers, and switches, so distance alone does not set energy per bit. Two energy estimates can be compared only after their endpoints, interfaces, switches, and utilization match.",
-            "learning_objective": "Explain why energy per bit depends on the components inside an accounting boundary rather than on distance alone."
+            "question_type": "MCQ",
+            "question": "A 10,000-rank ring reduction makes each rank send about 2 GB per step. At 35 pJ/bit along the fabric path, what energy do all ranks consume together per step?",
+            "choices": [
+              "0.56 J",
+              "87.5 J",
+              "700 J",
+              "5,600 J"
+            ],
+            "answer": "The correct answer is D. Energy is bits moved times energy per bit: 10,000 × $2 \\times 10^{9}$ B × 8 bits/B × 35 pJ/bit ≈ 5,600 J. The 0.56 J choice is one rank's share, not the sum over ranks.",
+            "learning_objective": "Calculate collective energy from bits moved and energy per bit."
           }
         ]
       }
@@ -100,37 +86,8 @@
       "section_id": "#sec-communication-parallelism-patterns",
       "section_title": "Parallelism Strategies and Their Traffic",
       "quiz_data": {
-        "quiz_needed": true,
-        "rationale": {
-          "focus_areas": [
-            "Mapping parallelism strategies to collective primitives and constraints",
-            "GPUDirect RDMA and zero-copy kernel bypass"
-          ],
-          "question_strategy": "An architectural classification MCQ on the parallelism-to-collective mapping, then a FILL item recalling the kernel-bypass path from the preceding physics section.",
-          "difficulty_progression": "Architectural classification -> Physical mechanism recall.",
-          "integration": "Connects the traffic map to the primitives and pricing sections that follow, and recalls the transport path that carries every exchange.",
-          "ranking_explanation": "A minimal 2-question quiz moved here from the opening section after the reorder."
-        },
-        "questions": [
-          {
-            "question_type": "MCQ",
-            "question": "A machine learning engineer evaluates the communication traffic induced by different model parallelism strategies. According to the chapter's parallelism-to-collective mapping, which mapping correctly pairs a parallelism strategy with its primary collective primitive and primary physical constraint?",
-            "choices": [
-              "Fully Sharded Data Parallel (FSDP) -> Broadcast primitive -> Memory capacity constraint.",
-              "Mixture-of-Experts (MoE) Routing -> AllToAll primitive -> Latency and bisection network contention constraint.",
-              "Tensor Parallelism within a node -> Point-to-Point Send/Recv -> Inter-node bisection bandwidth constraint.",
-              "Data Parallelism -> Reduce primitive -> Host-to-device PCIe bandwidth constraint."
-            ],
-            "answer": "The correct answer is B. MoE routing exchanges token payloads with the ranks hosting selected experts. Its AllToAll pattern can create many peer messages, skewed destinations, and bisection contention. The $\\DeviceCount(\\DeviceCount-1)$ potential directed peer relationships do not imply quadratic bytes at fixed per-rank payload. FSDP uses AllGather and ReduceScatter, while dense data-parallel training uses AllReduce rather than root-only Reduce.",
-            "learning_objective": "Classify distributed parallelism strategies by their corresponding collective communication primitives and governing physical constraints."
-          },
-          {
-            "question_type": "FILL",
-            "question": "On a supported hardware and transport path, the mechanism that lets a NIC read and write GPU memory without staging payloads through host DRAM is known as ____ RDMA.",
-            "answer": "GPUDirect. A supported GPUDirect RDMA path lets the NIC access GPU memory without staging the payload through host DRAM. This removes that staging traffic, but does not guarantee a particular launch latency, eliminate CPU coordination, or prevent every source of host-memory contention. Measure the configured device, PCIe, NIC, and transport path.",
-            "learning_objective": "Identify GPUDirect RDMA as a mechanism for avoiding host-memory payload staging."
-          }
-        ]
+        "quiz_needed": false,
+        "rationale": "Traffic-mapping overview whose primitives are quizzed where they are taught (primitives, AllToAll); left unquizzed to hold the 24-question cap."
       }
     },
     {
@@ -140,39 +97,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Decomposition of AllReduce into ReduceScatter followed by AllGather",
-            "FSDP communication patterns: parameter sharding, AllGather in forward, ReduceScatter in backward, startup sensitivity",
-            "Dependency exposure of FSDP gathers and reductions"
+            "Choosing the narrowest collective contract",
+            "Floating-point reduction-order contract"
           ],
-          "question_strategy": "Contrast FSDP communication with DDP in an architectural MCQ, test FSDP dependency exposure in a SHORT reflection, and reinforce the AllReduce decomposition identity in a FILL question.",
-          "difficulty_progression": "Architectural workflow analysis (FSDP vs DDP) -> Dependency and overlap reflection -> Core algebraic decomposition recall.",
-          "integration": "Connects sharded data parallelism to the group communication contracts that the pricing model and algorithms then cost.",
-          "ranking_explanation": "The AllToAll scaling items moved with the perspective to the AllToAll section, leaving a minimal 3-question quiz on the contracts."
+          "question_strategy": "An MCQ applies the narrowest-primitive rule to sharded optimizers, then a SHORT item diagnoses low-order bit differences.",
+          "difficulty_progression": "Primitive selection first, then diagnosis of a numerical symptom.",
+          "integration": "Connects the contract view to sharded data parallelism named in the volume introduction.",
+          "ranking_explanation": "Primitive choice fixes later traffic, and the numerical contract prevents a false bug report."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "How does the communication pattern of Fully Sharded Data Parallel (FSDP / ZeRO-3) differ structurally and operationally from standard Distributed Data Parallelism (DDP)?",
+            "question": "In sharded data parallelism, each rank's optimizer updates only one slice of the parameters. What should the gradient collective leave on each rank?",
             "choices": [
-              "DDP communicates twice per transformer layer using Point-to-Point Send/Recv, whereas FSDP communicates only once at the end of the step using Broadcast.",
-              "FSDP replaces all network communication with CPU host memory paging, eliminating collective communication entirely.",
-              "DDP reduces ready gradient buckets, whereas layer-wrapped full-shard FSDP with resharding typically issues $3\\LayerCount$ collectives: forward and backward AllGathers plus backward ReduceScatters, increasing launch-latency sensitivity.",
-              "FSDP eliminates AllGather operations by permanently keeping full model parameters in every GPU high-bandwidth memory."
+              "The full summed gradient, copied to every rank",
+              "The summed gradient for its own parameter slice",
+              "The full summed gradient, held on one root rank",
+              "Its local gradient for its own parameter slice"
             ],
-            "answer": "The correct answer is C. DDP keeps replicated state and launches AllReduce as gradient buckets become ready. With one FSDP unit per layer and resharding after forward, two AllGathers and one ReduceScatter produce approximately $3\\LayerCount$ calls per step. Wrapping and resharding policy can change that count. FSDP saves resident state through communication, not by eliminating networking or permanently retaining full parameters.",
-            "learning_objective": "Contrast the communication frequency, message granularity, and latency sensitivity of FSDP with standard Data Parallelism."
+            "answer": "The correct answer is B. ReduceScatter sums contributions and leaves each rank only the slice its optimizer consumes. The full sum on every rank, AllReduce, is correct but moves twice the bytes; an unsummed local slice misses other ranks' contributions.",
+            "learning_objective": "Select the narrowest collective whose output the next computation consumes."
           },
           {
             "question_type": "SHORT",
-            "question": "In Fully Sharded Data Parallel (FSDP), when does a parameter AllGather or gradient ReduceScatter add exposed delay to a training step? Explain why the primitive name alone does not identify a latency-bound or bandwidth-bound transfer.",
-            "answer": "A layer waits when its parameter AllGather has not completed by the time computation needs those parameters. Prefetching can hide the gather within independent work, at the cost of additional resident parameters. ReduceScatter starts after the required gradients are ready and can overlap remaining backward computation, but its final transfer or backlog can remain exposed before the optimizer step. Message size, group size, topology, achieved transfer duration, and the available overlap window determine the cost; a consumer dependency does not establish startup dominance.",
-            "learning_objective": "Analyze FSDP communication exposure using parameter dependencies, gradient readiness, prefetch memory, and available overlap windows."
-          },
-          {
-            "question_type": "FILL",
-            "question": "The mathematical identity that an AllReduce can be decomposed into an intra-group ____ phase (where each worker retains a reduced chunk) followed by an ____ phase (where workers circulate and concatenate the reduced chunks) forms the foundational communication mechanism behind both Ring AllReduce and ZeRO-3/FSDP memory sharding.",
-            "answer": "ReduceScatter, AllGather (or Reduce-Scatter and All-Gather). In Ring AllReduce, this decomposition executes in two $\\DeviceCount-1$ step phases; in FSDP, the AllGather is invoked per layer during the forward pass to reconstruct parameters, and the ReduceScatter is invoked during the backward pass to shard the accumulated gradients.",
-            "learning_objective": "Identify the fundamental two-phase decomposition of AllReduce into ReduceScatter and AllGather."
+            "question": "A team switches gradient AllReduce from a ring to a tree schedule, and results now differ in low-order bits. Is the collective broken? Explain.",
+            "answer": "No. Floating-point addition is not associative, so ring and tree sum the same contributions in different orders. AllReduce guarantees the reduction, not bitwise identity across algorithms. Check that you tied the difference to reduction order.",
+            "learning_objective": "Explain why different AllReduce algorithms can differ in low-order bits."
           }
         ]
       }
@@ -184,34 +134,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "The alpha-beta price charged once per schedule round on a chunk",
-            "The critical message size n* = alpha * beta separating latency-bound from bandwidth-bound steps",
-            "Why small-message collectives diverge most from bare-wire predictions",
-            "The ordered hierarchy of cost models through calibration"
+            "Per-step chunk regime",
+            "Message fusion against startup cost"
           ],
-          "question_strategy": "Open with an applied MCQ on the critical message size guiding optimization choices, probe the gap between bare-wire predictions and measured small collectives in a SHORT reflection, and test model sequencing in an ORDER question.",
-          "difficulty_progression": "Analytical regime classification (critical message size) -> Empirical gap analysis -> Diagnostic workflow sequencing.",
-          "integration": "Prices the contracts defined in the primitives section per round and per chunk, laying the quantitative foundation for the AllReduce algorithms and their crossover points.",
-          "ranking_explanation": "The overlap model moved to the overlap section, so this section keeps a minimal 3-question quiz on the pricing model it owns. The ordering item on alpha-beta, LogP, and benchmarks moved to the libraries section, after LogP and calibration are taught."
+          "question_strategy": "An MCQ locates the regime in the per-step chunk, then a FILL item prices message fusion.",
+          "difficulty_progression": "Regime reasoning first, then one-line alpha-beta arithmetic.",
+          "integration": "Extends the single-link alpha-beta model and critical size from the network fabrics chapter to collective rounds.",
+          "ranking_explanation": "Pricing on the chunk rather than the tensor is the diagnostic every later algorithm comparison uses."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "A single-transfer model uses effective startup cost $\\MessageStartupLatency=1.5\\,\\MicroUnitPrefix\\text{s}$ and per-direction bandwidth $\\LinkBandwidth=50\\text{ GB/s}$. Which conclusion follows for a 4 KB transfer, and what must be added before classifying a complete gradient AllReduce?",
+            "question": "A 25 MB gradient bucket is ring-reduced across 1,024 ranks on links whose critical message size is 75 KB. Why are its steps latency-bound?",
             "choices": [
-              "The single-transfer knee is 75 KB, so startup dominates the 4 KB transfer. A complete AllReduce additionally requires the schedule’s round count and chunk size, then calibration for its placement.",
-              "The 4 KB transfer is bandwidth-bound because adding ranks makes every individual transfer saturate its port.",
-              "The 75 KB knee is a maximum buffer size, so larger messages cannot be sent over this link.",
-              "The critical message size defines the maximum possible buffer size that can be transferred in a single CUDA stream without host CPU intervention."
+              "Each rank sends about 50 MB over the whole ring",
+              "The full 25 MB bucket exceeds the 75 KB size",
+              "Each step carries a chunk of about 24 KB",
+              "Per-link bandwidth stays fixed as more ranks join"
             ],
-            "answer": "The correct answer is A. The single-transfer terms are equal at $\\MessageStartupLatency\\LinkBandwidth=75\\text{ KB}$. A 4 KB transfer therefore spends more modeled time in startup than in byte transfer. Fusion of compatible ready messages or a lower-overhead path are candidates, with packing and readiness costs included. For a ring AllReduce of an $\\CollectivePayloadSize$-byte tensor over $\\DeviceCount$ ranks, compare each $\\CollectivePayloadSize/\\DeviceCount$ chunk with the knee and count $2(\\DeviceCount-1)$ rounds; the full tensor’s size alone does not classify the schedule. Compression only removes byte-transfer work and must also win against encoding, aggregation, and quality costs.",
-            "learning_objective": "Apply the critical message size $\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency \\cdot \\LinkBandwidth$ to classify communication workloads into latency-bound and bandwidth-bound regimes."
+            "answer": "The correct answer is C. A ring sends $M/N$ per step: 25 MB / 1,024 ≈ 24.4 KB, below the 75 KB knee, so startup dominates. Comparing the whole 25 MB bucket with the knee prices the wrong message.",
+            "learning_objective": "Classify a ring step's regime from its per-step chunk size."
           },
           {
-            "question_type": "SHORT",
-            "question": "Explain why small-message collective timings can exceed a bare-wire prediction by a much larger relative factor than large-message timings. Which measurements are needed before using this difference in a cluster capacity plan?",
-            "answer": "Small transfers can spend most of their time in launch, descriptor preparation, registration, proxy processing, and synchronization rather than serialization. For large transfers, the payload-over-bandwidth term can dominate those fixed costs. Benchmark effective startup latency and sustained bandwidth for the intended message sizes, placement, and concurrent traffic. The discrepancy is configuration-dependent, so an illustrative overhead ratio is not a measured hardware guarantee.",
-            "learning_objective": "Explain the NCCL reality gap by contrasting software stack launch overheads in small messages with wire saturation in large payloads."
+            "question_type": "FILL",
+            "question": "With $\\alpha$ = 1.5 µs and $\\beta$ = 50 GB/s, 100 serial 4 KB messages cost about 150 µs in startups. One fused 400 KB message, transfer included, costs about ____ µs.",
+            "answer": "9.5 µs (accept 10). One startup plus bytes: 1.5 µs + 400 KB / 50 GB/s = 1.5 + 8 = 9.5 µs.",
+            "learning_objective": "Calculate the startup savings from fusing small messages."
           }
         ]
       }
@@ -223,67 +171,45 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Naive parameter server bottlenecks vs bandwidth optimality",
-            "Bandwidth lower bound 2(N-1)/N * M / beta approaching 2M / beta",
-            "Ring AllReduce mechanics: uniform link utilization, 2(N-1) rounds, O(N) latency",
-            "Tree AllReduce: O(log N) latency vs link underutilization / bandwidth penalty",
-            "Recursive halving-doubling (Butterfly): theoretical optimality vs nonlocal physical traffic",
-            "Double Binary Tree: near-optimal bandwidth (2M/beta) with logarithmic latency (2 log2 N * alpha)",
-            "The algorithm crossover point M_crossover = (N * alpha * beta) / log2 N"
+            "Parameter-server concentration versus ring",
+            "Ring-tree crossover payload",
+            "Butterfly versus ring under topology"
           ],
-          "question_strategy": "Open with a structural MCQ on why Ring AllReduce is bandwidth-optimal while standard trees suffer bandwidth penalties, follow with a calculation MCQ using the log-aware crossover model, probe Butterfly nonlocal traffic in a SHORT reflection, analyze Double Binary Tree link utilization in a SHORT question, sequence the 4-GPU Ring AllReduce trace in an ORDER question, and reinforce the bandwidth optimality lower bound in a FILL question.",
-          "difficulty_progression": "Structural algorithm comparison -> Quantitative crossover calculation -> Hardware reality reflection (Butterfly nonlocality) -> Hybrid topology analysis (Double Binary Tree) -> Step-by-step trace sequencing -> Core theoretical lower bound recall.",
-          "integration": "Connects abstract graph communication topologies to physical hardware link saturation and execution timings.",
-          "ranking_explanation": "This is the core algorithmic section of the chapter with extensive mathematical derivations and trade-offs, warranting a rich 6-question quiz."
+          "question_strategy": "An MCQ diagnoses the parameter-server bottleneck, an MCQ computes the crossover, and a SHORT item weighs butterfly against ring.",
+          "difficulty_progression": "Mechanism, then formula application, then a topology-aware evaluation.",
+          "integration": "Builds on the per-chunk pricing of the previous section to compare whole schedules.",
+          "ranking_explanation": "The ring bound and the crossover are the section's core results, and butterfly tests whether the reader sees beyond the flat model."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why does Ring AllReduce achieve the information-theoretic lower bound for bandwidth ($2 \\frac{\\DeviceCount-1}{\\DeviceCount} \\frac{\\CollectivePayloadSize}{\\LinkBandwidth}$) while a simple unsegmented binary Tree AllReduce incurs a bandwidth penalty of $\\mathcal{O}(\\log \\DeviceCount \\cdot \\frac{\\CollectivePayloadSize}{\\LinkBandwidth})$?",
+            "question": "Why does a central parameter server's transfer time grow with worker count while each ring rank's stays nearly flat?",
             "choices": [
-              "Ring AllReduce distributes uniform chunks ($\\CollectivePayloadSize/\\DeviceCount$) across all logical ring edges in each round, whereas the simple unsegmented tree sends full messages through successive levels of a reduction and broadcast.",
-              "Ring AllReduce compresses floating-point gradients to 1-bit representations during ring circulation, whereas Tree AllReduce always uses uncompressed FP64 precision.",
-              "Tree AllReduce requires an external parameter server node to perform floating-point additions, whereas Ring AllReduce computes sums purely in network switch ASICs.",
-              "Ring AllReduce eliminates the latency term $\\MessageStartupLatency$ entirely by using asynchronous token rings, whereas Tree AllReduce scales latency quadratically with cluster size."
+              "Total cluster traffic grows as more workers join",
+              "One server link carries every worker's gradient",
+              "Summing more gradients saturates the server's arithmetic units",
+              "A star needs more startup rounds than a ring"
             ],
-            "answer": "The correct answer is A. Each ring rank sends a uniform chunk in every round, yielding the balanced byte-volume lower bound. The simple unsegmented tree instead forwards full messages along successive levels, adding byte-transfer time to the dependency path. Logical ring edges may share physical links, so byte optimality does not guarantee peak link utilization. The ring needs neither gradient compression nor switch arithmetic and retains a startup cost that grows with rank count.",
-            "learning_objective": "Compare Ring AllReduce and a simple unsegmented Tree AllReduce in terms of balanced byte volume and elapsed transfer cost."
+            "answer": "The correct answer is B. The server receives and sends $N M$ bytes, so its time grows as $N M/\\beta$, while each ring rank sends about $2M$. Total traffic grows under both schemes; concentration at one endpoint is the bottleneck.",
+            "learning_objective": "Explain why concentrating reduction traffic at one endpoint limits scaling."
           },
           {
             "question_type": "MCQ",
-            "question": "An infrastructure engineer evaluates AllReduce algorithm selection for synchronizing gradients across a 256-GPU cluster with per-node launch latency $\\MessageStartupLatency = 5\\,\\MicroUnitPrefix\\text{s}$ and link bandwidth $\\LinkBandwidth = 50\\text{ GB/s}$. Using the log-aware crossover model $\\RingTreeCrossoverPayload \\approx \\frac{\\DeviceCount \\MessageStartupLatency \\LinkBandwidth}{\\log_2 \\DeviceCount}$, within the simple full-message Tree versus Ring comparison, what is the crossover message size, and which modeled candidate has lower cost for a 500 KB activation tensor versus a 100 MB gradient bucket?",
+            "question": "Using $M \\approx N\\alpha\\beta/\\log_2 N$ with 1,024 GPUs, $\\alpha$ = 1.5 µs, and $\\beta$ = 50 GB/s, what is the ring-tree crossover payload?",
             "choices": [
-              "The crossover is $\\RingTreeCrossoverPayload \\approx 1.25\\text{ GB}$; Tree AllReduce should be selected for both tensors because $\\log_2(256) = 8$ is always smaller than 256.",
-              "The crossover is $\\RingTreeCrossoverPayload \\approx 800\\text{ KB}$; Ring AllReduce should be selected for 500 KB, and Tree AllReduce for 100 MB.",
-              "The crossover is $\\RingTreeCrossoverPayload \\approx 16\\text{ GB}$; Butterfly AllReduce should be selected for both tensors regardless of network topology.",
-              "The crossover is $\\RingTreeCrossoverPayload \\approx \\frac{256 \\times (5 \\times 10^{-6}\\text{ s}) \\times (50 \\times 10^9\\text{ B/s})}{8} = 8\\text{ MB}$; Tree AllReduce wins for the 500 KB tensor (latency-dominated), while Ring AllReduce wins for the 100 MB bucket (bandwidth-dominated)."
+              "7.7 MB",
+              "15.4 MB",
+              "25.5 MB",
+              "76.8 MB"
             ],
-            "answer": "The correct answer is D. The crossover is $\\RingTreeCrossoverPayload \\approx \\frac{256 \\times (5 \\times 10^{-6}\\text{ s}) \\times (50 \\times 10^9\\text{ B/s})}{8} = 8\\text{ MB}$; Tree AllReduce wins for the 500 KB tensor (latency-dominated), while Ring AllReduce wins for the 100 MB bucket (bandwidth-dominated). Equating $\\RingAllReduceCompletionTime = 2(\\DeviceCount-1)\\MessageStartupLatency + 2\\frac{\\DeviceCount-1}{\\DeviceCount}\\frac{\\CollectivePayloadSize}{\\LinkBandwidth}$ and $\\TreeAllReduceCompletionTime = 2\\log_2 \\DeviceCount \\cdot \\MessageStartupLatency + 2\\log_2 \\DeviceCount \\cdot \\frac{\\CollectivePayloadSize}{\\LinkBandwidth}$ yields the crossover threshold $\\RingTreeCrossoverPayload \\approx \\frac{\\DeviceCount \\MessageStartupLatency \\LinkBandwidth}{\\log_2 \\DeviceCount}$. For $\\DeviceCount=256$, $\\log_2(256) = 8$, so $\\RingTreeCrossoverPayload \\approx \\frac{256 \\times 5\\,\\MicroUnitPrefix\\text{s} \\times 50\\text{ GB/s}}{8} = \\frac{64\\text{ MB}}{8} = 8\\text{ MB}$. For the 500 KB tensor ($\\CollectivePayloadSize < 8\\text{ MB}$), latency dominates, and Tree AllReduce wins by avoiding Ring's $2(255) \\times 5\\,\\MicroUnitPrefix\\text{s} = 2.55\\text{ ms}$ startup delay. For the 100 MB bucket ($\\CollectivePayloadSize > 8\\text{ MB}$), bandwidth dominates, and Ring AllReduce wins by avoiding Tree's $8\\times$ bandwidth penalty. The $1.25\\text{ GB}$ crossover miscalculates the formula, the $800\\text{ KB}$ choice inverts algorithm assignments, and the $16\\text{ GB}$ choice ignores message-size regime transitions. These are predictions for the stated two-model comparison, not a selection guarantee over optimized trees, hierarchy, or a contended runtime. Benchmark candidate collective duration and exposed step time.",
-            "learning_objective": "Calculate the approximate Ring-versus-simple-Tree crossover and identify lower modeled cost under stated assumptions."
+            "answer": "The correct answer is A. 1,024 × 1.5 µs × 50 GB/s = 76.8 MB, and dividing by $\\log_2 1{,}024 = 10$ gives 7.7 MB. The 76.8 MB choice omits the $\\log_2 N$ divisor.",
+            "learning_objective": "Calculate the ring-tree crossover payload for a given cluster."
           },
           {
             "question_type": "SHORT",
-            "question": "Recursive halving-doubling (Butterfly AllReduce) combines logarithmic startup rounds with bandwidth-optimal byte volume in a flat-network model. What physical placement condition can defeat that modeled advantage, and why do double-tree or hierarchical alternatives still require measurement?",
-            "answer": "XOR partner pairs can share a constrained fabric cut if the rank placement sends their concurrent exchanges across it. For example, pairing the two logical rank halves crosses racks only when those halves occupy different racks. Shared paths and changing chunk sizes can then erode the flat-network advantage. Complementary trees balance logical endpoint work, and hierarchy distributes work across tiers, but neither construction guarantees disjoint physical paths or sufficient port capacity. Compare achieved collective duration and exposed step time under the actual placement.",
-            "learning_objective": "Explain how rank placement and shared physical paths can limit Butterfly AllReduce and its alternatives."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain the structural mechanism of the Double Binary Tree AllReduce algorithm that allows it to achieve near-optimal bandwidth ($\\approx 2\\CollectivePayloadSize/\\LinkBandwidth$) while preserving logarithmic latency ($\\mathcal{O}(\\log \\DeviceCount)\\MessageStartupLatency$).",
-            "answer": "Double Binary Tree divides the payload between complementary logical trees so that ranks serving as interior nodes in one tree can be leaves in the other. This balances forwarding and reduction work while retaining logarithmic depth. Pipelining the halves can approach bandwidth-efficient transfer, but complementary logical roles do not guarantee that every physical link is saturated or that the mapping avoids network contention.",
-            "learning_objective": "Describe how Double Binary Tree AllReduce combines complementary binary trees to achieve near-optimal bandwidth with logarithmic latency."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "Sequence the execution steps of a 4-GPU Ring AllReduce ($0 \\to 1 \\to 2 \\to 3 \\to 0$) reducing a 4-chunk vector $[\\FirstRingTraceElement, \\SecondRingTraceElement, \\ThirdRingTraceElement, \\FourthRingTraceElement]$: (1) each GPU forwards its fully reduced chunk around the ring for $\\DeviceCount-1$ steps until all ranks possess the complete array, (2) rank $\\RankIndex$ owns a single fully aggregated chunk of the global sum, (3) each GPU partitions its local vector into $\\DeviceCount=4$ equal chunks, (4) each GPU simultaneously sends chunk $\\RingStepIndex$ to its right neighbor and receives from its left neighbor, accumulating partial sums over $\\DeviceCount-1$ steps.",
-            "answer": "The correct order is: (3) each GPU partitions its local vector into $\\DeviceCount=4$ equal chunks, (4) each GPU simultaneously sends chunk $\\RingStepIndex$ to its right neighbor and receives from its left neighbor, accumulating partial sums over $\\DeviceCount-1$ steps, (2) rank $\\RankIndex$ owns a single fully aggregated chunk of the global sum, (1) each GPU forwards its fully reduced chunk around the ring for $\\DeviceCount-1$ steps until all ranks possess the complete array. The algorithm first partitions the tensor into $\\DeviceCount$ equal chunks; executes $\\DeviceCount-1$ Scatter-Reduce steps where partial sums are accumulated; establishes that each rank holds one fully reduced chunk; and finishes with $\\DeviceCount-1$ AllGather steps circulating the reduced chunks so every rank ends with the full result.",
-            "learning_objective": "Order the operational phases and dataflow transitions of a Ring AllReduce collective execution."
-          },
-          {
-            "question_type": "FILL",
-            "question": "Under the standard balanced point-to-point model, an AllReduce with $\\CollectivePayloadSize$ bytes per rank has a per-rank sent-volume lower bound of $2(\\DeviceCount-1)\\CollectivePayloadSize/\\DeviceCount$ bytes. Meeting this bound is known as ____ optimality, which Ring AllReduce achieves.",
-            "answer": "bandwidth. The ring ReduceScatter and AllGather phases each send $(\\DeviceCount-1)\\CollectivePayloadSize/\\DeviceCount$ bytes per rank. The rank also receives the same total volume; adding sent and received bytes would double the one-direction accounting used with link bandwidth $\\LinkBandwidth$.",
-            "learning_objective": "Identify the definition and formula for bandwidth optimality in collective reductions."
+            "question": "Recursive halving-doubling matches the ring's byte term in only $2\\log_2 N$ rounds. Why might a runtime still choose a ring?",
+            "answer": "Halving-doubling needs a power-of-two group, and its XOR partners grow distant, so later rounds can cross slow node boundaries or contend on shared links. A ring works for any size, between neighbors. Check that you named topology.",
+            "learning_objective": "Evaluate when a ring beats halving-doubling despite more rounds."
           }
         ]
       }
@@ -295,59 +221,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "The bandwidth hierarchy: intra-node NVLink (450 GB/s one-way) vs inter-node InfiniBand NDR (50 GB/s per port)",
-            "Three-phase Hierarchical AllReduce: intra-node ReduceScatter, inter-node AllReduce on M/G shards, intra-node AllGather",
-            "In-network reduction (SHARP): aggregation in switch ASICs eliminating GPU store-and-forward latency and memory traffic",
-            "Topology-aware routing: Dimension-ordered reduction on 3D torus TPU pods",
-            "Rail-optimized routing on multi-NIC NVIDIA DGX nodes"
+            "Which hierarchical phase crosses the fabric",
+            "Independent port capacity as precondition"
           ],
-          "question_strategy": "Open with an applied MCQ on why Hierarchical AllReduce outperforms flat Ring on multi-node clusters, follow with an architectural MCQ on dimension-ordered reduction on 3D torus meshes, probe rail-optimized routing and topology misalignment in a SHORT question, evaluate in-network switch reduction in a TF question, and sequence the 3 phases of Hierarchical AllReduce in an ORDER question.",
-          "difficulty_progression": "Quantitative hierarchy multiplier -> Mesh routing architecture (3D torus) -> Multi-rail hardware mapping -> Switch ASIC offloading analysis -> Three-phase procedural sequencing.",
-          "integration": "Connects multi-tier hardware packaging (NVLink, InfiniBand, NVSwitch, switches) to hierarchical software collective schedules.",
-          "ranking_explanation": "This section covers the physical realization of collective algorithms on production data center fabrics, warranting a comprehensive 5-question technical quiz."
+          "question_strategy": "An MCQ locates inter-node traffic in the three phases, then a SHORT item predicts the effect of a shared uplink.",
+          "difficulty_progression": "Phase identification first, then prediction under a changed precondition.",
+          "integration": "Applies the bandwidth hierarchy of the compute infrastructure chapter to AllReduce scheduling.",
+          "ranking_explanation": "The phase structure and its port-capacity precondition are what make the 4.8x estimate valid or invalid."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "On an 8-node cluster with 8 GPUs per node, fast local NVLink, and eight independent 50 GB/s network ports per node, how can hierarchical AllReduce improve on a flat ring whose inter-node traffic is serialized through one port?",
+            "question": "In hierarchical AllReduce, which phase loads the slower inter-node links?",
             "choices": [
-              "Hierarchical AllReduce converts the floating-point values to 8-bit integers during the intra-node phase to save inter-node bandwidth.",
-              "Flat Ring AllReduce requires every GPU to establish an optical fiber connection directly to all 63 other GPUs in the cluster.",
-              "Local ReduceScatter creates one 125 MB shard per GPU from a 1 GB tensor; corresponding-rank AllReduces can distribute these shards across the eight ports, followed by local AllGather.",
-              "Hierarchical AllReduce executes without any inter-node network synchronization barriers."
+              "The middle AllReduce of shards",
+              "The first ReduceScatter phase",
+              "The final AllGather phase",
+              "All three phases equally"
             ],
-            "answer": "The correct answer is C. Each inter-node rank receives an input shard of $\\CollectivePayloadSize/8$, then sends $2(7/8)(\\CollectivePayloadSize/8)$ bytes in its eight-node ring and receives the same volume. Summing over eight local ranks gives $2(7/8)\\CollectivePayloadSize$ sent per node, not an eightfold reduction in aggregate optical bytes. Speedup comes from the declared local aggregation and independent-port mapping; a topology-aware flat implementation can change the comparison.",
-            "learning_objective": "Analyze hierarchical AllReduce by separating input shard size, sent volume, aggregate node traffic, and available port capacity."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "How does dimension-ordered reduction on a 3D torus network (such as Google TPU pods) optimize communication latency and link utilization compared to running a single global logical ring?",
-            "choices": [
-              "It skips communication along the Z-axis by projecting all activations onto a 2D plane.",
-              "It executes axis-aligned rings in sequence, reducing startup rounds to $2[(\\TorusFirstAxisChipCount-1)+(\\TorusSecondAxisChipCount-1)+(\\TorusThirdAxisChipCount-1)]$ while trading extra full-message transfers for shorter rings.",
-              "It broadcasts full gradient tensors directly to all pod nodes simultaneously over optical circuit switches.",
-              "It routes all collective packets through a single central root TPU in the pod to minimize total wire length."
-            ],
-            "answer": "The correct answer is B. Sequential full-message rings along X, Y, and Z reduce startup rounds from $2(\\TorusFirstAxisChipCount \\TorusSecondAxisChipCount \\TorusThirdAxisChipCount-1)$ to $2[(\\TorusFirstAxisChipCount-1)+(\\TorusSecondAxisChipCount-1)+(\\TorusThirdAxisChipCount-1)]$. Their bandwidth time is $2\\CollectivePayloadSize[(\\TorusFirstAxisChipCount-1)/\\TorusFirstAxisChipCount+(\\TorusSecondAxisChipCount-1)/\\TorusSecondAxisChipCount+(\\TorusThirdAxisChipCount-1)/\\TorusThirdAxisChipCount]/\\LinkBandwidth$, not the cost of one global ring. Direct-neighbor routing avoids arbitrary paths but does not eliminate other workloads' contention. Skipping an axis omits contributions; a central root recreates a bottleneck.",
-            "learning_objective": "Analyze how dimension-ordered reduction on torus topologies reduces latency hop complexity from multiplicative volume to additive perimeter."
+            "answer": "The correct answer is A. The local ReduceScatter leaves each of a node's eight GPUs one-eighth of the payload, and only those shards cross the fabric. The first and last phases run on abundant NVLink, which is the point of the decomposition.",
+            "learning_objective": "Identify which hierarchical AllReduce phase crosses the inter-node fabric."
           },
           {
             "question_type": "SHORT",
-            "question": "Describe the architectural principle of rail-optimized routing in multi-GPU DGX clusters, and explain the performance pathology that occurs if a job scheduler assigns process ranks without topology awareness.",
-            "answer": "Rail-aware placement keeps the same model shard at the same local GPU index across replicas, aligning corresponding-rank communication with GPU-to-NIC affinities. Distinct shard groups can then use distinct rails when the topology provides them. A poor mapping may concentrate traffic on a subset of NICs or cross additional fabric tiers. Alignment does not reserve bandwidth, eliminate contention, or imply a universal slowdown factor; measure the actual placement.",
-            "learning_objective": "Explain the mechanics of rail-optimized routing and diagnose the performance penalties caused by topology-unaware rank placement."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: On a supported aggregation path, SHARP can move intermediate reduction arithmetic from endpoints into switches, but the resulting latency and training-step benefit still depend on message size, placement, switch resources, and exposed dependencies.",
-            "answer": "True. Aggregation-capable switches combine contributions in the packet path, avoiding some intermediate endpoint receive-reduce-forward work. Startup, switch processing, data movement, and contention remain. The supported operation and datatype, aggregation-resource availability, and binding links determine collective benefit; independent computation and consumer readiness determine how much reaches step time. In-network reduction does not guarantee a fixed speedup for every tensor.",
-            "learning_objective": "Identify how in-network reduction (SHARP) offloads collective arithmetic to switch ASICs to eliminate store-and-forward GPU memory traffic."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "Sequence the three phases of Hierarchical AllReduce executed across a multi-node cluster with $\\AcceleratorsPerNode$ GPUs per node: (1) intra-node AllGather across local GPUs over NVLink to reconstruct the full globally reduced tensor, (2) inter-node AllReduce across corresponding GPU positions over InfiniBand on the $\\CollectivePayloadSize/\\AcceleratorsPerNode$ node shards, (3) intra-node ReduceScatter across local GPUs over NVLink leaving each GPU holding $1/\\AcceleratorsPerNode$ of the partially reduced tensor.",
-            "answer": "The correct order is: (3) intra-node ReduceScatter across local GPUs over NVLink leaving each GPU holding $1/\\AcceleratorsPerNode$ of the partially reduced tensor, (2) inter-node AllReduce across corresponding GPU positions over InfiniBand on the $\\CollectivePayloadSize/\\AcceleratorsPerNode$ node shards, (1) intra-node AllGather across local GPUs over NVLink to reconstruct the full globally reduced tensor. The hierarchy first exploits high-speed intra-node NVLink to reduce local data into shards; then performs the expensive inter-node exchange only on the reduced $\\CollectivePayloadSize/\\AcceleratorsPerNode$ payload over InfiniBand; and finally redistributes the global results locally over NVLink.",
-            "learning_objective": "Order the three causal phases of Hierarchical AllReduce across intra-node and inter-node network tiers."
+            "question": "An 8-node cluster gets about 4.8× from hierarchical AllReduce because each GPU has its own inter-node port. Predict the gain if a node's eight GPUs share one uplink.",
+            "answer": "Most of the gain disappears. The eight shard streams serialize on one port, and aggregate cross-node bytes are unchanged; sharding splits the payload but creates no bandwidth. Check that you tied the speedup to independent ports.",
+            "learning_objective": "Predict hierarchical AllReduce gains when GPUs share one uplink."
           }
         ]
       }
@@ -359,32 +258,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "AllToAll vs AllReduce scaling: logical peer count versus injection, reception, bisection, and startup bounds",
-            "Physical injection link sharing during concurrent peer transfers"
+            "AllToAll schedule selection",
+            "Hottest-receiver bound under skew"
           ],
-          "question_strategy": "Open with an applied MCQ on why MoE AllToAll meets contention limits earlier than AllReduce, then test injection-port sharing in a TF question.",
-          "difficulty_progression": "Structural scaling comparison (AllToAll contention) -> Hardware injection constraint test.",
-          "integration": "Grounds the four-term AllToAll bound in the uniform MoE trace before skew and schedule selection are developed.",
-          "ranking_explanation": "Moved with the AllToAll perspective and the uniform MoE notebook; a minimal 2-question quiz."
+          "question_strategy": "An MCQ matches a traffic regime to a schedule, then a FILL item prices the receive bound of a hot rank.",
+          "difficulty_progression": "Schedule choice first, then two-step receive-bound arithmetic.",
+          "integration": "Reuses bisection and injection limits from the network fabrics chapter for destination-specific traffic.",
+          "ranking_explanation": "Schedule selection and skew are the two levers that decide AllToAll completion time."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Why can MoE token routing with AllToAll encounter contention and tail-latency limits even when its per-worker payload is smaller than that of a dense AllReduce?",
+            "question": "An AllToAll spans thousands of GPUs with balanced routing, so each remote peer receives only a few kilobytes. Which schedule fits best?",
             "choices": [
-              "AllToAll transfers more total bytes per GPU than AllReduce, requiring each GPU to send $2(\\DeviceCount-1)\\CollectivePayloadSize$ bytes instead of $2 \\frac{\\DeviceCount-1}{\\DeviceCount} \\CollectivePayloadSize$ bytes.",
-              "AllToAll exchanges distinct payloads among many peers; routing skew and concurrent cross-fabric transfers can concentrate traffic on shared links and destinations.",
-              "AllToAll cannot execute over InfiniBand fabrics and must fall back to host CPU TCP/IP socket emulation.",
-              "AllToAll mandates single-precision FP32 representation, preventing BF16 or FP16 tensor transfers across remote experts."
+              "Hierarchical exchange that packs chunks by remote node",
+              "Direct pairwise exchange, one message per remote peer",
+              "Variable-size exchange with explicit per-destination counts",
+              "Fixed-size exchange padded to the largest per-peer count"
             ],
-            "answer": "The correct answer is B. AllToAll has $\\DeviceCount(\\DeviceCount-1)$ potential directed peer relationships, so placement, routing, and load imbalance matter as well as total bytes. With a fixed total $\\CollectivePayloadSize$-byte input per rank, uniform AllToAll sends $(\\DeviceCount-1)\\CollectivePayloadSize/\\DeviceCount$ bytes per rank, not a quadratic volume. Traffic can still contend on a limited bisection or overloaded expert. The operation does not inherently require TCP or FP32.",
-            "learning_objective": "Compare the scaling constraints of AllToAll and AllReduce by analyzing logical connection density and network bisection contention."
+            "answer": "The correct answer is A. Tiny per-peer chunks make serialized startups dominate, so packing by remote node replaces many inter-node startups with one aggregated exchange. Variable-size exchange removes padding under skew, but this routing is balanced.",
+            "learning_objective": "Select an AllToAll schedule from chunk size and routing balance."
           },
           {
-            "question_type": "TF",
-            "question": "True or False: In a mixture-of-experts (MoE) model where tokens are routed across 8 GPUs using full-duplex InfiniBand NDR (50 GB/s per port), issuing 7 concurrent peer transfers allows the GPU to achieve an aggregate outgoing transmission rate of $7 \\times 50\\text{ GB/s} = 350\\text{ GB/s}$.",
-            "answer": "False. Full-duplex communication allows a network interface card (NIC) to send and receive simultaneously at line rate (50 GB/s in each direction), but it does not multiply the physical injection bandwidth of a single port across multiple concurrent destinations. All concurrent outgoing peer streams share the same physical 50 GB/s injection link, meaning total outgoing data must serialize through that single port. The aggregate outgoing transmission rate remains bounded by the 50 GB/s link capacity.",
-            "learning_objective": "Distinguish full-duplex bidirectional link capability from multi-destination injection bandwidth limits."
+            "question_type": "FILL",
+            "question": "Uniform routing sends each GPU 448 remote tokens of 4,096 bytes. Skew raises one rank's remote load 1.5 times. On a 50 GB/s port, its dispatch receive bound is about ____ µs.",
+            "answer": "55.1 µs (accept 55). Hot rank: 672 tokens × 4,096 B ≈ 2.75 MB; 2.75 MB / 50 GB/s ≈ 55.1 µs.",
+            "learning_objective": "Calculate the dispatch receive bound for a hot expert rank."
           }
         ]
       }
@@ -396,60 +295,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "Quantization: FP16, INT8, 1-bit SGD, and Block Quantization",
-            "Sparsification: Top-k compression, Random-k, and sparse index encoding overhead",
-            "The convergence problem: systematic bias of lossy gradient compression",
-            "Error feedback mechanism: local residual accumulation e_{t+1} = g_t + e_t - v_t and telescoping sums",
-            "1-bit Adam: warmup stabilization, frozen second moment as preconditioner, compressed momentum",
-            "Compression trade-offs: time-to-accuracy vs time-per-step, payback condition T_overhead < T_comm * (1 - 1/Ratio)"
+            "Error-feedback residual loop",
+            "Time to target quality"
           ],
-          "question_strategy": "Open with an applied calculation MCQ on Top-k sparsification index encoding overhead, follow with a mathematical MCQ on the error feedback telescoping sum, analyze 1-bit Adam optimizer state compression in a SHORT question, test unconditional quantization speedup misconceptions in a TF question, and explain 1-bit Adam phases and residual dependencies in a SHORT question.",
-          "difficulty_progression": "Realized compression accounting (index overhead) -> Mathematical error correction (error feedback) -> Optimizer co-design analysis (1-bit Adam) -> Economic payback evaluation -> Optimizer phase and residual dependency reasoning.",
-          "integration": "Connects numerical representation and optimization convergence theory to physical communication payload reduction.",
-          "ranking_explanation": "This section covers gradient compression algorithms and theoretical convergence preservation under bandwidth scarcity, warranting a comprehensive 5-question technical quiz."
+          "question_strategy": "An ORDER item traces the residual loop across two steps, then an MCQ judges compression by total run time.",
+          "difficulty_progression": "Mechanism sequence first, then a whole-run comparison.",
+          "integration": "Ties compression back to the per-step byte term priced earlier in the chapter.",
+          "ranking_explanation": "Error feedback and the time-to-target test are the two conditions under which compression pays."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A distributed training team applies Top-k sparsification with $\\RetainedGradientElementCount = 0.001 \\times \\GradientElementCount$ (retaining 0.1% of elements) to FP32 gradients ($\\GradientElementCount$ elements at 4 bytes each). Transmitting the sparse gradient requires sending both FP32 values (4 bytes) and INT32 index locations (4 bytes) for each surviving element. What is the realized compression ratio compared to the dense FP32 gradient baseline?",
-            "choices": [
-              "$500\\times$, because each kept element requires 8 bytes (value plus index), yielding an encoded payload of $8 \\times 0.001 \\GradientElementCount = 0.008 \\GradientElementCount$ bytes compared to the $4 \\GradientElementCount$ dense baseline.",
-              "$1000\\times$, because index encoding overhead is completely eliminated by the network interface hardware.",
-              "$100\\times$, because the error-feedback accumulator doubles the size of the transmitted index buffer.",
-              "$32\\times$, because sparse tensors automatically conform to 1-bit quantization limits."
-            ],
-            "answer": "The correct answer is A. $500\\times$, because each kept element requires 8 bytes (value plus index), yielding an encoded payload of $8 \\times 0.001 \\GradientElementCount = 0.008 \\GradientElementCount$ bytes compared to the $4 \\GradientElementCount$ dense baseline. While retaining 0.1% of elements suggests a $1000\\times$ reduction based on element count alone, transmitting a sparse tensor across a network requires sending both the non-zero values and their coordinate indices so the receiver can reconstruct the tensor. For $\\RetainedGradientElementCount$ elements in FP32 with INT32 indices, the message size is $\\RetainedGradientElementCount \\times (4 + 4) = 8 \\RetainedGradientElementCount$ bytes. The effective compression ratio is $\\frac{4 \\GradientElementCount}{8 \\RetainedGradientElementCount} = \\frac{4 \\GradientElementCount}{8 \\times 0.001 \\GradientElementCount} = \\frac{4}{0.008} = 500\\times$. The $1000\\times$ claim ignores mandatory index metadata, the $100\\times$ claim confuses local memory storage with transmitted payload, and the $32\\times$ choice confuses sparsification with 1-bit quantization.",
-            "learning_objective": "Calculate the realized compression ratio of Top-k gradient sparsification by accounting for coordinate index encoding overhead."
+            "question_type": "SHORT",
+            "question": "Top-k with error feedback drops one coordinate whose gradient is 0.01 every step, below a fixed selection threshold. Predict what happens to it over many steps.",
+            "answer": "It is eventually transmitted. Each dropped 0.01 is saved in the residual and added to the next gradient, so the corrected value grows until it crosses the Top-k threshold. Check that you named the residual carrying it forward.",
+            "learning_objective": "Predict how error feedback eventually transmits a persistent sub-threshold gradient."
           },
           {
             "question_type": "MCQ",
-            "question": "Why is the Error Feedback mechanism ($\\ErrorFeedbackResidual_{\\OptimizerStepIndex+1} = \\LocalGradient_{\\OptimizerStepIndex} + \\ErrorFeedbackResidual_{\\OptimizerStepIndex} - \\CompressedGradientUpdate_{\\OptimizerStepIndex}$) mathematically essential when applying aggressive lossy compression (such as 1-bit SGD or Top-k sparsification) in distributed training?",
+            "question": "A run needs 100,000 steps of 300 ms compute plus 30 ms communication. INT8 compression of the FP32 gradient cuts communication 4× but adds 10 percent more steps. How does total time change?",
             "choices": [
-              "It dynamically recompiles CUDA backward kernels to eliminate all register spills during gradient calculation.",
-              "It converts AllReduce operations into asynchronous point-to-point transfers to bypass network switch buffers.",
-              "It forces all model weights to remain strictly positive throughout optimization.",
-              "It preserves deferred residuals, so average transmitted and original updates differ by $(\\ErrorFeedbackResidual_{1} - \\ErrorFeedbackResidual_{\\TrainingStepCount+1})/\\TrainingStepCount$, which vanishes if the residual grows sublinearly."
+              "About 23 percent shorter",
+              "About 2.5 percent longer",
+              "About 7 percent shorter",
+              "About 10 percent longer"
             ],
-            "answer": "The correct answer is D. Error feedback carries discarded information into later updates. Summing the recurrence gives $\\sum \\CompressedGradientUpdate_{\\OptimizerStepIndex} = \\sum \\LocalGradient_{\\OptimizerStepIndex} + \\ErrorFeedbackResidual_{1} - \\ErrorFeedbackResidual_{\\TrainingStepCount+1}$. The average difference vanishes only when the residual divided by the step count tends to zero. This identity supports convergence analysis under further assumptions; it does not guarantee convergence for any compressor or workload.",
-            "learning_objective": "Explain the conditional cumulative-update conservation established by the error-feedback recurrence."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "How does 1-bit Adam achieve high compression ratios on optimizer state communication without suffering the severe convergence degradation of naive 1-bit SGD?",
-            "answer": "1-bit Adam first runs uncompressed Adam until the second-moment estimate stabilizes, then freezes that estimate as a preconditioner and communicates compressed momentum with residual correction. This optimizer-aware design supports the method’s convergence analysis under its assumptions. The paper reports up to fivefold end-to-end communication-volume reduction while matching uncompressed Adam’s convergence speed on its evaluated workloads; that result is not a guarantee for every workload or a fivefold training speedup. Warmup, scale metadata, encoding cost, and exposed communication determine the realized benefit.",
-            "learning_objective": "Analyze the two-phase architecture of 1-bit Adam that separates variance stabilization from error-compensated momentum compression."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Applying $4\\times$ gradient quantization will always decrease end-to-end training step time because reducing communication payload bytes is unconditionally beneficial regardless of whether the cluster is in a compute-bound or communication-bound regime.",
-            "answer": "False. Reducing payload bytes can save transfer time, but encoding and decoding consume execution resources, startup costs remain, and communication already hidden behind computation offers little exposed time to remove. In a serial synchronization budget, encoding must cost less than the transfer time saved; with overlap, compare the exposed critical-path saving. Compression can also change the number of steps needed to reach the same quality target. That penalty is workload-dependent, so evaluate complete time to quality rather than assuming a fixed extra-iteration percentage.",
-            "learning_objective": "Evaluate why gradient compression fails to improve wall-clock time in compute-bound or low-latency communication regimes."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Describe the two phases of 1-bit Adam and the dependency that connects each compressed momentum message to the next residual-corrected update. Does residual storage have to wait for network transmission to finish?",
-            "answer": "Uncompressed Adam first stabilizes the second-moment estimate, which is then frozen as a preconditioner. In the compressed phase, the current momentum and carried residual determine the compressed message and next residual. The message is communicated through the supported compressed aggregation path, and the residual must be preserved before the next update that uses it. Computing or storing that residual need not wait for transmission to finish when buffer ownership and runtime dependencies permit; the essential order is warmup before freezing and residual production before its next use.",
-            "learning_objective": "Explain the two phases and residual dependencies of 1-bit Adam without imposing an unnecessary transport order."
+            "answer": "The correct answer is B. Judge compression by time to target: 110,000 × 307.5 ms = 33,825 s versus 100,000 × 330 ms = 33,000 s. The 7 percent figure prices one faster step and ignores the 10,000 extra steps.",
+            "learning_objective": "Analyze compression's payoff in total time to target quality."
           }
         ]
       }
@@ -461,66 +332,38 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "The LogP model: overlappable network latency L versus nonoverlappable processor overhead o",
-            "Layer-by-layer gradient overlap using PyTorch DDP gradient hooks",
-            "Bucket fusion trade-offs: amortizing launch overhead alpha vs delay in initial communication",
-            "Parameter registration order and observed backward readiness for bucket assignment",
-            "Fundamental limits of overlap: nonoverlappable processor overhead o, boundary effects, memory buffer pressure",
-            "Quantitative overlap budgeting for transformer models"
+            "LogP overhead versus network latency",
+            "Backlog when reduction outlasts backward"
           ],
-          "question_strategy": "Open with a quantitative MCQ applying the LogP split to an overlap budget and a TF on when lower wire latency stops helping, then an applied MCQ on bucket fusion trade-offs in PyTorch DDP, a quantitative SHORT on exposed residuals, a SHORT on boundary conditions, and a SHORT on bucket membership and readiness.",
-          "difficulty_progression": "LogP overlap arithmetic -> Latency-invariance test -> Architectural parameter tuning (bucket fusion) -> Quantitative overlap budgeting (exposed residuals) -> Boundary condition analysis -> Readiness-based bucket assignment reasoning.",
-          "integration": "Integrates backward-pass computational graph execution with asynchronous collective communication streams.",
-          "ranking_explanation": "This section owns exposed communication, including the LogP split, warranting a full 6-question technical quiz."
+          "question_strategy": "An MCQ separates what overlap can hide, then an MCQ computes exposed time with distractors for each misreading.",
+          "difficulty_progression": "LogP distinction first, then a pipelined timing calculation.",
+          "integration": "Connects to the Fleet Law overlap term from the introduction.",
+          "ranking_explanation": "The exposed-communication budget is what decides whether every earlier optimization reaches step time."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "In a toy overlap budget, independent computation takes $600\\,\\MicroUnitPrefix\\text{s}$ and the complete network interval takes $200\\,\\MicroUnitPrefix\\text{s}$. Initiation and completion each cost $50\\,\\MicroUnitPrefix\\text{s}$ on the same execution resource as that computation. Assume independent network progress and no contention. What is the effective elapsed time, and which component remains exposed?",
+            "question": "In the LogP model, which part of a gradient transfer cannot be hidden behind independent backward computation?",
             "choices": [
-              "Effective time is $600\\,\\MicroUnitPrefix\\text{s}$, and communication is 100% hidden because $\\LogpNetworkLatency < \\IronLawComputeTime$.",
-              "Effective time is $800\\,\\MicroUnitPrefix\\text{s}$, because network latency and processor overhead must both be added directly to compute time.",
-              "Effective time is $750\\,\\MicroUnitPrefix\\text{s}$, because the gap parameter $\\MessageInjectionGap$ adds an irreducible stall to the compute pipeline.",
-              "Effective time is $700\\,\\MicroUnitPrefix\\text{s}$ ($2\\SymmetricMessageOverhead + \\max(\\IronLawComputeTime, \\LogpNetworkLatency)$), where the $200\\,\\MicroUnitPrefix\\text{s}$ network latency is completely hidden behind the $600\\,\\MicroUnitPrefix\\text{s}$ compute, but the $100\\,\\MicroUnitPrefix\\text{s}$ of processor overhead ($2\\SymmetricMessageOverhead$) remains exposed."
+              "Per-byte transfer time with independent network progress",
+              "Processor overhead to initiate and complete transfers",
+              "Network latency while the data is in flight",
+              "Propagation delay across the switches and cables"
             ],
-            "answer": "The correct answer is D. Under the stated shared-resource assumptions, initiation and completion add $2\\SymmetricMessageOverhead=100\\,\\MicroUnitPrefix\\text{s}$. Independent computation hides the 200-microsecond network interval, giving $2\\SymmetricMessageOverhead+\\max(600,200)=700\\,\\MicroUnitPrefix\\text{s}$. This is a scoped overlap budget, not a claim that all CPU coordination blocks every GPU execution resource. Other processor placement, dependencies, progress, or contention require a different schedule.",
-            "learning_objective": "Calculate effective overlapped step time using the LogP model by separating overlappable wire latency from nonoverlappable processor overhead."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: In the stated toy LogP budget with independent work, network progress, and no contention, upgrading a network fabric to achieve lower physical wire latency ($\\LogpNetworkLatency$) will not reduce step time if the overlapped computation window $\\IronLawComputeTime$ already exceeds $\\LogpNetworkLatency$ and the nonoverlappable processor overhead $\\SymmetricMessageOverhead$ remains unchanged.",
-            "answer": "True under those assumptions. The budget is $2\\SymmetricMessageOverhead+\\max(\\IronLawComputeTime,\\LogpNetworkLatency)$. When independent compute already covers the complete network interval, reducing that interval alone leaves the maximum and elapsed time unchanged. This does not establish the same result for a different dependency schedule, processor placement, or contended transfer.",
-            "learning_objective": "Evaluate how computation-latency overlap renders further wire latency reductions ineffective when processor overhead dominates."
+            "answer": "The correct answer is B. Overhead $o$ occupies the same execution resource that computes, so it stays exposed. Network latency is tempting, but data in flight needs no processor, so independent work can overlap it.",
+            "learning_objective": "Distinguish hideable network latency from exposed processor overhead in LogP."
           },
           {
             "question_type": "MCQ",
-            "question": "In PyTorch DistributedDataParallel (DDP), how does bucket fusion balance the trade-off between communication startup latency ($\\MessageStartupLatency$) and the compute-communication overlap window?",
+            "question": "A 32-layer backward pass takes 15 ms per layer; each layer's AllReduce takes 27 ms, and reductions run back to back. With layer-by-layer overlap, what is backward-plus-communication time?",
             "choices": [
-              "Grouping multiple parameter gradients into a bucket amortizes per-collective startup overhead, but the bucket must wait until all required gradients are ready, reducing the available overlap window.",
-              "Bucket fusion compresses all gradient tensors into 8-bit integers before allocating them to ring communication buffers.",
-              "Bucket fusion permanently disables all gradient hooks and forces all communication to occur after optimizer step completion.",
-              "Bucket fusion ensures that all layers in the transformer model have mathematically identical parameter counts."
+              "480 ms",
+              "507 ms",
+              "864 ms",
+              "879 ms"
             ],
-            "answer": "The correct answer is A. Fusion replaces many small reductions with fewer larger ones, amortizing startup cost. Each bucket waits for its last required gradient, so a larger bucket can delay launch enough to expose communication that smaller buckets could hide. The useful size depends on readiness, tensor sizes, achieved transfer duration, and collective ordering. Measure training-step time, including the final transfer and any backlog; larger buckets do not guarantee bandwidth saturation or only a slight delay. Fusion does not itself quantize gradients or change layer dimensions.",
-            "learning_objective": "Analyze the trade-off between startup latency amortization and communication launch delay in DDP bucket fusion."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "In the illustrative 32-layer, 7B-parameter FP32 gradient budget, each equal layer has 875 MB of gradients. Charging nine 100 MB buckets at 3 ms each gives 27 ms of communication per layer, while backward compute takes 15 ms. Under a single serialized communication stream, calculate total backward-plus-communication time with and without overlap and explain the exposed tail.",
-            "answer": "Sequential execution takes $32(15+27)=1344$ ms. With overlap, the first gradient becomes ready at 15 ms, then 32 communication stages take 27 ms each: $15+32\\times27=879$ ms, a 34.6 percent saving. Compute alone takes 480 ms, leaving 399 ms exposed: a 27 ms drain plus $31(27-15)=372$ ms of backlog. These values include the stated full-bucket charge for the final partial bucket.",
-            "learning_objective": "Calculate exposed communication residuals in pipelined training when collective transfer time exceeds layer backward computation."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Explain the startup and drain boundaries of bucketed backpropagation that limit communication-computation overlap even when intermediate layers hide communication successfully.",
-            "answer": "Communication cannot start until the first backward bucket is ready, leaving an initial compute-only startup interval. That first bucket can then overlap with later backward work; its communication is not inherently exposed. At the other end, the final bucket has no later backward computation to hide behind, so the optimizer must wait for its reduction and any accumulated communication backlog.",
-            "learning_objective": "Identify the output-layer and input-layer boundary conditions that prevent complete communication hiding in backward pass overlap."
-          },
-          {
-            "question_type": "SHORT",
-            "question": "Why can one late gradient delay a DDP bucket whose other gradients are ready? Explain how parameter registration order and observed backward readiness can guide bucket membership without guaranteeing an optimal overlap schedule.",
-            "answer": "A bucket cannot launch its reduction until all required gradients are ready, so one late gradient consumes the overlap window of the others. Reverse parameter registration order can approximate backward readiness, and some configurations rebuild buckets using observed readiness. Registration order need not match forward execution order in branched models or models with reused parameters. Grouping gradients that become ready together can help, while the runtime must preserve compatible collective order across ranks and measure the resulting step time.",
-            "learning_objective": "Analyze how gradient readiness and bucket membership affect DDP communication overlap."
+            "answer": "The correct answer is D. Each reduction overruns its 15 ms window by 12 ms, so a backlog builds: 480 + 27 + 31 × 12 = 879 ms. The 507 ms choice assumes every transfer but the last hides.",
+            "learning_objective": "Calculate exposed communication when per-layer reduction outlasts backward compute."
           }
         ]
       }
@@ -532,60 +375,32 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "NCCL GPU-specific optimizations: GPUDirect RDMA, kernel fusion, channel pipelining, topology detection",
-            "MPI: HPC foundation, persistent collectives, non-blocking collectives, CPU coordination, host memory copies",
-            "Gloo: cross-platform portability, development and CI testing, CPU fallback, shared memory transport",
-            "Library selection matrix: mapping hardware and deployment constraints to communication runtimes",
-            "Performance debugging workflow: NCCL_DEBUG, nccl-tests baseline, straggler detection, Nsight Systems",
-            "Ordering analytical sizing, overlap analysis, and matched benchmarks"
+            "Bus bandwidth as normalization",
+            "Matched calibration of alpha and beta"
           ],
-          "question_strategy": "Open with an architectural MCQ on GPU-specific optimizations that differentiate NCCL from general MPI/Gloo, follow with a scenario-based MCQ on the communication library selection guide, probe nccl-tests diagnostic isolation in a SHORT question, and evaluate NCCL_DEBUG functionality in a TF question.",
-          "difficulty_progression": "Architectural optimization analysis -> Multi-environment library selection -> Diagnostic benchmarking reflection -> Runtime observability evaluation.",
-          "integration": "Translates collective communication theory into production software runtimes and diagnostic workflows.",
-          "ranking_explanation": "This section covers the communication runtime engines and diagnostic practices, warranting a focused 4-question technical quiz."
+          "question_strategy": "An MCQ interprets the nccl-tests bus bandwidth figure, then a SHORT item flags an unmatched calibration.",
+          "difficulty_progression": "Reading a benchmark number first, then judging a modeling decision.",
+          "integration": "Returns to the alpha-beta model, now fitted from measurements rather than datasheets.",
+          "ranking_explanation": "Misread benchmarks and reused fits are the two common ways a correct model gets wrong inputs."
         },
         "questions": [
           {
             "question_type": "MCQ",
-            "question": "Which mechanisms make NCCL a useful candidate for GPU-resident collective communication on NVIDIA clusters?",
+            "question": "On eight NVLink GPUs, nccl-tests measures tensor size over time as 274 GB/s yet reports 480 GB/s bus bandwidth, above NVLink's 450 GB/s per direction. Why?",
             "choices": [
-              "NCCL runs all collective communication on host CPU threads using OpenMP parallel loops.",
-              "NCCL combines supported GPUDirect paths, fused reduction and data movement, and parallel channels with topology-aware placement.",
-              "NCCL eliminates all network synchronization barriers by approximating gradient additions as stochastic random walks.",
-              "NCCL replaces InfiniBand hardware with standard TCP/IP operating system sockets."
+              "The reported figure sums the send and receive directions",
+              "NVLink bursts briefly above its rated per-direction capacity",
+              "The reported figure multiplies throughput by a traffic factor",
+              "Small-message timing outliers inflate the averaged figure"
             ],
-            "answer": "The correct answer is B. NCCL optimizes GPU-resident collectives through topology-aware transfers, fused reduction kernels, and parallel channels. GPUDirect paths avoid unnecessary host-memory staging when the hardware and configuration support them. CPU-centric paths can incur extra copies; CUDA-aware MPI can also communicate GPU buffers directly, so the advantage must be evaluated against the actual backend rather than assuming all MPI stages through host memory.",
-            "learning_objective": "Identify NCCL mechanisms that support GPU-resident collectives and explain why achieved performance requires measurement."
-          },
-          {
-            "question_type": "MCQ",
-            "question": "An ML engineering team is setting up distributed training across three environments: (1) local developer laptops running macOS for unit testing, (2) an HPC cluster using Slurm where legacy CPU nodes perform data preprocessing, and (3) an 8-node NVIDIA H100 cluster for large-scale model pretraining. According to the chapter library selection guide, which backend mapping is recommended?",
-            "choices": [
-              "NCCL for macOS development, NCCL for CPU preprocessing, and Gloo for H100 training.",
-              "MPI for macOS development, NCCL for CPU preprocessing, and Gloo for H100 training.",
-              "Gloo for macOS development (cross-platform portability without CUDA), MPI for CPU preprocessing (mature CPU optimizations), and NCCL for H100 multi-GPU training (GPUDirect RDMA and NVLink awareness).",
-              "Gloo for all three environments because a single unified backend always outperforms specialized hardware libraries."
-            ],
-            "answer": "The correct answer is C. Gloo for macOS development (cross-platform portability without CUDA), MPI for CPU preprocessing (mature CPU optimizations), and NCCL for H100 multi-GPU training (GPUDirect RDMA and NVLink awareness). Gloo requires no CUDA runtime or specialized networking, making it ideal for local laptop development and CI testing across macOS, Linux, and Windows. MPI provides decades of mature CPU-level communication optimizations and native Slurm integration for CPU-only data preprocessing pipelines. NCCL is the standard specialized backend for multi-GPU NVIDIA clusters to exploit NVLink, NVSwitch, and GPUDirect RDMA. Assigning NCCL to macOS or CPU nodes is impossible because NCCL is strictly NVIDIA GPU-dependent, and using Gloo on H100 nodes sacrifices GPUDirect and NVLink saturation.",
-            "learning_objective": "Design a multi-environment communication runtime configuration by selecting among NCCL, Gloo, and MPI based on hardware platform and workload constraints."
+            "answer": "The correct answer is C. nccl-tests multiplies 274 GB/s by the ring factor $2(8-1)/8 = 1.75$ whatever schedule ran, giving about 480 GB/s, a normalization rather than a link measurement. Summing both directions would give 548 GB/s.",
+            "learning_objective": "Interpret nccl-tests bus bandwidth as a ring-factor normalization."
           },
           {
             "question_type": "SHORT",
-            "question": "When debugging a multi-node distributed training job that runs at 50% of expected throughput, what diagnostic information does running nccl-tests provide compared to profiling the PyTorch training loop directly?",
-            "answer": "Running nccl-tests measures bare collective performance for the tested message sizes, rank placement, and network conditions. Healthy isolated results shift investigation toward training-specific overlap, bucket sizes, input stalls, and shared-resource contention. They do not rule out intermittent faults or congestion that occurs only during training. Reproduce the application placement and traffic pattern before excluding the fabric.",
-            "learning_objective": "Explain how bare collective benchmarking (`nccl-tests`) isolates physical network fabric performance from framework-level software bottlenecks."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Setting the environment variable NCCL_DEBUG=INFO modifies the mathematical reduction operator in NCCL from floating-point summation to exact integer bitwise addition to guarantee deterministic gradient aggregation across runs.",
-            "answer": "False. `NCCL_DEBUG=INFO` is strictly an observability and diagnostic logging flag. It outputs runtime metadata to standard error, including detected physical hardware topology, GPU-to-NIC affinities, selected collective algorithms (e.g., Ring vs. Tree), channel counts, and communication protocols (e.g., Simple vs. LL/LL128). It does not alter the mathematical semantics, reduction operators, or numerical precision of collective operations.",
-            "learning_objective": "Identify the diagnostic and logging purpose of the `NCCL_DEBUG` environment variable."
-          },
-          {
-            "question_type": "ORDER",
-            "question": "Sequence the hierarchy of communication cost models and diagnostic analyses in order from the simplest zero-overlap first-order sizing to real-world cluster validation: (1) empirically benchmark bare collectives with nccl-tests to capture cluster-specific reality gaps and contention, (2) compute critical message size $\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency \\cdot \\LinkBandwidth$ using the $\\MessageStartupLatency$-$\\LinkBandwidth$ model to classify latency vs bandwidth regimes, (3) profile processor overhead $\\SymmetricMessageOverhead$ and overlappable latency $\\LogpNetworkLatency$ using the LogP model to assess overlap feasibility with the backward pass.",
-            "answer": "The correct order is: (2) compute critical message size $\\LatencyBandwidthCrossoverSize = \\MessageStartupLatency \\cdot \\LinkBandwidth$ using the $\\MessageStartupLatency$-$\\LinkBandwidth$ model to classify latency vs bandwidth regimes, (3) profile processor overhead $\\SymmetricMessageOverhead$ and overlappable latency $\\LogpNetworkLatency$ using the LogP model to assess overlap feasibility with the backward pass, (1) empirically benchmark bare collectives with nccl-tests to capture cluster-specific reality gaps and contention. Engineers start with the analytical $\\MessageStartupLatency$-$\\LinkBandwidth$ model for initial sizing and regime classification; refine with the LogP model when designing compute-communication overlap to distinguish nonoverlappable processor overhead from overlappable wire transit; and finally validate against actual cluster behavior using bare collective benchmarks (`nccl-tests`) to expose hardware topology, network contention, and software runtime overheads.",
-            "learning_objective": "Order the progression of communication modeling techniques from analytical sizing to empirical cluster benchmarking."
+            "question": "A team fits $\\alpha$ and $\\beta$ from an 8-GPU NVLink AllReduce sweep, then uses them to predict a 1,024-GPU AllToAll. What is wrong?",
+            "answer": "A fit holds only for the measured operation, rank count, algorithm, topology, and placement. A cross-node AllToAll changes all of them, so refit from a matched benchmark. Check that you named the mismatched operation and topology.",
+            "learning_objective": "Analyze when fitted collective parameters must be recalibrated."
           }
         ]
       }
@@ -597,58 +412,39 @@
         "quiz_needed": true,
         "rationale": {
           "focus_areas": [
-            "The fallacy of bandwidth as the sole metric",
-            "The pitfall of assuming AllReduce fits all workloads (MoE/DLRM require AllToAll)",
-            "The fallacy that pipeline parallelism eliminates communication (bubble idleness)",
-            "The pitfall of defaulting to Ring AllReduce without checking size/topology",
-            "The fallacy of lossy compression without error feedback",
-            "The pitfall of evaluating compression by time-per-step instead of time-to-accuracy",
-            "The fallacy that async collectives always hide latency (LogP processor overhead o)",
-            "The fallacy of flat AllReduce on hierarchical fabrics",
-            "The pitfall of using Ring formulas for intra-node NVSwitch crossbars",
-            "The fallacy that rank-to-GPU mapping does not affect performance (rail alignment)"
+            "Asynchronous calls versus hidden transfers",
+            "Rank placement and rails",
+            "Bandwidth upgrades for latency-bound rings"
           ],
-          "question_strategy": "Open with an applied MCQ on why async collectives do not guarantee zero overhead, follow with an architectural MCQ on the pitfall of using Ring formulas for NVSwitch crossbars, probe time-to-accuracy vs time-per-step in a SHORT question, and evaluate topology-aware rank placement in a TF question.",
-          "difficulty_progression": "Async runtime misconception analysis -> Intra-node crossbar modeling pitfall -> Convergence metric evaluation -> Rail-alignment topology verification.",
-          "integration": "Synthesizes the chapter failure modes into actionable diagnostic principles for production system engineering.",
-          "ranking_explanation": "This section synthesizes common engineering traps and misconceptions across all chapter topics, warranting a focused 4-question quiz."
+          "question_strategy": "A TF item, a diagnostic MCQ, and an evaluative SHORT item revisit overlap, placement, and chunk regimes.",
+          "difficulty_progression": "Misconception check, then diagnosis, then evaluation of a proposed fix.",
+          "integration": "Each item reaches back to an earlier section: overlap, hierarchy and rails, and per-chunk pricing.",
+          "ranking_explanation": "These three fallacies are the ones most likely to waste hardware spending or debugging time."
         },
         "questions": [
           {
-            "question_type": "MCQ",
-            "question": "A machine learning engineer claims: 'Setting async_op=True on PyTorch collective calls guarantees that communication will be 100% hidden behind computation, eliminating communication overhead entirely.' Based on the chapter discussion of asynchronous collectives and the LogP model, why is this claim a fallacy?",
-            "choices": [
-              "async_op=True is an invalid argument that causes PyTorch to raise a runtime exception on GPU clusters.",
-              "Asynchronous operations automatically disable GPUDirect RDMA and route all traffic through host CPU RAM.",
-              "A nonblocking call does not guarantee independent work, effective runtime progress, or completion before a dependent consumer needs the result; overhead, contention, and unfinished transfers can remain exposed.",
-              "Asynchronous collectives are mathematically restricted to Broadcast operations and cannot execute gradient AllReduces."
-            ],
-            "answer": "The correct answer is C. Returning a work handle lets the host continue, but it does not make the transfer instantaneous or guarantee overlap. Independent computation must cover the transfer interval, the runtime must make progress, and dependent consumers must wait for completion using the backend’s synchronization contract. Launch and completion overhead or shared-resource contention can reduce the benefit. A waiting consumer does not imply that every GPU resource stalls, and nonblocking execution does not inherently disable GPUDirect or restrict collectives to Broadcast.",
-            "learning_objective": "Analyze the fallacy that asynchronous collectives guarantee complete latency hiding using the LogP model and stream barrier semantics."
+            "question_type": "TF",
+            "question": "True or False: Once an asynchronous AllReduce call returns control to the CPU, its transfer is hidden behind whatever computation follows.",
+            "answer": "False. The return only hands back control. The transfer hides only if independent work covers it, the runtime makes progress, and dependent consumers wait.",
+            "learning_objective": "Explain why an asynchronous collective call does not guarantee overlap."
           },
           {
             "question_type": "MCQ",
-            "question": "An infrastructure team applies $\\RingAllReduceStartupTime=2(\\DeviceCount-1)\\MessageStartupLatency$ to every intra-node AllReduce on an 8-GPU NVSwitch system without checking the selected collective algorithm. Why can that model be misleading?",
+            "question": "nccl-tests on the job's nodes and message sizes hits full bandwidth. The job's hierarchical AllReduce, without overlap or other traffic, reaches a fraction. Likely cause?",
             "choices": [
-              "DGX nodes do not contain high-bandwidth interconnects and rely solely on 1 GbE management cables.",
-              "The formula describes a logical ring. NVSwitch supports other collective schedules, so the selected algorithm and message size must be checked before assuming sequential ring rounds.",
-              "Intra-node AllReduce is forbidden by the CUDA driver, which mandates that all gradient reductions take place across inter-node InfiniBand links.",
-              "Ring AllReduce cannot operate on power-of-two GPU counts."
+              "One node's inter-node port running at half rate",
+              "Per-step chunks falling below the critical message size",
+              "An oversubscribed spine tier between the job's nodes",
+              "Rank placement splitting corresponding shards across rails"
             ],
-            "answer": "The correct answer is B. A ring can run over a switched fabric, and its round-count model still applies when that algorithm is used. NVSwitch connectivity also permits other schedules and supported reduction offloads. Physical connectivity alone does not identify the runtime algorithm or guarantee constant latency; benchmark the selected collective for the intended message size.",
-            "learning_objective": "Identify the modeling pitfall of applying 1D Ring AllReduce formulas to full-crossbar NVSwitch intra-node fabrics."
+            "answer": "The correct answer is D. Same nodes and message sizes make the fabric and chunk regime unlikely, so placement is the likely cause: misbound ranks push shard traffic onto the wrong rails. A half-rate port or oversubscribed spine would slow the benchmark too.",
+            "learning_objective": "Diagnose a benchmark-versus-job bandwidth gap from rank placement."
           },
           {
             "question_type": "SHORT",
-            "question": "Explain why evaluating a new gradient compression algorithm using only 'communication time per step' or 'network compression ratio' is an engineering pitfall, and describe the metric that should be used instead.",
-            "answer": "Evaluating gradient compression solely by per-step communication speedup or compression ratio (e.g., $100\\times$) is a pitfall because lossy compression introduces gradient noise, variance, or systematic bias into the stochastic optimization process. If compression degrades gradient quality enough that the model requires $2\\times$ more training iterations or smaller learning rates to reach the target validation loss, total wall-clock training time will increase even if individual network steps are $50\\%$ faster. The true engineering evaluation metric must be 'time-to-accuracy' (total wall-clock time required to reach target convergence/validation perplexity on a realistic training schedule), not time-per-step or network payload reduction alone.",
-            "learning_objective": "Explain why gradient compression algorithms must be evaluated on time-to-accuracy rather than microbenchmark time-per-step."
-          },
-          {
-            "question_type": "TF",
-            "question": "True or False: Topology-unaware placement can concentrate collective traffic on a subset of network interfaces, reducing realized bandwidth even when nominal aggregate port capacity is unchanged.",
-            "answer": "True. GPU-to-NIC affinity and the mapping of corresponding model shards determine which ports and paths carry a collective. Concentrating traffic on a few interfaces can leave others underused. The penalty depends on workload and topology; rail alignment alone neither reserves bandwidth nor removes contention.",
-            "learning_objective": "Evaluate how topology-unaware rank assignment causes NIC contention and degrades multi-rail collective bandwidth."
+            "question": "A 25 MB bucket is ring-reduced over 1,024 ranks with $\\alpha$ = 1.5 µs and $\\beta$ = 50 GB/s, taking about 4.1 ms. A team proposes doubling $\\beta$. Evaluate the proposal.",
+            "answer": "Weak fix. Chunks of about 24 KB sit below the 75 KB knee, so startup (3.1 ms) dominates; doubling $\\beta$ trims only the 1.0 ms byte term, to about 3.6 ms. Fewer rounds or larger buckets help more.",
+            "learning_objective": "Evaluate a bandwidth upgrade against a latency-bound ring collective."
           }
         ]
       }
@@ -658,7 +454,7 @@
       "section_title": "Summary",
       "quiz_data": {
         "quiz_needed": false,
-        "rationale": "Summary sections recap the chapter; the body and fallacy quizzes already test this material, and a quiz here would render after the chapter connection."
+        "rationale": "Summary sections recap the chapter; the body and Fallacies and Pitfalls quizzes already test this material."
       }
     }
   ]
