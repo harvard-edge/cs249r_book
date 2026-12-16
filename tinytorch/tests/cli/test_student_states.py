@@ -222,12 +222,17 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     "%%time\nassert False, 'the Python in this cell ran'",        # magics that run their code
     "%%capture\nassert False, 'the Python in this cell ran'",
     "%time assert False, 'the Python in this cell ran'",
+    "%timeit assert False, 'the Python in this cell ran'",
+    "%timeit -n 1 -r 1 assert False, 'the Python in this cell ran'",    # timing options
+    "%%capture\n%time x = 1\nassert False, 'the Python in this cell ran'",  # a magic inside a magic
+    "%time raise SyntaxError('the Python in this cell ran')",          # the student's own SyntaxError
 ])
 def test_m6_python_next_to_a_magic_still_runs(started, cell):
     started.add_code_cell(cell)
     result = started.tito("module", "complete", "01")
     assert result.code != 0, result
     assert "the Python in this cell ran" in result.out, result
+    assert "default_exp" not in result.out, "the failure quoted the wrong line"
     assert_clean(result, allow_traceback=True)
 
 
@@ -297,11 +302,21 @@ def test_m10_a_gap_in_earlier_modules_locks_later_ones(completed):
                  ("module", "start", "04", "--no-jupyter")):
         result = completed.tito(*args)
         assert result.code != 0, result
-        assert "01" in result.out, result
+        # complete names the first missing module; start's lock panel lists them all
+        assert "module 01 first" in result.out.lower() or "01_tensor" in result.out, result
         assert_clean(result)
     assert _recorded(completed) == ["02"]
     status = completed.tito("module", "status")
-    assert "Complete module 01 first" in status.out, status
+    for mid in ("03", "04"):  # started or not, a module after the gap is locked
+        row = next(line for line in status.out.splitlines() if line.split()[:1] == [mid])
+        assert "Locked" in row and "Complete module 01 first" in row, row
+    assert "Next: tito module start 01" in status.out, status
+    # Recovery advice must start at the gap, not at the first lost export.
+    for args in (("system", "health"), ("package", "reset", "--force", "package")):
+        result = completed.tito(*args)
+        steps = re.findall(r"tito module (?:start|complete) (\d\d)", result.out)
+        assert steps and steps[0] == "01", result
+        assert_clean(result)
 
 
 # ── M11: typos in the module number ─────────────────────────────────────────
@@ -396,6 +411,9 @@ def test_m14_package_reset_then_following_its_advice_recovers_every_module(start
     for mid in advice:
         step = started.tito("module", "complete", mid)
         assert step.code == 0, step
+        if mid == "01":  # tensor.py is back, but activations.py is still missing
+            health = started.tito("system", "health")
+            assert health.code == 1 and "tinytorch/core/activations.py" in health.out, health
     health = started.tito("system", "health")
     assert health.code == 0, health
     assert started.python(hints[1].strip()).code == 0
@@ -473,7 +491,8 @@ def test_m15_complete_with_no_module_and_a_bad_last_worked_is_a_clean_error(fres
 
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="needs POSIX directory permissions that apply to this user")
-@pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "start", "02", "--no-jupyter")])
+@pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "start", "02", "--no-jupyter"),
+                                  ("module", "reset", "01", "--force")])
 def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed, args):
     before = completed.progress_file.read_bytes()
     tito_dir = completed.progress_file.parent
