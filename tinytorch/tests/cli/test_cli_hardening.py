@@ -500,3 +500,37 @@ def test_module_reset_all_clears_progress(tmp_path):
     assert cmd._clear_all_progress() is True
     record = json.loads(progress.read_text())
     assert record["completed_modules"] == [] and record["started_modules"] == []
+
+
+# ---------------------------------------------------------------------------
+# The notebook runner (tito/core/notebook_runner.py), run directly
+# ---------------------------------------------------------------------------
+
+def _run_notebook(tmp_path, code, required_tests=()):
+    import json
+    import subprocess
+    from tito.core import notebook_runner
+
+    return subprocess.run(
+        [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"), json.dumps(list(required_tests))],
+        input=code, capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+
+
+def test_notebook_runner_names_the_failing_test_and_line(tmp_path):
+    result = _run_notebook(tmp_path, "def test_unit_x():\n    assert 1 == 2, 'nope'\ntest_unit_x()\n",
+                           ["test_unit_x"])
+    assert result.returncode != 0
+    assert "❌ test_unit_x: AssertionError: nope at `assert 1 == 2, 'nope'`" in result.stdout
+
+
+def test_notebook_runner_fails_when_a_required_test_never_ran(tmp_path):
+    result = _run_notebook(tmp_path, "def test_unit_x():\n    pass\n", ["test_unit_x"])
+    assert result.returncode != 0
+    assert "Required inline tests did not run: test_unit_x" in result.stderr
+
+
+def test_notebook_runner_keeps_titos_modules_out_of_the_students_imports(tmp_path):
+    # tito/core/progress.py sits next to the runner; a student's `import progress` must not find it.
+    result = _run_notebook(tmp_path, "import progress\n")
+    assert result.returncode != 0 and "ModuleNotFoundError" in result.stdout

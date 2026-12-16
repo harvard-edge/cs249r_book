@@ -25,6 +25,8 @@ from .reset import ModuleResetCommand
 from .test import ModuleTestCommand
 from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
+from ...core import notebook_runner
+from ...core.notebook_runner import cell_as_python, cell_source, notebook_code
 from ...core.progress import missing_prerequisites, next_step, read_progress, save_progress
 from ...core.modules import (
     get_all_module_metadata,
@@ -48,40 +50,6 @@ from ...core.modules import (
 
 EXPORT_RECORD_FILE = "exports.json"
 _EXPORT_DIRECTIVES = ("default_exp", "export", "exporti", "exports")
-
-
-def _cell_source(cell: dict) -> str:
-    source = cell.get("source", "")
-    return "".join(source) if isinstance(source, list) else str(source)
-
-
-def cell_as_python(source: str) -> str:
-    """A code cell as the plain Python that Jupyter actually runs.
-
-    IPython's own transformer turns `%timeit x` into
-    `get_ipython().run_line_magic('timeit', 'x')`, a whole `%%writefile` cell
-    into one run_cell_magic call (its body stays a string), and `!pip ...` into
-    get_ipython().system(...); the rest of the cell stays Python, apart from
-    small fixes Jupyter also makes (e.g. a cell that is all indented is
-    dedented). The CLI runs the result with a get_ipython() stub (see the
-    runner in _run_inline_unit_tests): %time, %timeit and %%capture run their
-    code once, every other magic and !shell line does nothing. So a student's
-    %timeit or !pip line neither breaks the module nor hides the Python around
-    it. Without IPython the cell is returned unchanged.
-    """
-    try:
-        from IPython.core.inputtransformer2 import TransformerManager
-    except ImportError:
-        return source
-    return TransformerManager().transform_cell(source)
-
-
-def notebook_code(notebook: dict) -> str:
-    """The notebook's code cells, in order, as the Python Jupyter runs (see cell_as_python)."""
-    return "\n".join(
-        cell_as_python(_cell_source(cell))
-        for cell in notebook.get("cells", []) if cell.get("cell_type") == "code"
-    )
 
 
 def _is_export_cell(source: str) -> bool:
@@ -114,7 +82,7 @@ def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
     for cell in nb.get("cells", []):
         if cell.get("cell_type") != "code":
             continue
-        source = _cell_source(cell)
+        source = cell_source(cell)
         if _is_export_cell(source):
             # Normalize line endings so a Windows re-save is not an edit.
             digest.update(source.replace("\r\n", "\n").encode("utf-8"))
@@ -1331,90 +1299,10 @@ class ModuleWorkflowCommand(BaseCommand):
         # The parent decodes the runner's output as UTF-8 (✅/❌ markers, student text).
         env['PYTHONIOENCODING'] = 'utf-8'
 
-        runner = """
-import json, linecache, sys
-from pathlib import Path
-p = Path(sys.argv[1])  # the notebook: used as the filename in tracebacks
-MAGIC = str(p) + ' (magic'  # filenames for code run inside %time, %%capture, ...
-def ours(filename):
-    return filename == str(p) or filename.startswith(MAGIC)
-expected = set(json.loads(sys.argv[2]))
-seen = set()
-# notebook_code(), sent as UTF-8 bytes whatever this process's stdin encoding;
-# stdin then hits EOF, so a stray input() in the notebook can't hang the run.
-code = sys.stdin.buffer.read().decode('utf-8')
-
-# Magics and !shell lines arrive as get_ipython().run_line_magic(...) and the
-# like (see cell_as_python). In Jupyter %time, %timeit and %%capture run the
-# student's code, so it runs here once, as Jupyter would run it: through
-# IPython's transformer (it may hold magics too), options parsed by IPython,
-# errors raised, and %timeit's assignments kept out of the notebook (IPython
-# times code inside a function, so `x = 1` there leaves x unchanged).
-# Every other magic and !shell line does nothing.
-ns = {'__name__': '__main__'}
-_magic_runs = 0
-def _run(source, namespace=ns):
-    global _magic_runs
-    from IPython.core.inputtransformer2 import TransformerManager
-    source = TransformerManager().transform_cell(source)
-    _magic_runs += 1
-    name = f"{MAGIC} {_magic_runs})"  # one name per run, so a traceback quotes its own lines
-    linecache.cache[name] = (len(source), None, source.splitlines(True), name)
-    exec(compile(source, name, 'exec'), namespace)
-def _timeit_statement(line):
-    from IPython.core.magic import Magics, magics_class
-    @magics_class
-    class _Options(Magics):
-        pass
-    # The option spec of IPython's own %timeit (IPython/core/magics/execution.py).
-    return _Options(shell=None).parse_options(
-        line, 'n:r:tcp:qov:', posix=False, strict=False, preserve_non_opts=True)[1]
-class _QuietShell:
-    def run_line_magic(self, name, line, *args, **kwargs):
-        if name == 'time':
-            _run(line)
-        elif name == 'timeit':
-            _run(_timeit_statement(line), dict(ns))
-    def run_cell_magic(self, name, line, cell, *args, **kwargs):
-        if name == 'timeit':
-            timing = dict(ns)  # setup (the magic's line) and body share it, as in IPython
-            _run(_timeit_statement(line), timing)
-            _run(cell, timing)
-        elif name in ('time', 'capture'):
-            _run(cell)
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-_shell = _QuietShell()
-ns['get_ipython'] = lambda: _shell
-
-def record_test(frame, event, arg):
-    if event == 'call' and ours(frame.f_code.co_filename):
-        seen.add(frame.f_code.co_name)
-# Tracebacks read source lines by filename; without this they quote lines of
-# the raw .ipynb JSON, not the student's code.
-linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
-sys.setprofile(record_test)
-try:
-    exec(compile(code, str(p), 'exec'), ns)
-except BaseException as exc:
-    import traceback
-    frames = [f for f in traceback.extract_tb(exc.__traceback__) if ours(f.filename)]
-    test = next((f.name for f in reversed(frames) if f.name.startswith('test_')), None)
-    line = frames[-1].line.strip() if frames and frames[-1].line else ''
-    if isinstance(exc, SyntaxError) and exc.text:  # a magic's code that doesn't compile
-        line = exc.text.strip()
-    reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-    where = f" at `{line}`" if line else ''
-    print(f"❌ {test or 'notebook code'}: {reason}{where}", flush=True)
-    raise
-finally:
-    sys.setprofile(None)
-missing = expected - seen
-if missing:
-    raise RuntimeError('Required inline tests did not run: ' + ', '.join(sorted(missing)))
-"""
         import json
-        cmd = [sys.executable, "-c", runner, str(notebook_path.absolute()), json.dumps(contract["tests"])]
+        # The runner (tito/core/notebook_runner.py) runs the notebook's code, sent on stdin.
+        cmd = [sys.executable, notebook_runner.__file__,
+               str(notebook_path.absolute()), json.dumps(contract["tests"])]
 
         # Bound notebook execution just as the standalone module-test command did.
         try:
@@ -1710,7 +1598,7 @@ if missing:
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
                 continue
-            code = cell_as_python(_cell_source(cell))
+            code = cell_as_python(cell_source(cell))
             if not code.strip():
                 continue
             try:
