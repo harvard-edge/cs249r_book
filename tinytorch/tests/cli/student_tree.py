@@ -24,7 +24,7 @@ import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -131,12 +131,13 @@ class StudentTree:
                 env[key] = os.environ[key]
         return env
 
-    def _run(self, argv: Sequence[str], cwd: Optional[Path], timeout: int) -> subprocess.CompletedProcess:
+    def _run(self, argv: Sequence[str], cwd: Optional[Path], timeout: int,
+             extra_env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
         """Run in this tree with no terminal on stdin (so prompts can't hang a test)."""
         return subprocess.run(
             [sys.executable, *argv],
             cwd=cwd or self.root,
-            env=self.env(),
+            env={**self.env(), **(extra_env or {})},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -146,9 +147,10 @@ class StudentTree:
             timeout=timeout,
         )
 
-    def tito(self, *args: str, cwd: Optional[Path] = None, timeout: int = 300) -> Result:
+    def tito(self, *args: str, cwd: Optional[Path] = None, timeout: int = 300,
+             extra_env: Optional[Dict[str, str]] = None) -> Result:
         """Run ``tito <args>`` as a student would; stderr is merged into ``out``."""
-        proc = self._run(["-m", "tito.main", *args], cwd, timeout)
+        proc = self._run(["-m", "tito.main", *args], cwd, timeout, extra_env)
         return Result(list(args), proc.returncode, proc.stdout)
 
     def python(self, code: str) -> Result:
@@ -163,14 +165,6 @@ class StudentTree:
 
     def progress(self) -> dict:
         return json.loads(self.progress_file.read_text(encoding="utf-8"))
-
-    def write_progress(self, completed: Iterable[str] = (), started: Iterable[str] = ()) -> None:
-        self.progress_file.parent.mkdir(exist_ok=True)
-        self.progress_file.write_text(json.dumps({
-            "started_modules": list(started),
-            "completed_modules": list(completed),
-            "last_worked": None, "last_completed": None, "last_updated": None,
-        }), encoding="utf-8")
 
     def notebook(self, module: str = "01_tensor") -> Path:
         return self.root / "modules" / module / f"{module.split('_', 1)[1]}.ipynb"

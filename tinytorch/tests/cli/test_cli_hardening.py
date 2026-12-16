@@ -325,8 +325,8 @@ def test_health_returns_nonzero_when_issues(monkeypatch):
     cmd = HealthCommand(CLIConfig.from_project_root(Path.cwd()))
     cmd.console = _quiet_console()
     monkeypatch.setattr(cmd, "_check_jupyter_kernel",
-                        lambda: ("[red]❌ Missing[/red]", "no tinytorch kernel"))
-    monkeypatch.setattr(cmd, "_get_kernel_python", lambda: None)
+                        lambda: ("[red]❌ Missing[/red]", "no tinytorch kernel", None))
+    monkeypatch.setattr(cmd, "_get_kernel_python", lambda kernels: None)
     assert cmd.run(SimpleNamespace()) == 1
 
 
@@ -341,8 +341,8 @@ def _health_output(tmp_path, monkeypatch, completed):
     buf = io.StringIO()
     cmd.console = Console(file=buf, force_terminal=False, width=200)
     monkeypatch.setattr(cmd, "_check_jupyter_kernel",
-                        lambda: ("[green]✅ Registered[/green]", "ok"))
-    monkeypatch.setattr(cmd, "_get_kernel_python", lambda: None)
+                        lambda: ("[green]✅ Registered[/green]", "ok", None))
+    monkeypatch.setattr(cmd, "_get_kernel_python", lambda kernels: None)
     monkeypatch.setitem(sys.modules, "tinytorch.core.tensor", None)
     code = cmd.run(SimpleNamespace())
     return code, buf.getvalue()
@@ -441,3 +441,29 @@ def test_setup_venv_uses_argv_under_rosetta(monkeypatch, tmp_path):
     assert venv_calls[0][:2] == ["arch", "-arm64"]
     assert venv_calls[0][-1] == str(root / ".venv")
     assert all(not k.get("shell") for _, k in calls)
+
+
+def test_generated_file_list_matches_every_default_exp_in_src():
+    """SOURCE_MAPPINGS is what reset deletes; a module added to src/ must be added there."""
+    from tito.commands.export_utils import SOURCE_MAPPINGS, discover_modules, get_export_target
+
+    src = Path(__file__).parent.parent.parent / "src"
+    targets = {get_export_target(src / name) for name in discover_modules(src)} - {"unknown"}
+    assert targets == {".".join(parts) for parts in SOURCE_MAPPINGS}
+
+
+def test_same_interpreter_tells_a_venv_from_its_base_python(tmp_path):
+    """A venv's python is a symlink to the base one; that must not count as a match."""
+    from tito.core.virtual_env_manager import same_interpreter
+
+    base_bin, venv_bin = tmp_path / "base" / "bin", tmp_path / "venv" / "bin"
+    base_bin.mkdir(parents=True)
+    venv_bin.mkdir(parents=True)
+    (base_bin / "python3").write_text("", encoding="utf-8")
+    try:
+        (venv_bin / "python3").symlink_to(base_bin / "python3")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    (venv_bin / "python").write_text("", encoding="utf-8")
+    assert not same_interpreter(str(venv_bin / "python3"), str(base_bin / "python3"))
+    assert same_interpreter(str(venv_bin / "python3"), str(venv_bin / "python"))

@@ -71,7 +71,9 @@ def test_fresh_tree_imports_its_own_code(fresh):
     """The subprocess must import the temp tree, not the developer's checkout."""
     result = fresh.python("import tinytorch, tito; print(tinytorch.__file__); print(tito.__file__)")
     assert result.code == 0, result
-    for line in result.out.strip().splitlines():
+    lines = result.out.strip().splitlines()
+    assert len(lines) == 2, result
+    for line in lines:
         assert line.startswith(str(fresh.root)), result
     assert list((fresh.root / "tinytorch" / "core").glob("*.py")) == [fresh.export("core/__init__.py")]
 
@@ -113,8 +115,8 @@ def test_m2_overview_commands_on_fresh_install(fresh, args):
 def test_m2_module_list_json_is_valid(fresh):
     result = fresh.tito("module", "list", "--json")
     assert result.code == 0, result
-    data = json.loads(result.out[result.out.index("["):] if "[" in result.out else result.out)
-    assert len(data) == 20, result
+    data = json.loads(result.out)
+    assert [entry["number"] for entry in data] == [f"{n:02d}" for n in range(1, 21)], result
 
 
 def test_m2_status_points_at_module_01(fresh):
@@ -173,7 +175,7 @@ def test_m6_complete_with_syntax_error_is_refused_before_export(started):
     assert result.code != 0, result
     assert "syntax error" in result.out, result
     assert "return a + (b" in result.out, result
-    assert "Restore the module's header" not in result.out, result
+    assert "Restore" not in result.out, result
     assert not started.export().exists()
     assert _recorded(started) == []
     assert_clean(result, allow_traceback=True)
@@ -192,10 +194,20 @@ def test_m6_syntax_error_in_course_source_is_not_blamed_on_the_student(started):
 def test_m6_notebook_magics_do_not_break_completion(started):
     """Students add %timeit / !pip cells; they are not Python but must not fail the module."""
     started.add_code_cell("%timeit Tensor([1, 2]) + Tensor([3, 4])\n!echo hello")
+    marker = started.base / "writefile-ran.txt"
+    started.add_code_cell(f"%%writefile {marker}\nthis cell is skipped, never run")
+    started.add_code_cell('note = """\n!not a shell line, just text\n"""\nassert note.startswith("\\n!")')
     result = started.tito("module", "complete", "01")
     assert result.code == 0, result
     assert "01" in _recorded(started)
+    assert not marker.exists(), "an IPython cell magic's body was executed"
     assert_clean(result)
+
+
+def test_m6_non_ascii_student_code_survives_a_non_utf8_terminal(started):
+    started.add_code_cell('assert "é" == chr(233)')
+    result = started.tito("module", "complete", "01", extra_env={"PYTHONIOENCODING": "cp1252:replace"})
+    assert result.code == 0, result
 
 
 def test_m7_complete_with_locked_test_removed_is_refused(started):
@@ -314,7 +326,10 @@ def test_m14_reset_keep_progress_then_following_healths_advice_recovers(complete
     assert after.code == 0, after
 
 
-@pytest.mark.parametrize("content", ["{not json", "[]", '{"completed_modules": 1}'])
+@pytest.mark.parametrize("content", [
+    "{not json", "[]", '{"completed_modules": 1}', '{"completed_modules": [null, {}]}',
+    '{"completed_modules": ["01"], "started_modules": [2]}',
+])
 def test_m15_health_reports_a_corrupted_progress_file(completed, content):
     completed.progress_file.write_text(content, encoding="utf-8")
     result = completed.tito("system", "health")
@@ -336,18 +351,28 @@ def test_m15_corrupted_progress_is_kept_and_a_new_record_started(completed):
     assert "01" in _recorded(completed), "completing 01 again did not start a new record"
 
 
+def test_m15_unknown_module_ids_in_progress_are_ignored(completed):
+    completed.progress_file.write_text('{"completed_modules": ["01", "99", "\u00b2"]}', encoding="utf-8")
+    result = completed.tito("system", "health")
+    assert result.code == 0, result
+    assert "1/20" in result.out.replace(" ", ""), result
+    assert_clean(result)
+
+
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="needs POSIX directory permissions that apply to this user")
-def test_m15_progress_that_cannot_be_saved_is_not_reported_as_complete(started):
-    tito_dir = started.progress_file.parent
-    tito_dir.chmod(0o555)  # e.g. a read-only or full disk
+@pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "start", "02", "--no-jupyter")])
+def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed, args):
+    before = completed.progress_file.read_bytes()
+    tito_dir = completed.progress_file.parent
+    tito_dir.chmod(0o555)  # e.g. a read-only folder or a full disk
     try:
-        result = started.tito("module", "complete", "01")
+        result = completed.tito(*args)
     finally:
         tito_dir.chmod(0o755)
     assert result.code != 0, result
     assert "Could not save .tito/progress.json" in result.out, result
-    assert "01" not in _recorded(started)
+    assert completed.progress_file.read_bytes() == before
     assert_clean(result)
 
 
@@ -355,11 +380,13 @@ def test_m15_progress_that_cannot_be_saved_is_not_reported_as_complete(started):
     ("raise ImportError('half-written export')\n", "half-written export"),
     ("raise RuntimeError('boom at import')\n", "boom at import"),
     ("def broken(:\n", "SyntaxError"),
+    ("raise SystemExit(0)\n", "SystemExit"),
 ])
 def test_m16_present_but_broken_export_is_reported_before_completion(fresh, content, shown):
     fresh.export().write_text(content, encoding="utf-8")
     result = fresh.tito("system", "health")
     assert result.code == 1, result
+    assert re.search(r"Tensor import\s*│\s*❌ Failed", result.out), result
     assert "present but does not import" in result.out, result
     assert shown in result.out, result
     assert_clean(result)
@@ -382,11 +409,17 @@ def test_m17_complete_all_with_both_skips_does_not_fake_completion(started):
     assert_clean(result)
 
 
-def test_m17_skip_export_with_an_empty_export_is_refused(started):
-    started.export().write_text("", encoding="utf-8")
+@pytest.mark.parametrize("broken", ["empty", "comments", "syntax", "directory"])
+def test_m17_skip_export_with_an_unusable_export_is_refused(started, broken):
+    export = started.export()
+    if broken == "directory":
+        export.mkdir()
+    else:
+        export.write_text({"empty": "", "comments": "# nothing here\n", "syntax": "def (:\n"}[broken],
+                          encoding="utf-8")
     result = started.tito("module", "complete", "01", "--skip-tests", "--skip-export")
     assert result.code != 0, result
-    assert "is empty" in result.out, result
+    assert "Not recording Module 01" in result.out, result
     assert _recorded(started) == []
     assert_clean(result)
 
@@ -409,6 +442,7 @@ def test_m18_package_reset_ignores_an_edited_export_target(completed):
     assert result.code == 0, result
     assert (completed.root / "tinytorch" / "models" / "transformer.py").exists(), \
         "package reset deleted the hand-maintained reference model"
+    assert not completed.export().exists(), "the generated export should still be removed"
     assert_clean(result)
 
 
@@ -440,7 +474,9 @@ def test_m19_complete_twice_stays_complete(completed):
 ])
 def test_m20_confirmation_prompts_cancel_cleanly_without_a_terminal(completed, args):
     before = completed.export().read_bytes()
+    notebook = completed.notebook().read_bytes()
     result = completed.tito(*args, timeout=60)
     assert completed.export().read_bytes() == before, "work was reset without confirmation"
+    assert completed.notebook().read_bytes() == notebook, "the notebook was reset without confirmation"
     assert "01" in _recorded(completed)
     assert_clean(result)
