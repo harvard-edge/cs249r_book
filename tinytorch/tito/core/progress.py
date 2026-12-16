@@ -1,0 +1,119 @@
+"""The student's progress record, .tito/progress.json: one reader, one writer.
+
+Every command that asks "which modules are done?" should go through here, so
+they all agree. The record a command gets is always clean: module IDs are
+two-digit strings of real modules ("01"), with no duplicates, whatever the
+file says ("1", "01_tensor", "99", or junk). A file that can't be used at all
+(bad JSON, the wrong shape) reads as an empty record, and read_progress() says
+why, so `tito system health` can report it and save_progress() can keep a copy
+before replacing it (#2229 follow-ups).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Tuple
+
+from .modules import get_module_mapping
+
+PROGRESS_FILE = Path(".tito") / "progress.json"
+_ID_LISTS = ("started_modules", "completed_modules")
+_ID_FIELDS = ("last_worked", "last_completed")
+
+
+def empty_progress() -> dict:
+    return {
+        "started_modules": [],
+        "completed_modules": [],
+        "last_worked": None,
+        "last_completed": None,
+        "last_updated": None,
+    }
+
+
+def module_id(entry) -> Optional[str]:
+    """"01" for a real module given as "1", "01", 1 or "01_tensor"; None otherwise."""
+    if isinstance(entry, bool) or not isinstance(entry, (int, str)):
+        return None
+    prefix = str(entry).split("_", 1)[0]
+    # isascii(): str.isdigit() also accepts "²", which int() rejects.
+    if not (prefix.isascii() and prefix.isdigit()):
+        return None
+    candidate = f"{int(prefix):02d}"
+    return candidate if candidate in get_module_mapping() else None
+
+
+def _clean(data: dict) -> dict:
+    """The record with every module reference normalized and unknown ones dropped."""
+    record = {**empty_progress(), **data}
+    for key in _ID_LISTS:
+        ids = []
+        for entry in record[key]:
+            mid = module_id(entry)
+            if mid and mid not in ids:
+                ids.append(mid)
+        record[key] = ids
+    for key in _ID_FIELDS:
+        record[key] = module_id(record[key]) if record[key] is not None else None
+    return record
+
+
+def read_progress(project_root: Path) -> Tuple[dict, Optional[str]]:
+    """Return (clean record, problem). problem is None when the file is fine or absent."""
+    progress_file = Path(project_root) / PROGRESS_FILE
+    if not progress_file.exists():
+        return empty_progress(), None
+    restore = "Restore it from a backup, or delete it to start the record again"
+    try:
+        data = json.loads(progress_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return empty_progress(), (
+            f".tito/progress.json can't be read ({type(e).__name__}), so your "
+            f"completed modules aren't being tracked. {restore}.")
+    if not (isinstance(data, dict)
+            and all(isinstance(data.get(key, []), list) for key in _ID_LISTS)):
+        return empty_progress(), (
+            ".tito/progress.json is not in the expected format, so your completed "
+            f"modules aren't being tracked. {restore}.")
+    return _clean(data), None
+
+
+def save_progress(project_root: Path, record: dict, console) -> bool:
+    """Write the record. Returns False (after telling the student why) if it couldn't."""
+    from rich.markup import escape
+
+    tito_dir = Path(project_root) / ".tito"
+    progress_file = tito_dir / "progress.json"
+    try:
+        tito_dir.mkdir(parents=True, exist_ok=True)
+        # Never overwrite a record we could not read without keeping it: the
+        # caller got an empty stand-in, so writing now would erase every
+        # completed module. If the copy fails, nothing is written.
+        if read_progress(project_root)[1]:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = tito_dir / f"progress.json.unreadable-{stamp}"
+            shutil.copy2(progress_file, backup)
+            console.print(
+                f"[yellow]⚠️  .tito/progress.json could not be read; kept a copy at {backup.name}[/yellow]")
+        record = {**record, "last_updated": datetime.now().isoformat()}
+        # Write a uniquely named temp file and rename it over the old record:
+        # an interrupted save leaves the previous record intact, and two tito
+        # processes saving at once can't publish each other's half-written file
+        # (the later save wins).
+        fd, tmp_name = tempfile.mkstemp(dir=tito_dir, prefix="progress.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2)
+            os.replace(tmp_name, progress_file)
+        finally:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+        return True
+    except Exception as e:
+        console.print(f"[red]❌ Could not save .tito/progress.json: {escape(str(e))}[/red]")
+        return False

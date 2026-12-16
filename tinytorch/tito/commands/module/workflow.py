@@ -28,6 +28,7 @@ from ...core.exceptions import ModuleNotFoundError
 from ...core import auth
 from ...core.submission import SubmissionHandler, auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
+from ...core.progress import read_progress, save_progress
 from ...core.modules import (
     get_module_mapping,
     get_module_name,
@@ -1033,7 +1034,7 @@ class ModuleWorkflowCommand(BaseCommand):
         module_num = int(normalized)
         if module_num > 1:
             prev_num = f"{module_num - 1:02d}"
-            if prev_num not in self.completed_module_ids():
+            if prev_num not in self.get_progress_data()['completed_modules']:
                 self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
                 self.console.print(f"[yellow]⚠️  You must complete module {prev_num} first[/yellow]")
                 self.console.print(f"💡 Run: [bold cyan]tito module complete {prev_num}[/bold cyan]")
@@ -1862,105 +1863,14 @@ if missing:
             self.console.print(f"[red]❌ Export failed: {error}[/red]")
             return 1
 
-    def read_progress(self) -> tuple:
-        """Read .tito/progress.json once: return (record, problem).
-
-        problem is None when the file is fine or absent (a fresh checkout), and
-        otherwise says why it can't be used. In that case record is the empty
-        default, so commands keep working, and callers that care (health,
-        save_progress_data) can see that the empty record is a stand-in (#2229).
-        """
-        import json
-
-        empty = {
-            'started_modules': [],
-            'completed_modules': [],
-            'last_worked': None,
-            'last_completed': None,
-            'last_updated': None
-        }
-        progress_file = self.config.project_root / ".tito" / "progress.json"
-        if not progress_file.exists():
-            return empty, None
-        restore = "Restore it from a backup, or delete it to start the record again"
-        try:
-            data = json.loads(progress_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            return empty, (f".tito/progress.json can't be read ({type(e).__name__}), so your "
-                           f"completed modules aren't being tracked. {restore}.")
-        def is_id_list(value) -> bool:
-            return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
-
-        if not (isinstance(data, dict) and is_id_list(data.get('completed_modules', []))
-                and is_id_list(data.get('started_modules', []))):
-            return empty, (".tito/progress.json is not in the expected format, so your completed "
-                           f"modules aren't being tracked. {restore}.")
-        return data, None
-
+    # Progress: the record itself lives in tito.core.progress, shared by every command.
     def get_progress_data(self) -> dict:
-        """Get current progress data from .tito/progress.json (empty if unreadable)."""
-        return self.read_progress()[0]
-
-    def progress_file_problem(self) -> Optional[str]:
-        """Why .tito/progress.json can't be used, or None when it's fine or absent."""
-        return self.read_progress()[1]
-
-    def completed_module_ids(self, record: Optional[dict] = None) -> List[str]:
-        """Completed modules as two-digit IDs ("01"), counting only real modules.
-
-        Accepts "1", "01" or "01_tensor". Pass a record from read_progress() to
-        avoid reading the file again.
-        """
-        record = self.get_progress_data() if record is None else record
-        known = get_module_mapping()
-        ids = []
-        for entry in record.get('completed_modules', []):
-            try:
-                module_id = normalize_module_number(entry)
-            except ValueError:  # e.g. "²": str.isdigit() accepts it, int() does not
-                continue
-            if module_id in known and module_id not in ids:
-                ids.append(module_id)
-        return ids
+        """The clean progress record (empty when .tito/progress.json is absent or unusable)."""
+        return read_progress(self.config.project_root)[0]
 
     def save_progress_data(self, progress: dict) -> bool:
-        """Save progress data to .tito/progress.json. Returns False (after saying why) if it couldn't."""
-        import json
-        import shutil
-        import tempfile
-        from datetime import datetime
-
-        tito_dir = self.config.project_root / ".tito"
-        progress_file = tito_dir / "progress.json"
-        try:
-            tito_dir.mkdir(parents=True, exist_ok=True)
-            # Never overwrite a record we could not read without keeping it:
-            # the caller got an empty stand-in, so writing now would erase every
-            # completed module (#2229 follow-up). If the copy fails, nothing is written.
-            if self.progress_file_problem():
-                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                backup = tito_dir / f"progress.json.unreadable-{stamp}"
-                shutil.copy2(progress_file, backup)
-                self.console.print(
-                    f"[yellow]⚠️  .tito/progress.json could not be read; kept a copy at {backup.name}[/yellow]"
-                )
-            progress['last_updated'] = datetime.now().isoformat()
-            # Write a temp file and rename it over the old one, so an interrupted
-            # save leaves the previous record intact instead of half a file.
-            # The temp name is unique, so two tito processes saving at once
-            # can't publish each other's half-written file.
-            fd, tmp_name = tempfile.mkstemp(dir=tito_dir, prefix="progress.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(progress, f, indent=2)
-                os.replace(tmp_name, progress_file)
-            finally:
-                if os.path.exists(tmp_name):
-                    os.unlink(tmp_name)
-            return True
-        except Exception as e:
-            self.console.print(f"[red]❌ Could not save .tito/progress.json: {escape(str(e))}[/red]")
-            return False
+        """Save the progress record. Returns False (after saying why) if it couldn't."""
+        return save_progress(self.config.project_root, progress, self.console)
 
     def is_module_started(self, module_number: str) -> bool:
         """Check if a module has been started."""

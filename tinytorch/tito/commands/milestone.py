@@ -19,7 +19,6 @@ from rich.columns import Columns
 from rich.cells import cell_len
 import sys
 import os
-import json
 import time
 import signal
 import subprocess
@@ -331,23 +330,10 @@ def _module_progress_to_int(module_value):
 
 
 def _load_completed_module_numbers() -> set:
-    """Read completed module numbers from the canonical .tito progress file."""
-    progress_file = Path(".tito") / "progress.json"
-    completed = set()
-    if not progress_file.exists():
-        return completed
+    """Completed module numbers (ints) from the shared progress reader."""
+    from ..core.progress import read_progress
 
-    try:
-        with open(progress_file, 'r', encoding='utf-8') as f:
-            progress_data = json.load(f)
-    except (json.JSONDecodeError, IOError):
-        return completed
-
-    for module_value in progress_data.get("completed_modules", []):
-        module_num = _module_progress_to_int(module_value)
-        if module_num is not None:
-            completed.add(module_num)
-    return completed
+    return {int(mid) for mid in read_progress(Path("."))[0]["completed_modules"]}
 
 
 def _required_modules_for(milestone: dict) -> list[int]:
@@ -655,22 +641,10 @@ class MilestoneSystem:
         self._save_milestone_progress_data(milestone_data)
 
     def _is_module_completed(self, module_name: str) -> bool:
-        """Check if a module has been completed."""
-        # Check module progress file
-        progress_file = Path(".tito") / "progress.json"
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r', encoding='utf-8') as f:
-                    progress_data = json.load(f)
-                    module_num = _module_progress_to_int(module_name)
-                    completed_nums = {
-                        _module_progress_to_int(mod)
-                        for mod in progress_data.get("completed_modules", [])
-                    }
-                    return module_num in completed_nums
-            except (json.JSONDecodeError, IOError):
-                pass
-        return False
+        """Check if a module ("01", 1 or "01_tensor") has been completed."""
+        from ..core.progress import module_id, read_progress
+
+        return module_id(module_name) in read_progress(Path("."))[0]["completed_modules"]
 
     def _get_milestone_progress_data(self) -> dict:
         """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""

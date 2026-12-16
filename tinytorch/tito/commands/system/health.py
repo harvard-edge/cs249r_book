@@ -11,7 +11,9 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
+from ...core.progress import read_progress
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
+from ..module.workflow import student_notebook_path
 
 class HealthCommand(BaseCommand):
     @property
@@ -144,18 +146,16 @@ class HealthCommand(BaseCommand):
         # exports at all (they are gitignored), so "absent" is only a problem
         # once Module 01 is recorded complete. A file that IS present must
         # always import, whatever the progress record says (#2229).
-        from ..module.workflow import ModuleWorkflowCommand
-        workflow = ModuleWorkflowCommand(self.config)
-        progress, progress_problem = workflow.read_progress()
+        progress, progress_problem = read_progress(self.config.project_root)
         if progress_problem:
             nb_table.add_row("Progress record", "[red]❌ Unreadable[/red]", ".tito/progress.json")
             issues.append(progress_problem)
-        completed = workflow.completed_module_ids(progress)
+        completed = progress['completed_modules']
         module_01_done = '01' in completed
 
         # How to rebuild Module 01: `complete` needs the notebook, which a
         # `system reset` removes even with --keep-progress.
-        notebook = self.config.project_root / "modules" / "01_tensor" / "tensor.ipynb"
+        notebook = student_notebook_path(self.config.project_root, "01_tensor")
         rebuild = ("tito module complete 01" if notebook.exists()
                    else "tito module start 01, then tito module complete 01")
         # Each fix goes on its own line so a narrow terminal never splits the command.
