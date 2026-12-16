@@ -1004,7 +1004,6 @@ class ModuleWorkflowCommand(BaseCommand):
     def complete_module(self, module_number: Optional[str] = None, skip_tests: bool = False, skip_export: bool = False) -> int:
         """Complete a module with enhanced visual feedback and celebration."""
         from rich import box
-        from rich.table import Table
 
         module_mapping = get_module_mapping()
 
@@ -1302,7 +1301,6 @@ class ModuleWorkflowCommand(BaseCommand):
         1. Inline unit tests (from the student's notebook in modules/XX_modulename/)
         2. Progressive integration tests (from tests/XX_modulename/test_XX_modulename_progressive.py)
         """
-        from rich.table import Table
         from rich import box
 
         project_root = Path.cwd()
@@ -2049,8 +2047,7 @@ if missing:
         project_root = self.config.project_root
 
         if notebook:
-            slug = folder.split("_", 1)[1] if "_" in folder else folder
-            target = project_root / "modules" / folder / f"{slug}.ipynb"
+            target = student_notebook_path(project_root, folder)
         elif source:
             target = project_root / "src" / folder / f"{folder}.py"
         elif guide:
