@@ -672,6 +672,27 @@ class ModuleWorkflowCommand(BaseCommand):
             return f"--skip-export was given and {export_path} defines no classes or functions."
         return None
 
+    def _import_hint(self, module_name: str) -> Optional[str]:
+        """A line the student can paste to use what they just exported, or None.
+
+        The primary class when the export defines it (from tinytorch.core.tensor
+        import Tensor); otherwise the exported module itself, which always imports.
+        """
+        from ..export_utils import export_file_path, get_export_target
+
+        target = get_export_target(self.config.project_root / "src" / module_name)
+        if target == "unknown":
+            return None
+        label = self._get_primary_export_label(module_name)
+        try:
+            source = export_file_path(target, self.config.project_root / "tinytorch").read_text(encoding="utf-8")
+            classes = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
+        except (OSError, ValueError, SyntaxError):
+            classes = set()
+        if label in classes:
+            return f"from tinytorch.{target} import {label}"
+        return f"import tinytorch.{target} as {target.rsplit('.', 1)[-1]}"
+
     def _get_primary_export_label(self, module_name: str) -> str:
         """Return a concise user-facing label for the module's exported API."""
         module_num = module_name.split("_", 1)[0]
@@ -1052,9 +1073,10 @@ class ModuleWorkflowCommand(BaseCommand):
 
         celebration_text = Text()
         celebration_text.append(f"You didn't import {component_name}. You BUILT it.\n\n", style="bold green")
-        celebration_text.append("What you can do now:\n", style="bold")
-        celebration_text.append(f"  >>> from tinytorch import {component_name}\n", style="cyan")
-        celebration_text.append(f"  >>> # Use your {component_name} implementation!\n\n", style="dim cyan")
+        import_hint = self._import_hint(module_name)
+        if import_hint:
+            celebration_text.append("Use it from Python:\n", style="bold")
+            celebration_text.append(f"  >>> {import_hint}\n\n", style="cyan")
 
         # Next module suggestion
         next_num = f"{int(normalized) + 1:02d}"
