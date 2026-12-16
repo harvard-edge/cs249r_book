@@ -61,11 +61,13 @@ def cell_as_python(source: str) -> str:
     IPython's own transformer turns `%timeit x` into
     `get_ipython().run_line_magic('timeit', 'x')`, a whole `%%writefile` cell
     into one run_cell_magic call (its body stays a string), and `!pip ...` into
-    get_ipython().system(...); ordinary Python is left as it is. The CLI then
-    compiles and runs the result with a get_ipython() whose magics do nothing
-    (see the runner in _run_inline_unit_tests), so a student's %timeit or
-    !pip line neither breaks the module nor hides the Python around it.
-    Without IPython the cell is returned unchanged.
+    get_ipython().system(...); the rest of the cell stays Python, apart from
+    small fixes Jupyter also makes (e.g. a cell that is all indented is
+    dedented). The CLI runs the result with a get_ipython() stub (see the
+    runner in _run_inline_unit_tests): %time, %timeit and %%capture run their
+    code once, every other magic and !shell line does nothing. So a student's
+    %timeit or !pip line neither breaks the module nor hides the Python around
+    it. Without IPython the cell is returned unchanged.
     """
     try:
         from IPython.core.inputtransformer2 import TransformerManager
@@ -1349,11 +1351,25 @@ seen = set()
 # stdin then hits EOF, so a stray input() in the notebook can't hang the run.
 code = sys.stdin.buffer.read().decode('utf-8')
 # Magics and !shell lines arrive as get_ipython().run_line_magic(...) and the
-# like (see cell_as_python); outside Jupyter they do nothing.
+# like (see cell_as_python). %time, %timeit and %%capture run the student's
+# code in Jupyter, so it runs here once; every other magic does nothing.
+ns = {'__name__': '__main__'}
+def _run_once(source):
+    try:
+        exec(compile(source, str(p), 'exec'), ns)
+    except SyntaxError:  # options such as `%timeit -n 10 f()`: skip the timing
+        pass
 class _QuietShell:
+    def run_line_magic(self, name, line, *args, **kwargs):
+        if name in ('time', 'timeit'):
+            _run_once(line)
+    def run_cell_magic(self, name, line, cell, *args, **kwargs):
+        if name in ('time', 'timeit', 'capture'):
+            _run_once(cell)
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
 _shell = _QuietShell()
+ns['get_ipython'] = lambda: _shell
 def record_test(frame, event, arg):
     if event == 'call' and frame.f_code.co_filename == str(p):
         seen.add(frame.f_code.co_name)
@@ -1363,7 +1379,7 @@ import linecache
 linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
 sys.setprofile(record_test)
 try:
-    exec(compile(code, str(p), 'exec'), {'__name__': '__main__', 'get_ipython': lambda: _shell})
+    exec(compile(code, str(p), 'exec'), ns)
 except BaseException as exc:
     import traceback
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == str(p)]
