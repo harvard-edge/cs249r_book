@@ -1338,27 +1338,40 @@ class ModuleWorkflowCommand(BaseCommand):
         env['PYTHONIOENCODING'] = 'utf-8'
 
         runner = """
-import json, sys
+import json, linecache, re, sys
 from pathlib import Path
 p = Path(sys.argv[1])  # the notebook: used as the filename in tracebacks
+MAGIC = str(p) + ' (magic)'  # filename for code run inside %time, %%capture, ...
+OURS = (str(p), MAGIC)
 expected = set(json.loads(sys.argv[2]))
 seen = set()
 # notebook_code(), sent as UTF-8 bytes whatever this process's stdin encoding;
 # stdin then hits EOF, so a stray input() in the notebook can't hang the run.
 code = sys.stdin.buffer.read().decode('utf-8')
+
 # Magics and !shell lines arrive as get_ipython().run_line_magic(...) and the
-# like (see cell_as_python). %time, %timeit and %%capture run the student's
-# code in Jupyter, so it runs here once; every other magic does nothing.
+# like (see cell_as_python). In Jupyter %time, %timeit and %%capture run the
+# student's code, so it runs here once (timing options such as -n 10 dropped).
+# Every other magic and !shell line does nothing.
 ns = {'__name__': '__main__'}
+TIMEIT_OPTIONS = re.compile(r'^(?:\\s*-(?:[nrp]\\s*\\d+|[tcqo]))+\\s+')
 def _run_once(source):
-    try:
-        exec(compile(source, str(p), 'exec'), ns)
-    except SyntaxError:  # options such as `%timeit -n 10 f()`: skip the timing
+    try:  # a magic's code can hold magics too
+        from IPython.core.inputtransformer2 import TransformerManager
+        source = TransformerManager().transform_cell(source)
+    except ImportError:
         pass
+    try:
+        compiled = compile(source, MAGIC, 'exec')
+    except SyntaxError:  # say so: silently skipping it could hide a failing test
+        print(f"⚠️  Could not run outside Jupyter, skipped: {source.strip()[:60]}", flush=True)
+        return
+    linecache.cache[MAGIC] = (len(source), None, source.splitlines(True), MAGIC)
+    exec(compiled, ns)
 class _QuietShell:
     def run_line_magic(self, name, line, *args, **kwargs):
         if name in ('time', 'timeit'):
-            _run_once(line)
+            _run_once(TIMEIT_OPTIONS.sub('', line))
     def run_cell_magic(self, name, line, cell, *args, **kwargs):
         if name in ('time', 'timeit', 'capture'):
             _run_once(cell)
@@ -1366,19 +1379,19 @@ class _QuietShell:
         return lambda *args, **kwargs: None
 _shell = _QuietShell()
 ns['get_ipython'] = lambda: _shell
+
 def record_test(frame, event, arg):
-    if event == 'call' and frame.f_code.co_filename == str(p):
+    if event == 'call' and frame.f_code.co_filename in OURS:
         seen.add(frame.f_code.co_name)
 # Tracebacks read source lines by filename; without this they quote lines of
 # the raw .ipynb JSON, not the student's code.
-import linecache
 linecache.cache[str(p)] = (len(code), None, code.splitlines(True), str(p))
 sys.setprofile(record_test)
 try:
     exec(compile(code, str(p), 'exec'), ns)
 except BaseException as exc:
     import traceback
-    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == str(p)]
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename in OURS]
     test = next((f.name for f in reversed(frames) if f.name.startswith('test_')), None)
     line = frames[-1].line.strip() if frames and frames[-1].line else ''
     reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
