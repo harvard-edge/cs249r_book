@@ -15,6 +15,7 @@ add the state here first, watch it fail, then fix it.
 import json
 import os
 import re
+import shutil
 import sys
 
 import pytest
@@ -117,6 +118,13 @@ def test_m2_module_list_json_is_valid(fresh):
     assert result.code == 0, result
     data = json.loads(result.out)
     assert [entry["number"] for entry in data] == [f"{n:02d}" for n in range(1, 21)], result
+    assert {entry["status"] for entry in data} == {"not_started"}, result
+
+
+def test_m8_module_list_json_reports_only_what_was_completed(completed):
+    result = completed.tito("module", "list", "--json")
+    status = {entry["number"]: entry["status"] for entry in json.loads(result.out)}
+    assert status["01"] == "completed" and status["02"] == "not_started", result
 
 
 def test_m2_status_points_at_module_01(fresh):
@@ -192,11 +200,14 @@ def test_m6_syntax_error_in_course_source_is_not_blamed_on_the_student(started):
 
 
 def test_m6_notebook_magics_do_not_break_completion(started):
-    """Students add %timeit / !pip cells; they are not Python but must not fail the module."""
+    """Students add %timeit / !pip cells; tito runs the Python around them, not the magics."""
     started.add_code_cell("%timeit Tensor([1, 2]) + Tensor([3, 4])\n!echo hello")
     marker = started.base / "writefile-ran.txt"
-    started.add_code_cell(f"%%writefile {marker}\nthis cell is skipped, never run")
+    # A %%writefile body is text to write, not code to run, even when it is valid Python.
+    started.add_code_cell(f"%%writefile {started.base / 'out.py'}\nopen(r'{marker}', 'w').write('ran')")
     started.add_code_cell('note = """\n!not a shell line, just text\n"""\nassert note.startswith("\\n!")')
+    started.add_code_cell("mixed = 41\n%timeit pass\nmixed += 1")  # Python and a magic in one cell
+    started.add_code_cell("assert mixed == 42")
     result = started.tito("module", "complete", "01")
     assert result.code == 0, result
     assert "01" in _recorded(started)
@@ -204,10 +215,20 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     assert_clean(result)
 
 
+def test_m6_python_next_to_a_magic_still_runs(started):
+    started.add_code_cell("%timeit pass\nassert False, 'the Python in this cell ran'")
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "the Python in this cell ran" in result.out, result
+    assert_clean(result, allow_traceback=True)
+
+
 def test_m6_non_ascii_student_code_survives_a_non_utf8_terminal(started):
+    """A strict cp1252 terminal: neither tito's emoji nor the student's é may crash anything."""
     started.add_code_cell('assert "é" == chr(233)')
-    result = started.tito("module", "complete", "01", extra_env={"PYTHONIOENCODING": "cp1252:replace"})
+    result = started.tito("module", "complete", "01", extra_env={"PYTHONIOENCODING": "cp1252"})
     assert result.code == 0, result
+    assert "01" in _recorded(started)
 
 
 def test_m7_complete_with_locked_test_removed_is_refused(started):
@@ -311,6 +332,7 @@ def test_m14_reset_keep_progress_then_following_healths_advice_recovers(complete
     reset = completed.tito("system", "reset", "--force", "--keep-progress")
     assert reset.code == 0, reset
     assert "01" in _recorded(completed), "--keep-progress lost the record"
+    assert "tito module start 01" in reset.out and "complete --all" not in reset.out, reset
     assert_clean(reset)
 
     health = completed.tito("system", "health")
@@ -327,8 +349,7 @@ def test_m14_reset_keep_progress_then_following_healths_advice_recovers(complete
 
 
 @pytest.mark.parametrize("content", [
-    "{not json", "[]", '{"completed_modules": 1}', '{"completed_modules": [null, {}]}',
-    '{"completed_modules": ["01"], "started_modules": [2]}',
+    "{not json", "[]", '{"completed_modules": 1}', '{"started_modules": "02"}',
 ])
 def test_m15_health_reports_a_corrupted_progress_file(completed, content):
     completed.progress_file.write_text(content, encoding="utf-8")
@@ -356,6 +377,34 @@ def test_m15_unknown_module_ids_in_progress_are_ignored(completed):
     result = completed.tito("system", "health")
     assert result.code == 0, result
     assert "1/20" in result.out.replace(" ", ""), result
+    assert_clean(result)
+
+
+@pytest.mark.parametrize("record", [
+    {"completed_modules": ["01", "99", "\u00b2"]},                     # unknown ids
+    {"completed_modules": ["1"]},                                        # short form
+    {"completed_modules": ["01_tensor", "01"], "last_worked": "01_tensor"},  # folder form, duplicate
+    {"completed_modules": ["01"], "last_worked": 42, "last_completed": "nope"},
+    {"completed_modules": ["01", None, {}], "started_modules": [2]},  # junk entries are dropped
+])
+def test_m15_every_command_reads_a_messy_record_the_same_way(completed, record):
+    """health, status, start and complete must agree on what is done, and none may crash."""
+    completed.progress_file.write_text(json.dumps(record), encoding="utf-8")
+    for args in (("system", "health"), ("module", "status"), ("module", "start", "02", "--no-jupyter")):
+        result = completed.tito(*args)
+        assert result.code == 0, result
+        assert_clean(result)
+    status = completed.tito("module", "status")
+    assert "1/20" in status.out.replace(" ", ""), status
+    assert _recorded(completed) == ["01"], "the saved record should be normalized"
+
+
+def test_m15_complete_with_no_module_and_a_bad_last_worked_is_a_clean_error(fresh):
+    fresh.progress_file.parent.mkdir(exist_ok=True)
+    fresh.progress_file.write_text('{"completed_modules": [], "last_worked": 42}', encoding="utf-8")
+    result = fresh.tito("module", "complete")
+    assert result.code != 0, result
+    assert "tito module start 01" in result.out, result
     assert_clean(result)
 
 
@@ -402,6 +451,14 @@ def test_m17_skip_tests_and_export_does_not_fake_completion(started):
     assert_clean(result)
 
 
+def test_m17_skip_export_without_an_export_stops_before_running_anything(started):
+    result = started.tito("module", "complete", "01", "--skip-export")
+    assert result.code != 0, result
+    assert "Not recording Module 01" in result.out, result
+    assert "Running Unit Tests" not in result.out, result
+    assert_clean(result)
+
+
 def test_m17_complete_all_with_both_skips_does_not_fake_completion(started):
     result = started.tito("module", "complete", "--all", "--skip-tests", "--skip-export")
     assert result.code != 0, result
@@ -409,19 +466,53 @@ def test_m17_complete_all_with_both_skips_does_not_fake_completion(started):
     assert_clean(result)
 
 
-@pytest.mark.parametrize("broken", ["empty", "comments", "syntax", "directory"])
+UNUSABLE_EXPORTS = {
+    "empty": "", "comments": "# nothing here\n", "syntax": "def (:\n",
+    "return outside a function": "return 1\n", "no definitions": "__all__ = []\n",
+    "docstring only": '"""Nothing yet."""\n',
+}
+
+
+@pytest.mark.parametrize("broken", [*UNUSABLE_EXPORTS, "directory"])
 def test_m17_skip_export_with_an_unusable_export_is_refused(started, broken):
     export = started.export()
     if broken == "directory":
         export.mkdir()
     else:
-        export.write_text({"empty": "", "comments": "# nothing here\n", "syntax": "def (:\n"}[broken],
-                          encoding="utf-8")
+        export.write_text(UNUSABLE_EXPORTS[broken], encoding="utf-8")
     result = started.tito("module", "complete", "01", "--skip-tests", "--skip-export")
     assert result.code != 0, result
     assert "Not recording Module 01" in result.out, result
     assert _recorded(started) == []
     assert_clean(result)
+
+
+def test_m17_complete_all_keeps_the_module_order(completed):
+    """--all must not record Module 02 while Module 01 is not complete."""
+    assert completed.tito("module", "start", "02", "--no-jupyter").code == 0
+    shutil.rmtree(completed.notebook().parent)  # Module 01's notebook is gone...
+    completed.progress_file.write_text('{"completed_modules": []}', encoding="utf-8")  # ...and unrecorded
+    result = completed.tito("module", "complete", "--all")
+    assert result.code != 0, result
+    assert "complete Module 01 first" in result.out, result
+    assert _recorded(completed) == []
+    assert_clean(result)
+
+
+def test_m17_complete_all_with_nothing_to_complete_says_so(fresh):
+    result = fresh.tito("module", "complete", "--all")
+    assert result.code != 0, result
+    assert "tito module start 01" in result.out, result
+    assert_clean(result)
+
+
+def test_m17_complete_all_names_the_failing_test(started):
+    started.edit_notebook("        return a + b\n        ### END SOLUTION",
+                          "        return a - b\n        ### END SOLUTION")
+    result = started.tito("module", "complete", "--all")
+    assert result.code != 0, result
+    assert "test_unit_arithmetic_operations" in result.out, result
+    assert_clean(result, allow_traceback=True)
 
 
 def test_m18_package_reset_keeps_hand_written_files(completed):
@@ -443,6 +534,37 @@ def test_m18_package_reset_ignores_an_edited_export_target(completed):
     assert (completed.root / "tinytorch" / "models" / "transformer.py").exists(), \
         "package reset deleted the hand-maintained reference model"
     assert not completed.export().exists(), "the generated export should still be removed"
+    assert_clean(result)
+
+
+def test_m18_system_reset_removes_every_generated_file(completed):
+    from tito.commands.export_utils import SOURCE_MAPPINGS, export_file_path
+
+    for parts in SOURCE_MAPPINGS:  # as if every module had been completed
+        path = export_file_path(".".join(parts), completed.root / "tinytorch")
+        if not path.exists():
+            path.write_text("def placeholder():\n    pass\n", encoding="utf-8")
+    result = completed.tito("system", "reset", "--force")
+    assert result.code == 0, result
+    left = [parts for parts in SOURCE_MAPPINGS
+            if export_file_path(".".join(parts), completed.root / "tinytorch").exists()]
+    assert left == [], f"system reset left generated files: {left}"
+    assert (completed.root / "tinytorch" / "models" / "transformer.py").exists()
+    assert_clean(result)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs POSIX directory permissions that apply to this user")
+def test_m18_package_reset_that_cannot_delete_says_so(completed):
+    core = completed.export().parent
+    core.chmod(0o555)
+    try:
+        result = completed.tito("package", "reset", "--force", "package")
+    finally:
+        core.chmod(0o755)
+    assert result.code != 0, result
+    assert "could not be removed" in result.out, result
+    assert completed.export().exists()
     assert_clean(result)
 
 

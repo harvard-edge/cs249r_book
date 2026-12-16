@@ -447,9 +447,12 @@ def test_generated_file_list_matches_every_default_exp_in_src():
     """SOURCE_MAPPINGS is what reset deletes; a module added to src/ must be added there."""
     from tito.commands.export_utils import SOURCE_MAPPINGS, discover_modules, get_export_target
 
-    src = Path(__file__).parent.parent.parent / "src"
+    root = Path(__file__).parent.parent.parent
+    src = root / "src"
     targets = {get_export_target(src / name) for name in discover_modules(src)} - {"unknown"}
     assert targets == {".".join(parts) for parts in SOURCE_MAPPINGS}
+    for parts, source in SOURCE_MAPPINGS.items():  # each entry names the file that exports it
+        assert get_export_target((root / source).parent) == ".".join(parts), source
 
 
 def test_same_interpreter_tells_a_venv_from_its_base_python(tmp_path):
@@ -467,3 +470,5 @@ def test_same_interpreter_tells_a_venv_from_its_base_python(tmp_path):
     (venv_bin / "python").write_text("", encoding="utf-8")
     assert not same_interpreter(str(venv_bin / "python3"), str(base_bin / "python3"))
     assert same_interpreter(str(venv_bin / "python3"), str(venv_bin / "python"))
+    # A kernel pointing at an interpreter that no longer exists can't start.
+    assert not same_interpreter(str(venv_bin / "python3.99"), str(venv_bin / "python"))
