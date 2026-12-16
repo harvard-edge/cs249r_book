@@ -94,10 +94,17 @@ def test_book_links_are_explicit_candidates_not_coverage(landscape):
     assert "source_hash" in field["book_links"][0]
     # Neither identical words nor an existing related node creates another link.
     assert len(field["book_links"]) == 1
+    held = load_field(root, book, passage_available=lambda url: False)
+    assert held["book_links"] == []
+    assert held["summary"]["linked_concepts"] == 0
+    assert held["relationships"] == field["relationships"]
+    assert load_field(root, book, passage_available=lambda url: True) == field
     link["depth"] = "adequate"
     path.write_text(yaml.safe_dump(dict(schema_version=1, links=[link])))
     with pytest.raises(ConceptGraphError, match="certify coverage"):
         load_field(root, book)
+    with pytest.raises(ConceptGraphError, match="certify coverage"):
+        load_field(root, book, passage_available=lambda url: False)
     link.update(depth="not-assessed", relation="same-concept")
     path.write_text(yaml.safe_dump(dict(schema_version=1, links=[link])))
     with pytest.raises(ConceptGraphError, match="conceptual equivalence"):
@@ -198,3 +205,22 @@ def test_taxonomy_yaml_rejects_aliases(tmp_path):
         load_taxonomy_yaml(path)
     path.write_text("a: [x, y]\nb: [x, y]\n")
     assert load_taxonomy_yaml(path) == {"a": ["x", "y"], "b": ["x", "y"]}
+
+
+def test_public_release_uses_only_deployed_chapter_anchors(tmp_path):
+    from mlsys_taxonomy.book.published import PublishedChapters
+
+    chapter = tmp_path / "vol1/01_intro/intro.html"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_text('<h2 id="sec-intro">Scope</h2><a name="old-id"></a>')
+    prefix = "https://mlsysbook.ai/vol1/01_intro/intro.html#"
+    deployed = PublishedChapters(tmp_path)
+    assert deployed(prefix + "sec-intro")
+    assert deployed(prefix + "old-id")
+    assert not deployed(prefix + "sec-new")
+    chapter.write_text('<h2 id="sec-new">New</h2>')
+    assert PublishedChapters(tmp_path)(prefix + "sec-new")
+    with pytest.raises(ConceptGraphError, match="missing"):
+        deployed("https://mlsysbook.ai/vol1/other/other.html#sec-x")
+    with pytest.raises(ConceptGraphError, match="Invalid"):
+        deployed("https://mlsysbook.ai/%2E%2E/other.html#sec-x")

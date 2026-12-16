@@ -84,6 +84,21 @@ This correction path replaces mandatory model-family agreement with accountable 
 
 Reviewer counts and admission thresholds are project policies, not requirements imposed by ANSI/NISO, ISO, or W3C. Human domain review and indexing trials remain necessary evidence for a reviewed release.
 
+### What the evidence counts mean
+
+Use these counts to select entries for inspection. To decide whether a chapter teaches a concept, read the cited section and the chapter's teaching claim. A word match alone cannot answer that question.
+
+| Download field | Counting unit | What to check |
+|---|---|---|
+| `corpus_chapters` | Distinct chapter sources declared in the four volumes whose text contains a preferred label or search term | Homonyms and passing mentions can inflate the count. Paraphrases and unusual notation can escape detection. |
+| `literary` | Covered topics in comparison lists outside MLSysBook | Several topics can come from the same source. A topic link is weaker than direct support for a definition. |
+| `organizational` | Covered book topics and links to specific teaching passages | A topic and a passage may describe the same lesson. |
+| `user_proxy` | StaffML question files tagged with the concept ID | Tags describe editorial indexing. Reader search behavior requires separate observation. |
+
+The chapter matcher skips YAML headers, fenced code, and selected markup. It matches within paragraphs, preserves case for short terms, acronyms, and mixed-case names such as ZeRO, and distinguishes `pass@k` from `pass^k` in the book's notation. Search aliases can retrieve an entry even if their equivalence has yet to be assessed. The counts have different units and should never be summed into a quality score.
+
+Run `python3 binder/tools/audit/inventory_taxonomy.py OUTPUT.json` to trace each count to its records under `concepts[].warrant_records`. The named coverage topics use one-based positions in the frozen source lists. The separate `assignment_review` section rechecks only the files covered by earlier boundary decisions.
+
 ## Historical study and evidence recovery
 
 The records in `taxonomy/method-study/` preserve the earlier method study and its reported results. Public end-to-end replication of that study remains unavailable: raw judgments and portions of the workflow are maintainer-local, and the published summaries do not establish the claimed isolation, preregistration, or execution history. The historical metrics are not used here as verified evidence of publication readiness or procedure repeatability.
@@ -105,14 +120,14 @@ The declared baseline is ANSI/NISO Z39.19-2005 (R2010), ISO 25964-1:2011, ISO 25
 | Concept and label separation | Concepts have identifiers; labels and entry terms are lexical fields | Legacy retrieval terms do not assert equivalence; explicit term decisions distinguish synonyms, narrower meanings, and implementations |
 | Hierarchy and association | Browsing collections are separate from specialization and other relations | Graph checks cannot prove that each specialization is semantically sound |
 | SKOS interchange | Labels, collections, hierarchy, and associations are exported; conditional engineering relations retain wording and conditions in statement records | Successful parsing and integrity tests establish only the properties they check; this is not a complete conformance certification |
-| External mappings | ISO 25964-2 informs the proposed crosswalk procedure | No external equivalence is asserted merely because two labels look alike; crosswalk work remains outstanding |
+| External mappings | ISO 25964-2 informs the proposed crosswalk procedure | No external equivalence is asserted merely because two labels look alike; a trial mapping awaits independent review |
 | User testing | Coverage and agreement commands recompute recorded judgments | Historical model judgments are not human indexing or usability evidence |
 
 [The standards source check](reviews/standards-check.md) records what was actually inspected. Selected passages of the official NISO text were read. Public ISO catalog descriptions were checked; the complete normative ISO texts were not inspected. Earlier clause attributions in historical provenance remain historical claims until verified. SKOS supplies a representation, not a guarantee of subject correctness.
 
-For a future external mapping, record both vocabulary versions, source and target identifiers, mapping type, evidence, reviewer, and disposition. Check definitions and scope before choosing exact, close, broader, narrower, or related mapping. Review mappings again when either vocabulary changes. This is the project's proposed implementation of interoperability guidance, not a completed ISO audit.
+The [MeSH comparison](reviews/adoption.md) records candidate mappings and counterexamples. For each external mapping, record both vocabulary versions, source and target identifiers, mapping type, evidence, reviewer, and disposition. Check definitions and scope before choosing exact, close, broader, narrower, or related mapping. Review mappings again when either vocabulary changes. This is the project's proposed implementation of interoperability guidance, not a completed ISO audit.
 
-The [editorial dispositions](reviews/dispositions.md) record compound-entry decisions, typed search terms, withdrawn unsupported relationships, and remaining evidence limits. The [inventory](reviews/inventory.json) distinguishes targeted review from mechanical checks across the vocabulary. The [human-review protocol](reviews/human-review.md) is prepared; it does not report participant results.
+The [editorial dispositions](reviews/dispositions.md) record compound-entry decisions, typed search terms, withdrawn unsupported relationships, and remaining evidence limits. The [historical inventory](reviews/inventory.json) describes an earlier revision. Follow the [human-review protocol](reviews/human-review.md) to freeze a new inventory and record the scope of independent judgments.
 
 ## Publication and maintenance decisions
 

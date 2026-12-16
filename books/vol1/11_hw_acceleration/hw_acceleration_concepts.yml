@@ -19,14 +19,13 @@ concept_map:
     - Reduced-precision and sparse datapaths
     - Fusion limits on accelerators
     - Irregular memory access
+    - Memory-aware tensor layouts and coalescing
   claims:
     Irregular memory access: Irregular access degrades throughput through three distinct mechanisms, low useful
       bytes per transaction, dependent address chains that limit requests in flight, and load imbalance across
       units, each with a different remedy, so cache hit rate alone cannot diagnose it.
-    Accelerator anatomy: Every ML accelerator is matrix, vector, and special-function units beside on-chip memory,
-      a wide off-chip path, and a host link, and it wins by spending on dense arithmetic and local storage the transistors
-      a CPU spends on speculation and coherence, which pays only when the workload exposes the supported operation,
-      precision, and parallelism.
+    Accelerator anatomy: ML accelerators devote silicon to specialized arithmetic and local storage, so their advantage depends
+      on how well the workload matches the available units, supported precisions, memory paths, and parallelism.
     Matching primitives to execution units: Learned layers reduce to element-wise vector work, matrix multiply,
       and special functions, and each maps to the unit whose reuse matches it, so routing a primitive to the wrong
       unit collapses throughput to a fraction of peak.
@@ -43,9 +42,8 @@ concept_map:
       intensity, the ridge point (peak over bandwidth) marks where a kernel turns compute-bound, and intensity depends
       on implementation and batch, so the roofline bounds performance while profiling names the mechanism below
       the bound.
-    Stationary dataflows: Every matmul operand is reused along a different loop and local storage can hold only
-      one cheaply, so the loop order decides which operand stays (weight-, output-, or input-stationary) and two
-      identical schedules can differ many-fold in traffic.
+    Stationary dataflows: The loop order determines which weights, inputs, or partial sums stay in local storage, so different
+      schedules for the same matrix multiplication can generate widely different memory traffic.
     Tiling: Tiling partitions an operation into blocks that fit a fast memory tier so each block is reused before
       eviction, with tile size bounded by every live buffer and dimensions off the tile grid paying a fringe penalty.
     Compilers and runtimes: ML compilers apply graph rewrites, kernel selection, memory planning by liveness, and
@@ -54,16 +52,18 @@ concept_map:
     Heterogeneous SoCs and CMOS power: Phone and embedded chips put CPU, GPU, DSP, and NPU on one shared memory
       system under a few-watt envelope managed by DVFS, where dynamic power scales roughly as frequency cubed, which
       is why accelerators favor wide arrays at moderate clocks.
-    Choosing an accelerator: No datasheet chooses a machine because the limiting resource belongs to the workload
-      on that machine, so cost and energy are divided by throughput delivered on the limiting resource, not by advertised
-      peak.
+    Choosing an accelerator: Divide average power and cost per unit time by completed requests per second over the same interval
+      to obtain joules and cost per request. The workload determines the limiting resource and the sustained
+      rate.
     Multi-chip scaling within a node: Past one accelerator each added boundary lowers bandwidth and raises latency,
       so partitioning pays only when saved compute exceeds exposed communication (awareness in Vol I).
-    Reduced-precision and sparse datapaths: Narrower formats help twice, fewer bytes per operand and more multiply-accumulate
-      units per area, but only on a supported kernel with a wide accumulator, and 2:4 sparse units stream compressed
-      weights plus position metadata for an advertised 2x.
+    Reduced-precision and sparse datapaths: Narrower operands reduce traffic and multiplier area, wider accumulators help preserve accuracy,
+      and supported sparse matrix units use position metadata to skip products with pruned weights.
     Fusion limits on accelerators: Fusion on an accelerator is limited by register pressure, occupancy, and reductions,
       so a fused kernel that holds intermediates on chip trades on-chip capacity for removed memory traffic.
+    Memory-aware tensor layouts and coalescing: Physical tensor ordering (such as channels-last NHWC versus
+      channels-first NCHW) must match the accelerator's memory transaction granularity and matrix-unit reduction
+      axis so warps coalesce loads instead of paying uncoalesced stalls or runtime transpose traffic.
   previews:
     - concept: Benchmark granularity
       owner: 12_benchmarking
@@ -195,6 +195,13 @@ concept_map:
     - ML compilation pipeline
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why might faster arithmetic leave GPT-2 decoding almost unchanged for a single request?'
+      links:
+        - relationship: rel.arithmetic-intensity.roofline
+          section: sec-hardware-acceleration-optimization-intensity-regime-cb3a
+          quote: 'batch-1 or small-batch LLM decode often retains low weight reuse and low arithmetic intensity'
+          context: 'With little weight reuse, decoding falls below the ridge point and memory bandwidth limits how quickly the accelerator can generate tokens.'
     concepts:
     - id: vol1.hardware.transfer
       label: Operand transfer time
@@ -209,28 +216,28 @@ concept_map:
         Faster operand delivery cannot remove this bound.
       section: sec-hardware-acceleration-roofline-model-3e1a
     - id: vol1.hardware.bandwidth
-      label: Memory bandwidth
+      label_from: mlsys.memory-bandwidth
       teaches: Operand-supply hierarchy
       summary: Bandwidth limits the rate at which an accelerator receives operands from a given memory level.
         The relevant level depends on data placement and reuse.
       section: sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0
     - id: vol1.hardware.intensity
-      label: Arithmetic intensity
+      label_from: mlsys.arithmetic-intensity
       teaches: Roofline and ridge point
       summary: Operations per byte moved identifies the compute-versus-bandwidth regime. A suitable batch
         can reuse weights and raise this ratio.
       section: sec-hardware-acceleration-roofline-model-3e1a
     - id: vol1.hardware.tiling
-      label: Tiling
+      label_from: mlsys.tiling
       teaches: Tiling
       summary: Partitioning operations so operand blocks can be reused in local memory rather than repeatedly
         fetched from off-chip memory.
-      section: sec-hardware-acceleration-tiling-fundamentals-e9e6
+      section: sec-hardware-acceleration-performance-benefits-tiling-e7bd
     - id: vol1.hardware.reuse
       label: Operand reuse
       teaches: Stationary dataflows
       summary: Using a locally retained operand for multiple arithmetic operations before fetching it again.
-      section: sec-hardware-acceleration-matrix-operations-neural-networks-527a
+      section: sec-hardware-acceleration-matrix-operations-508d
     - id: vol1.hardware.amdahl
       label: Accelerated fraction
       teaches: Amdahl's law
@@ -312,7 +319,7 @@ concept_map:
       conditions: Reuse is constrained by tensor shapes and on-chip memory capacity.
       status: draft
       evidence:
-        section: sec-hardware-acceleration-matrix-operations-neural-networks-527a
+        section: sec-hardware-acceleration-matrix-operations-508d
         quote: Batch size, sequence length, channel count, and tiling determine whether operands are reused
           locally or repeatedly fetched from memory.
     - id: vol1.field.relation-31
@@ -357,10 +364,9 @@ concept_map:
       evidence:
       - chapter: 11_hw_acceleration
         concept: Accelerator anatomy
-        quote: Every ML accelerator is matrix, vector, and special-function units beside on-chip memory, a wide
-          off-chip path, and a host link, and it wins by spending on dense arithmetic and local storage the transistors
-          a CPU spends on speculation and coherence, which pays only when the workload exposes the supported
-          operation, precision, and parallelism.
+        quote: ML accelerators devote silicon to specialized arithmetic and local storage, so their advantage
+          depends on how well the workload matches the available units, supported precisions, memory paths,
+          and parallelism.
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
         quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and

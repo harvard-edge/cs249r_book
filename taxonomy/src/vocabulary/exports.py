@@ -11,14 +11,15 @@ controlled relations.
 from __future__ import annotations
 
 import csv
+from hashlib import sha256
 import io
 import json
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
-from ..concept_graph import PAGE_URL, SITE_DIR
+from ..common import PAGE_URL, SITE_DIR
 from ..field_graph import load_taxonomy_yaml
-from ..taxonomy_warrant import compute_warrant
+from ..evaluation.warrant import compute_warrant
 from .schema import SCHEMA_REL_PATH
 
 NAME = "ML Systems Taxonomy"
@@ -99,7 +100,7 @@ def staffml_labels_payload(framework: dict, field: dict) -> dict:
     }
 
 
-def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, bytes]:
+def release_artifacts(root: Path, framework: dict, field: dict, *, portable: bool = False) -> dict[Path, bytes]:
     """Generate the public release downloads (`taxonomy/downloads/*`) and StaffML labels bundle (`staffml/app/src/data/mlsys-taxonomy.json`).
 
     Validates both compiled JSON documents (`TaxonomyReleaseDocument` and `StaffMLLabelsDocument`)
@@ -125,7 +126,15 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     relationships = field.get("relationships", [])
     relations = field.get("relations", [])
     warrant = compute_warrant(root, field["concepts"], field.get("book_links", []))
-    citation = (f"{AUTHOR}. {NAME}, version {version}. Machine Learning Systems, {YEAR}. {PAGE_URL}")
+    if portable:
+        # The field edition can count checklist entries. The two other
+        # collections are outside its inputs, so zero would be misleading.
+        for counts in warrant.values():
+            del counts["corpus_chapters"], counts["user_proxy"]
+    # Draft amendments can share a version. Cite the actual vocabulary bytes.
+    digest = sha256((root / SITE_DIR / "taxonomy.yml").read_bytes()).hexdigest()
+    revision = f"urn:sha256:{digest}"
+    citation = f"{AUTHOR}. {NAME}, version {version}. Machine Learning Systems, {YEAR}. {revision} {PAGE_URL}"
     status_val = str(framework.get("status", ""))
     is_draft = status_val == "editorial-draft" or str(version).endswith("-draft")
     is_rc = not is_draft and (status_val == "release-candidate" or "-rc" in str(version))
@@ -135,6 +144,11 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
         base_note = "Release candidate under external governance review; not yet a normative release."
     else:
         base_note = "Externally governed normative release of the ML Systems Taxonomy."
+    if portable:
+        base_note += (
+            " Standalone edition. Evidence counts cover checklists only. "
+            "The manuscript, passage links and StaffML questions are excluded."
+        )
     meta = {
         "name": NAME,
         "version": version,
@@ -142,15 +156,40 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
         "url": PAGE_URL,
         "license": LICENSE,
         "citation": citation,
-        "note": base_note,
+        "content_revision": revision,
+        "note": f"{base_note} Source YAML SHA-256: {digest}.",
     }
+
+    provenance_path = root / "taxonomy/provenance.yml"
+    term_records = load_taxonomy_yaml(provenance_path).get("concepts", {}) if provenance_path.exists() else {}
+
+    def reviewed_terms(concept):
+        decisions = term_records.get(concept["id"], {}).get("entry_term_decisions", {})
+        public = ("kind", "rationale", "see_also")
+        return [
+            {"term": term, **{k: decisions[term][k] for k in public if k in decisions[term]}}
+            for term in concept.get("aliases", []) if term in decisions
+        ]
+
+    # Callers may supply either authored records or the enriched field graph.
+    # The latter already includes inherited references and their original scope.
+    family_readings = {f["id"]: f["references"] for f in field.get("families", [])}
+
+    def reading_fields(concept):
+        inherited = family_readings.get(concept.get("family"), [])
+        scope = "concept" if "references" in concept else "family"
+        return {"references": concept.get("references", inherited),
+                "reading_scope": concept.get("reading_scope", scope)}
 
     # JSON: the whole outline plus concepts and typed relationships.
     document = {**meta,
                 "tagging_rules": framework.get("tagging_rules", []),
                 "placement_examples": framework.get("placement_examples", []),
                 "groups": outline["groups"],
+                "readings": field.get("sources", []),
                 "concepts": [{"id": c["id"], "label": c["label"], "aliases": c.get("aliases", []), "definition": c["definition"],
+                              "reviewed_terms": reviewed_terms(c),
+                              **reading_fields(c),
                               "background": c.get("scope") == "background", "home": home[c["id"]][2]["code"] if c["id"] in home else "",
                               "home_id": home[c["id"]][2]["id"] if c["id"] in home else "",
                               **({"added_in": c["added_in"]} if c.get("added_in") else {}),
@@ -165,26 +204,29 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
                 "retired": field.get("retired", []),
                 "guides": framework.get("guides", {"roles": [], "symptoms": [], "learning_paths": []})}
 
-    # CSV: one row per subject (the outline) and one row per concept (the glossary).
+    # Append stable join keys after the existing columns for positional readers.
+    id_headers = ["subject_id", "area_id", "group_id", "version", "content_revision"]
     subjects = io.StringIO(newline="")
     writer = csv.writer(subjects, lineterminator="\n")
-    writer.writerow(["code", "group", "area", "subject", "definition", "concepts", "concept_ids", "taught_in"])
+    writer.writerow(["code", "group", "area", "subject", "definition", "concepts", "concept_ids", "taught_in", *id_headers])
     for group in outline["groups"]:
         for area in group["areas"]:
             for s in area["subjects"]:
                 writer.writerow([s["code"], group["label"], area["label"], s["label"], s["definition"],
                                  "; ".join(concepts[c]["label"] for c in s["concepts"]), "; ".join(s["concepts"]),
-                                 "; ".join(f'{t["volume"]}: {t["chapter"]}' for t in s["taught_in"])])
+                                 "; ".join(f'{t["volume"]}: {t["chapter"]}' for t in s["taught_in"]),
+                                 s["id"], area["id"], group["id"], version, revision])
     glossary = io.StringIO(newline="")
     writer = csv.writer(glossary, lineterminator="\n")
     writer.writerow(["id", "term", "aliases", "definition", "subject_code", "subject", "area", "group", "background", "taught_in",
-                     "added_in", "literary_warrant", "corpus_chapters", "organizational_warrant", "user_warrant_proxy"])
+                     "added_in", "literary_warrant", "corpus_chapters", "organizational_warrant", "user_warrant_proxy", *id_headers])
     for c in sorted(field["concepts"], key=lambda c: c["label"].casefold()):
         group, area, subject = home.get(c["id"], ({"label": ""}, {"label": ""}, {"code": "", "label": ""}))
         writer.writerow([c["id"], c["label"], "; ".join(c.get("aliases", [])), c["definition"], subject["code"], subject["label"],
                          area["label"], group["label"], "yes" if c.get("scope") == "background" else "no",
                          "; ".join(sorted({f'{p["volume"]}: {p["chapter"]}' for p in passages.get(c["id"], [])})),
-                         c.get("added_in", ""), *(warrant[c["id"]][k] for k in ("literary", "corpus_chapters", "organizational", "user_proxy"))])
+                         c.get("added_in", ""), *(warrant[c["id"]].get(k, "") for k in ("literary", "corpus_chapters", "organizational", "user_proxy")),
+                         subject.get("id", ""), area.get("id", ""), group.get("id", ""), version, revision])
 
     # SKOS (Turtle).
     def lit(value):
@@ -205,7 +247,8 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     # associative because section 8.3.3.2 sends parts of multiple wholes to the associative relationship.
     relation_ttl = prefixes + [f"<{PAGE_URL}relation/> a owl:Ontology ;", f"  dct:title {lit(NAME + ' relations')} ;",
                                f'  owl:versionInfo "{version}" ;', f"  dct:creator {lit(AUTHOR)} ;",
-                               f"  dct:license <{LICENSE['url']}> ;", f"  owl:imports <http://www.w3.org/2004/02/skos/core> .", ""]
+                               f"  dct:license <{LICENSE['url']}> ;", f'  dct:identifier "{revision}" ;',
+                               "  owl:imports <http://www.w3.org/2004/02/skos/core> .", ""]
     for r in relations:
         parent = "skos:broader" if r["id"] == "specializes" else "skos:related"
         kinds = "owl:ObjectProperty, owl:SymmetricProperty" if r["id"] in SYMMETRIC_RELATIONS else "owl:ObjectProperty"
@@ -226,8 +269,9 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     top = [c["id"] for c in field["concepts"]
            if not any(r["source"] == c["id"] and r.get("relation") == "specializes" for r in relationships)]
     ttl = prefixes + [f"{scheme} a skos:ConceptScheme ;", f"  dct:title {lit(NAME)} ;", f'  owl:versionInfo "{version}" ;',
+                      f'  dct:identifier "{revision}" ;',
                       f"  dct:creator {lit(AUTHOR)} ;", f"  dct:license <{LICENSE['url']}> ;",
-                      f"  dct:description {lit(meta['note'])} ;", f"  dct:conformsTo <https://www.w3.org/TR/skos-reference/> ;",
+                      f"  dct:description {lit(meta['note'])} ;", "  dct:conformsTo <https://www.w3.org/TR/skos-reference/> ;",
                       f"  dct:requires <{PAGE_URL}relation/> ;",
                       "  skos:hasTopConcept " + ", ".join(iri("concept", c) for c in top) + " .", ""]
 
@@ -251,11 +295,8 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
                         f'  skos:notation "{s["code"]}" ;', *([f"  skos:scopeNote {lit(note)} ;"] if note else []),
                         f"  skos:definition {lit(s['definition'])}" + (" ;" if members else " ."),
                         *([f"  skos:member {members} ."] if members else []), ""]
-    provenance_path = root / "taxonomy/provenance.yml"
-    term_records = load_taxonomy_yaml(provenance_path).get("concepts", {}) if provenance_path.exists() else {}
     for c in field["concepts"]:
-        decisions = term_records.get(c["id"], {}).get("entry_term_decisions", {})
-        equivalent = [a for a in c.get("aliases", []) if decisions.get(a, {}).get("kind") in {"synonym", "acronym"}]
+        equivalent = [t["term"] for t in reviewed_terms(c) if t["kind"] in {"synonym", "acronym"}]
         lines = [f"{iri('concept', c['id'])} a skos:Concept ;", f"  skos:inScheme {scheme} ;",
                  f"  skos:prefLabel {lit(c['label'])} ;", *[f"  taxmeta:entryTerm {lit(a)} ;" for a in c.get("aliases", [])],
                  *[f"  skos:altLabel {lit(a)} ;" for a in equivalent],
@@ -295,14 +336,15 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
                 f"  skos:prefLabel {lit('Retired: ' + rid)} ;", f"  skos:historyNote {lit(r.get('reason', 'Retired.'))} .", ""]
 
     # GraphML for Gephi, yEd, Cytoscape desktop, and graph databases.
-    keys = [("label", "node"), ("home", "node"), ("subject", "node"), ("area", "node"), ("group", "node"), ("background", "node"),
+    keys = [("content_revision", "graph"), ("subject_id", "node"), ("label", "node"), ("home", "node"), ("subject", "node"), ("area", "node"), ("group", "node"), ("background", "node"),
             ("relation", "edge"), ("statement", "edge"), ("conditions", "edge")]
     graph = ['<?xml version="1.0" encoding="UTF-8"?>', '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
              *[f'  <key id="{k}" for="{scope}" attr.name="{k}" attr.type="string"/>' for k, scope in keys],
-             f'  <graph id="{xml_escape(NAME)} {xml_escape(version)}" edgedefault="directed">']
+             '  <graph id="mlsys-taxonomy" edgedefault="directed">',
+             f'    <data key="content_revision">{revision}</data>']
     for c in field["concepts"]:
         group, area, subject = home.get(c["id"], ({"label": ""}, {"label": ""}, {"code": "", "label": ""}))
-        data = {"label": c["label"], "home": subject["code"], "subject": subject["label"], "area": area["label"],
+        data = {"label": c["label"], "subject_id": subject.get("id", ""), "home": subject["code"], "subject": subject["label"], "area": area["label"],
                 "group": group["label"], "background": "yes" if c.get("scope") == "background" else "no"}
         graph.append(f'    <node id="{xml_escape(c["id"])}">' + "".join(f'<data key="{k}">{xml_escape(str(v))}</data>' for k, v in data.items()) + "</node>")
     for i, r in enumerate(relationships):
@@ -312,9 +354,9 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     graph += ["  </graph>", "</graphml>"]
 
     bib_status_note = "Editorial draft" if is_draft else ("Release candidate" if is_rc else "Normative release")
-    bib = (f"@misc{{mlsys_taxonomy_{version.replace('.', '_').replace('-', '_')},\n"
+    bib = (f"@misc{{mlsys_taxonomy_{version.replace('.', '_').replace('-', '_')}_{digest[:12]},\n"
            f"  author = {{{AUTHOR}}},\n  title = {{{NAME}}},\n  version = {{{version}}},\n  year = {{{YEAR}}},\n"
-           f"  howpublished = {{\\url{{{PAGE_URL}}}}},\n  note = {{{bib_status_note}. Licensed {LICENSE['name']}}}\n}}\n")
+           f"  howpublished = {{\\url{{{PAGE_URL}}}}},\n  note = {{{bib_status_note}. Licensed {LICENSE['name']}. {revision}}}\n}}\n")
 
     result = {out / "mlsys-taxonomy.json": (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode(),
               out / "mlsys-taxonomy-subjects.csv": subjects.getvalue().encode(),
@@ -326,13 +368,14 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
     result[out / "CITATION.cff"] = (
         "cff-version: 1.2.0\nmessage: If you use this taxonomy, please cite it using this metadata.\ntype: dataset\n"
         f'title: "{NAME}"\nversion: "{version}"\nauthors:\n  - family-names: Reddi\n    given-names: Vijay Janapa\n'
-        f'url: "{PAGE_URL}"\nlicense: CC-BY-4.0\n').encode()
+        f'url: "{PAGE_URL}"\nlicense: CC-BY-4.0\n'
+        f'identifiers:\n  - type: other\n    value: "{revision}"\n    description: Source YAML SHA-256\n').encode()
     formats = {"mlsys-taxonomy.ttl": "text/turtle", "mlsys-taxonomy-relations.ttl": "text/turtle",
                "mlsys-taxonomy.json": "application/json", "mlsys-taxonomy-concepts.csv": "text/csv",
                "mlsys-taxonomy-subjects.csv": "text/csv", "mlsys-concept-graph.graphml": "application/graphml+xml"}
     dcat = prefixes + [f"<{PAGE_URL}dataset> a dcat:Dataset ;", f"  dct:title {lit(NAME)} ;", f"  dct:description {lit(meta['note'])} ;",
                        f"  dct:creator {lit(AUTHOR)} ;", f"  dct:license <{LICENSE['url']}> ;", f'  dcat:version "{version}" ;',
-                       f"  dcat:landingPage <{PAGE_URL}> ;",
+                       f'  dct:identifier "{revision}" ;', f"  dcat:landingPage <{PAGE_URL}> ;",
                        "  dcat:distribution " + ", ".join(f"<{PAGE_URL}downloads/{name}>" for name in formats) + " .", ""]
     for name, media in formats.items():
         dcat += [f"<{PAGE_URL}downloads/{name}> a dcat:Distribution ;", f"  dcat:downloadURL <{PAGE_URL}downloads/{name}> ;",
@@ -340,15 +383,31 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
                  f"  dct:license <{LICENSE['url']}> .", ""]
     result[out / "mlsys-taxonomy.dcat.ttl"] = ("\n".join(dcat) + "\n").encode()
 
-    # Resolvable identifiers: every concept, relation, and the scheme answers at its URI (GitHub Pages cannot content-negotiate,
-    # so each URI is a small page that redirects to its entry and links the RDF). Generated, gitignored, staged for publication.
+    # GitHub Pages has no content negotiation. Give each resource a static
+    # entry point that redirects to its view and advertises the RDF.
     def stub(path, title, target):
+        # Keep identifiers canonical while navigating the local copy, including
+        # on hosts where the archive is mounted under a nested URL.
+        base = PAGE_URL
+        if portable:
+            base = "../" * len(Path(path).parts)
+            relative = target.removeprefix(PAGE_URL)
+            # A directory URL opens a file listing when browsing a local ZIP.
+            if not relative or relative.startswith("#"):
+                relative = "index.html" + relative
+            target = base + relative
         result[root / SITE_DIR / path / "index.html"] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{xml_escape(title)}</title>'
             f'<meta http-equiv="refresh" content="0; url={target}"><link rel="canonical" href="{PAGE_URL}{path}">'
-            f'<link rel="alternate" type="text/turtle" href="{PAGE_URL}downloads/mlsys-taxonomy.ttl"></head>'
+            f'<link rel="alternate" type="text/turtle" href="{base}downloads/mlsys-taxonomy.ttl"></head>'
             f'<body><a href="{target}">{xml_escape(title)}</a></body></html>\n').encode()
 
+    for group in outline["groups"]:
+        stub(f"group/{group['id']}", group["label"], f"{PAGE_URL}#group={group['id']}")
+        for area in group["areas"]:
+            stub(f"area/{area['id']}", area["label"], f"{PAGE_URL}#area={area['id']}")
+            for subject in area["subjects"]:
+                stub(f"subject/{subject['id']}", subject["label"], f"{PAGE_URL}#subject={subject['id']}")
     for c in field["concepts"]:
         stub(f"concept/{c['id']}", c["label"], f"{PAGE_URL}#concept={c['id']}")
     for rid, r in today_retired.items():
@@ -367,7 +426,7 @@ def release_artifacts(root: Path, framework: dict, field: dict) -> dict[Path, by
             json.dumps(compile_json_schema(root, "TaxonomyReleaseDocument"), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         ).encode()
         staffml_data_dir = root / "staffml/app/src/data"
-        if staffml_data_dir.is_dir():
+        if not portable and staffml_data_dir.is_dir():
             staffml_payload = staffml_labels_payload(framework, field)
             validate_linkml(staffml_payload, "StaffMLLabelsDocument", root, "staffml taxonomy labels")
             result[staffml_data_dir / "mlsys-taxonomy.json"] = (

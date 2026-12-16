@@ -1,15 +1,66 @@
 # Chapter concept maps and the explorer
 
-The chapter `*_concepts.yml` files are the source of truth for teaching contracts
-and book-derived maps. The independent field reference model and book alignment
-are described below. The chapter files' existing
-`primary_concepts`, `secondary_concepts`, `claims`, `touches`, and `previews`
-retain their editorial ownership meaning. An optional `learner_graph` extension
-unpacks those teaching claims into learner concepts and explanatory relationships.
+A field concept has one stable ID, preferred label, definition and home in
+[`taxonomy/taxonomy.yml`](../taxonomy/taxonomy.yml). A chapter selects what to
+teach in `*_concepts.yml`. Its question, teaching order, worked example and
+supporting passage belong to the book. The [book adapter](../taxonomy/src/book/) joins these records at build time. Binder invokes the adapter. The [field explorer](../taxonomy/README.md#build-the-taxonomy-on-its-own) builds independently.
+
+## Authoring a chapter view
+
+Select a field relationship by ID in `concept_map.learner_graph.field_example`.
+Choose the question first. Read the relationship in its stored direction,
+including its conditions, then verify that the chapter supports the comparison.
+The [Model Serving contract](../books/vol1/13_model_serving/model_serving_concepts.yml)
+illustrates how two comparisons of batching can lead to different conclusions.
+
+- Write a `question` and one or more `links`. Each link has a `relationship` ID,
+  a short `context` explaining the application, a local `section` ID and a
+  verbatim `quote` of at least six words from that section. Preserve manuscript
+  markup. The adapter checks the quote after normalizing whitespace. A matching
+  quote establishes traceability. Editors still check the reasoning.
+- Optionally add a `check` with a `question` and an `answer`. Include the
+  assumption that would change the answer.
+- The adapter resolves the endpoints, terms, subject links, predicate, conditions
+  and definitions from the taxonomy. The HTML filter displays this small map
+  after the learning objectives. Readers can then explore the volume graph.
+- For a learner node using a field term, write `label_from: mlsys.tiling`
+  in place of a literal `label`. The node needs an explicit passage link
+  to that ID in [the book alignment](../taxonomy/mlsysbook-alignment.yml).
+  The ID selects the term when the passage links to several concepts.
+  A local `summary` explains what the term does here. The viewer retrieves
+  the field definition separately.
+- Use a local `label` for a teaching distinction. For example, the data
+  locality invariant in System Paradigms rules out remote execution when
+  transfer alone costs too much time. Its field link points to execution
+  placement. The field term *data locality* concerns memory accesses.
+- Keep local reasoning in `learner_graph.relationships` when it depends
+  on chapter-specific assumptions. An arrow in a volume map can express a
+  step in an argument. Sharing a subject never establishes that step.
 
 The same records generate chapter viewers, website maps, per-volume catalogs,
-and the series teaching overview. JSON, DOT, SVG, and standalone HTML are build
-artifacts, not alternative authoring sources.
+and the series teaching overview. Edit the inputs and regenerate the JSON,
+DOT, SVG and HTML. The [author comparison](CONCEPT_COVERAGE_AUDIT.md) is a
+local build output.
+
+### Checking a rendered volume
+
+Append `#chapter-concepts` to a chapter URL to open its example. The author
+comparison uses this link. A separate link in the example opens the supporting
+section in the same tab.
+
+After rendering the volume, serve its HTML over HTTP. Point the browser
+check at the directory containing the chapter folders. For a server rooted at
+`books/_build/html-vol1`, run
+
+```sh
+./binder/binder concepts build --check --vol1
+python3 site/scripts/check_chapter_concepts.py vol1 http://localhost:8000/vol1/
+```
+
+The first command checks the generated files against the sources. The second
+uses Playwright and Chromium to open each example at desktop and phone widths.
+It checks the question's visibility, relationship direction and conditions,
+definitions, subject links, section destinations and embedded volume map.
 
 ## Student navigation and information architecture
 
@@ -87,7 +138,7 @@ From the repository root:
 ./binder/binder concepts check --vol1
 ./binder/binder concepts refresh --vol1
 ./binder/binder concepts build --vol1
-./binder/binder concepts build --check
+./binder/binder concepts build --check --vol1
 ```
 
 - `check` validates authored records without generating assets.
@@ -102,9 +153,10 @@ From the repository root:
   series catalog and website map assets are always refreshed together.
 - `build --check` reports missing or stale generated artifacts without writing them.
 
-Install PyYAML and Graphviz (`dot`) before building. The site workflows and book
-container definitions declare these dependencies. Exact SVG layout depends on the
-installed Graphviz version and fonts; repeated builds in one environment are stable.
+Install Graphviz (`dot`) and run
+`python3 -m pip install -r taxonomy/requirements.txt 'rich>=13'` in a virtual
+environment. Exact SVG layout depends on the Graphviz version and fonts.
+Omit the volume flag from both build commands to check the full series.
 
 Every volume's HTML pre-render hook calls the same generator. An HTML-only Lua
 filter inserts a collapsed explorer immediately after the chapter's learning
@@ -408,7 +460,7 @@ steps in the repeatable workflow.
 
 ## Field reference model and book alignment
 
-The field landscape is independent of the book-derived volume maps. Its single
+The volume maps draw on the field vocabulary. Its single
 source of truth is `taxonomy/taxonomy.yml`, governed by the LinkML
 metamodel `taxonomy/schema/mlsys-taxonomy.linkml.yml` (`UnifiedTaxonomyModel`):
 5 subject groups (`F, S, P, Q, T`), 20 areas, and 101 subject rows, stable

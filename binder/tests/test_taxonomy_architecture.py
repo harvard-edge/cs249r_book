@@ -45,17 +45,16 @@ def test_package_imports_are_acyclic_and_do_not_depend_on_compatibility_shims():
 
 
 def test_implementation_fingerprint_covers_package_content_and_paths(tmp_path):
-    core = tmp_path / "binder/cli/core"
-    package = core / "taxonomy"
+    package = tmp_path / "taxonomy/src/vocabulary"
     package.mkdir(parents=True)
-    (core / "taxonomy_schema.py").write_text("# compatibility\n")
+    (package / "__init__.py").write_text("# vocabulary\n")
     module = package / "schema.py"
     module.write_text("rule = 1\n")
     original = compute_implementation_sha256(tmp_path)
     module.write_text("rule = 2\n")
     edited = compute_implementation_sha256(tmp_path)
     assert original != edited
-    module.rename(package / "rules.py")
+    (package / "rules.py").write_text(module.read_text())
     assert edited != compute_implementation_sha256(tmp_path)
 
 
@@ -75,3 +74,13 @@ def test_package_split_does_not_relax_reviewed_release_gate():
         verify_release_governance_receipt(None, "1.0", "0" * 64)
     with pytest.raises(ConceptGraphError, match="must carry"):
         verify_release_governance_receipt(None, "0.5", "0" * 64)
+
+
+def test_legacy_module_attributes_share_the_canonical_schema():
+    """Dotted imports must expose the module on its parent package."""
+    import binder.cli.core.taxonomy.schema
+    import core.taxonomy.schema
+    import mlsys_taxonomy.vocabulary.schema
+
+    assert binder.cli.core.taxonomy.schema is mlsys_taxonomy.vocabulary.schema
+    assert core.taxonomy.schema is mlsys_taxonomy.vocabulary.schema

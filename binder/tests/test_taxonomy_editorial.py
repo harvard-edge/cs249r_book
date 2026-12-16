@@ -21,6 +21,23 @@ def example():
     return doc, review
 
 
+def test_related_search_can_suggest_other_active_concepts(example):
+    doc, review = example
+    doc["concepts"].append({"id": "other"})
+    change = review["changes"][0]
+    change["fields"] = {}
+    term = {"kind": "related", "rationale": "A search can refer to either definition.", "see_also": ["other"]}
+    change["terms"] = {"wrong": term}
+    assert apply_review(doc, review) == doc
+    for targets in ([], ["c"], ["missing"], ["other", "other"], [None], "other"):
+        term["see_also"] = targets
+        with pytest.raises(ConceptGraphError, match="see_also"):
+            apply_review(doc, review)
+    term.update(kind="synonym", see_also=["other"])
+    with pytest.raises(ConceptGraphError, match="see_also"):
+        apply_review(doc, review)
+
+
 def test_replay_keeps_input_and_alias_history(example):
     doc, review = example
     after = apply_review(doc, review)
@@ -177,4 +194,119 @@ def test_entry_term_admission_requires_classification_and_preserves_evidence(exa
     assert state['concepts']['c']['entry_term_decisions']['specific method']['sources'] == change['sources']
     change['terms']['specific method']['kind'] = 'guessed'
     with pytest.raises(ConceptGraphError, match='unknown entry-term'):
+        apply_review(doc, review)
+
+
+@pytest.mark.parametrize("collection, ident, key, old, new", [
+    ("subjects", "s", "book_chapters", ["v1/01"], ["v1/01", "v3/13"]),
+    ("gaps", "g", "reason", "Before", "After"),
+    ("path_steps", "p/s", "why", "Before", "After"),
+    ("guide_notes", "symptoms_note", "symptoms_note", "Before", "After"),
+])
+def test_reading_corrections_bind_only_the_selected_field(example, collection, ident, key, old, new):
+    doc, review = example
+    doc["gaps"] = [{"id": "g", "reason": "Before", "status": "candidate"}]
+    doc["areas"] = [{"rows": [{"id": "s", "book_chapters": ["v1/01"]}]}]
+    doc["guides"] = {"symptoms_note": "Before", "learning_paths": [
+        {"id": "p", "steps": [{"subject": "s", "why": "Before"}]}
+    ]}
+    change = review["changes"][0]
+    change.update(collection=collection, id=ident, before={key: old},
+                  fields={key: new}, incident_relationships=[])
+    expected = deepcopy(doc)
+    record = {
+        "subjects": expected["areas"][0]["rows"][0],
+        "gaps": expected["gaps"][0],
+        "path_steps": expected["guides"]["learning_paths"][0]["steps"][0],
+        "guide_notes": expected["guides"],
+    }[collection]
+    record[key] = new
+    assert apply_review(doc, review) == expected
+    with pytest.raises(ConceptGraphError, match="stale baseline"):
+        apply_review(expected, review)
+    for invalid in ({"fields": {"subject": "elsewhere"}}, {"operation": "add"},
+                    {"sources": []}, {"id": "missing"}, {"fields": {key: old}},
+                    {"terms": {}}, {"fields": {key: ["v1/03", "v1/03"]}}):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+
+
+def test_review_binds_both_sides_of_subject_scope(example):
+    doc, review = example
+    scope = {"definition": "Old scope", "includes": ["X"], "excludes": ["Y"]}
+    doc["areas"] = [{"rows": [{"id": "s", **scope}]}]
+    new = {"definition": "New scope", "includes": ["Y"], "excludes": ["X"]}
+    change = review["changes"][0]
+    change.update(collection="subjects", id="s", before=scope, fields=new,
+                  incident_relationships=[])
+    updated = apply_review(doc, review)
+    assert updated["areas"][0]["rows"][0] == {"id": "s", **new}
+    for invalid in (
+        {"before": {**scope, "includes": ["Stale"]}},
+        {"before": {"definition": "Old scope"}},
+        {"fields": {**new, "definition": "Old scope"}},
+        {"fields": {**new, "includes": ["Y", " Y "]}},
+        {"fields": {**new, "includes": []}},
+        {"fields": {**new, "excludes": [" "]}},
+        {"fields": {**new, "excludes": "X"}},
+        {"fields": {**new, "id": "other"}},
+    ):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+    assert doc["areas"][0]["rows"][0] == {"id": "s", **scope}
+
+
+def test_gap_resolution_keeps_history_and_requires_a_live_concept(example):
+    doc, review = example
+    gap = {"id": "g", "topic": "General computation", "reason": "No entry", "status": "candidate"}
+    doc["gaps"] = [gap]
+    change = review["changes"][0]
+    change.update(collection="gaps", id="g", operation="resolve", before=deepcopy(gap),
+                  fields={"resolved_by": "c"}, incident_relationships=[])
+    assert apply_review(doc, review)["gaps"] == []
+    assert doc["gaps"] == [gap] and change["before"] == gap
+    for invalid in ({"collection": "concepts"}, {"fields": {"resolved_by": "absent"}},
+                    {"fields": {"resolved_by": ["c"]}}, {"before": {"id": "g"}},
+                    {"before": {**gap, "topic": "Other"}}, {"operation": "remove"},
+                    {"sources": []}, {"terms": {}}, {"incident_relationships": ["edge"]}):
+        with pytest.raises(ConceptGraphError):
+            apply_review(doc, {**review, "changes": [{**change, **invalid}]})
+
+
+def test_gap_narrowing_binds_topic_and_reason(example):
+    doc, review = example
+    original = {"topic": "Training and inference", "reason": "No coverage"}
+    doc["gaps"] = [{"id": "g", **original, "status": "candidate"}]
+    change = review["changes"][0]
+    change.update(collection="gaps", id="g", before=original, incident_relationships=[],
+                  fields={"topic": "Training only", "reason": "Inference has a dedicated entry."})
+    gap, = apply_review(doc, review)["gaps"]
+    assert gap == {"id": "g", "status": "candidate", **change["fields"]}
+    change.update(before={"topic": original["topic"]}, fields={"topic": "Training only"})
+    with pytest.raises(ConceptGraphError, match="updated reason"):
+        apply_review(doc, review)
+
+
+def test_reading_must_be_cited_unique_and_used(example):
+    doc, review = example
+    doc["field_sources"] = []
+    change = review["changes"][0]
+    source = {"id": "paper", "title": "Study", "kind": "research",
+              "scope": "Method definition", "url": "https://example.org/source"}
+    change.update(collection="field_sources", operation="add", id=source["id"], before=None,
+                  fields=source, incident_relationships=[],
+                  impact={"classification": "Add a reading on the method.",
+                          "assignments": "No assignments change.",
+                          "relationships": "The new edge cites this study."})
+    with pytest.raises(ConceptGraphError, match="needs a reference"):
+        apply_review(doc, review)
+    doc["relationships"][0]["references"] = ["paper"]
+    assert apply_review(doc, review)["field_sources"] == [source]
+    assert not doc["field_sources"]
+    doc["field_sources"].append(dict(source, id="prior"))
+    with pytest.raises(ConceptGraphError, match="unique, cited"):
+        apply_review(doc, review)
+    doc["field_sources"].clear()
+    source["url"] = "https://example.org/uncited"
+    with pytest.raises(ConceptGraphError, match="unique, cited"):
         apply_review(doc, review)

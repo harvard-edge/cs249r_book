@@ -4,7 +4,7 @@ from __future__ import annotations
 import collections
 from functools import lru_cache
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 from .legacy_policy import (
     _STAGE2_ANCHOR_ROW_QUOTAS,
     _STAGE2_PAIR_ORDER,

@@ -8,7 +8,9 @@ import math
 import re
 from pathlib import Path
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
+
+IMPLEMENTATION_DIR = Path("taxonomy/src/vocabulary")
 
 CONCEPT_ID_RE = re.compile(r"^mlsys\.[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -193,10 +195,10 @@ def compute_sidecar_content_sha256(prov_doc: dict) -> str:
 
 
 def compute_implementation_sha256(root: Path) -> str:
-    """Fingerprint the validator package as well as its compatibility entry point."""
-    core = root / "binder/cli/core"
-    paths = [core / "taxonomy_schema.py", *sorted((core / "taxonomy").glob("*.py"))]
-    if not paths[0].is_file() or len(paths) == 1:
+    """Fingerprint the independent schema, replay and governance implementation."""
+    package = root / IMPLEMENTATION_DIR
+    paths = sorted(package.glob("*.py"))
+    if not (package / "schema.py").is_file():
         raise ConceptGraphError("taxonomy implementation package is missing")
     digest = hashlib.sha256()
     for path in paths:

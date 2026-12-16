@@ -16,9 +16,20 @@ SITE_BUILD_TAXONOMY_DIR = ROOT / "site" / "_build" / "taxonomy"
 # Authoring, schema, benchmark, and documentation files that must NEVER be staged into site/taxonomy/.
 INTERNAL_ONLY = {
     "README.md",
+    "REFERENCE.md",
+    "LICENSE.md",
     "ARCHITECTURE.md",
     "CHANGELOG.md",
     "requirements.txt",
+    "requirements-lock.txt",
+    "src",
+    "mlsys_taxonomy.py",
+    "__pycache__",
+    "tests",
+    "_build",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
     "taxonomy.yml",
     "mlsysbook-alignment.yml",
     "coverage-ledger.yml",
@@ -41,6 +52,10 @@ PUBLISH_ITEMS = {
     "atlas.yml",
     "catalog.json",
     "concept",
+    "group",
+    "area",
+    "subject",
+    "releases",
     "dataset",
     "downloads",
     "explorer.css",
@@ -215,6 +230,14 @@ def clean_site_taxonomy() -> None:
     """Restore raw non-QMD publishable assets into `site/_build/taxonomy/` and remove `site/taxonomy/`."""
     if SITE_BUILD_TAXONOMY_DIR.is_dir():
         allowed_diagrams = _expected_field_diagram_names()
+        # Quarto leaves resources from previous renders in place. Keep only
+        # the archive built for this revision. The publisher retains history.
+        old_releases = SITE_BUILD_TAXONOMY_DIR / "releases"
+        if old_releases.is_symlink():
+            raise RuntimeError("Unexpected symbolic link at the releases directory")
+        for path in old_releases.glob("mlsys-taxonomy-*-*.zip"):
+            if not (TAXONOMY_DIR / "releases" / path.name).exists():
+                path.unlink()
         for src, rel in _iter_publishable_taxonomy_paths(allowed_diagrams):
             dst = SITE_BUILD_TAXONOMY_DIR / rel
             if src.is_dir():
@@ -240,10 +263,14 @@ if __name__ == "__main__":
     if os.environ.get("TAXONOMY_PRESTAGED") == "1" and SITE_TAXONOMY_DIR.is_dir():
         verify_staged_site_taxonomy(require_built=False)
         raise SystemExit(0)
-    sys.path.insert(0, str(ROOT / "binder"))
-    from cli.commands.concepts import run
+    sys.path.insert(0, str(TAXONOMY_DIR))
+    from mlsys_taxonomy.book.commands import run
 
-    if not run(ROOT, ["build"]):
+    if published := os.environ.get("TAXONOMY_PUBLISHED_BOOKS"):
+        from mlsys_taxonomy.book.concept_graph import build
+
+        build(ROOT, published_books=Path(published))
+    elif not run(ROOT, ["build"]):
         raise SystemExit(1)
     stage_site_taxonomy()
     verify_staged_site_taxonomy()

@@ -7,7 +7,7 @@ import subprocess
 from copy import deepcopy
 from pathlib import Path
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 from .governance import (
     verify_release_governance_receipt,
 )
@@ -37,6 +37,7 @@ from .records import (
     canonical_patch_json_sha256,
     canonical_taxonomy_json,
     compute_campaign_entry_sha256,
+    IMPLEMENTATION_DIR,
     compute_implementation_sha256,
     compute_non_guides_taxonomy_sha256,
     compute_sidecar_content_sha256,
@@ -498,7 +499,7 @@ def validate_term_provenance_sidecar(root: Path, *, verify_live_script_digests: 
     if not tax_path.exists():
         raise ConceptGraphError("schema sync: taxonomy/taxonomy.yml is missing")
 
-    prov_text = prov_path.read_text()
+    prov_text = prov_path.read_text(encoding="utf-8")
     local_path_text = re.sub(r"https?://[^\s\"<>]+", "", prov_text)
     if ("/" + "Users/") in local_path_text or ("/" + "home/") in local_path_text:
         raise ConceptGraphError("schema sync: machine-local path detected in taxonomy/provenance.yml")
@@ -913,9 +914,9 @@ def validate_term_provenance_sidecar(root: Path, *, verify_live_script_digests: 
         reconstructed_step_sidecar_shas.append(str(step_prov_doc["sidecar_content_sha256"]))
 
     if verify_live_script_digests and isinstance(campaigns[-1], dict):
-        live_ts = root / "binder/cli/core/taxonomy_schema.py"
-        if live_ts.exists() and campaigns[-1].get("taxonomy_schema_script_sha256") != hashlib.sha256(live_ts.read_bytes()).hexdigest():
-            raise ConceptGraphError("schema sync: latest campaign taxonomy_schema_script_sha256 disagrees with live taxonomy_schema.py")
+        live_ts = root / IMPLEMENTATION_DIR / "schema.py"
+        if not live_ts.is_file() or campaigns[-1].get("taxonomy_schema_script_sha256") != hashlib.sha256(live_ts.read_bytes()).hexdigest():
+            raise ConceptGraphError("schema sync: latest campaign taxonomy_schema_script_sha256 disagrees with live schema.py")
 
     # Historical receipts retain their original single-script fingerprint. New
     # editorial receipts also cover the extracted implementation package.
@@ -1022,6 +1023,11 @@ def validate_term_provenance_sidecar(root: Path, *, verify_live_script_digests: 
                 retired_reserved_norms[fnorm] = rep_cid
 
     for cid, cnode in concepts_by_id.items():
+        # A later retirement must also resolve earlier search referrals.
+        decisions = prov_concepts.get(cid, {}).get("entry_term_decisions", {})
+        for term, decision in decisions.items():
+            if set(decision.get("see_also", [])) - concepts_by_id.keys():
+                raise ConceptGraphError(f"schema sync: {cid} term {term!r} refers to an inactive concept")
         c_terms = [str(cnode.get("label") or ""), *(str(a) for a in (cnode.get("aliases") or []))]
         rest_norms_here = restored_alias_norms_by_cid.get(cid, set())
         for tstr in c_terms:

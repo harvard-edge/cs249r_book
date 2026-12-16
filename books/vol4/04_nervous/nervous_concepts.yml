@@ -24,12 +24,11 @@ concept_map:
     Independence requirement: Under any workload the proposer can generate, the permission path must meet its response
       bound and keep its authority to refuse, and separate processors are one realization of that requirement, a
       hypothesis that loaded tests must still confirm.
-    Rate tiers from time constants: Each tier takes its rate from a different physical constant (winding L/R and
-      the PWM carrier for the current loop, base travel per tick for the permission tick, weight-sweep cost for
-      the chunk policy, prefill cost for the intent model), not from convenience.
-    Delay spends phase margin: Sample-and-hold, compute, and bus transport each subtract omega_c*tau of phase at
-      crossover, so fast loops must close inside the drive and the permission tick can supervise them but never
-      sit in them.
+    Rate tiers from time constants: Winding dynamics and the PWM carrier set the current-loop rate, travel per tick limits the permission
+      period, and inference costs constrain chunk renewal and intent planning.
+    Delay spends phase margin: At crossover, delay costs phase margin equal to angular frequency times the sum of half the sample
+      period, computation time, and bus delay, so the drives close the fast loops and the permission tick
+      supervises them.
     Freshest-proposal mailbox: Proposals cross rate boundaries as state messages, not events, so a single-slot seqlock
       or wait-free multi-slot mailbox gives the faster reader one bounded, nonblocking attempt per tick that returns
       a complete snapshot or keeps the previous one.
@@ -52,8 +51,8 @@ concept_map:
     Handoff record and event timing: Every interface limit is located at one of five handoffs and one of five limits
       (latency, bandwidth, heat, determinism, fault isolation) and recorded as a handoff record against the capture-to-brake
       event timing.
-    Worst-case execution time: A declared WCET is an analytical upper bound on a task's run time on a given processor,
-      distinct from the unknown true worst case and from any measured maximum.
+    Worst-case execution time: A declared WCET is a time budget that must cover the true worst case, which static analysis can
+      bound and a measured maximum can underestimate.
     Safety microcontroller: A safety microcontroller claims lockstep cores, ECC, memory protection, clock and supply
       monitors, self-test, and an external windowed watchdog, far more than physical separation on a board.
     Setpoint interpolation across rates: The permission path interpolates admitted waypoints into a setpoint for
@@ -61,9 +60,9 @@ concept_map:
     Proposal header and black-channel contract: Every proposal carries a sequence number, evidence and dispatch
       timestamps, a requested expiry that the permission path caps at its own derived lease, a parent digest, a
       frame identifier, a payload type, and a CRC, so the endpoints run every check and the link need not be trusted.
-    Recovery handshake: After a halt, authority returns only when the host has discarded pre-fault chunks and
-      state and the new proposal's first waypoint matches the measured rest pose within a bound, while the safety
-      microcontroller holds the FAULT_HELD latch until both hold.
+    Recovery handshake: After a halt, the host discards pending chunks and state tied to the interrupted motion, and the
+      safety microcontroller checks the new opening waypoint against the measured rest pose before clearing
+      FAULT_HELD.
   previews:
     - concept: Expiring intent lease
       owner: 10_intent
@@ -167,9 +166,8 @@ concept_map:
       evidence:
       - chapter: 04_nervous
         concept: Rate tiers from time constants
-        quote: Each tier takes its rate from a different physical constant (winding L/R and the PWM carrier for
-          the current loop, base travel per tick for the permission tick, weight-sweep cost for the chunk policy,
-          prefill cost for the intent model), not from convenience.
+        quote: Winding dynamics and the PWM carrier set the current-loop rate, travel per tick limits the permission
+          period, and inference costs constrain chunk renewal and intent planning.
       - chapter: 03_brain
         concept: Memory-wall renewal ceiling
         quote: At batch size 1 a proposer streams every weight once per fresh evaluation, so its renewal rate
@@ -196,6 +194,13 @@ concept_map:
           together with its latched stop.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why does the same bus delay cost more phase margin in a faster joint loop?'
+      links:
+        - relationship: rel.feedback-delay.loop-stability-margin
+          section: sec-nervous-time-constants-phase-lag
+          quote: 'these stages collectively erode the phase margin at crossover'
+          context: 'At a higher crossover frequency, the command spends a larger fraction of a cycle in transit.'
     concepts:
     - id: vol4.timing.feedback-delay
       label: Feedback-loop delay
@@ -257,29 +262,24 @@ concept_map:
       status: draft
       evidence:
         section: sec-nervous-coupled-budget
-        quote: 'These constraints dictate the **lease rule**\index{Chunk lease!lease rule} for the machine.
-          For continuous, uninterrupted trajectory tracking, the lease duration must exceed the proposer''s
-          renewal interval plus an allowance for tail jitter. Simultaneously, to guarantee physical safety,
-          the lease must fit within the pre-brake ceiling of @eq-nervous-prebrake once detection latency,
-          bus transport, actuator brake onset, and sensor evidence age at admission are deducted:
-
-          $$\ChunkRenewalPeriod + \RenewalJitterAllowance < \ChunkLease \le \frac{\ClearDistance - \LocalizationBound
-          - \ProtectiveClearanceMargin - \SpeedAtDetection^2/2\CredibleBrakingDeceleration}{\SpeedAtDetection}
-          - \PermissionLoopPeriod - \CommandTransportTime - \ActuatorResponseTime - \ObservationAge - \DispatchAdmissionInterval$$ {#eq-nervous-lease-rule}
-
-          where $\ChunkRenewalPeriod$ is the chunk policy''s nominal renewal period, $\RenewalJitterAllowance$
-          is the margin allocated for interarrival timing variations, $\ObservationAge$ is the capture-to-dispatch
-          observation age (row 1 of @tbl-04-event-timing), and $\DispatchAdmissionInterval$ is the dispatch-to-admission
-          interval (row 2 of @tbl-04-event-timing), whose sum $\ObservationAge + \DispatchAdmissionInterval$ is
-          the evidence''s age at admission. This inequality captures the coupled cyber-physical budget in a single
-          mathematical relation. The left side reflects compute supply, bounded by the neural proposer. The first
-          term on the right reflects physical mechanics, governed by vehicle speed, workspace clearance, and
-          braking deceleration. The remaining subtractive terms account for detection and communication delays,
-          actuator brake onset, and the evidence age accumulated from capture through admission. A faster vehicle,
-          a less aggressive brake, or a tighter workspace lowers the upper bound; a slower or more jitter-prone
-          neural network raises the lower bound. If the two bounds cross, no lease can preserve both uninterrupted
-          proposal tracking and the stopping guarantee at that velocity; the permission path must interrupt
-          tracking before authority expires.'
+        quote: 'These constraints dictate the **lease rule**\index{Chunk lease!lease rule} for the
+          machine. For continuous, uninterrupted trajectory tracking, the lease duration
+          must exceed the proposer''s renewal interval plus an allowance for tail jitter.
+          Simultaneously, to guarantee physical safety, the lease must fit within the
+          pre-brake ceiling of @eq-nervous-prebrake once detection latency, bus transport,
+          actuator brake onset, and sensor evidence age at admission are deducted:
+          $$\ChunkRenewalPeriod + \RenewalJitterAllowance < \ChunkLease \le
+          \frac{\ClearDistance - \LocalizationBound - \ProtectiveClearanceMargin -
+          \SpeedAtDetection^2/2\CredibleBrakingDeceleration}{\SpeedAtDetection} -
+          \PermissionLoopPeriod - \CommandTransportTime - \ActuatorResponseTime -
+          \ObservationAge - \DispatchAdmissionInterval$$ {#eq-nervous-lease-rule} where
+          $\ChunkRenewalPeriod$ is the chunk policy''s nominal renewal period,
+          $\RenewalJitterAllowance$ is the margin allocated for interarrival timing
+          variations, $\ObservationAge$ is the capture-to-dispatch observation age (row 1
+          of @tbl-04-event-timing), and $\DispatchAdmissionInterval$ is the
+          dispatch-to-admission interval (row 2 of @tbl-04-event-timing), whose sum
+          $\ObservationAge + \DispatchAdmissionInterval$ is the evidence''s age at
+          admission.'
     - id: vol4.field.authority-chunk-lease--proposal-chunk
       source: vol4.authority.chunk-lease
       predicate: bounds stale execution of
@@ -307,18 +307,11 @@ concept_map:
       status: draft
       evidence:
         section: sec-nervous-actuation-authority
-        quote: A shared mailbox cannot protect a mobile manipulator if the host processor retains a diagnostic
-          route, an auxiliary bus master, or a JTAG debug port that writes directly to a drive. The silicon
-          partition established in @sec-nervous-silicon-partitioning therefore requires exclusive physical
-          control over every electrical path capable of energizing the motor windings. Actuation authority
-          is this exclusive physical ability to modify drive states, encompassing PWM configuration registers,
-          current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the
-          host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission
-          path alone turns them into admitted commands $\AdmittedCommand_t$. The difference between holding
-          that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers).
-          When the permission path is the sole writer of the drive registers and can trip a drive inhibit,
-          every motion passes its checks. When the host can also write those registers, one unchecked write
-          reaches the motors, and proposer and drives share a single failure domain.
+        quote: 'A shared mailbox cannot protect a mobile manipulator if the host processor retains a
+          diagnostic route, an auxiliary bus master, or a JTAG debug port that writes
+          directly to a drive. The silicon partition established in
+          @sec-nervous-silicon-partitioning therefore requires exclusive physical control
+          over every electrical path capable of energizing the motor windings.'
     - id: vol4.field.authority-actuation--boundary-causal
       source: vol4.authority.actuation
       predicate: controls commands crossing the
@@ -330,18 +323,11 @@ concept_map:
       status: draft
       evidence:
         section: sec-nervous-actuation-authority
-        quote: A shared mailbox cannot protect a mobile manipulator if the host processor retains a diagnostic
-          route, an auxiliary bus master, or a JTAG debug port that writes directly to a drive. The silicon
-          partition established in @sec-nervous-silicon-partitioning therefore requires exclusive physical
-          control over every electrical path capable of energizing the motor windings. Actuation authority
-          is this exclusive physical ability to modify drive states, encompassing PWM configuration registers,
-          current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the
-          host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission
-          path alone turns them into admitted commands $\AdmittedCommand_t$. The difference between holding
-          that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers).
-          When the permission path is the sole writer of the drive registers and can trip a drive inhibit,
-          every motion passes its checks. When the host can also write those registers, one unchecked write
-          reaches the motors, and proposer and drives share a single failure domain.
+        quote: 'A shared mailbox cannot protect a mobile manipulator if the host processor retains a
+          diagnostic route, an auxiliary bus master, or a JTAG debug port that writes
+          directly to a drive. The silicon partition established in
+          @sec-nervous-silicon-partitioning therefore requires exclusive physical control
+          over every electrical path capable of energizing the motor windings.'
     - id: vol4.field.timing-response-bound--timing-feedback-delay
       source: vol4.timing.response-bound
       predicate: limits worst-case

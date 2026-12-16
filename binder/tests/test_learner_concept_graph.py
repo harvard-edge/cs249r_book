@@ -1,7 +1,6 @@
 """Learner-map contracts: provenance, aggregation, and repeatable generation."""
 
 import json
-from pathlib import Path
 import shutil
 
 import pytest
@@ -104,6 +103,67 @@ def test_chapter_viewers_use_volume_template_when_explorer_has_its_own_page(curr
     assert 'id="study-root"' not in atlas
     embedded = (curriculum / "books/vol1/01_intro/concepts-generated/index.html").read_text()
     assert 'id="concept-map"' in embedded
+    assert "taxonomy_concepts" not in json.loads((site / "catalog.json").read_text())
+    manifest = json.loads((curriculum / "books/_build/concepts/chapters.json").read_text())
+    assert "taxonomy_subjects" not in manifest["vol1"]["01_intro"]
+
+
+def test_chapter_subjects_and_node_links_have_independent_sources(curriculum, monkeypatch):
+    site = curriculum / "taxonomy"
+    rows = [
+        dict(
+            id="queues",
+            code="F3.3",
+            label="Queueing models",
+            display_label="Queues",
+            book_chapters=[dict(chapter="vol1/01_intro")],
+            concepts=["delay"],
+        ),
+        dict(
+            id="service",
+            code="P4.3",
+            label="Service",
+            book_chapters=[],
+            concepts=["latency"],
+            secondary_concepts=["delay"],
+        ),
+    ]
+    field = dict(
+        framework=dict(areas=[dict(rows=rows)]),
+        concepts=[dict(id="delay", label="Wait time"), dict(id="latency", label="Latency")],
+        book_links=[
+            dict(book_concept="vol2.queue", concept="delay"),
+            dict(book_concept="vol2.queue", concept="latency"),
+        ],
+    )
+    payload = site / "framework-data.json"
+    payload.write_text("{}")  # A previous build must never drive the new catalog.
+
+    def compile_field(root, graph, *, passage_available=None):
+        # Local chapters should retain passages ahead of the deployed books.
+        assert passage_available is None
+        return {payload: json.dumps(field).encode()}
+
+    monkeypatch.setattr("core.field_graph.field_artifacts", compile_field)
+    build(curriculum)
+    manifest = json.loads((curriculum / "books/_build/concepts/chapters.json").read_text())
+    assert manifest["vol1"]["01_intro"]["taxonomy_subjects"] == [
+        dict(id="queues", code="F3.3", label="Queues")
+    ]
+    assert "taxonomy_subjects" not in manifest["vol2"]["01_intro"]
+    expected = {
+        "vol2.queue": [
+            dict(id="delay", code="F3.3", label="Wait time"),
+            dict(id="latency", code="P4.3", label="Latency"),
+        ]
+    }
+    viewer = curriculum / "books/vol2/01_intro/concepts-generated"
+    for folder in (site, viewer):
+        assert json.loads((folder / "catalog.json").read_text())["taxonomy_concepts"] == expected
+    embedded = (
+        (viewer / "index.html").read_text().split('id="concept-data">')[1].split("</script>")[0]
+    )
+    assert json.loads(embedded)["catalog"]["taxonomy_concepts"] == expected
 
 
 def test_field_explorer_cannot_silently_become_chapter_viewer(curriculum):

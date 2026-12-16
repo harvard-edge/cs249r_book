@@ -39,8 +39,9 @@ concept_map:
     Pipeline parallelism bubble: Staging layers across devices moves only boundary activations point to point, but
       fill and drain idle each stage for (p-1)/(m+p-1) of the step, and 1F1B bounds retained activations so the
       many microbatches that shrink the bubble are affordable.
-    Tensor parallelism in the fast domain: Megatron tensor parallelism pays two activation AllReduces per transformer
-      block on the critical path of every layer, so its degree is bounded by the fast intra-node domain.
+    Tensor parallelism in the fast domain: Megatron tensor parallelism uses two activation AllReduces per transformer block in the forward
+      pass and corresponding gradient reductions in the backward pass, favoring the fastest communication
+      domain that can accommodate the group.
     Parallelism plan as joint placement: 'N = N_DP x N_PP x N_TP is not three independent knobs: a feasible plan
       satisfies divisibility, training-state and activation memory, the critical-batch limit, and each axis''s traffic
       on a tier that can carry it, and activation recomputation buys memory feasibility at about one extra forward
@@ -58,10 +59,9 @@ concept_map:
     Alignment training co-location: PPO-style alignment training holds trainable and forward-only models with asymmetric
       state plus a rollout KV cache, so the fleet alternates inference-shaped and training-shaped phases and chooses
       co-location or dedicated pools by phase utilization and transfer cost.
-    Critic-free online RL: GRPO with a verifier drops the reward and value models, so accelerator state matches DPO's
-      policy and reference, but the online generation phase remains and lengthens, so the longest response sets
-      the synchronous rollout phase, the freed critic memory returns as KV cache when slots are reserved for the response cap, and per-update weight synchronization
-      to separate rollout replicas stays a small share of generation time.
+    Critic-free online RL: With verifier-based GRPO, KV cache reserved at the response cap can consume the memory freed by
+      dropping reward and value models, and the cost of refreshing separate replicas relative to synchronous
+      generation depends on link bandwidth and the longest response.
     PPO versus DPO resource cost: Offline DPO removes the reward and value models and the online rollout phase, leaving
       a trainable policy and a frozen reference whose log-probabilities can be precomputed, while PPO-style training
       pays for generation, reward and value models, and their memory to get feedback on new responses, so the choice
@@ -114,6 +114,8 @@ concept_map:
     - concept: AllToAll active bound
       owner: 05_collective_communication
     - concept: Gradient compression with error feedback
+      owner: 05_collective_communication
+    - concept: Data-movement energy per boundary
       owner: 05_collective_communication
   splits:
     - concept: Synchronization models and stragglers
@@ -313,37 +315,44 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'With the batch per replica fixed, why might adding replicas barely reduce the updates needed to reach a target loss?'
+      links:
+        - relationship: rel.critical-batch-size.data-parallel
+          section: sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961
+          quote: 'curvature caps the step size, so step count approaches a lower limit while sample use continues to increase.'
+          context: 'Once loss curvature limits the step size, a larger global batch can reduce gradient noise with little extra progress per update.'
     concepts:
     - id: vol2.training.data-parallelism
-      label: Data parallelism
+      label_from: mlsys.data-parallel
       teaches: Data-parallel update equivalence
       summary: Replicating a model across workers that process distinct portions of a batch and combine
         their updates.
       section: sec-distributed-training-systems-systems-data-parallelism-6132
     - id: vol2.training.tensor-parallelism
-      label: Tensor parallelism
+      label_from: mlsys.tensor-parallel
       teaches: Tensor parallelism in the fast domain
       summary: Partitioning an individual layer's tensor computation across cooperating accelerators.
       section: sec-distributed-training-systems-systems-tensor-parallelism-d76e
     - id: vol2.training.pipeline-parallelism
-      label: Pipeline parallelism
+      label_from: mlsys.pipeline-parallel
       teaches: Pipeline parallelism bubble
       summary: Partitioning model stages across devices and scheduling microbatches through those stages.
       section: sec-distributed-training-systems-systems-pipeline-parallelism-8748
     - id: vol2.training.state-sharding
-      label: Training-state sharding
+      label_from: mlsys.state-sharding
       teaches: Sharded data parallelism
       summary: Partitioning optimizer state, gradients, or parameters among data-parallel workers instead
         of keeping every state replicated.
       section: sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69
     - id: vol2.training.critical-batch
-      label: Critical batch size
+      label_from: mlsys.critical-batch-size
       teaches: Critical batch size
       summary: A workload-dependent scale beyond which larger batches yield diminishing optimization progress
         per additional sample.
       section: sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961
     - id: vol2.training.expert-parallelism
-      label: Expert parallelism
+      label_from: mlsys.expert-parallel
       teaches: Expert parallelism
       summary: Placing the experts of mixture-of-experts layers on different devices and exchanging routed tokens
         among them.
@@ -354,6 +363,12 @@ concept_map:
       summary: Placing the trainable and forward-only models of preference alignment, and their rollout phase,
         on shared or dedicated accelerator pools.
       section: sec-distributed-training-rlhf-asymmetry
+    - id: vol2.training.group-relative
+      label: Group-relative advantages
+      teaches: Critic-free online RL
+      summary: For each prompt, GRPO uses the mean reward as a baseline and the group standard deviation
+        to scale each advantage. A verifier can supply the rewards for tasks with checkable answers.
+      section: sec-distributed-training-rlhf-quantitative
     - id: vol2.training.critic-free-rl
       label: Critic-free online RL
       teaches: Critic-free online RL

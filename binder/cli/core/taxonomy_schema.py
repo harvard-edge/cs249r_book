@@ -1,9 +1,9 @@
 """Compatibility imports for existing taxonomy consumers.
 
-Implementation lives in core.taxonomy; new code should use that package.
+New code should import mlsys_taxonomy.vocabulary directly.
 """
 
-from .concept_graph import ConceptGraphError
+# ruff: noqa: F401 -- these imports are the historical public interface.
 from .taxonomy.governance import (
     _area_to_stage2_pair,
     _canonical_unit_provenance_sig,
@@ -122,6 +122,7 @@ from .taxonomy.records import (
     validate_ordinal_coverage_judgment,
 )
 from .taxonomy.schema import (
+    ConceptGraphError,
     _ALLOWED_ANNOTATION_KEYS,
     _ALLOWED_CLASS_KEYS,
     _ALLOWED_ENUM_KEYS,

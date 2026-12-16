@@ -8,7 +8,7 @@ import math
 import random
 from pathlib import Path
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 from .history import (
     _load_burned_clusters,
     _norm_work_id_token,

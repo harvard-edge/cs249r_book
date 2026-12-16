@@ -14,10 +14,11 @@ concept_map:
   secondary_concepts:
     - Chunked prefill
     - Little's law
+    - KV pool accounting and cache churn
   claims:
-    KV footprint and resident fit: Retained attention state costs 2 x layers x KV heads x head dim x bytes per token,
-      so resident fit in the KV pool falls as 1/S with context length, and the attention design fixed at pretraining
-      sets the slope.
+    KV footprint and resident fit: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
+      x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit scales
+      as 1/S.
     Paged KV allocation: Fixed-size blocks mapped by a per-sequence block table remove the stranded memory of full-cap
       reservation and bound tail waste below one block.
     Copy-on-write block sharing: Forked candidates share prefix blocks by reference count, so a fork costs block-table
@@ -27,17 +28,21 @@ concept_map:
       and block rounding.
     Reusable is not applicable: A reusable prefix must be compatible, available, and permitted, and none of the
       three says whether the evidence is current, so freshness is enforced by the harness rewriting the prompt.
-    Paused-state policy: During a tool wait the engine keeps, moves, or drops only uniquely reclaimable blocks,
-      and offloading pays only when the wait exceeds the transfer round trip and memory is contested.
-    Residency tax: By Little's law a fixed pool of slots sustains a turn rate inversely proportional to residence,
-      so holding state through a synchronous tool wait divides the memory-bound turn rate by 1 + T_tool/T_model.
+    Paused-state policy: During a tool wait, the engine can keep, move, or drop uniquely reclaimable blocks, and memory pressure
+      may force offloading even when the transfer round trip delays resumption.
+    Residency tax: For a fixed pool of slots with negligible transfer time, Little's law gives a memory-limited turn
+      rate that falls by a factor of 1 + T_tool/T_model when each slot stays occupied through a synchronous
+      tool wait.
     Lossy KV approximation: Token eviction, sliding windows, and KV quantization change the computation and must
       be validated against an agent's hard semantic dependencies, such as dormant constraints and exact identifiers,
       rather than perplexity.
-    Chunked prefill: Splitting an uncached prompt into chunks under a per-iteration token budget bounds the inter-token
-      gap of ongoing streams to one iteration at a modest delay to the new request's first token.
+    Chunked prefill: Reserving a slot for each active decode on every iteration during chunked prefill bounds each stream’s
+      inter-token gap to one iteration and can delay the new request’s first token.
     Little's law: Mean occupancy equals arrival rate times mean residence (L = lambda W), a mean identity that sizes
       slot pools but says nothing about peaks.
+    KV pool accounting and cache churn: Separate active or pinned, reserved or in-flight, reclaimable dormant, and free blocks to estimate
+      admission headroom. Repeated eviction and reload indicate churn, which admission control can relieve
+      by limiting the active working set.
   previews:
     - concept: Record roles
       owner: 06_long_term_memory
@@ -85,9 +90,9 @@ concept_map:
           reservation and bound tail waste below one block.
       - chapter: 05_kv_cache
         concept: KV footprint and resident fit
-        quote: Retained attention state costs 2 x layers x KV heads x head dim x bytes per token, so resident
-          fit in the KV pool falls as 1/S with context length, and the attention design fixed at pretraining
-          sets the slope.
+        quote: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
+          x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit
+          scales as 1/S.
     - source: Copy-on-write block sharing
       predicate: reduces the physical cost of breadth in
       target:
@@ -116,15 +121,22 @@ concept_map:
       evidence:
       - chapter: 05_kv_cache
         concept: KV footprint and resident fit
-        quote: Retained attention state costs 2 x layers x KV heads x head dim x bytes per token, so resident
-          fit in the KV pool falls as 1/S with context length, and the attention design fixed at pretraining
-          sets the slope.
+        quote: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
+          x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit
+          scales as 1/S.
       - chapter: 03_test_time_compute
         concept: Allocation axes
         quote: Depth, breadth, and feedback can spend the same output ceiling yet differ in critical path, retained
           KV state, and bill, and only feedback adds information the prompt and weights lack.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'How can a paused repair free accelerator memory without repeating prefill after the tests finish?'
+      links:
+        - relationship: rel.kv-cache-offload.kv-cache
+          section: sec-vol3-kv-cache-keep-move-drop
+          quote: 'Under memory pressure, moving state to host DRAM releases accelerator capacity without discarding the completed prefill computation.'
+          context: 'The serving engine can move unshared blocks to host memory if it can restore them in time for the next turn.'
     concepts:
     - id: vol3.kv
       label: Retained KV state

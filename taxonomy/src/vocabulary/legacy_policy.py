@@ -42,7 +42,7 @@ GENESIS_SNAPSHOT_REL_PATH = Path("taxonomy/method-study/genesis-0.4-baseline.jso
 BURNED_CLUSTERS_REL_PATH = Path("taxonomy/method-study/burned-clusters.json")
 
 
-REPO_ROOT_PATH = Path(__file__).resolve().parents[4]
+REPO_ROOT_PATH = Path(__file__).resolve().parents[3]
 
 
 GENESIS_PRE_SIDECAR_TAXONOMY_SHA256 = "a3eefe42c766e031c43430aba061a56605c94117decf459b83962213f01de39e"

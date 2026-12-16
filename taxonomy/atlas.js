@@ -13,7 +13,7 @@ window.MLSysVolume = (() => {
           "'": "&#39;",
         })[c],
     );
-  function init(catalog, openMap, focusNodes, saveSelection) {
+  function init(catalog, openMap, focusNodes, saveSelection, traceStatement, select) {
     let autoFocused = false;
     let data = null;
     const state = new URLSearchParams(location.hash.slice(1));
@@ -42,6 +42,44 @@ window.MLSysVolume = (() => {
           openMap(map.id);
         };
       });
+    // Give chapters with fewer choices first pick of an example. Preserve the
+    // authored order for ties, and reuse an edge only if all choices are taken.
+    function chapterExamples(volume) {
+      const nodes = new Map(data.nodes.map((n) => [n.id, n]));
+      const choices = new Map(volume.chapters.map((ch) => [ch.id, []]));
+      if (data.scope === "volume") {
+        for (const edge of data.edges) {
+          if (!edge.explanation || !edge.conditions) continue;
+          const from = nodes.get(edge.source), to = nodes.get(edge.target);
+          if (from.chapter === to.chapter) continue;
+          choices.get(from.chapter)?.push({ edge, local: from, other: to });
+          choices.get(to.chapter)?.push({ edge, local: to, other: from });
+        }
+      }
+      const used = new Set(), examples = new Map();
+      for (const [id, options] of [...choices].sort((a, b) => a[1].length - b[1].length)) {
+        if (!options.length) continue;
+        const example = options.find(({ edge }) => !used.has(edge)) || options[0];
+        examples.set(id, example);
+        used.add(example.edge);
+      }
+      return examples;
+    }
+    let examples;
+    const term = (n) => `<button type="button" class="locate-concept" data-concept="${esc(n.id)}">${esc(n.label)}</button>`;
+    function connectionQuestion({ edge, local, other }) {
+      const volume = metadata.get(other.chapter.split("/")[0]);
+      const owner = volume.chapters.find((c) => c.id === other.chapter);
+      return `<details class="chapter-question">
+        <summary>What connects <strong>${esc(local.label)}</strong> and <strong>${esc(other.label)}</strong>?</summary>
+        <div>${esc(edge.explanation)}</div>
+        <div class="connection-condition"><strong>When this applies</strong> · ${esc(edge.conditions)}</div>
+        <div class="connection-actions">
+          <span>Find on the map · ${term(local)} · ${term(other)}</span>
+          <a href="${esc(other.url)}" target="_blank" rel="noopener">Read the passage in ${esc(owner.title)}&nbsp;↗</a>
+        </div>
+      </details>`;
+    }
     function highlight() {
       if (!data) return;
       const ch = catalog.volumes.flatMap((v) => v.chapters).find((c) => c.id === chapter);
@@ -56,22 +94,37 @@ window.MLSysVolume = (() => {
       // A chapter's concepts are spread across the volume map, so at a readable
       // size they rarely fit in one view. Naming them, each a link that pans to
       // it, keeps every one a click away without rearranging the map.
+      traceStatement(null);
       const context = $("chapter-context");
       if (ch) {
-        const names = matches
-          .map((n) => `<button type="button" class="locate-concept" data-concept="${esc(n.id)}">${esc(n.label)}</button>`)
-          .join(", ");
+        const names = matches.map(term).join(", ");
         const taughtText = matches.length
           ? `${esc(ch.title)} teaches ${matches.length === 1 ? "one concept" : `${matches.length} concepts`} here (teal): ${names}.`
           : `${esc(ch.title)} introduces no concepts of its own in this map.`;
         const revisitedText = revisited.length
           ? ` It revisits or previews ${revisited.length} more (blue outline).`
           : "";
-        context.innerHTML = taughtText + revisitedText;
+        const example = examples.get(ch.id);
+        context.innerHTML = taughtText + revisitedText + (example ? connectionQuestion(example) : "");
+        const question = context.querySelector(".chapter-question");
+        question?.addEventListener("toggle", () => {
+          if (!question.isConnected) return;
+          traceStatement(question.open ? example.edge : null);
+          if (!question.open) return;
+          focusNodes([example.local.id, example.other.id], [example.local.id]);
+        });
         context.querySelectorAll(".locate-concept").forEach((b) => {
           b.onclick = () => {
-            focusNodes([b.dataset.concept], null, true);
-            const el = document.getElementById("concept-" + b.dataset.concept);
+            const id = b.dataset.concept;
+            if (question?.contains(b)) {
+              traceStatement(example.edge);
+              document.querySelector(".map-frame").scrollIntoView({ block: "nearest" });
+            } else {
+              $("concept-search").value = "";
+              select(id, true);
+            }
+            focusNodes([id], null, true);
+            const el = document.getElementById("concept-" + id);
             el?.classList.remove("located");
             void el?.getBoundingClientRect();
             el?.classList.add("located");
@@ -109,6 +162,7 @@ window.MLSysVolume = (() => {
         data = next;
         const volume = data.chapter.split("/")[0],
           v = metadata.get(volume);
+        examples = chapterExamples(v);
         if (chapter && !chapter.startsWith(volume + "/")) chapter = "";
         $("chapter-selector").innerHTML =
           '<option value="">Whole volume</option>' +
@@ -131,7 +185,12 @@ window.MLSysVolume = (() => {
         // labels readable and favors the concepts the chapter teaches.
         if (!autoFocused && chapter) {
           autoFocused = true;
-          setTimeout(() => $("focus-chapter").click(), 60);
+          setTimeout(() => {
+            // Do not override a connection the reader has already opened.
+            if (data === next && !$("chapter-context").querySelector(".chapter-question[open]")) {
+              $("focus-chapter").click();
+            }
+          }, 60);
         }
       },
     };

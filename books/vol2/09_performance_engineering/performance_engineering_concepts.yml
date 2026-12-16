@@ -13,6 +13,7 @@ concept_map:
   secondary_concepts:
     - Composed re-profiled optimization
     - Tensor-parallel collectives under contention
+    - Compiler-derived partitioning
     - Graph compilation amortization
   claims:
     ML goodput: Useful fleet output is capacity times scheduling, runtime, and program goodput, each counted on one
@@ -23,13 +24,13 @@ concept_map:
     Fleet profiling by hierarchy and sampling: Trace volume grows with device count, so a fleet localizes the lost
       factor from the cheapest records first (scheduler records, then job timelines, then step traces) and captures
       short targeted traces or statistical samples only where the suspected factor lives.
-    Scheduling goodput: Capacity counts only while held by a complete allocation, so partial gangs, fragmentation,
-      and unmet demand are scheduling losses whose levers belong to orchestration.
+    Scheduling goodput: Scheduling goodput falls only when in-service capacity sits outside complete allocations, as with
+      partial gangs, fragmented capacity, or too little demand to fill the pool.
     Runtime goodput: Allocated time counts only while it produces steps a checkpoint retains at the job's fault-free
       rate, so startup, input stalls, checkpoint pauses, restarts, and rework add up to the runtime loss.
-    Program goodput: Program goodput measures retained step time against a named hardware ideal, reported as MFU against
-      peak arithmetic (counting only the operations the model requires) or as MBU against the bandwidth floor for
-      bandwidth-bound decode.
+    Program goodput: Program goodput compares retained step time with a hardware ideal, using MFU for required model
+      operations against peak arithmetic or MBU for bandwidth-bound decode against the time to stream weights
+      alone at peak bandwidth.
     Trading between goodput factors: A lever that raises one factor and lowers another is judged by the product,
       and the efficiency frontier places operating points by goodput, cost, and time to result.
     Composed re-profiled optimization: A local fix reaches the fleet only through the Fleet Law term it shortens,
@@ -38,9 +39,12 @@ concept_map:
     Tensor-parallel collectives under contention: In a tensor-parallel replica the per-layer activation AllReduces
       are launch- and protocol-bound at small batch, so a faster link barely helps, and communication streams contend
       with compute for the same SMs and memory.
-    Graph compilation amortization: A compiled artifact, including the collectives compiler-derived partitioning
-      (GSPMD) inserts, pays back across every job and replica that reuses it, while per-replica builds and recompiles
-      are a runtime-goodput loss.
+    Compiler-derived partitioning: Mesh annotations and layout propagation (GSPMD) synthesize SPMD collectives
+      automatically across devices, reducing manual partitioning effort while requiring step-trace audits to catch
+      unintended resharding traffic.
+    Graph compilation amortization: A compiled artifact pays back its upfront build cost across every job and
+      replica that reuses it through a shared compilation cache, whereas uncached per-replica builds and
+      shape-triggered recompiles charge runtime and program goodput.
   previews:
     - concept: SLO goodput and the serving tax
       owner: 10_inference
@@ -262,9 +266,16 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why does a checkpoint pause cost the fleet more on a large job than on a small one?'
+      links:
+        - relationship: rel.fleet-productivity-goodput.training-goodput
+          section: sec-performance-engineering-goodput-factors
+          quote: 'runtime goodput divides retained productive step time by all-allocated time'
+          context: 'The runtime factor weights jobs by allocated accelerator-hours. The same pause wastes more of those hours on a job with more accelerators.'
     concepts:
     - id: vol2.goodput.ml
-      label: ML goodput
+      label_from: mlsys.fleet-productivity-goodput
       teaches: ML goodput
       summary: The fraction of fleet capacity-time that becomes useful work at the hardware ideal rate,
         decomposed into scheduling, runtime, and program factors.
@@ -284,14 +295,14 @@ concept_map:
     - id: vol2.goodput.program
       label: Program goodput
       teaches: Program goodput
-      summary: The fraction of the hardware ideal rate realized by useful program operations during retained
-        execution; distinct from progress per training example.
+      summary: The fraction of the ideal hardware rate achieved by useful program operations during retained
+        execution.
       section: sec-performance-engineering-program-goodput
     - id: vol2.goodput.statistical
-      label: Statistical goodput
+      label_from: mlsys.statistical-goodput
       teaches: ML goodput
-      summary: Progress toward a specified learning target per processed training example, distinct from
-        useful operations per second.
+      summary: Training examples per second weighted by statistical efficiency, the relative learning progress
+        per example at the current batch size.
       section: sec-performance-engineering-goodput-family
     relationships:
     - id: vol2.field.22
@@ -390,41 +401,31 @@ concept_map:
           fixed accounting boundary so that every lost interval is charged to exactly one factor [@wongpanich2025fleet].'
     - id: vol2.field.50
       source: vol2.training.critical-batch
-      predicate: bounds gains in
+      predicate: can limit gains in
       target: vol2.goodput.statistical
-      explanation: A larger global batch can improve program execution rate while reducing progress per
-        processed example.
+      explanation: Beyond the critical batch size, the decline in statistical efficiency can outweigh a rise in examples
+        processed per second.
       conditions: Compare learning progress at the same target quality and account for optimizer and workload
         dependence.
       status: draft
       evidence:
         section: sec-performance-engineering-goodput-family
         quote: 'These four measures complement rather than replace one another. SLO goodput applies on top
-          of MPG: a serving fleet that operates at a high fraction of its ideal hardware rate on average
-          can still violate latency targets in the tail if batches are formed too aggressively. Similarly,
-          statistical goodput evaluates progress per example rather than operations per second, so enlarging
-          the global batch beyond the critical batch size can raise program goodput while reducing statistical
-          goodput. Any quantitative efficiency claim must therefore state which goodput measure it reports,
-          which denominator defines its boundary, and which time window it spans. The measurement contract
-          of @sec-performance-engineering-measuring-goodput pins down the workload, boundary, and measurement
-          window so that two goodput numbers can be compared fairly.'
+          of MPG: a serving fleet that operates at a high fraction of its ideal hardware
+          rate on average can still violate latency targets in the tail if batches are
+          formed too aggressively.'
     - id: vol2.field.51
       source: vol2.goodput.program
       predicate: is distinct from
       target: vol2.goodput.statistical
-      explanation: Program goodput measures useful operations relative to the hardware rate; statistical
-        goodput measures learning progress per example.
+      explanation: Program goodput compares useful work with a hardware ideal. Statistical goodput weights examples
+        per second by relative learning progress per example.
       conditions: Name the measure and denominator whenever reporting an efficiency improvement.
       status: draft
       evidence:
         section: sec-performance-engineering-goodput-family
         quote: 'These four measures complement rather than replace one another. SLO goodput applies on top
-          of MPG: a serving fleet that operates at a high fraction of its ideal hardware rate on average
-          can still violate latency targets in the tail if batches are formed too aggressively. Similarly,
-          statistical goodput evaluates progress per example rather than operations per second, so enlarging
-          the global batch beyond the critical batch size can raise program goodput while reducing statistical
-          goodput. Any quantitative efficiency claim must therefore state which goodput measure it reports,
-          which denominator defines its boundary, and which time window it spans. The measurement contract
-          of @sec-performance-engineering-measuring-goodput pins down the workload, boundary, and measurement
-          window so that two goodput numbers can be compared fairly.'
+          of MPG: a serving fleet that operates at a high fraction of its ideal hardware
+          rate on average can still violate latency targets in the tail if batches are
+          formed too aggressively.'
     maps: []

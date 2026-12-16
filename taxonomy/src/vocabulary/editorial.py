@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlparse
 
-from ..concept_graph import ConceptGraphError
+from ..common import ConceptGraphError
 
 
 def _require(ok, message):
@@ -54,7 +54,7 @@ def _validate_terms(change: dict, record: dict, fields: dict, collection: str) -
         _require(
             collection == "concepts"
             and isinstance(decision, dict)
-            and set(decision) == {"kind", "rationale"},
+            and {"kind", "rationale"} <= set(decision) <= {"kind", "rationale", "see_also"},
             "term decision needs kind and rationale",
         )
         _require(
@@ -74,6 +74,17 @@ def _validate_terms(change: dict, record: dict, fields: dict, collection: str) -
             and len(decision["rationale"].strip()) >= 15,
             "explain term equivalence or difference",
         )
+        if "see_also" in decision:
+            targets = decision["see_also"]
+            _require(
+                decision["kind"] == "related"
+                and isinstance(targets, list)
+                and bool(targets)
+                and all(isinstance(t, str) and t.strip() for t in targets)
+                and len(set(targets)) == len(targets)
+                and change["id"] not in targets,
+                "see_also requires distinct alternative concepts for a related term",
+            )
 
 
 def _validate_impact(change: dict, fields: dict, operation: str) -> None:
@@ -124,6 +135,72 @@ def _apply_draft_release(doc: dict, review: dict, result: dict) -> None:
         result["version"] = release["to"]
 
 
+def _update_reading_guide(doc: dict, change: dict) -> None:
+    """Correct reading pointers and explanations without changing path membership."""
+    collection, ident = change["collection"], change["id"]
+    _require(
+        change.get("operation", "update") == "update"
+        and not {"terms", "impact"}.intersection(change)
+        and change["incident_relationships"] == [],
+        "reading guides only accept updates without concept metadata",
+    )
+    if collection == "subjects":
+        matches = [
+            row for area in doc["areas"] for row in area["rows"] if row["id"] == ident
+        ]
+        allowed = {"book_chapters", "definition", "includes", "excludes"}
+    elif collection == "gaps":
+        matches = [gap for gap in doc["gaps"] if gap["id"] == ident]
+        allowed = {"topic", "reason"}
+        _require(isinstance(change["fields"], dict) and "reason" in change["fields"],
+                 "narrowing a gap requires an updated reason")
+    elif collection == "path_steps":
+        path_id, _, subject = ident.partition("/")
+        matches = [
+            step
+            for path in doc["guides"]["learning_paths"]
+            if path["id"] == path_id
+            for step in path["steps"]
+            if step["subject"] == subject
+        ]
+        allowed = {"why"}
+    else:
+        allowed = {"symptoms_note"}
+        matches = [doc["guides"]] if ident == "symptoms_note" else []
+
+    _require(len(matches) == 1, f"unknown or duplicate reading guide target {ident}")
+    record = matches[0]
+    fields = change["fields"]
+    _require(
+        isinstance(fields, dict) and bool(fields) and set(fields) <= allowed,
+        f"unsupported reading guide correction for {ident}",
+    )
+    # Bind the exact fields being changed, including both sides of a scope correction.
+    _require(
+        fields.keys() <= record.keys()
+        and change["before"] == {key: record[key] for key in fields},
+        f"stale baseline for {ident}",
+    )
+    for key, value in fields.items():
+        _require(value != record[key], f"unchanged {key} on {ident}")
+        if key in {"book_chapters", "includes", "excludes"}:
+            _require(
+                isinstance(value, list)
+                and bool(value)
+                and all(isinstance(v, str) and v.strip() for v in value)
+                and len(value) == len({v.strip() for v in value}),
+                f"expected distinct entries for {key} on {ident}",
+            )
+            if key == "book_chapters":
+                _require(
+                    all(re.fullmatch(r"v[1-4]/[0-9]{2}", v) for v in value),
+                    "expected book chapter references",
+                )
+        else:
+            _require(isinstance(value, str) and bool(value.strip()), f"empty {key} on {ident}")
+    record.update(deepcopy(fields))
+
+
 def apply_review(doc: dict, review: dict) -> dict:
     """Validate and replay a review on a copy; never partially mutate the input."""
 
@@ -170,15 +247,52 @@ def apply_review(doc: dict, review: dict) -> dict:
         )
         operation = change.get("operation", "update")
         _require(
-            operation in {"update", "remove", "add", "retire"}, "unsupported operation"
+            operation in {"update", "remove", "add", "retire", "resolve"}, "unsupported operation"
         )
         collection, ident = change["collection"], change["id"]
+        reading = {"subjects", "gaps", "path_steps", "guide_notes"}
         _require(
-            collection in {"concepts", "relationships"} and isinstance(ident, str),
+            collection in {"concepts", "relationships", "field_sources"} | reading and isinstance(ident, str),
             "invalid record selector",
         )
         _require((collection, ident) not in seen, f"duplicate change for {ident}")
         seen.add((collection, ident))
+        _require(
+            isinstance(change["rationale"], str)
+            and len(change["rationale"].strip()) >= 15,
+            f"explain {ident}",
+        )
+        _validate_sources(change["sources"], ident)
+        if collection == "field_sources":
+            # The full graph validator checks the bibliographic schema and URLs.
+            # Here we bind each new reading to its cited evidence at admission.
+            fields = change["fields"]
+            _require(
+                operation == "add" and isinstance(fields, dict)
+                and set(fields) == {"id", "title", "kind", "scope", "url"}
+                and fields["url"] in {ref["url"] for ref in change["sources"]}
+                and not any(ref["url"] == fields["url"] for ref in result[collection]),
+                "a new reading requires a unique, cited source URL",
+            )
+        if operation == "resolve":
+            # Keep the gap and its disposition in the replayed review. The
+            # public gaps list contains only work still awaiting a decision.
+            fields = change["fields"]
+            _require(
+                collection == "gaps" and isinstance(fields, dict)
+                and set(fields) == {"resolved_by"} and isinstance(fields["resolved_by"], str)
+                and not {"terms", "impact"}.intersection(change)
+                and change["incident_relationships"] == [],
+                "a resolution must identify one gap and the concept that covers it",
+            )
+            matches = [gap for gap in result.get("gaps", []) if gap["id"] == ident]
+            _require(len(matches) == 1 and matches[0] == change["before"],
+                     f"unknown or stale gap {ident}")
+            result["gaps"].remove(matches[0])
+            continue
+        if collection in reading:
+            _update_reading_guide(result, change)
+            continue
         matches = [r for r in result[collection] if r["id"] == ident]
         if operation == "add":
             _require(
@@ -238,12 +352,6 @@ def apply_review(doc: dict, review: dict) -> dict:
                     and fields.get("kind", record.get("kind")) == kinds[relation],
                     "relation and kind must match the controlled vocabulary",
                 )
-        _require(
-            isinstance(change["rationale"], str)
-            and len(change["rationale"].strip()) >= 15,
-            f"explain {ident}",
-        )
-        _validate_sources(change["sources"], ident)
         expected_edges = (
             sorted(
                 e["id"]
@@ -290,8 +398,21 @@ def apply_review(doc: dict, review: dict) -> dict:
                 )
             record[key] = deepcopy(value)
     active = {c["id"] for c in result["concepts"]}
+    readings = {
+        ref for collection in ("concepts", "relationships")
+        for record in result[collection] for ref in record.get("references", [])
+    }
     # Fail rather than silently retagging relationships or assignments.
     for change in changes:
+        for decision in change.get("terms", {}).values():
+            _require(set(decision.get("see_also", [])) <= active,
+                     "see_also must point to active concepts")
+        if change["collection"] == "field_sources":
+            _require(change["id"] in readings, "a new reading needs a reference")
+        if change.get("operation") == "resolve":
+            # The covering concept can be added later in the same review.
+            _require(change["fields"]["resolved_by"] in active,
+                     "a resolved gap must point to an active concept")
         if change.get("operation") == "retire":
             _require(
                 change["fields"]["replaced_by"] in active,

@@ -16,6 +16,8 @@ concept_map:
     - Host-path optimization
     - Serving economics
     - Speculative decoding
+    - Serving architecture spectrum
+    - Multi-model residency and isolation
   claims:
     Serving inverts training: Once a model answers live requests the objective flips from long-run throughput to
       per-request latency at an SLO percentile, batch-one execution exposes weight traffic and launch overhead,
@@ -23,16 +25,14 @@ concept_map:
     Latency budget: End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
       transfer, queueing, inference, postprocessing, and egress and met at a stated quantile, so a faster model
       yields far less end-to-end gain when host stages dominate.
-    Queueing sets headroom: Little's law sizes the in-flight population and the M/M/1 model shows time in system
-      rising nonlinearly with utilization, so capacity is sized as the utilization a percentile SLO permits, and
-      under overload only admission control or graceful degradation preserve latency.
-    Batching trades latency for throughput: Batching amortizes fixed per-batch costs so saturated capacity grows
-      almost linearly while fixed cost dominates, but every request pays formation delay, dynamic batching bounds
-      it with a size-or-timeout trigger, and latency, memory, or the engine cap, not throughput, sets the largest
-      useful batch.
-    LLM serving phases: Token streaming splits latency into time to first token (prefill) and time per output token
-      (decode), batching decode shares the weight stream but not cache reads, continuous batching reclaims slots
-      as sequences end, and chunked prefill bounds the stall a long prompt imposes on active decodes.
+    Queueing sets headroom: Little's law gives mean concurrency in steady state, the M/M/1 model illustrates why tail latency
+      requires spare capacity, and admission control or graceful degradation can protect admitted requests
+      on an overloaded node.
+    Batching trades latency for throughput: Batching shares fixed costs to raise throughput, with a size or timeout trigger bounding formation
+      delay for early arrivals and latency, memory, or engine limits setting the largest useful batch.
+    LLM serving phases: Time to first token includes queueing, prefill, and delivery, and time per output token reflects
+      decode, where batching shares weight reads across requests, continuous batching reuses freed slots,
+      and chunked prefill limits stalls.
     KV cache budget bounds concurrency: After weights, remaining device memory divided by per-conversation cache
       bytes sets how many conversations one accelerator holds, so context length and batch trade against each other,
       and paged allocation, prefix caching, and offloading change that budget.
@@ -42,9 +42,9 @@ concept_map:
     Cold start and model loading: A new replica pays weight transfer, context creation, graph compilation, allocation,
       and warmup before its first useful request, so autoscaled capacity arrives late, and precompiled engines,
       memory-mapped formats, and warm pools shorten it.
-    Runtime and precision selection: The deployment target narrows the runtime family and export coverage decides
-      feasibility, and at batch one most of the speedup over eager execution comes from removing per-operation dispatch,
-      while lower precision pays at large batch subject to calibration.
+    Runtime and precision selection: Runtime choice depends on the target platform and supported operations. In the image benchmark,
+      reducing dispatch overhead helps at batch one, while lower precision matters more at large batch
+      and INT8 calibration depends on the quantization scheme.
     Host-path optimization: Between socket and silicon a request crosses graph-to-kernel, host-to-accelerator, CPU,
       and storage boundaries, and timeline profiling locates which one limits the request (idle bubbles, launch trains, synchronous
       copies, OS noise).
@@ -53,6 +53,12 @@ concept_map:
       SLO-qualified throughput.
     Speculative decoding: A small draft model proposes several tokens that the target model verifies in one pass,
       yielding more than one token per target weight stream at batch one when the acceptance rate is high.
+    Serving architecture spectrum: Serving placement spans networked microservices, application-embedded runtimes
+      sharing unified memory without IPC copies, and bare-metal firmware loops, changing which boundaries dominate
+      latency, memory, and energy.
+    Multi-model residency and isolation: Multi-instance GPU partitioning reduces interference between resident models, and meeting each latency
+      SLO still depends on scheduling, load, and partition size, with on-demand PCIe swaps at risk of exceeding
+      tight deadlines.
   previews:
     - concept: Safe release and tested rollback
       owner: 14_ml_ops
@@ -82,6 +88,8 @@ concept_map:
     - concept: Profile to find the limiting term
       owner: 08_training
     - concept: Quantization regimes and the cliff
+      owner: 10_model_compression
+    - concept: When fewer bits run faster
       owner: 10_model_compression
     - concept: Compression-specific fusion
       owner: 10_model_compression
@@ -133,18 +141,16 @@ concept_map:
     - Safetensors and mmap
     - JSON and Protobuf
   formulas:
-    - 'System efficiency: sum(T_compute) / (wall clock time * resource count)'
+    - 'System efficiency: sum(T_active) / (wall clock time * resource count)'
     - 'Little''s Law: N_req = lambda * T_lat'
     - 'Count-triggered batch latency: W_total ~= (B - 1) / (2 * lambda) + T_inf(B)'
     - 'M/M/1 time in system: W = 1 / (mu - lambda) = service time / (1 - rho)'
     - 'p99 latency: W_p99 ~= 4.6 * service time / (1 - rho)'
     - 'Poisson expected batch size: E[batch size] = lambda * T'
-    - 'Precision-throughput upper bound for memory-bound kernels: Throughput_INT8 / Throughput_FP32 <= 32 / 8'
     - 'Speculative decoding: E[tokens per target pass] = (1 - alpha^(k+1)) / (1 - alpha)'
     - 'KV cache per token: 2 * layers * KV heads * head dim * bytes per element'
     - 'Token generation time: T_token ~= model size bytes / memory bandwidth bytes per second'
-    - \frac{X(r_2)}{X(r_1)} = \left(\frac{r_1}{r_2}\right)^2
-    - \text{System Efficiency} = \frac{\sum T_{\text{compute}}}{\text{Wall Clock Time} \times \text{Resource Count}}
+    - \text{System Efficiency} = \frac{\sum T_{\text{active}}}{\text{Wall Clock Time} \times \text{Resource Count}}
     - N_{\text{req}} = \lambda \cdot T_{\text{lat}}
     - W_{\text{total}} \approx \underbrace{ \frac{B-1}{2\lambda} }_{\text{Formation Delay}} + \underbrace{ T_{\text{inf}}(B)
       }_{\text{Inference Time}}
@@ -177,6 +183,20 @@ concept_map:
     - Bare-metal serving (TinyML)
   learner_graph:
     schema_version: 1
+    field_example:
+      question: Does batching make slow requests slower?
+      links:
+        - relationship: rel.batching.tail-latency
+          context: Compared with immediate dispatch, early arrivals wait for the batch to fill. Under load, higher throughput can shorten the queue enough to offset that wait.
+          section: sec-model-serving-batching-tax
+          quote: forces earlier arrivals to sit idle while waiting for subsequent requests to appear.
+        - relationship: rel.dynamic-batching.tail-latency
+          context: Compared with waiting for a full batch, a timeout can let an undersized batch proceed during a lull.
+          section: sec-model-serving-static-vs-dynamic-batching-fd0a
+          quote: When arrival rates drop, the timeout window forces the dispatch of an undersized batch
+      check:
+        question: A timeout releases a partial batch while every worker is busy. Which wait did the timer end?
+        answer: The wait for more requests has ended. The batch can still wait for a worker, so the timeout alone cannot guarantee the response deadline.
     concepts:
     - id: vol1.serving.latency
       label: Request latency
@@ -185,7 +205,7 @@ concept_map:
         The target applies to the complete request.
       section: sec-model-serving-request-lifecycle-d9c6
     - id: vol1.serving.queue
-      label: Queueing delay
+      label_from: mlsys.queueing
       teaches: Queueing sets headroom
       summary: Requests wait when arrivals compete for busy resources. Near saturation, small increases
         in utilization can produce large increases in waiting.
@@ -221,7 +241,7 @@ concept_map:
         adding formation delay; the useful batch is constrained by latency and memory.
       section: sec-model-serving-batching-helps-f1dc
     - id: vol1.serving.arrivals
-      label: Arrival rate
+      label_from: mlsys.arrival-rate
       teaches: Queueing sets headroom
       summary: At fixed service capacity, a higher request arrival rate raises utilization. Burstiness also
         matters for waiting.
@@ -277,30 +297,30 @@ concept_map:
       summary: Each generation step reads retained attention state and appends state for a new token.
       section: sec-model-serving-memory-kv-cache-d1ea
     - id: vol1.serving.ttft
-      label: Time to first token
+      label_from: mlsys.ttft
       teaches: LLM serving phases
       summary: The time before the first output token includes queueing and prompt processing, so it captures
         a different part of the interaction than output-token cadence.
       section: sec-model-serving-performance-metrics-ttft-tpot-b009
     - id: vol1.serving.tpot
-      label: Time per output token
+      label_from: mlsys.tpot
       teaches: LLM serving phases
       summary: The average interval between a request’s output tokens measures generation cadence.
       section: sec-model-serving-performance-metrics-ttft-tpot-b009
     - id: vol1.serving.paging
-      label: Paged KV allocation
+      label_from: mlsys.paged-kv
       teaches: KV cache budget bounds concurrency
       summary: Mapping fixed-size physical blocks to logical sequences reduces the waste of contiguous maximum-length
         reservation.
       section: sec-model-serving-pagedattention-b8d4
     - id: vol1.serving.prefix
-      label: Prefix caching
+      label_from: mlsys.prefix-cache
       teaches: KV cache budget bounds concurrency
       summary: Compatible identical prefixes can reuse previously computed KV entries and avoid repeating
         prompt work.
       section: sec-model-serving-prefix-caching-offloading
     - id: vol1.serving.continuous
-      label: Continuous batching
+      label_from: mlsys.continuous-batching
       teaches: LLM serving phases
       summary: Admitting work at generation boundaries lets the engine reclaim slots as sequences finish.
       section: sec-model-serving-continuous-batching-8bb6

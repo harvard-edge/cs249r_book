@@ -2,7 +2,35 @@
 
 Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first reviewed release (release candidates use `1.0-rcN` with `status: release-candidate`, and once `1.0` ships with `status: normative-release`, post-`1.0` work in progress uses `1.x-draft` / `1.x-rcN` and every citable vocabulary, entry-term, or guide edit bumps at least a patch version such as `1.0.1`; compiled downloads also carry machine-readable `content_revision: "urn:sha256:..."` in `mlsys-taxonomy.json` and `dct:identifier "urn:sha256:..."` in `mlsys-taxonomy.ttl` and `mlsys-taxonomy.dcat.ttl` so consumers can distinguish pre-release in-place `0.x-draft` amendments from earlier commits). Historical process counts narrated in earlier `0.2-draft`, `0.3-draft`, and `0.4-draft` bullets (such as intermediate reviewer proposal totals and historical diff counts) are archival campaign narratives from those earlier commits; the labels in `taxonomy/method-study/study-receipts-summary.json` are historical claims, not independent verification. Public end-to-end reproduction of that study remains unavailable; see the evidence limitations in `METHOD.md`.
 
-**Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/ml-systems-taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
+**Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
+
+## 0.4-draft (December 16, 2026)
+
+- Remove “copy-on-write workspace” from the search terms for ephemeral sandbox. Copy-on-write controls when writes allocate private storage. The sandbox policy controls when task state is discarded. The Volume III checklist now records partial coverage of workspace provisioning.
+
+## 0.4-draft (December 13, 2026)
+
+- Check the vocabulary against production engineering decisions. Add data catalogs, out-of-core learning, negative transfer, automated machine learning, warm-started hyperparameter search, asynchronous inference, and instance type selection.
+- Count term matches only in declared chapters. Distinguish pass@k from pass^k and mixed-case names such as ZeRO from common words. This changes evidence counts without changing concept identities.
+- Explain how we use the vocabulary to plan teaching across the books. Show readings on concept pages and distinguish selections for one concept from background for a family.
+- Distinguish optical arithmetic from transport, cached transformations from stored inputs, and lossless compression from quantization. Explain how planners construct collective schedules.
+- Add cryptographic verification of ML computation and oversight of reasoning traces. Keep the evidence needed to establish forgetting after unlearning open.
+- Connect test coverage, worker restarts, unstable perception labels, and endpoint safety checks to the engineering decisions that motivate them.
+- Record a separate check against the EuroMLSys program on the prior draft. Require consistent subject assignments in coverage reports.
+- Separate resource occupancy from model FLOPs utilization and loss instability from mode collapse. Give conditional mechanisms explicit relationships, including how confidential computing uses execution isolation.
+- Distinguish the two meanings of DP, narrow the search terms for queues and simulator errors, and distinguish de-identification from anonymity. Include reviewed search terms and their meanings in JSON.
+- Expose permanent subject IDs in both CSV files and link the SKOS collections to their pages. The subject code remains available for display.
+- Identify the exact vocabulary revision in citations and exports. Package the downloads with checksums so readers can save a specific edition.
+- This editorial draft incorporates revisions across the four volumes. Human judgments about coverage, tagging agreement, and classroom use remain open.
+
+## 0.4-draft (December 2026)
+
+- Connect the chapter inventory in all four volumes to field concepts and supporting sections through the [coverage ledger](coverage-ledger.yml). These are automated proposals for human review. The [lesson planning guide](README.md#planning-a-lesson) explains how to use them.
+- Distinguish batch formation from changes in batch membership, program goodput from statistical goodput, and a proposed action from the control input that takes effect. Refine subject boundaries and the reasons for open curriculum gaps. The [provenance record](provenance.yml) preserves the evidence and replayable changes.
+
+- Distinguish fleet productivity from a training run’s retained time, success on every trial from success on any trial, and the validity horizon of a belief from the age of its evidence. Each distinction links to a worked lesson. Backpropagation and affine quantization are searchable under their broader methods.
+- State when the relationships hold, especially for fairness criteria, collective communication, bounded waiting, cost per accepted task and schedulability. In the diagnostic diagrams, line styles identify the columns a link connects. The verb and condition explain the effect.
+- Refine reading links across the four volumes and add agent-specific readings at both ends of the agent learning path. The [editorial review](reviews/book-alignment/accepted-textbook-distinctions.json) records the evidence. Existing identities and historical evaluation labels remain unchanged.
 
 ## 0.4-draft (November 2026)
 
