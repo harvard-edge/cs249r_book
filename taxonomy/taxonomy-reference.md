@@ -63,6 +63,7 @@ What should the system achieve, and within which limits?
 - Accuracy-efficiency frontier (`mlsys.efficiency-frontier`)
 - Recovery time and point objectives (`mlsys.recovery-objectives`)
 - Service-level agreement (`mlsys.service-level-agreement`)
+- Requirements impact analysis (`mlsys.requirements-impact-analysis`)
 
 ### Data and representation
 
@@ -130,6 +131,12 @@ What information reaches learning and execution?
 - Erasure coding (`mlsys.erasure-coding`)
 - Sequential versus random storage access (`mlsys.storage-access-pattern`)
 - Dataset shuffling (`mlsys.dataset-shuffling`)
+- ETL and ELT pipelines (`mlsys.etl-elt`)
+- Content-addressed storage (`mlsys.content-addressed-storage`)
+- Action propensity logging (`mlsys.propensity-logging`)
+- Training preprocessing cache (`mlsys.preprocessing-cache`)
+- Data catalog (`mlsys.data-catalog`)
+- Out-of-core learning (`mlsys.out-of-core-learning`)
 
 ### Model regimes
 
@@ -180,6 +187,7 @@ How does model structure change computation and behavior?
 - Feed-forward block (`mlsys.feed-forward-block`)
 - Chat template (`mlsys.chat-template`)
 - Activation function (`mlsys.activation-function`)
+- Embedding weight tying (`mlsys.weight-tying`)
 
 ### Learning and experimentation
 
@@ -254,6 +262,15 @@ How should learning work and experimental effort be allocated?
 - Semi-supervised learning (`mlsys.semi-supervised-learning`)
 - Contrastive learning (`mlsys.contrastive-learning`)
 - Training memory estimate (`mlsys.training-memory-estimate`)
+- Proximal policy optimization (`mlsys.proximal-policy-optimization`)
+- Statistical goodput (`mlsys.statistical-goodput`)
+- Mode averaging (`mlsys.mode-averaging`)
+- Value function in reinforcement learning (`mlsys.value-function`)
+- Safety alignment training (`mlsys.safety-alignment-training`)
+- Causal confusion in imitation learning (`mlsys.causal-confusion`)
+- Negative transfer (`mlsys.negative-transfer`)
+- Automated machine learning (`mlsys.automated-machine-learning`)
+- Warm-started hyperparameter search (`mlsys.warm-started-hyperparameter-search`)
 
 ### Numerical execution
 
@@ -331,6 +348,10 @@ How does a mathematical model become machine work?
 - Kernel synchronization and atomics (`mlsys.kernel-synchronization`)
 - Compression technique composition (`mlsys.compression-composition`)
 - Shared-memory bank conflict (`mlsys.shared-memory-bank-conflict`)
+- Neural network module (`mlsys.neural-network-module`)
+- Host-device synchronization (`mlsys.host-device-sync`)
+- Graph break (`mlsys.graph-break`)
+- Lossless tensor compression (`mlsys.lossless-tensor-compression`)
 
 ### Hardware and performance
 
@@ -414,6 +435,14 @@ Which physical resource limits useful work?
 - Hardware performance counters (`mlsys.hardware-performance-counters`)
 - Model bandwidth utilization (`mlsys.model-bandwidth-utilization`)
 - Technology scaling (`mlsys.technology-scaling`)
+- ML productivity goodput (`mlsys.fleet-productivity-goodput`)
+- Memory-level parallelism (`mlsys.memory-level-parallelism`)
+- Memory bus contention (`mlsys.memory-bus-contention`)
+- Peak arithmetic per rated watt (`mlsys.peak-arithmetic-per-watt`)
+- Energy roofline model (`mlsys.energy-roofline`)
+- Probe effect (`mlsys.probe-effect`)
+- Photonic matrix multiplication (`mlsys.photonic-matrix-multiplication`)
+- Instance type selection (`mlsys.instance-type-selection`)
 
 ### Distributed execution and state
 
@@ -504,9 +533,20 @@ How do communication and failures affect collective work?
 - Link reach limit (copper versus optics) (`mlsys.link-reach`)
 - Hot-spare capacity (`mlsys.hot-spare-capacity`)
 - Geo-distributed training (`mlsys.geo-distributed-training`)
-- Communication-to-computation ratio (`mlsys.communication-intensity`)
+- Communication intensity (bytes per FLOP) (`mlsys.communication-intensity`)
 - Link signal degradation and flaps (`mlsys.link-signal-integrity`)
 - Restart-free failure recovery (`mlsys.restart-free-recovery`)
+- Resource deadlock (`mlsys.resource-deadlock`)
+- Personalized federated learning (`mlsys.personalized-federated-learning`)
+- Read-your-writes consistency (`mlsys.read-your-writes`)
+- Atomic conditional update (`mlsys.conditional-update`)
+- Saga (`mlsys.saga`)
+- Work and span model (`mlsys.work-span-model`)
+- Equal-cost multipath flow hashing (`mlsys.ecmp-flow-hashing`)
+- Packet retransmission (`mlsys.packet-retransmission`)
+- Federated communication volume (`mlsys.federated-communication-volume`)
+- Series reliability model (`mlsys.series-reliability`)
+- Collective schedule synthesis (`mlsys.collective-schedule-synthesis`)
 
 ### Serving and capacity
 
@@ -599,6 +639,8 @@ How are requests admitted, executed, and completed?
 - Fidelity-adaptive serving (`mlsys.fidelity-adaptive-serving`)
 - Compound workflow pipelining (`mlsys.compound-workflow-pipelining`)
 - Attention-FFN disaggregation (`mlsys.attention-ffn-disaggregation`)
+- Dynamic batching (`mlsys.dynamic-batching`)
+- Asynchronous inference (`mlsys.asynchronous-inference`)
 
 ### Evaluation and uncertainty
 
@@ -662,6 +704,9 @@ What does the evidence justify?
 - Retrieval quality metrics (`mlsys.retrieval-metrics`)
 - Sycophancy evaluation (`mlsys.sycophancy-evaluation`)
 - Precision, recall, and ROC analysis (`mlsys.precision-recall`)
+- Repeated-run consistency (`mlsys.pass-power-k`)
+- Request-level feature parity testing (`mlsys.feature-parity-testing`)
+- Test coverage criterion (`mlsys.test-coverage-criterion`)
 
 ### Operations and recovery
 
@@ -739,6 +784,8 @@ How is behavior maintained after deployment?
 - Fleet hardware screening tests (`mlsys.fleet-hardware-screening`)
 - In-doubt action (`mlsys.in-doubt-action`)
 - Label-shift estimation and prior correction (`mlsys.label-shift-estimation`)
+- Reasoning trace monitoring (`mlsys.reasoning-trace-monitoring`)
+- Supervisor restart policy (`mlsys.supervisor-restart-policy`)
 
 ### Security, privacy, and responsibility
 
@@ -749,7 +796,7 @@ Whose data, authority, and outcomes need protection?
 - Adversarial evasion (`mlsys.evasion`)
 - Privacy requirements (`mlsys.privacy`)
 - Differential privacy (`mlsys.differential-privacy`)
-- Fairness criteria (`mlsys.fairness`)
+- Group fairness criteria (`mlsys.fairness`)
 - Authorization (`mlsys.authorization`)
 - Execution isolation (`mlsys.isolation`)
 - Human oversight (`mlsys.human-oversight`)
@@ -836,6 +883,14 @@ Whose data, authority, and outcomes need protection?
 - Quarantined-model pattern (`mlsys.quarantined-model-pattern`)
 - Fairness monitoring (`mlsys.fairness-monitoring`)
 - Instruction privilege levels (`mlsys.instruction-hierarchy`)
+- Causal fairness analysis (`mlsys.causal-fairness`)
+- Complete mediation (`mlsys.complete-mediation`)
+- Verifier isolation (`mlsys.verifier-isolation`)
+- Permission-aware retrieval (`mlsys.retrieval-access-control`)
+- Ambient authority (`mlsys.ambient-authority`)
+- Trusted computing base (`mlsys.trusted-computing-base`)
+- Message replay protection (`mlsys.message-replay-protection`)
+- Verifiable ML computation (`mlsys.verifiable-ml-computation`)
 
 ### Energy and economics
 
@@ -874,6 +929,7 @@ What does useful work cost over the system lifecycle?
 - Fine-grained accelerator sharing (`mlsys.fine-grained-accelerator-sharing`)
 - Location-based vs. market-based carbon accounting (`mlsys.carbon-accounting-method`)
 - Compute cost estimate (`mlsys.compute-cost-estimate`)
+- Return on investment (`mlsys.return-on-investment`)
 
 ### Agent systems
 
@@ -909,6 +965,8 @@ How are model-directed trajectories bounded and evaluated?
 - Agentic workload (`mlsys.agentic-workload`)
 - Model-directed control flow (`mlsys.model-directed-control-flow`)
 - Trajectory log (`mlsys.trajectory-log`)
+- Agent task contract (`mlsys.agent-task-contract`)
+- Budget reservation (`mlsys.budget-reservation`)
 
 ### Physical systems
 
@@ -976,6 +1034,18 @@ When is a computed action feasible and admissible?
 - Impedance and force control (`mlsys.impedance-force-control`)
 - Reachability analysis (`mlsys.reachability-analysis`)
 - Map representation (`mlsys.map-representation`)
+- Belief validity horizon (`mlsys.belief-validity-horizon`)
+- Estimator consistency testing (`mlsys.estimator-consistency-testing`)
+- Temporal aliasing (`mlsys.temporal-aliasing`)
+- Manipulation affordance estimation (`mlsys.manipulation-affordance-estimation`)
+- Inevitable collision state (`mlsys.inevitable-collision-state`)
+- Passivity enforcement (`mlsys.passivity-enforcement`)
+- Shared control by command blending (`mlsys.shared-control`)
+- Multirate feedback control (`mlsys.multirate-feedback-control`)
+- Constraint tightening (`mlsys.constraint-tightening`)
+- Sensor selection (`mlsys.sensor-selection`)
+- Perceptual chattering (`mlsys.perceptual-chattering`)
+- Black-channel communication (`mlsys.black-channel-communication`)
 
 ### Retrieval and search
 
@@ -1099,13 +1169,13 @@ Finding and managing exact or near-duplicate examples within a corpus and overla
 
 Identity: `mlsys.embeddings`
 
-Vector representations of tokens, items, or inputs, learned or constructed, whose dimension and lookup or encoder implementation determine storage and computation costs.
+Vector representations of tokens, items, or inputs, learned or constructed; a lookup table stores one vector per entry, so its size grows with the number of entries, such as a token vocabulary, times the vector dimension, while an encoder's cost follows its computation.
 
 ### Distribution shift
 
 Identity: `mlsys.distribution-shift`
 
-A difference between development and deployment data-generating distributions.
+A difference in the distribution of data across populations or time periods, such as a change between training and deployment that can affect model performance.
 
 ### Linear models
 
@@ -1123,7 +1193,7 @@ Collections of decision trees whose branch traversal and aggregation determine p
 
 Identity: `mlsys.kernel-method`
 
-Models that score an input by a kernel similarity to retained training examples or to an explicit feature approximation, so storage and evaluation cost grow with the number of retained examples unless the kernel is approximated.
+Models that compare inputs through a kernel, with prediction costs tied to the examples retained in a kernel expansion or to the features computed by an exact or approximate map.
 
 ### Nearest-neighbor models
 
@@ -1159,7 +1229,7 @@ Representations that make sequence position available to a model.
 
 Identity: `mlsys.tokenization`
 
-Mapping text into vocabulary-dependent token identifiers, which sets sequence lengths and so influences context usage, embedding size, and processing cost.
+Mapping text into token identifiers from a fixed vocabulary; the tokenizer sets how many positions a text occupies, and so its context usage, attention, KV-cache, and decode cost, while the vocabulary size sets the rows of the embedding matrix and of the output projection that scores every vocabulary entry.
 
 ### Training loss
 
@@ -1171,13 +1241,13 @@ A computable criterion optimized on training examples.
 
 Identity: `mlsys.autodiff`
 
-Computing derivatives by composing local derivative rules through an execution graph.
+Computing derivatives at a given input by applying the chain rule to the operations a program executes, as in backpropagation, which accumulates gradients from the loss back toward the inputs and parameters.
 
 ### Optimization algorithm
 
 Identity: `mlsys.optimizer`
 
-A rule that uses training information to update model parameters and optimizer state.
+A parameter update rule determines what state persists between steps, from no gradient history for plain SGD to a velocity for momentum or gradient moment estimates for Adam.
 
 ### Regularization
 
@@ -1267,7 +1337,7 @@ Sensitivity of a computed result to finite-precision operations and intermediate
 
 Identity: `mlsys.quantization`
 
-Representing values using a reduced discrete set with a specified encoding and approximation rule.
+Mapping values to a smaller discrete set, for example by dividing by a positive scale, rounding, adding an integer zero point and clamping to the target range in uniform affine quantization.
 
 ### Sparsity
 
@@ -1285,7 +1355,7 @@ Training a student to match output distributions or internal signals from a teac
 
 Identity: `mlsys.compilation`
 
-Transforming a model or execution graph into an executable representation.
+Transforming a model or computation graph into an executable representation. Compilation saves time overall when cumulative execution savings exceed the cost of compiling and recompiling.
 
 ### Kernel fusion
 
@@ -1333,7 +1403,7 @@ A performance bound combining a compute ceiling with an intensity-dependent band
 
 Identity: `mlsys.locality`
 
-Reuse of data near its consumers across time or execution locations.
+The tendency to revisit a memory location soon (temporal locality) or access nearby locations in quick succession (spatial locality), allowing a cache to serve multiple accesses from one fetched block.
 
 ### Tiling
 
@@ -1363,7 +1433,7 @@ The portion of execution that a proposed parallel or accelerated transformation 
 
 Identity: `mlsys.collectives`
 
-Coordinated data exchange and reduction across a process group.
+Communication in which every rank in a process group invokes a matching operation, such as a broadcast, a gather, or a reduction.
 
 ### Data parallelism
 
@@ -1417,7 +1487,7 @@ A persisted state from which a specified computation can resume.
 
 Identity: `mlsys.consistent-cut`
 
-A set of per-worker checkpoint states taken so that no saved state depends on an update or message that another worker's saved state has not yet recorded, so restoring all of them together yields one coherent global state.
+A set of worker checkpoints that includes the causal predecessors of every recorded event, with recovery also accounting for messages sent but not yet received.
 
 ### Replicated-log consensus
 
@@ -1435,13 +1505,13 @@ Rejecting effects from an actor whose epoch or authority is stale.
 
 Identity: `mlsys.federated-learning`
 
-Coordinating model learning across separately controlled data holders.
+Separately controlled clients train a model together by sharing information such as model updates while keeping their raw training data local.
 
 ### Arrival rate
 
 Identity: `mlsys.arrival-rate`
 
-The frequency and distribution of requests reaching a service boundary.
+The number of requests reaching a service boundary per unit time over a specified interval, used to compare demand with service capacity.
 
 ### Service capacity
 
@@ -1549,7 +1619,7 @@ Agreement between predicted probabilities and observed event frequencies under a
 
 Identity: `mlsys.statistical-uncertainty`
 
-Uncertainty in an estimated quantity due to finite and dependent observations.
+Imprecision in an estimate due to finite sampling, which can vary with dependence among observations.
 
 ### Benchmark protocol
 
@@ -1609,7 +1679,7 @@ Change over time in the relationship between inputs and targets, so the same inp
 
 Identity: `mlsys.delayed-outcomes`
 
-Target outcomes that become observable only after a delay or for a selected subset of cases.
+Target outcomes that become observable some time after a prediction, delaying evaluation and the use of labeled examples for retraining.
 
 ### Incident response
 
@@ -1653,11 +1723,11 @@ Identity: `mlsys.differential-privacy`
 
 A parameterized bound on changes in output distributions under a specified neighboring-dataset relation.
 
-### Fairness criteria
+### Group fairness criteria
 
 Identity: `mlsys.fairness`
 
-Explicit requirements for how system outcomes or errors are distributed across affected groups.
+Requirements that limit disparities in specified outcomes or error rates across groups, sometimes conditional on the true outcome.
 
 ### Authorization
 
@@ -1711,7 +1781,7 @@ A sequence of observations, model proposals, tool actions, and external outcomes
 
 Identity: `mlsys.planning`
 
-Constructing and revising prospective actions in response to goals, dependencies, and observations.
+Selecting and ordering actions or subgoals to pursue a goal while accounting for dependencies, with the option to revise remaining steps as the agent observes results.
 
 ### Sparse and sliding-window attention
 
@@ -1789,7 +1859,7 @@ Establishing how observations relate to physical quantities, coordinates, and ti
 
 Identity: `mlsys.state-estimation`
 
-Inferring latent physical state and uncertainty from observations and a model.
+Inferring a physical state such as a robot’s pose from observations and a model, optionally with an estimate of uncertainty.
 
 ### State observability
 
@@ -1807,7 +1877,7 @@ Elapsed time between a physical observation and its use in a decision.
 
 Identity: `mlsys.feedback-delay`
 
-The total delay around the sense-compute-communicate-actuate loop, which erodes a controller's stability margin and adds motion before any response can begin, so it must be budgeted end to end rather than stage by stage.
+The end-to-end time from a sensor reading to the resulting actuation, including computation and communication delays that can reduce the stability margin of the control loop.
 
 ### Worst-case execution time
 
@@ -1843,7 +1913,7 @@ Transferring a policy trained in simulation to physical hardware, where differen
 
 Identity: `mlsys.runtime-assurance`
 
-Monitoring and constraining execution using explicitly stated safety premises and fallback mechanisms.
+A design in which a separate monitor, validated independently of the component it oversees, checks stated safety conditions and can restrict actions, override outputs or trigger a qualified fallback while intervention is still possible.
 
 ### Stopping envelope
 
@@ -2113,13 +2183,13 @@ Models combining large sparse embedding tables for categorical features with den
 
 Identity: `mlsys.diffusion-model`
 
-A generative model that learns to reverse a gradual noising process, producing samples through many iterative denoising network evaluations.
+A generative model that learns to reverse a gradual noising process and produces samples by denoising, with sampling cost depending on how often the sampler evaluates the model.
 
 ### Convolution
 
 Identity: `mlsys.convolution`
 
-A locally connected operation applying shared filters across spatial or temporal positions, giving high weight reuse and arithmetic intensity.
+An operation that applies shared filters to local neighborhoods across space or time, with arithmetic intensity that depends on channel structure, tensor shapes, and data movement.
 
 ### Recurrent computation
 
@@ -2143,7 +2213,7 @@ An architecture in which a learned router activates a small subset of expert sub
 
 Identity: `mlsys.expert-routing`
 
-The gating function that assigns each token to one or more experts, such as top-k softmax gating or expert-choice routing.
+A gating mechanism that assigns tokens to experts, often using learned scores to let each token select its top experts (token choice) or each expert fill a fixed quota of tokens (expert choice).
 
 ### Expert capacity
 
@@ -2239,13 +2309,13 @@ Classifying a kernel or phase by what limits it: the roofline's arithmetic ceili
 
 Identity: `mlsys.data-movement-energy`
 
-The energy cost of moving operands between storage levels, which grows with distance and typically exceeds the energy of the arithmetic performed on them.
+Energy spent transferring data across storage or communication boundaries. Each transfer contributes its traffic times the energy per unit transferred at that boundary. Reusing data can make arithmetic the larger energy cost.
 
 ### Amdahl's law
 
 Identity: `mlsys.amdahls-law`
 
-The bound that overall speedup from accelerating part of an execution is limited by the fraction left unaccelerated.
+For a fixed workload, the fraction of baseline execution time left unchanged by an acceleration limits the overall speedup.
 
 ### Strong scaling
 
@@ -2275,13 +2345,13 @@ The relation that the mean number of items in a stable system equals mean arriva
 
 Identity: `mlsys.latency-throughput-curve`
 
-The relationship between offered load and latency, in which queueing delay grows sharply as utilization approaches capacity.
+A plot of a request latency statistic against achieved throughput as offered load varies, showing which operating points meet a latency target.
 
 ### Arrival burstiness
 
 Identity: `mlsys.arrival-burstiness`
 
-Variability of request inter-arrival times or sizes beyond a Poisson baseline, which raises queueing delay at a given mean utilization.
+The clustering of requests in time, which can increase queueing delay when a burst brings in work faster than the system can serve it.
 
 ### Compute-optimal allocation
 
@@ -2341,7 +2411,7 @@ Small, fast on-die storage, such as caches, shared memory, and register files, u
 
 Identity: `mlsys.memory-wall`
 
-The widening gap between processor arithmetic throughput and memory bandwidth or latency, which makes data movement the limiting factor.
+A growing gap between processor speed and memory performance that can make data access the bottleneck when a workload has little data reuse or cannot hide memory latency.
 
 ### Scale-up interconnect
 
@@ -2389,13 +2459,13 @@ Enforcing a maximum power draw on a device or group by limiting clocks or activi
 
 Identity: `mlsys.microcontroller`
 
-A low-power processor with on-chip flash and kilobytes to a few megabytes of SRAM, typically without an operating system or virtual memory.
+A microcontroller integrates a processor, memory and peripherals on one chip, typically with limited working memory for model activations and runtime buffers.
 
 ### Heterogeneous mobile SoC
 
 Identity: `mlsys.heterogeneous-soc`
 
-A system-on-chip combining CPU, GPU, DSP, and NPU blocks under shared memory and power limits, across which model operators are partitioned.
+A mobile system-on-chip combines different processor types, such as a CPU and a GPU, so a runtime can choose where to execute supported model operations.
 
 ### On-device neural accelerator
 
@@ -2413,7 +2483,7 @@ Useful work completed per unit energy, such as inferences or tokens per joule, m
 
 Identity: `mlsys.on-device-memory-budget`
 
-The flash and SRAM limits that bound a deployed model's stored weights and peak activation memory on embedded hardware.
+The limits on persistent storage and peak working memory available to a deployed model, such as flash and SRAM capacity on a microcontroller or an application heap limit on a phone.
 
 ### Tensor
 
@@ -2527,7 +2597,7 @@ Placing different experts of a mixture-of-experts layer on different devices and
 
 Identity: `mlsys.sequence-parallel`
 
-Partitioning activations along the sequence dimension across devices, exchanging keys, values, or partial results so long sequences fit.
+Megatron-style sequence parallelism saves activation memory by dividing tokens within a tensor-parallel group for operations such as normalization, while context parallelism also distributes attention over sequence segments.
 
 ### Hybrid parallelism
 
@@ -2551,7 +2621,7 @@ An all-reduce performed as reduce-scatter then all-gather around a ring, bandwid
 
 Identity: `mlsys.tree-allreduce`
 
-All-reduce schedules over trees or hierarchical groups, with latency logarithmic in participants, suited to small messages and multi-level networks.
+All-reduce schedules that combine contributions along a tree or within and across groups, with startup rounds growing logarithmically in the participant count for a balanced binary tree and linearly in the node count for a standard inter-node ring.
 
 ### All-to-all exchange
 
@@ -2599,7 +2669,7 @@ A federated algorithm in which sampled clients run several local optimization st
 
 Identity: `mlsys.non-iid-data`
 
-Differences in data distribution and quantity across federated clients, which slow convergence and can bias a shared model.
+Differences in data distributions or sample counts across federated clients can slow convergence through local drift or bias the model when averaging gives disproportionate weight to clients that take more local steps.
 
 ### Client selection
 
@@ -2653,7 +2723,7 @@ Network transfers that read or write remote memory directly through the network 
 
 Identity: `mlsys.lossless-fabric`
 
-A network that avoids packet drops through credit-based or priority flow control, as RDMA transports expect, at the risk of head-of-line blocking.
+A network that uses flow control, such as per-priority pauses, to protect selected traffic from packet loss due to buffer overflow.
 
 ### Datacenter congestion control
 
@@ -2671,7 +2741,7 @@ A multistage switch topology providing many equal-cost paths and, without oversu
 
 Identity: `mlsys.rail-optimized`
 
-A fabric design connecting the same-index accelerator of every node to a common leaf switch, keeping most collective traffic within one switch hop.
+A network layout that assigns one or more leaf switches to each accelerator position so that peers in matching slots across nodes can communicate on the same rail.
 
 ### Bisection bandwidth
 
@@ -2683,7 +2753,7 @@ The minimum total bandwidth across any cut dividing a network into two equal hal
 
 Identity: `mlsys.in-network-reduction`
 
-Performing collective reductions inside network switches so data crosses each link fewer times, lowering all-reduce traffic and latency.
+Network switches combine contributions to a collective reduction, allowing a partial result to replace multiple messages on a shared link.
 
 ### Parallel file system
 
@@ -2695,7 +2765,7 @@ A distributed file system that stripes data across many storage servers to deliv
 
 Identity: `mlsys.object-storage`
 
-Storage of immutable named objects behind an HTTP-style interface, offering scalable capacity and throughput with higher per-request latency than file systems.
+An object store groups data with metadata under a key, typically in a flat namespace such as a bucket, and an overwrite usually replaces the entire object.
 
 ### Training input pipeline
 
@@ -2731,13 +2801,13 @@ Suspending or evicting a running job to reclaim its resources for higher-priorit
 
 Identity: `mlsys.dominant-resource-fairness`
 
-A multi-resource fair-sharing policy that equalizes each user's largest share across resource types such as accelerators, CPUs, and memory.
+A policy that seeks max-min fairness subject to demand and capacity, using each user’s largest fraction of any resource as that user’s dominant share.
 
 ### Elastic training
 
 Identity: `mlsys.elastic-training`
 
-Training that continues while the number of workers changes, resharding state and adjusting batch size or learning rate as resources join or leave.
+Training that can continue or resume with more or fewer workers as resources become available or are withdrawn.
 
 ### Topology-aware placement
 
@@ -2785,7 +2855,7 @@ Slowdown of one workload caused by co-located workloads contending for shared ca
 
 Identity: `mlsys.weak-supervision`
 
-Producing training labels from noisy programmatic sources such as heuristics, rules, or distant supervision, then modeling and combining their errors.
+Learning from noisy, coarse, or indirect labels, such as image categories for segmentation or outputs of labeling rules that a system can combine by modeling their errors.
 
 ### Active learning
 
@@ -2821,7 +2891,7 @@ Training or evaluation examples generated by simulators, programs, or models rat
 
 Identity: `mlsys.data-augmentation`
 
-Creating additional training examples by applying label-preserving transformations to existing ones.
+Creating additional training examples by transforming or combining existing inputs and adjusting their targets when the transformation requires it.
 
 ### Data validation
 
@@ -2863,7 +2933,7 @@ Undeclared, unstable, or underused input signals on which a model depends, which
 
 Identity: `mlsys.feature-freshness`
 
-How recent a feature's value is at the moment it is used for a prediction, relative to the recency assumed when training examples were built; stale values shift inputs away from the training distribution.
+Feature freshness describes the recency of a value at prediction time relative to training assumptions and helps identify stale inputs that may miss changes in the underlying signal.
 
 ### Learning-rate schedule
 
@@ -2941,7 +3011,7 @@ Reinforcement learning whose rewards come from programmatic outcome checks, maki
 
 Identity: `mlsys.rl-rollout`
 
-Sampling responses or trajectories from the current policy, often with an inference engine, to produce experience for policy updates.
+Sampling responses or trajectories from a policy to supply experience for updates, with uneven lengths sometimes leaving workers idle until the last required rollout in a synchronous batch finishes.
 
 ### Policy weight synchronization
 
@@ -2953,7 +3023,7 @@ Transferring updated policy weights from training workers to rollout workers, wh
 
 Identity: `mlsys.policy-staleness`
 
-The lag between the policy version that generated rollouts and the version being updated, introduced by asynchronous rollout and training.
+A lag between the policy version that generated experience and the version being updated, which can arise from asynchronous collection or reuse of experience across updates.
 
 ### Credit assignment
 
@@ -3049,7 +3119,7 @@ Assessment of system outputs by people following a protocol, used where automati
 
 Identity: `mlsys.benchmark-contamination`
 
-Presence of evaluation items, or close variants, in a model's training data, inflating measured performance.
+The presence of evaluation items or close variants in a model’s training data, which can make benchmark results overstate performance on unseen examples.
 
 ### Time to train
 
@@ -3061,7 +3131,7 @@ Wall-clock time for a system to train a specified model to a specified quality t
 
 Identity: `mlsys.inference-load-scenario`
 
-A specified query-arrival pattern and latency constraint, such as single-stream, server, or offline, under which inference performance is measured.
+A specification of how a benchmark submits inference requests, which performance metric it reports, and which latency limits, if any, apply.
 
 ### Metamorphic testing
 
@@ -3121,7 +3191,7 @@ Automatically tuning the prompts, demonstrations, or weights of each model call 
 
 Identity: `mlsys.ttft`
 
-Latency from request arrival until the first generated token is returned, dominated by queueing and prefill.
+The elapsed time from submitting a request to observing its first output token at a specified point, such as the streaming client.
 
 ### Time per output token
 
@@ -3295,7 +3365,7 @@ Running a candidate model on live traffic without serving its outputs, to compar
 
 Identity: `mlsys.ml-ci-cd`
 
-Automated building, testing, and deployment of ML code, data checks, and model artifacts on each change.
+Automated builds and checks of ML code, data, and models that prepare releasable changes for approval or deploy them automatically after release gates pass.
 
 ### Release gate
 
@@ -3427,7 +3497,7 @@ Identifying the resource or stage, such as compute, memory bandwidth, I/O, or co
 
 Identity: `mlsys.training-goodput`
 
-The fraction of allocated accelerator time that produces retained training progress, after losses to scheduling, failures, restarts, and lost work.
+The fraction of a training job’s allocated accelerator time spent on steps whose progress it retains over a stated interval.
 
 ### Pruning
 
@@ -3439,7 +3509,7 @@ Removing weights, neurons, channels, or other structures judged unimportant from
 
 Identity: `mlsys.structured-pruning`
 
-Pruning whole channels, filters, heads, or layers so that the remaining model stays dense and runs faster without sparse-execution support.
+Removing whole units such as channels, filters, or attention heads so the remaining operations can run on smaller dense tensors without specialized sparse kernels.
 
 ### Low-rank factorization
 
@@ -3469,13 +3539,13 @@ Architecture search whose objective includes latency, energy, or memory measured
 
 Identity: `mlsys.depthwise-separable-convolution`
 
-Factoring a standard convolution into a per-channel spatial convolution followed by a pointwise convolution, reducing operations and parameters.
+A per-channel spatial convolution followed by a pointwise convolution that mixes channels, often using fewer weights and operations than a dense spatial convolution with the same input and output shapes.
 
 ### Accuracy-efficiency frontier
 
 Identity: `mlsys.efficiency-frontier`
 
-The set of model configurations for which no alternative improves quality without worsening a stated cost measure, such as latency, memory, or energy, on a stated platform.
+The set of model configurations on a given platform for which no alternative can improve quality or reduce a stated cost, such as latency, without worsening the other objective.
 
 ### Model-hardware co-design
 
@@ -3511,13 +3581,13 @@ Continuing to serve with reduced quality, features, or freshness under failure o
 
 Identity: `mlsys.checkpoint-interval`
 
-The checkpoint period that minimizes expected lost time, balancing checkpoint write cost against expected rework, approximately the square root of twice the write cost times MTBF.
+The period that minimizes expected time lost to checkpoints and failures, approximately the square root of twice the blocking cost times the job MTBF for memoryless failures and a fixed checkpoint cost small relative to that MTBF.
 
 ### Asynchronous checkpointing
 
 Identity: `mlsys.async-checkpointing`
 
-Snapshotting training state quickly to host memory and persisting it in the background so computation resumes before the durable write completes.
+Writing a stable snapshot of training state to durable storage in the background while training continues.
 
 ### Silent data corruption
 
@@ -3529,13 +3599,13 @@ Hardware producing wrong computational results without raising an error or crash
 
 Identity: `mlsys.mtbf`
 
-The expected operating time between failures of a component or system; for independent components, system MTBF shrinks roughly in inverse proportion to component count.
+The expected operating time between failures, which scales inversely with component count when each component fails independently at the same constant rate and any failure stops the system.
 
 ### Availability
 
 Identity: `mlsys.availability`
 
-The fraction of time or requests for which a system performs its specified function, approximately MTBF divided by MTBF plus mean time to repair.
+The fraction of a stated interval during which a system can perform its specified function or, for a request-based measure, the fraction of eligible requests it serves successfully during that interval.
 
 ### Gray failure
 
@@ -3601,7 +3671,7 @@ Training on adversarially perturbed inputs generated during training to increase
 
 Identity: `mlsys.model-extraction`
 
-Reconstructing a functionally equivalent copy or the parameters of a model by querying its prediction interface.
+An attack that uses a model’s prediction interface to reproduce its behavior approximately or exactly, or to recover its parameters.
 
 ### Model watermarking
 
@@ -3649,7 +3719,7 @@ Stochastic gradient descent with per-example gradient clipping and calibrated no
 
 Identity: `mlsys.machine-unlearning`
 
-Removing the influence of specified training records from a trained model, either exactly by retraining or approximately at lower cost.
+Removing the influence of specified training records by matching the model distribution from training on the retained data, exactly or approximately under a stated criterion.
 
 ### Secure aggregation
 
@@ -3709,7 +3779,7 @@ Shifting flexible workloads in time or location toward periods and regions of lo
 
 Identity: `mlsys.energy-per-inference`
 
-Energy consumed to process one input end to end on a device, the binding metric for battery-powered and energy-harvesting deployments.
+The energy a device consumes per completed inference within a stated measurement boundary, used to estimate how many inferences fit the energy allocated to that workload under the same operating conditions.
 
 ### Embodied carbon
 
@@ -3787,7 +3857,7 @@ An insufficiency in the specification or performance of an intended function tha
 
 Identity: `mlsys.safety-filter`
 
-A runtime component that passes a proposed action when it is certified safe and otherwise replaces it with a minimally different safe action.
+A runtime component that restricts or replaces controller actions to enforce safety constraints when its model assumptions hold and a safe action remains available.
 
 ### Control barrier function
 
@@ -3829,7 +3899,7 @@ Searching scenario parameters, often guided by temporal-logic robustness, to fin
 
 Identity: `mlsys.formal-verification`
 
-Mathematically proving that a model of a system satisfies a formal specification for all behaviors within stated assumptions.
+A mathematical analysis that seeks to prove or refute a formal property of a system model under stated assumptions.
 
 ### Neural network verification
 
@@ -3847,7 +3917,7 @@ Estimating or bounding failure probabilities too small to observe in feasible ex
 
 Identity: `mlsys.xil-testing`
 
-A qualification ladder that runs the real software, then real hardware, against simulated or recorded environments before physical trials.
+A family of tests that check how a model, software component, or hardware device behaves when connected to a simulated environment.
 
 ### Goal Structuring Notation
 
@@ -3865,7 +3935,7 @@ Absence of unreasonable risk from malfunctioning electrical or electronic system
 
 Identity: `mlsys.safety-integrity-level`
 
-A graded risk class assigned to a safety function that sets the rigor of development, verification, and tolerable failure rate required.
+A risk-based classification that sets development and verification requirements for a safety function or goal, with IEC 61508 specifying mode-dependent failure targets for the function and separate requirements for software development.
 
 ### Safety performance indicator
 
@@ -3889,7 +3959,7 @@ A requirement that individuals who are similar with respect to the task receive 
 
 Identity: `mlsys.fairness-incompatibility`
 
-The result that calibration and error-rate parity across groups cannot generally hold together when base rates differ, forcing an explicit choice among criteria.
+Fairness requirements can conflict, as when a binary classifier matches nonzero true and false positive rates across groups with different base rates and therefore cannot match positive predictive values.
 
 ### Bias mitigation
 
@@ -3907,7 +3977,7 @@ Post-hoc explanation assigning each input feature a contribution to a specific p
 
 Identity: `mlsys.counterfactual-explanation`
 
-An explanation stating the smallest feasible change to an input that would change the model's decision.
+An explanation that identifies a nearby input, under a stated measure of similarity, for which the same model would have made a different decision.
 
 ### Inherently interpretable model
 
@@ -3937,7 +4007,7 @@ The ability of an affected person to understand, challenge, and obtain review or
 
 Identity: `mlsys.automation-bias`
 
-The tendency of human supervisors to over-rely on automated outputs and to lose the vigilance and skill needed to catch their errors.
+The tendency to give automated advice too much weight when making a decision, which can lead a person to accept an error despite conflicting evidence.
 
 ### Authority handover
 
@@ -4081,7 +4151,7 @@ Models that convert raw sensor streams into task-relevant scene estimates, such 
 
 Identity: `mlsys.sensor-fusion`
 
-Combining measurements from multiple sensors or modalities, at raw, feature, or decision level, into one estimate more accurate or robust than any single source.
+Combining raw measurements, features, or decisions from multiple sensors or modalities into a common estimate to improve accuracy or robustness.
 
 ### Sensor time synchronization
 
@@ -4135,7 +4205,7 @@ Running functions of different assurance levels on shared hardware while prevent
 
 Identity: `mlsys.vla-model`
 
-A policy built on a pretrained vision-language backbone that maps images and language instructions to robot actions.
+A policy that combines visual observations and language instructions to predict robot actions, often using a pretrained vision-language backbone.
 
 ### Teleoperation data
 
@@ -4147,7 +4217,7 @@ Robot demonstrations collected by humans driving the robot remotely, whose cost,
 
 Identity: `mlsys.action-chunking`
 
-Predicting a short sequence of future actions per policy inference, decoupling model invocation rate from control rate and reducing compounding error.
+Predicting a short sequence of future actions in one policy evaluation so that a controller can execute several steps before the policy replans.
 
 ### Domain randomization
 
@@ -4171,7 +4241,7 @@ Combining memory requests from threads in a warp into fewer global-memory transa
 
 Identity: `mlsys.occupancy`
 
-The ratio of resident to maximum warps, and how oversubscribing threads hides memory latency at the cost of registers and shared memory per thread.
+Occupancy is the fraction of a GPU multiprocessor’s maximum warp count that is resident, and another resident warp can hide a stall if it is ready to issue instructions.
 
 ### Asynchronous data movement
 
@@ -4201,7 +4271,7 @@ Keeping frequently accessed embedding rows in accelerator memory and cold rows i
 
 Identity: `mlsys.parameter-server`
 
-An architecture in which workers pull and push model parameters from sharded server processes, common for sparse recommendation models and asynchronous training.
+A distributed training architecture in which workers fetch model parameters from one or more servers and send back gradients or other updates to the shared model.
 
 ### Multi-stage retrieval and ranking
 
@@ -4213,7 +4283,7 @@ Candidate generation followed by progressively costlier ranking stages under one
 
 Identity: `mlsys.multimodal-model`
 
-A model that consumes or produces several modalities, such as text, images, audio, or video, through modality encoders feeding a shared backbone.
+A model that processes or generates different kinds of data, such as images and text, and can relate them by comparing separate representations or combining them in a shared network.
 
 ### Modality encoder
 
@@ -4225,7 +4295,7 @@ A network that turns images, audio, or video into token sequences for a shared b
 
 Identity: `mlsys.encoder-disaggregation`
 
-Scheduling modality encoders separately from prefill and decode and caching encoder outputs so image or audio inputs do not stall token generation.
+Running modality encoders on separate workers so the server can schedule encoding independently of prefill and decode.
 
 ### Automatic parallelization
 
@@ -4291,7 +4361,7 @@ Quantizing a trained model without retraining, choosing scales and rounding from
 
 Identity: `mlsys.weight-only-quantization`
 
-Storing weights at low bit width while computing in higher-precision activations, cutting memory traffic for bandwidth-bound decoding, with error-compensating or activation-aware rounding.
+Encoding weights at lower precision without quantizing activations, which can reduce memory traffic when kernels read the compressed weights directly.
 
 ### Activation outliers
 
@@ -4321,7 +4391,7 @@ Moving KV-cache blocks from accelerator memory to host memory or SSD and reloadi
 
 Identity: `mlsys.kv-cache-transfer`
 
-Shipping KV state between instances or nodes, as in disaggregated prefill and decode or cross-instance prefix reuse, overlapped with compute to hide network latency.
+Moving cached attention keys and values between inference instances so the receiving instance can reuse earlier computation.
 
 ### Model routing
 
@@ -4339,7 +4409,7 @@ A proxy in front of one or more model providers that centralizes authentication,
 
 Identity: `mlsys.multi-adapter-serving`
 
-Serving many low-rank adapters over one shared base model by batching requests for different adapters with heterogeneous kernels and paging adapter weights on demand.
+Serving multiple model variants by selecting a low-rank adapter for each request while sharing the base model’s weights.
 
 ### KV-cache eviction
 
@@ -4393,7 +4463,7 @@ A kernel property that each request's output is bitwise independent of batch siz
 
 Identity: `mlsys.checkpoint-resharding`
 
-Loading a checkpoint saved under one parallel layout or world size into another by remapping sharded tensors, needed for elastic restarts and training-to-serving handoff.
+Remapping saved tensor slices to restore model or optimizer state under a different partitioning, including consolidation onto a single worker.
 
 ### Distributed batch data processing
 
@@ -4411,13 +4481,13 @@ Recording request-scoped, causally linked spans across services so that one requ
 
 Identity: `mlsys.llm-call-tracing`
 
-Tracing model calls, retrievals, and tool invocations as spans annotated with prompts, token counts, latency, and cost, so quality and spend are attributable per step.
+Recording model calls, retrievals, and tool invocations as linked spans to trace latency and token use by step, with optional prompt capture and separate evaluation results for quality.
 
 ### Evaluation harness
 
 Identity: `mlsys.evaluation-harness`
 
-A system running versioned benchmark suites against model checkpoints with fixed prompts, decoding settings, and scorers, sharding and caching work so results stay reproducible and comparable.
+Software that runs models or systems on a specified set of tasks and scores their outputs under a repeatable protocol so results can be compared.
 
 ### Energy measurement methodology
 
@@ -4429,19 +4499,19 @@ The declared sensor sources, sampling rate, measurement boundary, and attributio
 
 Identity: `mlsys.idle-dynamic-power`
 
-Separating power drawn by provisioned but idle hardware from the incremental power of active work, which decides how shared energy is attributed to workloads.
+A distinction between the power a provisioned machine draws while idle and the additional power it draws during active work, so operators can account for each contribution separately.
 
 ### Homomorphic-encryption inference
 
 Identity: `mlsys.he-inference`
 
-Evaluating a model on encrypted inputs with homomorphic encryption so the server never sees plaintext, at large compute overhead and with polynomial approximations of nonlinearities.
+Model evaluation in which a server computes on ciphertext using operations that correspond to model computations on the underlying inputs, keeping those inputs encrypted.
 
 ### Secure multi-party computation inference
 
 Identity: `mlsys.secure-computation-inference`
 
-Jointly evaluating a model over secret-shared inputs or weights so no party learns another's data, with cost dominated by communication rounds for nonlinear layers.
+A cryptographic protocol in which parties jointly evaluate a model and learn only what the agreed outputs and permitted disclosures reveal about private inputs or weights under a stated threat model.
 
 ### Red teaming
 
@@ -4483,7 +4553,7 @@ Writing general programs, including control flow, recursion, and data structures
 
 Identity: `mlsys.persistent-kernel`
 
-A long-running kernel that stays resident on the device and executes many operators, or a whole forward pass, from an in-kernel work queue.
+A persistent kernel keeps workers resident on an accelerator to process successive work items in one launch, such as tiles of a matrix product or tasks from several operators.
 
 ### Tensor graph superoptimization
 
@@ -4543,7 +4613,7 @@ Detecting and correcting erroneous, inconsistent, duplicated, or outlying record
 
 Identity: `mlsys.class-imbalance`
 
-A skewed label distribution in which some classes are rare, so aggregate accuracy misleads and training favors the majority classes.
+A skewed distribution of class labels in which unweighted training can favor frequent classes and overall accuracy can hide errors on rare classes.
 
 ### Class rebalancing
 
@@ -4597,7 +4667,7 @@ Choosing among candidate model families, architectures, and hyperparameters by v
 
 Identity: `mlsys.pretraining`
 
-Training a model from scratch on a large, broad corpus with a self-supervised objective to produce a general base model for later adaptation.
+Pretraining uses a source task, such as labeled image classification or self-supervised language modeling, to learn model parameters for reuse on downstream tasks.
 
 ### Causal language modeling
 
@@ -4741,7 +4811,7 @@ Attention that computes only the query-key blocks predicted important for each i
 
 Identity: `mlsys.token-streaming`
 
-Delivering generated output to the client incrementally as tokens are produced, holding per-stream state and stopping generation when the client cancels or disconnects.
+Delivering generated tokens to a client in successive chunks so the client can begin processing the response before generation finishes.
 
 ### Heterogeneous-accelerator training and serving
 
@@ -4819,13 +4889,13 @@ Retrieval that issues successive queries, each formulated from previously retrie
 
 Identity: `mlsys.capability-based-security`
 
-Authorization in which holding an unforgeable, scoped reference grants a specific right that can be delegated with attenuated scope and later revoked.
+Authorization in which holding an unforgeable reference to a resource permits the holder to perform the operations specified by that reference.
 
 ### Ephemeral sandbox
 
 Identity: `mlsys.ephemeral-sandbox`
 
-An isolated execution environment created per task from a snapshot, often copy-on-write, and destroyed or reset afterward so no state carries across tasks or tenants.
+An isolated execution environment that discards a task’s private local state when the task ends so later tasks cannot inherit it.
 
 ### Network egress control
 
@@ -4897,7 +4967,7 @@ A record of who authorized each consequential decision, policy, or automated act
 
 Identity: `mlsys.agent-interruption`
 
-Operator controls that pause, redirect, cancel, or terminate a running agent at defined boundaries while settling in-flight tool calls into a known state.
+Operator controls that pause, redirect, or stop an agent even when the outcomes of earlier tool calls remain unknown.
 
 ### Agent loop detection
 
@@ -4963,7 +5033,7 @@ Learning a policy from a fixed dataset of previously logged interactions without
 
 Identity: `mlsys.byzantine-robust-aggregation`
 
-Combining worker or client updates with robust statistics, such as medians, trimmed means, or Krum, so a bounded fraction of arbitrary malicious updates cannot steer training.
+Selecting or combining worker updates with a rule such as Krum or a trimmed mean to limit the influence of workers that send arbitrary updates, under assumptions about their number and the variation among honest updates.
 
 ### Cluster manager
 
@@ -4975,7 +5045,7 @@ The control plane that admits jobs, places their tasks on machines, enforces quo
 
 Identity: `mlsys.rebound-effect`
 
-Efficiency gains lower the cost of a service enough that total demand, and with it total energy or resource use, grows, partly or fully offsetting the savings.
+The extra resource use caused by demand growth in response to an efficiency gain, which can partly offset, erase, or exceed the savings expected at unchanged demand.
 
 ### Data cascade
 
@@ -5047,7 +5117,7 @@ Partitioning a model graph across runtime backends by operator support, running 
 
 Identity: `mlsys.large-language-model`
 
-A language model large enough that parameter memory, attention state that grows with context, and, when serving, token-by-token decoding dominate its resource demands.
+A neural network trained to predict text tokens from context, with a large set of learned weights that can account for much of its memory use during inference.
 
 ### Inference compute and memory estimate
 
@@ -5077,7 +5147,7 @@ Grouping stream events into windows by when they occurred, using watermarks to e
 
 Identity: `mlsys.diffusion-feature-caching`
 
-Reusing intermediate activations that change little between adjacent denoising steps instead of recomputing them, cutting per-step cost at bounded quality loss.
+Reusing intermediate activations from earlier denoising steps to skip computation in a diffusion model, with a possible loss of output quality.
 
 ### Voice interaction pipeline
 
@@ -5149,13 +5219,13 @@ Issuing tool-using agents scoped, short-lived credentials that act on a user's b
 
 Identity: `mlsys.gnn-graph-partitioning`
 
-Splitting a large graph across workers to balance computation while minimizing cut edges, whose cross-partition neighbor features must be fetched remotely.
+Dividing graph vertices or edges among workers to balance training work and limit communication, such as fetching remote neighbor features or synchronizing copies of shared vertices.
 
 ### Host-side data loading
 
 Identity: `mlsys.host-data-loader`
 
-Reading, decoding, augmenting, and collating examples on host CPU worker processes and staging batches in pinned memory so that a single machine's accelerators are not left waiting for input.
+Reading and preparing model inputs on the host, optionally using worker processes to assemble batches or pinned memory to stage device transfers.
 
 ### Streaming inference
 
@@ -5173,7 +5243,7 @@ The request and response protocol of a model server, including the transport (HT
 
 Identity: `mlsys.request-throughput`
 
-The number of requests, or tokens, a serving system completes per unit time at a stated load and latency target.
+The number of requests a service completes per unit time for a specified workload and offered load.
 
 ### Latency percentiles
 
@@ -5203,7 +5273,7 @@ The load an agent places on the serving stack, including context that grows each
 
 Identity: `mlsys.performance-regression-testing`
 
-Benchmarking every change to code, kernels, models, or configuration continuously and failing the change when throughput, latency, or memory degrades beyond a set tolerance.
+Comparing benchmark results with a baseline under comparable conditions to flag a performance loss that exceeds a specified tolerance or statistical threshold.
 
 ### Performance measurement variability
 
@@ -5221,7 +5291,7 @@ Recovering particular training examples or their sensitive contents through a tr
 
 Identity: `mlsys.gradient-clipping`
 
-Rescaling or truncating gradients whose norm exceeds a threshold so that a single large update cannot destabilize training.
+Limiting a gradient’s norm or individual components before the optimizer step to reduce the risk of instability from large gradients.
 
 ### Weight initialization
 
@@ -5269,7 +5339,7 @@ Carrying a deletion request through every copy and derivative of the data, inclu
 
 Identity: `mlsys.memory-fragmentation`
 
-Free device memory split into blocks too small to satisfy new allocations, so a job runs out of memory while reserved memory exceeds what live tensors use.
+An allocator can lose usable device memory to gaps inside allocated blocks or to free blocks that are individually too small for a request despite sufficient space in total.
 
 ### Perception latency budget
 
@@ -5287,7 +5357,7 @@ Assigning perception, planning, and control workloads to the CPUs, accelerators,
 
 Identity: `mlsys.health-checks`
 
-Periodic liveness and readiness checks that let an orchestrator or load balancer stop routing traffic to, or restart, a replica that is unhealthy or still loading its model.
+Periodic checks that gate traffic on replica readiness and can trigger a restart on persistent liveness failure, with startup probes allowing time for model loading.
 
 ### Python GIL and host-language concurrency
 
@@ -5305,13 +5375,13 @@ Flash memory cells wear out after a limited number of program and erase cycles, 
 
 Identity: `mlsys.intermittent-computing`
 
-Running inference on devices powered by harvested energy that lose power unpredictably, which requires checkpointing progress to nonvolatile memory so computation resumes rather than restarts.
+When harvested and stored energy cannot sustain continuous operation, a device runs inference in bursts and may repeat interrupted work or resume it from persistent state.
 
 ### Memory-mapped model weights
 
 Identity: `mlsys.mmap-weights`
 
-Mapping a weight file into virtual memory so pages load on demand and read-only weights are shared across processes, cutting load time and duplicate memory at the cost of page faults.
+Mapping a weight file into virtual memory lets processes share read-only pages and defer reads until use, when a page fault can stall inference.
 
 ### OS memory pressure and paging
 
@@ -5323,7 +5393,7 @@ How an operating system reclaims memory from a model process under pressure, by 
 
 Identity: `mlsys.managed-runtime-interop`
 
-Crossing between a managed language runtime (Java, Kotlin, Swift, C\#) and native inference code, where buffer copies, object pinning, and garbage-collection pauses add latency and memory.
+Managed applications that invoke native inference code can use extra memory for buffer copies at the language boundary or incur delays when garbage collection interrupts processing.
 
 ### Zero-copy sensor input via DMA
 
@@ -5347,7 +5417,7 @@ The minimum latency set by the distance a signal travels through the medium, whi
 
 Identity: `mlsys.cap-tradeoff`
 
-Under a network partition, a replicated system must choose between answering with possibly stale state and refusing requests until replicas agree.
+If a network partition can persist indefinitely, a replicated read/write service cannot guarantee both linearizability and eventual completion of every request at a nonfailed replica.
 
 ### Decentralized gossip averaging
 
@@ -5383,13 +5453,13 @@ Keeping a device in a low-power sleep state most of the time and waking it brief
 
 Identity: `mlsys.priority-inversion`
 
-A high-priority task blocked on a resource held by a lower-priority task while a medium-priority task preempts the holder, so the high-priority task's blocking time is unbounded and can exceed its deadline unless the scheduler bounds it.
+A delay that lower-priority work imposes on a higher-priority task and that can grow without bound when intermediate-priority tasks repeatedly preempt a lock holder.
 
 ### Certified robustness by randomized smoothing
 
 Identity: `mlsys.randomized-smoothing`
 
-Classifying many noise-perturbed copies of an input and taking the majority vote, which yields a provable radius within which no adversarial perturbation can change the prediction, at the cost of many inferences per input.
+A method that certifies a radius in a given norm within which the smoothed classifier keeps predicting the most probable class under specified input noise, with stated confidence when sampling provides the probability bounds.
 
 ### Sensor interconnect bandwidth
 
@@ -5467,7 +5537,7 @@ Embedding a statistically detectable signal into generated text, images, or audi
 
 Identity: `mlsys.model-merging`
 
-Combining compatible model parameters or parameter updates, by averaging or arithmetic on weight differences, into one model that consolidates capabilities without further training or serving the sources separately.
+Combining corresponding weights or weight changes from models that share initial weights or have been aligned can yield one model without further training, though conflicting updates may hurt individual tasks.
 
 ### Optical circuit switching
 
@@ -5479,7 +5549,7 @@ Reconfiguring optical connections between endpoints to match communication deman
 
 Identity: `mlsys.co-packaged-optics`
 
-Placing optical transceivers inside the switch or accelerator package beside the silicon, so electrical paths shrink and energy per bit falls, at the cost of field serviceability and added package heat.
+Placing optical engines in the switch or accelerator package shortens the electrical path compared with pluggable optics and can lower energy per bit if electrical savings outweigh any increase in laser and signal conversion energy.
 
 ### Advanced accelerator packaging
 
@@ -5503,13 +5573,13 @@ Measuring stereotyped, demeaning, or unequal portrayals of groups in generated o
 
 Identity: `mlsys.group-relative-policy-optimization`
 
-A policy-gradient method that scores each sampled response against the mean reward of a group of responses to the same prompt, removing the learned critic at the cost of generating several rollouts per prompt.
+A policy-gradient method that samples a group of responses to each prompt and normalizes each response's reward by the group's mean and standard deviation to form its advantage, removing the learned value model at the cost of generating several rollouts per prompt.
 
 ### Inter-token latency
 
 Identity: `mlsys.inter-token-latency`
 
-The time between consecutive output tokens or chunks delivered to a streaming client, whose distribution, not only its mean, exposes decode stalls that an average time per output token hides.
+The elapsed time between consecutive output tokens of one request at a specified observation point, revealing pauses that the average token interval can hide.
 
 ### Hybrid retrieval
 
@@ -5737,13 +5807,13 @@ Persisting only the state that changed since the preceding checkpoint, with peri
 
 Identity: `mlsys.multiple-comparisons`
 
-Adjusting significance thresholds when many hypotheses, metrics, or slices are tested together, so the chance of a false declared effect, by family-wise error or false discovery rate, stays controlled.
+Adjusting p-values or rejection thresholds across a family of tests to control either the probability of any false rejection (family-wise error rate) or the expected fraction of rejections that are false (false discovery rate, with zero for no rejections) under the procedure’s assumptions.
 
 ### Model-assisted labeling
 
 Identity: `mlsys.model-assisted-labeling`
 
-Using a model's predictions as draft labels that annotators accept or correct, which raises labeling throughput but can anchor annotators to the model's errors.
+Using model predictions as draft labels that annotators accept or correct can save time when few edits are needed, but the drafts can also bias reviewers toward the model’s errors.
 
 ### Forward error correction
 
@@ -5875,13 +5945,13 @@ A collective in which every participant ends with the same reduction, usually th
 
 Identity: `mlsys.reduce-scatter-all-gather`
 
-The complementary collectives in which each participant receives one reduced shard of the group's tensors (reduce-scatter) or the concatenation of every participant's shard (all-gather), the pair that moves sharded parameters and gradients in fully sharded training and composes into a bandwidth-optimal all-reduce.
+Reduce-scatter assigns each rank a distinct shard of a reduced tensor, while all-gather concatenates contributions in rank order on every rank and yields an all-reduce when those contributions are the reduced shards in tensor order.
 
 ### Torus topology
 
 Identity: `mlsys.torus-topology`
 
-A fabric in which accelerator nodes form a multidimensional grid with wraparound links to fixed neighbors rather than tiers of switches, so neighbor and ring traffic can run at link rate while global exchanges are routed hop by hop with lower bisection bandwidth that depends on dimensions, routing, and contention.
+In a grid with wraparound links along each dimension, the layout and link capacities set bisection bandwidth, while routing and contention also affect the throughput of global exchanges.
 
 ### Network oversubscription
 
@@ -5941,7 +6011,7 @@ An estimate of uncertainty in an individual prediction, sometimes decomposed int
 
 Identity: `mlsys.statistical-power`
 
-The probability that an experiment detects an effect of a stated size, fixed by sample size, outcome variance, and the significance level, which decides how much traffic or how many evaluation items a comparison needs before its answer can be trusted.
+The probability, used in sample size planning, that a specified test rejects the null hypothesis under a given alternative and study design.
 
 ### Retrieval quality metrics
 
@@ -5971,7 +6041,7 @@ Training to minimize the highest expected loss among predefined groups so that p
 
 Identity: `mlsys.chat-template`
 
-The fixed scheme of role markers and special tokens that serializes system instructions, user and assistant turns, and tool calls into one token sequence, which must match between fine-tuning and serving or the model misreads turn boundaries.
+A rule for encoding messages and roles as tokens, where a mismatch between training and serving formats can make turn boundaries harder for the model to recognize.
 
 ### Stop conditions and output-length limits
 
@@ -6007,7 +6077,7 @@ Learning from a small labeled set together with a large unlabeled one, typically
 
 Identity: `mlsys.contrastive-learning`
 
-A self-supervised or paired-data objective that pulls representations of matched views or pairs together and pushes mismatched ones apart, whose quality depends on how many negatives each step sees, which makes large batches and their memory a systems cost.
+An objective that trains an encoder to score matched pairs above mismatched pairs and can increase memory use when larger batches supply more negative examples.
 
 ### Training memory estimate
 
@@ -6097,7 +6167,7 @@ On-chip event counters, such as cycles, issued instructions, cache misses, bytes
 
 Identity: `mlsys.trajectory-log`
 
-An append-only harness-owned record of intents before dispatch and outcomes after execution, together with approvals and budget state, that supports recovery, replay, evaluation, and audit.
+An append-only history of approvals, budget changes, intents logged before dispatch, and observed outcomes that the harness replays to rebuild the live trajectory record for its next decision.
 
 ### Odometry and dead reckoning
 
@@ -6115,7 +6185,7 @@ The time or interval over which a measurement is acquired, whose spread across r
 
 Identity: `mlsys.timing-jitter`
 
-Variation in the period or completion time of a periodic sensing, inference, or control task, which degrades a controller designed for a fixed sample interval even when every deadline is met, so real-time budgets bound the spread of completion times and not only their worst case.
+Variation in the timing of a recurring event, such as a sensor reading or task completion, that can degrade control performance if it changes when the system samples inputs or applies outputs.
 
 ### Real-time fieldbus
 
@@ -6133,7 +6203,7 @@ The allowed gain or phase variation before a specified feedback loop becomes uns
 
 Identity: `mlsys.impedance-force-control`
 
-Feedback control that regulates the relationship between motion and contact force, by commanding a virtual stiffness and damping or by tracking a force setpoint, so a robot can touch, push, and insert without the force spikes that pure position control produces at contact.
+Feedback control that tracks a target contact force or shapes the relationship between robot motion and contact force through properties such as stiffness and damping.
 
 ### In-doubt action
 
@@ -6163,7 +6233,7 @@ Planning one training job across accelerators in several datacenters by placing 
 
 Identity: `mlsys.quarantined-model-pattern`
 
-Separating privileged planning from an unprivileged model that parses untrusted content, so that parsed values reach the planner only as references and a trusted runtime, often with provenance tracking, checks derived values before tool execution.
+An unprivileged model reads untrusted content for a privileged planner. A trusted interface restricts what can reach the planner, for example to opaque references or validated choices from a fixed set. A permitted choice can still be wrong.
 
 ### Sycophancy evaluation
 
@@ -6171,11 +6241,11 @@ Identity: `mlsys.sycophancy-evaluation`
 
 Measuring how often a model abandons a correct answer or endorses a user's mistaken claim under pushback, authority cues, or social pressure, usually across several turns, so that agreement-seeking is measured separately from task accuracy.
 
-### Communication-to-computation ratio
+### Communication intensity (bytes per FLOP)
 
 Identity: `mlsys.communication-intensity`
 
-The bytes a parallel plan must exchange per unit of local arithmetic, which, set against link bandwidth and the accelerator's FLOP rate, says whether a stage is communication-bound in the same way arithmetic intensity says whether a kernel is memory-bound.
+The network bytes a worker exchanges per local floating-point operation over the same interval. This measures traffic per unit of work. The ratio of communication time to computation time also depends on hardware rates, message startup costs, and how overlap is counted.
 
 ### Technology scaling
 
@@ -6272,3 +6342,423 @@ Reconfiguring distributed training around surviving replicas of model and optimi
 Identity: `mlsys.shared-memory-bank-conflict`
 
 Serialization of a shared-memory request when threads access different addresses in the same bank, reducing effective shared-memory bandwidth.
+
+### Embedding weight tying
+
+Identity: `mlsys.weight-tying`
+
+Reusing the input embedding matrix as the output projection that scores every vocabulary entry, so vocabulary-sized weights are stored once.
+
+### Proximal policy optimization
+
+Identity: `mlsys.proximal-policy-optimization`
+
+A family of policy gradient methods that reuse rollouts for minibatch updates, often with a learned value function, and discourage large policy changes through a clipped surrogate objective or a divergence penalty.
+
+### ML productivity goodput
+
+Identity: `mlsys.fleet-productivity-goodput`
+
+The ratio of ideal accelerator time for retained work to total fleet capacity-time offered in the same window, computed by multiplying scheduling, runtime and program goodput with matching accounting boundaries.
+
+### Repeated-run consistency
+
+Identity: `mlsys.pass-power-k`
+
+The probability that all k independent runs of the same task pass under a fixed policy, starting-state distribution and grading rule, averaged over the specified task distribution.
+
+### Belief validity horizon
+
+Identity: `mlsys.belief-validity-horizon`
+
+The time from capture of the last observation until a state estimate’s error bound first reaches or exceeds the task’s tolerance under the assumed dynamics.
+
+### Request-level feature parity testing
+
+Identity: `mlsys.feature-parity-testing`
+
+Comparing the serving features of individual requests with the features a training pipeline would build for those requests from data available at prediction time.
+
+### Memory-level parallelism
+
+Identity: `mlsys.memory-level-parallelism`
+
+The number of independent memory requests in flight at once, which limits how much of their latency a workload can hide by overlapping accesses.
+
+### Neural network module
+
+Identity: `mlsys.neural-network-module`
+
+A composable model component that groups a computation with its state so a framework can discover parameters and save persistent values across nested layers.
+
+### Requirements impact analysis
+
+Identity: `mlsys.requirements-impact-analysis`
+
+Tracing a new or changed requirement through dependencies to identify which artifacts need revision and which tests must run again.
+
+### ETL and ELT pipelines
+
+Identity: `mlsys.etl-elt`
+
+Extract, transform, load (ETL) pipelines transform extracted data before loading it into the destination. Extract, load, transform (ELT) pipelines load the data first and transform it inside the destination.
+
+### Resource deadlock
+
+Identity: `mlsys.resource-deadlock`
+
+A set of tasks or queues stops making progress because each holds resources and needs others that only a blocked member of the set can release.
+
+### Causal fairness analysis
+
+Identity: `mlsys.causal-fairness`
+
+An assessment that uses a causal model to ask whether changing a protected attribute or a proxy would affect a decision, either overall or through selected paths, under a stated fairness criterion.
+
+### Personalized federated learning
+
+Identity: `mlsys.personalized-federated-learning`
+
+Federated training that combines information across clients to learn predictors tailored to each client’s data, for example by pairing a shared backbone with local output layers.
+
+### Statistical goodput
+
+Identity: `mlsys.statistical-goodput`
+
+Training throughput in examples per second weighted by progress per example relative to a reference batch size, so a faster job can score lower if each example contributes less to learning.
+
+### Read-your-writes consistency
+
+Identity: `mlsys.read-your-writes`
+
+A session guarantee that each successful read uses a state that includes the session’s prior committed writes, even if later updates have replaced their values.
+
+### Atomic conditional update
+
+Identity: `mlsys.conditional-update`
+
+A write that tests the current state and applies the change only if the test succeeds, in one atomic operation that prevents an intervening update.
+
+### Complete mediation
+
+Identity: `mlsys.complete-mediation`
+
+An access control principle that requires every path to a protected resource to enforce current permissions on each access, including reads.
+
+### Agent task contract
+
+Identity: `mlsys.agent-task-contract`
+
+A specification that pairs a delegated goal with its environment, permitted actions, available observations and completion criteria so the runtime can constrain and assess the whole task.
+
+### Budget reservation
+
+Identity: `mlsys.budget-reservation`
+
+A hold against a budget before dispatch reduces the balance available to other requests until settlement replaces the hold with the actual charge.
+
+### Saga
+
+Identity: `mlsys.saga`
+
+A sequence of separately committed transactions whose intermediate effects may be visible to others, with a plan to compensate for abandoned work or retry steps that must finish.
+
+### Verifier isolation
+
+Identity: `mlsys.verifier-isolation`
+
+A privilege boundary that prevents the acting agent and its submitted code from reading hidden reference answers, changing the trusted grader’s checks or issuing the recorded verdict.
+
+### Work and span model
+
+Identity: `mlsys.work-span-model`
+
+A model in which parallel execution takes at least the larger of the total work divided by the worker count and the duration of the longest chain of dependent tasks.
+
+### Estimator consistency testing
+
+Identity: `mlsys.estimator-consistency-testing`
+
+Testing whether state errors against a reference or measurement innovations match the model’s predicted means and covariances, including whether successive innovations are uncorrelated when the model assumes they are.
+
+### Mode averaging
+
+Identity: `mlsys.mode-averaging`
+
+A prediction failure in which a model combines distinct output modes for the same input into an intermediate prediction, such as the conditional mean under squared loss, that can miss every valid alternative.
+
+### Temporal aliasing
+
+Identity: `mlsys.temporal-aliasing`
+
+A sampling error in which different signals give identical readings at regular intervals, so a vibration above half the sampling rate can appear slower and one at exactly half the rate can disappear at some phases.
+
+### Value function in reinforcement learning
+
+Identity: `mlsys.value-function`
+
+The expected sum of rewards, typically through episode termination or with discounting, when a given or optimal policy acts from a state or takes over after a specified first action.
+
+### Manipulation affordance estimation
+
+Identity: `mlsys.manipulation-affordance-estimation`
+
+Predicting which interactions an observed object allows a particular robot to attempt, such as which surface points and gripper orientations could support a grasp.
+
+### Inevitable collision state
+
+Identity: `mlsys.inevitable-collision-state`
+
+A state from which every admissible control sequence eventually leads to a collision under the assumed dynamics and obstacle motions, so a planner must exclude it even before contact.
+
+### Passivity enforcement
+
+Identity: `mlsys.passivity-enforcement`
+
+Constraining a controller so that at every instant the total energy delivered through all its interaction ports since the start cannot exceed its initial stored energy plus the energy absorbed through those ports so far.
+
+### Shared control by command blending
+
+Identity: `mlsys.shared-control`
+
+A controller combines a human operator’s input with an automated motion proposal, weighting their contributions to form one command.
+
+### Equal-cost multipath flow hashing
+
+Identity: `mlsys.ecmp-flow-hashing`
+
+A switch hashes fields that identify a flow to select an equal-cost next hop, keeping that choice stable while the mapping stays fixed but risking persistent imbalance when large flows collide.
+
+### Packet retransmission
+
+Identity: `mlsys.packet-retransmission`
+
+After a receiver reports a gap or a retransmission timer expires, the sender can retry individual packets suspected lost or replay the outstanding sequence from the first suspected loss, trading tracking state against extra traffic and delay.
+
+### Memory bus contention
+
+Identity: `mlsys.memory-bus-contention`
+
+When requests from processors or DMA engines exceed what a shared memory path can serve at once, arbitration can leave a short read waiting behind a long burst.
+
+### Return on investment
+
+Identity: `mlsys.return-on-investment`
+
+The ratio of a system change’s net financial benefit to its cost over the same period, where net benefit is the gain over a baseline after paying for the change.
+
+### Host-device synchronization
+
+Identity: `mlsys.host-device-sync`
+
+An explicit or implicit wait that blocks a host thread until the required accelerator work finishes, reducing the opportunity to overlap host and device work.
+
+### Dynamic batching
+
+Identity: `mlsys.dynamic-batching`
+
+A serving policy that forms each batch from available requests before dispatch, allowing the batch size to vary with traffic and optionally waiting for a size target or a timeout.
+
+### Graph break
+
+Identity: `mlsys.graph-break`
+
+A point where a compiler stops tracing a program region and returns control to the interpreter for unsupported code, which can prevent optimization across the boundary.
+
+### Permission-aware retrieval
+
+Identity: `mlsys.retrieval-access-control`
+
+Selecting relevant records for a query under the effective read permissions of the principal it serves, so only authorized records reach the user or enter the model’s context.
+
+### Safety alignment training
+
+Identity: `mlsys.safety-alignment-training`
+
+Post-training that uses demonstrations or preference feedback to help a generative model follow a safety policy while giving useful answers, limiting a response to safe information or declining a request when needed.
+
+### Peak arithmetic per rated watt
+
+Identity: `mlsys.peak-arithmetic-per-watt`
+
+An accelerator’s peak operation rate at a stated precision and sparsity divided by its thermal design power, used to compare arithmetic capacity within a nominal power budget.
+
+### Federated communication volume
+
+Identity: `mlsys.federated-communication-volume`
+
+The bytes a federated training run transfers in each direction across participating clients and rounds, including protocol messages and repeated transmissions that count against the network budget.
+
+### Energy roofline model
+
+Identity: `mlsys.energy-roofline`
+
+A model of energy efficiency versus arithmetic intensity that adds arithmetic and data movement costs to show where the two consume equal energy at a specified memory boundary.
+
+### Series reliability model
+
+Identity: `mlsys.series-reliability`
+
+A model in which every required component or step must succeed, so independent success probabilities multiply to give the chance of completing the task without failure.
+
+### Ambient authority
+
+Identity: `mlsys.ambient-authority`
+
+Permissions that a program can exercise through its identity or environment without receiving an explicit grant for the current request.
+
+### Trusted computing base
+
+Identity: `mlsys.trusted-computing-base`
+
+The hardware, firmware, and software whose correct operation a security guarantee depends on, defining which components must be trusted to enforce it.
+
+### Content-addressed storage
+
+Identity: `mlsys.content-addressed-storage`
+
+Storage that uses a digest of an object’s contents as its lookup key so identical payloads can share one stored copy across versions.
+
+### Action propensity logging
+
+Identity: `mlsys.propensity-logging`
+
+Recording the decision context, chosen action, and probability that the sampling policy assigned to that action so later training or evaluation can reweight the observation.
+
+### Multirate feedback control
+
+Identity: `mlsys.multirate-feedback-control`
+
+A feedback design that updates parts of a control system at different rates to match the dynamics and computation time of each part, holding or interpolating commands between updates.
+
+### Causal confusion in imitation learning
+
+Identity: `mlsys.causal-confusion`
+
+A failure in which an imitation policy bases decisions on a cue that predicts expert actions without causing them, such as a signal produced by the expert’s previous action.
+
+### Constraint tightening
+
+Identity: `mlsys.constraint-tightening`
+
+A planning or control method that narrows the allowed range of predicted states or commands to leave room for estimation errors, model errors or disturbances.
+
+### Sensor selection
+
+Identity: `mlsys.sensor-selection`
+
+Choosing sensors that measure the required physical quantities with sufficient accuracy, coverage, and timeliness under expected conditions, within the system’s processing and bandwidth budgets.
+
+### Probe effect
+
+Identity: `mlsys.probe-effect`
+
+A change in system behavior caused by the act of measuring it, which can distort execution times or make a different operation appear to be the bottleneck.
+
+### Message replay protection
+
+Identity: `mlsys.message-replay-protection`
+
+Checking an authenticated challenge or message identifier against the receiver’s current records to reject reuse of a previously valid request or response.
+
+### Photonic matrix multiplication
+
+Identity: `mlsys.photonic-matrix-multiplication`
+
+Computing matrix products by encoding operands in light or optical device settings, with accuracy limited by noise, drift, and the precision of any signal conversions.
+
+### Verifiable ML computation
+
+Identity: `mlsys.verifiable-ml-computation`
+
+A cryptographic proof lets a verifier check a prediction or training update against a specified computation and inputs, which may include private values bound by commitments.
+
+### Training preprocessing cache
+
+Identity: `mlsys.preprocessing-cache`
+
+A store of intermediate results, such as decoded video frames, that lets a training loader skip work when the source version, sample, and earlier transformations still match.
+
+### Reasoning trace monitoring
+
+Identity: `mlsys.reasoning-trace-monitoring`
+
+Examining a model’s intermediate reasoning text for signs of risky behavior, even though the text may omit or misrepresent what drove an action.
+
+### Lossless tensor compression
+
+Identity: `mlsys.lossless-tensor-compression`
+
+An encoding that recovers a tensor bit for bit and saves space when the compressed values and their metadata occupy fewer bytes than the original tensor.
+
+### Collective schedule synthesis
+
+Identity: `mlsys.collective-schedule-synthesis`
+
+Constructing a schedule of transfers and reductions for a collective operation from the network topology, link capacities, and dependencies between data chunks.
+
+### Test coverage criterion
+
+Identity: `mlsys.test-coverage-criterion`
+
+A rule that identifies which conditions a test suite must exercise and what counts as exercising each one, limiting the conclusions that passing tests support.
+
+### Supervisor restart policy
+
+Identity: `mlsys.supervisor-restart-policy`
+
+A rule that tells a supervisor which workers to restart after a failure and when repeated restarts within a time window require escalation.
+
+### Perceptual chattering
+
+Identity: `mlsys.perceptual-chattering`
+
+Repeated switches between predicted labels for a stable scene as noise moves successive observations across a decision boundary, potentially forcing a planner to start over.
+
+### Black-channel communication
+
+Identity: `mlsys.black-channel-communication`
+
+A safety protocol in which endpoints check messages for corruption, sequencing errors, and delay so the system can use a link without assuming it preserves message integrity.
+
+### Data catalog
+
+Identity: `mlsys.data-catalog`
+
+A searchable inventory of metadata that helps people discover datasets and assess their suitability for a task, even when different systems store the data.
+
+### Out-of-core learning
+
+Identity: `mlsys.out-of-core-learning`
+
+Fitting a model or embedding to a dataset too large for the working memory of the CPU or GPU, by fetching bounded chunks from a larger storage tier as needed.
+
+### Negative transfer
+
+Identity: `mlsys.negative-transfer`
+
+A loss in target-task performance caused by using knowledge from another task or domain, measured against learning on the target data alone under comparable conditions.
+
+### Automated machine learning
+
+Identity: `mlsys.automated-machine-learning`
+
+Automation of modeling decisions such as choosing data transformations, algorithms, or model settings by evaluating candidates against a task objective.
+
+### Warm-started hyperparameter search
+
+Identity: `mlsys.warm-started-hyperparameter-search`
+
+A hyperparameter search that uses configurations or results from previous tuning runs to guide which settings it evaluates in a new run.
+
+### Asynchronous inference
+
+Identity: `mlsys.asynchronous-inference`
+
+A serving pattern in which the service acknowledges a prediction request before the result is ready and delivers the result later or lets the caller retrieve it.
+
+### Instance type selection
+
+Identity: `mlsys.instance-type-selection`
+
+Choosing a machine configuration for an ML worker by comparing memory, compute capacity, network and storage bandwidth, accelerator interconnects, and cost against the demands of the workload.
