@@ -267,19 +267,20 @@ class ResetCommand(BaseCommand):
         if not save_progress(self.config.project_root, empty_progress(), console):
             return 1
 
-        # Reset milestones.json
-        milestones_file = tito_dir / "milestones.json"
-        milestones_file.write_text(json.dumps({
-            "version": "1.0",
-            "completed_milestones": [],
-            "completion_dates": {}
-        }, indent=2), encoding='utf-8')
-
-        # Reset config.json
-        config_file = tito_dir / "config.json"
-        config_file.write_text(json.dumps({
-            "logo_theme": "standard"
-        }, indent=2), encoding='utf-8')
+        # Reset milestones.json and config.json
+        try:
+            (tito_dir / "milestones.json").write_text(json.dumps({
+                "version": "1.0",
+                "completed_milestones": [],
+                "completion_dates": {}
+            }, indent=2), encoding='utf-8')
+            (tito_dir / "config.json").write_text(json.dumps({
+                "logo_theme": "standard"
+            }, indent=2), encoding='utf-8')
+        except OSError as e:
+            console.print(f"[red]❌ Progress was reset, but {e.filename} could not be written: "
+                          f"{e.strerror}[/red]")
+            return 1
 
         console.print(Panel(
             "[green]✅ All progress reset![/green]\n\n"

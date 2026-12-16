@@ -194,7 +194,7 @@ class HealthCommand(BaseCommand):
             nb_table.add_row(
                 "Tensor import",
                 "[dim]○ Not built yet[/dim]" if not module_01_done else "[dim]○ Skipped[/dim]",
-                "run: tito module start 01" if not module_01_done else "export missing (see above)"
+                f"run: {next_step(root, progress)}" if not module_01_done else "export missing (see above)"
             )
         else:
             try:

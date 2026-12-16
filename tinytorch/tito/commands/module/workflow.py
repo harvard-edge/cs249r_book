@@ -2121,7 +2121,9 @@ if missing:
                 if num == last_worked:
                     status = "🚀 Working"
                     status_style = "yellow bold"
-                    next_action = f"tito module complete {num}"
+                    # The first step only (the column is narrow): start recreates a lost notebook.
+                    notebook = student_notebook_path(self.config.project_root, name)
+                    next_action = f"tito module {'complete' if notebook.exists() else 'start'} {num}"
                 else:
                     status = "💻 Started"
                     status_style = "cyan"
