@@ -129,7 +129,7 @@ class ResetCommand(BaseCommand):
         console.print(Panel("🔄 Resetting TinyTorch Package",
                            title="Package Reset", border_style="bright_yellow"))
 
-        tinytorch_path = Path("tinytorch")
+        tinytorch_path = self.config.project_root / "tinytorch"
 
         if not tinytorch_path.exists():
             console.print(Panel("[yellow]⚠️  TinyTorch package directory not found. Nothing to reset.[/yellow]",
@@ -153,7 +153,7 @@ class ResetCommand(BaseCommand):
                     console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                       title="Cancelled", border_style="cyan"))
                     return 0
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                   title="Cancelled", border_style="cyan"))
                 return 0
@@ -161,12 +161,12 @@ class ResetCommand(BaseCommand):
         reset_text = Text()
         reset_text.append("🗑️  Removing all exported files:\n", style="bold red")
 
-        # Remove all exported .py files except __init__.py and hand-written extensions/
+        # Remove only files the exporter writes (each src module's `#| default_exp`
+        # target). A blanket rglob also deleted tracked, hand-maintained files such
+        # as tinytorch/models/transformer.py, which Milestone 06 needs (2026-12-16).
         files_removed = 0
-        for py_file in tinytorch_path.rglob("*.py"):
-            if py_file.name != "__init__.py":
-                if "extensions" in py_file.relative_to(tinytorch_path).parts:
-                    continue
+        for py_file in self._generated_export_files(tinytorch_path):
+            if py_file.exists():
                 try:
                     rel_path = py_file.relative_to(tinytorch_path)
                     reset_text.append(f"  🗑️  tinytorch/{rel_path}\n", style="red")
@@ -182,7 +182,7 @@ class ResetCommand(BaseCommand):
                 shutil.rmtree(pycache)
 
         # Remove .pytest_cache if it exists
-        pytest_cache = Path(".pytest_cache")
+        pytest_cache = self.config.project_root / ".pytest_cache"
         if pytest_cache.exists():
             reset_text.append(f"  🗑️  .pytest_cache/\n", style="red")
             shutil.rmtree(pytest_cache)
@@ -199,13 +199,25 @@ class ResetCommand(BaseCommand):
 
         return 0
 
+    def _generated_export_files(self, tinytorch_path: Path) -> list:
+        """The package files `tito` generates from src/, one per module."""
+        from ..export_utils import discover_modules, get_export_target
+
+        src_dir = self.config.project_root / "src"
+        files = []
+        for module_name in discover_modules(src_dir):
+            target = get_export_target(src_dir / module_name)
+            if target != "unknown":
+                files.append(tinytorch_path.joinpath(*target.split(".")).with_suffix(".py"))
+        return files
+
     def _create_backup(self) -> Path:
         """Create timestamped backup of .tito folder."""
         console = self.console
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_dir = Path(f".tito_backup_{timestamp}")
 
-        tito_dir = Path(".tito")
+        tito_dir = self.config.project_root / ".tito"
         if tito_dir.exists():
             shutil.copytree(tito_dir, backup_dir)
             console.print(f"[green]✅ Backup created: {backup_dir}[/green]")
@@ -237,7 +249,7 @@ class ResetCommand(BaseCommand):
                     console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                       title="Cancelled", border_style="cyan"))
                     return 0
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 console.print(Panel("\n[cyan]Reset cancelled.[/cyan]",
                                   title="Cancelled", border_style="cyan"))
                 return 0
@@ -247,7 +259,7 @@ class ResetCommand(BaseCommand):
             self._create_backup()
 
         # Reset all data files
-        tito_dir = Path(".tito")
+        tito_dir = self.config.project_root / ".tito"
         tito_dir.mkdir(parents=True, exist_ok=True)
 
         # Reset progress.json
@@ -303,7 +315,7 @@ class ResetCommand(BaseCommand):
                     console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                       title="Cancelled", border_style="cyan"))
                     return 0
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 console.print(Panel("\n[cyan]Reset cancelled.[/cyan]",
                                   title="Cancelled", border_style="cyan"))
                 return 0
@@ -313,7 +325,7 @@ class ResetCommand(BaseCommand):
             self._create_backup()
 
         # Reset progress.json
-        tito_dir = Path(".tito")
+        tito_dir = self.config.project_root / ".tito"
         tito_dir.mkdir(parents=True, exist_ok=True)
 
         progress_file = tito_dir / "progress.json"
@@ -354,7 +366,7 @@ class ResetCommand(BaseCommand):
                     console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                       title="Cancelled", border_style="cyan"))
                     return 0
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 console.print(Panel("\n[cyan]Reset cancelled.[/cyan]",
                                   title="Cancelled", border_style="cyan"))
                 return 0
@@ -364,7 +376,7 @@ class ResetCommand(BaseCommand):
             self._create_backup()
 
         # Reset milestones.json
-        tito_dir = Path(".tito")
+        tito_dir = self.config.project_root / ".tito"
         tito_dir.mkdir(parents=True, exist_ok=True)
 
         milestones_file = tito_dir / "milestones.json"
@@ -404,13 +416,13 @@ class ResetCommand(BaseCommand):
                     console.print(Panel("[cyan]Reset cancelled.[/cyan]",
                                       title="Cancelled", border_style="cyan"))
                     return 0
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 console.print(Panel("\n[cyan]Reset cancelled.[/cyan]",
                                   title="Cancelled", border_style="cyan"))
                 return 0
 
         # Reset config.json
-        tito_dir = Path(".tito")
+        tito_dir = self.config.project_root / ".tito"
         tito_dir.mkdir(parents=True, exist_ok=True)
 
         config_file = tito_dir / "config.json"
