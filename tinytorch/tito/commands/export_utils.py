@@ -318,7 +318,7 @@ def convert_py_to_notebook(
     except FileNotFoundError:
         console.print(
             f"[red]❌ Jupytext not found at '{jupytext_path}' and not on PATH.[/red]\n"
-            f"[dim]It may still be installed inside your venv ({venv_bin_dir}) — "
+            f"[dim]It may still be installed inside your venv ({venv_path}) — "
             f"activate your virtual environment, or run: tito setup[/dim]"
         )
         return False

@@ -341,6 +341,6 @@ class HealthCommand(BaseCommand):
                 argv = json.loads(kernel_json.read_text(encoding="utf-8")).get("argv", [])
             except (OSError, ValueError, AttributeError, KeyError, TypeError):  # malformed entry
                 continue
-            if argv and isinstance(argv[0], str):
+            if isinstance(argv, list) and argv and isinstance(argv[0], str):
                 return argv[0]  # First element is the Python path
         return None

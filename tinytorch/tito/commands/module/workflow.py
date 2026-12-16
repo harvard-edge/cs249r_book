@@ -626,11 +626,6 @@ class ModuleWorkflowCommand(BaseCommand):
 
         return matching
 
-    def _get_milestone_for_module(self, module_num: int) -> Optional[tuple]:
-        """Get the primary milestone this module contributes to."""
-        milestones = self._get_milestones_for_module(module_num)
-        return milestones[0] if milestones else None
-
     def _get_export_path_for_module(self, module_name: str) -> str:
         """Return the generated package path for a module based on default_exp."""
         from ..export_utils import export_file_path, get_export_target
@@ -1848,11 +1843,6 @@ if missing:
         """Check if a module has been started."""
         progress = self.get_progress_data()
         return module_number in progress.get('started_modules', [])
-
-    def is_module_completed(self, module_number: str) -> bool:
-        """Check if a module has been completed."""
-        progress = self.get_progress_data()
-        return module_number in progress.get('completed_modules', [])
 
     def mark_module_started(self, module_number: str) -> bool:
         """Mark a module as started. Returns False if the record couldn't be saved."""
