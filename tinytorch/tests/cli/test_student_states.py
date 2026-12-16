@@ -218,25 +218,44 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     assert_clean(result)
 
 
-@pytest.mark.parametrize("cell", [
-    "%timeit pass\nassert False, 'the Python in this cell ran'",  # Python beside a magic
-    "%%time\nassert False, 'the Python in this cell ran'",        # magics that run their code
-    "%%capture\nassert False, 'the Python in this cell ran'",
-    "%time assert False, 'the Python in this cell ran'",
-    "%timeit assert False, 'the Python in this cell ran'",
-    "%timeit -n 1 -r 1 assert False, 'the Python in this cell ran'",    # timing options
-    "%%capture\n%time x = 1\nassert False, 'the Python in this cell ran'",  # a magic inside a magic
-    "%time raise SyntaxError('the Python in this cell ran')",          # the student's own SyntaxError
-    "%timeit -n1 -r1 -v result assert False, 'the Python in this cell ran'",  # an option with a value
-    "%%timeit -n 1 -r 1 assert False, 'the Python in this cell ran'\npass",   # %%timeit's setup line
-    "%%capture\nif True print('the Python in this cell ran')",          # a syntax error inside a magic
+RAN = "the Python in this cell ran"
+
+
+@pytest.mark.parametrize("cell, error", [
+    (f"%timeit pass\nassert False, '{RAN}'", "AssertionError"),          # Python beside a magic
+    (f"%%time\nassert False, '{RAN}'", "AssertionError"),                # magics that run their code
+    (f"%%capture\nassert False, '{RAN}'", "AssertionError"),
+    (f"%time assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit -n 1 -r 1 assert False, '{RAN}'", "AssertionError"),       # timing options
+    (f"%timeit -n1 -r1 -v result assert False, '{RAN}'", "AssertionError"),  # an option with a value
+    (f"%%timeit -n 1 -r 1 assert False, '{RAN}'\npass", "AssertionError"),  # %%timeit's setup line
+    (f"%%timeit -n 1 -r 1 x = 1\nassert x == 2, '{RAN}'", "AssertionError"),  # %%timeit's body
+    (f"%%capture\n%time x = 1\nassert False, '{RAN}'", "AssertionError"),  # a magic inside a magic
+    (f"%time raise SyntaxError('{RAN}')", "SyntaxError"),                 # the student's own SyntaxError
+    (f"%%capture\nif True print('{RAN}')", "SyntaxError"),               # a syntax error inside a magic
 ])
-def test_m6_python_next_to_a_magic_still_runs(started, cell):
+def test_m6_python_next_to_a_magic_still_runs(started, cell, error):
     started.add_code_cell(cell)
     result = started.tito("module", "complete", "01")
     assert result.code != 0, result
-    assert "the Python in this cell ran" in result.out, result
+    assert f"{error}: " in result.out and RAN in result.out, result
     assert "default_exp" not in result.out, "the failure quoted the wrong line"
+    assert_clean(result, allow_traceback=True)
+
+
+@pytest.mark.parametrize("timing", ["%%timeit -n1 -r1 prediction = 42\nassert prediction == 42",
+                                    "%timeit -n1 -r1 prediction = 42"])
+@pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "complete", "--all")])
+def test_m6_timeit_does_not_change_the_notebooks_variables(started, timing, args):
+    """IPython times code inside a function: its assignments never reach the notebook."""
+    started.add_code_cell("prediction = -1")
+    started.add_code_cell(timing)
+    started.add_code_cell("assert prediction == 42, 'BAD PREDICTION'")
+    result = started.tito(*args)
+    assert result.code != 0, result
+    assert "BAD PREDICTION" in result.out, result
+    assert "01" not in _recorded(started)
     assert_clean(result, allow_traceback=True)
 
 
@@ -437,6 +456,7 @@ def test_m14_package_reset_then_following_its_advice_recovers_every_module(start
     assert advice == ["01", "02"], reset
     health = started.tito("system", "health")
     assert health.code == 1 and "tinytorch/core/activations.py" in health.out, health
+    assert "Next: rebuild your modules" in health.out, "health's footer contradicts its advice"
 
     for mid in advice:
         step = started.tito("module", "complete", mid)
@@ -522,7 +542,8 @@ def test_m15_complete_with_no_module_and_a_bad_last_worked_is_a_clean_error(fres
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="needs POSIX directory permissions that apply to this user")
 @pytest.mark.parametrize("args", [("module", "complete", "01"), ("module", "start", "02", "--no-jupyter"),
-                                  ("module", "reset", "01", "--force")])
+                                  ("module", "reset", "01", "--force"),
+                                  ("package", "reset", "--force", "progress")])
 def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed, args):
     before = completed.progress_file.read_bytes()
     tito_dir = completed.progress_file.parent
@@ -535,6 +556,16 @@ def test_m15_progress_that_cannot_be_saved_is_not_reported_as_success(completed,
     assert "Could not save .tito/progress.json" in result.out, result
     assert "successfully" not in result.out, result
     assert completed.progress_file.read_bytes() == before
+    assert_clean(result)
+
+
+def test_m15_module_reset_keeps_a_backup_of_the_students_notebook(completed):
+    completed.add_code_cell("# my own notes, written by the student")
+    result = completed.tito("module", "reset", "01", "--force")
+    assert result.code == 0, result
+    backups = list(completed.notebook().parent.glob("tensor.ipynb.backup-*"))
+    assert len(backups) == 1 and "my own notes" in backups[0].read_text(encoding="utf-8"), backups
+    assert "my own notes" not in completed.notebook().read_text(encoding="utf-8")
     assert_clean(result)
 
 
