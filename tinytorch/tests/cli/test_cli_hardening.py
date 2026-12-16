@@ -452,6 +452,7 @@ def test_generated_file_list_matches_every_default_exp_in_src():
     targets = {get_export_target(src / name) for name in discover_modules(src)} - {"unknown"}
     assert targets == {".".join(parts) for parts in SOURCE_MAPPINGS}
     for parts, source in SOURCE_MAPPINGS.items():  # each entry names the file that exports it
+        assert (root / source).is_file(), source
         assert get_export_target((root / source).parent) == ".".join(parts), source
 
 
@@ -472,3 +473,14 @@ def test_same_interpreter_tells_a_venv_from_its_base_python(tmp_path):
     assert same_interpreter(str(venv_bin / "python3"), str(venv_bin / "python"))
     # A kernel pointing at an interpreter that no longer exists can't start.
     assert not same_interpreter(str(venv_bin / "python3.99"), str(venv_bin / "python"))
+
+
+@pytest.mark.parametrize("listing", ["[]", '{"kernelspecs": []}', '{"kernelspecs": null}'])
+def test_list_kernelspecs_rejects_listings_that_are_not_a_kernel_table(monkeypatch, listing):
+    """health shows a warning (it catches ValueError), never a green row, for these."""
+    import subprocess
+    from tito.core.virtual_env_manager import list_kernelspecs
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
+    with pytest.raises(ValueError):
+        list_kernelspecs()

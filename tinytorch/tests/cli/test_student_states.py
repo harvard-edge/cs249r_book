@@ -201,7 +201,8 @@ def test_m6_syntax_error_in_course_source_is_not_blamed_on_the_student(started):
 
 def test_m6_notebook_magics_do_not_break_completion(started):
     """Students add %timeit / !pip cells; tito runs the Python around them, not the magics."""
-    started.add_code_cell("%timeit Tensor([1, 2]) + Tensor([3, 4])\n!echo hello")
+    shell_marker = started.base / "shell-ran.txt"
+    started.add_code_cell(f"%timeit Tensor([1, 2]) + Tensor([3, 4])\n!touch {shell_marker}")
     marker = started.base / "writefile-ran.txt"
     # A %%writefile body is text to write, not code to run, even when it is valid Python.
     started.add_code_cell(f"%%writefile {started.base / 'out.py'}\nopen(r'{marker}', 'w').write('ran')")
@@ -212,11 +213,18 @@ def test_m6_notebook_magics_do_not_break_completion(started):
     assert result.code == 0, result
     assert "01" in _recorded(started)
     assert not marker.exists(), "an IPython cell magic's body was executed"
+    assert not shell_marker.exists(), "a !shell line was executed"
     assert_clean(result)
 
 
-def test_m6_python_next_to_a_magic_still_runs(started):
-    started.add_code_cell("%timeit pass\nassert False, 'the Python in this cell ran'")
+@pytest.mark.parametrize("cell", [
+    "%timeit pass\nassert False, 'the Python in this cell ran'",  # Python beside a magic
+    "%%time\nassert False, 'the Python in this cell ran'",        # magics that run their code
+    "%%capture\nassert False, 'the Python in this cell ran'",
+    "%time assert False, 'the Python in this cell ran'",
+])
+def test_m6_python_next_to_a_magic_still_runs(started, cell):
+    started.add_code_cell(cell)
     result = started.tito("module", "complete", "01")
     assert result.code != 0, result
     assert "the Python in this cell ran" in result.out, result
@@ -273,9 +281,27 @@ def test_m9_milestone_01_after_only_module_01_names_what_is_missing(completed):
 def test_m10_complete_out_of_order_names_the_module_to_do_first(fresh):
     result = fresh.tito("module", "complete", "03")
     assert result.code != 0, result
-    assert "02" in result.out, result
+    assert "complete module 01 first" in result.out, result
     assert _recorded(fresh) == []
     assert_clean(result)
+
+
+def test_m10_a_gap_in_earlier_modules_locks_later_ones(completed):
+    """Module 01 reset after 02 was done: 03 stays locked in every command."""
+    completed.progress_file.write_text('{"completed_modules": ["01", "02"]}', encoding="utf-8")
+    assert completed.tito("module", "start", "03", "--no-jupyter").code == 0
+    shutil.rmtree(completed.notebook().parent)  # Module 01 is gone...
+    completed.progress_file.write_text(  # ...and no longer recorded
+        '{"completed_modules": ["02"], "started_modules": ["03"]}', encoding="utf-8")
+    for args in (("module", "complete", "03"), ("module", "complete", "--all"),
+                 ("module", "start", "04", "--no-jupyter")):
+        result = completed.tito(*args)
+        assert result.code != 0, result
+        assert "01" in result.out, result
+        assert_clean(result)
+    assert _recorded(completed) == ["02"]
+    status = completed.tito("module", "status")
+    assert "Complete module 01 first" in status.out, status
 
 
 # ── M11: typos in the module number ─────────────────────────────────────────
@@ -348,6 +374,34 @@ def test_m14_reset_keep_progress_then_following_healths_advice_recovers(complete
     assert after.code == 0, after
 
 
+def test_m14_package_reset_then_following_its_advice_recovers_every_module(started):
+    """Two modules done, package reset, run exactly what it says: everything imports again."""
+    hints = []
+    for args in (("module", "complete", "01"), ("module", "start", "02", "--no-jupyter"),
+                 ("module", "complete", "02")):
+        step = started.tito(*args)
+        assert step.code == 0, step
+        hints += re.findall(r">>> ([^│\n]+)", step.out)  # up to the panel's border
+    assert len(hints) == 2, hints
+    for hint in hints:  # the completion panel's import line must really import
+        assert started.python(hint.strip()).code == 0, hint
+
+    reset = started.tito("package", "reset", "--force", "package")
+    assert reset.code == 0, reset
+    advice = re.findall(r"tito module complete (\d\d)", reset.out)
+    assert advice == ["01", "02"], reset
+    health = started.tito("system", "health")
+    assert health.code == 1 and "tinytorch/core/activations.py" in health.out, health
+
+    for mid in advice:
+        step = started.tito("module", "complete", mid)
+        assert step.code == 0, step
+    health = started.tito("system", "health")
+    assert health.code == 0, health
+    assert started.python(hints[1].strip()).code == 0
+    assert_clean(health)
+
+
 @pytest.mark.parametrize("content", [
     "{not json", "[]", '{"completed_modules": 1}', '{"started_modules": "02"}',
 ])
@@ -386,6 +440,7 @@ def test_m15_unknown_module_ids_in_progress_are_ignored(completed):
     {"completed_modules": ["01_tensor", "01"], "last_worked": "01_tensor"},  # folder form, duplicate
     {"completed_modules": ["01"], "last_worked": 42, "last_completed": "nope"},
     {"completed_modules": ["01", None, {}], "started_modules": [2]},  # junk entries are dropped
+    {"completed_modules": ["01", "9" * 5000]},                           # a huge number
 ])
 def test_m15_every_command_reads_a_messy_record_the_same_way(completed, record):
     """health, status, start and complete must agree on what is done, and none may crash."""
@@ -397,6 +452,14 @@ def test_m15_every_command_reads_a_messy_record_the_same_way(completed, record):
     status = completed.tito("module", "status")
     assert "1/20" in status.out.replace(" ", ""), status
     assert _recorded(completed) == ["01"], "the saved record should be normalized"
+
+
+def test_m15_module_reset_removes_the_module_however_it_was_recorded(completed):
+    completed.progress_file.write_text('{"completed_modules": ["1", "01_tensor"]}', encoding="utf-8")
+    result = completed.tito("module", "reset", "01", "--force")
+    assert result.code == 0, result
+    assert _recorded(completed) == []
+    assert_clean(result)
 
 
 def test_m15_complete_with_no_module_and_a_bad_last_worked_is_a_clean_error(fresh):
@@ -452,10 +515,12 @@ def test_m17_skip_tests_and_export_does_not_fake_completion(started):
 
 
 def test_m17_skip_export_without_an_export_stops_before_running_anything(started):
+    marker = started.base / "notebook-ran.txt"
+    started.add_code_cell(f"open(r'{marker}', 'w').write('ran')")
     result = started.tito("module", "complete", "01", "--skip-export")
     assert result.code != 0, result
     assert "Not recording Module 01" in result.out, result
-    assert "Running Unit Tests" not in result.out, result
+    assert not marker.exists(), "student code ran before the --skip-export check"
     assert_clean(result)
 
 
