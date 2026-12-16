@@ -60,24 +60,39 @@ def _cell_source(cell: dict) -> str:
     return "".join(source) if isinstance(source, list) else str(source)
 
 
-def _neutralize_magics(source: str) -> str:
-    """Turn IPython magics and shell escapes (`%timeit ...`, `!pip ...`) into `pass`.
+def _is_ipython_only(source: str) -> bool:
+    """True for a cell that is not Python but is valid IPython (%magics, !shell).
 
-    They are not Python, so compiling a notebook that uses them would raise a
-    spurious SyntaxError. `pass` at the same indentation keeps the line numbers
-    and any enclosing block valid.
+    Students add such cells (`%timeit t + t`, `%%writefile`, `!pip install`).
+    The CLI runs and parses notebooks as plain Python, so these cells are left
+    out whole: none of them is part of the module's exported code or its locked
+    tests, and rewriting lines inside them could change what valid code does.
+    IPython's own transformer decides; it ships with ipykernel.
     """
-    return "\n".join(
-        line[: len(line) - len(line.lstrip())] + "pass" if line.lstrip().startswith(("%", "!")) else line
-        for line in source.splitlines()
-    )
+    def compiles(code: str) -> bool:
+        try:
+            compile(code, "<cell>", "exec")
+            return True
+        except (SyntaxError, ValueError):
+            return False
+
+    if compiles(source):
+        return False
+    try:
+        from IPython.core.inputtransformer2 import TransformerManager
+    except ImportError:  # no IPython: recognise a cell that opens with a magic or shell line
+        first = next((line.lstrip() for line in source.splitlines() if line.strip()), "")
+        return first.startswith(("%", "!"))
+    return compiles(TransformerManager().transform_cell(source))
 
 
 def notebook_code(notebook: dict) -> str:
-    """All code cells as one Python source, as if run top to bottom (magics neutralized)."""
+    """The notebook's Python code cells as one source, in order (IPython-only cells left out)."""
     return "\n".join(
-        _neutralize_magics(_cell_source(cell))
-        for cell in notebook.get("cells", []) if cell.get("cell_type") == "code"
+        source
+        for source in (_cell_source(cell) for cell in notebook.get("cells", [])
+                       if cell.get("cell_type") == "code")
+        if not _is_ipython_only(source)
     )
 
 
@@ -663,16 +678,23 @@ class ModuleWorkflowCommand(BaseCommand):
         """Why a module can't be recorded under --skip-export, or None if it can.
 
         With --skip-export nothing is built in this run, so the module is only
-        recorded when an earlier run left a non-empty export. Otherwise the
+        recorded when an earlier run left an export that parses and has code
+        (whether it is current is not checked: --skip-export trusts the caller). Otherwise the
         progress record would claim work the package doesn't contain (#2229
         follow-up). Shared by single and --all completion.
         """
+        import ast
+
         export_path = self._get_export_path_for_module(module_name)
         export_file = self.config.project_root / export_path
-        if not export_file.exists():
+        if not export_file.is_file():
             return f"--skip-export was given and {export_path} does not exist yet."
-        if export_file.stat().st_size == 0:
-            return f"--skip-export was given and {export_path} is empty."
+        try:
+            tree = ast.parse(export_file.read_text(encoding="utf-8"), filename=export_path)
+        except (OSError, ValueError, SyntaxError) as e:
+            return f"--skip-export was given and {export_path} is not valid Python ({type(e).__name__})."
+        if not tree.body:
+            return f"--skip-export was given and {export_path} has no code."
         return None
 
     def _get_primary_export_label(self, module_name: str) -> str:
@@ -1026,89 +1048,8 @@ class ModuleWorkflowCommand(BaseCommand):
         ))
         self.console.print()
 
-        success = True
-        unit_test_count = 0
-        integration_test_count = 0
-
-        # Step 1: Run the inline unit tests in the student's own notebook
-        if not skip_tests:
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 1/4: Running Unit Tests[/bold cyan]")
-            self.console.print()
-
-            unit_result = self._run_inline_unit_tests(module_name, verbose=True)
-            unit_test_count = unit_result['passed']
-
-            if unit_result['failed'] > 0:
-                self.console.print()
-                self.console.print(f"[red]   ❌ Unit tests failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-
-            self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
-
-        # Step 1.5: Catch notebook syntax errors before export. Export runs
-        # nbdev without executing the notebook, so with --skip-tests a
-        # SyntaxError would otherwise slip through to a silent, broken export.
-        if not skip_export:
-            syntax_check = self._check_notebook_syntax(module_name)
-            if not syntax_check['ok']:
-                self.console.print()
-                self.console.print(f"[red]   ❌ {escape(syntax_check['error'])}[/red]")
-                self.console.print("   💡 Fix the syntax error in your notebook and try again")
-                return 1
-
-        # Step 2: Export to package (BEFORE integration tests, since they need the export)
-        if not skip_export:
-            self.console.print()
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 2/4: Exporting to TinyTorch Package[/bold cyan]")
-            self.console.print()
-
-            export_result = self.export_module(module_name)
-            if export_result != 0:
-                self.console.print(f"[red]   ❌ Export failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-            else:
-                export_path = self._get_export_path_for_module(module_name)
-                export_label = self._get_primary_export_label(module_name)
-                self.console.print(f"   ✅ Exported: {export_path}")
-                self.console.print(f"   ✅ Updated: tinytorch/__init__.py")
-                self.console.print()
-                self.console.print(f"   [dim]Your {export_label} implementation is now part of the framework![/dim]")
-
-        # Step 3: Run INTEGRATION tests (AFTER export, since they import from tinytorch.core.*)
-        if not skip_tests and success:
-            self.console.print()
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 3/4: Running Integration Tests[/bold cyan]")
-            self.console.print()
-
-            integration_result = self._run_integration_tests(module_name, verbose=True)
-            integration_test_count = integration_result['passed']
-
-            if integration_result['failed'] > 0:
-                self.console.print()
-                self.console.print(f"[red]   ❌ Integration tests failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-
-            if integration_result['passed'] > 0:
-                self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
-            else:
-                self.console.print(f"   [dim]No integration tests for this module[/dim]")
-
-        if skip_export:
-            problem = self._skipped_export_problem(module_name)
-            if problem:
-                self.console.print()
-                self.console.print(f"[red]   ❌ Not recording Module {normalized}: {problem}[/red]")
-                self.console.print(f"   💡 Run: [bold cyan]tito module complete {normalized}[/bold cyan]")
-                return 1
+        if self._run_completion_gates(module_name, normalized, skip_tests, skip_export, verbose=True) != 0:
+            return 1
 
         # Step 4: Update progress tracking
         self.console.print()
@@ -1134,40 +1075,38 @@ class ModuleWorkflowCommand(BaseCommand):
         self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
         self.console.print()
 
-        # Step 4: Celebration panel
-        if success:
-            component_name = module_name.split('_', 1)[1].title()
+        # Celebration panel
+        component_name = module_name.split('_', 1)[1].title()
 
-            celebration_text = Text()
-            celebration_text.append(f"You didn't import {component_name}. You BUILT it.\n\n", style="bold green")
-            celebration_text.append("What you can do now:\n", style="bold")
-            celebration_text.append(f"  >>> from tinytorch import {component_name}\n", style="cyan")
-            celebration_text.append(f"  >>> # Use your {component_name} implementation!\n\n", style="dim cyan")
+        celebration_text = Text()
+        celebration_text.append(f"You didn't import {component_name}. You BUILT it.\n\n", style="bold green")
+        celebration_text.append("What you can do now:\n", style="bold")
+        celebration_text.append(f"  >>> from tinytorch import {component_name}\n", style="cyan")
+        celebration_text.append(f"  >>> # Use your {component_name} implementation!\n\n", style="dim cyan")
 
-            # Next module suggestion
-            next_num = f"{int(normalized) + 1:02d}"
-            if next_num in module_mapping:
-                next_module = module_mapping[next_num]
-                next_name = next_module.split('_', 1)[1].title()
-                celebration_text.append("💡 Next: ", style="")
-                celebration_text.append(f"tito module start {next_num}", style="bold cyan")
-                celebration_text.append("\n", style="")
-                celebration_text.append(f"         Build {next_name}", style="dim")
+        # Next module suggestion
+        next_num = f"{int(normalized) + 1:02d}"
+        if next_num in module_mapping:
+            next_module = module_mapping[next_num]
+            next_name = next_module.split('_', 1)[1].title()
+            celebration_text.append("💡 Next: ", style="")
+            celebration_text.append(f"tito module start {next_num}", style="bold cyan")
+            celebration_text.append("\n", style="")
+            celebration_text.append(f"         Build {next_name}", style="dim")
 
-            self.console.print(Panel(
-                celebration_text,
-                title="🎉 Module Complete!",
-                border_style="bright_green",
-                box=box.ROUNDED
-            ))
+        self.console.print(Panel(
+            celebration_text,
+            title="🎉 Module Complete!",
+            border_style="bright_green",
+            box=box.ROUNDED
+        ))
 
-        # Step 5: Check for milestone unlocks
-        if success:
-            self._check_milestone_unlocks(module_name)
-            self._trigger_submission()
-            self._stop_jupyter()
+        # Milestone unlocks, community sync, and stopping Jupyter
+        self._check_milestone_unlocks(module_name)
+        self._trigger_submission()
+        self._stop_jupyter()
 
-        return 0 if success else 1
+        return 0
 
     def complete_all_modules(self, skip_tests: bool = False, skip_export: bool = False) -> int:
         """Complete all modules in sequence.
@@ -1249,42 +1188,85 @@ class ModuleWorkflowCommand(BaseCommand):
             ))
             return 1
 
+    def _run_completion_gates(self, module_name: str, normalized: str,
+                              skip_tests: bool, skip_export: bool, verbose: bool) -> int:
+        """Everything that must pass before a module is recorded complete.
+
+        The one sequence for `module complete NN` (verbose) and `--all` (quiet):
+        unit tests in the student's notebook → syntax check → export (or, with
+        --skip-export, a usable earlier export) → integration tests. Returns 0
+        when every gate passed, 1 at the first failure (after saying why).
+        """
+        rule = "[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]"
+
+        def step(title: str) -> None:
+            if verbose:
+                self.console.print()
+                self.console.print(rule)
+                self.console.print()
+                self.console.print(f"[bold cyan] {title}[/bold cyan]")
+                self.console.print()
+
+        def fail(message: str, hint: str = "Fix the issues and try again") -> int:
+            self.console.print()
+            self.console.print(f"[red]   ❌ {escape(message)}[/red]")
+            if verbose:
+                self.console.print(f"   💡 {hint}")
+            return 1
+
+        # Step 1: the inline unit tests in the student's own notebook
+        if not skip_tests:
+            step("Step 1/4: Running Unit Tests")
+            unit_result = self._run_inline_unit_tests(module_name, verbose=verbose)
+            if unit_result['failed'] > 0:
+                return fail(f"Unit tests failed for {module_name}")
+            if verbose:
+                self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
+
+        if not skip_export:
+            # Export runs nbdev without executing the notebook, so with
+            # --skip-tests a SyntaxError would otherwise slip into the package.
+            syntax_check = self._check_notebook_syntax(module_name)
+            if not syntax_check['ok']:
+                return fail(syntax_check['error'], "Fix the syntax error in your notebook and try again")
+
+            # Step 2: export (before integration tests, which import the package)
+            step("Step 2/4: Exporting to TinyTorch Package")
+            if self.export_module(module_name) != 0:
+                return fail(f"Export failed for {module_name}")
+            if verbose:
+                export_label = self._get_primary_export_label(module_name)
+                self.console.print(f"   ✅ Exported: {self._get_export_path_for_module(module_name)}")
+                self.console.print("   ✅ Updated: tinytorch/__init__.py")
+                self.console.print()
+                self.console.print(f"   [dim]Your {export_label} implementation is now part of the framework![/dim]")
+        else:
+            problem = self._skipped_export_problem(module_name)
+            if problem:
+                return fail(f"Not recording Module {normalized}: {problem}",
+                            f"Run: tito module complete {normalized}")
+
+        # Step 3: integration tests, against the exported package
+        if not skip_tests:
+            step("Step 3/4: Running Integration Tests")
+            integration_result = self._run_integration_tests(module_name, verbose=verbose)
+            if integration_result['failed'] > 0:
+                return fail(f"Integration tests failed for {module_name}")
+            if verbose and integration_result['passed'] > 0:
+                self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
+            elif verbose:
+                self.console.print("   [dim]No integration tests for this module[/dim]")
+        return 0
+
     def _complete_module_quiet(self, module_num: str, module_name: str,
                                 skip_tests: bool, skip_export: bool) -> int:
         """Complete a single module without verbose output.
 
-        Core logic extracted from complete_module for use in batch operations.
+        Same gates as complete_module, for batch operations.
         Returns 0 on success, 1 on failure.
         """
-        # Run unit tests
-        if not skip_tests:
-            unit_result = self._run_inline_unit_tests(module_name, verbose=False)
-            if unit_result['failed'] > 0:
-                return 1
-
-        # Catch notebook syntax errors before export (see complete_module Step 1.5)
-        if not skip_export:
-            syntax_check = self._check_notebook_syntax(module_name)
-            if not syntax_check['ok']:
-                self.console.print(f"[red]❌ {escape(syntax_check['error'])}[/red]")
-                return 1
-
-        # Export to package, or confirm an earlier export exists
-        if not skip_export:
-            export_result = self.export_module(module_name)
-            if export_result != 0:
-                return 1
-        else:
-            problem = self._skipped_export_problem(module_name)
-            if problem:
-                self.console.print(f"[red]❌ {problem}[/red]")
-                return 1
-
-        # Run integration tests (after export)
-        if not skip_tests:
-            integration_result = self._run_integration_tests(module_name, verbose=False)
-            if integration_result['failed'] > 0:
-                return 1
+        if self._run_completion_gates(module_name, module_num, skip_tests, skip_export, verbose=False) != 0:
+            return 1
 
         # Update progress
         return 0 if self.update_progress(module_num, module_name) else 1
@@ -1410,6 +1392,8 @@ class ModuleWorkflowCommand(BaseCommand):
             env['PYTHONPATH'] = f"{project_root}{os.pathsep}{pythonpath}"
         else:
             env['PYTHONPATH'] = str(project_root)
+        # The parent decodes the runner's output as UTF-8 (✅/❌ markers, student text).
+        env['PYTHONIOENCODING'] = 'utf-8'
 
         runner = """
 import json, sys
@@ -1417,7 +1401,9 @@ from pathlib import Path
 p = Path(sys.argv[1])  # the notebook: used as the filename in tracebacks
 expected = set(json.loads(sys.argv[2]))
 seen = set()
-code = sys.stdin.read()  # notebook_code(); stdin then hits EOF, so input() can't hang
+# notebook_code(), sent as UTF-8 bytes whatever this process's stdin encoding;
+# stdin then hits EOF, so a stray input() in the notebook can't hang the run.
+code = sys.stdin.buffer.read().decode('utf-8')
 def record_test(frame, event, arg):
     if event == 'call' and frame.f_code.co_filename == str(p):
         seen.add(frame.f_code.co_name)
@@ -1740,8 +1726,8 @@ if missing:
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
                 continue
-            code = _neutralize_magics(_cell_source(cell))
-            if not code.strip():
+            code = _cell_source(cell)
+            if not code.strip() or _is_ipython_only(code):
                 continue
             try:
                 compile(code, f"{notebook_path.name}[cell {idx}]", "exec")
