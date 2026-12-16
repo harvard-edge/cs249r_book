@@ -1840,6 +1840,28 @@ if missing:
             'last_updated': None
         }
 
+    def progress_file_problem(self) -> Optional[str]:
+        """Say why .tito/progress.json can't be read, or None when it's fine or absent.
+
+        get_progress_data() treats an unreadable file as an empty record so the
+        CLI keeps working; this lets `system health` tell the student instead
+        of silently showing 0 modules complete (2026-12-16).
+        """
+        import json
+        progress_file = self.config.project_root / ".tito" / "progress.json"
+        if not progress_file.exists():
+            return None
+        try:
+            data = json.loads(progress_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            return (f".tito/progress.json can't be read ({type(e).__name__}), so your completed "
+                    "modules aren't being tracked. Restore it from a backup, or delete it to "
+                    "start the record again (a copy of the unreadable file is kept when progress is next saved).")
+        if not isinstance(data, dict) or not isinstance(data.get("completed_modules", []), list):
+            return (".tito/progress.json is not in the expected format, so your completed "
+                    "modules aren't being tracked. Restore it from a backup, or delete it.")
+        return None
+
     def save_progress_data(self, progress: dict) -> None:
         """Save progress data to .tito/progress.json."""
         tito_dir = self.config.project_root / ".tito"
@@ -1848,7 +1870,18 @@ if missing:
 
         try:
             import json
+            import shutil
             from datetime import datetime
+            # Never overwrite a record we could not read without keeping it:
+            # get_progress_data() returned an empty record for it, so writing
+            # now would erase every completed module (2026-12-16).
+            if self.progress_file_problem():
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                backup = tito_dir / f"progress.json.unreadable-{stamp}"
+                shutil.copy2(progress_file, backup)
+                self.console.print(
+                    f"[yellow]⚠️  .tito/progress.json could not be read; kept a copy at {backup.name}[/yellow]"
+                )
             progress['last_updated'] = datetime.now().isoformat()
 
             with open(progress_file, 'w', encoding='utf-8') as f:
