@@ -294,12 +294,12 @@ class ModuleWorkflowCommand(BaseCommand):
         complete_parser.add_argument(
             '--skip-tests',
             action='store_true',
-            help='Skip integration tests'
+            help="Skip the notebook's unit tests and the integration tests"
         )
         complete_parser.add_argument(
             '--skip-export',
             action='store_true',
-            help='Skip automatic export'
+            help='Skip the export and use the module\'s existing export (instructor use)'
         )
         complete_parser.add_argument(
             '--all',
@@ -670,8 +670,9 @@ class ModuleWorkflowCommand(BaseCommand):
         """Why a module can't be recorded under --skip-export, or None if it can.
 
         With --skip-export nothing is built in this run, so the module is only
-        recorded when an earlier run left an export that parses and has code
-        (whether it is current is not checked: --skip-export trusts the caller). Otherwise the
+        recorded when an earlier run left an export that compiles and defines
+        classes or functions (whether it is current is not checked:
+        --skip-export is an instructor flag and trusts the caller). Otherwise the
         progress record would claim work the package doesn't contain (#2229
         follow-up). Shared by single and --all completion.
         """
@@ -682,11 +683,14 @@ class ModuleWorkflowCommand(BaseCommand):
         if not export_file.is_file():
             return f"--skip-export was given and {export_path} does not exist yet."
         try:
-            tree = ast.parse(export_file.read_text(encoding="utf-8"), filename=export_path)
+            source = export_file.read_text(encoding="utf-8")
+            compile(source, export_path, "exec")  # also catches e.g. `return` outside a function
         except (OSError, ValueError, SyntaxError) as e:
             return f"--skip-export was given and {export_path} is not valid Python ({type(e).__name__})."
-        if not tree.body:
-            return f"--skip-export was given and {export_path} has no code."
+        # A real export defines the module's classes and functions.
+        if not any(isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                   for node in ast.parse(source).body):
+            return f"--skip-export was given and {export_path} defines no classes or functions."
         return None
 
     def _get_primary_export_label(self, module_name: str) -> str:
@@ -1143,10 +1147,15 @@ class ModuleWorkflowCommand(BaseCommand):
                 skipped += 1
                 continue
 
-            console.print(f"  [cyan]▶[/cyan] Module {module_num}: {module_name}...", end=" ")
+            # Same order rule as `module complete NN`: the previous module first.
+            prev_num = f"{int(module_num) - 1:02d}"
+            if int(module_num) > 1 and prev_num not in self.get_progress_data()['completed_modules']:
+                failed += 1
+                console.print(f"  [red]✗ Module {module_num}: complete Module {prev_num} first "
+                              f"(tito module start {prev_num})[/red]")
+                break
 
-            # Temporarily suppress the elaborate complete_module output
-            # by calling the core logic directly
+            console.print(f"  [cyan]▶[/cyan] Module {module_num}: {module_name}...", end=" ")
             result = self._complete_module_quiet(module_num, module_name, skip_tests, skip_export)
 
             if result == 0:
@@ -1161,9 +1170,13 @@ class ModuleWorkflowCommand(BaseCommand):
 
         console.print()
 
+        if failed == 0 and passed == 0:
+            console.print("[yellow]⚠️  No module notebooks to complete.[/yellow]")
+            console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+            return 1
         if failed == 0:
             console.print(Panel(
-                f"[bold green]✅ All modules completed![/bold green]\n\n"
+                f"[bold green]✅ Completed every module with a notebook[/bold green]\n\n"
                 f"Passed: {passed}  Skipped: {skipped}",
                 title="🎉 Success",
                 border_style="green",
@@ -1185,8 +1198,8 @@ class ModuleWorkflowCommand(BaseCommand):
         """Everything that must pass before a module is recorded complete.
 
         The one sequence for `module complete NN` (verbose) and `--all` (quiet):
-        unit tests in the student's notebook → syntax check → export (or, with
-        --skip-export, a usable earlier export) → integration tests. Returns 0
+        a usable earlier export when --skip-export is given → unit tests in the
+        student's notebook → syntax check → export → integration tests. Returns 0
         when every gate passed, 1 at the first failure (after saying why).
         """
         rule = "[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]"
@@ -1199,19 +1212,28 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[bold cyan] {title}[/bold cyan]")
                 self.console.print()
 
-        def fail(message: str, hint: str = "Fix the issues and try again") -> int:
+        def fail(message: str, hint: str = "Fix the issues and try again", tests=None) -> int:
+            if tests and not verbose:  # verbose runs already listed every test
+                self._print_test_results([t for t in tests if not t['passed']])
             self.console.print()
             self.console.print(f"[red]   ❌ {escape(message)}[/red]")
             if verbose:
                 self.console.print(f"   💡 {hint}")
             return 1
 
+        # --skip-export trusts an earlier export: check it before running anything.
+        if skip_export:
+            problem = self._skipped_export_problem(module_name)
+            if problem:
+                return fail(f"Not recording Module {normalized}: {problem}",
+                            f"Run: tito module complete {normalized}")
+
         # Step 1: the inline unit tests in the student's own notebook
         if not skip_tests:
             step("Step 1/4: Running Unit Tests")
             unit_result = self._run_inline_unit_tests(module_name, verbose=verbose)
             if unit_result['failed'] > 0:
-                return fail(f"Unit tests failed for {module_name}")
+                return fail(f"Unit tests failed for {module_name}", tests=unit_result.get('tests'))
             if verbose:
                 self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
 
@@ -1229,21 +1251,15 @@ class ModuleWorkflowCommand(BaseCommand):
             if verbose:
                 export_label = self._get_primary_export_label(module_name)
                 self.console.print(f"   ✅ Exported: {self._get_export_path_for_module(module_name)}")
-                self.console.print("   ✅ Updated: tinytorch/__init__.py")
                 self.console.print()
                 self.console.print(f"   [dim]Your {export_label} implementation is now part of the framework![/dim]")
-        else:
-            problem = self._skipped_export_problem(module_name)
-            if problem:
-                return fail(f"Not recording Module {normalized}: {problem}",
-                            f"Run: tito module complete {normalized}")
 
         # Step 3: integration tests, against the exported package
         if not skip_tests:
             step("Step 3/4: Running Integration Tests")
             integration_result = self._run_integration_tests(module_name, verbose=verbose)
             if integration_result['failed'] > 0:
-                return fail(f"Integration tests failed for {module_name}")
+                return fail(f"Integration tests failed for {module_name}", tests=integration_result.get('tests'))
             if verbose and integration_result['passed'] > 0:
                 self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
             elif verbose:
