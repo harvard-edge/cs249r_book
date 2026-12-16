@@ -207,7 +207,8 @@ class SubmissionHandler:
         """
         Reads distinct local files and assembles the Unified Payload.
         """
-        progress_data = self._read_json_safe(self.progress_file)
+        from .progress import read_progress
+        progress_data = read_progress(self.config.project_root)[0]  # normalized module ids
         # Normalize through the milestone ledger so only milestones complete
         # under the per-part rule are reported (legacy files included).
         from .milestone_tracker import normalize

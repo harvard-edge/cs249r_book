@@ -148,16 +148,11 @@ class LoginCommand(BaseCommand):
         during 'tito module complete' (#1849). Only fires when local progress
         actually exists, so a fresh login stays quiet.
         """
-        import json
         from tito.core.submission import auto_sync_after_completion
         from tito.core.modules import get_module_mapping
+        from tito.core.progress import read_progress
 
-        progress_file = self.config.project_root / ".tito" / "progress.json"
-        try:
-            data = json.loads(progress_file.read_text(encoding='utf-8')) if progress_file.exists() else {}
-            completed = data.get("completed_modules", [])
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            completed = []
+        completed = read_progress(self.config.project_root)[0]["completed_modules"]
 
         if not completed:
             return  # nothing completed yet; sync will happen as modules complete
