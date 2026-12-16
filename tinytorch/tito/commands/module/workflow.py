@@ -647,7 +647,8 @@ class ModuleWorkflowCommand(BaseCommand):
             last_worked = self.get_last_worked_module()
             if not last_worked:
                 self.console.print("[yellow]⚠️  No module to resume[/yellow]")
-                self.console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
+                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
                 return 1
             module_number = last_worked
 
