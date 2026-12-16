@@ -1,0 +1,352 @@
+"""What a student sees, in the states a student is actually in.
+
+Issue #2229 (2026-12-15): on a fresh install `tito system health` called the
+package "corrupted" and exited 1. Every existing suite missed it because they
+all run in a tree where the whole package is already exported. These tests
+build a fresh student checkout in a temp dir (see ``student_tree.py``), drive it
+with the real CLI as a subprocess, and check the exit code *and* what the
+student is told, for the mistakes students most often make.
+
+The scenario IDs (M1-M20) match the plan in the 2026-12-16 student-state
+testing campaign. When a new student-facing failure is reported, add the state
+here first, watch it fail, then fix it.
+"""
+
+import json
+import re
+
+import pytest
+
+from .student_tree import StudentTree, assert_clean
+
+pytestmark = pytest.mark.student_states
+
+CORRUPT_WORDING = re.compile(r"corrupt", re.I)
+
+
+# ── shared states (built once, cloned per test) ─────────────────────────────
+
+@pytest.fixture(scope="module")
+def _started(tmp_path_factory):
+    tree = StudentTree(tmp_path_factory.mktemp("started"))
+    result = tree.tito("module", "start", "01", "--no-jupyter")
+    assert result.code == 0, result
+    return tree
+
+
+@pytest.fixture(scope="module")
+def _completed(tmp_path_factory, _started):
+    tree = _started.clone(tmp_path_factory.mktemp("completed"))
+    result = tree.tito("module", "complete", "01")
+    assert result.code == 0, result
+    return tree
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    return StudentTree(tmp_path)
+
+
+@pytest.fixture
+def started(tmp_path, _started):
+    return _started.clone(tmp_path)
+
+
+@pytest.fixture
+def completed(tmp_path, _completed):
+    return _completed.clone(tmp_path)
+
+
+def _recorded(tree) -> list:
+    if not tree.progress_file.exists():
+        return []
+    return tree.progress().get("completed_modules", [])
+
+
+# ── the harness itself ──────────────────────────────────────────────────────
+
+def test_fresh_tree_imports_its_own_code(fresh):
+    """The subprocess must import the temp tree, not the developer's checkout."""
+    result = fresh.python("import tinytorch, tito; print(tinytorch.__file__); print(tito.__file__)")
+    assert result.code == 0, result
+    for line in result.out.strip().splitlines():
+        assert line.startswith(str(fresh.root)), result
+    assert list((fresh.root / "tinytorch" / "core").glob("*.py")) == [fresh.export("core/__init__.py")]
+
+
+# ── M1, M2: first commands after setup ──────────────────────────────────────
+
+def test_m1_health_on_fresh_install_is_clean(fresh):
+    result = fresh.tito("system", "health")
+    assert result.code == 0, result
+    assert not CORRUPT_WORDING.search(result.out), result
+    assert "Cannot import Tensor" not in result.out, result
+    assert "Not built yet" in result.out, result
+    assert_clean(result)
+
+
+def test_m1_health_before_setup_points_at_setup(tmp_path):
+    tree = StudentTree(tmp_path, setup_done=False)
+    result = tree.tito("system", "health")
+    assert result.code == 1, result
+    assert "tito setup" in result.out, result
+    assert not CORRUPT_WORDING.search(result.out), result
+    assert_clean(result)
+
+
+@pytest.mark.parametrize("args", [
+    ("module", "status"),
+    ("module", "list"),
+    ("milestone", "list"),
+    ("milestone", "status"),
+    ("system", "info"),
+])
+def test_m2_overview_commands_on_fresh_install(fresh, args):
+    result = fresh.tito(*args)
+    assert result.code == 0, result
+    assert not CORRUPT_WORDING.search(result.out), result
+    assert_clean(result)
+
+
+def test_m2_module_list_json_is_valid(fresh):
+    result = fresh.tito("module", "list", "--json")
+    assert result.code == 0, result
+    data = json.loads(result.out[result.out.index("["):] if "[" in result.out else result.out)
+    assert len(data) == 20, result
+
+
+def test_m2_status_points_at_module_01(fresh):
+    result = fresh.tito("module", "status")
+    assert "tito module start 01" in result.out, result
+
+
+# ── M3-M7: completing a module that isn't ready ─────────────────────────────
+
+def test_m3_complete_before_start_says_start_first(fresh):
+    result = fresh.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "tito module start 01" in result.out, result
+    assert "Restore the module's header" not in result.out, result
+    assert _recorded(fresh) == []
+    assert_clean(result)
+
+
+def test_m4_complete_with_unfinished_stubs_is_refused(tmp_path):
+    tree = StudentTree(tmp_path)
+    assert tree.tito("module", "start", "01", "--no-jupyter", "--exercise").code == 0
+    result = tree.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert not tree.export().exists(), "stub code was exported"
+    assert _recorded(tree) == []
+    assert_clean(result, allow_traceback=True)
+
+
+def test_m5_complete_with_wrong_answer_names_the_failing_test(started):
+    started.edit_notebook("        return a + b\n        ### END SOLUTION",
+                          "        return a - b\n        ### END SOLUTION")
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "arithmetic" in result.out.lower(), result
+    assert not started.export().exists()
+    assert _recorded(started) == []
+    assert_clean(result, allow_traceback=True)
+
+
+def test_m6_complete_with_syntax_error_is_refused_before_export(started):
+    started.edit_notebook("        return a + b\n        ### END SOLUTION",
+                          "        return a + (b\n        ### END SOLUTION")
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "syntax" in result.out.lower(), result
+    assert not started.export().exists()
+    assert _recorded(started) == []
+    assert_clean(result, allow_traceback=True)
+
+
+def test_m7_complete_with_locked_test_removed_is_refused(started):
+    started.edit_notebook("def test_unit_tensor_creation():", "def my_renamed_test():")
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert "test_unit_tensor_creation" in result.out, result
+    assert _recorded(started) == []
+    assert_clean(result, allow_traceback=True)
+
+
+# ── M8: the happy path, and what every overview says after it ───────────────
+
+def test_m8_completed_module_is_exported_and_recorded(completed):
+    assert completed.export().exists()
+    assert "01" in _recorded(completed)
+
+
+def test_m8_health_after_completing_01_is_green(completed):
+    result = completed.tito("system", "health")
+    assert result.code == 0, result
+    assert "Not built yet" not in result.out, result
+    assert_clean(result)
+
+
+def test_m8_status_after_completing_01_points_at_02(completed):
+    result = completed.tito("module", "status")
+    assert result.code == 0, result
+    assert "tito module start 02" in result.out, result
+    assert_clean(result)
+
+
+# ── M9, M10: doing things out of order ──────────────────────────────────────
+
+def test_m9_milestone_01_after_only_module_01_names_what_is_missing(completed):
+    result = completed.tito("milestone", "run", "01", "--non-interactive")
+    assert result.code != 0, result
+    assert "02" in result.out and "03" in result.out, result
+    assert_clean(result)
+
+
+def test_m10_complete_out_of_order_names_the_module_to_do_first(fresh):
+    result = fresh.tito("module", "complete", "03")
+    assert result.code != 0, result
+    assert "02" in result.out, result
+    assert _recorded(fresh) == []
+    assert_clean(result)
+
+
+# ── M11: typos in the module number ─────────────────────────────────────────
+
+def test_m11_single_digit_module_number_works(fresh):
+    result = fresh.tito("module", "start", "1", "--no-jupyter")
+    assert result.code == 0, result
+    assert fresh.notebook().exists()
+
+
+@pytest.mark.parametrize("bad", ["21", "00", "tensor", "1x"])
+def test_m11_invalid_module_number_is_a_clean_error(fresh, bad):
+    result = fresh.tito("module", "start", bad, "--no-jupyter")
+    assert result.code != 0, result
+    assert not (fresh.root / "modules").exists() or not any((fresh.root / "modules").iterdir())
+    assert_clean(result)
+
+
+# ── M12: running tito from a subfolder ──────────────────────────────────────
+
+def test_m12_commands_from_a_module_folder_use_the_project(completed):
+    sub = completed.root / "modules" / "01_tensor"
+    result = completed.tito("module", "status", cwd=sub)
+    assert result.code == 0, result
+    assert "tito module start 02" in result.out, result
+    assert not (sub / ".tito").exists(), "a second progress folder was created in the subfolder"
+    assert_clean(result)
+
+
+def test_m12_complete_from_the_module_folder_exports_into_the_project(started):
+    """A Jupyter terminal opens in modules/01_tensor/; completing from there must still work."""
+    sub = started.root / "modules" / "01_tensor"
+    result = started.tito("module", "complete", "01", cwd=sub)
+    assert result.code == 0, result
+    assert started.export().exists(), "export did not land in the project's tinytorch/core/"
+    assert "01" in _recorded(started)
+    assert not (sub / ".tito").exists() and not (sub / "tinytorch").exists(), \
+        "files were written relative to the subfolder"
+    assert_clean(result)
+
+
+# ── M13-M16: exports and progress that disagree ─────────────────────────────
+
+def test_m13_recorded_complete_but_export_missing_says_rebuild(completed):
+    completed.export().unlink()
+    result = completed.tito("system", "health")
+    assert result.code == 1, result
+    assert "tito module complete 01" in result.out, result
+    assert not CORRUPT_WORDING.search(result.out), result
+    assert_clean(result)
+
+
+def test_m14_reset_keep_progress_then_health_says_rebuild(completed):
+    reset = completed.tito("system", "reset", "--force", "--keep-progress")
+    assert reset.code == 0, reset
+    assert "01" in _recorded(completed), "--keep-progress lost the record"
+    result = completed.tito("system", "health")
+    assert result.code == 1, result
+    assert "tito module complete 01" in result.out, result
+    assert not CORRUPT_WORDING.search(result.out), result
+    assert_clean(reset)
+    assert_clean(result)
+
+
+def test_m15_health_reports_a_corrupted_progress_file(completed):
+    completed.progress_file.write_text("{not json", encoding="utf-8")
+    result = completed.tito("system", "health")
+    assert result.code == 1, result
+    assert "progress.json" in result.out, result
+    assert_clean(result)
+
+
+def test_m15_corrupted_progress_is_never_lost(completed):
+    """Whatever a command does with an unreadable record, the original survives."""
+    completed.progress_file.write_text("{not json", encoding="utf-8")
+    # start 02 refuses (01 now looks incomplete); complete --skip-tests saves a record.
+    for args in (("module", "start", "02", "--no-jupyter"),
+                 ("module", "complete", "01", "--skip-tests")):
+        completed.tito(*args)
+        kept = [p for p in completed.progress_file.parent.iterdir()
+                if p.name.startswith("progress.json") and p.read_text(encoding="utf-8") == "{not json"]
+        assert kept, f"`tito {' '.join(args)}` overwrote the unreadable record with no copy"
+
+
+def test_m16_present_but_broken_export_is_reported_before_completion(fresh):
+    fresh.export().write_text("raise ImportError('half-written export')\n", encoding="utf-8")
+    result = fresh.tito("system", "health")
+    assert result.code == 1, result
+    assert "Not built yet" not in result.out.split("Tensor import", 1)[-1].splitlines()[0], result
+    assert_clean(result)
+
+
+# ── M17, M18: flags and resets that could lose or fake work ─────────────────
+
+def test_m17_skip_tests_and_export_does_not_fake_completion(started):
+    result = started.tito("module", "complete", "01", "--skip-tests", "--skip-export")
+    assert result.code != 0, result
+    assert _recorded(started) == []
+    assert_clean(result)
+
+
+def test_m18_package_reset_keeps_hand_written_files(completed):
+    result = completed.tito("package", "reset", "--force", "package")
+    assert result.code == 0, result
+    assert not completed.export().exists(), "the generated export should be removed"
+    assert (completed.root / "tinytorch" / "models" / "transformer.py").exists(), \
+        "package reset deleted the hand-maintained reference model"
+    assert_clean(result)
+
+
+# ── M19: running the same thing twice ───────────────────────────────────────
+
+def test_m19_start_twice_keeps_the_students_notebook(started):
+    started.edit_notebook("def test_unit_tensor_creation():",
+                          "def test_unit_tensor_creation():  # my note")
+    before = started.notebook().read_bytes()
+    result = started.tito("module", "start", "01", "--no-jupyter")
+    assert started.notebook().read_bytes() == before, "start overwrote the student's notebook"
+    assert "resume" in result.out.lower(), result
+    assert_clean(result)
+
+
+def test_m19_complete_twice_stays_complete(completed):
+    result = completed.tito("module", "complete", "01")
+    assert result.code == 0, result
+    assert "01" in _recorded(completed)
+    assert completed.export().exists()
+
+
+# ── M20: prompts with no terminal attached (CI, pipes) ──────────────────────
+
+@pytest.mark.parametrize("args", [
+    ("system", "reset"),
+    ("package", "reset", "package"),
+    ("module", "reset", "01"),
+])
+def test_m20_confirmation_prompts_cancel_cleanly_without_a_terminal(completed, args):
+    before = completed.export().read_bytes()
+    result = completed.tito(*args, timeout=60)
+    assert completed.export().read_bytes() == before, "work was reset without confirmation"
+    assert "01" in _recorded(completed)
+    assert_clean(result)
