@@ -124,14 +124,6 @@ class TinyTorchCLI:
     def __init__(self):
         """Initialize the CLI application."""
         self.config = CLIConfig.from_project_root()
-        # Run from the project root, as bin/tito always has. Students also run
-        # the installed `tito` from inside modules/NN_name/ (a Jupyter terminal
-        # opens there), and many commands build paths like Path(".tito") or
-        # Path("src") relative to the cwd. Only move when the detected root is
-        # really a TinyTorch checkout (2026-12-16).
-        root = self.config.project_root
-        if (root / "tito").is_dir() and (root / "src").is_dir() and Path.cwd() != root:
-            os.chdir(root)
         self.console = get_console()
         self._tito_dir = self.config.project_root / '.tito'
         # SINGLE SOURCE OF TRUTH: All valid commands registered here
@@ -441,10 +433,15 @@ The learning cycle for each module:
                 in_venv = sys.prefix != sys.base_prefix or os.environ.get("VIRTUAL_ENV") is not None
                 allow_system = os.environ.get("TITO_ALLOW_SYSTEM") == "1"
                 if not in_venv and not allow_system:
+                    if (self.config.project_root / ".venv").exists():
+                        advice = ("Activate your project venv (for example, source .venv/bin/activate) "
+                                  "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.")
+                    else:
+                        # Nothing to activate yet: the student skipped install/setup.
+                        advice = ("This project has no .venv yet. Create it with: tito setup\n"
+                                  "then activate it (for example, source .venv/bin/activate).")
                     print_error(
-                        "TinyTorch must run inside a virtual environment.\n"
-                        "Activate your project venv (for example, source .venv/bin/activate) "
-                        "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.",
+                        "TinyTorch must run inside a virtual environment.\n" + advice,
                         "Virtual Environment Required"
                     )
                     return 1
@@ -510,9 +507,23 @@ The learning cycle for each module:
             print_error(f"Unexpected error: {e}")
             return 1
 
+def _enter_project_root(root: Path) -> None:
+    """Run from the project root, as bin/tito always has.
+
+    Students also run the installed `tito` from inside modules/NN_name/ (a
+    Jupyter terminal opens there), and many commands build paths such as
+    Path(".tito") or Path("src") relative to the cwd. Move only when the
+    detected root really is a TinyTorch checkout. Done here, at the entry
+    point, so building a TinyTorchCLI in-process never moves the caller.
+    """
+    if (root / "tito").is_dir() and (root / "src").is_dir() and Path.cwd() != root:
+        os.chdir(root)
+
+
 def main() -> int:
     """Main entry point for the CLI."""
     cli = TinyTorchCLI()
+    _enter_project_root(cli.config.project_root)
     return cli.run(sys.argv[1:])
 
 if __name__ == "__main__":
