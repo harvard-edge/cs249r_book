@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 PUBLIC = "https://mlsysbook.ai/taxonomy/"
 
@@ -32,7 +32,12 @@ def matches_public(dist: Path, revision: str) -> bool:
         "standalone-site.zip",
     ):
         expected = (dist / name).read_bytes()
-        with urlopen(f"{PUBLIC}{name}?revision={revision}", timeout=10) as response:
+        # The public CDN rejects urllib's anonymous default client.
+        request = Request(
+            f"{PUBLIC}{name}?revision={revision}",
+            headers={"User-Agent": "MLSysBook-Taxonomy-Publish/1.0 (+https://github.com/harvard-edge/cs249r_book)"},
+        )
+        with urlopen(request, timeout=10) as response:
             if response.read(len(expected) + 1) != expected:
                 return False
     return True
