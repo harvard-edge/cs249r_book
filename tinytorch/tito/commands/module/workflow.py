@@ -446,41 +446,32 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[yellow]⚠️  Module {normalized} was started before, but its notebook is missing[/yellow]")
                 self.console.print(f"[cyan]🔁 Recreating it from source...[/cyan]")
 
-        # Check prerequisites - all previous modules must be completed
-        progress = self.get_progress_data()
-        completed = progress.get('completed_modules', [])
+        # Every earlier module must be complete (Module 01 has none).
+        completed = self.get_progress_data()['completed_modules']
+        missing = missing_prerequisites(normalized, completed)
+        if missing:
+            # Show locked module panel
+            self.console.print(Panel(
+                f"[yellow]Module {normalized}: {module_name} is locked[/yellow]\n\n"
+                f"Complete the prerequisites first to unlock this module.",
+                title="🔒 Module Locked",
+                border_style="yellow",
+                box=box.ROUNDED
+            ))
+            self.console.print()
 
-        # Module 01 has no prerequisites
-        if module_num > 1:
-            missing_prereqs = []
-            for i in range(1, module_num):
-                prereq_num = f"{i:02d}"
-                if prereq_num not in completed:
-                    missing_prereqs.append((prereq_num, module_mapping.get(prereq_num, "Unknown")))
+            # Show missing prerequisites table
+            table = Table(title="Missing Prerequisites", box=box.SIMPLE)
+            table.add_column("Module", style="cyan")
+            table.add_column("Name", style="white")
 
-            if missing_prereqs:
-                # Show locked module panel
-                self.console.print(Panel(
-                    f"[yellow]Module {normalized}: {module_name} is locked[/yellow]\n\n"
-                    f"Complete the prerequisites first to unlock this module.",
-                    title="🔒 Module Locked",
-                    border_style="yellow",
-                    box=box.ROUNDED
-                ))
-                self.console.print()
+            for prereq_num in missing:
+                table.add_row(prereq_num, module_mapping[prereq_num])
 
-                # Show missing prerequisites table
-                table = Table(title="Missing Prerequisites", box=box.SIMPLE)
-                table.add_column("Module", style="cyan")
-                table.add_column("Name", style="white")
-
-                for prereq_num, prereq_name in missing_prereqs:
-                    table.add_row(prereq_num, prereq_name)
-
-                self.console.print(table)
-                self.console.print()
-                self.console.print("💡 [bold]Next step:[/bold] Run [cyan]tito module status[/cyan] to see your progress")
-                return 1
+            self.console.print(table)
+            self.console.print()
+            self.console.print("💡 [bold]Next step:[/bold] Run [cyan]tito module status[/cyan] to see your progress")
+            return 1
 
         # Check if module notebook exists, create if not (or recreate if --exercise requested)
         notebook_file = student_notebook_path(self.config.project_root, module_name)
@@ -1012,15 +1003,13 @@ class ModuleWorkflowCommand(BaseCommand):
 
         module_name = module_mapping[normalized]
 
-        # Validate sequential completion: all previous modules must be completed
-        module_num = int(normalized)
-        if module_num > 1:
-            prev_num = f"{module_num - 1:02d}"
-            if prev_num not in self.get_progress_data()['completed_modules']:
-                self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
-                self.console.print(f"[yellow]⚠️  You must complete module {prev_num} first[/yellow]")
-                self.console.print(f"💡 Run: [bold cyan]tito module complete {prev_num}[/bold cyan]")
-                return 1
+        # Every earlier module must be complete (the same rule as `module start`).
+        missing = missing_prerequisites(normalized, self.get_progress_data()['completed_modules'])
+        if missing:
+            self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
+            self.console.print(f"[yellow]⚠️  You must complete module {missing[0]} first[/yellow]")
+            self.console.print(f"💡 Run: [bold cyan]tito module complete {missing[0]}[/bold cyan]")
+            return 1
 
         # Header
         self.console.print(Panel(
@@ -1134,12 +1123,12 @@ class ModuleWorkflowCommand(BaseCommand):
                 skipped += 1
                 continue
 
-            # Same order rule as `module complete NN`: the previous module first.
-            prev_num = f"{int(module_num) - 1:02d}"
-            if int(module_num) > 1 and prev_num not in self.get_progress_data()['completed_modules']:
+            # Same order rule as `module complete NN`: every earlier module first.
+            missing = missing_prerequisites(module_num, self.get_progress_data()['completed_modules'])
+            if missing:
                 failed += 1
-                console.print(f"  [red]✗ Module {module_num}: complete Module {prev_num} first "
-                              f"(tito module start {prev_num})[/red]")
+                console.print(f"  [red]✗ Module {module_num}: complete Module {missing[0]} first "
+                              f"(tito module start {missing[0]})[/red]")
                 break
 
             console.print(f"  [cyan]▶[/cyan] Module {module_num}: {module_name}...", end=" ")
@@ -2066,8 +2055,6 @@ if missing:
 
         # Add rows for each module (show all modules - no collapsing)
         for num, name in sorted(module_mapping.items()):
-            module_num = int(num)
-
             # Determine status
             if num in completed:
                 status = "✅ Done"
@@ -2083,16 +2070,15 @@ if missing:
                     status_style = "cyan"
                     next_action = f"tito module resume {num}"
             else:
-                # Check if previous module is completed
-                prev_num = f"{int(num) - 1:02d}"
-                if prev_num in completed or int(num) == 1:
+                missing = missing_prerequisites(num, completed)
+                if not missing:
                     status = "⏳ Ready"
                     status_style = "dim"
                     next_action = f"tito module start {num}"
                 else:
                     status = "🔒 Locked"
                     status_style = "dim"
-                    next_action = f"Complete module {prev_num} first"
+                    next_action = f"Complete module {missing[0]} first"
 
             status_table.add_row(
                 num,
