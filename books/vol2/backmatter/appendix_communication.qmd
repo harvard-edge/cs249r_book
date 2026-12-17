@@ -177,7 +177,7 @@ The $\MessageStartupLatency$-$\LinkBandwidth$ model assumes a message is a singl
 For a long message of $\PointToPointMessageSize$ bytes, LogGP models transfer time by separating network transit from endpoint processor overhead and per-byte injection gaps:
 $$\LoggpLongMessageTime(\PointToPointMessageSize) \approx \SenderOverhead + \LogpNetworkLatency + (\PointToPointMessageSize- 1)\LongMessageGapPerByte+ \ReceiverOverhead$$
 
-Here $\LogpNetworkLatency$ is the network latency, $\SenderOverhead$ and $\ReceiverOverhead$ are sender and receiver overheads, $\LongMessageGapPerByte$ is the gap per byte for long messages, and $\MessageInjectionGap$ controls the minimum interval between consecutive message injections. Informal alpha-beta-style approximations can be useful for ML profiling, but the standard LogGP model keeps these gap parameters distinct from a simple bandwidth term.
+Unlike the $\MessageStartupLatency$-$\LinkBandwidth$ equation, this single-message formula separates endpoint CPU overhead ($\SenderOverhead$, $\ReceiverOverhead$), network transit ($\LogpNetworkLatency$), and per-byte injection spacing ($\LongMessageGapPerByte$); the per-message injection gap $\MessageInjectionGap$ does not appear here because it bounds the interval between consecutive messages rather than the duration of one long transfer. Informal $\MessageStartupLatency$-$\LinkBandwidth$ approximations remain useful for ML profiling, but LogGP keeps these endpoint and injection parameters distinct from raw wire bandwidth.
 
 In most ML training scenarios, the $\MessageStartupLatency$-$\LinkBandwidth$ model is sufficient because gradient tensors are large enough that pipelining effects are secondary to raw bandwidth. The LogGP model becomes important when analyzing the overhead of many small control messages or when modeling the interaction between communication and computation overlap, situations that arise in fine-grained pipeline parallelism and asynchronous gradient updates. Whereas the $\MessageStartupLatency$-$\LinkBandwidth$ and LogGP equations describe single point-to-point transfers, collective operations in which all GPUs participate compose multiple point-to-point transfers, and their cost formulas derive directly from these point-to-point equations.
 
@@ -352,6 +352,8 @@ $$ \RingTreeCrossoverPayload(\DeviceCount) = \LatencyBandwidthCrossoverSize \tim
 | **Power-of-2 $\DeviceCount$**                                               |      Works for any $\DeviceCount$     | Matches the displayed $\log_2 \DeviceCount$ model | Requires $\DeviceCount= 2^{\RankCountBinaryExponent}$       |
 
 : **Algorithm Selection Guide**: Strengths and weaknesses of ring, tree, and recursive halving-doubling relative to the participant-dependent ring-tree crossover $\RingTreeCrossoverPayload(\DeviceCount)$ in @eq-ring-tree-crossover. {#tbl-algorithm-selection}
+
+In practice, @tbl-algorithm-selection explains why collective libraries mix algorithms rather than committing to one: recursive halving-doubling approaches ring bandwidth with logarithmic latency steps only when the participant count is a power of two ($\DeviceCount = 2^{\RankCountBinaryExponent}$), whereas the ring handles arbitrary $\DeviceCount$ and composes cleanly inside hierarchical intra- and inter-node schedules.
 
 ### Hierarchical AllReduce {#sec-appdx-comm-foundations-hierarchical}
 
@@ -608,7 +610,7 @@ Compression is beneficial when $\CompressedCommunicationTime < \TransferTimeForP
 
 $$ \CodecEncodeTime + \CodecDecodeTime < \TransferTimeForPayload(\CollectivePayloadSize) - \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) $$ {#eq-compression-breakeven}
 
-In the bandwidth-dominated regime ($\CollectivePayloadSize\gg \LatencyBandwidthCrossoverSize$), the communication time scales linearly with message size, and the right-hand side simplifies to approximately $\TransferTimeForPayload(\CollectivePayloadSize) \times (1 - 1/\CompressionRatio)$. For high compression ratios ($\CompressionRatio \gg 1$), this bound approaches $\TransferTimeForPayload(\CollectivePayloadSize)$, so compression is worthwhile as long as the codec overhead is less than the uncompressed communication time.
+When the bandwidth term dominates the transfer (for point-to-point or unsegmented tree transfers, $\CollectivePayloadSize \gg \LatencyBandwidthCrossoverSize$; for a ring collective whose per-step chunk is $\CollectivePayloadSize/\DeviceCount$, $\CollectivePayloadSize/\DeviceCount \gg \LatencyBandwidthCrossoverSize$), communication time scales roughly linearly with payload and the shared startup latency cancels in the difference, leaving the right-hand side approximately equal to the bandwidth-dependent portion of $\TransferTimeForPayload(\CollectivePayloadSize)$ multiplied by $(1 - 1/\CompressionRatio)$. For high compression ratios ($\CompressionRatio \gg 1$), this budget approaches that full bandwidth-dependent portion, so compression pays whenever codec overhead stays below the wire-transfer time saved.
 
 ::: {#nbk-appendix-communication-top-k-compression-worth-it .callout-notebook title="Worked example: Is compression worth it?"}
 
@@ -629,9 +631,9 @@ In the bandwidth-dominated regime ($\CollectivePayloadSize\gg \LatencyBandwidthC
 
 :::
 
-Break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. These break-even limits show that gradient compression delivers the highest net benefit on lower-bandwidth interconnects where transfer times dominate. On high-speed fabrics, the tolerable codec overhead budget is tightly constrained and requires lightweight quantization or sparsification algorithms.
+For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring modeled above, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. These break-even limits show that gradient compression delivers the highest net benefit on lower-bandwidth interconnects where transfer times dominate. On high-speed fabrics, the tolerable codec overhead budget is tightly constrained and requires lightweight quantization or sparsification algorithms.
 
-| **Compression ratio ($\CompressionRatio$)** |    **AllReduce = 10 ms (max codec overhead)**   |    **AllReduce = 40 ms (max codec overhead)**   |   **AllReduce = 100 ms (max codec overhead)**    |
+| **Compression ratio ($\CompressionRatio$)** |  **AllReduce = 10 ms (max codec overhead, ms)** |  **AllReduce = 40 ms (max codec overhead, ms)** | **AllReduce = 100 ms (max codec overhead, ms)**  |
 |:--------------------------------------------|:-----------------------------------------------:|:-----------------------------------------------:|:------------------------------------------------:|
 | **4$\times$**                               |  `{python} CommCompression.breakeven_4_10_str`  |  `{python} CommCompression.breakeven_4_40_str`  |  `{python} CommCompression.breakeven_4_100_str`  |
 | **16$\times$**                              |  `{python} CommCompression.breakeven_16_10_str` |  `{python} CommCompression.breakeven_16_40_str` | `{python} CommCompression.breakeven_16_100_str`  |
@@ -639,6 +641,8 @@ Break-even codec overhead limits (@tbl-compression-breakeven) scale with compres
 | **256$\times$**                             | `{python} CommCompression.breakeven_256_10_str` | `{python} CommCompression.breakeven_256_40_str` | `{python} CommCompression.breakeven_256_100_str` |
 
 : **Compression Break-Even Thresholds**: Maximum tolerable codec overhead (encode + decode) for compression to reduce total time, computed as the actual collective-time difference $\TransferTimeForPayload(\CollectivePayloadSize)-\TransferTimeForPayload(\CollectivePayloadSize/\CompressionRatio)$. The shared startup latency cancels, so even at high compression ratios it is not part of the codec budget. {#tbl-compression-breakeven}
+
+Two scaling limits stand out across the rows of @tbl-compression-breakeven. First, because the shared ring startup floor does not shrink when the payload is compressed, the 10 ms column caps out well below 10 ms even at 256$\times$ compression. Second, moving from 4$\times$ to 16$\times$ captures most of the available codec budget, whereas pushing from 16$\times$ to 256$\times$ adds only modest extra headroom while increasing quantization error and codec complexity.
 
 ## Summary {.unnumbered}
 
