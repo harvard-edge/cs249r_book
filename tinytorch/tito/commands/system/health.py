@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
-from ...core.modules import get_module_mapping
+from ...core.modules import curriculum_mapping, missing_module_sources
 from ...core.progress import complete_command, next_step, read_progress, rebuild_order
 from ..export_utils import module_export_file
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
@@ -153,10 +153,17 @@ class HealthCommand(BaseCommand):
             issues.append(progress_problem)
         completed = progress['completed_modules']
         module_01_done = '01' in completed
-        module_mapping = get_module_mapping()
+        module_mapping = curriculum_mapping()  # all 20, whatever src/ holds now
 
         # Each fix goes on its own line so a narrow terminal never splits the command.
         fix_prefix = "\n    "
+
+        # 1b. Every module's source must be there: start, complete and reset read it.
+        missing_sources = [f"src/{name}" for name in missing_module_sources(root)]
+        if missing_sources:
+            nb_table.add_row("Module sources", "[red]❌ Missing[/red]", escape(", ".join(missing_sources)[:35]))
+            issues.append(f"Module source folder(s) missing: {', '.join(missing_sources)}."
+                          f"{fix_prefix}Restore them, for example: git checkout -- src")
 
         # 2. Does every completed module still have its export?
         core_dir = root / "tinytorch" / "core"

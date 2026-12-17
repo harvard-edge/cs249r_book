@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -79,6 +79,18 @@ def curriculum_mapping() -> Dict[str, str]:
     from ..commands.export_utils import SOURCE_MAPPINGS  # lazy: avoid an import cycle
     names = sorted({Path(source).parent.name for source in SOURCE_MAPPINGS.values()})
     return {name.split("_", 1)[0]: name for name in names}
+
+
+def missing_module_sources(project_root: Path) -> List[str]:
+    """The curriculum modules whose src/ folder is gone from a checkout ("02_activations", ...).
+
+    Empty when there is no src/ at all: that is not a checkout (an installed
+    wheel), and the commands report it as such.
+    """
+    src = Path(project_root) / "src"
+    if not src.is_dir():
+        return []
+    return [name for name in curriculum_mapping().values() if not (src / name).is_dir()]
 
 
 def get_module_mapping() -> Dict[str, str]:

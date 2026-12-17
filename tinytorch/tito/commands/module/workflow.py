@@ -27,11 +27,15 @@ from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
 from ...core import notebook_runner
 from ...core.notebook_runner import cell_as_python, cell_source, notebook_code
-from ...core.progress import missing_prerequisites, next_step, read_progress, save_progress
+from ...core.progress import (
+    first_open_module, missing_prerequisites, next_step, read_progress, save_progress,
+)
 from ...core.modules import (
+    curriculum_mapping,
     get_all_module_metadata,
     get_module_display_name,
     get_module_mapping,
+    missing_module_sources,
     normalize_module_number,
     student_notebook_path,
 )
@@ -137,7 +141,7 @@ def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[st
     A module with no student notebook (fresh checkout, package built from
     src/) is neither: there is no student edit that could be missing.
     """
-    mapping = get_module_mapping()
+    mapping = curriculum_mapping()  # notebooks are checked whether or not src/ is there
     records = load_export_records(project_root)
     report: Dict[str, List[str]] = {"stale": [], "unrecorded": []}
     for num in module_numbers:
@@ -1027,13 +1031,13 @@ class ModuleWorkflowCommand(BaseCommand):
 
         # What to do next: the first module not complete (after revisiting an
         # earlier module, the one after it may already be done).
-        step = next_step(self.config.project_root, self.get_progress_data())
+        record = self.get_progress_data()
+        step = next_step(self.config.project_root, record)
         if step:
-            next_name = module_mapping.get(step.split()[-1], "").split('_', 1)[-1].title()
+            next_name = curriculum_mapping()[first_open_module(record)].split('_', 1)[-1].title()
             celebration_text.append("💡 Next: ", style="")
             celebration_text.append(step, style="bold cyan")
-            if next_name:
-                celebration_text.append(f"\n         Build {next_name}", style="dim")
+            celebration_text.append(f"\n         Build {next_name}", style="dim")
 
         self.console.print(Panel(
             celebration_text,
@@ -1318,7 +1322,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 verdict = json.loads(verdict_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 verdict = None  # the process died before writing one (os._exit, a crash)
-        tests_run = self._inline_test_results(result, verdict if isinstance(verdict, dict) else None)
+        tests_run = self._inline_test_results(result, verdict)
 
         if verbose:
             self._print_test_results(tests_run)
@@ -1444,6 +1448,8 @@ class ModuleWorkflowCommand(BaseCommand):
         read for failures, because the notebook can print anything there (even
         TinyTorch's own "❌ ..." error messages in a handled exception).
         """
+        if not isinstance(verdict, dict):
+            verdict = None  # not something the runner writes
         tests = []
         for line in result.stdout.splitlines():
             line = line.strip()
@@ -1897,6 +1903,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 title="📋 Module Status", border_style="yellow"
             ))
             return 1
+        total_modules = len(curriculum_mapping())  # the whole course, even if a src/ folder is missing
         completed_count = len(completed)
         progress_percent = int((completed_count / total_modules) * 100)
 
@@ -2051,6 +2058,15 @@ class ModuleWorkflowCommand(BaseCommand):
         """Execute the module workflow command."""
         # Handle subcommands
         if hasattr(args, 'module_command') and args.module_command:
+            # These build from src/; with a module's source gone they would skip it
+            # or report success for it, so stop and say what is missing.
+            if args.module_command in ('start', 'resume', 'complete', 'test'):
+                missing = missing_module_sources(self.config.project_root)
+                if missing:
+                    self.console.print("[red]❌ Module source folder(s) missing: "
+                                       f"{', '.join('src/' + m for m in missing)}[/red]")
+                    self.console.print("💡 Restore them (for example: git checkout -- src), then run this again.")
+                    return 1
             if args.module_command == 'start':
                 return self.start_module(
                     args.module_number,

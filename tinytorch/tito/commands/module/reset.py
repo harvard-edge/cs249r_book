@@ -136,7 +136,7 @@ class ModuleResetCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
         if normalized not in module_mapping:
             console.print(f"[red]Invalid module number: {module_number}[/red]")
-            console.print(f"Available modules: 01-{max(module_mapping.keys())}")
+            console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 
         module_name = module_mapping[normalized]
@@ -331,7 +331,7 @@ class ModuleResetCommand(BaseCommand):
 
         if normalized not in module_mapping:
             console.print(f"[red]Invalid module number: {module_number}[/red]")
-            console.print(f"Available modules: 01-{max(module_mapping.keys())}")
+            console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 
         module_name = module_mapping[normalized]
