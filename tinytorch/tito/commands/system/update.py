@@ -14,6 +14,7 @@ IMPORTANT: This command preserves student work during updates:
 from __future__ import annotations
 
 import subprocess
+from ...core import timeouts
 import shutil
 import tempfile
 import json
@@ -132,7 +133,8 @@ class UpdateCommand(BaseCommand):
             result = subprocess.run(
                 ['curl', '-fsSL', '--max-time', '10', self.TAGS_API],
                 capture_output=True,
-                text=True, encoding="utf-8", errors="replace"
+                text=True, encoding="utf-8", errors="replace",
+                timeout=timeouts.QUICK
             )
 
             if result.returncode != 0:
@@ -260,7 +262,8 @@ class UpdateCommand(BaseCommand):
                     str(repo_dir)
                 ],
                 capture_output=True,
-                text=True, encoding="utf-8", errors="replace"
+                text=True, encoding="utf-8", errors="replace",
+                timeout=timeouts.NETWORK
             )
 
             if result.returncode != 0 and clone_ref != self.BRANCH:
@@ -277,7 +280,8 @@ class UpdateCommand(BaseCommand):
                         str(repo_dir)
                     ],
                     capture_output=True,
-                    text=True, encoding="utf-8", errors="replace"
+                    text=True, encoding="utf-8", errors="replace",
+                    timeout=timeouts.NETWORK
                 )
 
             if result.returncode != 0:
@@ -290,7 +294,8 @@ class UpdateCommand(BaseCommand):
                 ['git', 'sparse-checkout', 'set', self.SPARSE_PATH],
                 capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
-                cwd=repo_dir
+                cwd=repo_dir,
+                timeout=timeouts.NETWORK
             )
 
             if result.returncode != 0:
@@ -299,6 +304,10 @@ class UpdateCommand(BaseCommand):
 
             return True
 
+        except subprocess.TimeoutExpired:
+            self.console.print(f"[red]Download timed out after {timeouts.NETWORK}s. Nothing was changed.[/red]")
+            self.console.print("[dim]Try again, or raise the limit: TITO_TIMEOUT_NETWORK=600[/dim]")
+            return False
         except FileNotFoundError:
             self.console.print("[red]Error: git not found[/red]")
             return False

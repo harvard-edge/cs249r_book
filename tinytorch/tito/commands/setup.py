@@ -9,6 +9,7 @@ This replaces the old 01_setup module with a proper CLI command that handles:
 """
 
 import subprocess
+from ..core import timeouts
 import sys
 import os
 import platform
@@ -321,7 +322,8 @@ class SetupCommand(BaseCommand):
             # or shell metacharacters.
             result = subprocess.run(
                 [*arch_prefix, python_exe, "-m", "venv", str(venv_path)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace"
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeouts.INSTALL
             )
 
             if result.returncode != 0:
@@ -337,7 +339,8 @@ class SetupCommand(BaseCommand):
             if venv_python.exists():
                 arch_check = subprocess.run(
                     [str(venv_python), "-c", "import platform; print(platform.machine())"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace"
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=timeouts.QUICK
                 )
                 if arch_check.returncode == 0:
                     venv_arch = arch_check.stdout.strip()

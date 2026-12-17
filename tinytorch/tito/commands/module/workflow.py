@@ -11,6 +11,7 @@ import ast
 import re
 import os
 import subprocess
+from ...core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -1375,25 +1376,33 @@ class ModuleWorkflowCommand(BaseCommand):
         if module_num.isdigit():
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_num))
 
-        # Run pytest with verbose output
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                *[str(f) for f in integration_test_targets],
-                "-v",
-                "--tb=short",
-                "-o",
-                "addopts=",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=project_root,
-            env=env,
-        )
+        # Run pytest with verbose output. A student's own code can loop forever,
+        # so this is bounded instead of freezing `tito module complete`.
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    *[str(f) for f in integration_test_targets],
+                    "-v",
+                    "--tb=short",
+                    "-o",
+                    "addopts=",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=project_root,
+                env=env,
+                timeout=timeouts.TEST,
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(
+                [], 124, "",
+                f"Tests did not finish within {timeouts.TEST}s and were stopped. "
+                "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
 
         # Parse pytest output
         tests_run = self._parse_pytest_output(result.stdout, result.stderr)

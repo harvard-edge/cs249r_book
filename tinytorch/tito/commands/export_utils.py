@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+from ..core import timeouts
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -262,7 +263,7 @@ def convert_py_to_notebook(
         venv_jupytext = resolve_venv_tool("jupytext", venv_path)
 
         if venv_jupytext != "jupytext":
-            test_result = subprocess.run([venv_jupytext, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            test_result = subprocess.run([venv_jupytext, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeouts.QUICK)
             if test_result.returncode == 0:
                 jupytext_path = venv_jupytext
                 console.print(f"[dim]🔧 Using venv jupytext: {venv_jupytext}[/dim]")
@@ -285,6 +286,7 @@ def convert_py_to_notebook(
                 capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
                 cwd=project_root,
+                timeout=timeouts.CONVERT,
             )
 
             if result.returncode != 0:
@@ -315,6 +317,10 @@ def convert_py_to_notebook(
         )
         return True
 
+    except subprocess.TimeoutExpired:
+        console.print(f"[red]❌ Jupytext did not finish within {timeouts.CONVERT}s and was stopped.[/red]")
+        console.print("[dim]Try again, or raise the limit: TITO_TIMEOUT_CONVERT=600[/dim]")
+        return False
     except FileNotFoundError:
         console.print(
             f"[red]❌ Jupytext not found at '{jupytext_path}' and not on PATH.[/red]\n"
