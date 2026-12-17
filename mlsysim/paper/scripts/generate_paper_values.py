@@ -984,8 +984,14 @@ def section_researchers(V: Values) -> None:
     eta, seq = 0.4, 2048
     ws = WeightStreamingModel()
 
+    # precision="fp16" sets storage width; compute_precision names the ceiling
+    # explicitly: the CS-3's only published rate, 125 PFLOP/s sparse FP16, so B* is an
+    # upper estimate and paper.tex (Case R1) says so (WP1 audit 2026-12-17).
+    require(cs3.compute.peak_precision == "fp16_sparse", "R1 text assumes the sparse FP16 ceiling")
+
     def run(b):
-        return ws.solve(m180, cs3, seq_len=seq, batch_size=b, precision="fp16", efficiency=eta)
+        return ws.solve(m180, cs3, seq_len=seq, batch_size=b, precision="fp16", efficiency=eta,
+                        compute_precision=cs3.compute.peak_precision)
 
     r1 = run(1)
     require(r1.feasible, "R1: batch 1 must fit on the wafer")
@@ -1008,7 +1014,7 @@ def section_researchers(V: Values) -> None:
     V.num("CaseROneKvHeads", 8, "scenario input")
     V.num("CaseROneSeqLen", seq, "scenario input")
     V.num("CaseROneEta", eta, "scenario input", nd=1)
-    V.num("CaseROneInjectionTBs", cs3.interconnect.bandwidth.m_as("TB/s"), "Hardware.Cloud.Cerebras_CS3.interconnect.bandwidth", nd=1)
+    V.num("CaseROneInjectionGBs", cs3.interconnect.bandwidth_per_direction.m_as("GB/s"), "Hardware.Cloud.Cerebras_CS3.interconnect.bandwidth_per_direction")
     V.num("CaseROneWaferSramGiB", cs3.memory.capacity.m_as("GiB"), "Hardware.Cloud.Cerebras_CS3.memory.capacity")
     V.num("CaseROneThroughputBatchOne", r1.throughput_tokens_per_sec, src.format(b=1) + ".throughput_tokens_per_sec", nd=2)
     V.num("CaseROneLatencyBatchOneMs", 1e3 / r1.throughput_tokens_per_sec, "1e3 / CaseROneThroughputBatchOne")
@@ -1310,6 +1316,12 @@ SOURCE_LABELS = {"hydro": "Hydro", "coal": "Coal", "mixed": "Mixed", "nuclear": 
                  "geothermal": "Geothermal", "coal_gas": "Coal/gas"}
 
 
+_PEAK_PRECISION_LABELS = {"fp32": "FP32", "tf32": "TF32", "fp16": "FP16", "bf16": "BF16",
+                          "fp8": "FP8", "fp4": "FP4", "int8": "INT8", "int4": "INT4",
+                          "mxint8": "MXINT8", "mxint4": "MXINT4",
+                          "fp16_sparse": "sparse FP16", "fp8_sparse": "sparse FP8"}
+
+
 def _peak_cell(hw) -> tuple[float, str]:
     # Keep the selected registry key beside its quantity so that a fallback
     # cannot acquire the precision label of the requested rate.
@@ -1317,9 +1329,12 @@ def _peak_cell(hw) -> tuple[float, str]:
     formats = {key.lower() for key in supported} if supported is not None else None
     rates = {key.lower(): rate for key, rate in hw.compute.precision_flops.items()}
     peak = hw.compute.peak_flops
-    label = "device"
+    # The headline peak carries its declared format (ComputeCore.peak_precision);
+    # "device" remains only for an entry that declares none.
+    label = _PEAK_PRECISION_LABELS.get((hw.compute.peak_precision or "").lower(), "device")
     if formats is None or "fp16" in formats:
-        for key, name in (("fp16", "FP16"), ("fp16_dense", "dense FP16"), ("bf16", "BF16")):
+        # fp16 and fp16_dense name the same dense rate (the registry's <fmt>_dense alias), so both print "FP16".
+        for key, name in (("fp16", "FP16"), ("fp16_dense", "FP16"), ("bf16", "BF16")):
             if key in rates:
                 peak, label = rates[key], name
                 break
@@ -1354,12 +1369,21 @@ def build_tables() -> dict[str, str]:
             bw = fmt_table(hw.memory.bandwidth.m_as("TB/s"))
             tdp = fmt_table(hw.tdp.m_as("W")) if hw.tdp is not None else "--"
             if hw.nvlink is not None:
-                ic = f"{hw.nvlink.name} ({fmt_table(hw.nvlink.bandwidth.m_as('GB/s'))} GB/s)"
+                # Per-direction rate for every row: vendors quote NVLink and later ICI as bidirectional
+                # totals but older ICI per direction, so the raw field would mix the two in one column.
+                ic = f"{hw.nvlink.name} ({fmt_table(hw.nvlink.bandwidth_per_direction.m_as('GB/s'))} GB/s)"
             elif hw.interconnect is not None:
                 ic = hw.interconnect.name
             else:
                 ic = "---"
-            rows.append((peak, hw.name, f" & {tex_escape(hw.name)} & {to_tex(peak_txt)} & {to_tex(mem)} & "
+            peak_tex = to_tex(peak_txt)
+            # A headline whose format the vendor does not name carries a double dagger
+            # (ComputeCore.peak_precision_assumed; caption explains).
+            headline = hw.compute.peak_flops
+            headline_value = headline.m_as("TFLOPs/s" if "FLOP" in f"{headline.units:~}".upper() else "TOPS")
+            if hw.compute.peak_precision_assumed and peak == headline_value:
+                peak_tex += "$^{\\ddagger}$"
+            rows.append((peak, hw.name, f" & {tex_escape(hw.name)} & {peak_tex} & {to_tex(mem)} & "
                                         f"{to_tex(bw)} & {to_tex(tdp)} & {tex_escape(ic)} \\\\"))
         hw_lines += [r for _, _, r in sorted(rows, key=lambda t: (t[0], t[1]))]
     hw_lines.append("}")
@@ -1383,6 +1407,9 @@ def build_tables() -> dict[str, str]:
     infra.append("\\newcommand{\\SystemsFabricRows}{%")
     for f in sorted(Systems.Fabrics.list(), key=lambda f: (f.bandwidth.m_as(Gbps), f.name)):
         lat = f", {to_tex(fmt_table(f.latency.m_as('microsecond')))}\\,$\\mu$s" if f.latency is not None else ""
+        # A latency the source leaves unspecified carries a dagger (caption explains).
+        if lat and "latency assumed" in (f.metadata.description or ""):
+            lat += "$^{\\dagger}$"
         infra.append(f"{tex_escape(f.name)} & {to_tex(fmt_table(f.bandwidth.m_as(Gbps)))}\\,Gb/s{lat} \\\\")
     infra.append("}")
     infra.append("% Fleet configurations, by size (columns: fleet, composition).")
@@ -1691,7 +1718,9 @@ def main() -> int:
                         help="recompute without writing; exit 1 if any value differs from generated/values.json")
     args = parser.parse_args()
     TIMING_SAMPLES.clear()
-    warnings.simplefilter("ignore")
+    # Show each distinct warning once instead of silencing all of them: a blanket
+    # "ignore" hid 21 precision fallbacks in Case R1 (2026-12-17, Codex WP3 audit).
+    warnings.simplefilter("default")
     apply_style()
     V = Values()
     if not args.check:
