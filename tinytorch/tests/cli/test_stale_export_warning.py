@@ -114,6 +114,18 @@ def test_edit_after_export_is_stale(tmp_path):
     assert stale_export_report(tmp_path, [2])["stale"] == ["02"]
 
 
+def test_stale_check_does_not_depend_on_src(tmp_path, monkeypatch):
+    """The check reads student notebooks; a missing src/ folder must not hide an edit."""
+    import tito.commands.module.workflow as workflow
+    monkeypatch.setattr(workflow, "get_module_mapping", lambda: {})  # as if src/ were gone
+    _write_student_notebook(tmp_path, _base_cells())
+    record_module_export(tmp_path, MODULE)
+    cells = _base_cells()
+    cells[1] = _code("#| export\nclass ReLU:\n    def forward(self, x):\n        return x\n")
+    _write_student_notebook(tmp_path, cells)
+    assert stale_export_report(tmp_path, [2])["stale"] == ["02"]
+
+
 def test_notebook_without_record_is_unrecorded_not_stale(tmp_path):
     _write_student_notebook(tmp_path, _base_cells())
     assert stale_export_report(tmp_path, [2]) == {"stale": [], "unrecorded": ["02"]}

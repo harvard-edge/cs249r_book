@@ -325,9 +325,44 @@ def test_health_returns_nonzero_when_issues(monkeypatch):
     cmd = HealthCommand(CLIConfig.from_project_root(Path.cwd()))
     cmd.console = _quiet_console()
     monkeypatch.setattr(cmd, "_check_jupyter_kernel",
-                        lambda: ("[red]❌ Missing[/red]", "no tinytorch kernel"))
-    monkeypatch.setattr(cmd, "_get_kernel_python", lambda: None)
+                        lambda: ("[red]❌ Missing[/red]", "no tinytorch kernel", None))
+    monkeypatch.setattr(cmd, "_get_kernel_python", lambda kernels: None)
     assert cmd.run(SimpleNamespace()) == 1
+
+
+def _health_output(tmp_path, monkeypatch, completed):
+    import io
+    import json
+    from tito.commands.system.health import HealthCommand
+    (tmp_path / ".tito").mkdir()
+    (tmp_path / ".tito" / "progress.json").write_text(
+        json.dumps({"started_modules": [], "completed_modules": completed}))
+    cmd = HealthCommand(CLIConfig.from_project_root(tmp_path))
+    buf = io.StringIO()
+    cmd.console = Console(file=buf, force_terminal=False, width=200)
+    monkeypatch.setattr(cmd, "_check_jupyter_kernel",
+                        lambda: ("[green]✅ Registered[/green]", "ok", None))
+    monkeypatch.setattr(cmd, "_get_kernel_python", lambda kernels: None)
+    monkeypatch.setitem(sys.modules, "tinytorch.core.tensor", None)
+    code = cmd.run(SimpleNamespace())
+    return code, buf.getvalue()
+
+
+def test_health_missing_tensor_before_module_01_is_not_corruption(tmp_path, monkeypatch):
+    _, out = _health_output(tmp_path, monkeypatch, [])
+    assert "corrupt" not in out
+    assert "recorded complete" not in out
+    assert "Not built yet" in out
+
+
+def test_health_missing_tensor_after_module_01_is_reported(tmp_path, monkeypatch):
+    # The subprocess version with a real fresh tree is
+    # test_student_states.py::test_m13_recorded_complete_but_export_missing_says_rebuild.
+    code, out = _health_output(tmp_path, monkeypatch, ["01"])
+    assert code == 1
+    assert "recorded complete" in out
+    assert "tito module complete 01" in out
+    assert "corrupt" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -406,3 +441,205 @@ def test_setup_venv_uses_argv_under_rosetta(monkeypatch, tmp_path):
     assert venv_calls[0][:2] == ["arch", "-arm64"]
     assert venv_calls[0][-1] == str(root / ".venv")
     assert all(not k.get("shell") for _, k in calls)
+
+
+def test_generated_file_list_matches_every_default_exp_in_src():
+    """SOURCE_MAPPINGS is what reset deletes; a module added to src/ must be added there."""
+    from tito.commands.export_utils import SOURCE_MAPPINGS, discover_modules, get_export_target
+
+    root = Path(__file__).parent.parent.parent
+    src = root / "src"
+    targets = {get_export_target(src / name) for name in discover_modules(src)} - {"unknown"}
+    assert targets == {".".join(parts) for parts in SOURCE_MAPPINGS}
+    for parts, source in SOURCE_MAPPINGS.items():  # each entry names the file that exports it
+        assert (root / source).is_file(), source
+        assert get_export_target((root / source).parent) == ".".join(parts), source
+
+
+def test_same_interpreter_tells_a_venv_from_its_base_python(tmp_path):
+    """A venv's python is a symlink to the base one; that must not count as a match."""
+    from tito.core.virtual_env_manager import same_interpreter
+
+    base_bin, venv_bin = tmp_path / "base" / "bin", tmp_path / "venv" / "bin"
+    base_bin.mkdir(parents=True)
+    venv_bin.mkdir(parents=True)
+    (base_bin / "python3").write_text("", encoding="utf-8")
+    try:
+        (venv_bin / "python3").symlink_to(base_bin / "python3")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    (venv_bin / "python").write_text("", encoding="utf-8")
+    assert not same_interpreter(str(venv_bin / "python3"), str(base_bin / "python3"))
+    assert same_interpreter(str(venv_bin / "python3"), str(venv_bin / "python"))
+    # A kernel pointing at an interpreter that no longer exists can't start.
+    assert not same_interpreter(str(venv_bin / "python3.99"), str(venv_bin / "python"))
+
+
+@pytest.mark.parametrize("listing", ["[]", '{"kernelspecs": []}', '{"kernelspecs": null}'])
+def test_list_kernelspecs_rejects_listings_that_are_not_a_kernel_table(monkeypatch, listing):
+    """health shows a warning (it catches ValueError), never a green row, for these."""
+    import subprocess
+    from tito.core.virtual_env_manager import list_kernelspecs
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
+    with pytest.raises(ValueError):
+        list_kernelspecs()
+
+
+# ---------------------------------------------------------------------------
+# The notebook runner (tito/core/notebook_runner.py), run directly
+# ---------------------------------------------------------------------------
+
+def _run_notebook(tmp_path, code, required_tests=(), env=None, cells=None):
+    """Run code (or notebook cells, transformed as tito does) through the runner."""
+    import json
+    import subprocess
+    from tito.core import notebook_runner
+
+    if cells is not None:
+        code = notebook_runner.notebook_code(
+            {"cells": [{"cell_type": "code", "source": cell} for cell in cells]})
+    verdict_file = tmp_path / "verdict.json"
+    verdict_file.unlink(missing_ok=True)  # never read an earlier run's verdict
+    result = subprocess.run(
+        [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"),
+         json.dumps(list(required_tests)), str(verdict_file)],
+        input=code, capture_output=True, text=True, encoding="utf-8", timeout=60, env=env,
+    )
+    result.verdict = json.loads(verdict_file.read_text()) if verdict_file.exists() else None
+    return result
+
+
+def test_notebook_runner_names_the_failing_test_and_line(tmp_path):
+    result = _run_notebook(tmp_path, "def test_unit_x():\n    assert 1 == 2, 'nope'\ntest_unit_x()\n",
+                           ["test_unit_x"])
+    assert result.returncode != 0
+    assert "❌ test_unit_x: AssertionError: nope at `assert 1 == 2, 'nope'`" in result.stdout
+
+
+def test_notebook_runner_verdict_ignores_what_the_notebook_prints(tmp_path):
+    result = _run_notebook(tmp_path, "print('❌ test_unit_x: just text')\n")
+    assert result.returncode == 0 and result.verdict == {"ok": True}, result
+
+    result = _run_notebook(tmp_path, "print('✅ all good')\nassert False, 'real failure'\n")
+    assert result.returncode == 1 and result.verdict["ok"] is False, result
+    assert "real failure" in result.verdict["error"]
+
+
+def test_notebook_runner_writes_no_verdict_when_killed(tmp_path):
+    result = _run_notebook(tmp_path, "import os\nos._exit(0)\n")
+    assert result.returncode == 0 and result.verdict is None
+
+
+def test_notebook_runner_fails_when_a_required_test_never_ran(tmp_path):
+    result = _run_notebook(tmp_path, "def test_unit_x():\n    pass\n", ["test_unit_x"])
+    assert result.returncode != 0
+    assert "Required inline tests did not run: test_unit_x" in result.stdout
+
+
+def test_notebook_runner_keeps_titos_modules_out_of_the_students_imports(tmp_path):
+    # tito/core/progress.py sits next to the runner; a student's `import progress` must not find it.
+    result = _run_notebook(tmp_path, "import progress\n")
+    assert result.returncode != 0 and "ModuleNotFoundError" in result.stdout
+
+
+RAN = "the Python in this cell ran"
+
+
+@pytest.mark.parametrize("cell, error", [
+    (f"%timeit pass\nassert False, '{RAN}'", "AssertionError"),          # Python beside a magic
+    (f"%%time\nassert False, '{RAN}'", "AssertionError"),                # magics that run their code
+    (f"%%capture\nassert False, '{RAN}'", "AssertionError"),
+    (f"%time assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit assert False, '{RAN}'", "AssertionError"),
+    (f"%timeit -n 1 -r 1 assert False, '{RAN}'", "AssertionError"),       # timing options
+    (f"%timeit -n1 -r1 -v result assert False, '{RAN}'", "AssertionError"),  # an option with a value
+    (f"%%timeit -n 1 -r 1 assert False, '{RAN}'\npass", "AssertionError"),  # %%timeit's setup line
+    (f"%%timeit -n 1 -r 1 x = 1\nassert x == 2, '{RAN}'", "AssertionError"),  # %%timeit's body
+    (f"%%capture\n%time x = 1\nassert False, '{RAN}'", "AssertionError"),  # a magic inside a magic
+    (f"%time raise SyntaxError('{RAN}')", "SyntaxError"),                 # the student's own SyntaxError
+    (f"%%capture\nif True print('{RAN}')", "SyntaxError"),               # a syntax error inside a magic
+])
+def test_notebook_runner_runs_magic_code_as_jupyter_does(tmp_path, cell, error):
+    result = _run_notebook(tmp_path, "", cells=["x = 0", cell])
+    assert result.returncode == 1, result
+    failure = [line for line in result.stdout.splitlines() if line.startswith("❌")]
+    assert len(failure) == 1 and f"{error}: " in failure[0] and RAN in failure[0], result.stdout
+
+
+@pytest.mark.parametrize("cell", ["import sys\nsys.exit(0)", "import sys\nsys.exit()",
+                                  "raise SystemExit", "raise KeyboardInterrupt"])
+def test_notebook_runner_fails_when_student_code_exits(tmp_path, cell):
+    result = _run_notebook(tmp_path, "", cells=['print("loading...", end="")', cell])
+    assert result.returncode == 1, result
+    assert any(line.startswith("❌ notebook code: ") for line in result.stdout.splitlines()), result.stdout
+
+
+def test_notebook_runner_keeps_the_project_on_the_path_under_safe_path(tmp_path):
+    """Under `python -P` the runner's folder isn't on sys.path, so it must not drop sys.path[0]."""
+    env = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH=str(tmp_path))
+    (tmp_path / "student_helper.py").write_text("VALUE = 1\n")
+    result = _run_notebook(tmp_path, "import student_helper\n", env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_module_reset_backups_never_overwrite_each_other(tmp_path):
+    import io
+    from tito.commands.module.reset import ModuleResetCommand
+
+    notebook = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
+    notebook.parent.mkdir(parents=True)
+    cmd = ModuleResetCommand(CLIConfig.from_project_root(tmp_path))
+    cmd.console = Console(file=io.StringIO())
+    for version in ("first", "second", "third"):  # all within one second
+        notebook.write_text(version)
+        assert cmd._back_up_notebook("01_tensor") is True
+    backups = sorted(p.read_text() for p in notebook.parent.glob("tensor.ipynb.backup-*"))
+    assert backups == ["first", "second", "third"]
+
+
+def test_kernel_listing_reports_a_missing_jupyter_as_not_installed(monkeypatch):
+    import subprocess
+    from tito.core import virtual_env_manager
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=1, stdout="", stderr="/venv/bin/python3: No module named jupyter"))
+    with pytest.raises(FileNotFoundError):
+        virtual_env_manager.list_kernelspecs()
+
+
+@pytest.mark.parametrize("timing", ["%%timeit -n1 -r1 prediction = 42\nassert prediction == 42",
+                                    "%timeit -n1 -r1 prediction = 42",
+                                    "%%timeit -n1 -r1\n%time prediction = 42"])  # a magic inside it
+def test_notebook_runner_keeps_timeit_assignments_out_of_the_notebook(tmp_path, timing):
+    """IPython times code inside a function: its assignments never reach the notebook."""
+    cells = ["prediction = -1", timing, "assert prediction == 42, 'BAD PREDICTION'"]
+    result = _run_notebook(tmp_path, "", cells=cells)
+    assert result.returncode == 1 and "BAD PREDICTION" in result.stdout, result.stdout
+
+
+def test_health_warns_when_jupyter_cannot_list_kernels(monkeypatch):
+    import subprocess
+    from tito.commands.system import health
+
+    def hangs():
+        raise subprocess.TimeoutExpired("jupyter", 10)
+    monkeypatch.setattr(health, "list_kernelspecs", hangs)
+    status, detail, _ = health.HealthCommand(CLIConfig.from_project_root(Path.cwd()))._check_jupyter_kernel()
+    assert "⚠️" in status and "TimeoutExpired" in detail  # ⚠️ is what makes it an issue (exit 1)
+
+
+@pytest.mark.parametrize("returncode, verdict, certified", [
+    (0, {"ok": True}, True),
+    (1, {"ok": True}, False),   # the process failed after writing a success verdict
+    (0, {"ok": 1}, False),      # only a JSON true counts
+    (0, None, False),           # no verdict: the process ended early
+    (0, [1], False),            # not a verdict the runner writes
+    (0, {"ok": False, "test": "test_unit_x", "error": "AssertionError"}, False),
+])
+def test_completion_certifies_only_a_clean_exit_with_an_ok_verdict(returncode, verdict, certified):
+    from tito.commands.module.workflow import ModuleWorkflowCommand
+
+    result = SimpleNamespace(returncode=returncode, stdout="✅ test_unit_x\n❌ printed by the notebook\n", stderr="")
+    tests = ModuleWorkflowCommand._inline_test_results(None, result, verdict)
+    assert all(t["passed"] for t in tests) is certified, tests

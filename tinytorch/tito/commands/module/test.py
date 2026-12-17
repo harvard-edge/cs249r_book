@@ -471,6 +471,9 @@ class ModuleTestCommand(BaseCommand):
         fail_count = len(failed)
         skip_count = total - pass_count - fail_count
 
+        if total == 0:  # outside a checkout: nothing was tested, which is not a pass
+            console.print("[red]❌ No TinyTorch modules found (no src/ folder here).[/red]")
+            return 1
         if fail_count == 0:
             console.print(
                 Panel(

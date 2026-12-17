@@ -1,15 +1,15 @@
 """
 Module definitions for TinyTorch CLI.
 
-Auto-discovers modules from the src/ directory structure.
-This ensures the CLI is always in sync with actual module folders.
+The curriculum's 20 modules are fixed (curriculum_mapping); get_module_mapping()
+is the part of it whose folder is in src/ now. A missing folder is reported by
+name (missing_module_sources), never silently skipped.
 """
 
-import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -38,29 +38,48 @@ def _find_project_root() -> Path:
 
 @lru_cache(maxsize=1)
 def _discover_modules() -> Dict[str, str]:
+    """The curriculum modules whose folder is in src/ now: {"01": "01_tensor", ...}.
+
+    Only the curriculum's own folder names count, so a copy such as
+    src/02_activations_backup can never stand in for module 02.
     """
-    Auto-discover modules from src/ directory.
+    src_dir = _find_project_root() / 'src'
+    return {num: name for num, name in curriculum_mapping().items() if (src_dir / name).is_dir()}
 
-    Scans for directories matching pattern: NN_name (e.g., 01_tensor, 15_quantization)
-    Returns: {"01": "01_tensor", "02": "02_activations", ...}
+
+def student_notebook_path(project_root: Path, module_name: str) -> Path:
+    """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
+    short_name = module_name.split("_", 1)[-1]
+    return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
+def curriculum_mapping() -> Dict[str, str]:
+    """The curriculum's 20 modules, {"01": "01_tensor", ..., "20": "20_capstone"}.
+
+    Fixed by the exporter's SOURCE_MAPPINGS, not read from src/: a progress
+    record, a prerequisite check or a reset must not change meaning because a
+    src/ folder is missing. get_module_mapping() is what is on disk now.
     """
-    project_root = _find_project_root()
-    src_dir = project_root / 'src'
+    from ..commands.export_utils import SOURCE_MAPPINGS  # lazy: avoid an import cycle
+    names = sorted({Path(source).parent.name for source in SOURCE_MAPPINGS.values()})
+    return {name.split("_", 1)[0]: name for name in names}
 
-    if not src_dir.exists():
-        return {}
 
-    mapping = {}
-    pattern = re.compile(r'^(\d{2})_(\w+)$')
+def restore_sources_hint(missing) -> str:
+    """The git command that brings back only these folders (not the student's other edits in src/)."""
+    return "git checkout -- " + " ".join(f"src/{name}" for name in missing)
 
-    for entry in sorted(src_dir.iterdir()):
-        if entry.is_dir():
-            match = pattern.match(entry.name)
-            if match:
-                num = match.group(1)  # "01", "15", etc.
-                mapping[num] = entry.name
 
-    return mapping
+def missing_module_sources(project_root: Path) -> List[str]:
+    """The curriculum modules whose src/ folder is gone from a checkout ("02_activations", ...).
+
+    Empty when there is no src/ at all: that is not a checkout (an installed
+    wheel), and the commands report it as such.
+    """
+    src = Path(project_root) / "src"
+    if not src.is_dir():
+        return []
+    return [name for name in curriculum_mapping().values() if not (src / name).is_dir()]
 
 
 def get_module_mapping() -> Dict[str, str]:

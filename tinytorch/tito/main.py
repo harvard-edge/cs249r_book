@@ -12,6 +12,7 @@ A professional command-line interface with proper architecture:
 import argparse
 import logging
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Dict, Type, Optional, List
@@ -39,10 +40,11 @@ if sys.platform == "win32" or os.name == "nt":
 os.environ['TINYTORCH_QUIET'] = '1'
 
 from .core.config import CLIConfig
-from .core.virtual_env_manager import get_venv_path
+from .core.virtual_env_manager import get_venv_bin_dir, get_venv_path
 from .core.console import get_console, print_banner, print_error, print_ascii_logo
 from .core.exceptions import TinyTorchCLIError
 from .core.theme import Theme
+from rich.markup import escape
 from rich.panel import Panel
 from .commands.base import BaseCommand
 from .commands.system import SystemCommand
@@ -430,13 +432,24 @@ The learning cycle for each module:
             # Guard against running outside a virtual environment unless explicitly allowed
             if parsed_args.command not in ['setup', None]:
                 # Check both sys.prefix (traditional activation) and VIRTUAL_ENV (direnv/PATH-based)
-                in_venv = sys.prefix != sys.base_prefix or os.environ.get("VIRTUAL_ENV") is not None
+                in_venv = sys.prefix != sys.base_prefix or bool(os.environ.get("VIRTUAL_ENV"))
                 allow_system = os.environ.get("TITO_ALLOW_SYSTEM") == "1"
                 if not in_venv and not allow_system:
+                    venv = get_venv_path()  # honours VENV_PATH / .tinyrc
+                    # Quoted for the shell (paths may have spaces), escaped for Rich ("[env]").
+                    activate = escape(shlex.quote(str(get_venv_bin_dir(venv) / "activate")))
+                    # One instruction per line: a long path must not wrap a command.
+                    if venv.exists():
+                        advice = ("Activate your project venv:\n"
+                                  f"  source {activate}\n"
+                                  "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.")
+                    else:
+                        # Nothing to activate yet: the student skipped install/setup.
+                        advice = (f"This project has no virtual environment yet ({escape(str(venv))}).\n"
+                                  "Create it with: tito setup\n"
+                                  f"then activate it:\n  source {activate}")
                     print_error(
-                        "TinyTorch must run inside a virtual environment.\n"
-                        "Activate your project venv (for example, source .venv/bin/activate) "
-                        "or set TITO_ALLOW_SYSTEM=1 to proceed at your own risk.",
+                        "TinyTorch must run inside a virtual environment.\n" + advice,
                         "Virtual Environment Required"
                     )
                     return 1
@@ -502,9 +515,30 @@ The learning cycle for each module:
             print_error(f"Unexpected error: {e}")
             return 1
 
+def _enter_project_root(root: Path) -> None:
+    """Run from the project root, as bin/tito always has.
+
+    Students also run the installed `tito` from inside modules/NN_name/ (a
+    Jupyter terminal opens there), and many commands build paths such as
+    Path(".tito") or Path("src") relative to the cwd. Move only when the
+    detected root really is a TinyTorch checkout. Done here, at the entry
+    point, so building a TinyTorchCLI in-process never moves the caller.
+    """
+    if (root / "tito").is_dir() and (root / "src").is_dir() and Path.cwd() != root:
+        os.chdir(root)
+
+
 def main() -> int:
     """Main entry point for the CLI."""
+    # A terminal that can't show emoji (e.g. Windows output redirected to a
+    # cp1252 file) would otherwise crash tito on its first banner.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     cli = TinyTorchCLI()
+    _enter_project_root(cli.config.project_root)
     return cli.run(sys.argv[1:])
 
 if __name__ == "__main__":

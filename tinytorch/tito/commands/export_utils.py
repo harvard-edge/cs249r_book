@@ -42,9 +42,16 @@ SOURCE_MAPPINGS = {
 
 
 def get_export_target(module_path: Path) -> str:
-    """Read export target from #| default_exp in the source file."""
+    """Read the dotted export target (e.g. "core.tensor") from `#| default_exp`.
+
+    module_path is either src/NN_name or a student's modules/NN_name; the
+    latter is mapped to its src/ sibling. Absolute and relative paths both work.
+    """
     module_name = module_path.name
-    source_path = Path("src") / module_name if "modules" in str(module_path) else module_path
+    if module_path.parent.name == "modules":
+        source_path = module_path.parent.parent / "src" / module_name
+    else:
+        source_path = module_path
     dev_file = source_path / f"{module_name}.py"
     if not dev_file.exists():
         return "unknown"
@@ -58,6 +65,34 @@ def get_export_target(module_path: Path) -> str:
         return "unknown"
 
     return "unknown"
+
+
+def export_file_path(export_target: str, package_dir: Path = Path("tinytorch")) -> Path:
+    """The package file nbdev writes for a dotted target: core.tensor → tinytorch/core/tensor.py."""
+    return package_dir.joinpath(*export_target.split(".")).with_suffix(".py")
+
+
+def module_export_file(module_name: str, package_dir: Path = Path("tinytorch")) -> Optional[Path]:
+    """The file a module's export becomes (01_tensor → tinytorch/core/tensor.py), or None.
+
+    Read from SOURCE_MAPPINGS, so it needs no src/ folder.
+    """
+    for parts, source in SOURCE_MAPPINGS.items():
+        if Path(source).parent.name == module_name:
+            return export_file_path(".".join(parts), package_dir)
+    return None
+
+
+def generated_export_files(project_root: Path) -> List[Path]:
+    """The generated package files that exist now: the only ones safe to delete.
+
+    SOURCE_MAPPINGS is the fixed list of files the exporter writes (a test keeps
+    it in step with src/). Everything else under tinytorch/ (__init__.py,
+    extensions/, models/) is hand-written and tracked in git.
+    """
+    package_dir = project_root / "tinytorch"
+    files = [export_file_path(".".join(parts), package_dir) for parts in SOURCE_MAPPINGS]
+    return [path for path in files if path.is_file()]
 
 
 def discover_modules(source_dir: Path = Path("src")) -> List[str]:
@@ -283,7 +318,7 @@ def convert_py_to_notebook(
     except FileNotFoundError:
         console.print(
             f"[red]❌ Jupytext not found at '{jupytext_path}' and not on PATH.[/red]\n"
-            f"[dim]It may still be installed inside your venv ({venv_bin_dir}) — "
+            f"[dim]It may still be installed inside your venv ({venv_path}) — "
             f"activate your virtual environment, or run: tito setup[/dim]"
         )
         return False
@@ -380,7 +415,7 @@ def ensure_writable_target(export_target: str) -> None:
     """Ensure target file is writable before export."""
     if export_target == "unknown":
         return
-    target_file = Path("tinytorch") / (export_target.replace(".", "/") + ".py")
+    target_file = export_file_path(export_target)
     if target_file.exists():
         try:
             target_file.chmod(target_file.stat().st_mode | stat.S_IWUSR)
