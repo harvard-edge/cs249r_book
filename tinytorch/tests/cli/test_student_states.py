@@ -608,8 +608,12 @@ def test_m15_reset_all_changes_nothing_when_a_backup_fails(started):
 def test_m15_reset_all_resets_every_notebook_and_clears_progress(completed):
     """The whole command (about a minute: it rebuilds all 20 notebooks)."""
     completed.add_code_cell("# my own notes, written by the student")
+    milestones = completed.root / ".tito" / "milestones.json"
+    milestones.write_text(json.dumps({"version": "1.0", "completed_milestones": ["01"],
+                                      "completion_dates": {"01": "2026-01-01"}}), encoding="utf-8")
     result = completed.tito("module", "reset", "--all", "--force")
     assert result.code == 0, result
+    assert json.loads(milestones.read_text(encoding="utf-8"))["completed_milestones"] == []
     record = completed.progress()
     assert record["completed_modules"] == [] and record["started_modules"] == [], record
     assert "my own notes" not in completed.notebook().read_text(encoding="utf-8")
@@ -646,12 +650,32 @@ def test_m15_reset_all_without_a_module_source_keeps_progress(started):
 
 
 def test_m15_resetting_all_progress_empties_the_record(completed):
-    # module reset --all regenerates every notebook (~1 min); its clearing step is
-    # covered by test_cli_hardening.py::test_module_reset_all_clears_progress.
     result = completed.tito("package", "reset", "--force", "progress")
     assert result.code == 0, result
     assert _recorded(completed) == []
     assert_clean(result)
+
+
+def test_m16_a_missing_module_source_neither_erases_nor_skips_that_module(completed):
+    (completed.root / "src" / "02_activations").rename(completed.root / "src-02-moved")
+    start = completed.tito("module", "start", "03", "--no-jupyter")
+    assert start.code != 0 and "02" in start.out, "a missing 02 let the student skip it"
+    record = completed.progress()
+    record["completed_modules"] = ["01", "02"]
+    completed.progress_file.write_text(json.dumps(record), encoding="utf-8")
+    assert completed.tito("module", "reset", "01", "--force").code == 0
+    assert completed.progress()["completed_modules"] == ["02"], "02's completion was dropped"
+
+
+def test_m16_completing_an_earlier_module_again_points_to_the_first_open_one(completed):
+    record = completed.progress()
+    record["completed_modules"] = ["01", "02"]
+    completed.progress_file.write_text(json.dumps(record), encoding="utf-8")
+    assert completed.tito("module", "reset", "01", "--force").code == 0
+    assert completed.tito("module", "start", "01", "--no-jupyter").code == 0
+    result = completed.tito("module", "complete", "01")
+    assert result.code == 0, result
+    assert "Next: tito module start 03" in result.out, result
 
 
 @pytest.mark.parametrize("content, shown", [
@@ -799,15 +823,15 @@ def test_m18_package_reset_that_cannot_delete_says_so(completed):
     assert_clean(result)
 
 
+# ── M19: running the same thing twice ───────────────────────────────────────
+
 def test_m19_resume_after_completing_points_forward(completed):
-    for args in (("module", "resume"), ("module", "resume", "01")):
+    for args, code in ((("module", "resume"), 1), (("module", "resume", "01"), 0), (("module", "complete"), 1)):
         result = completed.tito(*args)
-        assert "not started yet" not in result.out, result
+        assert result.code == code and "not started yet" not in result.out, result
         assert "Next: tito module start 02" in result.out, result
         assert_clean(result)
 
-
-# ── M19: running the same thing twice ───────────────────────────────────────
 
 def test_m19_start_twice_keeps_the_students_notebook(started):
     started.edit_notebook("def test_unit_tensor_creation():",

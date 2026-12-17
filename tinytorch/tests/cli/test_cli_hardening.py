@@ -486,22 +486,6 @@ def test_list_kernelspecs_rejects_listings_that_are_not_a_kernel_table(monkeypat
         list_kernelspecs()
 
 
-def test_module_reset_all_clears_progress(tmp_path):
-    """The clearing step of `tito module reset --all` (the full command rebuilds every notebook)."""
-    import io
-    import json
-    from tito.commands.module.reset import ModuleResetCommand
-
-    (tmp_path / ".tito").mkdir()
-    progress = tmp_path / ".tito" / "progress.json"
-    progress.write_text(json.dumps({"completed_modules": ["01", "02"], "started_modules": ["03"]}))
-    cmd = ModuleResetCommand(CLIConfig.from_project_root(tmp_path))
-    cmd.console = Console(file=io.StringIO())
-    assert cmd._clear_all_progress() is True
-    record = json.loads(progress.read_text())
-    assert record["completed_modules"] == [] and record["started_modules"] == []
-
-
 # ---------------------------------------------------------------------------
 # The notebook runner (tito/core/notebook_runner.py), run directly
 # ---------------------------------------------------------------------------
@@ -516,6 +500,7 @@ def _run_notebook(tmp_path, code, required_tests=(), env=None, cells=None):
         code = notebook_runner.notebook_code(
             {"cells": [{"cell_type": "code", "source": cell} for cell in cells]})
     verdict_file = tmp_path / "verdict.json"
+    verdict_file.unlink(missing_ok=True)  # never read an earlier run's verdict
     result = subprocess.run(
         [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"),
          json.dumps(list(required_tests)), str(verdict_file)],
@@ -641,4 +626,19 @@ def test_health_warns_when_jupyter_cannot_list_kernels(monkeypatch):
         raise subprocess.TimeoutExpired("jupyter", 10)
     monkeypatch.setattr(health, "list_kernelspecs", hangs)
     status, detail, _ = health.HealthCommand(CLIConfig.from_project_root(Path.cwd()))._check_jupyter_kernel()
-    assert "Cannot list" in status and "TimeoutExpired" in detail
+    assert "⚠️" in status and "TimeoutExpired" in detail  # ⚠️ is what makes it an issue (exit 1)
+
+
+@pytest.mark.parametrize("returncode, verdict, certified", [
+    (0, {"ok": True}, True),
+    (1, {"ok": True}, False),   # the process failed after writing a success verdict
+    (0, {"ok": 1}, False),      # only a JSON true counts
+    (0, None, False),           # no verdict: the process ended early
+    (0, {"ok": False, "test": "test_unit_x", "error": "AssertionError"}, False),
+])
+def test_completion_certifies_only_a_clean_exit_with_an_ok_verdict(returncode, verdict, certified):
+    from tito.commands.module.workflow import ModuleWorkflowCommand
+
+    result = SimpleNamespace(returncode=returncode, stdout="✅ test_unit_x\n❌ printed by the notebook\n", stderr="")
+    tests = ModuleWorkflowCommand._inline_test_results(None, result, verdict)
+    assert all(t["passed"] for t in tests) is certified, tests
