@@ -680,7 +680,7 @@ Tensor Core format support widened with each NVIDIA generation from Volta throug
 
 ### Advertised peak throughput across generations {#sec-appdx-assumptions-advertised-peak-a7c5}
 
-Advertised single-chip GPU throughput rose by more than four orders of magnitude across the generations plotted in @fig-ai-performance, which combine architectural scaling with lower numerical precisions and structured sparsity [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]. Because the points mix precision formats, combine FLOP/s with INT8 operations per second, and assume structured sparsity for the A100, H100, B200, and Rubin, they do not measure one consistent quantity. Instead, the curve compares each generation's most prominent advertised path rather than same-precision application performance. @Tbl-appdx-assumptions-accelerator-matrix gives the same chips' dense, precision-specific peaks, bandwidths, and power limits.
+Advertised single-chip GPU throughput rose by more than four orders of magnitude across the generations plotted in @fig-ai-performance, which combine architectural scaling with lower numerical precisions and structured sparsity [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]. Because the points mix precision formats, combine FLOP/s with INT8 operations per second, and assume structured sparsity for the A100, H100, B200, and Rubin, they do not measure one consistent quantity. Instead, the curve compares each generation's most prominent advertised path rather than same-precision application performance. @Tbl-appdx-assumptions-accelerator-matrix gives the dense, precision-specific peaks, bandwidths, and power limits for the V100 through B200 generations that recur in the book.
 
 ::: {#fig-ai-performance fig-env="figure" fig-pos="htb" fig-cap="**Advertised GPU Peak Capability Across Generations**: Single-package vendor-advertised peaks plotted on a logarithmic axis from Tesla K20X (2012) through Rubin (2026). The precision label at each point matters because the curve combines architectural scaling with narrower numerical formats and 2:4 structured sparsity rather than measuring iso-precision throughput. The series follows @dally2023 using official datasheet ceilings [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]." fig-alt="Line graph of advertised NVIDIA GPU peak capability from 2012 to 2026 on a logarithmic axis from 1 to 100,000. Eight labeled points rise from K20X in 2012 at 3.95 TFLOP/s FP32 and M40 in 2015 at 6.8 TFLOP/s FP32 through P40 in 2016 at 47 TOPS INT8, V100 in 2017 at 125 TFLOP/s FP16, A100 in 2020 at 1,248 TOPS INT8 sparse, H100 in 2022 at 3,958 TFLOP/s FP8 sparse (marked as roughly 1,000 times K20X over ten years), B200 in 2024 at 9,000 TFLOP/s FP8 sparse, and Rubin in 2026 at 50,000 TFLOP/s NVFP4 sparse."}
 
@@ -1140,7 +1140,7 @@ class MemoryConstants:
     total_bytes_str = fmt_int(total.to(byte).magnitude, commas=False)
 ```
 
-Multiplying a model's parameter count by 2 bytes sizes its BF16 weights for inference, but a full training run must also hold gradients, an FP32 master copy of the weights, and optimizer state in accelerator memory before a single activation is allocated. Training-memory napkin math\index{Assumptions!training memory} across the book therefore uses the mixed-precision Adaptive Moment Estimation (Adam)\index{Mixed-precision Adam!storage model} storage model: BF16 weights, BF16 gradients, and FP32 master weights plus Adam first- and second-moment buffers (`{python} MemoryConstants.total_bytes_str` bytes per parameter in total). This is a book convention, not a measured hardware constant. The BF16 data path uses standard BF16 mixed-precision training [@kalamkar2019], the FP32 master copy of the weights follows earlier FP16 work [@micikevicius2017mixed; @nvidia_tensors_fp16_2017], and Adam's first- and second-moment buffers follow [@kingma2014adam]. Multiplying the bytes per parameter by the parameter count gives the nonactivation training-state footprint, and @tbl-assumptions-training-memory lists the per-component byte widths. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e derives each component and the activation memory that adds to it, and @sec-model-training-optimization-algorithms-c6a9 applies the convention to the book's training runs.
+Multiplying a model's parameter count by 2 bytes sizes its BF16 weights for inference, but a full training run must also hold gradients, an FP32 master copy of the weights, and optimizer state in accelerator memory before a single activation is allocated. Training-memory napkin math\index{Assumptions!training memory} across the book therefore uses the mixed-precision Adaptive Moment Estimation (Adam)\index{Mixed-precision Adam!storage model} storage model: BF16 weights, BF16 gradients, and FP32 master weights plus Adam first- and second-moment buffers (`{python} MemoryConstants.total_bytes_str` bytes per parameter in total). This is a book convention, not a measured hardware constant. The BF16 data path uses standard BF16 mixed-precision training [@kalamkar2019], the FP32 master copy of the weights follows earlier FP16 work [@micikevicius2017mixed; @nvidia_tensors_fp16_2017], and Adam's first- and second-moment buffers follow [@kingma2014adam]. Multiplying the bytes per parameter by the parameter count gives the nonactivation training-state footprint, and @tbl-assumptions-training-memory lists the per-component byte widths—where the 2-byte BF16 width applies twice (weights plus gradients) and the 4-byte FP32 master weight is already counted inside the 12-byte FP32 master-plus-Adam block, totaling `{python} MemoryConstants.total_bytes_str` bytes per parameter. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e derives each component and the activation memory that adds to it, and @sec-model-training-optimization-algorithms-c6a9 applies the convention to the book's training runs.
 
 | **Assumption**                                 |                        **Value**                         |                          **Unit**                         |
 |:-----------------------------------------------|:--------------------------------------------------------:|:---------------------------------------------------------:|
@@ -1356,7 +1356,7 @@ Access latency rises by five orders of magnitude from a register to an NVMe read
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Systems
 from mlsysim.core.units import GB, second, nanosecond, microsecond
-from mlsysim.fmt import fmt_bandwidth, fmt_time, MarkdownStr, check
+from mlsysim.fmt import fmt_bandwidth, fmt_multiple, fmt_time, MarkdownStr, check
 
 class InterconnectConstants:
     """Link families from the hardware and systems registries."""
@@ -1368,14 +1368,18 @@ class InterconnectConstants:
     direction_label = {"per_direction": "Per direction", "bidirectional_total": "Bidirectional total"}
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
+    nvlink_vs_pcie_ratio = (C.H100.nvlink.bandwidth_per_direction / C.H100.interconnect.bandwidth_per_direction).to_base_units().magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(C.H100.nvlink.bandwidth > 10 * C.H100.interconnect.bandwidth, "NVLink should exceed PCIe by more than an order of magnitude")
+    check(
+        C.H100.nvlink.bandwidth_per_direction > 5 * C.H100.interconnect.bandwidth_per_direction,
+        "H100 NVLink per-direction bandwidth should exceed PCIe Gen5 x16 by several times",
+    )
     check(F.InfiniBand_NDR.bandwidth > F.InfiniBand_HDR.bandwidth > F.InfiniBand_EDR.bandwidth, "InfiniBand generations must rise")
     check(C.H100.interconnect.bandwidth > F.InfiniBand_NDR.bandwidth, "PCIe Gen5 x16 should exceed one InfiniBand NDR port")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nvlink_vs_pcie_ratio_mult_str = fmt_multiple(nvlink_vs_pcie_ratio, precision=1, commas=False)
     pcie3_bw_str = fmt_bandwidth(C.V100.interconnect.bandwidth, unit=GB / second, precision=2)
     pcie4_bw_str = fmt_bandwidth(C.A100.interconnect.bandwidth, unit=GB / second, precision=0)
     pcie5_bw_str = fmt_bandwidth(C.H100.interconnect.bandwidth, unit=GB / second, precision=0)
@@ -1419,7 +1423,7 @@ class InterconnectConstants:
     nvme5_bw_str = fmt_bandwidth(T.Storage.NvmeGen5.bandwidth, unit=GB / second, precision=0)
 ```
 
-On the reference node, NVLink runs more than an order of magnitude faster than the PCIe host link, and the host link runs faster than the node's InfiniBand NDR port (@tbl-assumptions-interconnect). The boundary a transfer crosses therefore sets its cost before its size does. Every rate is quoted in GB/s for comparison, with the direction convention each vendor uses; a bidirectional total halves for a one-way transfer. NVLink and PCIe rates follow accelerator product documentation [@nvidia2017gpu; @NVIDIA2020; @choquette2023]. The InfiniBand architecture specification anchors the protocol family [@infiniband2000spec], while current high-speed product families and Ethernet roadmaps anchor modern link-rate examples [@nvidia2026quantumX800; @ethernetAlliance2025roadmap]. @Sec-hardware-acceleration-hostaccelerator-communication-bb7a develops the transfer-time model these rates feed. The speed of light in fiber, which bounds every cross–data center round trip, is a physical constant kept with the other durable values in @sec-appdx-machine-foundations-numbers-know-b531.
+On the reference node, NVLink delivers roughly `{python} InterconnectConstants.nvlink_vs_pcie_ratio_mult_str` the one-way bandwidth of the PCIe host link, and the host link runs faster than the node's InfiniBand NDR port (@tbl-assumptions-interconnect). The boundary a transfer crosses therefore sets its cost before its size does. Every rate is quoted in GB/s for comparison, with the direction convention each vendor uses; a bidirectional total halves for a one-way transfer. NVLink and PCIe rates follow accelerator product documentation [@nvidia2017gpu; @NVIDIA2020; @choquette2023]. The InfiniBand architecture specification anchors the protocol family [@infiniband2000spec], while current high-speed product families and Ethernet roadmaps anchor modern link-rate examples [@nvidia2026quantumX800; @ethernetAlliance2025roadmap]. @Sec-hardware-acceleration-hostaccelerator-communication-bb7a develops the transfer-time model these rates feed. The speed of light in fiber, which bounds every cross–data center round trip, is a physical constant kept with the other durable values in @sec-appdx-machine-foundations-numbers-know-b531.
 
 | **Link**                      | **Device or Generation** |                  **Bandwidth**                  | **Convention**                                   |                   **Latency**                   |
 |:------------------------------|:-------------------------|:-----------------------------------------------:|:-------------------------------------------------|:-----------------------------------------------:|
