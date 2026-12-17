@@ -330,6 +330,37 @@ def test_health_returns_nonzero_when_issues(monkeypatch):
     assert cmd.run(SimpleNamespace()) == 1
 
 
+def _health_output(tmp_path, monkeypatch, completed):
+    import io
+    import json
+    from tito.commands.system.health import HealthCommand
+    (tmp_path / ".tito").mkdir()
+    (tmp_path / ".tito" / "progress.json").write_text(
+        json.dumps({"started_modules": [], "completed_modules": completed}))
+    cmd = HealthCommand(CLIConfig.from_project_root(tmp_path))
+    buf = io.StringIO()
+    cmd.console = Console(file=buf, force_terminal=False, width=200)
+    monkeypatch.setattr(cmd, "_check_jupyter_kernel",
+                        lambda: ("[green]✅ Registered[/green]", "ok"))
+    monkeypatch.setattr(cmd, "_get_kernel_python", lambda: None)
+    monkeypatch.setitem(sys.modules, "tinytorch.core.tensor", None)
+    cmd.run(SimpleNamespace())
+    return buf.getvalue()
+
+
+def test_health_missing_tensor_before_module_01_is_not_corruption(tmp_path, monkeypatch):
+    out = _health_output(tmp_path, monkeypatch, [])
+    assert "corrupted" not in out
+    assert "Cannot import Tensor" not in out
+    assert "Not built yet" in out
+
+
+def test_health_missing_tensor_after_module_01_is_reported(tmp_path, monkeypatch):
+    out = _health_output(tmp_path, monkeypatch, ["01"])
+    assert "tinytorch/core/tensor.py missing" in out
+    assert "Cannot import Tensor" in out
+
+
 # ---------------------------------------------------------------------------
 # 6. Version falls back to installed metadata when pyproject.toml is absent
 # ---------------------------------------------------------------------------

@@ -132,6 +132,13 @@ class HealthCommand(BaseCommand):
             )
             issues.append("tinytorch package not importable — run: pip install -e .")
 
+        # tensor.py is the student's Module 01 export, so it is only expected
+        # once Module 01 is marked complete.
+        from ..module.workflow import ModuleWorkflowCommand
+        progress = ModuleWorkflowCommand(self.config).get_progress_data()
+        completed = progress.get('completed_modules', [])
+        module_01_done = '01' in completed
+
         # 2. Does tinytorch/core/tensor.py exist? (the most common failure point)
         core_dir = self.config.project_root / "tinytorch" / "core"
         tensor_file = core_dir / "tensor.py"
@@ -140,6 +147,12 @@ class HealthCommand(BaseCommand):
                 "Core module files",
                 "[green]✅ OK[/green]",
                 f"{len(list(core_dir.glob('*.py')))} files in tinytorch/core/"
+            )
+        elif not module_01_done:
+            nb_table.add_row(
+                "Core module files",
+                "[dim]○ Not built yet[/dim]",
+                "start with Module 01"
             )
         else:
             nb_table.add_row(
@@ -166,12 +179,19 @@ class HealthCommand(BaseCommand):
                 )
                 issues.append("Tensor is None — complete Module 01: tito module complete 01")
         except ImportError as e:
-            nb_table.add_row(
-                "Tensor import",
-                "[red]❌ Failed[/red]",
-                str(e)[:35]
-            )
-            issues.append(f"Cannot import Tensor: {e}")
+            if not module_01_done:
+                nb_table.add_row(
+                    "Tensor import",
+                    "[dim]○ Not built yet[/dim]",
+                    "run: tito module start 01"
+                )
+            else:
+                nb_table.add_row(
+                    "Tensor import",
+                    "[red]❌ Failed[/red]",
+                    str(e)[:35]
+                )
+                issues.append(f"Cannot import Tensor: {e}")
 
         # 4. Jupyter kernel check — does a kernel exist that points to this Python?
         kernel_status, kernel_detail = self._check_jupyter_kernel()
@@ -245,12 +265,9 @@ class HealthCommand(BaseCommand):
         # (Python version, disk space, memory) -- nothing module-related --
         # instead of actual per-module status. Read the real completion
         # data directly instead.
-        from ..module.workflow import ModuleWorkflowCommand
         from ...core.modules import get_module_mapping
 
         module_mapping = get_module_mapping()
-        progress = ModuleWorkflowCommand(self.config).get_progress_data()
-        completed = progress.get('completed_modules', [])
         completed_count = len(completed)
         total_count = len(module_mapping)
 
