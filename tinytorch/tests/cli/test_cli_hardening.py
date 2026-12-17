@@ -515,10 +515,14 @@ def _run_notebook(tmp_path, code, required_tests=(), env=None, cells=None):
     if cells is not None:
         code = notebook_runner.notebook_code(
             {"cells": [{"cell_type": "code", "source": cell} for cell in cells]})
-    return subprocess.run(
-        [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"), json.dumps(list(required_tests))],
+    verdict_file = tmp_path / "verdict.json"
+    result = subprocess.run(
+        [sys.executable, notebook_runner.__file__, str(tmp_path / "m.ipynb"),
+         json.dumps(list(required_tests)), str(verdict_file)],
         input=code, capture_output=True, text=True, encoding="utf-8", timeout=60, env=env,
     )
+    result.verdict = json.loads(verdict_file.read_text()) if verdict_file.exists() else None
+    return result
 
 
 def test_notebook_runner_names_the_failing_test_and_line(tmp_path):
@@ -526,6 +530,20 @@ def test_notebook_runner_names_the_failing_test_and_line(tmp_path):
                            ["test_unit_x"])
     assert result.returncode != 0
     assert "❌ test_unit_x: AssertionError: nope at `assert 1 == 2, 'nope'`" in result.stdout
+
+
+def test_notebook_runner_verdict_ignores_what_the_notebook_prints(tmp_path):
+    result = _run_notebook(tmp_path, "print('❌ test_unit_x: just text')\n")
+    assert result.returncode == 0 and result.verdict == {"ok": True}, result
+
+    result = _run_notebook(tmp_path, "print('✅ all good')\nassert False, 'real failure'\n")
+    assert result.returncode == 1 and result.verdict["ok"] is False, result
+    assert "real failure" in result.verdict["error"]
+
+
+def test_notebook_runner_writes_no_verdict_when_killed(tmp_path):
+    result = _run_notebook(tmp_path, "import os\nos._exit(0)\n")
+    assert result.returncode == 0 and result.verdict is None
 
 
 def test_notebook_runner_fails_when_a_required_test_never_ran(tmp_path):
@@ -603,3 +621,24 @@ def test_kernel_listing_reports_a_missing_jupyter_as_not_installed(monkeypatch):
         returncode=1, stdout="", stderr="/venv/bin/python3: No module named jupyter"))
     with pytest.raises(FileNotFoundError):
         virtual_env_manager.list_kernelspecs()
+
+
+@pytest.mark.parametrize("timing", ["%%timeit -n1 -r1 prediction = 42\nassert prediction == 42",
+                                    "%timeit -n1 -r1 prediction = 42",
+                                    "%%timeit -n1 -r1\n%time prediction = 42"])  # a magic inside it
+def test_notebook_runner_keeps_timeit_assignments_out_of_the_notebook(tmp_path, timing):
+    """IPython times code inside a function: its assignments never reach the notebook."""
+    cells = ["prediction = -1", timing, "assert prediction == 42, 'BAD PREDICTION'"]
+    result = _run_notebook(tmp_path, "", cells=cells)
+    assert result.returncode == 1 and "BAD PREDICTION" in result.stdout, result.stdout
+
+
+def test_health_warns_when_jupyter_cannot_list_kernels(monkeypatch):
+    import subprocess
+    from tito.commands.system import health
+
+    def hangs():
+        raise subprocess.TimeoutExpired("jupyter", 10)
+    monkeypatch.setattr(health, "list_kernelspecs", hangs)
+    status, detail, _ = health.HealthCommand(CLIConfig.from_project_root(Path.cwd()))._check_jupyter_kernel()
+    assert "Cannot list" in status and "TimeoutExpired" in detail
