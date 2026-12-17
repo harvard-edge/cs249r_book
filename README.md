@@ -618,11 +618,11 @@ The print edition came out on December 8, 2026, with a 2027 copyright date. Cita
 The same record is in [`CITATION.bib`](CITATION.bib) and [`CITATION.cff`](CITATION.cff), so the **Cite this repository** button in the GitHub sidebar exports it in APA or BibTeX.
 
 <details>
-<summary><b>Citing the open-source project rather than the book</b></summary>
+<summary><b>Also citing the open-source project</b></summary>
 
 <br>
 
-To cite the MLSysBook project as a whole, use the paper that introduced it:
+If your work also builds on the project itself, such as TinyTorch, MLSys·im, or the labs, cite the paper that introduced it alongside the book:
 
 ```bibtex
 @inproceedings{reddi2024,
