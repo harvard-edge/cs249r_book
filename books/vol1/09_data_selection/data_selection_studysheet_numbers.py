@@ -62,10 +62,13 @@ def numbers() -> dict:
              wfull=c(full_min), wsub=c(sub_min), wstatic=f"{static_min:.1f}",
              wstaticsave=f"{(1 - static_min / full_min) * 100:.0f}", wresc=c(resc_min), wdyn=c(dyn_min),
              wdynsave=f"{(1 - dyn_min / full_min) * 100:.0f}", wratio=f"{resc_min / sub_min:.1f}",
-             wepochexact=f"{cs.epoch_time.to('s').magnitude:.1f}", wfullexact=c(cs.full_time.to("min").magnitude))
+             wepochexact=f"{cs.epoch_time.to('s').magnitude:.1f}", wfullexact=c(cs.full_time.to("min").magnitude),
+             wstaticexact=f"{(E * cs.epoch_time * keep + cs.score_time()).to('min').magnitude:.1f}")
     # The sheet multiplies the printed 126 s epoch (210 min); the chapter rounds the unrounded
     # run, 100 x 126.3 s = 210.5 min, to 211 min. The sheet prints both so the two reconcile.
     # The rescoring saving agrees at whole percent (57 percent) either way.
+    # Score once follows the same pattern: 21.7 min from the printed epoch, 21.8 min (the chapter's
+    # Option A) unrounded, so the sheet prints both.
     assert abs(cs.full_time.to("min").magnitude - full_min) < 1
     assert abs(cs.rescoring_saving_fraction - (1 - dyn_min / full_min)) < 0.01
 
