@@ -12,13 +12,13 @@ taxonomy_concepts:
   - mlsys.execution-providers
   - mlsys.fusion
 title: Diagnosing TPU Utilization Drop in Gemini Nano Decoding
-scenario: You are deploying a quantized version of Gemini Nano on the Google Tensor G3. The model and KV cache comfortably fit within the 12 GB LPDDR5X memory. However, during autoregressive decoding, generation speed is heavily degraded. Profiling shows the on-device TPU is drastically underutilizing its 7.5 TOPS capability, while the LPDDR5X memory bandwidth is unexpectedly saturated.
+scenario: You are deploying a quantized version of Gemini Nano on the Google Tensor G3. The model and KV cache comfortably fit within the 12 GB LPDDR5X memory. However, during autoregressive decoding, generation speed is heavily degraded. Profiling shows the on-device TPU is drastically underutilizing its estimated 15 TOPS INT8 peak, while the LPDDR5X memory bandwidth is unexpectedly saturated.
 question: What operator scheduling or graph execution issue is most likely causing this symptom?
 details:
   realistic_solution: The root cause is operator fragmentation preventing layer fusion in the execution graph. If an operation such as a custom activation, normalization, or shape transform is unsupported by the mobile accelerator delegate, the runtime falls back to CPU or crosses accelerator/delegate boundaries for that subgraph. Each boundary can materialize intermediate activations in shared LPDDR5X instead of keeping data in accelerator-managed buffers, so memory bandwidth saturates and the TPU/NPU sits idle waiting for transfers.
   common_mistake: |
     **The Pitfall:** Misdiagnosing memory saturation as a hardware limitation or overall model size issue.
-    **The Rationale:** Candidates see 100% memory bandwidth usage and assume 7.5 TOPS isn't enough, failing to recognize that execution order dictates intermediate memory traffic.
+    **The Rationale:** Candidates see 100% memory bandwidth usage and assume the estimated 15 TOPS peak is too low, failing to recognize that execution order dictates intermediate memory traffic.
     **The Consequence:** Over-quantizing the model when the real solution is fixing operator fragmentation in the scheduler.
   napkin_math: |
     **Assumptions & Constraints:**
@@ -33,7 +33,7 @@ details:
     - At 5 tokens/sec, the graph emits 5 * 128 MB = 640 MB/s of avoidable LPDDR traffic, plus CPU/accelerator synchronization stalls.
 
     **Conclusion & Interpretation:**
-    - **Result: Bandwidth and Synchronization Bottleneck.** The key diagnostic is unsupported ops breaking fusion and creating avoidable activation read/write traffic; fixing the graph or delegate coverage is more relevant than the nominal 7.5 TOPS rating.
+    - **Result: Bandwidth and Synchronization Bottleneck.** The key diagnostic is unsupported ops breaking fusion and creating avoidable activation read/write traffic; fixing the graph or delegate coverage is more relevant than the estimated 15 TOPS peak.
 status: published
 provenance: imported
 requires_explanation: false
