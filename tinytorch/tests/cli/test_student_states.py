@@ -657,22 +657,41 @@ def test_m15_resetting_all_progress_empties_the_record(completed):
 
 
 def test_m16_a_missing_module_source_neither_erases_nor_skips_that_module(completed):
+    assert completed.tito("module", "start", "02", "--no-jupyter").code == 0
+    completed.add_code_cell("assert False, 'unfinished'", module="02_activations")
     (completed.root / "src" / "02_activations").rename(completed.root / "src-02-moved")
-    # Commands that build from src/ name the missing folder instead of skipping 02.
-    for args in (("module", "start", "03", "--no-jupyter"), ("module", "complete", "--all")):
+    # Commands that build from src/ name the missing folder instead of skipping 02,
+    # and the fix restores only that folder (git checkout -- src would drop other edits).
+    for args in (("module", "start", "03", "--no-jupyter"), ("module", "complete", "--all"),
+                 ("module", "resume", "02"), ("module", "test", "02")):
         result = completed.tito(*args)
-        assert result.code != 0 and "src/02_activations" in result.out, result
+        assert result.code != 0 and "git checkout -- src/02_activations" in result.out, result
         assert_clean(result)
-    status = completed.tito("module", "status")  # still shows the whole course
+    status = completed.tito("module", "status")  # all 20 rows, the missing one marked, restore first
     assert status.code == 0 and "1/20" in status.out.replace(" ", ""), status
+    assert "No source" in status.out and "Next: restore the missing source" in status.out, status
+    assert_clean(status)
+    reset = completed.tito("module", "reset", "02", "--force")
+    assert reset.code != 0 and "src/02_activations" in reset.out and "Invalid module" not in reset.out, reset
     record = completed.progress()
     record["completed_modules"] = ["01", "02"]
     completed.progress_file.write_text(json.dumps(record), encoding="utf-8")
     health = completed.tito("system", "health")  # names the missing folder instead of crashing on it
     assert health.code == 1 and "src/02_activations" in health.out, health
+    assert "Next: restore the missing module sources" in health.out, health
     assert_clean(health)
     assert completed.tito("module", "reset", "01", "--force").code == 0
     assert completed.progress()["completed_modules"] == ["02"], "02's completion was dropped"
+
+
+def test_m16_a_copied_source_folder_does_not_stand_in_for_the_module(completed):
+    """src/02_activations_backup next to the real folder: 02 is still the real one, and unfinished."""
+    assert completed.tito("module", "start", "02", "--no-jupyter").code == 0
+    completed.add_code_cell("assert False, 'unfinished'", module="02_activations")
+    shutil.copytree(completed.root / "src" / "02_activations", completed.root / "src" / "02_activations_backup")
+    result = completed.tito("module", "complete", "--all")
+    assert result.code != 0 and "unfinished" in result.out, result
+    assert "02" not in _recorded(completed)
 
 
 def test_m16_completing_an_earlier_module_again_points_to_the_first_open_one(completed):
@@ -683,7 +702,7 @@ def test_m16_completing_an_earlier_module_again_points_to_the_first_open_one(com
     assert completed.tito("module", "start", "01", "--no-jupyter").code == 0
     result = completed.tito("module", "complete", "01")
     assert result.code == 0, result
-    assert "Next: tito module start 03" in result.out, result
+    assert "Next: tito module start 03" in result.out and "Build Layers" in result.out, result
 
 
 @pytest.mark.parametrize("content, shown", [
