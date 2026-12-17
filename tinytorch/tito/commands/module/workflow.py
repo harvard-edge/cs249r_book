@@ -1290,40 +1290,35 @@ class ModuleWorkflowCommand(BaseCommand):
         import tempfile
         # The runner (tito/core/notebook_runner.py) runs the notebook's code, sent
         # on stdin, and writes its verdict to a file of its own (see its docstring).
-        verdict_dir = tempfile.TemporaryDirectory(prefix="tito-verdict-")
-        verdict_file = Path(verdict_dir.name) / "verdict.json"
-        cmd = [sys.executable, notebook_runner.__file__,
-               str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
-
-        # Bound notebook execution just as the standalone module-test command did.
-        try:
-            result = subprocess.run(
-                cmd,
-                input=contract["code"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                cwd=project_root,
-                env=env,
-                timeout=300,
-            )
-        except subprocess.TimeoutExpired:
-            verdict_dir.cleanup()
-            error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
-            if verbose:
-                self.console.print(f"[red]❌ {error}[/red]")
-            return {'passed': 0, 'failed': 1,
-                    'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
-                    'returncode': 1}
-
-        try:
-            verdict = json.loads(verdict_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            verdict = None  # the process died before writing one (os._exit, a crash)
-        finally:
-            verdict_dir.cleanup()
-        tests_run = self._inline_test_results(result, verdict)
+        with tempfile.TemporaryDirectory(prefix="tito-verdict-") as verdict_dir:
+            verdict_file = Path(verdict_dir) / "verdict.json"
+            cmd = [sys.executable, notebook_runner.__file__,
+                   str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
+            # Bound notebook execution just as the standalone module-test command did.
+            try:
+                result = subprocess.run(
+                    cmd,
+                    input=contract["code"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=project_root,
+                    env=env,
+                    timeout=300,
+                )
+            except subprocess.TimeoutExpired:
+                error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
+                if verbose:
+                    self.console.print(f"[red]❌ {error}[/red]")
+                return {'passed': 0, 'failed': 1,
+                        'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
+                        'returncode': 1}
+            try:
+                verdict = json.loads(verdict_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                verdict = None  # the process died before writing one (os._exit, a crash)
+        tests_run = self._inline_test_results(result, verdict if isinstance(verdict, dict) else None)
 
         if verbose:
             self._print_test_results(tests_run)
@@ -1335,7 +1330,7 @@ class ModuleWorkflowCommand(BaseCommand):
             'passed': passed,
             'failed': failed,
             'tests': tests_run,
-            'returncode': result.returncode
+            'returncode': 0 if failed == 0 else (result.returncode or 1),  # os._exit(0) is still a failure
         }
 
     def _run_integration_tests(self, module_name: str, verbose: bool) -> Dict[str, Any]:
@@ -1455,7 +1450,7 @@ class ModuleWorkflowCommand(BaseCommand):
             if line.startswith('✅'):
                 tests.append({'name': line[1:].split(':', 1)[0].strip(), 'passed': True, 'error': None})
 
-        if result.returncode == 0 and verdict == {"ok": True}:
+        if result.returncode == 0 and verdict is not None and verdict.get("ok") is True:
             return tests or [{'name': 'notebook', 'passed': True, 'error': None}]
         if verdict and not verdict.get("ok"):
             tests.append({'name': verdict.get("test") or "notebook code", 'passed': False,
