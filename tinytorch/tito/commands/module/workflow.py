@@ -37,6 +37,7 @@ from ...core.modules import (
     get_module_mapping,
     missing_module_sources,
     normalize_module_number,
+    restore_sources_hint,
     student_notebook_path,
 )
 
@@ -1956,12 +1957,16 @@ class ModuleWorkflowCommand(BaseCommand):
         status_table.add_column("Status", width=12, justify="center")
         status_table.add_column("Next Action", style="dim", width=30)
 
-        # Add rows for each module (show all modules - no collapsing)
-        for num, name in sorted(module_mapping.items()):
+        # One row per curriculum module, even one whose src/ folder is missing.
+        for num, name in sorted(curriculum_mapping().items()):
             # Determine status. A gap before a module locks it even if it was
             # started: complete would refuse it (see missing_prerequisites).
             missing = missing_prerequisites(num, completed)
-            if num in completed:
+            if num not in module_mapping:  # src/ folder gone: the footer says how to restore it
+                status = "❌ No source"
+                status_style = "red"
+                next_action = f"restore src/{name}"
+            elif num in completed:
                 status = "✅ Done"
                 status_style = "green"
                 next_action = "─"
@@ -2010,8 +2015,9 @@ class ModuleWorkflowCommand(BaseCommand):
                         self.console.print(f"  [yellow]🎯 {milestone_id} - {milestone_name} [Ready to run][/yellow]")
                 self.console.print()
 
-        step = next_step(self.config.project_root, self.get_progress_data())
-        if step:
+        if missing_sources := missing_module_sources(self.config.project_root):  # nothing works until they're back
+            self.console.print(f"💡 Next: restore the missing source folders: {restore_sources_hint(missing_sources)}")
+        elif step := next_step(self.config.project_root, self.get_progress_data()):
             self.console.print(f"💡 Next: [bold cyan]{step}[/bold cyan]")
 
         return 0
@@ -2065,7 +2071,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 if missing:
                     self.console.print("[red]❌ Module source folder(s) missing: "
                                        f"{', '.join('src/' + m for m in missing)}[/red]")
-                    self.console.print("💡 Restore them (for example: git checkout -- src), then run this again.")
+                    self.console.print(f"💡 Restore them: {restore_sources_hint(missing)}, then run this again.")
                     return 1
             if args.module_command == 'start':
                 return self.start_module(

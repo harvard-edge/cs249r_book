@@ -18,7 +18,8 @@ from rich.table import Table
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
 from ...core.modules import (
-    curriculum_mapping, get_module_mapping, normalize_module_number, student_notebook_path,
+    curriculum_mapping, get_module_mapping, normalize_module_number, restore_sources_hint,
+    student_notebook_path,
 )
 from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
@@ -131,7 +132,7 @@ class ModuleResetCommand(BaseCommand):
     def _reset_single_module(self, module_number: str, exercise: bool = False) -> int:
         """Reset a single module by recreating notebook from src/."""
         console = self.console
-        module_mapping = get_module_mapping()
+        module_mapping = curriculum_mapping()  # a missing src/ folder is reported below, by name
 
         normalized = normalize_module_number(module_number)
         if normalized not in module_mapping:
@@ -211,7 +212,7 @@ class ModuleResetCommand(BaseCommand):
         if missing:
             console.print(f"[red]❌ Module sources are missing ({', '.join('src/' + m for m in missing)}); "
                           "nothing was reset.[/red]")
-            console.print("💡 Restore them (for example: git checkout -- src), then run this again.")
+            console.print(f"💡 Restore them: {restore_sources_hint(missing)}, then run this again.")
             return 1
 
         # Back up every notebook before touching any: a failed copy stops the
@@ -326,7 +327,7 @@ class ModuleResetCommand(BaseCommand):
                 return 0
 
         # Validate module
-        module_mapping = get_module_mapping()
+        module_mapping = curriculum_mapping()
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:

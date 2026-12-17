@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
-from ...core.modules import curriculum_mapping, missing_module_sources
+from ...core.modules import curriculum_mapping, missing_module_sources, restore_sources_hint
 from ...core.progress import complete_command, next_step, read_progress, rebuild_order
 from ..export_utils import module_export_file
 from ...core.virtual_env_manager import list_kernelspecs, same_interpreter
@@ -159,11 +159,12 @@ class HealthCommand(BaseCommand):
         fix_prefix = "\n    "
 
         # 1b. Every module's source must be there: start, complete and reset read it.
-        missing_sources = [f"src/{name}" for name in missing_module_sources(root)]
+        missing_sources = missing_module_sources(root)
         if missing_sources:
-            nb_table.add_row("Module sources", "[red]❌ Missing[/red]", escape(", ".join(missing_sources)[:35]))
-            issues.append(f"Module source folder(s) missing: {', '.join(missing_sources)}."
-                          f"{fix_prefix}Restore them, for example: git checkout -- src")
+            folders = ", ".join(f"src/{name}" for name in missing_sources)
+            nb_table.add_row("Module sources", "[red]❌ Missing[/red]", escape(folders[:35]))
+            issues.append(f"Module source folder(s) missing: {folders}."
+                          f"{fix_prefix}Restore them: {restore_sources_hint(missing_sources)}")
 
         # 2. Does every completed module still have its export?
         core_dir = root / "tinytorch" / "core"
@@ -299,7 +300,9 @@ class HealthCommand(BaseCommand):
 
         status_text = f"[bold]{completed_count}/{total_count}[/bold] modules completed"
         step = next_step(root, progress)
-        if lost:  # the rebuild comes first; it is spelled out in the issues above
+        if missing_sources:  # nothing else works until they are back
+            status_text += "\n[dim]Next: restore the missing module sources (see the issues above)[/dim]"
+        elif lost:  # the rebuild comes first; it is spelled out in the issues above
             status_text += "\n[dim]Next: rebuild your modules (see the issues above)[/dim]"
         elif step:
             status_text += f"\n[dim]Next: {step}[/dim]"
