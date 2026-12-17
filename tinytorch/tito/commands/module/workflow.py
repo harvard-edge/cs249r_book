@@ -415,7 +415,7 @@ class ModuleWorkflowCommand(BaseCommand):
             table.add_column("Name", style="white")
 
             for prereq_num in missing:
-                table.add_row(prereq_num, module_mapping[prereq_num])
+                table.add_row(prereq_num, module_mapping.get(prereq_num, "(source folder missing)"))
 
             self.console.print(table)
             self.console.print()

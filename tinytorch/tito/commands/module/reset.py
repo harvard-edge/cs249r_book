@@ -16,8 +16,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
-from ..export_utils import convert_py_to_notebook, curriculum_modules
-from ...core.modules import get_module_mapping, normalize_module_number, student_notebook_path
+from ..export_utils import convert_py_to_notebook
+from ...core.modules import (
+    curriculum_mapping, get_module_mapping, normalize_module_number, student_notebook_path,
+)
 from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
 
@@ -186,7 +188,7 @@ class ModuleResetCommand(BaseCommand):
     def _reset_all_modules(self, exercise: bool = False) -> int:
         """Reset all modules to pristine state."""
         console = self.console
-        module_mapping = get_module_mapping()
+        modules = list(curriculum_mapping().values())
         tier = "student" if exercise else None
 
         console.print()
@@ -194,7 +196,7 @@ class ModuleResetCommand(BaseCommand):
             Panel(
                 f"[bold red]⚠️  RESET ALL MODULES[/bold red]\n\n"
                 f"This will:\n"
-                f"  • Reset ALL {len(module_mapping)} modules to pristine state\n"
+                f"  • Reset ALL {len(modules)} modules to pristine state\n"
                 f"  • Clear all progress tracking\n"
                 f"  • Recreate all notebooks from source\n\n"
                 f"[dim]This is like a fresh install.[/dim]",
@@ -205,7 +207,6 @@ class ModuleResetCommand(BaseCommand):
 
         # Every module's source must be there: resetting the rest and clearing
         # progress would leave a module recorded nowhere but still edited.
-        modules = curriculum_modules()
         missing = [name for name in modules if not (self.config.project_root / "src" / name).is_dir()]
         if missing:
             console.print(f"[red]❌ Module sources are missing ({', '.join('src/' + m for m in missing)}); "

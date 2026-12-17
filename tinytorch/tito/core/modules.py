@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Dict, Optional, Tuple
 
 
 @dataclass
@@ -67,6 +67,18 @@ def student_notebook_path(project_root: Path, module_name: str) -> Path:
     """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
     short_name = module_name.split("_", 1)[-1]
     return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
+def curriculum_mapping() -> Dict[str, str]:
+    """The curriculum's 20 modules, {"01": "01_tensor", ..., "20": "20_capstone"}.
+
+    Fixed by the exporter's SOURCE_MAPPINGS, not read from src/: a progress
+    record, a prerequisite check or a reset must not change meaning because a
+    src/ folder is missing. get_module_mapping() is what is on disk now.
+    """
+    from ..commands.export_utils import SOURCE_MAPPINGS  # lazy: avoid an import cycle
+    names = sorted({Path(source).parent.name for source in SOURCE_MAPPINGS.values()})
+    return {name.split("_", 1)[0]: name for name in names}
 
 
 def get_module_mapping() -> Dict[str, str]:

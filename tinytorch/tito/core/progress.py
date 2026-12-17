@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
 
-from .modules import get_module_mapping, student_notebook_path
+from .modules import curriculum_mapping, student_notebook_path
 
 PROGRESS_FILE = Path(".tito") / "progress.json"
 _ID_LISTS = ("started_modules", "completed_modules")
@@ -46,12 +46,13 @@ def module_id(entry) -> Optional[str]:
     if not (prefix.isascii() and prefix.isdigit() and len(prefix) <= 3):
         return None
     candidate = f"{int(prefix):02d}"
-    return candidate if candidate in get_module_mapping() else None
+    # The curriculum's modules, not src/'s: a missing folder must not erase progress.
+    return candidate if candidate in curriculum_mapping() else None
 
 
 def missing_prerequisites(mid: str, completed) -> list:
     """The modules before `mid` that are not complete yet: each module needs every earlier one."""
-    return [m for m in sorted(get_module_mapping()) if m < mid and m not in completed]
+    return [m for m in sorted(curriculum_mapping()) if m < mid and m not in completed]
 
 
 def rebuild_order(targets, completed) -> list:
@@ -67,7 +68,7 @@ def rebuild_order(targets, completed) -> list:
 
 def complete_command(project_root: Path, mid: str) -> str:
     """How to complete a module from where the student is: start it first if its notebook is gone."""
-    if student_notebook_path(project_root, get_module_mapping()[mid]).exists():
+    if student_notebook_path(project_root, curriculum_mapping()[mid]).exists():
         return f"tito module complete {mid}"
     return f"tito module start {mid}, then tito module complete {mid}"
 
@@ -79,7 +80,7 @@ def next_step(project_root: Path, record: dict) -> Optional[str]:
     complete it if the student started it, else start it.
     """
     completed = record["completed_modules"]
-    first_open = next((m for m in sorted(get_module_mapping()) if m not in completed), None)
+    first_open = next((m for m in sorted(curriculum_mapping()) if m not in completed), None)
     if first_open is None:
         return None
     if first_open in record["started_modules"] or first_open == record["last_worked"]:
