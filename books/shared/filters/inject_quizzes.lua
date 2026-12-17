@@ -14,8 +14,8 @@
 -- dropped from the output.
 --
 -- The filter reads question_type, question, choices, answer, and
--- learning_objective. Other fields in the JSON (rationale, prerequisites,
--- metadata) are for tooling and never reach the page.
+-- learning_objective. Other fields in the JSON (prerequisites, metadata) are
+-- for tooling and never reach the page.
 
 local json  = require("pandoc.json")
 local utils = pandoc.utils
