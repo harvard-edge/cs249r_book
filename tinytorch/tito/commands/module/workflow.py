@@ -651,8 +651,7 @@ class ModuleWorkflowCommand(BaseCommand):
             last_worked = self.get_last_worked_module()
             if not last_worked or not self.is_module_started(last_worked):
                 self.console.print("[yellow]⚠️  No module to resume[/yellow]")
-                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
-                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
+                self._print_next_step()
                 return 1
             module_number = last_worked
 
@@ -669,9 +668,8 @@ class ModuleWorkflowCommand(BaseCommand):
         # Check if module was started
         if not self.is_module_started(normalized):
             if normalized in self.get_progress_data()['completed_modules']:
-                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
                 self.console.print(f"[green]✅ Module {normalized} is already complete[/green]")
-                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
+                self._print_next_step()
                 return 0
             self.console.print(f"[yellow]⚠️  Module {normalized} not started yet[/yellow]")
             self.console.print(f"💡 Start with: [bold cyan]tito module start {normalized}[/bold cyan]")
@@ -959,10 +957,9 @@ class ModuleWorkflowCommand(BaseCommand):
         # If no module specified, complete current/last worked
         if not module_number:
             last_worked = self.get_last_worked_module()
-            if not last_worked:
+            if not last_worked or not self.is_module_started(last_worked):
                 self.console.print("[yellow]⚠️  No module to complete[/yellow]")
-                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
-                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
+                self._print_next_step()
                 return 1
             module_number = last_worked
 
@@ -1028,15 +1025,15 @@ class ModuleWorkflowCommand(BaseCommand):
             celebration_text.append("Use it from Python:\n", style="bold")
             celebration_text.append(f"  >>> {import_hint}\n\n", style="cyan")
 
-        # Next module suggestion
-        next_num = f"{int(normalized) + 1:02d}"
-        if next_num in module_mapping:
-            next_module = module_mapping[next_num]
-            next_name = next_module.split('_', 1)[1].title()
+        # What to do next: the first module not complete (after revisiting an
+        # earlier module, the one after it may already be done).
+        step = next_step(self.config.project_root, self.get_progress_data())
+        if step:
+            next_name = module_mapping.get(step.split()[-1], "").split('_', 1)[-1].title()
             celebration_text.append("💡 Next: ", style="")
-            celebration_text.append(f"tito module start {next_num}", style="bold cyan")
-            celebration_text.append("\n", style="")
-            celebration_text.append(f"         Build {next_name}", style="dim")
+            celebration_text.append(step, style="bold cyan")
+            if next_name:
+                celebration_text.append(f"\n         Build {next_name}", style="dim")
 
         self.console.print(Panel(
             celebration_text,
@@ -1724,6 +1721,11 @@ class ModuleWorkflowCommand(BaseCommand):
         progress = self.get_progress_data()
         progress['last_worked'] = module_number
         self.save_progress_data(progress)
+
+    def _print_next_step(self) -> None:
+        """The shared 'what to do now' hint (status and health give the same one)."""
+        step = next_step(self.config.project_root, self.get_progress_data())
+        self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
 
     def get_last_worked_module(self) -> Optional[str]:
         """Get the last worked module."""
