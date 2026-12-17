@@ -7,12 +7,16 @@ cells into the plain Python that Jupyter runs. `tito module complete` uses them
 for its syntax and test-contract checks, and to build the code it sends to the
 runner below.
 
-As a child process (`python notebook_runner.py NOTEBOOK TESTS_JSON`, with the
-code on stdin), `main` runs that code once with a stand-in for IPython's
-get_ipython(). The exit code is the verdict: 0 only when the code ran to the
-end and every required test ran. Anything raised, even sys.exit(0) in student
-code, exits 1 after one `❌ <test>: <error> at `<line>`` line on its own line,
-which tito shows as the reason.
+As a child process (`python notebook_runner.py NOTEBOOK TESTS_JSON VERDICT`,
+with the code on stdin), `main` runs that code once with a stand-in for
+IPython's get_ipython(), then writes its verdict as JSON to the file VERDICT:
+{"ok": true} only when the code ran to the end and every required test ran,
+else {"ok": false, "test": ..., "error": ...}. The verdict travels in its own
+file because the notebook owns stdout: a student (or TinyTorch's own error
+messages) can print anything there, and code that kills the process early
+(os._exit(0)) leaves no verdict at all, which tito treats as a failure.
+Anything raised, even sys.exit(0), exits 1. stdout also gets one
+`❌ <test>: <error>` line, for a person reading the output.
 
 It is a separate process so that student code (sys.exit, a runaway loop under
 a timeout, global state) cannot affect tito. The child imports only the
@@ -149,8 +153,8 @@ def _timeit_statement(line: str) -> str:
         line, TIMEIT_OPTIONS, posix=False, strict=False, preserve_non_opts=True)[1]
 
 
-def _failure_line(exc: BaseException, run: _NotebookRun) -> str:
-    """`❌ <test>: <error> at `<line>`` for the parent to show (see _parse_test_output)."""
+def _describe_failure(exc: BaseException, run: _NotebookRun) -> tuple:
+    """(test, error): the test it happened in (or "notebook code") and `<error> at `<line>``."""
     import traceback
 
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if run.is_ours(f.filename)]
@@ -163,12 +167,22 @@ def _failure_line(exc: BaseException, run: _NotebookRun) -> str:
     else:
         reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     where = f" at `{line}`" if line else ""
+    return test or "notebook code", f"{reason}{where}"
+
+
+def _finish(verdict_file: Path, test: str = None, error: str = None) -> None:
+    """Write the verdict and exit: 0 with no error, else 1 after a ❌ line on stdout."""
+    verdict = {"ok": True} if error is None else {"ok": False, "test": test, "error": error}
+    verdict_file.write_text(json.dumps(verdict), encoding="utf-8")
+    if error is None:
+        sys.exit(0)
     # Leading newline: student output may have left the cursor mid-line (print(..., end="")).
-    return f"\n❌ {test or 'notebook code'}: {reason}{where}"
+    print(f"\n❌ {test}: {error}", flush=True)
+    sys.exit(1)  # never re-raise student exceptions: SystemExit(0) would exit 0
 
 
 def main(argv: list) -> None:
-    notebook, required_tests = Path(argv[1]), set(json.loads(argv[2]))
+    notebook, required_tests, verdict_file = Path(argv[1]), set(json.loads(argv[2])), Path(argv[3])
     # The code arrives as UTF-8 bytes whatever this process's stdin encoding;
     # stdin then hits EOF, so a stray input() in the notebook can't hang the run.
     code = sys.stdin.buffer.read().decode("utf-8")
@@ -179,14 +193,14 @@ def main(argv: list) -> None:
     except BaseException as exc:  # SystemExit and KeyboardInterrupt from student code too
         sys.setprofile(None)
         import traceback
-        print(_failure_line(exc, run), flush=True)
-        traceback.print_exc()
-        sys.exit(1)  # never re-raise: SystemExit(0) would exit 0 and pass the module
+        traceback.print_exc()  # the full traceback, on stderr
+        _finish(verdict_file, *_describe_failure(exc, run))
     sys.setprofile(None)
     missing = required_tests - run.called
     if missing:
-        print(f"\n❌ notebook code: Required inline tests did not run: {', '.join(sorted(missing))}", flush=True)
-        sys.exit(1)
+        _finish(verdict_file, "notebook code",
+                "Required inline tests did not run: " + ", ".join(sorted(missing)))
+    _finish(verdict_file)
 
 
 if __name__ == "__main__":

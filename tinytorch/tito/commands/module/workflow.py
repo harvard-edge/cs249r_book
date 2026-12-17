@@ -1284,9 +1284,13 @@ class ModuleWorkflowCommand(BaseCommand):
         env['PYTHONIOENCODING'] = 'utf-8'
 
         import json
-        # The runner (tito/core/notebook_runner.py) runs the notebook's code, sent on stdin.
+        import tempfile
+        # The runner (tito/core/notebook_runner.py) runs the notebook's code, sent
+        # on stdin, and writes its verdict to a file of its own (see its docstring).
+        verdict_dir = tempfile.TemporaryDirectory(prefix="tito-verdict-")
+        verdict_file = Path(verdict_dir.name) / "verdict.json"
         cmd = [sys.executable, notebook_runner.__file__,
-               str(notebook_path.absolute()), json.dumps(contract["tests"])]
+               str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
 
         # Bound notebook execution just as the standalone module-test command did.
         try:
@@ -1302,6 +1306,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 timeout=300,
             )
         except subprocess.TimeoutExpired:
+            verdict_dir.cleanup()
             error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
             if verbose:
                 self.console.print(f"[red]❌ {error}[/red]")
@@ -1309,8 +1314,13 @@ class ModuleWorkflowCommand(BaseCommand):
                     'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
                     'returncode': 1}
 
-        # Parse output to extract individual test results
-        tests_run = self._parse_test_output(result.stdout, result.stderr, result.returncode)
+        try:
+            verdict = json.loads(verdict_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            verdict = None  # the process died before writing one (os._exit, a crash)
+        finally:
+            verdict_dir.cleanup()
+        tests_run = self._inline_test_results(result, verdict)
 
         if verbose:
             self._print_test_results(tests_run)
@@ -1428,70 +1438,30 @@ class ModuleWorkflowCommand(BaseCommand):
                     if error_line.strip():
                         self.console.print(f"      [dim red]{escape(error_line.strip())}[/dim red]")
 
-    def _parse_test_output(self, stdout: str, stderr: str, returncode: int) -> list:
-        """
-        Parse inline test output to extract individual test results.
-        Looks for patterns like:
-        - ✅ test_function_name
-        - ❌ test_function_name: AssertionError
+    def _inline_test_results(self, result, verdict: Optional[dict]) -> list:
+        """The notebook's test results, for counting and display.
+
+        Only the runner's verdict file certifies the module. The ✅ lines the
+        tests print on stdout are listed as passed, for display; stdout is never
+        read for failures, because the notebook can print anything there (even
+        TinyTorch's own "❌ ..." error messages in a handled exception).
         """
         tests = []
-        lines = stdout.split('\n')
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if line.startswith('✅'):
+                tests.append({'name': line[1:].split(':', 1)[0].strip(), 'passed': True, 'error': None})
 
-        for line in lines:
-            line_stripped = line.strip()
-            # Look for test result markers
-            if line_stripped.startswith('✅') or line_stripped.startswith('❌'):
-                passed = line_stripped.startswith('✅')
-                # Extract test name and error
-                if ':' in line_stripped:
-                    parts = line_stripped.split(':', 1)
-                    name = parts[0][2:].strip()  # Remove emoji
-                    error = parts[1].strip() if len(parts) > 1 else None
-                else:
-                    name = line_stripped[2:].strip()  # Remove emoji
-                    error = None
-
-                tests.append({
-                    'name': name,
-                    'passed': passed,
-                    'error': error
-                })
-
-        # A crash after some tests printed ✅ still fails the run. When the
-        # runner already named the failing test, that line is the message.
-        if tests and returncode != 0 and all(t['passed'] for t in tests):
-            error_msg = stderr.strip() if stderr.strip() else stdout.strip()
-            tests.append({
-                'name': 'module_execution',
-                'passed': False,
-                'error': '\n'.join(error_msg.split('\n')[-3:]) if error_msg else "Test execution failed",
-            })
-
-        # If no explicit test markers found, infer from return code
-        if not tests:
-            if returncode == 0:
-                # Tests passed (or no tests)
-                if stdout.strip() or stderr.strip():
-                    tests.append({
-                        'name': 'module_execution',
-                        'passed': True,
-                        'error': None
-                    })
-            else:
-                # Tests failed
-                # Try to extract error from stderr or stdout
-                error_msg = stderr.strip() if stderr.strip() else stdout.strip()
-                # Get just the first few lines of error
-                error_lines = error_msg.split('\n')
-                concise_error = '\n'.join(error_lines[:5]) if error_lines else "Test execution failed"
-
-                tests.append({
-                    'name': 'module_execution',
-                    'passed': False,
-                    'error': concise_error
-                })
-
+        if result.returncode == 0 and verdict == {"ok": True}:
+            return tests or [{'name': 'notebook', 'passed': True, 'error': None}]
+        if verdict and not verdict.get("ok"):
+            tests.append({'name': verdict.get("test") or "notebook code", 'passed': False,
+                          'error': verdict.get("error") or "failed"})
+        else:  # no verdict: the process ended before the runner could check the tests
+            last_lines = "\n".join(result.stderr.strip().splitlines()[-3:])
+            tests.append({'name': 'notebook code', 'passed': False,
+                          'error': f"the notebook stopped before its tests were checked "
+                                   f"(exit code {result.returncode})" + (f"\n{last_lines}" if last_lines else "")})
         return tests
 
     def _parse_pytest_output(self, stdout: str, stderr: str) -> list:
