@@ -16,7 +16,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ..base import BaseCommand
-from ..export_utils import convert_py_to_notebook
+from ..export_utils import convert_py_to_notebook, curriculum_modules
 from ...core.modules import get_module_mapping, normalize_module_number, student_notebook_path
 from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
@@ -203,10 +203,18 @@ class ModuleResetCommand(BaseCommand):
             )
         )
 
+        # Every module's source must be there: resetting the rest and clearing
+        # progress would leave a module recorded nowhere but still edited.
+        modules = curriculum_modules()
+        missing = [name for name in modules if not (self.config.project_root / "src" / name).is_dir()]
+        if missing:
+            console.print(f"[red]❌ Module sources are missing ({', '.join('src/' + m for m in missing)}); "
+                          "nothing was reset.[/red]")
+            console.print("💡 Restore them (for example: git checkout -- src), then run this again.")
+            return 1
+
         # Back up every notebook before touching any: a failed copy stops the
         # reset with nothing changed (only harmless extra backups).
-        modules = [name for _, name in sorted(module_mapping.items())
-                   if (self.config.project_root / "src" / name).exists()]
         for module_name in modules:
             if not self._back_up_notebook(module_name):
                 return 1

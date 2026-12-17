@@ -83,6 +83,11 @@ def module_export_file(module_name: str, package_dir: Path = Path("tinytorch")) 
     return None
 
 
+def curriculum_modules() -> List[str]:
+    """The 20 module folders (01_tensor ... 20_capstone), from SOURCE_MAPPINGS, not from src/."""
+    return sorted({Path(source).parent.name for source in SOURCE_MAPPINGS.values()})
+
+
 def generated_export_files(project_root: Path) -> List[Path]:
     """The generated package files that exist now: the only ones safe to delete.
 
