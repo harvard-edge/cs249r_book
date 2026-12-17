@@ -4,20 +4,23 @@ import { useState, useEffect, useMemo } from "react";
 import { Server, Terminal, AlertTriangle } from "lucide-react";
 import clsx from "clsx";
 import {
-  HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS
+  HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor
 } from "@/lib/hardware";
 import { simulate, SimConfig } from "@/lib/simulator";
 
 export default function SimulatorPage() {
   const [mounted, setMounted] = useState(false);
-  const cloudGpus = HARDWARE_SPECS.filter(h => h.tier === 'cloud');
+  // The simulator models an NVLink node, so it offers only accelerators whose
+  // own NVLink MLSysIM records; it never borrows another device's link.
+  const cloudGpus = HARDWARE_SPECS.filter(h => h.tier === 'cloud' && intraNodeLinkFor(h));
+  const defaultGpu = cloudGpus.find(h => h.name.includes('H100')) || cloudGpus[0];
 
   const [config, setConfig] = useState<SimConfig>({
     model: MODEL_CONFIGS[2], // Llama-70B
-    hardware: cloudGpus.find(h => h.name.includes('H100')) || cloudGpus[0],
+    hardware: defaultGpu,
     numGpus: 64,
     gpusPerNode: 8,
-    intraConnect: INTERCONNECTS.find(i => i.name.includes('NVLink H100'))!,
+    intraConnect: intraNodeLinkFor(defaultGpu)!,
     interConnect: INTERCONNECTS.find(i => i.name.includes('InfiniBand NDR'))!,
     batchSize: 1024,
     seqLen: 2048,
@@ -70,9 +73,8 @@ export default function SimulatorPage() {
                 value={config.hardware.name}
                 onChange={(e) => {
                   const hw = cloudGpus.find(h => h.name === e.target.value)!;
-                  // Auto-select matching NVLink
-                  const nvlink = INTERCONNECTS.find(i => i.name.includes('NVLink') && i.name.includes(hw.name.split(' ')[1])) || config.intraConnect;
-                  update({ hardware: hw, intraConnect: nvlink });
+                  // Bind the device's own NVLink by registry reference.
+                  update({ hardware: hw, intraConnect: intraNodeLinkFor(hw)! });
                 }}
                 className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-textPrimary font-mono focus:outline-none focus:border-accentBlue/50"
               >
@@ -160,7 +162,7 @@ export default function SimulatorPage() {
             {!result.fitsInMemory && (
               <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {(config.hardware.memory_gb * 0.7).toFixed(0)} GB usable
+                OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {result.usableMemoryGb.toFixed(1)} GB usable
               </div>
             )}
 
@@ -228,7 +230,7 @@ export default function SimulatorPage() {
                 {
                   label: 'Memory/GPU',
                   value: `${result.memoryPerGpu.toFixed(1)}`,
-                  unit: `/ ${config.hardware.memory_gb} GB`,
+                  unit: `/ ${result.usableMemoryGb.toFixed(1)} GB usable`,
                   color: result.fitsInMemory ? 'text-accentGreen' : 'text-accentRed',
                 },
               ].map(m => (
@@ -322,7 +324,7 @@ export default function SimulatorPage() {
                 {result.commOverheadPct <= 30 && result.pipelineBubblePct <= 15 && result.fitsInMemory && result.mfuEffective >= 30 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentGreen font-bold shrink-0">✓</span>
-                    Configuration looks healthy. MFU: {result.mfuEffective.toFixed(1)}%, Comm: {result.commOverheadPct.toFixed(0)}%, Memory: {result.memoryPerGpu.toFixed(1)}/{config.hardware.memory_gb} GB.
+                    Configuration looks healthy. MFU: {result.mfuEffective.toFixed(1)}%, Comm: {result.commOverheadPct.toFixed(0)}%, Memory: {result.memoryPerGpu.toFixed(1)}/{result.usableMemoryGb.toFixed(1)} GB usable.
                   </p>
                 )}
                 {result.clusterMtbfHours < 4 && (

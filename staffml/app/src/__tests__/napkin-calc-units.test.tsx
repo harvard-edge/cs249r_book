@@ -8,9 +8,9 @@
  *     but the calculator's input is labeled "Tokens (T)". Passing the raw
  *     field value understated training FLOPs by 1000x.
  *  2. AllReduce was fed the GPU's HBM bandwidth (H100: 3350 GB/s) instead of
- *     the interconnect it actually crosses (NVLink 900 GB/s within a node,
- *     InfiniBand NDR 50 GB/s between nodes), making the network look 4-67x
- *     faster than any real fabric.
+ *     the interconnect it actually crosses (NVLink 450 GB/s each way within
+ *     a node, InfiniBand NDR 50 GB/s between nodes), making the network look
+ *     7-67x faster than any real fabric.
  */
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';

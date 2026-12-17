@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import clsx from "clsx";
-import { HARDWARE_SPECS, INTERCONNECTS, FORMULAS } from "@/lib/hardware";
+import { HARDWARE_SPECS, INTERCONNECTS, FORMULAS, MODEL_CONFIGS } from "@/lib/hardware";
 import { GITHUB_REPO_URL } from "@/lib/env";
 
 // AllReduce crosses the interconnect, not the GPU's own HBM. Node size and
@@ -16,8 +16,13 @@ import { GITHUB_REPO_URL } from "@/lib/env";
 // estimate uses the raw link rate, so this reads ~8x slower than /simulator
 // for the same multi-node config -- an upper bound, not a contradiction.
 const GPUS_PER_NODE = 8;
+// bandwidth_gbs is the one-way rate, which is what each rank's ring transfer sees.
 const INTRA_NODE_LINK = INTERCONNECTS.find(i => i.name === 'NVLink H100')!;
 const INTER_NODE_LINK = INTERCONNECTS.find(i => i.name === 'InfiniBand NDR')!;
+
+// KV-cache defaults come from the 70B reference model in MLSysIM. Its
+// grouped-query attention stores K and V for kv_heads, not for every query head.
+const KV_DEFAULT_MODEL = MODEL_CONFIGS.find(m => m.name === 'Llama-2-70B') ?? MODEL_CONFIGS[0];
 
 type CalcMode = 'model_memory' | 'training_time' | 'allreduce' | 'ridge_point' | 'kv_cache';
 
@@ -40,9 +45,9 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
   const [numGpus, setNumGpus] = useState('64');
   const [mfu, setMfu] = useState('0.4');
   const [hwIdx, setHwIdx] = useState(0);
-  const [layers, setLayers] = useState('80');
-  const [heads, setHeads] = useState('64');
-  const [headDim, setHeadDim] = useState('128');
+  const [layers, setLayers] = useState(String(KV_DEFAULT_MODEL.layers));
+  const [kvHeads, setKvHeads] = useState(String(KV_DEFAULT_MODEL.kv_heads));
+  const [headDim, setHeadDim] = useState(String(KV_DEFAULT_MODEL.hidden_dim / KV_DEFAULT_MODEL.heads));
   const [seqLen, setSeqLen] = useState('2048');
   const batch = '1';
 
@@ -55,9 +60,9 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
     const t = parseFloat(tokensT) || 1; // trillions, per the "Tokens (T)" label
     const g = parseInt(numGpus) || 1;
     const m = parseFloat(mfu) || 0.4;
-    const l = parseInt(layers) || 80;
-    const h = parseInt(heads) || 64;
-    const hd = parseInt(headDim) || 128;
+    const l = parseInt(layers) || KV_DEFAULT_MODEL.layers;
+    const h = parseInt(kvHeads) || KV_DEFAULT_MODEL.kv_heads;
+    const hd = parseInt(headDim) || KV_DEFAULT_MODEL.hidden_dim / KV_DEFAULT_MODEL.heads;
     const s = parseInt(seqLen) || 2048;
     const b = parseInt(batch) || 1;
 
@@ -95,7 +100,7 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
         const cache = FORMULAS.kv_cache_mb(l, h, hd, s, b, bpp);
         return {
           result: `${cache.toFixed(0)} MB`,
-          detail: `2 × ${l} layers × ${h} heads × ${hd}d × ${s} seq × ${b} batch × ${bpp}B`,
+          detail: `2 × ${l} layers × ${h} KV heads × ${hd}d × ${s} seq × ${b} batch × ${bpp}B`,
         };
       }
     }
@@ -180,8 +185,8 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
                     className="flex-1 bg-background border border-border rounded px-2 py-1 text-xs font-mono text-textPrimary focus:outline-none focus:border-accentBlue/50" />
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-[9px] text-textTertiary w-16">Heads</label>
-                  <input value={heads} onChange={e => setHeads(e.target.value)}
+                  <label className="text-[9px] text-textTertiary w-16">KV heads</label>
+                  <input value={kvHeads} onChange={e => setKvHeads(e.target.value)}
                     className="flex-1 bg-background border border-border rounded px-2 py-1 text-xs font-mono text-textPrimary focus:outline-none focus:border-accentBlue/50" />
                 </div>
                 <div className="flex items-center gap-2">

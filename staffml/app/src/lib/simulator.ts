@@ -1,13 +1,17 @@
 import {
-  FORMULAS, ModelConfig, HardwareSpec, InterconnectSpec
+  FORMULAS, ModelConfig, HardwareSpec, InterconnectSpec, GPU_MTBF_HOURS, CHECKPOINT_STORAGE
 } from "./hardware";
+
+// Share of device memory the simulator treats as available to the job; the
+// rest is left for the framework, allocator fragmentation, and buffers.
+export const USABLE_MEMORY_FRACTION = 0.8;
 
 export interface SimConfig {
   model: ModelConfig;
   hardware: HardwareSpec;
   numGpus: number;
   gpusPerNode: number;
-  intraConnect: InterconnectSpec; // within node (NVLink)
+  intraConnect: InterconnectSpec; // within node: the selected device's own NVLink
   interConnect: InterconnectSpec; // between nodes (InfiniBand)
   batchSize: number;
   seqLen: number;
@@ -20,7 +24,8 @@ export interface SimConfig {
 export interface SimResult {
   // Memory
   modelMemoryGb: number;
-  memoryPerGpu: number; // total: params + optimizer + activations
+  memoryPerGpu: number; // total: params + optimizer + activations (decimal GB)
+  usableMemoryGb: number; // USABLE_MEMORY_FRACTION of device capacity (decimal GB)
   fitsInMemory: boolean;
   tpCrossesNodes: boolean;
   // Compute
@@ -40,6 +45,7 @@ export interface SimResult {
   // Reliability
   clusterMtbfHours: number;
   checkpointSizeGb: number;
+  checkpointWriteGbs: number;
   checkpointIntervalMin: number;
   // Time to train
   trainingTimeDays: number;
@@ -67,7 +73,10 @@ export function simulate(config: SimConfig): SimResult {
   const activationMemoryGb = (10 * model.layers * (batchSize / dpDegree) * seqLen * model.hidden_dim) / (tpDegree * 1e9);
   const totalMemoryPerGpu = (modelMemoryGb + optimizerMemoryGb) / (tpDegree * ppDegree) + activationMemoryGb;
   const memoryPerGpu = totalMemoryPerGpu;
-  const fitsInMemory = memoryPerGpu < hardware.memory_gb * 0.8; // 80% usable
+  // Compare in decimal GB: memory_gb carries the vendor's GiB label, so use the
+  // exact byte count.
+  const usableMemoryGb = (hardware.memory_bytes / 1e9) * USABLE_MEMORY_FRACTION;
+  const fitsInMemory = memoryPerGpu < usableMemoryGb;
 
   // Compute (forward + backward)
   const tokensPerIter = batchSize * seqLen;
@@ -118,13 +127,19 @@ export function simulate(config: SimConfig): SimResult {
   const actualFlops = flopsPerIter / (iterTimeMs / 1000);
   const mfuEffective = (actualFlops / peakFlops) * 100;
 
-  // Reliability
-  const gpuMtbfHours = 10000; // typical GPU MTBF
-  const clusterMtbfHours = FORMULAS.cluster_mtbf_hours(numGpus, gpuMtbfHours);
+  // Reliability: per-GPU MTBF from MLSysIM (Scenarios.GpuFailureLadder).
+  const clusterMtbfHours = FORMULAS.cluster_mtbf_hours(numGpus, GPU_MTBF_HOURS);
   const checkpointSizeGb = FORMULAS.checkpoint_size_gb(model.params_b);
-  const checkpointTimeMins = (checkpointSizeGb / (effectiveBandwidth * 0.5)) / 60; // assume 50% bandwidth
+  // A checkpoint goes to storage, not across the training fabric: every node
+  // writes its shard to local NVMe staging, and the durable store caps the
+  // fleet-wide rate (Systems.Storage.Production2KCheckpointPath).
+  const checkpointWriteGbs = Math.min(
+    numNodes * CHECKPOINT_STORAGE.local_stage_per_node_gbs,
+    CHECKPOINT_STORAGE.durable_write_gbs,
+  );
+  const checkpointTimeMins = (checkpointSizeGb / checkpointWriteGbs) / 60;
   const checkpointIntervalMin = FORMULAS.young_daly_checkpoint_interval_min(
-    Math.max(checkpointTimeMins, 0.5), clusterMtbfHours * 60
+    checkpointTimeMins, clusterMtbfHours * 60
   );
 
   // Training time (assume 1T tokens). training_flops() takes tokens_b in
@@ -135,12 +150,12 @@ export function simulate(config: SimConfig): SimResult {
   const trainingTimeDays = totalFlops / (actualFlops * 86400);
 
   return {
-    modelMemoryGb, memoryPerGpu, fitsInMemory, tpCrossesNodes,
+    modelMemoryGb, memoryPerGpu, usableMemoryGb, fitsInMemory, tpCrossesNodes,
     flopsPerIter, computeTimeMs,
     dpDegree, gradientSizeGb, allreduceTimeMs, commOverheadPct,
     pipelineBubblePct,
     iterTimeMs, tokensPerSec, mfuEffective,
-    clusterMtbfHours, checkpointSizeGb, checkpointIntervalMin,
+    clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,
   };
 }

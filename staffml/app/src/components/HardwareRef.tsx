@@ -77,7 +77,9 @@ export default function HardwareRef({ defaultOpen = false }: { defaultOpen?: boo
                 <div key={ic.name} className="flex items-center justify-between text-[11px] font-mono py-1 border-b border-border/50 last:border-0">
                   <span className="text-textPrimary">{ic.name}</span>
                   <div className="flex items-center gap-3 text-textSecondary">
-                    <span>{ic.bandwidth_gbs} GB/s</span>
+                    <span title={ic.quoted_as === 'bidirectional_total' ? `${ic.quoted_gbs} GB/s both directions combined` : undefined}>
+                      {ic.bandwidth_gbs} GB/s each way
+                    </span>
                     <span>{ic.latency_us} µs</span>
                   </div>
                 </div>
