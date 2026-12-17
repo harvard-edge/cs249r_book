@@ -3196,8 +3196,10 @@ Where that cliff sits depends first on how the target number format partitions i
 # │          @sec-model-compression-numerical-format-comparison-8fa2.
 # │
 # │ Goal:    Give FP8 a registry-backed peak-rate entry on the H100.
-# │ Show:    FP8 and INT8 peak rates relative to the dense FP16 peak.
-# │ How:     Ratio of H100 precision_flops entries.
+# │ Show:    FP8 and INT8 peak rates relative to the dense FP16 peak; the
+# │          Ampere (A100) FP16-over-TF32 and TF32-over-FP32 peak ratios in
+# │          the FP16 and TF32 rows.
+# │ How:     Ratio of H100 and A100 precision_flops entries.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import FLOAT_FORMAT_BITS
@@ -3213,33 +3215,39 @@ class FormatThroughput:
     fp8_rate = rates["fp8"]
     int8_rate = rates["int8"]
     fp16_bits = FLOAT_FORMAT_BITS["fp16"]  # (exponent, fraction) bits
+    a100_rates = Hardware.Cloud.A100.compute.precision_flops  # NVIDIA Ampere Tensor Cores
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp8_over_fp16 = (fp8_rate / fp16_rate).to("").magnitude
     fp8_over_int8 = fp8_rate.to(TFLOPs / second).magnitude / int8_rate.to(TOPS).magnitude
     fp16_max = calc_float_range(*fp16_bits)[0]
+    a100_fp16_over_tf32 = (a100_rates["fp16_dense"] / a100_rates["tf32"]).to("").magnitude
+    a100_tf32_over_fp32 = (a100_rates["tf32"] / a100_rates["fp32"]).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < fp8_over_fp16 < 2.1, f"Prose says FP8 peak is about 2x dense FP16 on the H100, got {fp8_over_fp16:.2f}x.")
     check(abs(fp8_over_int8 - 1) < 0.01, "Prose says FP8 and INT8 share one peak rate on the H100.")
+    check(abs(a100_fp16_over_tf32 - 2) < 0.01, f"@tbl-numerics says Ampere FP16 is twice the TF32 peak, got {a100_fp16_over_tf32:.2f}x.")
+    check(abs(a100_tf32_over_fp32 - 8) < 0.01, f"@tbl-numerics says TF32 is up to 8x FP32 peak on Ampere, got {a100_tf32_over_fp32:.2f}x.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp8_over_fp16_mult_str = fmt_multiple(round(fp8_over_fp16), precision=0, commas=False)
     fp16_max_str = fmt(fp16_max, precision=0, commas=True)
+    a100_tf32_over_fp32_mult_str = fmt_multiple(round(a100_tf32_over_fp32), precision=0, commas=False)
 ```
 
 Cutting a tensor from 32 bits to 16 or 8 bits can still overflow on large activation outliers if the format lacks exponent range, or stall in software unpacking if the target processor lacks a native datapath for that bit width. How a format divides its bits between exponent range and fraction precision decides which values survive conversion, and whether the silicon provides a matching execution unit decides whether narrower values run any faster. Because neither property follows from bit count alone, selecting a numerical format requires balancing dynamic range and hardware execution support against memory traffic rather than minimizing bit width blindly. The formats commonly deployed across accelerator architectures differ in raw storage, peak arithmetic rate, and hardware support, each measured against standard 32-bit floating point (FP32) (@tbl-numerics).
 
-| **Precision Format**             | **Bit-Width** | **Storage Reduction (vs. FP32)** |                            **Compute Speed (vs. FP32)**                            |         **Power Effect**         | **Use Cases**                                               |
-|:---------------------------------|:-------------:|:--------------------------------:|:----------------------------------------------------------------------------------:|:--------------------------------:|:------------------------------------------------------------|
-| **FP32**                         |     32-bit    |       Baseline (1$\times$)       |                                Baseline (1$\times$)                                |             Baseline             | Training & inference (general-purpose)                      |
-| **FP16**                         |     16-bit    |        2$\times$ smaller         |       Hardware-dependent; on NVIDIA Ampere Tensor Cores, twice the TF32 peak       | Hardware- and workload-dependent | Accelerated training, inference (NVIDIA Tensor Cores, TPUs) |
-| **BF16 (Brain Floating Point)**  |     16-bit    |        2$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Training on TPUs, transformer-based models                  |
-| **TF32 (TensorFloat-32)**        |     19-bit    |      None (stored as FP32)       |                 Up to 8$\times$ peak on NVIDIA Ampere Tensor Cores                 | Hardware- and workload-dependent | Training on NVIDIA GPUs                                     |
-| **FP8 (E4M3, E5M2)**             |     8-bit     |        4$\times$ smaller         | `{python} FormatThroughput.fp8_over_fp16_mult_str` the dense FP16 peak on the H100 | Hardware- and workload-dependent | Inference and training on recent data-center accelerators   |
-| **INT8 (8-bit Integer)**         |     8-bit     |        4$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Quantized inference (Edge AI, mobile AI, NPUs)              |
-| **INT4 (4-bit Integer)**         |     4-bit     |        8$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Ultra-low-power AI, experimental quantization               |
-| **Binary/Ternary (1-bit/2-bit)** |    1–2-bit    |      16--32$\times$ smaller      |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Extreme efficiency (binary/ternary neural networks)         |
+| **Precision Format**             | **Bit-Width** | **Storage Reduction (vs. FP32)** |                                    **Compute Speed (vs. FP32)**                                   |         **Power Effect**         | **Use Cases**                                               |
+|:---------------------------------|:-------------:|:--------------------------------:|:-------------------------------------------------------------------------------------------------:|:--------------------------------:|:------------------------------------------------------------|
+| **FP32**                         |     32-bit    |       Baseline (1$\times$)       |                                        Baseline (1$\times$)                                       |             Baseline             | Training & inference (general-purpose)                      |
+| **FP16**                         |     16-bit    |        2$\times$ smaller         |               Hardware-dependent; on NVIDIA Ampere Tensor Cores, twice the TF32 peak              | Hardware- and workload-dependent | Accelerated training, inference (NVIDIA Tensor Cores, TPUs) |
+| **BF16 (Brain Floating Point)**  |     16-bit    |        2$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Training on TPUs, transformer-based models                  |
+| **TF32 (TensorFloat-32)**        |     19-bit    |      None (stored as FP32)       | Up to `{python} FormatThroughput.a100_tf32_over_fp32_mult_str` peak on NVIDIA Ampere Tensor Cores | Hardware- and workload-dependent | Training on NVIDIA GPUs                                     |
+| **FP8 (E4M3, E5M2)**             |     8-bit     |        4$\times$ smaller         |         `{python} FormatThroughput.fp8_over_fp16_mult_str` the dense FP16 peak on the H100        | Hardware- and workload-dependent | Inference and training on recent data-center accelerators   |
+| **INT8 (8-bit Integer)**         |     8-bit     |        4$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Quantized inference (Edge AI, mobile AI, NPUs)              |
+| **INT4 (4-bit Integer)**         |     4-bit     |        8$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Ultra-low-power AI, experimental quantization               |
+| **Binary/Ternary (1-bit/2-bit)** |    1–2-bit    |      16--32$\times$ smaller      |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Extreme efficiency (binary/ternary neural networks)         |
 
 : **Numerical Precision Formats**: Storage ratios reflect raw value width; compute speed and power effects depend on hardware support and workload behavior. {#tbl-numerics tbl-colwidths="[15,12,13,18,18,24]"}
 
@@ -5045,7 +5053,7 @@ class GPT2DecodeQuantization:
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ LITERT CNN INT8 STORAGE AND CPU LATENCY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Lead-in paragraph to @fig-quantization-impact.
+# │ Context: Lead-in paragraph to @fig-quantization-impact and its caption.
 # │
 # │ Goal: Quantify measured serialized FlatBuffer size reduction (~4x) vs
 # │       architecture-dependent ARM CPU speedup (1.6x–2.1x) on Google Pixel 2.
@@ -5071,6 +5079,7 @@ class IllustrativeInt8Storage:
     size_cuts = [r["size_fp32_mb"] / r["size_quant_mb"] for r in int8_rows]
     qat_speedups = [r["latency_fp32_ms"] / r["latency_qat_ms"] for r in int8_rows]
     min_speedup, max_speedup = min(qat_speedups), max(qat_speedups)
+    min_size_cut, max_size_cut = min(size_cuts), max(size_cuts)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(int8_rows) == 3, "Three CNNs have full-integer INT8 QAT benchmarks in LiteRT Table 1.")
@@ -5083,11 +5092,13 @@ class IllustrativeInt8Storage:
     size_cut_mult_str = fmt_multiple(round(inception_size_cut), precision=0)
     min_speedup_mult_str = fmt_multiple(min_speedup, precision=1)
     max_speedup_mult_str = fmt_multiple(max_speedup, precision=1)
+    min_size_cut_mult_str = fmt_multiple(min_size_cut, precision=1)
+    max_size_cut_mult_str = fmt_multiple(max_size_cut, precision=1)
 ```
 
 Vision networks show the same split between bytes and time. Across three convolutional classifiers benchmarked in LiteRT on a single Google Pixel 2 big-core ARM CPU (MobileNet v1, MobileNet v2, and Inception v3), 8-bit quantization contracts serialized model size by about `{python} IllustrativeInt8Storage.size_cut_mult_str` (`{python} IllustrativeInt8Storage.inception_fp32_mb_str` to `{python} IllustrativeInt8Storage.inception_int8_mb_str` on Inception v3), whereas full-integer INT8 inference speedup spans `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on layer geometry and kernel efficiency (@fig-quantization-impact) [@litert2024quantization; @jacob2018].
 
-::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (3.9$\times$ to 4.0$\times$), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
+::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (`{python} IllustrativeInt8Storage.min_size_cut_mult_str` to `{python} IllustrativeInt8Storage.max_size_cut_mult_str`), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
 
 ```{python}
 #| echo: false
@@ -6810,6 +6821,7 @@ class ResNet50Int8Metrics:
     calibration_error_fp32 = profile_case.float_calibration_error_pct
     calibration_error_int8 = profile_case.int_calibration_error_pct
     top1_limit = profile_case.top1_limit_pct
+    calibration_error_limit = profile_case.calibration_error_limit_pct
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Batch-one latency: compiled engine, FP32 math on TF32 Tensor Cores vs INT8.
@@ -6840,6 +6852,7 @@ class ResNet50Int8Metrics:
         profile_case.passes_top1 and not profile_case.passes_calibration,
         "Prose says the INT8 candidate passes the accuracy limit and fails the calibration limit.",
     )
+    check(calibration_error_limit == 3.0, f"Prose says no more than 3.0 percent calibration error, got {calibration_error_limit}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_top1_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='symbol')

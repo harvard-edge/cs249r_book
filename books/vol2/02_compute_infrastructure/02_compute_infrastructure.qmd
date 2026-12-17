@@ -616,28 +616,41 @@ Each generation thus targeted the bottleneck its predecessor exposed. Volta adde
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ V100 TABLE RECAP
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: V100 row and caption of @tbl-gpu-evolution.
+# │ Context: V100 row and caption of @tbl-gpu-evolution, and the V100-to-B200
+# │          growth multiples in the paragraph after it.
 # │ Goal:    Plumb the V100 (Volta, 2017) reference specifications for the GPU
 # │          evolution table.
-# │ Show:    The V100's dense FP16 peak, TDP, and NVLink bandwidth.
-# │ How:     Read Hardware.Cloud.V100 and format its registry fields.
+# │ Show:    The V100's dense FP16 peak, TDP, and NVLink bandwidth; the
+# │          A100-to-H100 NVLink step; V100-to-B200 compute, bandwidth, and TDP
+# │          growth multiples.
+# │ How:     Read Hardware.Cloud.V100 and format its registry fields; divide
+# │          the later generations' registry values by the earlier ones.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate, fmt_power
+from mlsysim.fmt import check, fmt_bandwidth, fmt_flop_rate, fmt_multiple, fmt_power
 
 class V100TableRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_v100 = Hardware.Cloud.V100
+    h_b200 = Hardware.Cloud.B200
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
+    a100_to_h100_nvlink = (Hardware.Cloud.H100.nvlink.bandwidth / Hardware.Cloud.A100.nvlink.bandwidth).to("").magnitude
+    compute_growth = (h_b200.compute.peak_flops / h_v100.compute.peak_flops).to("").magnitude
+    bandwidth_growth = (h_b200.memory.bandwidth / h_v100.memory.bandwidth).to("").magnitude
+    tdp_growth = (h_b200.tdp / h_v100.tdp).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(abs(a100_to_h100_nvlink - 1.5) < 0.05, f"Caption: smaller A100-to-H100 NVLink step than the doublings, got {a100_to_h100_nvlink:.2f}x")
+    check(compute_growth > bandwidth_growth > tdp_growth, "Compute should outgrow bandwidth, which should outgrow TDP")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flops_fp16_tflop_per_s_str = fmt_flop_rate(h_v100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
     tdp_w_str = fmt_power(h_v100.tdp, unit=watt, precision=0, commas=False)
     nvlink_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.V100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
+    a100_to_h100_nvlink_mult_str = fmt_multiple(a100_to_h100_nvlink, precision=1, commas=False)
+    compute_growth_mult_str = fmt_multiple(compute_growth, precision=0, commas=False)
+    bandwidth_growth_mult_str = fmt_multiple(bandwidth_growth, precision=1, commas=False)
+    tdp_growth_mult_str = fmt_multiple(tdp_growth, precision=1, commas=False)
 ```
 
 | **Architecture**     | **Year** |    **Key innovation**   |                         **Peak tensor**                         |                   **TDP**                    |             **NVLink BW (bidirectional)**              |
@@ -647,9 +660,9 @@ class V100TableRecap:
 | **Hopper** (H100)    |   2022   | Transformer Engine, FP8 | `{python} H100PerformanceScenario.h100_fp8_tflop_per_s_str` FP8 |        `{python} H100Specs.tdp_w_str`        |        `{python} H100Specs.nvlink_gb_per_s_str`        |
 | **Blackwell** (B200) |   2024   |    Dual-die, NVLink 5   |    `{python} B200PerformanceScenario.fp8_tflop_per_s_str` FP8   | `{python} B200PerformanceScenario.tdp_w_str` | `{python} B200PerformanceScenario.nvlink_gb_per_s_str` |
 
-: **NVIDIA GPU Architecture Evolution**: Each generation introduces architectural features targeted at the dominant ML workload pattern of its era. Efficiency rises substantially but unevenly across generations, while bidirectional NVLink bandwidth increases from `{python} V100TableRecap.nvlink_gb_per_s_str` on V100 to `{python} B200PerformanceScenario.nvlink_gb_per_s_str` on B200, with a smaller 1.5$\times$ A100-to-H100 step between the larger doubling jumps; these bidirectional totals are twice the per-direction link rates (such as the per-direction H100 figure in @fig-wafer-scale-engine). {#tbl-gpu-evolution}
+: **NVIDIA GPU Architecture Evolution**: Each generation introduces architectural features targeted at the dominant ML workload pattern of its era. Efficiency rises substantially but unevenly across generations, while bidirectional NVLink bandwidth increases from `{python} V100TableRecap.nvlink_gb_per_s_str` on V100 to `{python} B200PerformanceScenario.nvlink_gb_per_s_str` on B200, with a smaller `{python} V100TableRecap.a100_to_h100_nvlink_mult_str` A100-to-H100 step between the larger doubling jumps; these bidirectional totals are twice the per-direction link rates (such as the per-direction H100 figure in @fig-wafer-scale-engine). {#tbl-gpu-evolution}
 
-Because accelerator generations turn over faster than the facility that houses them, a data center must anticipate refresh cycles before the first rack arrives. Those generations also changed interconnect capacity and power (@tbl-gpu-evolution). From V100 to B200, dense FP16 throughput rose 18$\times$, memory bandwidth 8.9$\times$, and thermal design power (TDP) 3.3$\times$ (@fig-gpu-scaling-trends). These are growth multiples over the whole span, not annual rates, and their ratios carry the planning lesson. Each byte delivered from memory must now feed about twice as many operations, and each watt of the power allowance supplies more than five times as many peak operations. That first ratio raises the data reuse a workload needs to approach peak throughput. Even with the fivefold gain in peak operations per watt, reaching the 18$\times$ compute multiple still required raising per-device TDP by 3.3$\times$, and that higher per-device wattage multiplied by device count sets the rack load. A facility that replaces accelerators one for one to gain compute density therefore outruns both its memory delivery and its cooling envelope.
+Because accelerator generations turn over faster than the facility that houses them, a data center must anticipate refresh cycles before the first rack arrives. Those generations also changed interconnect capacity and power (@tbl-gpu-evolution). From V100 to B200, dense FP16 throughput rose `{python} V100TableRecap.compute_growth_mult_str`, memory bandwidth `{python} V100TableRecap.bandwidth_growth_mult_str`, and thermal design power (TDP) `{python} V100TableRecap.tdp_growth_mult_str` (@fig-gpu-scaling-trends). These are growth multiples over the whole span, not annual rates, and their ratios carry the planning lesson. Each byte delivered from memory must now feed about twice as many operations, and each watt of the power allowance supplies more than five times as many peak operations. That first ratio raises the data reuse a workload needs to approach peak throughput. Even with the fivefold gain in peak operations per watt, reaching the `{python} V100TableRecap.compute_growth_mult_str` compute multiple still required raising per-device TDP by `{python} V100TableRecap.tdp_growth_mult_str`, and that higher per-device wattage multiplied by device count sets the rack load. A facility that replaces accelerators one for one to gain compute density therefore outruns both its memory delivery and its cooling envelope.
 
 ::: {#fig-gpu-scaling-trends fig-env="figure" fig-pos="htb" fig-cap="**Compute, Bandwidth, and Power Scale at Three Different Rates**: Dense FP16 Tensor throughput, memory bandwidth, and thermal design power for NVIDIA data center accelerators, normalized to the V100 on a log scale, where the shaded gap between the compute and bandwidth lines is the growth in arithmetic intensity a kernel needs to stay compute-bound. Compute rises 18$\times$, bandwidth 8.9$\times$, and TDP 3.3$\times$, so the endpoint gains in arithmetic exceed the gains in memory bandwidth and power allowance. These are peak specifications, not measured application throughput. Specifications come from the MLSysIM hardware registry." fig-alt="Line chart on a logarithmic growth axis with points placed at their release years, V100 (2017), A100 (2020), H100 (2022), and B200 (2024), so each slope is a growth rate per year. Series are labeled directly at their right ends: dense FP16 Tensor throughput reaching 18 times, memory bandwidth 8.9 times, and dashed thermal design power 3.3 times. The region between the throughput and bandwidth lines is shaded and widens after the A100; a leader into it reads about 2 times FLOP per byte."}
 
@@ -3925,23 +3938,23 @@ These alternatives are not a ranking of vendors. They are different placements o
 
 The node's aggregate HBM must hold far more than the weights, and how that state divides across the node's memory tiers decides which parallelism strategies are possible. Consider the memory budget for training our `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_str` model. The model weights in FP16 require `{python} InfraFrontierNodeBudgetRecap.weights_gb_str`. The Adam optimizer maintains two additional values for every parameter (first and second moments) in FP32 precision, adding `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_value_str` $\times 10^9 \times 2 \times 4$ bytes = `{python} InfraFrontierNodeBudgetRecap.optimizer_gb_str`. Gradients require another `{python} InfraFrontierNodeBudgetRecap.gradients_gb_str`. This subtotal is approximately `{python} InfraFrontierNodeBudgetRecap.total_static_tb_str`, far exceeding both a single accelerator's `{python} InfraFrontierNodeBudgetRecap.gpu_hbm_gb_str` HBM and an 8-H100 node's `{python} InfraFrontierNodeBudgetRecap.node_hbm_gb_str` aggregate HBM, and it still omits two terms. Activations are the intermediate results the backward pass needs. The FP32 master weights are a full-precision copy of the parameters that the optimizer updates, kept because an update far smaller than a weight would be lost to FP16 rounding; this is the mixed-precision copy introduced with the precision formats in @sec-compute-tensor-cores.
 
-A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about 7--8$\times$ the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
-
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ TRAINING MEMORY BREAKDOWN TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory.
+# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory, and the
+# │          non-weight multiple in the paragraph before it.
 # │ Goal:    Itemize the running model's mixed-precision Adam training memory
 # │          by component.
 # │ Show:    Bytes per parameter and total size for weights, gradients, master
 # │          weights, both Adam moments, the activation range, and the total
-# │          range.
+# │          range; the non-weight state and the Adam moments as multiples of
+# │          the FP16 weights.
 # │ How:     Multiply GPT-3 parameters by FP16 or FP32 bytes per component; add
 # │          the scenario activation range.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_qty_range, fmt_range
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_multiple_range, fmt_qty_range, fmt_range
 
 class InfraFrontierNodeTableRecap:
 
@@ -3959,10 +3972,18 @@ class InfraFrontierNodeTableRecap:
     optimizer_v = optimizer_m
     total_min = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_min
     total_max = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_max
+    non_weight_min_ratio = ((total_min - weights) / weights).to("").magnitude
+    non_weight_max_ratio = ((total_max - weights) / weights).to("").magnitude
+    moments_to_weights = ((optimizer_m + optimizer_v) / weights).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(weights.to(GB).magnitude - 350) < 1, "Table lists 350 GB of FP16 weights for 175B parameters")
     check(optimizer_m > weights, "FP32 optimizer moment must exceed FP16 weights")
+    check(
+        round(non_weight_min_ratio) == 7 and round(non_weight_max_ratio) == 8,
+        f"Prose: non-weight state is about 7-8x the FP16 weights, got {non_weight_min_ratio:.2f}-{non_weight_max_ratio:.2f}",
+    )
+    check(abs(moments_to_weights - 4) < 1e-9, f"Caption: Adam moments are 4x the FP16 weights, got {moments_to_weights}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
@@ -3975,7 +3996,11 @@ class InfraFrontierNodeTableRecap:
     optimizer_v_gb_str = fmt_memory(optimizer_v, unit=GB, precision=0, commas=False)
     activation_range_gb_str = fmt_qty_range(activation_min, activation_max, GB, precision=0, commas=False)
     total_range_tb_str = fmt_qty_range(total_min, total_max, TB, precision=1, commas=False)
+    non_weight_range_mult_str = fmt_multiple_range(round(non_weight_min_ratio), round(non_weight_max_ratio), precision=0, commas=False)
+    moments_to_weights_mult_str = fmt_multiple(moments_to_weights, precision=0, commas=False)
 ```
+
+A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about `{python} InfraFrontierNodeTableRecap.non_weight_range_mult_str` the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
 
 | **Component**                            | **Precision** |                **Memory per parameter**               | **Total for `{python} InfraFrontierNodeTableRecap.frontier_params_b_str` model** |
 |:-----------------------------------------|:-------------:|:-----------------------------------------------------:|:--------------------------------------------------------------------------------:|
@@ -3987,7 +4012,7 @@ class InfraFrontierNodeTableRecap:
 | **Activations**                          |     Mixed     |                        Variable                       |          `{python} InfraFrontierNodeTableRecap.activation_range_gb_str`          |
 | **Total**                                |               |                                                       |          **`{python} InfraFrontierNodeTableRecap.total_range_tb_str`**           |
 
-: **Training Memory Breakdown for a 175B-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes 4$\times$ the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
+: **Training Memory Breakdown for a 175B-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes `{python} InfraFrontierNodeTableRecap.moments_to_weights_mult_str` the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
 
 ```{python}
 #| echo: false
@@ -6305,10 +6330,13 @@ Once a workload's binding resource is identified, the numerical precision policy
 # │          @sec-compute-infrastructure-precision-throughput-tradeoffs-49a5.
 # │ Goal:    Show how quantization shrinks the running model's weights and the
 # │          GPUs needed to hold them.
-# │ Show:    FP16, INT8, and INT4 weight sizes and the H100 HBM capacity.
+# │ Show:    FP16, INT8, and INT4 weight sizes, the H100 HBM capacity, and
+# │          the spelled-out GPU count at each precision.
 # │ How:     Size GPT-3 weights at each precision; divide by H100 HBM and round
 # │          up.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr
+
 class InfraFrontierStragglerRecap3:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.GPT3
@@ -6331,9 +6359,13 @@ class InfraFrontierStragglerRecap3:
     weights_int8_gb_str = fmt_memory(weights_int8, unit=GB, precision=0, commas=False)
     weights_int4_gb_str = fmt_memory(weights_int4, unit=GB, precision=1, commas=False)
     gpu_hbm_gb_str = fmt_memory_capacity(gpu_hbm, unit=GiB, precision=0, commas=False)
+    _words = {2: "two", 3: "three", 5: "five"}
+    gpus_fp16_word_str = MarkdownStr(_words[gpus_fp16])
+    gpus_int8_word_str = MarkdownStr(_words[gpus_int8])
+    gpus_int4_word_str = MarkdownStr(_words[gpus_int4])
 ```
 
-For inference, quantization\index{Quantization!serving economics} changes both weight storage and the possible hardware topology. Our `{python} InfraFrontierStragglerRecap3.frontier_params_b_str` model at FP16 requires `{python} InfraFrontierStragglerRecap3.weights_fp16_gb_str`, so the parameters alone span at least five `{python} InfraFrontierStragglerRecap3.gpu_hbm_gb_str` H100 GPUs. Quantizing to INT8 halves the weight payload to `{python} InfraFrontierStragglerRecap3.weights_int8_gb_str`, which fits on three GPUs, and INT4 shrinks it further to `{python} InfraFrontierStragglerRecap3.weights_int4_gb_str`, which fits on two GPUs. These are weight-only capacity bounds; quantization metadata, attention state, and workspace also need memory. Reading 4-bit rather than 16-bit weights quarters the raw payload, but it does not change physical bandwidth or guarantee a fourfold token-latency reduction. Kernel support, conversion work, other traffic, and any change in device count determine the realized gain, subject to validation of model quality.
+For inference, quantization\index{Quantization!serving economics} changes both weight storage and the possible hardware topology. Our `{python} InfraFrontierStragglerRecap3.frontier_params_b_str` model at FP16 requires `{python} InfraFrontierStragglerRecap3.weights_fp16_gb_str`, so the parameters alone span at least `{python} InfraFrontierStragglerRecap3.gpus_fp16_word_str` `{python} InfraFrontierStragglerRecap3.gpu_hbm_gb_str` H100 GPUs. Quantizing to INT8 halves the weight payload to `{python} InfraFrontierStragglerRecap3.weights_int8_gb_str`, which fits on `{python} InfraFrontierStragglerRecap3.gpus_int8_word_str` GPUs, and INT4 shrinks it further to `{python} InfraFrontierStragglerRecap3.weights_int4_gb_str`, which fits on `{python} InfraFrontierStragglerRecap3.gpus_int4_word_str` GPUs. These are weight-only capacity bounds; quantization metadata, attention state, and workspace also need memory. Reading 4-bit rather than 16-bit weights quarters the raw payload, but it does not change physical bandwidth or guarantee a fourfold token-latency reduction. Kernel support, conversion work, other traffic, and any change in device count determine the realized gain, subject to validation of model quality.
 
 ### Benchmarking accelerator performance {#sec-compute-infrastructure-benchmarking-accelerator-performance-6920}
 

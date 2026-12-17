@@ -127,7 +127,7 @@ While @eq-mem-token accounts for the raw tensor payload under dense causal atten
 # │ How: Registry geometry and capacity, FP16 storage, local runtime reserve.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_math
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_math, fmt_percent
 
 class KvGeometry:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -156,6 +156,8 @@ class KvGeometry:
     conc_short = _rs.max_requests
     conc_agent = _ra.max_requests
     conc_long = _rl.max_requests
+    context_step = ctx_agent / ctx_short  # each step up the context ladder
+    ideal_capacity_drop = 1 - 1 / context_step  # resident fit scales as 1/S
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_per_token.to(byte).magnitude == 327_680, "Registry KV geometry changed")
@@ -167,6 +169,11 @@ class KvGeometry:
     check((conc_short, conc_agent, conc_long) == (195, 48, 12), "Resident-fit bounds changed")
     check(conc_agent * kv_agent <= kv_pool < (conc_agent + 1) * kv_agent, "Floor bound must bracket pool")
     check(kv_long / kv_short == ctx_long / ctx_short, "Payload must scale linearly with retained tokens")
+    check(context_step == 4 and ctx_long / ctx_agent == context_step, "Prose: each fourfold increase in sequence length")
+    check(
+        abs((1 - conc_agent / conc_short) - ideal_capacity_drop) < 0.01 and abs((1 - conc_long / conc_agent) - ideal_capacity_drop) < 0.01,
+        "Prose: floored resident counts fall by roughly the ideal 1 - 1/4 at each step",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_name_str = MarkdownStr(_model.name)
@@ -187,6 +194,7 @@ class KvGeometry:
     conc_short_str = fmt_int(conc_short)
     conc_agent_str = fmt_int(conc_agent)
     conc_long_str = fmt_int(conc_long)
+    ideal_capacity_drop_pct_str = fmt_percent(ideal_capacity_drop, precision=0, style="prose")
     token_math = fmt_math(
         rf"\KvCacheBytesPerToken = 2 \times {n_layers} \times {n_kv_heads} \times {d_head} \times {element_size.to(byte).magnitude:g} = {bytes_per_token.to(byte).magnitude:,.0f}\;\text{{bytes/token}}"
     )
@@ -227,7 +235,7 @@ Subtracting model parameters and runtime buffers isolates the usable capacity: `
 
 : **Payload and resident fit**: Each sequence stores its own full-attention state; the calculation excludes allocator overhead and additional headroom. {#tbl-vol3-kv-payload-fit tbl-colwidths="[28,38,34]"}
 
-**Systems insight**: Resident capacity scales inversely with retained context length. Because model weights occupy a fixed memory slice regardless of context, expanding sequence length directly cannibalizes the cache pool. Each fourfold increase in sequence length (from `{python} KvGeometry.ctx_short_str` to `{python} KvGeometry.ctx_agent_str`, and onward to `{python} KvGeometry.ctx_long_str` tokens) reduces the resident sequence capacity by roughly 75 percent. Retained context length is the primary control lever governing serving capacity, and the agent runtime directly governs it. Maintaining an active working set rather than accumulating unbounded historical observations (principle \ref{pri-vol3-attention-working-set}) keeps requests operating in the high-density rows of @tbl-vol3-kv-payload-fit. These figures are raw tensor payloads; physical memory allocators, page fragmentation, and safety headroom further reduce actual capacity, while translating instantaneous resident capacity into sustainable request throughput requires analyzing sequence residence times (@sec-vol3-kv-workload-dynamics).
+**Systems insight**: Resident capacity scales inversely with retained context length. Because model weights occupy a fixed memory slice regardless of context, expanding sequence length directly cannibalizes the cache pool. Each fourfold increase in sequence length (from `{python} KvGeometry.ctx_short_str` to `{python} KvGeometry.ctx_agent_str`, and onward to `{python} KvGeometry.ctx_long_str` tokens) reduces the resident sequence capacity by roughly `{python} KvGeometry.ideal_capacity_drop_pct_str`. Retained context length is the primary control lever governing serving capacity, and the agent runtime directly governs it. Maintaining an active working set rather than accumulating unbounded historical observations (principle \ref{pri-vol3-attention-working-set}) keeps requests operating in the high-density rows of @tbl-vol3-kv-payload-fit. These figures are raw tensor payloads; physical memory allocators, page fragmentation, and safety headroom further reduce actual capacity, while translating instantaneous resident capacity into sustainable request throughput requires analyzing sequence residence times (@sec-vol3-kv-workload-dynamics).
 
 :::
 

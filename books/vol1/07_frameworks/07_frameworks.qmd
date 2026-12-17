@@ -2248,7 +2248,7 @@ A single forward pass with a seeded tangent vector $\TangentSeedVector$ evaluate
 # │          (Scenarios.Dense100kLayerJacobianFp32).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import GB, Scenarios
-from mlsysim.fmt import check, fmt_count, fmt_memory
+from mlsysim.fmt import check, fmt_count, fmt_math, fmt_memory
 
 class JacobianMemory:
     """Full Jacobian size for a 100,000-wide layer in FP32, which VJPs never materialize."""
@@ -2268,9 +2268,10 @@ class JacobianMemory:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     jacobian_gb_str = fmt_memory(jacobian_bytes, unit=GB, precision=0, commas=False)  # 40 GB
+    width_eq_math = fmt_math(f"\\FunctionInputDimension= \\FunctionOutputDimension= {format(int(width), ',').replace(',', '{,}')}")
 ```
 
-An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width $\FunctionInputDimension= \FunctionOutputDimension= 100{,}000$ has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of $10^{10}$ elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
+An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width `{python} JacobianMemory.width_eq_math` has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of $10^{10}$ elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
 
 While forward mode computes Jacobian-vector products ($\FunctionJacobian\TangentSeedVector$), reverse mode evaluates vector-Jacobian products (VJPs), $\OutputAdjointVector^T \FunctionJacobian= \sum_{j=1}^{\FunctionOutputDimension} \UpstreamGradientElement_j \, \partial \FunctionOutputElement_j / \partial \FunctionInputVector$, where the upstream gradient vector $\OutputAdjointVector= \frac{\partial \LossFunction}{\partial \FunctionOutputVector} \in \mathbb{R}^{\FunctionOutputDimension}$ has components $\UpstreamGradientElement_j = \partial \LossFunction / \partial \FunctionOutputElement_j$. Because training optimizes a single scalar loss $\LossFunction$, the backward pass only ever needs to multiply this upstream gradient vector by each local operation's derivative rule, never the `{python} JacobianMemory.jacobian_gb_str` full Jacobian matrix.
 
@@ -3865,6 +3866,10 @@ class TrainingStepDims:
     output_classes = step.output_width
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(input_features == 784 and output_classes == 10, "Listing hard-codes 784 inputs and 10 classes.")
+    check(
+        batch == 32 and hidden_units == 128,
+        "Listing and the code-span shapes (32, 784), (784, 128), (128, 10) and their backward transposes hard-code batch 32 and hidden width 128.",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_batch_str = fmt_count(batch, precision=0, commas=False)
     train_input_str = fmt_count(input_features, precision=0, commas=False)

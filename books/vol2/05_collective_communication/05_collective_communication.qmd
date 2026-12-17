@@ -1751,7 +1751,51 @@ The ideal bandwidth term approaches $2\CollectivePayloadSize/\LinkBandwidth$ whi
 
 ### The algorithm crossover point {#sec-communication-collective-operations-algorithm-crossover}
 
-Comparing the analytical cost models across these candidate schedules turns their competing startup-round and byte-transfer terms into a concrete selection boundary. Plotting the Ring, simple Tree, and Double Binary Tree cost models for a 256-GPU group on a 200 Gbps fabric, over message sizes from 1 KB to 10 GB, shows the simple Tree and Ring curves intersecting near 1 MB (@fig-allreduce-crossover). At small sizes, fewer startup rounds favor the tree schedules; at large sizes, the simple full-message Tree pays more byte-transfer time. The Double Binary Tree curve includes illustrative overhead factors, so it approaches a comparable bandwidth-dominated regime without representing a measured library result. The candidate schedules differ in their latency and bandwidth terms, in whether they reach the bandwidth lower bound, and in the constraint each one places on the group (@tbl-allreduce-comparison).
+```{python}
+#| echo: false
+#| label: allreduce-crossover-256-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING-TREE CROSSOVER FOR THE 256-GPU FIGURE CONFIGURATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-algorithm-crossover
+# │          opening paragraph, the @fig-allreduce-crossover caption, the
+# │          paragraph after the figure, and the configuration comparison after
+# │          the reference-cluster substitution.
+# │
+# │ Goal:    Locate where the modeled Ring and simple Tree AllReduce costs meet
+# │          for the figure's 256-GPU group on 200 Gbps HDR with alpha = 1 us.
+# │ Show:    The crossover message size, about 1 MB (exact 0.88 MB).
+# │ How:     Both costs are linear in M: evaluate calc_ring_allreduce_time and
+# │          calc_tree_allreduce_time at 0 and 1 byte, then solve for equal cost.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Systems
+from mlsysim.core.units import MB, byte, microsecond, second
+from mlsysim.physics import calc_ring_allreduce_time, calc_tree_allreduce_time
+from mlsysim.fmt import check, fmt_memory
+
+class AllReduceCrossover256:
+    """Ring vs simple-Tree crossover size for the @fig-allreduce-crossover configuration."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    n_gpus = 256  # figure configuration: one 256-GPU group
+    bandwidth = Systems.Fabrics.InfiniBand_HDR.bandwidth.to(byte / second)  # 200 Gbps
+    alpha = 1 * microsecond  # figure configuration: startup latency
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _ring0 = calc_ring_allreduce_time(0 * byte, n_gpus, bandwidth, alpha).to(second)
+    _ring1 = calc_ring_allreduce_time(1 * byte, n_gpus, bandwidth, alpha).to(second)
+    _tree0 = calc_tree_allreduce_time(0 * byte, n_gpus, bandwidth, alpha).to(second)
+    _tree1 = calc_tree_allreduce_time(1 * byte, n_gpus, bandwidth, alpha).to(second)
+    crossover = ((_ring0 - _tree0) / ((_tree1 - _tree0) - (_ring1 - _ring0)) * byte).to(MB)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.5 < crossover.to(MB).magnitude < 1.5, f"Prose and caption place the Ring/Tree crossover near 1 MB, got {crossover}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crossover_mb_str = fmt_memory(round(crossover.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)  # "near"/"about"
+```
+
+Comparing the analytical cost models across these candidate schedules turns their competing startup-round and byte-transfer terms into a concrete selection boundary. Plotting the Ring, simple Tree, and Double Binary Tree cost models for a 256-GPU group on a 200 Gbps fabric, over message sizes from 1 KB to 10 GB, shows the simple Tree and Ring curves intersecting near `{python} AllReduceCrossover256.crossover_mb_str` (@fig-allreduce-crossover). At small sizes, fewer startup rounds favor the tree schedules; at large sizes, the simple full-message Tree pays more byte-transfer time. The Double Binary Tree curve includes illustrative overhead factors, so it approaches a comparable bandwidth-dominated regime without representing a measured library result. The candidate schedules differ in their latency and bandwidth terms, in whether they reach the bandwidth lower bound, and in the constraint each one places on the group (@tbl-allreduce-comparison).
 
 | **Algorithm**   |                      **Latency**                       |                                    **Bandwidth**                                    | **Bandwidth optimal?** |                **Constraint**                |
 |:----------------|:------------------------------------------------------:|:-----------------------------------------------------------------------------------:|:----------------------:|:--------------------------------------------:|
@@ -1762,7 +1806,7 @@ Comparing the analytical cost models across these candidate schedules turns thei
 
 : **AllReduce Algorithm Comparison**: Each algorithm occupies a different point in the latency-bandwidth trade-off space. Ring and Butterfly achieve bandwidth optimality with different latency characteristics, while Double Binary Tree combines logarithmic depth with a near-optimal byte term. The Tree row refers to the simple full-message model, not every tree implementation. {#tbl-allreduce-comparison}
 
-::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about 1 MB the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about 1 MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
+::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about `{python} AllReduceCrossover256.crossover_mb_str` the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about 1 MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
 
 ```{python}
 #| echo: false
@@ -1904,7 +1948,7 @@ plt.close()
 
 :::
 
-The intersection near 1 MB in @fig-allreduce-crossover marks where the modeled Ring and simple Tree have equal total cost. It is an algorithm crossover, distinct from the startup-versus-transfer crossover for one message. Setting $\RingAllReduceCompletionTime = \TreeAllReduceCompletionTime$ and solving for payload $\CollectivePayloadSize$ identifies the point where Ring's lower byte cost compensates for its additional startup rounds:
+The intersection near `{python} AllReduceCrossover256.crossover_mb_str` in @fig-allreduce-crossover marks where the modeled Ring and simple Tree have equal total cost. It is an algorithm crossover, distinct from the startup-versus-transfer crossover for one message. Setting $\RingAllReduceCompletionTime = \TreeAllReduceCompletionTime$ and solving for payload $\CollectivePayloadSize$ identifies the point where Ring's lower byte cost compensates for its additional startup rounds:
 
 $$ \RingAllReduceCompletionTime = 2(\DeviceCount-1)\MessageStartupLatency+ 2\frac{\DeviceCount-1}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth} $$
 $$ \TreeAllReduceCompletionTime = 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ 2\log_2 \DeviceCount\cdot \frac{\CollectivePayloadSize}{\LinkBandwidth} $$
@@ -1974,7 +2018,7 @@ class CrossoverReference:
     )
 ```
 
-On the reference cluster, with the chapter's effective NDR $\MessageStartupLatency=$ `{python} CrossoverReference.alpha_us_str` and $\LinkBandwidth=$ `{python} CrossoverReference.beta_gb_per_s_str` across all `{python} CrossoverReference.n_ranks_str` GPUs, the estimate gives $\RingTreeCrossoverPayload \approx$ `{python} CrossoverReference.crossover_sub_math` $\approx$ `{python} CrossoverReference.crossover_mb_str`. A gradient bucket of tens of megabytes or the full model gradient therefore sits on the ring side of the crossover, while a reduction of a few hundred kilobytes sits on the tree side. The section's two other configurations change the group and the fabric, which moves the crossover. A smaller 256-GPU group on a slower 200 Gbps fabric with $\MessageStartupLatency= 1\ \MicroUnitPrefix\text{s}$ moves the curves' intersection down to about 1 MB (@fig-allreduce-crossover). A 64-GPU group on a still slower, higher-latency fabric places a 1 MB buffer almost exactly on the crossover (notebook \ref{nbk-collective-communication-ring-vs-tree-crossover}).
+On the reference cluster, with the chapter's effective NDR $\MessageStartupLatency=$ `{python} CrossoverReference.alpha_us_str` and $\LinkBandwidth=$ `{python} CrossoverReference.beta_gb_per_s_str` across all `{python} CrossoverReference.n_ranks_str` GPUs, the estimate gives $\RingTreeCrossoverPayload \approx$ `{python} CrossoverReference.crossover_sub_math` $\approx$ `{python} CrossoverReference.crossover_mb_str`. A gradient bucket of tens of megabytes or the full model gradient therefore sits on the ring side of the crossover, while a reduction of a few hundred kilobytes sits on the tree side. The section's two other configurations change the group and the fabric, which moves the crossover. A smaller 256-GPU group on a slower 200 Gbps fabric with $\MessageStartupLatency= 1\ \MicroUnitPrefix\text{s}$ moves the curves' intersection down to about `{python} AllReduceCrossover256.crossover_mb_str` (@fig-allreduce-crossover). A 64-GPU group on a still slower, higher-latency fabric places a 1 MB buffer almost exactly on the crossover (notebook \ref{nbk-collective-communication-ring-vs-tree-crossover}).
 
 This crossover separates only Ring from the simple Tree. Butterfly pays Ring's byte term with logarithmic startup rounds (@tbl-allreduce-comparison), so for a power-of-two group on a flat network the model gives Ring no win over Butterfly. Ring's case rests on what that model leaves out. Ring runs on any group size, and its exchanges stay between neighbors, whereas Butterfly's long-distance pairings can contend on shared links (@sec-communication-butterfly).
 

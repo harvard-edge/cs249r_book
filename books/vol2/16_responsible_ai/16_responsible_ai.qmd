@@ -511,6 +511,16 @@ class FairnessWorkedExample:
     tpr_b_pct_str = fmt_percent(tpr_b, precision=0, commas=False, style='prose')
     fpr_a_pct_str = fmt_percent(round(fpr_a, 2), precision=0, commas=False, style='prose')
     fpr_b_pct_str = fmt_percent(round(fpr_b, 2), precision=0, commas=False, style='prose')
+    a_approved_str = fmt(a_approved, precision=0, commas=False)
+    a_rejected_str = fmt(a_rejected, precision=0, commas=False)
+    b_approved_str = fmt(b_approved, precision=0, commas=False)
+    b_rejected_str = fmt(b_rejected, precision=0, commas=False)
+    approval_a_math = fmt_math(
+        rf"\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel) = \frac{{{fmt(a_approved, precision=0, commas=False)}}}{{{fmt(a_total, precision=0, commas=False)}}} = {_approval_a}"
+    )
+    approval_b_math = fmt_math(
+        rf"\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel) = \frac{{{fmt(b_approved, precision=0, commas=False)}}}{{{fmt(b_total, precision=0, commas=False)}}} = {_approval_b}"
+    )
 ```
 
 ::: {#nbk-responsible-ai-calculating-fairness-metrics .callout-notebook title="Calculating fairness metrics"}
@@ -519,13 +529,13 @@ class FairnessWorkedExample:
 
 **Variables**:
 
-- Group A: 70 approved (40 repaid, 30 defaulted), 30 rejected.
-- Group B: 40 approved (30 repaid, 10 defaulted), 60 rejected.
+- Group A: `{python} FairnessWorkedExample.a_approved_str` approved (40 repaid, 30 defaulted), `{python} FairnessWorkedExample.a_rejected_str` rejected.
+- Group B: `{python} FairnessWorkedExample.b_approved_str` approved (30 repaid, 10 defaulted), `{python} FairnessWorkedExample.b_rejected_str` rejected.
 
 **Math**:
 
-1. **Group A approval rate**: $\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel) = \frac{70}{100} = 0.70$.
-2. **Group B approval rate**: $\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel) = \frac{40}{100} = 0.40$.
+1. **Group A approval rate**: `{python} FairnessWorkedExample.approval_a_math`.
+2. **Group B approval rate**: `{python} FairnessWorkedExample.approval_b_math`.
 3. **Parity gap**: `{python} FairnessWorkedExample.parity_gap_math` (`{python} FairnessWorkedExample.parity_gap_pp_attr_str` gap).
 
 **Systems insight**: Evaluating demographic parity exposes group approval rate disparities regardless of ground-truth repayment capability, requiring explicit metric selection during model threshold calibration.
@@ -1184,6 +1194,8 @@ class ConfusionMatrixAudit:
     tpr_a_math = fmt_math(f"{a_tp} / ({a_tp}+{a_fn}) = " + _tpr_a)
     tpr_b_math = fmt_math(f"{b_tp} / ({b_tp}+{b_fn}) = " + _tpr_b)
     tpr_gap_str = fmt(tpr_gap, precision=3, commas=False)
+    a_n_math = fmt_math(rf"\AuditGroupRecordCount={a_n}")
+    b_n_math = fmt_math(rf"\AuditGroupRecordCount={b_n}")
 ```
 
 ::: {#nbk-responsible-ai-auditing-confusion-matrix .callout-notebook title="Auditing a confusion matrix"}
@@ -1192,8 +1204,8 @@ class ConfusionMatrixAudit:
 
 **Variables**:
 
-- **Group A (majority)**: $\text{TP}=450$, $\text{FP}=50$, $\text{FN}=30$, $\text{TN}=470$ ($\AuditGroupRecordCount=1000$).
-- **Group B (minority)**: $\text{TP}=180$, $\text{FP}=70$, $\text{FN}=120$, $\text{TN}=630$ ($\AuditGroupRecordCount=1000$).
+- **Group A (majority)**: $\text{TP}=450$, $\text{FP}=50$, $\text{FN}=30$, $\text{TN}=470$ (`{python} ConfusionMatrixAudit.a_n_math`).
+- **Group B (minority)**: $\text{TP}=180$, $\text{FP}=70$, $\text{FN}=120$, $\text{TN}=630$ (`{python} ConfusionMatrixAudit.b_n_math`).
 
 **Math**:
 
@@ -1319,12 +1331,6 @@ For equalized odds, both true positive and false positive rate constraints must 
 
 Threshold adjustment still requires evaluating the other criteria. When base rates differ (that is, $\Pr(\TrueOutcome=1 \mid \ProtectedGroupMembership=\FirstComparedGroupLabel) \neq \Pr(\TrueOutcome=1 \mid \ProtectedGroupMembership=\SecondComparedGroupLabel)$), calibration and error-rate constraints can conflict under the conditions discussed earlier. The effect of a particular threshold policy must be measured on the joint score and label distribution; a base-rate difference alone does not determine its accuracy cost.
 
-::: {.column-margin}
-![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at 80 percent while a heavy dark line labeled B rises from 60 to 80 percent. Bottom panel, labeled acc.: a dark line falls from 85 to 81 percent."}
-
-*Lifting Group B's approval rate to parity costs 4 points of accuracy.*
-:::
-
 ```{python}
 #| echo: false
 #| label: fairness-tax-calc
@@ -1332,6 +1338,7 @@ Threshold adjustment still requires evaluating the other criteria. When base rat
 # │ THE FAIRNESS TAX
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-responsible-ai-threshold-setting-fairness-tradeoffs-89fc
+# │          and the fairness-tax margin figure caption above the notebook.
 # │
 # │ Goal: Quantify the unweighted classification accuracy loss from enforcing
 # │       demographic parity on a calibrated credit-scoring model.
@@ -1341,7 +1348,7 @@ Threshold adjustment still requires evaluating the other criteria. When base rat
 # │ How: Compute exact accuracy delta = w_B * delta_approval_B * (1 - 2 * d_new).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_percent, fmt_pp
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_pp
 
 class FairnessTaxAnalysis:
     """Quantify the cost of algorithmic fairness constraints."""
@@ -1385,6 +1392,7 @@ class FairnessTaxAnalysis:
     acc_unconstrained_pct_str = fmt_percent(round(acc_baseline) / 100, precision=0, commas=False, style='prose')
     acc_parity_pct_str = fmt_percent(round(acc_constrained) / 100, precision=0, commas=False, style='prose')
     fairness_tax_pp_str = fmt_pp(fairness_tax, precision=0, commas=False)
+    fairness_tax_points_str = fmt_int(round(fairness_tax), commas=False)  # caption: "N points"
     fairness_tax_relative_pct_str = fmt_percent(fairness_tax_relative / 100, precision=1, commas=False, style='prose')
     group_a_share_pct_str = fmt_percent(group_a_share, precision=0, commas=False, style='prose')
     group_b_share_pct_str = fmt_percent(group_b_share, precision=0, commas=False, style='prose')
@@ -1399,6 +1407,12 @@ class FairnessTaxAnalysis:
     flipped_slice_repay_pct_str = fmt_percent(flipped_slice_repay_rate, precision=0, commas=False, style='prose')
     delta_acc_b_drop_pp_str = fmt_pp(abs(delta_acc_b_pp), precision=0, commas=False)
 ```
+
+::: {.column-margin}
+![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at 80 percent while a heavy dark line labeled B rises from 60 to 80 percent. Bottom panel, labeled acc.: a dark line falls from 85 to 81 percent."}
+
+*Lifting Group B's approval rate to parity costs `{python} FairnessTaxAnalysis.fairness_tax_points_str` points of accuracy.*
+:::
 
 The accuracy cost of a threshold policy becomes concrete on a separate credit model, distinct from the running loan example. Its score is a predicted default probability, so a lower score favors approval and each cutoff admits applicants below it. The scenario enforces demographic parity, the preceding demographic-parity threshold equation, and prices the accuracy that enforcement costs.
 
@@ -1813,22 +1827,13 @@ class RealTimeFairnessMonitor:
 
 This simplified pattern separates metric availability from metric values, because an unavailable comparison is not a zero disparity. A production monitor must also enforce required group coverage, sample-size policies, and freshness before interpreting a result. The overhead ranges summarized in @tbl-responsible-ai-overhead explain why fairness monitoring, privacy transformations, and explanation generation need explicit capacity budgets. Request metadata collection may be synchronous, while metric aggregation, delayed-label analysis, and explanation generation can run asynchronously under their own freshness requirements. These overheads must be balanced against reliability and compliance requirements when designing production systems.
 
-::: {.column-margin}
-```{=latex}
-\vspace*{-5mm}
-```
-![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of 150 small gray squares labeled 150 metrics times 5 percent. Seven and a half squares are red, labeled about 7.5 false alerts per interval."}
-
-*At a 5 percent false-alarm rate, 150 metrics raise about 7.5 spurious alerts per interval.*
-:::
-
 ```{python}
 #| echo: false
 #| label: monitoring-scale-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RESPONSIBLE-AI MONITORING AT FLEET SCALE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The monitoring-scale paragraph immediately below
+# │ Context: The monitoring-scale margin figure caption and paragraph below
 # │          (@sec-responsible-ai-realtime-fairness-monitoring-architecture-15ee).
 # │ Goal:    Size the data-engineering load of fleet-scale fairness monitoring.
 # │ Show:    Daily inferences (864 million), tracked metrics (150), sampled
@@ -1877,6 +1882,15 @@ class MonitoringScale:
     sampling_pct_str = fmt_percent(sampling_rate, precision=0, commas=False, style='prose')
     false_alarm_pct_str = fmt_percent(false_alarm_rate, precision=0, commas=False, style='prose')
 ```
+
+::: {.column-margin}
+```{=latex}
+\vspace*{-5mm}
+```
+![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of 150 small gray squares labeled 150 metrics times 5 percent. Seven and a half squares are red, labeled about 7.5 false alerts per interval."}
+
+*At a 5 percent false-alarm rate, `{python} MonitoringScale.metrics_str` metrics raise about `{python} MonitoringScale.alerts_str` spurious alerts per interval.*
+:::
 
 At the scale of a global production fleet, fairness monitoring becomes a substantial data engineering challenge. This sizing scenario assumes roughly `{python} MonitoringScale.inferences_str` inferences per day at `{python} MonitoringScale.qps_str` queries/s across `{python} MonitoringScale.groups_str` demographic subgroups, with `{python} MonitoringScale.metrics_str` metrics (false positive rate, true positive rate, and calibration error for each of the `{python} MonitoringScale.groups_str` groups). A `{python} MonitoringScale.sampling_pct_str` sampling rate yields `{python} MonitoringScale.events_str` monitoring events daily. At an assumed `{python} MonitoringScale.bytes_per_record_str` bytes per record, those events require approximately `{python} MonitoringScale.storage_gb_str` per day before additional audit records or storage overhead. Actual record contents and retention follow the approved measurement and privacy requirements; outcome-dependent metrics also require labels that may arrive later. The monitoring infrastructure itself must therefore be reliable, secure, and cost-effective.
 
@@ -2223,6 +2237,7 @@ class UnlearningCostAnalysis:
     from mlsysim.fmt import check
 
     check(sisa_cost_m < 0.1, f"Expected <$100k SISA cost, got {sisa_cost_m:.2f}")
+    check(abs(full_cost_m / sisa_cost_m - n_shards) < 1e-6, "One isolated erasure retrains one shard of n_shards")
     check(20 < full_time_days < 60, f"Full retrain should take about a month, got {full_time_days:.1f} days")
     check(abs(single_fp16_weights.to(GB).magnitude - 350.0) < 1.0, "Unexpected FP16 checkpoint size")
     check(abs(sisa_fp16_weights.to(TB).magnitude - 35.0) < 0.1, "Unexpected 100-shard FP16 weight footprint")
@@ -2248,6 +2263,7 @@ class UnlearningCostAnalysis:
     full_cost_m_usd_str = fmt_usd(full_cost_m * MILLION, scale="M", precision=1, commas=False)
     shard_fraction_pct_str = fmt_percent(shard_fraction, precision=0, commas=False, style='prose')
     n_shards_str = fmt(n_shards, precision=0, commas=False)
+    full_to_sisa_cost_ratio_str = fmt_int(round(full_cost_m / sisa_cost_m), commas=False)
     sisa_cost_usd_str = fmt_usd(sisa_cost_m * MILLION, precision=0)
     sisa_time_hr_str = fmt_time(sisa_time_hr, 'hour', precision=1, commas=False, style='word')
     full_retrain_gpus_str = fmt(full_retrain_gpus, precision=0, commas=True)
@@ -2264,7 +2280,7 @@ class UnlearningCostAnalysis:
 ::: {.column-margin}
 ![](images/svg/responsible_ai_unlearning_cost_ladder.svg){width="100%" fig-alt="Two-rung cost ladder on a log scale. Top rung, full retraining at 4.6 million dollars; bottom rung, SISA sharded unlearning at 46 thousand dollars, about 100× cheaper."}
 
-*For one isolated erasure, SISA cuts retraining cost about 100 times; a daily batch that touches most shards erodes the saving.*
+*For one isolated erasure, SISA cuts retraining cost about `{python} UnlearningCostAnalysis.full_to_sisa_cost_ratio_str` times; a daily batch that touches most shards erodes the saving.*
 :::
 
 ::: {#nbk-responsible-ai-cost-forgetting .callout-notebook title="The cost of forgetting"}
@@ -2952,7 +2968,7 @@ A common multi-stage alignment pipeline uses reinforcement learning from human f
 # │      the low and high ends.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_count, fmt_usd
+from mlsysim.fmt import MarkdownStr, check, fmt_count, fmt_usd
 
 class RlhfLabelBudget:
     """Human-preference labeling budget for reward-model training."""
@@ -2979,9 +2995,10 @@ class RlhfLabelBudget:
     label_price_high_usd_str = fmt_usd(usd_per_label_high, precision=0)
     budget_low_usd_str = fmt_usd(budget_low, precision=0)
     budget_high_usd_str = fmt_usd(budget_high, precision=1, scale="M", commas=False)
+    spread_word_str = MarkdownStr({100: "hundredfold"}[round(_S.spread)])
 ```
 
-Collecting the human comparisons that train the reward model in @fig-rlhf-pipeline carries a direct data-acquisition cost. In this scenario, `{python} RlhfLabelBudget.comparisons_low_str` to `{python} RlhfLabelBudget.comparisons_high_str` pairwise comparisons at `{python} RlhfLabelBudget.label_price_low_usd_str` to `{python} RlhfLabelBudget.label_price_high_usd_str` per label put the labeling budget between `{python} RlhfLabelBudget.budget_low_usd_str` and `{python} RlhfLabelBudget.budget_high_usd_str`, a hundredfold spread set by how many judgments the organization buys and how expert its raters must be. Updating the policy with PPO against those learned rewards can also create an alignment tax\index{Alignment tax!capability trade-off}, a regression in some capability metrics when optimization shifts toward preference or safety objectives; its direction and magnitude depend on the model, data, objectives, and evaluation suite rather than following a universal percentage.
+Collecting the human comparisons that train the reward model in @fig-rlhf-pipeline carries a direct data-acquisition cost. In this scenario, `{python} RlhfLabelBudget.comparisons_low_str` to `{python} RlhfLabelBudget.comparisons_high_str` pairwise comparisons at `{python} RlhfLabelBudget.label_price_low_usd_str` to `{python} RlhfLabelBudget.label_price_high_usd_str` per label put the labeling budget between `{python} RlhfLabelBudget.budget_low_usd_str` and `{python} RlhfLabelBudget.budget_high_usd_str`, a `{python} RlhfLabelBudget.spread_word_str` spread set by how many judgments the organization buys and how expert its raters must be. Updating the policy with PPO against those learned rewards can also create an alignment tax\index{Alignment tax!capability trade-off}, a regression in some capability metrics when optimization shifts toward preference or safety objectives; its direction and magnitude depend on the model, data, objectives, and evaluation suite rather than following a universal percentage.
 
 The reliance on human raters introduces a representativeness gap\index{Representativeness gap!preference modeling} as well. If the labeling budget buys judgments from only a narrow demographic slice, the resulting model may encode that pool's preferences while performing differently for other populations. Constitutional AI\index{Constitutional AI!alignment} offers an alternative engineering path, using explicit principles to guide AI feedback on outputs [@bai2022constitutional], which changes rather than eliminates the questions of whose values are represented and how they are governed.
 

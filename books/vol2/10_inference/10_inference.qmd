@@ -826,9 +826,51 @@ plt.close()
 
 :::
 
+```{python}
+#| echo: false
+#| label: serving-cost-crossover-scenarios
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SERVING COST CROSSOVER SCENARIOS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-serving-cost-crossover caption and its plot cell.
+# │
+# │ Goal:    Hold the low-traffic scenario A inputs in one place and derive the
+# │          crossover timings the caption quotes for scenarios A and B.
+# │ Show:    B crosses in roughly six weeks; A at month 10, with \$180K of
+# │          cumulative serving (3.6x training) by month 36.
+# │ How:     crossover = training / monthly serving; serving at the horizon =
+# │          monthly serving x 36; B's weeks come from ServingCostSimple.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_multiple, fmt_usd
+
+class ServingCrossoverScenarios:
+    """Scenario A inputs and the A and B crossover timings for @fig-serving-cost-crossover."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    train_a = 50_000  # scenario assumption: small model, low traffic, training cost (USD)
+    serve_per_month_a = 5_000  # scenario assumption: monthly serving cost (USD)
+    horizon_months = 36  # plotted deployment horizon
+    crossover_b_weeks = ServingCostSimple.crossover_weeks
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    crossover_a_months = train_a / serve_per_month_a
+    serve_a_horizon = serve_per_month_a * horizon_months
+    serve_a_horizon_ratio = serve_a_horizon / train_a
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(crossover_a_months - 10) < 1e-9, f"Caption: scenario A crosses at month 10, got {crossover_a_months}")
+    check(round(crossover_b_weeks) == 6, f"Caption: scenario B crosses in roughly six weeks, got {crossover_b_weeks:.2f}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crossover_b_weeks_word_str = MarkdownStr({6: "six"}[round(crossover_b_weeks)])
+    crossover_a_months_str = fmt_int(round(crossover_a_months), commas=False)
+    serve_a_horizon_usd_str = fmt_usd(serve_a_horizon, scale="K")
+    serve_a_horizon_ratio_mult_str = fmt_multiple(serve_a_horizon_ratio, precision=1, commas=False)
+```
+
 The cost ranges in @tbl-cost-ratios give a static comparison. @Fig-serving-cost-crossover instead accumulates assumed monthly serving expense over a 36-month deployment and marks when the serving portion equals the initial training expense: within days in the plotted recommendation scenario, roughly six weeks in the 70B LLM scenario, and ten months in the low-traffic scenario. These timings follow from the specified expenses, not from model size or user count, and a larger training expense, lower traffic, or shorter deployment can reverse which activity dominates. When recurring traffic makes inference the dominant expense, serving-specific designs can substantially reduce cost and power per query [@patel2024], provided each optimization targets the workload's actual bottleneck and the right level of the serving stack.
 
-::: {#fig-serving-cost-crossover fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Crossover**: Cumulative total deployment cost (initial training plus ongoing serving) over 36 months for three illustrative scenarios. Vertical markers (scenarios A and B) indicate when cumulative serving cost equals the one-time training cost: within days in the high-traffic recommendation scenario (C), roughly six weeks in the 70B LLM scenario (B), and at month 10 in the low-traffic scenario (A), where cumulative serving reaches \$180K (3.6× training) by month 36. Only deployments shorter than 10 months or with lower monthly traffic keep training dominant in scenario A. These timings follow from the assumed training costs, traffic, and unit serving prices." fig-alt="Line chart on a log cost axis showing cumulative total deployment cost over 36 months for three scenarios, drawn as gray lines of different weights and labeled at their right ends with each scenario's training and monthly serving cost. Dotted horizontal lines mark each scenario's training cost, open circles mark where each total reaches twice its training cost, and for scenarios A and B a short dashed vertical segment rises from the training baseline to that circle."}
+::: {#fig-serving-cost-crossover fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Crossover**: Cumulative total deployment cost (initial training plus ongoing serving) over 36 months for three illustrative scenarios. Vertical markers (scenarios A and B) indicate when cumulative serving cost equals the one-time training cost: within days in the high-traffic recommendation scenario (C), roughly `{python} ServingCrossoverScenarios.crossover_b_weeks_word_str` weeks in the 70B LLM scenario (B), and at month `{python} ServingCrossoverScenarios.crossover_a_months_str` in the low-traffic scenario (A), where cumulative serving reaches `{python} ServingCrossoverScenarios.serve_a_horizon_usd_str` (`{python} ServingCrossoverScenarios.serve_a_horizon_ratio_mult_str` training) by month 36. Only deployments shorter than 10 months or with lower monthly traffic keep training dominant in scenario A. These timings follow from the assumed training costs, traffic, and unit serving prices." fig-alt="Line chart on a log cost axis showing cumulative total deployment cost over 36 months for three scenarios, drawn as gray lines of different weights and labeled at their right ends with each scenario's training and monthly serving cost. Dotted horizontal lines mark each scenario's training cost, open circles mark where each total reaches twice its training cost, and for scenarios A and B a short dashed vertical segment rises from the training baseline to that circle."}
 
 ```{python}
 #| echo: false
@@ -861,8 +903,8 @@ FS = 10.5  # prints at >= 9 pt when the figure is scaled to 5 in
 months = np.linspace(0, 36, 500)
 
 # Scenario A: Small model, low traffic
-train_a = 0.05  # $50K = $0.05M
-serve_per_month_a = 0.005  # $5K/month = $0.005M
+train_a = ServingCrossoverScenarios.train_a / MILLION  # $50K = $0.05M
+serve_per_month_a = ServingCrossoverScenarios.serve_per_month_a / MILLION  # $5K/month = $0.005M
 cum_a_train = np.full_like(months, train_a)
 cum_a_serve = train_a + serve_per_month_a * months
 crossover_a = train_a / serve_per_month_a  # 10 months
@@ -1407,7 +1449,8 @@ The execution-only feasibility condition is $\BatchServiceTime(\BatchSize) \le \
 # │ How: X(B) = B / (T_fixed + B * T_var).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+from mlsysim.core.units import ms
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_time
 
 class BatchingEfficiency:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1423,9 +1466,15 @@ class BatchingEfficiency:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(b_knee_llm == 80, f"LLM knee mismatch: {b_knee_llm}")
     check(b_knee_vis == 2, f"Vision knee mismatch: {b_knee_vis}")
+    _weight_stream = (InferenceSetup.llama70b_fp16 / InferenceSetup.h100_bw).to(llm.fixed_time.units)
+    check(
+        abs((_weight_stream / llm.fixed_time).to("").magnitude - 1) < 0.1,
+        f"Prose: the fixed time is roughly one FP16 weight stream, got {_weight_stream}",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bec_llm_knee_str = fmt_int(b_knee_llm, commas=False)
     bec_vision_knee_str = fmt_int(b_knee_vis, commas=False)
+    llm_fixed_ms_str = fmt_time(llm.fixed_time, ms, precision=0, commas=False)
 
     # The two times of each case, read from its scenario (added 2026-11-20; typed in the notebook before).
     def _times(case):
@@ -1453,7 +1502,7 @@ The knee occurs where the variable compute cost $(\BatchSize\times \MarginalRequ
    - Knee: `{python} BatchingEfficiency.llm_knee_math` `{python} BatchingEfficiency.bec_llm_knee_str`.
    - **Result**: The larger fixed cost in this decode example moves the overhead-amortization knee to a larger batch.
    - **Where 0.5 ms comes from**: It is an assumed marginal cost per added sequence, dominated by reading that sequence's own KV state at a moderate context length. Unlike the weight stream, that read is private to each sequence, so it grows with batch size instead of being shared.
-   - **Where 40 ms comes from**: It is roughly the time to stream the model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights through one H100's `{python} InferenceSetup.h100_mem_bw_tb_per_s_str` of HBM bandwidth, the aggregate weight traffic of one decode step expressed in single-device time. No single H100 holds those weights. The reference replica of @sec-performance-engineering-fleet-capacity spreads them over eight GPUs, which divides both $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ by the tensor-parallel degree and leaves their ratio, and therefore the knee, unchanged.
+   - **Where `{python} BatchingEfficiency.llm_fixed_ms_str` comes from**: It is roughly the time to stream the model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights through one H100's `{python} InferenceSetup.h100_mem_bw_tb_per_s_str` of HBM bandwidth, the aggregate weight traffic of one decode step expressed in single-device time. No single H100 holds those weights. The reference replica of @sec-performance-engineering-fleet-capacity spreads them over eight GPUs, which divides both $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ by the tensor-parallel degree and leaves their ratio, and therefore the knee, unchanged.
 
 **Systems insight**: Because streaming the weights is the dominant per-step cost of decode, the system has not reached the efficiency knee until batch size `{python} BatchingEfficiency.bec_llm_knee_str`. The knee depends on the ratio of fixed to per-request cost, not on how many devices share them, which is why sharing weight reads across concurrent requests matters at every replica size. The batch a service actually runs also depends on context length, cache capacity, kernel efficiency, and the latency target; continuous batching and paged allocation are the mechanisms that let a replica reach it.
 

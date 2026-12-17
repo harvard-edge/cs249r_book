@@ -532,7 +532,57 @@ Binning and the treatment of empty bins change what PSI can see, so the bin boun
 
 Monitoring population stability index over time as plotted in @fig-distribution-shift-detector reveals when the input population moves from the stable band into the warning band and then the major-shift band. That movement triggers an escalation path that may lead to retraining after performance correlation. At week 41, the service approves and versions a new input reference after validating the changed operating population. The lower PSI thereafter compares traffic with that new reference, not the original one. Changing model weights alone would not reduce input PSI against a fixed reference, and the discontinuity does not establish improved predictions.
 
-::: {#fig-distribution-shift-detector fig-env="figure" fig-pos="htb" fig-cap="**A Calibrated Distribution-Shift Workflow**: In this synthetic service, PSI enters the warning zone as user behavior shifts and crosses the service's escalation threshold at week 32. Following investigation and validation of the changed operating population, the service versions a new input reference at week 41. Values on either side of that reference change use different comparison populations; the drop is not evidence of model recovery." fig-alt="Line plot of weekly PSI over 52 weeks with service-calibrated green, orange, and red alert zones labeled stable, warning, and major shift. Drift crosses the escalation threshold at week 32. A gray band from week 32 to week 41 is labeled investigation and validation, and a discontinuity at week 41 is labeled approved reference change, after which PSI uses the new reference."}
+```{python}
+#| echo: false
+#| label: robust-psi-shift-trace
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PSI SHIFT TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-distribution-shift-detector caption and its plot cell.
+# │
+# │ Goal:    Generate the synthetic weekly PSI trace once and locate the
+# │          escalation week and the approved reference change.
+# │ Show:    Escalation at week 32; reference change at week 41.
+# │ How:     Seeded (42) Gaussian and linear-drift segments; first week at or
+# │          above the critical threshold, then the first later week below the
+# │          warning threshold.
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim import Ops
+from mlsysim.fmt import check, fmt
+
+class PsiShiftTrace:
+    """Seeded synthetic PSI trace for @fig-distribution-shift-detector (illustrative)."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    seed = 42  # constructed illustrative trajectory
+    thresh_warning = Ops.Monitoring.PsiWarnThreshold
+    thresh_critical = Ops.Monitoring.PsiCriticalThreshold
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _rng = np.random.RandomState(seed)  # same stream as np.random.seed(seed)
+    weeks = np.arange(1, 53)
+    _psi = []
+    _psi.extend(_rng.normal(0.05, 0.015, 20))
+    _psi.extend(np.linspace(0.05, 0.28, 15) + _rng.normal(0, 0.015, 15))
+    _psi.extend(_rng.normal(0.32, 0.02, 5))
+    _psi.extend(_rng.normal(0.04, 0.01, 12))
+    psi_values = np.array(_psi)
+    shift_idx = int(np.where(psi_values >= thresh_critical)[0][0])
+    retrain_idx = int(np.where((weeks > weeks[shift_idx]) & (psi_values < thresh_warning))[0][0])
+    w_shift = int(weeks[shift_idx])
+    w_restore = int(weeks[retrain_idx])
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(len(psi_values) == len(weeks), "One PSI value per week")
+    check(w_shift < w_restore, "The reference change follows the escalation")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    w_shift_str = fmt(w_shift, precision=0, commas=False)
+    w_restore_str = fmt(w_restore, precision=0, commas=False)
+```
+
+::: {#fig-distribution-shift-detector fig-env="figure" fig-pos="htb" fig-cap="**A Calibrated Distribution-Shift Workflow**: In this synthetic service, PSI enters the warning zone as user behavior shifts and crosses the service's escalation threshold at week `{python} PsiShiftTrace.w_shift_str`. Following investigation and validation of the changed operating population, the service versions a new input reference at week `{python} PsiShiftTrace.w_restore_str`. Values on either side of that reference change use different comparison populations; the drop is not evidence of model recovery." fig-alt="Line plot of weekly PSI over 52 weeks with service-calibrated green, orange, and red alert zones labeled stable, warning, and major shift. Drift crosses the escalation threshold at week 32. A gray band from week 32 to week 41 is labeled investigation and validation, and a discontinuity at week 41 is labeled approved reference change, after which PSI uses the new reference."}
 
 ```{python}
 #| echo: false
@@ -561,16 +611,9 @@ import matplotlib.pyplot as plt
 from mlsysim import Ops
 from binder.tools.figures import style as book_style
 
-np.random.seed(42)
-
-weeks = np.arange(1, 53)
-psi_values = []
-psi_values.extend(np.random.normal(0.05, 0.015, 20))
-drift_slope = np.linspace(0.05, 0.28, 15)
-psi_values.extend(drift_slope + np.random.normal(0, 0.015, 15))
-psi_values.extend(np.random.normal(0.32, 0.02, 5))
-psi_values.extend(np.random.normal(0.04, 0.01, 12))
-psi_values = np.array(psi_values)
+# Trace generated once in the PsiShiftTrace LEGO cell.
+weeks = PsiShiftTrace.weeks
+psi_values = PsiShiftTrace.psi_values
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.4))
 

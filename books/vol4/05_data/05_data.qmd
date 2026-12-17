@@ -1160,7 +1160,7 @@ The three costs compound into a fourth that no bill shows. Teleoperated demonstr
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import check
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math, fmt_percent
 
 class ContactGridCoverage:
     """Occupied cells of a contact grid for a cautious and an exploratory archive."""
@@ -1174,6 +1174,8 @@ class ContactGridCoverage:
     n_cells = _grid.cells
     c_cells, e_cells = _grid.occupied("cautious"), _grid.occupied("exploratory")
     c_empty, e_empty = _grid.empty("cautious"), _grid.empty("exploratory")
+    c_share, e_share = _grid.share("cautious"), _grid.share("exploratory")
+    c_gap, e_gap = _grid.empty_share("cautious"), _grid.empty_share("exploratory")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The paragraph, @tbl-data-collector-coverage, and the checkpoint list hand-type every value below.
@@ -1194,10 +1196,22 @@ class ContactGridCoverage:
     check(c_rms.to(radian).magnitude == 0.001 and e_rms.to(radian).magnitude == 0.012, "Table: 0.001 and 0.012 rad held-out error")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # None: the paragraph and table hand-type the values guarded above.
+    n_cells_str = fmt_int(n_cells)
+    c_cells_str, e_cells_str = fmt_int(c_cells), fmt_int(e_cells)
+    c_gap_pct_str = fmt_percent(c_gap, precision=1, style="prose")
+    # Preserve the table's one decimal place even for whole percentages.
+    e_gap_pct_str = MarkdownStr(f"{float(fmt_percent(e_gap)):.1f} percent")
+    c_count_math = fmt_math(rf"{c_cells_str}\,/\,{n_cells_str}")
+    e_count_math = fmt_math(rf"{e_cells_str}\,/\,{n_cells_str}")
+    c_empty_math = fmt_math(rf"{fmt_int(c_empty)}\,/\,{n_cells_str}")
+    e_empty_math = fmt_math(rf"{fmt_int(e_empty)}\,/\,{n_cells_str}")
+    c_share_math = fmt_math(rf"{fmt_percent(c_share, precision=1)}\%")
+    e_share_math = fmt_math(rf"{float(fmt_percent(e_share)):.1f}\%")
+    c_gap_math = fmt_math(rf"{fmt_percent(c_gap, precision=1)}\%")
+    e_gap_math = fmt_math(rf"{float(fmt_percent(e_gap)):.1f}\%")
 ```
 
-Every logged latch record carries an ingestion cost, an attributed action label, and a hardware timestamp, yet those fields say nothing about which physical situations the archive covers. In an illustrative contact task where a gripper aligns with a workpiece edge across contact angles $\GripperContactAngle \in [-15.0^\circ, +15.0^\circ]$ and normal forces up to $20.0\text{ N}$, binning at $1.0^\circ$ and $1.0\text{ N}$ forms an operational grid of 600 discrete cells. Suppose two collection policies each record $1{,}000{,}000$ transitions at $100\text{ Hz}$ with identical sensors. A cautious teleoperator keeps contact within $\pm 2.0^\circ$ of perpendicular under $4.0\text{ to }6.0\text{ N}$ of normal force, populating 8 cells and leaving 98.7 percent of the grid empty. An exploratory policy approaches across the full angular range, slips, and loads the contact between $1.0\text{ and }18.0\text{ N}$, filling 510 cells and leaving 15.0 percent empty. Although both datasets have identical record counts, storage sizes, and hardware timestamps, they answer different operational questions. Record count therefore fails as a measure twice over: correlated control steps hold few independent samples (@eq-data-effective-sample-size), and even independent samples support only the cells where they land.
+Every logged latch record carries an ingestion cost, an attributed action label, and a hardware timestamp, yet those fields say nothing about which physical situations the archive covers. In an illustrative contact task where a gripper aligns with a workpiece edge across contact angles $\GripperContactAngle \in [-15.0^\circ, +15.0^\circ]$ and normal forces up to $20.0\text{ N}$, binning at $1.0^\circ$ and $1.0\text{ N}$ forms an operational grid of `{python} ContactGridCoverage.n_cells_str` discrete cells. Suppose two collection policies each record $1{,}000{,}000$ transitions at $100\text{ Hz}$ with identical sensors. A cautious teleoperator keeps contact within $\pm 2.0^\circ$ of perpendicular under $4.0\text{ to }6.0\text{ N}$ of normal force, populating `{python} ContactGridCoverage.c_cells_str` cells and leaving `{python} ContactGridCoverage.c_gap_pct_str` of the grid empty. An exploratory policy approaches across the full angular range, slips, and loads the contact between $1.0\text{ and }18.0\text{ N}$, filling `{python} ContactGridCoverage.e_cells_str` cells and leaving `{python} ContactGridCoverage.e_gap_pct_str` empty. Although both datasets have identical record counts, storage sizes, and hardware timestamps, they answer different operational questions. Record count therefore fails as a measure twice over: correlated control steps hold few independent samples (@eq-data-effective-sample-size), and even independent samples support only the cells where they land.
 
 That disparity arises because a physical dataset comes from running a closed-loop policy on hardware and logging the resulting transitions, violating the independent-and-identically-distributed assumption of standard empirical risk minimization (@sec-data-covariate-shift). Instead, it traces an **empirical state-action occupancy distribution**\index{Empirical state-action occupancy distribution} [@spencer2021feedback] $\CollectionStateVisitationDistribution(\DecisionProcessState, \DemonstrationActionLabel)$ generated by a specific collecting policy $\CollectingPolicy$ under its own control biases, interface delays, and risk tolerance. Formally, imitation learning minimizes prediction error weighted solely by this empirical occupancy:
 $$\BehaviorCloningLoss(\ModelParameters) = \mathbb{E}_{(\DecisionProcessState, \DemonstrationActionLabel) \sim \CollectionStateVisitationDistribution} \left[ \PerSampleLoss(\Policy(\DecisionProcessState), \DemonstrationActionLabel) \right].$$
@@ -1227,7 +1241,8 @@ $$\StateSpaceDimension = 7\text{ (angles)} + 7\text{ (rates)} + 2\text{ (wheels)
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_int, fmt_sci, fmt_percent, check
+import math
+from mlsysim.fmt import fmt_int, fmt_math, fmt_sci, fmt_percent, check
 
 class StateSpaceCoverage:
     """Upper bound on grid coverage from brute-force logging."""
@@ -1244,22 +1259,29 @@ class StateSpaceCoverage:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_cells = _grid.cells
     n_cells_fine = _grid.fine_cells
+    coarse_exp, fine_exp = round(math.log10(n_cells)), round(math.log10(n_cells_fine))
     n_records = _grid.records
     frac_max = _grid.max_coverage
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(d == 28, "State dimension should be 28")
+    check(
+        math.isclose(10**coarse_exp, n_cells, rel_tol=1e-12) and math.isclose(10**fine_exp, n_cells_fine, rel_tol=1e-12),
+        "Both grids must be powers of ten",
+    )
     check(4.3e23 < n_records < 4.4e23, "Unexpected record count")
     check(frac_max < 1e-4, "Coverage bound should be far below one percent")
     check(n_cells == 1e28 and n_cells_fine == 1e56, "Prose hand-types 10^28 and 10^56 cells")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_fleet_str = fmt_int(n_fleet, commas=True)
+    coarse_math = fmt_math(rf"\DiscretizationBinCount^{{\StateSpaceDimension}} = 10^{{{fmt_int(coarse_exp)}}}")
+    fine_math = fmt_math(rf"10^{{{fmt_int(fine_exp)}}}")
     n_records_str = fmt_sci(n_records, precision=2)
     frac_pct_str = fmt_percent(frac_max, precision=5, style="prose")
 ```
 
-If an engineering team partitions each dimension into a crude $\DiscretizationBinCount = 10$ bins ($36^\circ$ per angle bin and $10\text{ N}$ per wrench bin, far too coarse to guide contact tasks whose tolerances are a few millimeters), the discretized state space contains $\DiscretizationBinCount^{\StateSpaceDimension} = 10^{28}$ cells. A fleet of `{python} StateSpaceCoverage.n_fleet_str` robots logging at $1\text{ kHz}$ since the universe began, about 13.8 billion years ago, would hold `{python} StateSpaceCoverage.n_records_str` records. Even if every record landed in a different cell, the fleet would cover only about `{python} StateSpaceCoverage.frac_pct_str` of the grid. At a resolution fine enough to guide contact ($\DiscretizationBinCount = 100$ bins per axis), the count grows to $10^{56}$ cells. Brute-force observation cannot cover a continuous physical state space; a coverage table must describe the task with a few parameters instead.
+If an engineering team partitions each dimension into a crude $\DiscretizationBinCount = 10$ bins ($36^\circ$ per angle bin and $10\text{ N}$ per wrench bin, far too coarse to guide contact tasks whose tolerances are a few millimeters), the discretized state space contains `{python} StateSpaceCoverage.coarse_math` cells. A fleet of `{python} StateSpaceCoverage.n_fleet_str` robots logging at $1\text{ kHz}$ since the universe began, about 13.8 billion years ago, would hold `{python} StateSpaceCoverage.n_records_str` records. Even if every record landed in a different cell, the fleet would cover only about `{python} StateSpaceCoverage.frac_pct_str` of the grid. At a resolution fine enough to guide contact ($\DiscretizationBinCount = 100$ bins per axis), the count grows to `{python} StateSpaceCoverage.fine_math` cells. Brute-force observation cannot cover a continuous physical state space; a coverage table must describe the task with a few parameters instead.
 
 ::: {.column-margin}
 ![](images/svg/margin_state_grid_coverage_ladder.svg){width="100%" fig-alt="Log-scale ladder of counts: 10 to the 56 cells at 100 bins per axis, 10 to the 28 cells at 10 bins per axis, and 4.35 times 10 to the 23 records from 1,000 robots logging at 1 kilohertz for the age of the universe, a rung too short to reach the coarse grid."}
@@ -1289,14 +1311,14 @@ Unsupported operational regimes are exposed by a **support envelope relational j
 
 A held-out validation split drawn from the same collecting policy can evaluate action prediction accuracy over that occupancy while remaining completely blind to gaps in the required operational domain. The comparison in @tbl-data-collector-coverage separates collection coverage metrics from downstream policy outcomes. Its loss row is the root-mean-square error, in radians, of the predicted action on held-out records, and the cautious archive posts the lower value precisely because a narrow, repetitive archive is easier to fit. Low validation loss does not demonstrate recovery capability in unvisited conditions, just as wide exploratory coverage does not prove that collected corrective labels are dynamically stabilizing. Closed-loop evaluation must test the candidate policy directly against the declared task population.
 
-| Metric                                                      | Cautious Teleoperation ($\TeleoperationStateVisitationDistribution$) | Exploratory Policy ($\ExploratoryStateVisitationDistribution$) | Systems Consequence               |
-|:------------------------------------------------------------|:---------------------------------------------------------------------|:---------------------------------------------------------------|:----------------------------------|
-| **Recorded Transitions**                                    | $1{,}000{,}000$ transitions ($100\text{ Hz}$)                        | $1{,}000{,}000$ transitions ($100\text{ Hz}$)                  | Equivalent dataset scale          |
-| **Operational Grid Coverage**                               | $8\,/\,600$ bins ($1.3\%$)                                           | $510\,/\,600$ bins ($85.0\%$)                                  | Populated collection cells        |
-| **Zero-Count Blind Spots** ($\ScenarioCellRecordCount = 0$) | $592\,/\,600$ bins ($98.7\%$)                                        | $90\,/\,600$ bins ($15.0\%$)                                   | Collection gaps                   |
-| **Held-Out RMS Action Error** ($\ValidationLoss$)           | $0.001\text{ rad}$                                                   | $0.012\text{ rad}$                                             | Validation loss is non-diagnostic |
-| **Closed-Loop Capability**                                  | Not established by occupancy                                         | Not established by occupancy                                   | Requires candidate evaluation     |
-| **Collection Decision**                                     | Target missing cells                                                 | Inspect labels and remaining gaps                              | Occupancy guides collection       |
+| Metric                                                      | Cautious Teleoperation ($\TeleoperationStateVisitationDistribution$)                           | Exploratory Policy ($\ExploratoryStateVisitationDistribution$)                                 | Systems Consequence               |
+|:------------------------------------------------------------|:-----------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------|:----------------------------------|
+| **Recorded Transitions**                                    | $1{,}000{,}000$ transitions ($100\text{ Hz}$)                                                  | $1{,}000{,}000$ transitions ($100\text{ Hz}$)                                                  | Equivalent dataset scale          |
+| **Operational Grid Coverage**                               | `{python} ContactGridCoverage.c_count_math` bins (`{python} ContactGridCoverage.c_share_math`) | `{python} ContactGridCoverage.e_count_math` bins (`{python} ContactGridCoverage.e_share_math`) | Populated collection cells        |
+| **Zero-Count Blind Spots** ($\ScenarioCellRecordCount = 0$) | `{python} ContactGridCoverage.c_empty_math` bins (`{python} ContactGridCoverage.c_gap_math`)   | `{python} ContactGridCoverage.e_empty_math` bins (`{python} ContactGridCoverage.e_gap_math`)   | Collection gaps                   |
+| **Held-Out RMS Action Error** ($\ValidationLoss$)           | $0.001\text{ rad}$                                                                             | $0.012\text{ rad}$                                                                             | Validation loss is non-diagnostic |
+| **Closed-Loop Capability**                                  | Not established by occupancy                                                                   | Not established by occupancy                                                                   | Requires candidate evaluation     |
+| **Collection Decision**                                     | Target missing cells                                                                           | Inspect labels and remaining gaps                                                              | Occupancy guides collection       |
 
 : **Scenario Coverage and Held-Out Action Error**: In this illustrative comparison, the cautious collector visits fewer bins and has lower error on its held-out records. Establishing closed-loop capability requires testing the trained policy. {#tbl-data-collector-coverage tbl-colwidths="[25,25,25,25]"}
 
@@ -1380,7 +1402,7 @@ The raw logged telemetry does not change between those two assessments; the diff
 
 Before evaluating policy coverage across an operational design domain, audit dataset occupancy and scenario-table counts against these criteria:
 
-- [ ] **Empirical support vs. validation loss**: Explain why an imitation policy can achieve near-zero validation loss on held-out test data while leaving 98.7 percent of the ODD's required cells unsupported.
+- [ ] **Empirical support vs. validation loss**: Explain why an imitation policy can achieve near-zero validation loss on held-out test data while leaving `{python} ContactGridCoverage.c_gap_pct_str` of the ODD's required cells unsupported.
 - [ ] **Unsupported states**: What can an unvisited scenario cell establish about policy behavior, and what additional evidence or refusal decision is needed?
 - [ ] **Scenario table joins**: Distinguish cells meeting the declared minimum, low-count cells, and unvisited cells when joining telemetry against an operational scenario table.
 - [ ] **Table growth**: If the latch scenario table adds a third approach speed between the two it holds, how many cells does it contain, and how many of them are known absences for the original archive?
@@ -1765,16 +1787,29 @@ class GripperStrokeTransfer:
     part = _grip.part_width  # category: illustrative
     hold_a = _grip.donor_hold_force  # category: illustrative
     rating_b = _grip.target_force_rating  # category: illustrative
+    # Illustrative inputs from the two machine descriptions and approach assumption.
+    rate_a, rate_b = 50 * hertz, 20 * hertz
+    camera_a, camera_b = 15 * millisecond, 35 * millisecond
+    mount_a, mount_b = 45 * millimeter, 20 * millimeter
+    approach = 0.10 * meter / second
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     open_a = _grip.donor_opening
     open_b = _grip.target_opening
     excess = _grip.stroke_excess
     force_ratio = _grip.force_ratio
+    age_a, age_b = (1 / (2 * rate_a)).to(millisecond), (1 / (2 * rate_b)).to(millisecond)
+    hold_delta = age_b - age_a
+    camera_delta = camera_b - camera_a
+    added_lag = hold_delta + camera_delta
+    travel = (approach * added_lag).to(millimeter)
+    offset = abs(mount_a - mount_b)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_grip.donor_clears and not _grip.target_clears, "Machine A's opening clears the part; Machine B's does not")
     check(open_a > stroke_b, "The donor opening must exceed the target's whole stroke")
+    check(added_lag > camera_delta > hold_delta > 0 * millisecond, "Both delays increase, with transport contributing more")
+    check(offset > travel > 0 * millimeter, "Mount displacement exceeds the timing equivalent")
     check(abs(force_ratio - 2.0) < 1e-9, "Prose says the hold force doubles the target's rating")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1788,6 +1823,13 @@ class GripperStrokeTransfer:
     hold_a_math = fmt_math(rf"{fmt_int(hold_a.to(newton).magnitude)}\text{{ N}}")
     rating_b_math = fmt_math(rf"{fmt_int(rating_b.to(newton).magnitude)}\text{{ N}}")
     command_math = fmt_math(rf"\NormalizedActionCommand = {fmt(command, precision=2)}")
+    age_a_math = fmt_math(rf"{fmt_int(age_a.to(millisecond).magnitude)}\text{{ ms}}")
+    age_b_math = fmt_math(rf"{fmt_int(age_b.to(millisecond).magnitude)}\text{{ ms}}")
+    hold_delta_math = fmt_math(rf"{fmt_int(hold_delta.to(millisecond).magnitude)}\text{{ ms}}")
+    camera_delta_math = fmt_math(rf"{fmt_int(camera_delta.to(millisecond).magnitude)}\text{{ ms}}")
+    added_lag_math = fmt_math(rf"{fmt_int(added_lag.to(millisecond).magnitude)}\text{{ ms}}")
+    travel_math = fmt_math(rf"{fmt(travel.to(millimeter).magnitude, precision=1)}\text{{ mm}}")
+    offset_math = fmt_math(rf"{fmt_int(offset.to(millimeter).magnitude)}\text{{ mm}}")
     open_b_product_math = fmt_math(rf"{fmt(command, precision=2)} \times {fmt_int(stroke_b.to(millimeter).magnitude)}\text{{ mm}}")
 ```
 
@@ -1798,7 +1840,7 @@ Consider transferring a demonstration dataset collected on Machine A to Machine 
 
 Two commands in Machine A's demonstration exceed Machine B's stated limits. For a workpiece of width `{python} GripperStrokeTransfer.part_math`, Machine A commands a gripper aperture of `{python} GripperStrokeTransfer.open_a_math`. That command exceeds Machine B's mechanical stroke by `{python} GripperStrokeTransfer.excess_math`. During the hold phase, Machine A requests `{python} GripperStrokeTransfer.hold_a_math` of clamping force, twice Machine B's continuous rating of `{python} GripperStrokeTransfer.rating_b_math`. Whether the controller rejects or clips the opening command depends on its travel checks. Predicting amplifier saturation also requires the peak current limit and the relation between current and force.
 
-Timing and sensor geometry break just as quickly. Subsampling the $50\text{ Hz}$ trajectory onto Machine B's $20\text{ Hz}$ bus aliases rapid contact dynamics and increases the half-period average hold age $\FiniteChange \TimeInstant / 2$ from $10\text{ ms}$ to $25\text{ ms}$, introducing $15\text{ ms}$ of additional zero-order hold delay (holding each command constant across a tick delays the average signal by half a period; @sec-appendix-control-zoh). Compounded by the $20\text{ ms}$ difference in camera transport delay ($35\text{ ms} - 15\text{ ms}$), the added effective timing lag is $35\text{ ms}$, of which the camera difference contributes $20\text{ ms}$. At the assumed constant approach velocity of $0.10\text{ m/s}$, that approximation corresponds to an equivalent displacement of $3.5\text{ mm}$. Actual contact overrun requires measured or bounded sampling phase, capture and transport, computation, actuation, and plant response; the average-hold estimate does not establish when the first correction dispatches. Meanwhile, the $25\text{ mm}$ disparity in wrist camera mounting introduces optical parallax that shifts the apparent position of the workpiece boundary across the camera raster.
+Timing and sensor geometry break just as quickly. Subsampling the $50\text{ Hz}$ trajectory onto Machine B's $20\text{ Hz}$ bus aliases rapid contact dynamics and increases the half-period average hold age $\FiniteChange \TimeInstant / 2$ from `{python} GripperStrokeTransfer.age_a_math` to `{python} GripperStrokeTransfer.age_b_math`, introducing `{python} GripperStrokeTransfer.hold_delta_math` of additional zero-order hold delay (holding each command constant across a tick delays the average signal by half a period; @sec-appendix-control-zoh). Compounded by the `{python} GripperStrokeTransfer.camera_delta_math` difference in camera transport delay ($35\text{ ms} - 15\text{ ms}$), the added effective timing lag is `{python} GripperStrokeTransfer.added_lag_math`, of which the camera difference contributes `{python} GripperStrokeTransfer.camera_delta_math`. At the assumed constant approach velocity of $0.10\text{ m/s}$, that approximation corresponds to an equivalent displacement of `{python} GripperStrokeTransfer.travel_math`. Actual contact overrun requires measured or bounded sampling phase, capture and transport, computation, actuation, and plant response; the average-hold estimate does not establish when the first correction dispatches. Meanwhile, the `{python} GripperStrokeTransfer.offset_math` disparity in wrist camera mounting introduces optical parallax that shifts the apparent position of the workpiece boundary across the camera raster.
 
 Standard machine learning pipelines often try to reconcile these discrepancies by normalizing observation and action channels to $[0, 1]$ or $[-1, 1]$. That rescaling aligns tensor ranges while leaving the physical mismatch intact. Normalizing gripper travel to $[0, 1]$ turns Machine A's safe `{python} GripperStrokeTransfer.open_a_math` opening (`{python} GripperStrokeTransfer.command_math`) into a `{python} GripperStrokeTransfer.open_b_math` opening on Machine B (`{python} GripperStrokeTransfer.open_b_product_math`) that cannot clear the `{python} GripperStrokeTransfer.part_math` workpiece during approach. Normalizing feature ranges rescales numbers, but it cannot lengthen a leadscrew, lower motor coil resistance, or recover bus transport delay. Demonstration trajectories plotted in normalized unit spaces may look identical, yet transfer requires checking the target stroke of `{python} GripperStrokeTransfer.stroke_b_mm_math`, the continuous force rating of `{python} GripperStrokeTransfer.rating_b_math`, and the $20\text{ Hz}$ command rate. Even within that intersection, two arms with different joint layouts can collide with the workspace when they share a single Cartesian command (@sec-data-kinematic-topology).
 

@@ -666,9 +666,48 @@ A power delivery network (PDN) has parasitic resistance and inductance in each s
 $$ \SourceVoltage-\AcceleratorRailVoltage = \ParasiticLoopInductance \frac{d\PdnBranchCurrent}{d\TimeInstant} + \PdnBranchCurrent \PdnBranchResistance $$
 The accelerator's load current need not equal this branch current during a transient: local decoupling supplies their difference. The rail response follows the coupled source-path and capacitor equations of @sec-appendix-systems-power. Substituting the full load-current slew into every upstream inductance would ignore that buffering.
 
+```{python}
+#| echo: false
+#| label: appendix-systems-pdn-target
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ POWER DELIVERY TARGET IMPEDANCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Power delivery network impedance and rail droop example.
+# │ Goal: Bound rail impedance for a specified load step.
+# │ Show: Allowable rail excursion and target impedance.
+# │ How: Divide the ripple voltage by the step current.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import ampere, millivolt, milliohm, volt
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class PdnTarget:
+    """Illustrative accelerator rail and load step."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rail = 0.9 * volt  # category: illustrative
+    step = 50 * ampere  # category: illustrative
+    ripple = 0.05  # category: illustrative
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    excursion = (rail * ripple).to(millivolt)
+    target = (excursion / step).to(milliohm)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        0 < ripple < 1 and abs((step * target / rail).to("").magnitude - ripple) < 1e-12,
+        "The target consumes the allowed ripple at the specified step",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    target_math = fmt_math(
+        rf"\PdnTargetImpedance = {fmt_int(excursion.magnitude)}\text{{ mV}} / "
+        rf"{fmt_int(step.to(ampere).magnitude)}\text{{ A}} = {fmt(target.magnitude, precision=2)}\text{{ m}}\OhmUnit"
+    )
+```
+
 To prevent rail excursions from exceeding allowable voltage tolerances $\pm \AllowableRailExcursion = \NominalSupplyVoltage \times \RailVoltageTolerance$ (typically $\pm 5\text{ percent}$, or $45\text{ mV}$ on a $0.9\text{ V}$ digital core rail), the power delivery network must maintain an impedance profile strictly below the **target impedance** $\PdnTargetImpedance$ across the entire operational frequency band:
 $$ \PdnTargetImpedance = \frac{\NominalSupplyVoltage \cdot \RailVoltageTolerance}{\MaximumLoadCurrentStep} $$
-For a $0.9\text{ V}$ accelerator drawing a $50\text{ A}$ step transient with $5\text{ percent}$ allowable ripple, $\PdnTargetImpedance = 45\text{ mV} / 50\text{ A} = 0.90\text{ m}\OhmUnit$ from DC up to gigahertz frequencies. Exceeding this impedance at any excitation frequency permits transient load steps to pull the supply rail outside its timing-qualified window.
+For a $0.9\text{ V}$ accelerator drawing a $50\text{ A}$ step transient with $5\text{ percent}$ allowable ripple, `{python} PdnTarget.target_math` from DC up to gigahertz frequencies. Exceeding this impedance at any excitation frequency permits transient load steps to pull the supply rail outside its timing-qualified window.
 
 Switched-mode power supplies (VRMs) have limited feedback control loop bandwidth ($100\text{ kHz}$ to $1\text{ MHz}$) and cannot supply charge during nanosecond current transitions. Energy must be buffered across a **multi-tier decoupling capacitor hierarchy** structured by frequency response:
 

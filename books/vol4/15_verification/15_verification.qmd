@@ -1882,7 +1882,7 @@ Naive Monte Carlo sampling from nominal operating conditions cannot estimate rar
 import math
 from mlsysim import Scenarios
 from mlsysim.core.units import millisecond
-from mlsysim.fmt import fmt, fmt_int, fmt_sci, fmt_latency, fmt_percent, check
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_math, fmt_sci, fmt_latency, fmt_percent, check
 
 class RareEventOvershoot:
     """Likelihood-ratio estimate of the rack-end reserve-exhaustion probability."""
@@ -1905,6 +1905,8 @@ class RareEventOvershoot:
     rare = RARE.result
     levels = [lv.to(millisecond).magnitude for lv in rare.levels]
     n_levels = rare.n_levels
+    percentile = 100 * (1 - elite_share)
+    inverse_share = 1 / elite_share
     m_ce = rare.proposal_mean.to(millisecond).magnitude
     p_true = rare.failure_probability  # P(D > T_latest) under the operational model
     n_mc = rare.monte_carlo_runs  # plain Monte Carlo runs for the target error
@@ -1923,6 +1925,7 @@ class RareEventOvershoot:
     check(abs(gamma - 100.775) < 5e-3, "Failure threshold is the 100.8 ms spare-exhaustion delay.")
     check(1e-9 < p_true < 1e-8, "Operational failure probability is of order 1e-9.")
     check(n_levels == 4 and abs(m_ce - (gamma + m0)) < 1e-9, "Cross-entropy reaches the threshold in four levels.")
+    check(percentile == 90 and math.isclose(m0 * math.log(inverse_share), levels[0]), "The first threshold must match the stated percentile")
     check(0 <= ce_penalty < 1e-3, "The cross-entropy proposal is within 0.1 percent of the best exponential proposal.")
     check(
         (n_zero - 1) * math.log1p(-p_true) > math.log1p(-confidence) >= n_zero * math.log1p(-p_true),
@@ -1948,6 +1951,9 @@ class RareEventOvershoot:
     level_2_str = fmt_latency(levels[1] * millisecond, unit=millisecond, precision=1)
     level_3_str = fmt_latency(levels[2] * millisecond, unit=millisecond, precision=1)
     n_levels_str = fmt_int(n_levels)
+    steps_str = MarkdownStr(("zero", "one", "two", "three", "four")[n_levels])
+    percentile_str = fmt_int(percentile, suffix="th")
+    threshold_math = fmt_math(rf"\MeanMessageQueueDelay\ln {fmt_int(inverse_share)}")
     m_ce_str = fmt_latency(m_ce * millisecond, unit=millisecond, precision=1)
     p_q_fail_pct_str = fmt_percent(p_q_fail, precision=1, style="prose")
     relvar_ce_str = fmt(relvar_ce, precision=1)
@@ -2007,7 +2013,7 @@ Consider this method applied to the rack-end deceleration scenario. Traveling at
 
 The sample size for either probability estimator stems directly from the variance of sample averages. When an estimator averages $\EstimatorDrawCount$ independent draws with mean $\OperationalFailureProbability$ and per-sample variance $\EstimatorDrawStandardDeviation^2$, the estimator's standard deviation is $\EstimatorDrawStandardDeviation/\sqrt{\EstimatorDrawCount}$, yielding a relative standard error $\RelativeStandardError = \sqrt{\EstimatorDrawStandardDeviation^2 / (\OperationalFailureProbability^2 \EstimatorDrawCount)}$. Achieving a target relative precision $\RelativeStandardError$ requires $\EstimatorDrawCount = (\EstimatorDrawStandardDeviation^2 / \OperationalFailureProbability^2) / \RelativeStandardError^2$ trials, where $\EstimatorDrawStandardDeviation^2 / \OperationalFailureProbability^2$ denotes the per-draw **relative variance**. For naive Monte Carlo, each trial is an indicator variable with variance $\OperationalFailureProbability(1 - \OperationalFailureProbability)$, demanding approximately $(1 - \OperationalFailureProbability)/(\OperationalFailureProbability \RelativeStandardError^2)$ simulated runs. Under the illustrative delay model, securing an estimate with $\RelativeStandardError =$ `{python} RareEventOvershoot.rel_err_pct_str` relative error requires `{python} RareEventOvershoot.n_mc_str` trials. A separate qualification question asks how many independent, incident-free runs would put a one-sided `{python} RareEventOvershoot.confidence_pct_str` confidence bound at or below $\OperationalFailureProbability$. The fixed-sample count is about `{python} RareEventOvershoot.n_zero_str` runs (@eq-eval-zero-failure-sample-size). Under importance sampling for this exponential model, the per-draw variance equals the weighted failure indicator's second moment minus $\OperationalFailureProbability^2$, which stays finite as long as the proposal rate is less than twice the operational rate.
 
-Applying the cross-entropy method with exponential proposals and an elite fraction of $\EliteSampleFraction =$ `{python} RareEventOvershoot.elite_pct_str` overcomes that sample barrier in four steps. The initial threshold is set at the 90th percentile of the operational delay distribution ($\MeanMessageQueueDelay\ln 10$, or `{python} RareEventOvershoot.level_1_str`). Because the exponential distribution is memoryless, the conditional distribution of delays exceeding any threshold $\CrossEntropyLevelThreshold$ is identical to the original distribution shifted by $\CrossEntropyLevelThreshold$. The likelihood-weighted mean of the elite samples is therefore $\CrossEntropyLevelThreshold + \MeanMessageQueueDelay$, which defines the mean for the next proposal. Because the parametric proposal family consists of unshifted exponential distributions supported on the positive real line rather than truncated distributions starting at $\CrossEntropyLevelThreshold$, matching this conditional mean stretches the exponential scale across the entire positive axis rather than shifting the lower support boundary. Successive iterations lift the intermediate threshold to `{python} RareEventOvershoot.level_2_str` and `{python} RareEventOvershoot.level_3_str`. By iteration `{python} RareEventOvershoot.n_levels_str`, the intermediate quantile surpasses the critical threshold, clamping the final level at $\FallbackDeadline$ with a proposal mean of `{python} RareEventOvershoot.m_ce_str`, the conditional expectation of the delay given a boundary violation.
+Applying the cross-entropy method with exponential proposals and an elite fraction of $\EliteSampleFraction =$ `{python} RareEventOvershoot.elite_pct_str` overcomes that sample barrier in `{python} RareEventOvershoot.steps_str` steps. The initial threshold is set at the `{python} RareEventOvershoot.percentile_str` percentile of the operational delay distribution (`{python} RareEventOvershoot.threshold_math`, or `{python} RareEventOvershoot.level_1_str`). Because the exponential distribution is memoryless, the conditional distribution of delays exceeding any threshold $\CrossEntropyLevelThreshold$ is identical to the original distribution shifted by $\CrossEntropyLevelThreshold$. The likelihood-weighted mean of the elite samples is therefore $\CrossEntropyLevelThreshold + \MeanMessageQueueDelay$, which defines the mean for the next proposal. Because the parametric proposal family consists of unshifted exponential distributions supported on the positive real line rather than truncated distributions starting at $\CrossEntropyLevelThreshold$, matching this conditional mean stretches the exponential scale across the entire positive axis rather than shifting the lower support boundary. Successive iterations lift the intermediate threshold to `{python} RareEventOvershoot.level_2_str` and `{python} RareEventOvershoot.level_3_str`. By iteration `{python} RareEventOvershoot.n_levels_str`, the intermediate quantile surpasses the critical threshold, clamping the final level at $\FallbackDeadline$ with a proposal mean of `{python} RareEventOvershoot.m_ce_str`, the conditional expectation of the delay given a boundary violation.
 
 Under that adapted proposal, `{python} RareEventOvershoot.p_q_fail_pct_str` of the generated rollouts land in the failure set, and their small likelihood weights scale each observed failure back to the operational probability. The resulting per-draw relative variance drops to `{python} RareEventOvershoot.relvar_ce_str`. As a result, only `{python} RareEventOvershoot.n_is_str` simulation runs are needed to reach the target `{python} RareEventOvershoot.rel_err_pct_str` relative error, a factor of `{python} RareEventOvershoot.speedup_str` fewer runs than plain Monte Carlo and within 0.1 percent of the best exponential proposal. These numerical counts derive from the assumed exponential model; testing against an empirical delay histogram yields distinct run requirements. At full system scale, @okelly2018scalable applied adaptive importance sampling to end-to-end verification of autonomous driving software stacks and obtained speedups of several orders of magnitude over naive Monte Carlo in estimating rare collision rates.
 

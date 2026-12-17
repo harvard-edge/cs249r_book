@@ -2162,7 +2162,8 @@ When a single accelerator's throughput is not enough, scalability\index{Scalabil
 # │          strong scaling efficiency for multi-GPU ResNet-50 training
 # │
 # │ Goal: Demonstrate the practical impact of scaling efficiency.
-# │ Show: That an 8-GPU cluster can lose 25 percent of its potential to overhead.
+# │ Show: That an 8-GPU cluster can lose 25 percent of its potential to overhead;
+# │       Step 4's comparison of two hypothetical systems (50 vs 90 percent).
 # │ How: Calculate the efficiency ratio between single-GPU and multi-GPU training times.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2177,14 +2178,22 @@ class ScalingEfficiencyCalc:
     t1_hours = int(_scaling.base_time.to("hour").magnitude)
     n_gpus = _scaling.scaled_devices
     tn_hours = int(_scaling.scaled_time.to("hour").magnitude)
+    wide_speedup, wide_devices = 2.0, 4  # scenario assumption: Step 4's 2x on four accelerators
+    narrow_speedup, narrow_devices = 1.8, 2  # scenario assumption: Step 4's 1.8x on two
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ideal_hours = _scaling.ideal_time.to("hour").magnitude
     efficiency_pct = _scaling.efficiency * 100
     loss_pct = 100 - efficiency_pct
     eff_denom = n_gpus * tn_hours
+    wide_eff = wide_speedup / wide_devices
+    narrow_eff = narrow_speedup / narrow_devices
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(efficiency_pct == 75.0, f"Expected 75% scaling efficiency, got {efficiency_pct:.1f}%")
     check(ideal_hours < tn_hours, "Actual multi-GPU time should be slower than perfect scaling.")
+    check(
+        abs(wide_eff - 0.5) < 1e-9 and abs(narrow_eff - 0.9) < 1e-9,
+        f"Step 4 says 50 and 90 percent efficiency, got {wide_eff:.2f} and {narrow_eff:.2f}.",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ideal_hours_str = fmt_time(ideal_hours, "hour", precision=0, commas=False, style="word")
     eff_pct_str = fmt_percent(round(efficiency_pct) / 100, precision=0, commas=False, style='prose')
@@ -2195,6 +2204,8 @@ class ScalingEfficiencyCalc:
     n_gpus_str = fmt_count(n_gpus, commas=False, label="GPU")
     n_gpus_value_str = fmt(n_gpus, precision=0, commas=False)  # "8" (prose: -GPU configuration)
     tn_hours_str = fmt_time(tn_hours, "hour", precision=0, commas=False, style="word")
+    wide_eff_pct_str = fmt_percent(wide_eff, precision=0, commas=False, style='prose')
+    narrow_eff_pct_str = fmt_percent(narrow_eff, precision=0, commas=False, style='prose')
     scaling_eq_str = fmt_math(
         f"\\text{{Eff}}_{{\\text{{scaling}}}}({n_gpus}) = "
         f"\\frac{{{t1_hours}\\,\\text{{hours}}}}{{{n_gpus} \\times {tn_hours}\\,\\text{{hours}}}} "
@@ -2241,7 +2252,7 @@ In multi-accelerator data-parallel training (such as 2, 4, or 8 GPUs connected o
 <!-- lego-ok-block: typical strong-scaling efficiency ranges at different GPU counts -->
 Scaling efficiency can decrease as $\AcceleratorCount$ grows when exposed communication and other overheads fail to shrink with per-GPU compute. In this worked example, `{python} ScalingEfficiencyCalc.n_gpus_str` reach `{python} ScalingEfficiencyCalc.eff_pct_str` efficiency; at larger scales, the same arithmetic makes clear why sophisticated communication and input-pipeline optimization become necessary.
 
-MLPerf reports raw performance, while scaling efficiency can be calculated across matched submissions. A system that reaches 2$\times$ throughput on four accelerators (50 percent efficiency) costs more per unit of speedup than one that reaches 1.8$\times$ on two (90 percent efficiency) whenever the accelerators cost the same, and only cheaper accelerators in the larger system could reverse that ranking.
+MLPerf reports raw performance, while scaling efficiency can be calculated across matched submissions. A system that reaches 2$\times$ throughput on four accelerators (`{python} ScalingEfficiencyCalc.wide_eff_pct_str` efficiency) costs more per unit of speedup than one that reaches 1.8$\times$ on two (`{python} ScalingEfficiencyCalc.narrow_eff_pct_str` efficiency) whenever the accelerators cost the same, and only cheaper accelerators in the larger system could reverse that ranking.
 <!-- end lego-ok-block -->
 
 :::
@@ -4716,6 +4727,7 @@ class VerificationGapCalc:
     input_bytes_str = fmt(input_bytes, precision=0, commas=True)
     log10_card_str = fmt_int(round(log10_cardinality), commas=True)
     approx_card_math = fmt_math(f"10^{{{log10_card_str.replace(',', '{,}')}}}")
+    input_space_math = fmt_math(f"{levels_per_channel}^{{{input_bytes_str.replace(',', '{,}')}}}")
     gate_pct_str = fmt_percent(gate_accuracy, precision=0, commas=False, style='prose')
     measured_pct_str = fmt_percent(measured_accuracy, precision=0, commas=False, style='prose')
     n_small_str = fmt(n_small, precision=0, commas=True)
@@ -4728,7 +4740,7 @@ class VerificationGapCalc:
 
 ::: {#exmp-benchmarking-verification-gap .callout-example title="Coverage and resolution in a release gate"}
 
-Consider releasing a ResNet-50 vision classifier that accepts $224{\times}224$ 8-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains $256^{150{,}528}$, or roughly `{python} VerificationGapCalc.approx_card_math` distinct images. Any benchmark dataset covers an effectively zero fraction of that space.
+Consider releasing a ResNet-50 vision classifier that accepts $224{\times}224$ 8-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains `{python} VerificationGapCalc.input_space_math`, or roughly `{python} VerificationGapCalc.approx_card_math` distinct images. Any benchmark dataset covers an effectively zero fraction of that space.
 
 Now suppose the deployment criterion requires at least `{python} VerificationGapCalc.gate_pct_str` accuracy on the named production population, and a candidate model measures `{python} VerificationGapCalc.measured_pct_str` accuracy on a test set of `{python} VerificationGapCalc.n_small_str` i.i.d. examples. The point estimate sits above the bar, yet the 95 percent binomial confidence interval has a half-width of `{python} VerificationGapCalc.hw_small_pp_str`, placing the lower bound at `{python} VerificationGapCalc.lower_small_pct_str`—still below the `{python} VerificationGapCalc.gate_pct_str` gate. Expanding the test set to `{python} VerificationGapCalc.n_large_str` examples at the same `{python} VerificationGapCalc.measured_pct_str` measured accuracy tightens the half-width to `{python} VerificationGapCalc.hw_large_pp_str` and lifts the lower bound to `{python} VerificationGapCalc.lower_large_pct_str`, clearing the criterion on the sampled population. Even then, the bound holds only while deployed inputs match that population and must be re-estimated whenever conditions shift.
 

@@ -1007,12 +1007,14 @@ Maintaining both moment buffers triples the parameter-plus-optimizer-state footp
 # │ OPTIMIZER SCENARIOS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-model-training-adam-optimization-5c42 (Adam memory and its
-# │          footnote).
+# │          footnote); @tbl-optimizer-properties (update-traffic row).
 # │ Goal:    SGD iteration ranges and Adam memory for a 7B-parameter model.
 # │ Show:    The 7B parameter count, the mixed-precision Adam training state,
 # │          and the FP32 moments alone.
 # │ How:     Scenarios.Llama2_7BMixedPrecisionAdam for the total; moments =
-# │          parameters times two FP32 values.
+# │          parameters times two FP32 values. Update traffic = (read weight,
+# │          read gradient, write weight) plus a read and a write per state
+# │          vector, times the FP32 width.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import memory_from_params
 from mlsysim.fmt import fmt, check, fmt_count_range, fmt_memory, fmt_params
@@ -1023,21 +1025,40 @@ class OptimizerScenarios:
     sgd_iters_max = 500_000
     adam_7b = Scenarios.Llama2_7BMixedPrecisionAdam
     adam_7b_params = adam_7b.workload.parameters
+    base_update_accesses = 3  # read weight, read gradient, write weight
+    sgd_state_vectors = 0  # SGD: no auxiliary state
+    momentum_state_vectors = 1  # velocity
+    rmsprop_state_vectors = 1  # squared-gradient average
+    adam_state_vectors = 2  # first and second moments
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     adam_7b_state = adam_7b.total
     # Adam's two FP32 moment tensors alone (first and second moment)
     adam_7b_moments = memory_from_params(adam_7b_params, 2 * BYTES_FP32 / param)
     adam_7b_state_value = adam_7b_state.to(GB).magnitude
+    # One FP32 update pass: the base accesses plus one read and one write
+    # of each auxiliary state vector.
+    sgd_update_bytes = (base_update_accesses + 2 * sgd_state_vectors) * BYTES_FP32
+    momentum_update_bytes = (base_update_accesses + 2 * momentum_state_vectors) * BYTES_FP32
+    rmsprop_update_bytes = (base_update_accesses + 2 * rmsprop_state_vectors) * BYTES_FP32
+    adam_update_bytes = (base_update_accesses + 2 * adam_state_vectors) * BYTES_FP32
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(adam_7b_state_value == 112, f"7-billion-parameter mixed-precision Adam state should be 112 GB, got {adam_7b_state_value}")
     check(abs(adam_7b_moments.to(GB).magnitude - 56) < 0.5, f"Footnote says the FP32 moments alone are 56 GB, got {adam_7b_moments.to(GB)}")
+    check(
+        [b.to(byte).magnitude for b in (sgd_update_bytes, momentum_update_bytes, rmsprop_update_bytes, adam_update_bytes)] == [12, 20, 20, 28],
+        "@tbl-optimizer-properties: update traffic is 12, 20, 20, 28 bytes/param for SGD, Momentum, RMSprop, Adam.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     adam_7b_params_str = fmt_params(adam_7b_params, precision=0)
     adam_7b_state_gb_str = fmt_memory(adam_7b_state, unit=GB, precision=0, commas=False)
     adam_7b_moments_gb_str = fmt_memory(adam_7b_moments, unit=GB, precision=0, commas=False)
+    sgd_update_bytes_str = fmt(sgd_update_bytes.to(byte).magnitude, precision=0, commas=False)  # prose adds "bytes/param"
+    momentum_update_bytes_str = fmt(momentum_update_bytes.to(byte).magnitude, precision=0, commas=False)
+    rmsprop_update_bytes_str = fmt(rmsprop_update_bytes.to(byte).magnitude, precision=0, commas=False)
+    adam_update_bytes_str = fmt(adam_update_bytes.to(byte).magnitude, precision=0, commas=False)
 ```
 
 [^fn-adam-optimizer-memory]: **Adam (adaptive moment estimation)**\index{Adam optimizer!memory overhead}: The two moving averages are the first moment (momentum) and second moment (uncentered variance) of the gradients, stored for every model parameter. For a `{python} OptimizerScenarios.adam_7b_params_str` model, Adam's FP32 moment tensors alone consume `{python} OptimizerScenarios.adam_7b_moments_gb_str`; the full standard mixed-precision training state before activations is `{python} OptimizerScenarios.adam_7b_state_gb_str` once FP16 weights, FP16 gradients, FP32 master weights, and Adam moments are counted together.
@@ -1053,14 +1074,14 @@ Auxiliary state memory increases progressively from SGD (zero auxiliary state) t
 \renewcommand{\arraystretch}{1.25}
 ```
 
-| **Property**                    |                           **SGD**                           |                        **Momentum**                       |                        **RMSprop**                        |                         **Adam/AdamW**                         |
-|:--------------------------------|:-----------------------------------------------------------:|:---------------------------------------------------------:|:---------------------------------------------------------:|:--------------------------------------------------------------:|
-| **Memory Overhead**             |                             None                            |                       Velocity terms                      |                     Squared gradients                     |                    First and second moments                    |
-| **Parameter + optimizer state** |                          1$\times$                          |                         2$\times$                         |                         2$\times$                         |                           3$\times$                            |
-| **Dense State Access**          |                   Parameters and gradients                  |                       Adds velocity                       |                Adds squared-gradient state                |              Adds first- and second-moment state               |
-| **Update Work**                 |                    Lowest auxiliary work                    |                    Adds momentum update                   |                   Adds adaptive scaling                   |            Adds moment updates and bias correction             |
-| **Hardware Efficiency**         | Bandwidth-bound; 12 bytes/param in FP32 (lowest update I/O) |          Bandwidth-bound; 20 bytes/param in FP32          |     Bandwidth-bound; 20 bytes/param in FP32 plus sqrt     |  Bandwidth-bound; 28 bytes/param in FP32 (fused kernels help)  |
-| **Convergence Behavior**        |  Uniform step size; sensitive to curvature and LR schedule  | Directional smoothing damps oscillations in steep valleys | Per-parameter scaling adapts to gradient-magnitude spread | Combines smoothing and adaptive scaling; AdamW decouples decay |
+| **Property**                    |                                                   **SGD**                                                   |                                         **Momentum**                                         |                                              **RMSprop**                                              |                                                 **Adam/AdamW**                                                |
+|:--------------------------------|:-----------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------:|:-------------------------------------------------------------------------------------------------------------:|
+| **Memory Overhead**             |                                                     None                                                    |                                        Velocity terms                                        |                                           Squared gradients                                           |                                            First and second moments                                           |
+| **Parameter + optimizer state** |                                                  1$\times$                                                  |                                          2$\times$                                           |                                               2$\times$                                               |                                                   3$\times$                                                   |
+| **Dense State Access**          |                                           Parameters and gradients                                          |                                        Adds velocity                                         |                                      Adds squared-gradient state                                      |                                      Adds first- and second-moment state                                      |
+| **Update Work**                 |                                            Lowest auxiliary work                                            |                                     Adds momentum update                                     |                                         Adds adaptive scaling                                         |                                    Adds moment updates and bias correction                                    |
+| **Hardware Efficiency**         | Bandwidth-bound; `{python} OptimizerScenarios.sgd_update_bytes_str` bytes/param in FP32 (lowest update I/O) | Bandwidth-bound; `{python} OptimizerScenarios.momentum_update_bytes_str` bytes/param in FP32 | Bandwidth-bound; `{python} OptimizerScenarios.rmsprop_update_bytes_str` bytes/param in FP32 plus sqrt | Bandwidth-bound; `{python} OptimizerScenarios.adam_update_bytes_str` bytes/param in FP32 (fused kernels help) |
+| **Convergence Behavior**        |                          Uniform step size; sensitive to curvature and LR schedule                          |                  Directional smoothing damps oscillations in steep valleys                   |                       Per-parameter scaling adapts to gradient-magnitude spread                       |                         Combines smoothing and adaptive scaling; AdamW decouples decay                        |
 
 : **Optimizer Memory and Update Properties**: Different optimization algorithms impose distinct auxiliary-state footprints, memory-bus traffic, and convergence mechanisms. The multiplier row counts FP32 parameters plus optimizer auxiliary state and excludes gradients and activations; full training memory must add those terms explicitly. Update traffic counts the reads and writes of one FP32 update pass (reading parameters, gradients, and auxiliary states, then writing updated parameters and states). AdamW carries the same moment buffers and traffic as Adam while decoupling weight decay from the adaptive gradient update; realized step counts remain workload and schedule dependent. {#tbl-optimizer-properties tbl-colwidths="[20,18,19,20,23]"}
 

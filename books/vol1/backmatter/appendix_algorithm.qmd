@@ -393,7 +393,7 @@ To see how these four components interact on a single accelerator, consider a co
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, fmt_ratio, check, sci_latex, fmt_math, fmt_display_math, fmt_percent, fmt_memory, fmt_memory_capacity
 from mlsysim.core.units import GiB, GB
-from mlsysim.physics import calc_activation_memory
+from mlsysim.physics import calc_activation_memory, KORTHIKANTI_PER_TOKEN_BYTES
 
 class GPT2TrainingMem:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -407,6 +407,7 @@ class GPT2TrainingMem:
     batch_large = 64
     seq_len = 1024
     optimizer_bytes_per_param = int((BYTES_ADAM_STATE + BYTES_FP32).to(byte).magnitude)  # FP32 master + momentum + variance
+    korthikanti_bytes = KORTHIKANTI_PER_TOKEN_BYTES  # Korthikanti et al. (2023): bytes per token per hidden unit per layer
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights_q = P * bf16 * byte
@@ -461,6 +462,7 @@ class GPT2TrainingMem:
     act_per_sample_gb_str = fmt_memory(act_per_sample_q, unit=GB, precision=1, commas=False, approx=True)
     max_batch_str = fmt(max_batch, precision=0, commas=False)
     full_max_batch_str = fmt(full_max_batch, precision=0, commas=False)
+    korthikanti_bytes_str = fmt(korthikanti_bytes, precision=0, commas=False)  # prose adds "bytes per token per hidden unit"
     accel_class_gb_str = fmt_memory_capacity(accel_q, unit=GiB, precision=0, commas=False)
     act_small_display_math = fmt_display_math(
         rf"{layers_str} \times {act_factor_str} \times {batch_small_str} \times {seq_len_str} \times "
@@ -485,7 +487,7 @@ Per-layer retained activations for this quick estimate are approximately $12 \ti
 
 `{python} GPT2TrainingMem.act_small_display_math`
 
-**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` under this activation-accounting convention, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so under this quick estimate the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. The estimate omits smaller retained tensors such as dropout masks and softmax inputs. The full per-layer count of 34 bytes per token per hidden unit [@korthikanti2023activation] fills the same room near batch `{python} GPT2TrainingMem.full_max_batch_str`, the limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. That crossover is the threshold where gradient checkpointing or another memory-saving method becomes necessary; its savings and recomputation overhead depend on checkpoint placement and implementation.
+**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` under this activation-accounting convention, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so under this quick estimate the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. The estimate omits smaller retained tensors such as dropout masks and softmax inputs. The full per-layer count of `{python} GPT2TrainingMem.korthikanti_bytes_str` bytes per token per hidden unit [@korthikanti2023activation] fills the same room near batch `{python} GPT2TrainingMem.full_max_batch_str`, the limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. That crossover is the threshold where gradient checkpointing or another memory-saving method becomes necessary; its savings and recomputation overhead depend on checkpoint placement and implementation.
 
 :::
 
@@ -1031,9 +1033,52 @@ $$ \DatasetSize^*(\Operations) = \left( \frac{\DataScalingExponent \DataScaleCoe
 
 ##### Empirical exponents and the $\DatasetSize/\Parameters\approx 20$ rule {.unnumbered}
 
+```{python}
+#| echo: false
+#| label: chinchilla-exponent-substitution
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHINCHILLA EXPONENT SUBSTITUTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-chinchilla-derivation, "Empirical exponents"
+# │          paragraph and the display equation after it.
+# │
+# │ Goal:    Substitute the fitted exponents into the compute-optimal exponents.
+# │ Show:    beta/(alpha+beta) ~ 0.45 for parameters, alpha/(alpha+beta) ~ 0.55
+# │          for tokens, from the two-decimal alpha = 0.34 and beta = 0.28.
+# │ How:     Literature.Chinchilla.ParametricLossAlpha and ParametricLossBeta,
+# │          rounded to the two decimals the prose prints, then divided.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.fmt import check, fmt, fmt_display_math
+
+class ChinchillaExponentSubstitution:
+    """Compute-optimal parameter and token exponents from the fitted loss exponents."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alpha = round(Literature.Chinchilla.ParametricLossAlpha, 2)  # as printed: 0.34
+    beta = round(Literature.Chinchilla.ParametricLossBeta, 2)  # as printed: 0.28
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    params_exponent = beta / (alpha + beta)
+    tokens_exponent = alpha / (alpha + beta)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(alpha == 0.34 and beta == 0.28, f"Prose prints alpha ~ 0.34 and beta ~ 0.28, got {alpha} and {beta}.")
+    check(abs(params_exponent + tokens_exponent - 1) < 1e-12, "The two exponents must sum to one.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    exponents_display_math = fmt_display_math(
+        r" \frac{\DataScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx "
+        + fmt(params_exponent, precision=2, commas=False)
+        + r", \qquad \frac{\ParameterScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx "
+        + fmt(tokens_exponent, precision=2, commas=False)
+        + " "
+    )
+```
+
 Fitting the parametric loss surface to over 400 experimental runs, @hoffmann2022chinchilla estimated $\ParameterScalingExponent\approx 0.34$ and $\DataScalingExponent\approx 0.28$. Substituting these values gives exponents close to the paper's parametric-model result:
 
-$$ \frac{\DataScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx 0.45, \qquad \frac{\ParameterScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx 0.55 $$
+`{python} ChinchillaExponentSubstitution.exponents_display_math`
 
 Thus the parametric model predicts:
 $$ \Parameters^*(\Operations) \propto \Operations^{0.45}, \qquad \DatasetSize^*(\Operations) \propto \Operations^{0.55} $$

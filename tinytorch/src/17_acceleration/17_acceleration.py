@@ -2390,7 +2390,7 @@ You implemented vectorized matrix multiplication and fused GELU:
   $$\frac{170.67}{0.0833} \approx \mathbf{2{,}048\times}\text{ higher intensity}$$
 - **Why Matrix Multiplication Suits GPUs, and Against Which Roof**:
   A roofline claim means nothing until you name one device and one precision, because a single chip has one bandwidth and several compute roofs. Take the NVIDIA H100 SXM, with $3.35\text{ TB/s}$ of HBM3 bandwidth:
-  - Against its **FP32 vector** roof of $66.9\text{ TFLOP/s}$, the ridge is $\mathcal{I}^* = \frac{66.9 \times 10^{12}}{3.35 \times 10^{12}} \approx 20\text{ FLOPs/byte}$. Our FP32 GEMM at $170.67$ sits well above that, so it is **compute-bound** and the ALUs are the limit.
+  - Against its **FP32 vector** roof of $67\text{ TFLOP/s}$, the ridge is $\mathcal{I}^* = \frac{67 \times 10^{12}}{3.35 \times 10^{12}} \approx 20\text{ FLOPs/byte}$. Our FP32 GEMM at $170.67$ sits well above that, so it is **compute-bound** and the ALUs are the limit.
   - Against its **FP16 dense Tensor Core** roof of $989\text{ TFLOP/s}$, the ridge is $\mathcal{I}^* = \frac{989 \times 10^{12}}{3.35 \times 10^{12}} \approx 295\text{ FLOPs/byte}$. The same $170.67$ now sits **below** the ridge, so the identical GEMM is **memory-bound** and Tensor Cores would sit partly idle waiting on HBM.
 
   The kernel did not change; the roof did. Switching precision multiplies the compute roof by about $15\times$ while leaving bandwidth untouched, which is why FP16 and FP8 kernels have to raise arithmetic intensity as well (larger tiles, fused epilogues, operands held in shared memory and registers) before the extra FLOP/s is reachable. Quoting a ridge point without its precision is how a memory-bound kernel gets described as saturated.

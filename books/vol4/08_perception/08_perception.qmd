@@ -602,7 +602,7 @@ class LidarSweep:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_angle, fmt_length, fmt_frequency, check
+from mlsysim.fmt import fmt, fmt_angle, fmt_int, fmt_length, fmt_frequency, fmt_math, check
 
 class ActiveSensorScales:
     """LiDAR spot size and FMCW range resolution for generic sensors."""
@@ -611,15 +611,20 @@ class ActiveSensorScales:
     r_spot = 30.0 * meter  # category: illustrative (range for the spot example)
     div = 2.0 * milliradian  # category: illustrative (generic beam divergence)
     b_chirp = 4.0 * gigahertz  # category: illustrative (77-81 GHz automotive sweep)
+    carrier = 77 * gigahertz  # category: illustrative (lower edge of the example sweep)
+    near_ir = 1 * ureg.micrometer  # category: illustrative (generic near-infrared comparison)
     c_light = (1 * ureg.speed_of_light).to(meter / second)  # category: constant (speed of light)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     spot = (r_spot * div.to(radian).magnitude).to(millimeter)
     dr_radar = (c_light / (2 * b_chirp)).to(centimeter)
+    radar_wave = (c_light / carrier).to(millimeter)
+    wave_ratio = (radar_wave / near_ir).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(spot.magnitude - 60.0) < 1e-6, f"Unexpected LiDAR spot: {spot}")
     check(abs(dr_radar.magnitude - 3.747) < 0.01, f"Unexpected radar range resolution: {dr_radar}")
+    check(round(radar_wave.magnitude, 1) == 3.9 and round(wave_ratio, -3) == 4000, "Representative wavelengths must support the rounded comparison")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     r_spot_str = fmt_length(r_spot, unit=meter, precision=0)
@@ -627,6 +632,9 @@ class ActiveSensorScales:
     spot_str = fmt_length(spot, unit=millimeter, precision=0)
     b_chirp_str = fmt_frequency(b_chirp, unit=gigahertz, precision=0)
     dr_radar_str = fmt_length(dr_radar, unit=centimeter, precision=2)
+    wave_math = fmt_math(rf"\RadiationWavelength \approx {fmt(radar_wave.magnitude, precision=1)}\,\text{{mm}}")
+    carrier_math = fmt_math(rf"\RadiationWavelength \approx {fmt(radar_wave.magnitude, precision=1)}\text{{ mm}}")
+    wave_ratio_str = fmt_int(round(wave_ratio, -3))
 ```
 
 Spatial uncertainty in this unprojected 3D point decomposes into two distinct physical mechanisms:
@@ -648,7 +656,7 @@ De-skewing is what makes an accumulated LiDAR map usable. The returns registered
 ![](images/png/fig08_real_lidar_pointcloud.png){width="100%"}
 :::
 
-Millimeter-wave radar offers an orthogonal active sensing channel, operating in the $76\text{--}81\,\text{GHz}$ band ($\RadiationWavelength \approx 3.9\,\text{mm}$). Rather than emitting short, high-energy pulses, **Frequency-Modulated Continuous-Wave (FMCW) radar**\index{Radar!FMCW} transmits linear frequency chirps whose instantaneous carrier frequency sweeps across bandwidth $\RadarChirpSweepSpan$ over chirp duration $\ChirpDuration$ with slope $\ChirpSlope = \RadarChirpSweepSpan / \ChirpDuration$. When the emitted waveform reflects from an obstacle at range $\RadialRange$, the echo returns delayed by round-trip flight time $\EchoRoundTripTime = 2\RadialRange/\VacuumLightSpeed$. Mixing the received echo with a replica of the transmitted signal generates an intermediate frequency (IF) beat tone at frequency $\BeatFrequency$:
+Millimeter-wave radar offers an orthogonal active sensing channel, operating in the $76\text{--}81\,\text{GHz}$ band (`{python} ActiveSensorScales.wave_math`). Rather than emitting short, high-energy pulses, **Frequency-Modulated Continuous-Wave (FMCW) radar**\index{Radar!FMCW} transmits linear frequency chirps whose instantaneous carrier frequency sweeps across bandwidth $\RadarChirpSweepSpan$ over chirp duration $\ChirpDuration$ with slope $\ChirpSlope = \RadarChirpSweepSpan / \ChirpDuration$. When the emitted waveform reflects from an obstacle at range $\RadialRange$, the echo returns delayed by round-trip flight time $\EchoRoundTripTime = 2\RadialRange/\VacuumLightSpeed$. Mixing the received echo with a replica of the transmitted signal generates an intermediate frequency (IF) beat tone at frequency $\BeatFrequency$:
 $$\BeatFrequency = \ChirpSlope \cdot \EchoRoundTripTime = \frac{2 \RadialRange \, \RadarChirpSweepSpan}{\VacuumLightSpeed \, \ChirpDuration}$$
 Computing a fast Fourier transform across the digitized fast-time samples of each chirp (the **Range-FFT**) extracts metric range $\RadialRange$ directly, without requiring optical contrast or ambient scene illumination. Physical range resolution depends strictly on total sweep bandwidth:
 $$\RadarRangeResolution = \frac{\VacuumLightSpeed}{2\,\RadarChirpSweepSpan}$$
@@ -2046,7 +2054,7 @@ Active optical ranging encounters parallel limitations under degraded atmospheri
 2. *Retroreflector detector blooming and range walk*: High-visibility safety vests, barcode placards, and vehicle license plates incorporate retroreflective prismatic surfaces designed to return incident optical power directly along the emission axis at intensities orders of magnitude higher than diffuse surfaces. This strong return pulse triggers two distinct measurement errors. **Range walk**\index{LiDAR!range walk} is a temporal distortion in the receiver's avalanche photodiodes (APDs) or single-photon avalanche diodes (SPADs). A simple leading-edge discriminator triggers when an analog pulse crosses a fixed voltage threshold, so a fast-rising, high-amplitude pulse trips the comparator earlier than a weak return and systematically underestimates the distance to the retroreflector. While intensity-based compensation curves can correct this offset under linear amplification, they fail once the analog front-end saturates. Concurrently, **blooming** creates a spatial distortion: optical scattering and electrical crosstalk within the detector array register false returns across adjacent detector channels, surrounding the retroreflector with a spherical halo of phantom points. Sensor manufacturers reflect these physical realities in their specifications; for example, the Ouster OS1 datasheet establishes distinct, wider accuracy tolerances for retroreflective targets compared to diffuse Lambertian surfaces [@ouster2025os1].
 3. *Specular surfaces and non-Lambertian forward bounce*: Triangulation systems, structured-light projectors, and time-of-flight LiDAR all assume that surfaces produce diffuse Lambertian scattering, reflecting incident light uniformly across the hemisphere. Specular surfaces such as polished concrete floors, shrink-wrapped freight, painted metal panels, and architectural glass violate this assumption. Emitted laser beams undergo specular mirror reflection, bouncing away from the surface normal at an angle equal to the incidence angle ($\ReflectionAngle = \IncidenceAngle$) and directing optical energy away from the receiver. On wet or polished floors, this specular bounce results in complete signal loss, creating artificial zero-return dropouts ("puddle black holes"). Against glass walls or metal structures, multi-bounce reflections cause emitted pulses to travel indirect paths back to the receiver, generating phantom point clusters that appear meters behind physical walls or deep beneath the concrete floor.
 
-Millimeter-wave radar provides complementary all-weather capability that overcomes many optical failure modes. Operating at $76\text{ to }81\text{ GHz}$, frequency-modulated continuous-wave (FMCW) radar uses a carrier wavelength of $\RadiationWavelength \approx 3.9\text{ mm}$, roughly 4,000 times longer than near-infrared laser light and several orders of magnitude larger than fog droplets ($1\text{ to }10\,\MicroUnitPrefix\text{m}$). Scattering by such small airborne particles falls within the Rayleigh scattering regime, where the particle scattering cross-section $\ScatteringCrossSection$ scales inversely with the fourth power of wavelength:
+Millimeter-wave radar provides complementary all-weather capability that overcomes many optical failure modes. Operating at $76\text{ to }81\text{ GHz}$, frequency-modulated continuous-wave (FMCW) radar uses a carrier wavelength of `{python} ActiveSensorScales.carrier_math`, roughly `{python} ActiveSensorScales.wave_ratio_str` times longer than near-infrared laser light and several orders of magnitude larger than fog droplets ($1\text{ to }10\,\MicroUnitPrefix\text{m}$). Scattering by such small airborne particles falls within the Rayleigh scattering regime, where the particle scattering cross-section $\ScatteringCrossSection$ scales inversely with the fourth power of wavelength:
 $$\ScatteringCrossSection \propto \frac{\DropletDiameter^6}{\RadiationWavelength^4}$$
 Although this extreme wavelength dependence shields radar from the severe attenuation and backscatter that paralyze optical sensors in fog and dust, radar is not immune to environmental interference. Ground reflections produce multipath ghost detections, standing water films on the radome attenuate radio-frequency signals, and low spatial resolution complicates boundary discrimination. A multimodal perception suite must therefore explicitly qualify radar coverage boundaries when primary optical streams degrade. Even when the physical channel is clear and the sensor hardware operates within specification, however, a neural backbone can still encounter scenes that lie outside its training distribution.
 

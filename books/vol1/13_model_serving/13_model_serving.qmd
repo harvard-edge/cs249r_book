@@ -4821,7 +4821,7 @@ Even after PagedAttention eliminates fragmentation waste, thirty-two long-contex
 # │      (registry layer, KV-head, and hidden dimensions; registry H100 capacity).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, GB, GiB, KB, byte
-from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_count, fmt_multiple
+from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_count, fmt_math, fmt_multiple
 
 class KvBudget:
     """KV-cache budget for Llama 3 8B and a 70B-class model on one H100."""
@@ -4841,6 +4841,8 @@ class KvBudget:
     free8 = conv8.result.kv_budget
     n_seq = conv8.result.max_requests
     mha_ratio = llama8.heads // llama8.kv_heads
+    kv_head_dim = llama8.hidden_dim // llama8.heads
+    kv_value_bytes = (kv_per_token / (2 * llama8.layers * llama8.kv_heads * kv_head_dim)).to(byte).magnitude  # 16-bit K and V
     weights70 = budget70.result.weights
     free70 = budget70.result.kv_budget
     crossing70 = budget70.context_fit()
@@ -4850,6 +4852,8 @@ class KvBudget:
     check(1.0 < kv_per_seq.magnitude < 1.1, f"An 8K conversation should hold ~1.07 GB, got {kv_per_seq}.")
     check(50 < n_seq < 80, f"Resident 8K conversations should be in the 60s, got {n_seq}.")
     check(4000 < crossing70 < 5500, f"Batch-32 70B crossing should be near 4.8K tokens, got {crossing70:.0f}.")
+    check(round(crossing70 / 1000, 1) == 4.8, f"@fig-kv-cache-growth caption and alt text say roughly 4.8k tokens, got {crossing70:.0f}.")
+    check(kv_value_bytes == 2, f"Prose stores 16-bit K and V (2 bytes per value), got {kv_value_bytes}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     heads_str = fmt_count(llama8.heads, commas=False)
@@ -4865,15 +4869,20 @@ class KvBudget:
     free70_gb_str = fmt_memory(free70, unit=GB, precision=1, commas=False)
     batch_large_str = fmt_count(batch_large, commas=False)
     crossing70_str = fmt_count(round(crossing70, -2), commas=True)
+    kv_per_token_eq_math = fmt_math(
+        f"2 \\times {llama8.layers} \\times {llama8.kv_heads} \\times {kv_head_dim} \\times {int(kv_value_bytes)}\\text{{ bytes}}"
+        f" = {format(int(kv_per_token.to(byte).magnitude), ',').replace(',', '{,}')}\\text{{ bytes}}"
+        f" \\approx {round(kv_per_token.to(KB).magnitude)}\\text{{ KB}}"
+    )
 ```
 
-Once contexts grow, the cache rather than the weights sets how many conversations one accelerator can hold, and Llama 3 8B makes the budget concrete. Each token stores a key vector and a value vector in every layer for every key-value head. Grouped-query attention (GQA) [@dubey2024llama] lets the model's `{python} KvBudget.heads_str` query heads share a smaller set of key-value heads, which cuts the cache by `{python} KvBudget.mha_ratio_mult_str` relative to full multi-head attention. Storing 16-bit Key and Value tensors across $\LayerCount=32$ layers with $\KvHeadCount=8$ such key-value heads of dimension $\AttentionHeadDimension=128$ requires $2 \times 32 \times 8 \times 128 \times 2\text{ bytes} = 131{,}072\text{ bytes} \approx 131\text{ KB}$ per token per sequence. An `{python} KvBudget.context_tokens_str`-token conversation therefore holds `{python} KvBudget.kv_per_seq_gb_str`.
+Once contexts grow, the cache rather than the weights sets how many conversations one accelerator can hold, and Llama 3 8B makes the budget concrete. Each token stores a key vector and a value vector in every layer for every key-value head. Grouped-query attention (GQA) [@dubey2024llama] lets the model's `{python} KvBudget.heads_str` query heads share a smaller set of key-value heads, which cuts the cache by `{python} KvBudget.mha_ratio_mult_str` relative to full multi-head attention. Storing 16-bit Key and Value tensors across $\LayerCount=32$ layers with $\KvHeadCount=8$ such key-value heads of dimension $\AttentionHeadDimension=128$ requires `{python} KvBudget.kv_per_token_eq_math` per token per sequence. An `{python} KvBudget.context_tokens_str`-token conversation therefore holds `{python} KvBudget.kv_per_seq_gb_str`.
 
 With `{python} KvBudget.weights8_gb_str` of FP16 weights resident on an H100 whose `{python} KvBudget.capacity_gib_str` binary datasheet capacity ($80 \times 2^{30}\text{ B}$) equals `{python} KvBudget.capacity_gb_str` in the decimal gigabytes ($10^9\text{ B}$) used for tensor footprints, about `{python} KvBudget.free8_gb_str` remains for caches before runtime workspace, room for about `{python} KvBudget.n_seq_str` such conversations at once. The weights are a fixed cost; every additional conversation, and every additional thousand tokens of context, draws on the same remainder.
 
 Larger models make the cache the limiting constraint sooner. For a 70-billion-parameter-class model with grouped-query attention, 4-bit weights consume `{python} KvBudget.weights70_gb_str` of the same H100, leaving `{python} KvBudget.free70_gb_str` for FP16 cache before runtime workspace. A batch of `{python} KvBudget.batch_large_str` conversations exhausts that budget at roughly `{python} KvBudget.crossing70_str` tokens of context, so serving engines trade concurrent batch size against context length to avoid out-of-memory failures (@fig-kv-cache-growth).
 
-::: {#fig-kv-cache-growth data-explore="original-v1-kv-cache-growth" data-explore-key="vol1:fig-kv-cache-growth" fig-env="figure" fig-pos="htb" fig-cap="**The KV-Cache Explosion**: FP16 KV-cache usage vs. context length for a 70-billion-parameter-class model with GQA. On the modeled H100's 80 GB binary datasheet HBM capacity ($80 \times 2^{30}\text{ B}$, or 85.9 GB decimal), 35.3 GB of INT4 weights leave 50.6 GB for KV cache before runtime overhead. Batch size 32 reaches that cache budget at roughly 4.8k tokens, forcing a trade-off between batch size and context length." fig-alt="Line chart of FP16 KV-cache size against context length for batch sizes 1, 4, 16, and 32. All four lines rise linearly, with steeper slopes for larger batches. A red dashed horizontal line marks the cache budget remaining after the INT4 weights on the modeled H100; batch size 32 crosses it near 4.8k tokens. The region above the budget line is shaded red and labeled Out of Memory (OOM) Zone."}
+::: {#fig-kv-cache-growth data-explore="original-v1-kv-cache-growth" data-explore-key="vol1:fig-kv-cache-growth" fig-env="figure" fig-pos="htb" fig-cap="**The KV-Cache Explosion**: FP16 KV-cache usage vs. context length for a 70-billion-parameter-class model with GQA. On the modeled H100's 80 GB binary datasheet HBM capacity ($80 \times 2^{30}\text{ B}$, or `{python} KvBudget.capacity_gb_str` decimal), `{python} KvBudget.weights70_gb_str` of INT4 weights leave `{python} KvBudget.free70_gb_str` for KV cache before runtime overhead. Batch size 32 reaches that cache budget at roughly 4.8k tokens, forcing a trade-off between batch size and context length." fig-alt="Line chart of FP16 KV-cache size against context length for batch sizes 1, 4, 16, and 32. All four lines rise linearly, with steeper slopes for larger batches. A red dashed horizontal line marks the cache budget remaining after the INT4 weights on the modeled H100; batch size 32 crosses it near 4.8k tokens. The region above the budget line is shaded red and labeled Out of Memory (OOM) Zone."}
 
 ```{python}
 #| echo: false

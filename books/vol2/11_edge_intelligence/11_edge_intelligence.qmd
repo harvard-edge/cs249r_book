@@ -526,14 +526,14 @@ class EdgeTrainingMemoryStack:
 
 A compact 10M-parameter model whose `{python} EdgeTrainingMemoryStack.weights_mb_str` of FP32 weights fit comfortably inside a smartphone's background-memory allowance can balloon to `{python} EdgeTrainingMemoryStack.total_mb_str` as soon as backpropagation adds gradients, optimizer state, and saved activations. That total exceeds the background memory ceiling and crashes the process on its first backward pass. Training changes memory footprint\index{Memory footprint!on-device training}, memory bandwidth\index{Memory bandwidth!training amplification}, and hardware utilization\index{Hardware utilization!edge constraints} through additional live state and backward operations. The illustrative increases in @tbl-training-amplification count different things from row to row, so each multiplier carries its own denominator. The `{python} EdgeTrainingMemoryStack.range_mult_str` memory range compares a training working set with the inference weights alone, leaving inference activations and workspace out of the denominator. The 2--3$\times$ compute range compares one update (forward plus a backward pass of one to two times the forward work) with one inference. The 10--50$\times$ energy range compares a converged adaptation, which takes many gradient steps, with a single inference, so it is not a per-sample multiplier.
 
-| **Constraint dimension**  | **Inference**                               | **Training amplification**                                    | **Impact on design**                                                                      |
-|:--------------------------|:--------------------------------------------|:--------------------------------------------------------------|:------------------------------------------------------------------------------------------|
-| **Memory Footprint**      | Model weights + single activation map       | Weights + full activation cache + gradients + optimizer state | 4--12$\times$ the inference weights alone; forces aggressive compression                  |
-| **Compute Operations**    | Forward pass only                           | Forward + backward + weight update                            | 2--3$\times$ one inference, per update step; limits model complexity                      |
-| **Memory Bandwidth**      | Sequential weight reads                     | Bidirectional data flow for gradients                         | Additional traffic depends on update scope and activation schedule                        |
-| **Energy per Adaptation** | Single inference operation                  | Multiple gradient steps with convergence                      | 10--50$\times$ one inference, per converged adaptation; requires opportunistic scheduling |
-| **Data Requirements**     | Current inputs; no training labels required | Local update examples, often sparse or noisy                  | Necessitates sample-efficient methods                                                     |
-| **Hardware Utilization**  | Optimized for forward passes                | Different access patterns for backprop                        | Inference accelerators may not help training                                              |
+| **Constraint dimension**  | **Inference**                               | **Training amplification**                                    | **Impact on design**                                                                                         |
+|:--------------------------|:--------------------------------------------|:--------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------|
+| **Memory Footprint**      | Model weights + single activation map       | Weights + full activation cache + gradients + optimizer state | `{python} EdgeTrainingMemoryStack.range_mult_str` the inference weights alone; forces aggressive compression |
+| **Compute Operations**    | Forward pass only                           | Forward + backward + weight update                            | 2--3$\times$ one inference, per update step; limits model complexity                                         |
+| **Memory Bandwidth**      | Sequential weight reads                     | Bidirectional data flow for gradients                         | Additional traffic depends on update scope and activation schedule                                           |
+| **Energy per Adaptation** | Single inference operation                  | Multiple gradient steps with convergence                      | 10--50$\times$ one inference, per converged adaptation; requires opportunistic scheduling                    |
+| **Data Requirements**     | Current inputs; no training labels required | Local update examples, often sparse or noisy                  | Necessitates sample-efficient methods                                                                        |
+| **Hardware Utilization**  | Optimized for forward passes                | Different access patterns for backprop                        | Inference accelerators may not help training                                                                 |
 
 : **Training Amplifies Inference Constraints**: On-device learning operates under the same efficiency constraints as inference but with training-specific amplifications that make optimization dramatically more challenging. This table quantifies how each constraint dimension intensifies when transitioning from running pretrained models to adapting them locally. The factors are illustrative: memory and compute compare an update with inference, while the energy row includes repeated optimization steps toward convergence. These different counting units must not be treated as one universal per-sample multiplier. {#tbl-training-amplification}
 
@@ -545,7 +545,7 @@ Panel (b) holds the `{python} EdgeTrainingMemoryStack.amplification_mult_str` pr
 ↪ The bytes per parameter that weights, gradients, and optimizer state occupy in mixed-precision Adam training are developed in @sec-appdx-dam-taxonomy-training-memory.
 :::
 
-::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative 9$\times$ amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference 40 MB against training 360 MB made of weights 40, gradients 40, Adam state 80, and activations 200 MB, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled 9 times."}
+::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative `{python} EdgeTrainingMemoryStack.amplification_mult_str` amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference 40 MB against training 360 MB made of weights 40, gradients 40, Adam state 80, and activations 200 MB, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled 9 times."}
 
 ```{python}
 #| echo: false
@@ -1453,11 +1453,11 @@ The same test also decides who teaches a shared model. Passing it correlates wit
 
 Memory, data, compute, and admission constraints act on the same update window at once. Shrinking trainable parameters so an update fits in RAM still fails if local supervision is too sparse to guide the step or if intermittent connectivity drops the device from every federated round. The constraint analysis therefore yields three linked design decisions. The training amplification of @tbl-training-amplification motivates measuring the update footprint against @eq-edge-background-admission and choosing which parameters to adapt. Information scarcity, including limited local datasets, non-IID distributions, restrictions on data sharing, and minimal supervision, motivates data efficiency\index{Data efficiency!edge constraints} methods that reuse available evidence. When shared learning is useful, device heterogeneity and intermittent availability motivate federated coordination\index{Federated coordination!edge constraints} with explicit validation and privacy controls. Each pillar answers a different constraint within the same deployment budget and brings its own techniques to that answer (@tbl-constraint-solution-mapping)\index{On-device learning!constraint-solution mapping}.
 
-| **Constraint category**     | **Key challenges**                                                                                                         | **Solution approach**                                                                                                                                                          |
-|:----------------------------|:---------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Resource Amplification**  | • Training workloads (4--12$\times$ memory)<br>• Memory limitations<br>• Power constraints                                 | **Model Adaptation**<br>• Parameter-efficient updates<br>• Selective layer fine-tuning<br>• Low-rank adaptations                                                               |
-| **Information Scarcity**    | • Limited local datasets<br>• Non-IID distributions<br>• Privacy restrictions                                              | **Data Efficiency**<br>• Few-shot and streaming adaptation<br>• Experience replay<br>• Compressed representations                                                              |
-| **Coordination Challenges** | • Device heterogeneity<br>• Intermittent connectivity<br>• Distributed validation complexity<br>• Scalability requirements | **Federated Coordination**<br>• Federated averaging and asynchronous aggregation<br>• Secure aggregation and differential privacy<br>• Client selection and straggler handling |
+| **Constraint category**     | **Key challenges**                                                                                                             | **Solution approach**                                                                                                                                                          |
+|:----------------------------|:-------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Resource Amplification**  | • Training workloads (`{python} EdgeTrainingMemoryStack.range_mult_str` memory)<br>• Memory limitations<br>• Power constraints | **Model Adaptation**<br>• Parameter-efficient updates<br>• Selective layer fine-tuning<br>• Low-rank adaptations                                                               |
+| **Information Scarcity**    | • Limited local datasets<br>• Non-IID distributions<br>• Privacy restrictions                                                  | **Data Efficiency**<br>• Few-shot and streaming adaptation<br>• Experience replay<br>• Compressed representations                                                              |
+| **Coordination Challenges** | • Device heterogeneity<br>• Intermittent connectivity<br>• Distributed validation complexity<br>• Scalability requirements     | **Federated Coordination**<br>• Federated averaging and asynchronous aggregation<br>• Secure aggregation and differential privacy<br>• Client selection and straggler handling |
 
 : **Constraint-Solution Mapping**: The three fundamental constraint categories in on-device learning each drive corresponding solution approaches through direct necessity. {#tbl-constraint-solution-mapping tbl-colwidths="[24,34,42]"}
 
@@ -2028,9 +2028,52 @@ When replay storage rather than model compute binds, a device can go further and
 
 Compressed representations can reduce how long raw inputs remain stored, but an embedding is not anonymized merely because it is lower dimensional. It may preserve identity, attributes, or enough structure for inversion, and it must receive the same access-control, retention, and deletion analysis as the source data unless a separate privacy mechanism establishes a stronger guarantee. Compression can also act as an implicit regularizer, smoothing learning and mitigating overfitting when only a few training examples are available.
 
+```{python}
+#| echo: false
+#| label: edge-mfcc-window-bytes
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MFCC WINDOW BYTES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fn-mfcc-audio-compression on the keyword-spotting paragraph.
+# │
+# │ Goal:    Compare the bytes of one raw audio window with one MFCC vector.
+# │ Show:    320 samples, 640 bytes raw, about 50 bytes of features, roughly
+# │          a 13x reduction.
+# │ How:     samples = rate x window; raw = samples x 2 B; features = 12-13
+# │          coefficients x 4 B, midpoint; reduction = raw / feature midpoint.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_multiple
+
+class EdgeMfccWindowBytes:
+    """Raw-waveform versus MFCC bytes for one keyword-spotting window."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sample_rate_hz = 16_000  # scenario: keyword-spotting audio rate
+    window_ms = 20  # scenario: one analysis window
+    sample_bytes = 2  # 16-bit PCM samples
+    coeffs_low, coeffs_high = 12, 13  # typical MFCC vector length
+    coeff_bytes = 4  # 32-bit floating-point coefficients
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    samples = sample_rate_hz * window_ms // 1000
+    raw_bytes = samples * sample_bytes
+    feature_bytes_mid = (coeffs_low + coeffs_high) / 2 * coeff_bytes
+    reduction = raw_bytes / feature_bytes_mid
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(samples * 1000 == sample_rate_hz * window_ms, "Window must hold a whole number of samples")
+    check(coeffs_low * coeff_bytes <= feature_bytes_mid <= coeffs_high * coeff_bytes, "Feature midpoint lies inside the 12-13 coefficient range")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    samples_str = fmt(samples, precision=0, commas=False)
+    raw_bytes_str = fmt(raw_bytes, precision=0, commas=False)
+    feature_bytes_str = fmt_int(round(feature_bytes_mid), commas=False)  # "approximately"
+    reduction_mult_str = fmt_multiple(round(reduction), precision=0, commas=False)  # "roughly"
+```
+
 In keyword spotting, raw audio can first be transformed into mel-frequency cepstral coefficients (MFCCs),[^fn-mfcc-audio-compression] a compact, lossy representation derived from the speech power spectrum. Storing these vectors instead of waveforms reduces the replay payload. The complete adaptation budget must still include feature extraction, model state, and the working memory needed for updates.
 
-[^fn-mfcc-audio-compression]: **MFCCs (mel-frequency cepstral coefficients)**\index{Mel-frequency cepstral coefficients!definition}: For a 320-sample audio window (20 ms at 16 kHz), 16-bit samples occupy 640 bytes, while 12--13 coefficients stored at 32 bits each occupy approximately 50 bytes. The roughly 13$\times$ reduction compares one waveform window with one feature vector; overlapping windows, additional features, and metadata change the storage ratio for a complete recording. Replay capacity depends on that complete representation, and keyword detection quality must be evaluated separately from byte savings.
+[^fn-mfcc-audio-compression]: **MFCCs (mel-frequency cepstral coefficients)**\index{Mel-frequency cepstral coefficients!definition}: For a `{python} EdgeMfccWindowBytes.samples_str`-sample audio window (20 ms at 16 kHz), 16-bit samples occupy `{python} EdgeMfccWindowBytes.raw_bytes_str` bytes, while 12--13 coefficients stored at 32 bits each occupy approximately `{python} EdgeMfccWindowBytes.feature_bytes_str` bytes. The roughly `{python} EdgeMfccWindowBytes.reduction_mult_str` reduction compares one waveform window with one feature vector; overlapping windows, additional features, and metadata change the storage ratio for a complete recording. Replay capacity depends on that complete representation, and keyword detection quality must be evaluated separately from byte savings.
 
 ### Data efficiency strategy comparison {#sec-edge-intelligence-data-efficiency-strategy-comparison-4f92}
 

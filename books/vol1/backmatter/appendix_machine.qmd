@@ -1274,13 +1274,51 @@ Storing a tensor in FP16 instead of FP32 halves its footprint and the bytes tran
 
 A gradient of magnitude $10^{-6}$ is an ordinary normal value in 16-bit brain floating point (BF16) but falls below the smallest normal value of standard 16-bit IEEE floating point (FP16), even though both formats occupy two bytes. In FP16 it survives only as a low-precision subnormal, or flushes to zero on hardware that does not keep subnormals. IEEE 754 standards and AI-specific floating-point representations divide a fixed bit budget between a sign bit, an exponent field that sets **dynamic range** (the span of representable magnitudes), and a mantissa field that sets **precision** (the granularity of values within that range). Operational ranges and typical uses differ by format (@tbl-numerical-formats), and the bit partitions of FP32, BF16, FP16, and INT8 show where each format spends its bits (@fig-float-formats). BF16 retains FP32's full 8-bit exponent field, preserving the same dynamic range while truncating the mantissa to 7 bits, whereas FP16 widens the mantissa to 10 bits at the cost of a narrower 5-bit exponent.
 
-| **Format** | **Bits** | **Exponent** | **Mantissa** |                  **Dynamic Range**                  | **Typical Use Case**                           |
-|:-----------|:--------:|:------------:|:------------:|:---------------------------------------------------:|:-----------------------------------------------|
-| **FP32**   |    32    |      8       |      23      |             $\sim 10^{-38}$ to $10^{38}$            | Training (full precision), reference inference |
-| **FP16**   |    16    |      5       |      10      | Normal: $6.10 \times 10^{-5}$--$6.55 \times 10^{4}$ | Training often with loss scaling, inference    |
-| **BF16**   |    16    |      8       |      7       |              FP32 normal exponent range             | Training, usually without loss scaling         |
-| **FP8**    |    8     |    4 or 5    |    3 or 2    |                        Varies                       | Training/inference on supported hardware       |
-| **INT8**   |    8     |     N/A      |     N/A      |                     -128 to 127                     | Inference after quantization                   |
+```{python}
+#| echo: false
+#| label: fp32-dynamic-range
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FP32 DYNAMIC RANGE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-numerical-formats (FP32 row, Dynamic Range column).
+# │
+# │ Goal:    Tie the FP32 range to the format's bit layout.
+# │ Show:    ~10^-38 to 10^38 (normal magnitudes 1.18e-38 to 3.40e38).
+# │ How:     calc_float_range on FLOAT_FORMAT_BITS['fp32']; decimal orders
+# │          of the smallest normal and largest finite values.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import FLOAT_FORMAT_BITS
+from mlsysim.physics import calc_float_range
+from mlsysim.fmt import check, fmt_math
+
+class Fp32DynamicRange:
+    """Orders of magnitude spanned by FP32 normal values."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp32_bits = FLOAT_FORMAT_BITS["fp32"]  # (exponent, fraction) = (8, 23)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fp32_max, fp32_min_normal = calc_float_range(*fp32_bits)[:2]
+    min_order = math.floor(math.log10(fp32_min_normal))
+    max_order = math.floor(math.log10(fp32_max))
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp32_bits == (8, 23), f"Table lists 8 exponent and 23 mantissa bits for FP32, got {fp32_bits}.")
+    check((min_order, max_order) == (-38, 38), f"Table says ~10^-38 to 10^38, got 10^{min_order} to 10^{max_order}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_order_math = fmt_math(f"\\sim 10^{{{min_order}}}")
+    max_order_math = fmt_math(f"10^{{{max_order}}}")
+```
+
+| **Format** | **Bits** | **Exponent** | **Mantissa** |                                    **Dynamic Range**                                     | **Typical Use Case**                           |
+|:-----------|:--------:|:------------:|:------------:|:----------------------------------------------------------------------------------------:|:-----------------------------------------------|
+| **FP32**   |    32    |      8       |      23      | `{python} Fp32DynamicRange.min_order_math` to `{python} Fp32DynamicRange.max_order_math` | Training (full precision), reference inference |
+| **FP16**   |    16    |      5       |      10      |                   Normal: $6.10 \times 10^{-5}$--$6.55 \times 10^{4}$                    | Training often with loss scaling, inference    |
+| **BF16**   |    16    |      8       |      7       |                                FP32 normal exponent range                                | Training, usually without loss scaling         |
+| **FP8**    |    8     |    4 or 5    |    3 or 2    |                                          Varies                                          | Training/inference on supported hardware       |
+| **INT8**   |    8     |     N/A      |     N/A      |                                       -128 to 127                                        | Inference after quantization                   |
 
 : **Numerical Format Comparison**: Each format trades off precision, dynamic range, memory footprint, and compute throughput. {#tbl-numerical-formats tbl-colwidths="[8,8,11,9,20,44]"}
 

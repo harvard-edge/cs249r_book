@@ -16,11 +16,11 @@ import { HARDWARE_SPECS, FORMULAS, HardwareSpec } from "@/lib/hardware";
 // modes — same as you'd do with any Matplotlib tab10-style chart.
 const WORKLOADS = [
   { name: 'BERT-Base (FP16)', params_b: 0.11, ops_per_byte: 50, color: '#3b82f6' },
-  { name: 'ResNet-50 (FP16)', params_b: 0.025, ops_per_byte: 120, color: '#10b981' },
+  { name: 'ResNet-50 (FP16)', params_b: 0.026, ops_per_byte: 120, color: '#10b981' },
   { name: 'GPT-2 (FP16)', params_b: 1.5, ops_per_byte: 30, color: '#f5a623' },
   { name: 'Llama-70B (FP16)', params_b: 70, ops_per_byte: 15, color: '#ef4444' },
   { name: 'Llama-70B (INT8)', params_b: 70, ops_per_byte: 30, color: '#cc4444' },
-  { name: 'MobileNetV2 (INT8)', params_b: 0.003, ops_per_byte: 200, color: '#8b5cf6' },
+  { name: 'MobileNetV2 (INT8)', params_b: 0.004, ops_per_byte: 200, color: '#8b5cf6' },
 ];
 
 // SVG dimensions
