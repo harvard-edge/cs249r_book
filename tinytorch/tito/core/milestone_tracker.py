@@ -42,6 +42,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .safe_io import atomic_write_json, read_json, set_aside_unreadable, warn_once
+
 SCHEMA_VERSION = 2
 MILESTONES_FILENAME = "milestones.json"
 
@@ -113,24 +115,31 @@ def normalize(data: Any) -> Dict[str, Any]:
 def load(tito_dir: Path) -> Dict[str, Any]:
     """Read and normalize ``<tito_dir>/milestones.json`` (missing/corrupt -> empty)."""
     path = Path(tito_dir) / MILESTONES_FILENAME
-    raw: Any = None
-    if path.exists():
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-        except (json.JSONDecodeError, IOError):
-            raw = None
+    raw, problem = read_json(path)
+    if problem:
+        warn_once(
+            f"milestones:{path}",
+            f"{problem}, so milestone progress isn't being tracked. "
+            "The next save keeps a copy of the damaged file next to it.")
     return normalize(raw)
 
 
-def save(tito_dir: Path, data: Dict[str, Any]) -> None:
+def save(tito_dir: Path, data: Dict[str, Any]) -> bool:
+    """Write the ledger atomically. Returns False (and says why) if it failed."""
     tito_dir = Path(tito_dir)
-    tito_dir.mkdir(parents=True, exist_ok=True)
+    path = tito_dir / MILESTONES_FILENAME
     try:
-        with open(tito_dir / MILESTONES_FILENAME, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except IOError:
-        pass
+        tito_dir.mkdir(parents=True, exist_ok=True)
+        # Never overwrite a file we could not read without keeping it: load()
+        # gave the caller an empty stand-in, so saving now would erase it.
+        kept = set_aside_unreadable(path)
+        if kept:
+            warn_once(f"milestones-kept:{kept}", f"kept a copy of the damaged milestone file at {kept.name}")
+        atomic_write_json(path, data)
+        return True
+    except OSError as e:
+        warn_once(f"milestones-save:{e}", f"could not save {MILESTONES_FILENAME}: {e}")
+        return False
 
 
 def passed_parts(data: Dict[str, Any], milestone_id: str) -> List[int]:
