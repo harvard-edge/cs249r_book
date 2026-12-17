@@ -421,7 +421,6 @@ class UpdateCommand(BaseCommand):
         if not read_progress(self.config.project_root)[0]["completed_modules"]:
             return
         try:
-
             res = subprocess.run(
                 [sys.executable, "-c", "import tinytorch; from tinytorch.core import *"],
                 cwd=self.config.project_root,

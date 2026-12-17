@@ -316,8 +316,8 @@ class HealthCommand(BaseCommand):
             return "[dim]○ Skipped[/dim]", "jupyter not installed", None
         except ValueError:  # the listing isn't the expected JSON: Jupyter itself is misbehaving
             return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec output unreadable", None
-        except Exception:
-            return "[dim]○ Skipped[/dim]", "could not check", None
+        except Exception as e:  # e.g. Jupyter hung past the timeout: worth a look, not silence
+            return "[yellow]⚠️  Cannot list[/yellow]", f"jupyter failed ({type(e).__name__})", None
         if kernels is None:
             return "[yellow]⚠️  Cannot list[/yellow]", "jupyter kernelspec list failed", None
         if "tinytorch" in kernels:

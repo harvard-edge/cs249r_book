@@ -646,10 +646,10 @@ class ModuleWorkflowCommand(BaseCommand):
         """Resume working on a module (continue previous work)."""
         module_mapping = get_module_mapping()
 
-        # If no module specified, resume last worked
+        # If no module specified, resume last worked (if it is still in progress)
         if not module_number:
             last_worked = self.get_last_worked_module()
-            if not last_worked:
+            if not last_worked or not self.is_module_started(last_worked):
                 self.console.print("[yellow]⚠️  No module to resume[/yellow]")
                 step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
                 self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
@@ -668,6 +668,11 @@ class ModuleWorkflowCommand(BaseCommand):
 
         # Check if module was started
         if not self.is_module_started(normalized):
+            if normalized in self.get_progress_data()['completed_modules']:
+                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
+                self.console.print(f"[green]✅ Module {normalized} is already complete[/green]")
+                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
+                return 0
             self.console.print(f"[yellow]⚠️  Module {normalized} not started yet[/yellow]")
             self.console.print(f"💡 Start with: [bold cyan]tito module start {normalized}[/bold cyan]")
             return 1
@@ -956,7 +961,8 @@ class ModuleWorkflowCommand(BaseCommand):
             last_worked = self.get_last_worked_module()
             if not last_worked:
                 self.console.print("[yellow]⚠️  No module to complete[/yellow]")
-                self.console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+                step = next_step(self.config.project_root, read_progress(self.config.project_root)[0])
+                self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
                 return 1
             module_number = last_worked
 
