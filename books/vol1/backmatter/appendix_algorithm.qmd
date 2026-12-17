@@ -416,8 +416,9 @@ class GPT2TrainingMem:
     remaining_q = accel_q - model_state_q
 
     # Per-layer retained activation estimate excluding full S^2 attention-score storage:
-    # input(1d) + QKV(3d) + attn_out(1d) + FFN(4d) + output(1d) + norms/masks(2d)
-    act_factor = 12
+    # input(1d) + QKV(3d) + attn_out(1d) + FFN(4d) + output(1d) + two layer-norm inputs(2d)
+    act_terms = {"input": 1, "qkv": 3, "attn_out": 1, "ffn": 4, "output": 1, "layer_norm_inputs": 2}
+    act_factor = sum(act_terms.values())
     act_small_q = layers * act_factor * batch_small * seq_len * d * bf16 * byte
     total_small_q = model_state_q + act_small_q
 
@@ -429,6 +430,7 @@ class GPT2TrainingMem:
     full_max_batch = int((remaining_q / full_per_sample_q).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(act_factor == 12, f"Prose prints a factor of twelve and lists its terms, got {act_factor}.")
     check(model_state_q < accel_q, "Model state must fit on accelerator")
     check(total_small_q < accel_q, "Small batch must fit on the accelerator")
     check(act_large_q > remaining_q, "Large batch should exceed remaining capacity")
@@ -479,7 +481,7 @@ class GPT2TrainingMem:
 
 **Activations (scale with batch)**:
 
-Per-layer retained activations for this quick estimate are approximately $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension$ BF16 elements, or $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension\times 2$ bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor twelve accounts for the major intermediate tensors retained for backpropagation: input activations, QKV projections ($3\HiddenDimension$), attention output, FFN intermediate ($4\HiddenDimension$), and layer norm inputs. This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
+Per-layer retained activations for this quick estimate are approximately $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension$ BF16 elements, or $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension\times 2$ bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor twelve counts the major intermediate tensors retained for backpropagation, in units of $\HiddenDimension$ per token: the layer input (1), QKV projections (3), attention output (1), FFN intermediate (4), the layer output (1), and the two layer norm inputs (2). This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
 
 `{python} GPT2TrainingMem.act_small_display_math`
 

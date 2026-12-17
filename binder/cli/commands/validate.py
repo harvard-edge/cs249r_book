@@ -1004,6 +1004,10 @@ class ValidateCommand:
                   note="paper anchor validation"),
             Scope("yaml-pending", "_run_registry_yaml_pending",
                   note="audit YAML should_change=true count must be zero"),
+            Scope("drift-table", "_run_registry_drift_table",
+                  note="drift tool CANONICAL rows match the live registry (2026-12-17)"),
+            Scope("pins", "_run_registry_pins",
+                  note="hand-typed numbers in quizzes/alt text/tex still match their source (2026-12-17)"),
         ],
         "sources": [
             Scope("citations", "_run_sources"),
@@ -10866,6 +10870,18 @@ class ValidateCommand:
         """registry --scope anchors: validate paper anchor consistency."""
         return self._run_registry_repo_check(
             "verify_paper_anchors", "registry-anchors", "Paper anchor validation")
+
+    def _run_registry_pins(self, root: Path) -> ValidationRunResult:
+        """registry --scope pins: pinned static-text numbers still match MLSysIM or their chapter."""
+        return self._run_registry_repo_check(
+            "check_registry_pins", "registry-pins",
+            "Pinned hand-typed numbers vs their source")
+
+    def _run_registry_drift_table(self, root: Path) -> ValidationRunResult:
+        """registry --scope drift-table: CANONICAL drift rows agree with the live registry."""
+        return self._run_registry_repo_check(
+            "verify_drift_table", "registry-drift-table",
+            "Drift-tool canonical table vs live registry")
 
     def _run_registry_yaml_pending(self, root: Path) -> ValidationRunResult:
         """registry --scope yaml-pending: fail while audit YAML has pending changes.

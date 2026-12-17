@@ -41,8 +41,8 @@ CANONICAL = [
     ("h100_fp8",       1979,  0.02, 'Hardware.Cloud.H100.compute.precision_flops["fp8"]'),
     ("h100_tf32",      494,   0.02, 'Hardware.Cloud.H100.compute.precision_flops["tf32"]'),
     ("h100_int8",      1979,  0.02, 'Hardware.Cloud.H100.compute.precision_flops["int8"]'),
-    ("b200_fp16",      4500,  0.02, "Hardware.Cloud.B200.compute.peak_flops"),
-    ("b200_fp8",       9000,  0.02, 'Hardware.Cloud.B200.compute.precision_flops["fp8"]'),
+    ("b200_fp16",      2250,  0.02, "Hardware.Cloud.B200.compute.peak_flops"),  # dense; 4500 is the sparse rate
+    ("b200_fp8",       4500,  0.02, 'Hardware.Cloud.B200.compute.precision_flops["fp8"]'),  # dense; 9000 is the sparse rate
     ("mi300x_fp16",    1307,  0.02, "Hardware.Cloud.MI300X.compute.peak_flops"),
 
     # GPU memory (GiB, GB/s, TB/s)
@@ -216,12 +216,63 @@ def audit_file(path: Path) -> list:
             findings.append((path, lineno, line.rstrip(), var, val, canon))
     return findings
 
+# 2026-12-17 (SSOT audit L1-14/15): two CANONICAL rows stored B200 sparse rates
+# under dense registry paths and nothing noticed, because the table was never
+# compared with the registry. --verify-table evaluates each row's leading
+# registry path and accepts the row when the value matches in one of the units
+# below (rows name units in prose, so the check tries each candidate).
+_CANDIDATE_UNITS = ["TFLOPs/s", "PFLOPs/s", "GiB", "GB", "MB", "MiB", "KiB", "GB/s", "TB/s",
+                    "W", "ns", "us", "pJ", "flop", "Gflop", "hour", "MWh", "USD"]
+_SCALES = [1, 1e-3, 1e-6, 1e-9, 1e-12]
+_PATH_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*(?:\[\"[A-Za-z0-9_]+\"\])?)")
+
+
+def _magnitudes(value):
+    """Return candidate magnitudes of a registry value across plausible display units."""
+    if hasattr(value, "magnitude") and hasattr(value, "to"):
+        out = []
+        for unit in _CANDIDATE_UNITS:
+            try:
+                out.append(float(value.to(unit).magnitude))
+            except Exception:
+                continue
+        out.append(float(value.magnitude))
+    else:
+        out = [float(value)]
+    return [m * k for m in out for k in _SCALES]
+
+
+def verify_table() -> int:
+    """Compare every CANONICAL row with the live registry; return the number of mismatches."""
+    import mlsysim  # noqa: F401  (registries resolve against this namespace)
+    ns = {name: getattr(mlsysim, name) for name in dir(mlsysim) if not name.startswith("_")}
+    bad = unresolved = 0
+    for fragment, canon, tol, path in CANONICAL:
+        m = _PATH_RE.match(path)
+        try:
+            value = eval(m.group(1), ns) if m else None  # registry path expression, repo-authored
+            if hasattr(value, "rate"):
+                value = value.rate
+        except Exception:
+            value = None
+        if value is None or not (hasattr(value, "magnitude") or isinstance(value, (int, float))):
+            unresolved += 1
+            continue
+        if not any(abs(mag - canon) <= tol * abs(canon) for mag in _magnitudes(value)):
+            bad += 1
+            print(f"✗ {fragment}: table {canon}, registry {path.split(' ')[0]} = {value}")
+    print(f"verify-table: {len(CANONICAL)} rows, {bad} mismatched, {unresolved} not resolvable to a value")
+    return bad
+
+
 def main():
     """Audit every `*.qmd` under `books/` and print drift candidates grouped by file.
 
     Must be run from the repo root; exits with status 2 if `books/` is not
     found. Returns 0 when nothing matches, 1 when drift candidates exist.
     """
+    if "--verify-table" in sys.argv:
+        return 1 if verify_table() else 0
     root = Path("books")
     if not root.exists():
         print(f"ERROR: run from MLSysBook root (expected {root})", file=sys.stderr)

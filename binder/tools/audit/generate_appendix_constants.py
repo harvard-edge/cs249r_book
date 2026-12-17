@@ -42,7 +42,7 @@ INTERCONNECT_FIELDS: list[tuple[str, str]] = [
     ("INFINIBAND_HDR_BW", "Systems.Fabrics.InfiniBand_HDR.bandwidth"),
     ("INFINIBAND_NDR_BW", "Systems.Fabrics.InfiniBand_NDR.bandwidth"),
     ("INFINIBAND_XDR_BW", "Systems.Fabrics.InfiniBand_XDR.bandwidth"),
-    ("INFINIBAND_GXDR_BW", "Systems.Fabrics.InfiniBand_GXDR.bandwidth"),
+    ("INFINIBAND_GDR_BW", "Systems.Fabrics.InfiniBand_GDR.bandwidth"),
     ("PCIE_GEN4_BW", "Hardware.Cloud.A100.interconnect.bandwidth"),
     ("PCIE_GEN5_BW", "Hardware.Cloud.H100.interconnect.bandwidth"),
     ("NVME_SEQUENTIAL_BW", "Hardware.Tech.Storage.NvmeGen4.bandwidth"),
@@ -235,8 +235,8 @@ def _render_interconnect_cell() -> str:
         "```"
     )
 
-def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
-    """Replace a single ```{python} cell identified by ``#| label: <label>``."""
+def _cell_bounds(text: str, label: str) -> tuple[int, int] | None:
+    """Return (start, end) of the ```{python} cell identified by ``#| label: <label>``."""
     label_pat = re.compile(rf"^#\|\s*label:\s*{re.escape(label)}\s*$", re.MULTILINE)
     match = label_pat.search(text)
     if not match:
@@ -248,7 +248,15 @@ def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
     end = text.find("\n```", match.start())
     if end == -1:
         return None
-    end += len("\n```")
+    return start, end + len("\n```")
+
+
+def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
+    """Replace a single ```{python} cell identified by ``#| label: <label>``."""
+    bounds = _cell_bounds(text, label)
+    if bounds is None:
+        return None
+    start, end = bounds
     return text[:start] + new_cell + text[end:]
 
 def write_interconnect() -> bool:
@@ -270,6 +278,21 @@ def write_interconnect() -> bool:
         return False
     if updated == text:
         print("InterconnectConstants cell unchanged")
+        return False
+    # 2026-12-17 (SSOT audit L1-18): the spec had fallen behind the hand-extended
+    # cell, so a write silently replaced 45 attributes with 26 and broke every
+    # inline reference to the rest. Refuse any write that drops an attribute.
+    attr_re = re.compile(r"^\s{4}([A-Za-z_][A-Za-z0-9_]*)\s*=", re.MULTILINE)
+    start, end = _cell_bounds(text, "appendix-interconnectconstants")
+    old_cell = text[start:end]
+    dropped = sorted(set(attr_re.findall(old_cell)) - set(attr_re.findall(new_cell)))
+    if dropped:
+        print(
+            f"ERROR: --write interconnect would drop {len(dropped)} attribute(s) the current "
+            f"cell defines ({', '.join(dropped[:8])}{', ...' if len(dropped) > 8 else ''}). "
+            "Add them to appendix_registry_specs.py first.",
+            file=sys.stderr,
+        )
         return False
     path.write_text(updated, encoding="utf-8")
     print(f"Wrote {path.name}: appendix-interconnectconstants")

@@ -1002,6 +1002,7 @@ class WeightStreamingModel(ForwardModel):
         precision: str = "fp16",
         efficiency: float = 0.5,
         phase: str = "decode",
+        compute_precision: Optional[str] = None,
     ) -> WeightStreamingResult:
         """Estimate layer-wise weight streaming time and on-device state capacity.
 
@@ -1023,6 +1024,11 @@ class WeightStreamingModel(ForwardModel):
             Compute utilization in (0, 1]; default 0.5.
         phase : str, optional
             'prefill' processes seq_len tokens; 'decode' processes one token.
+        compute_precision : str, optional
+            Registry rate key for the compute ceiling when it differs from the
+            storage format, e.g. ``"fp16_sparse"`` for a device that publishes
+            only a sparse rate. Default: ``precision`` (added 2026-12-17, SSOT
+            audit, so the ceiling is chosen explicitly instead of by fallback).
 
         Returns
         -------
@@ -1063,7 +1069,7 @@ class WeightStreamingModel(ForwardModel):
         True
         """
         precision, bpp = resolve_precision(precision)
-        peak_flops = hardware.peak_for_precision(precision)
+        peak_flops = hardware.peak_for_precision(compute_precision or precision)
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")

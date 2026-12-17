@@ -41,6 +41,34 @@ Release body. Omit any section that has no entries for a given release.
   registry's main-model parameter counts. Incomplete and unrecognized MLA
   configurations report which fields prevent a match.
 
+### Hardware Registry
+
+- Every device declares the numeric format of its headline rate
+  (`ComputeCore.peak_precision`); `peak_precision_assumed` marks a format the
+  vendor does not name (Apple A17 Pro, M2). Unknown format names are rejected.
+- Corrected entries: Gaudi 3 BF16/FP8 1,678 TFLOP/s (Intel white paper Rev. 2
+  and later); MI300X sparse FP16/BF16 and FP8/INT8 2,615; GB200 NVL72 13,392 GiB
+  HBM; Cerebras CS-3 27 kW and a 150 GB/s MemoryX injection bound (twelve
+  100 GbE ports; was 1.2 TB/s); d-Matrix Corsair rates in MXINT8 TOPS;
+  DGX Spark 140 W (GB10 chip TDP); STM32F4 capacity is its 1 MiB flash;
+  iPhone 15 Pro battery 12.7 Wh. Pixel 8 and Snapdragon 8 Gen 3 NPU rates are
+  marked as estimates.
+
+### Python API
+
+- `HardwareNode.peak_for_precision` looks up the requested format and its
+  `_dense` alias before any 16-bit proxy, and `strict=True` returns only a
+  rate registered for that format (else None, never a proxy or exception).
+- `WeightStreamingModel.solve(compute_precision=...)` names the compute
+  ceiling separately from the storage format.
+- `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
+  LoRA keeps the frozen base weights in flash.
+
+### Breaking Changes
+
+- `Systems.Fabrics.InfiniBand_GXDR` is now `Systems.Fabrics.InfiniBand_GDR`,
+  the IBTA name for the 1.6 Tb/s generation.
+
 ## v0.3.3 (2026-12-10)
 
 This release corrects calculations that affect memory fit, time to first

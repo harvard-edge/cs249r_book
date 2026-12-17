@@ -1046,11 +1046,46 @@ As rotor speed $\RotorAngularSpeed$ rises, back-EMF $\ElectricalAngularSpeed \Pe
 
 ### Lumped thermal networks and stator Joule heating
 
+```{python}
+#| echo: false
+#| label: appendix-systems-copper-resistance
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HOT-WINDING RESISTANCE RISE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appendix-systems thermal networks paragraph
+# │ Goal:    Size the copper-loss increase of a hot winding at fixed current.
+# │ Show:    Resistance (and so I^2 R loss) at 150 C relative to 25 C.
+# │ How:     calc_copper_resistance_factor at both temperatures against the
+# │          registry's copper coefficient and its 20 C reference.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.physics.constants import COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
+from mlsysim.core.units import degC, kelvin
+from mlsysim.physics.motors import calc_copper_resistance_factor
+
+class CopperResistanceRise:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alpha = COPPER_TEMPERATURE_COEFFICIENT
+    t_ref = COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
+    t_room = Q_(25.0, degC)  # illustrative room temperature
+    t_hot = Q_(150.0, degC)  # illustrative hot-winding operating point
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    rise = calc_copper_resistance_factor(t_hot, alpha, t_ref) / calc_copper_resistance_factor(t_room, alpha, t_ref) - 1
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.45 < rise < 0.5, "Prose: copper resistance, and the I^2 R loss at fixed current, rises by just under half")
+    check(abs(alpha.to(1 / kelvin).magnitude - 0.00393) < 1e-9, "Prose math prints the copper coefficient as 0.00393 per kelvin")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_room_str = fmt_int(t_room.magnitude)
+    t_hot_str = fmt_int(t_hot.magnitude)
+    rise_pct_str = fmt_percent(rise, precision=1, style="prose")
+```
+
 With balanced phase currents and $\DirectAxisCurrent=0$, the total Joule heating in all three windings is
 $$ \WindingLossPower(\TimeInstant) = \frac{3}{2} \TorqueProducingCurrent^2(\TimeInstant) \PhaseResistance(\WindingTemperature) $$
 where $\ReferenceWindingResistance$ denotes the resistance of one phase at the reference temperature. Copper resistance increases approximately linearly with temperature.
 $$ \PhaseResistance(\WindingTemperature) = \ReferenceWindingResistance \left[ 1 + \CopperTemperatureCoefficient (\WindingTemperature - \CopperReferenceTemperature) \right] $$
-with temperature coefficient $\CopperTemperatureCoefficient \approx 0.00393\text{ K}^{-1}$ for copper. At an operating temperature of $150^\circ\text{C}$, stator copper resistance is approximately $50\text{ percent}$ higher than at room temperature ($25^\circ\text{C}$). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates $50\text{ percent}$ more thermal dissipation. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
+with temperature coefficient $\CopperTemperatureCoefficient \approx 0.00393\text{ K}^{-1}$ for copper. At an operating temperature of `{python} CopperResistanceRise.t_hot_str`°C, stator copper resistance is `{python} CopperResistanceRise.rise_pct_str` higher than at room temperature (`{python} CopperResistanceRise.t_room_str`°C). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates `{python} CopperResistanceRise.rise_pct_str` more thermal dissipation. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
 
 In a physical motor, **multi-node lumped thermal networks** span multiple physical interfaces with disparate thermal masses:\index{Actuator!stator thermal dynamics}\index{Actuator!thermal ladder network}
 
@@ -1158,11 +1193,51 @@ Classical **Controller Area Network (CAN 2.0B, ISO 11898-1)** uses differential 
 * *Bit-Stuffing and Latency*: Classical CAN inserts an opposite bit after a run of five identical bits in the stuffed region. Serialization time includes the identifier format, payload, CRC, stuffing, and interframe spacing. Let $\FrameWireBitCount$ be that complete bit count for frame $\FrameIndex$; then $\FrameTransmissionTime_i=\FrameWireBitCount/\BusBitRate$. Extended identifiers consume more bits than standard identifiers.
 * *The Scalability Bottleneck*: The necessary load condition is $\sum_i \FrameTransmissionTime_i/\FramePeriod_i\le1$, but meeting deadlines also requires priority and blocking analysis. There is no universal utilization threshold at which CAN queueing diverges. Axis capacity depends on command and feedback packing, periods, identifiers, and tolerated retransmissions; one frame per axis is a workload assumption.
 
+```{python}
+#| echo: false
+#| label: appendix-systems-canfd-stuffing
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAN FD WORST-CASE STUFFING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appendix-systems CAN FD bit-stuffing bullet
+# │ Goal:    Bound how many bits worst-case dynamic stuffing adds to a frame.
+# │ Show:    Added bits as a share of the unstuffed frame, 8-byte and 64-byte.
+# │ How:     calc_canfd_frame_bits with and without worst-case stuffing,
+# │          standard identifiers.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.physics.robotics.control import calc_canfd_frame_bits
+
+class CanFdStuffing:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    small_payload = 8  # bytes, a classical-CAN-sized payload
+    full_payload = 64  # bytes, the CAN FD maximum
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    def _inflation(n):
+        w = calc_canfd_frame_bits(n, worst_case_stuffing=True)
+        u = calc_canfd_frame_bits(n, worst_case_stuffing=False)
+        return ((w["bits_nominal"] + w["bits_data"]) - (u["bits_nominal"] + u["bits_data"])) / (u["bits_nominal"] + u["bits_data"])
+
+    small_inflation = _inflation(small_payload)
+    full_inflation = _inflation(full_payload)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(small_inflation < full_inflation < 0.25, "Prose: the worst-case share grows with payload and stays under a quarter")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    small_payload_str = fmt_int(small_payload)
+    full_payload_str = fmt_int(full_payload)
+    small_inflation_pct_str = fmt_percent(round(small_inflation, 2), precision=0, style="prose")  # "about" in prose
+    full_inflation_pct_str = fmt_percent(round(full_inflation, 2), precision=0, style="prose")  # "about" in prose
+```
+
 Controller Area Network with Flexible Data-Rate (**CAN FD**, ISO 11898-1:2015) overcomes the payload and bandwidth limits of classical CAN through dual bit-rate switching and payload expansion up to 64 bytes:
 
 * *Arbitration Phase*: Transmitted at the nominal bit rate $\NominalBitRate$ (typically $500\text{ kbps}$ or $1\text{ Mbps}$). The bit time $\NominalBitTime = 1/\NominalBitRate$ must accommodate physical cable propagation delays across the robot chassis and transceiver delays ($2 \SignalPropagationDelay + \TransceiverDelay$), allowing non-destructive bitwise priority arbitration. Nodes drive the bus using dominant or recessive states. If two nodes transmit simultaneously, the lower numerical message identifier (higher logical priority) overwrites recessive bits, winning the bus without collision or frame destruction.
 * *Data Phase*: Once arbitration is established, the winning node asserts the Bit Rate Switch (BRS) bit, accelerating transmission to the data bit rate $\DataPhaseBitRate$ (typically $2\text{--}8\text{ Mbps}$). The data phase no longer needs round-trip arbitration within each bit. Signal integrity, receiver sampling, and transceiver delay compensation still constrain its rate.
-* *Bit-Stuffing Overhead*: Dynamic stuff bits are inserted after 5 consecutive identical bits from the start of frame through the data field, in both the arbitration and data phases, while the CRC field incorporates fixed stuff bits with an explicit stuff count. In the worst-case bit pattern, bit stuffing can inflate frame transmission duration by up to $20\text{ percent}$.
+* *Bit-Stuffing Overhead*: Dynamic stuff bits are inserted after 5 consecutive identical bits from the start of frame through the data field, in both the arbitration and data phases, while the CRC field incorporates fixed stuff bits with an explicit stuff count. In the worst-case bit pattern, dynamic stuffing adds about `{python} CanFdStuffing.small_inflation_pct_str` to the bit count of a frame with standard identifiers and a `{python} CanFdStuffing.small_payload_str`-byte payload and about `{python} CanFdStuffing.full_inflation_pct_str` at the full `{python} CanFdStuffing.full_payload_str` bytes. The added duration depends on how those bits divide between the two bit rates.
 
 The serialization duration for frame $\FrameIndex$ is:
 $$ \FrameSerializationTime \approx \frac{\ArbitrationFieldBitCount}{\NominalBitRate} + \frac{\DataFieldBitCount}{\DataPhaseBitRate} + \StuffBitTime + \InterframeSpacingTime $$

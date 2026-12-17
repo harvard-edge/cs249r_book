@@ -304,7 +304,42 @@ Hold the batch representation and storage path fixed while improving compute thr
 
 A normalized example isolates the effect. Suppose input delivery takes one quarter of the original compute time and overlaps perfectly with computation, so each batch takes the longer of the two service times. Doubling compute speed halves batch time, and quadrupling it halves batch time again, at which point compute and delivery take equal time. Beyond that point the pipeline is delivery bound. A sixteenfold faster accelerator still raises batch throughput only fourfold, and the remaining compute sits idle behind the input path. That plateau is an I/O wall\index{I/O wall!hardware trend} for this workload and allocation. Faster storage, a more compact representation, or additional independent input paths can move it; deeper prefetching alone cannot.
 
-The first inversion is access pattern\index{Access pattern!sequential vs. random}. Where database workloads issue *random access patterns* that benefit from seek-time optimization, full-corpus pretraining performs large *sequential scans*. An epoch in the running example reads each selected sample once, in the order produced by shard and buffer shuffling, so the pattern resembles video streaming more than database queries. Storage systems optimized for random input/output operations per second (IOPS)[^fn-iops-throughput-tradeoff] waste capabilities on this workload, whereas systems optimized for sequential throughput excel. The penalty for the wrong pattern is large. A Gen4/Gen5 NVMe drive delivers roughly 7--14 GB/s for sequential reads, while small 4 KB random reads can fall near 0.5 GB/s, an order-of-magnitude to 30$\times$ drop. Hard drives pay an even steeper 100$\times$ throughput reduction because mechanical seek times dominate random access.
+```{python}
+#| echo: false
+#| label: hdd-random-read-penalty
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HDD RANDOM-READ PENALTY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: access-pattern paragraph opening the storage inversions
+# │
+# │ Goal:    Size the throughput a hard drive loses on small random reads.
+# │ Show:    Sequential bandwidth against IOPS x 4 KB, as a multiple.
+# │ How:     Systems.Storage.Hdd7200Rpm bandwidth and IOPS; 4 KB per read, the
+# │          request size the NVMe comparison in the same sentence uses.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Systems
+from mlsysim.core.units import KB, MB, second
+from mlsysim.fmt import check, fmt_multiple
+
+class HddRandomReadPenalty:
+    """Sequential-to-random throughput ratio of a 7,200 RPM drive at 4 KB reads."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    hdd = Systems.Storage.Hdd7200Rpm
+    read_size = 4 * KB  # ASSUMED: small random read, matching the NVMe 4 KB figure
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    random_bw = (hdd.iops * read_size / second).to(MB / second)
+    penalty = (hdd.bandwidth / random_bw).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(penalty > 30, f"Prose says the HDD drop is steeper than the NVMe drop (30x), got {penalty:.0f}x.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    penalty_mult_str = fmt_multiple(round(penalty), precision=0, commas=False)
+```
+
+The first inversion is access pattern\index{Access pattern!sequential vs. random}. Where database workloads issue *random access patterns* that benefit from seek-time optimization, full-corpus pretraining performs large *sequential scans*. An epoch in the running example reads each selected sample once, in the order produced by shard and buffer shuffling, so the pattern resembles video streaming more than database queries. Storage systems optimized for random input/output operations per second (IOPS)[^fn-iops-throughput-tradeoff] waste capabilities on this workload, whereas systems optimized for sequential throughput excel. The penalty for the wrong pattern is large. A Gen4/Gen5 NVMe drive delivers roughly 7--14 GB/s for sequential reads, while small 4 KB random reads can fall near 0.5 GB/s, an order-of-magnitude to 30$\times$ drop. Hard drives pay an even steeper `{python} HddRandomReadPenalty.penalty_mult_str` throughput reduction at the same 4 KB request size because mechanical seek times dominate random access.
 
 [^fn-iops-throughput-tradeoff]: **IOPS (input/output operations per second)**\index{IOPS!ML irrelevance}: The metric that dominated storage procurement for decades because database workloads issue millions of small random reads. ML training inverts this priority: a pipeline streaming 256 MB shards sequentially needs sustained GB/s throughput, not per-operation speed. Provisioning storage by IOPS rating for an ML workload over-spends on random-access capability the pipeline never exercises.
 
@@ -901,7 +936,9 @@ class TextImageBandwidth:
     _n_gpus_tex = fmt(n_gpus, precision=0, commas=True).replace(",", "{,}")
     _tokens_tex = fmt(text_tokens_per_gpu, precision=0, commas=True).replace(",", "{,}")
     _token_bytes_tex = fmt_int(token_bytes.to(byte).magnitude)
-    _image_kb_tex = fmt(image_bytes.to(KB).magnitude, precision=1, commas=False)
+    # Two decimals so the displayed operands reproduce the printed bandwidth
+    # (115.4 KB would give 302.5 GB/s, not 302.6; WP1 audit 2026-12-17).
+    _image_kb_tex = fmt(image_bytes.to(KB).magnitude, precision=2, commas=False)
     _step_s_tex = fmt(step.to(second).magnitude, precision=1, commas=False)
     text_tokens_per_gpu_str = fmt_count(text_tokens_per_gpu, label="token")
     step_ms_str = fmt_time(step, ms, precision=0, commas=False)

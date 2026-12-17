@@ -274,3 +274,36 @@ def test_missing_profile_energy_round_trips_as_null_and_preserves_joule_api():
         serialized = unavailable.model_dump_json()
         assert json.loads(serialized)["energy"] is None
         assert not type(unavailable).model_validate_json(serialized).energy_available
+
+
+def test_mcu_training_state_must_fit_sram_not_flash():
+    """STM32F4 capacity is 1 MiB flash (weights execute in place); a 32,768-param
+    FP32 training step needs 640 KiB of weights, gradients, and Adam state, which
+    must fit the 192 KiB working SRAM (WP1 audit, 2026-12-17)."""
+    from mlsysim import Q_
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(32768, "param")})
+    infer = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", raise_errors=False)
+    train = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True, raise_errors=False)
+    assert infer.feasible
+    assert not train.feasible
+    # Assert on quantities, not on a formatted trace string (Codex WP3 audit B09).
+    from mlsysim.core.exceptions import OOMError
+    with pytest.raises(OOMError) as err:
+        Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True, raise_errors=True)
+    assert err.value.available_bytes.m_as("KiB") == pytest.approx(192)
+    assert err.value.required_bytes.m_as("KiB") == pytest.approx(640)
+
+
+def test_mcu_lora_keeps_frozen_weights_in_flash():
+    """LoRA leaves the base weights frozen in flash; only the adapter state
+    (here 10% of the weight bytes) needs SRAM (Codex WP3 audit B03, 2026-12-17)."""
+    from mlsysim import Q_
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(100_000, "param")})
+    lora = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True,
+                        is_lora=True, raise_errors=False)
+    full = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True,
+                        raise_errors=False)
+    assert lora.feasible      # 40 KB adapter state <= 192 KiB SRAM; 400 KB weights <= 1 MiB flash
+    assert not full.feasible  # weights + gradients + Adam = 2 MB > 192 KiB SRAM

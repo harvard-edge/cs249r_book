@@ -17,7 +17,7 @@ def test_hardware_registry():
 @pytest.mark.parametrize("precision", ["fp8", "int4", "unlisted"])
 def test_ridge_point_missing_rate_falls_back_to_peak(precision):
     hw = Hardware.Cloud.A100
-    with pytest.warns(UserWarning, match="using default peak_flops"):
+    with pytest.warns(UserWarning, match="using the headline peak_flops"):
         ridge = hw.ridge_point(precision)
     assert ridge == (hw.compute.peak_flops / hw.memory.bandwidth).to("flop/byte")
 

@@ -399,24 +399,44 @@ class Engine:
 
         # 5. Feasibility check — does the model fit in memory?
         footprint_bytes = _storage_bytes(memory_footprint)
-        capacity_bytes = _storage_bytes(hardware.memory.capacity)
-        feasible = footprint_bytes <= capacity_bytes
+        # On an execute-in-place MCU, capacity is the flash that holds the
+        # weights; gradients and optimizer state are written every step and
+        # must fit the working SRAM instead (2026-12-17, WP1 audit finding 3).
+        mem = hardware.memory
+        holds_model_in_flash = (
+            mem.flash_capacity is not None and mem.sram_capacity is not None
+            and _storage_bytes(mem.capacity) == _storage_bytes(mem.flash_capacity)
+        )
+        available_capacity = mem.sram_capacity if (is_training and holds_model_in_flash) else mem.capacity
+        capacity_bytes = _storage_bytes(available_capacity)
+        if is_training and holds_model_in_flash and is_lora:
+            # LoRA freezes the base weights, so they stay in flash; only the
+            # adapter weights, gradients and optimizer state (the footprint
+            # beyond the base weights) are written each step and need SRAM.
+            # Full training rewrites every weight, so it keeps the whole
+            # footprint in SRAM (2026-12-17, Codex WP3 audit B03).
+            checked_footprint = memory_footprint - graph.weight_bytes
+            feasible = (_storage_bytes(checked_footprint) <= capacity_bytes
+                        and _storage_bytes(graph.weight_bytes) <= _storage_bytes(mem.flash_capacity))
+        else:
+            checked_footprint = memory_footprint
+            feasible = footprint_bytes <= capacity_bytes
         offload_spill = None
         offload_bw = None
         constraint_trace = []
 
         if feasible:
-            constraint_trace.append(f"Memory Wall: Passed. Required {memory_footprint.to('GB'):~P} <= Available {hardware.memory.capacity.to('GB'):~P} on {hardware.name}.")
+            constraint_trace.append(f"Memory Wall: Passed. Required {checked_footprint.to('GB'):~P} <= Available {available_capacity.to('GB'):~P} on {hardware.name}.")
         else:
-            constraint_trace.append(f"Memory Wall: FAILED. Required {memory_footprint.to('GB'):~P} > Available {hardware.memory.capacity.to('GB'):~P} on {hardware.name}.")
+            constraint_trace.append(f"Memory Wall: FAILED. Required {checked_footprint.to('GB'):~P} > Available {available_capacity.to('GB'):~P} on {hardware.name}.")
 
         if not feasible and raise_errors:
             raise OOMError(
-                f"Model '{model.name}' requires {memory_footprint.to('GB'):~P} "
+                f"Model '{model.name}' requires {checked_footprint.to('GB'):~P} "
                 f"but hardware '{hardware.name}' has only "
-                f"{hardware.memory.capacity.to('GB'):~P}.",
-                required_bytes=memory_footprint,
-                available_bytes=hardware.memory.capacity,
+                f"{available_capacity.to('GB'):~P}.",
+                required_bytes=checked_footprint,
+                available_bytes=available_capacity,
             )
 
         # 6. Roofline bottleneck analysis

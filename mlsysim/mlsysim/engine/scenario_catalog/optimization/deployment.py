@@ -103,7 +103,7 @@ IllustrativeMemoryWall = _st.GrowthGapScenario(
 
 AlwaysOnObjectDetectorPhone = _st.BatteryBudgetScenario(
     name="An always-on object detector on a phone",
-    description="A background detector drawing 2 W continuously against a 15 Wh battery and a day.",
+    description="A background detector drawing 2 W continuously against an iPhone 15 Pro battery (12.7 Wh) and a day.",
     battery_energy=_Hardware.Mobile.iPhone15Pro.battery_capacity,
     power_draw=_ReferenceStats.MobilePower.ObjectDetector,
     required_runtime=Q_(24, "hour"),  # scenario assumption: a full day of use

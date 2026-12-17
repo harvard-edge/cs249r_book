@@ -3323,6 +3323,7 @@ from mlsysim.fmt import fmt_bandwidth
 class BandwidthHierarchyTableRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
+    hbm_latency = Hardware.Tech.Memory.HopperGlobalMemory.latency  # microbenchmarked Hopper global-memory access
     nvlink_latency = Hardware.Tech.Interconnect.NVLink.latency
     pcie_latency = Hardware.Tech.Interconnect.PCIeGen5.latency
     ib_latency = Systems.Fabrics.InfiniBand_NDR.latency
@@ -3338,7 +3339,7 @@ class BandwidthHierarchyTableRecap:
     check(round(hbm_to_nvlink, 1) == 7.4, "Caption quotes a 7.4x HBM-to-NVLink drop")
     check(round(nvlink_to_ib, 1) == 9.0, "Caption quotes a 9x NVLink-to-InfiniBand drop")
     check(round(ib_to_storage, 1) == 7.1, "Caption quotes a 7.1x InfiniBand-to-storage drop")
-    check(nvlink_latency < pcie_latency < ib_latency, "Latency should rise at each boundary")
+    check(hbm_latency < nvlink_latency < pcie_latency < ib_latency, "Latency should rise at each boundary")
     # Tier bandwidths quoted as literals in the @fig-infra-bandwidth-hierarchy and
     # @fig-node-topology-comparison captions and their static SVGs.
     check(h100.nvlink.bandwidth_per_direction.to(GB / second).magnitude == 450, "Captions quote 450 GB/s NVLink per direction")
@@ -3348,6 +3349,7 @@ class BandwidthHierarchyTableRecap:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    hbm_latency_ns_str = fmt_time(round(hbm_latency.to(nanosecond).magnitude) * nanosecond, nanosecond, precision=0, commas=False)
     nvlink_latency_us_str = fmt_time(nvlink_latency, microsecond, precision=1, commas=False)
     pcie_latency_us_str = fmt_time(pcie_latency, microsecond, precision=0, commas=False)
     ib_latency_us_str = fmt_time(ib_latency, microsecond, precision=0, commas=False)
@@ -3363,12 +3365,12 @@ class BandwidthHierarchyTableRecap:
 
 Each cliff in that bandwidth staircase has a physical cause at its distance scale. Millimeter-long traces on a silicon interposer can carry a wide, slow-clocked parallel interface without serializer/deserializer (SerDes) transceivers. NVLink crosses tens of centimeters of board copper, which requires SerDes transceivers with equalization to recover the signal at high per-lane rates. PCIe pays for universal compatibility with protocol overhead (packet headers, flow-control credits, and error checking). InfiniBand crosses meters of cable between racks, adding optical conversion on longer runs, forward error correction, and switch hops. @Sec-network-fabrics-serdes develops the signaling physics behind these cliffs, and for node design, link count and sustained bandwidth must be evaluated together with the power and cooling load of the components that provide them. Latency figures across these tiers are comparable only when they measure the same thing (a memory access, a link transfer, or a complete collective), and bandwidth ratios only when they compare matching endpoints and directions, as the representative paths of @tbl-bandwidth-hierarchy-compute do.
 
-| **Domain**           |  **Interconnect**  |                         **Bandwidth**                         |                          **Latency**                           | **Scaling limit**  |
-|:---------------------|:------------------:|:-------------------------------------------------------------:|:--------------------------------------------------------------:|:------------------:|
-| **Intra-package**    | Silicon interposer |  ~`{python} BandwidthHierarchyTableRecap.hbm_bw_tb_per_s_str` |                        $<100\text{ ns}$                        |    Single chip     |
-| **Intra-node**       |     NVLink/ICI     |  ~`{python} H100NvlinkNodeRecap.nvlink_per_dir_gb_per_s_str`  | ~`{python} BandwidthHierarchyTableRecap.nvlink_latency_us_str` | Node (8--16 chips) |
-| **Intra-node (I/O)** |   PCIe Gen5 x16    | ~`{python} BandwidthHierarchyTableRecap.pcie_bw_gb_per_s_str` |  ~`{python} BandwidthHierarchyTableRecap.pcie_latency_us_str`  |  CPU-GPU, NIC-GPU  |
-| **Inter-node**       |   InfiniBand NDR   |  ~`{python} BandwidthHierarchyTableRecap.ib_bw_gb_per_s_str`  |   ~`{python} BandwidthHierarchyTableRecap.ib_latency_us_str`   |  Pod (thousands)   |
+| **Domain**           |  **Interconnect**  |                         **Bandwidth**                         |                               **Latency**                                | **Scaling limit**  |
+|:---------------------|:------------------:|:-------------------------------------------------------------:|:------------------------------------------------------------------------:|:------------------:|
+| **Intra-package**    | Silicon interposer |  ~`{python} BandwidthHierarchyTableRecap.hbm_bw_tb_per_s_str` | ~`{python} BandwidthHierarchyTableRecap.hbm_latency_ns_str` (HBM access) |    Single chip     |
+| **Intra-node**       |     NVLink/ICI     |  ~`{python} H100NvlinkNodeRecap.nvlink_per_dir_gb_per_s_str`  |      ~`{python} BandwidthHierarchyTableRecap.nvlink_latency_us_str`      | Node (8--16 chips) |
+| **Intra-node (I/O)** |   PCIe Gen5 x16    | ~`{python} BandwidthHierarchyTableRecap.pcie_bw_gb_per_s_str` |       ~`{python} BandwidthHierarchyTableRecap.pcie_latency_us_str`       |  CPU-GPU, NIC-GPU  |
+| **Inter-node**       |   InfiniBand NDR   |  ~`{python} BandwidthHierarchyTableRecap.ib_bw_gb_per_s_str`  |        ~`{python} BandwidthHierarchyTableRecap.ib_latency_us_str`        |  Pod (thousands)   |
 
 : **The Bandwidth Hierarchy**: These representative paths have different bandwidth budgets. Link bandwidths are per direction; link count, signaling, and system configuration determine the gap between tiers. These example bandwidth gaps favor placing frequent tensor-parallel collectives within the fast communication domain, which need not coincide with a server boundary. {#tbl-bandwidth-hierarchy-compute}
 
@@ -6573,7 +6575,7 @@ class EmergingInfrastructureRecap:
     cxl_bw_gb_per_s_str = fmt_bandwidth(cxl.bandwidth, unit=GB / second, precision=0, commas=False)
     cxl_vs_hbm_gap_mult_str = fmt_multiple(round(cxl_vs_hbm_gap.to_base_units().magnitude), precision=0, commas=False)
     wse_sram_gb_str = fmt_memory_capacity(wse.memory.capacity, unit=GiB, precision=0, commas=False)
-    wse_memoryx_bw_tb_per_s_str = fmt_bandwidth(wse.interconnect.bandwidth, unit=TB / second, precision=1, commas=False)
+    wse_memoryx_bw_gb_per_s_str = fmt_bandwidth(wse.interconnect.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
 ```
 
 A new data center will host several generations of accelerators over its facility life, which operators typically depreciate across 15--20 years [@barroso2019], so future-facing technologies matter only when they change a durable planning constraint. The useful test is not whether a technology is novel, but which wall it moves, what new wall appears after the move, and which fleet-design decision changes as a result. Compute Express Link (CXL) moves the memory-capacity boundary, wafer-scale integration the chip-to-chip communication boundary, and optical circuit switching the fabric topology and power boundary, while advanced packaging moves the die boundary inside the accelerator package. None of them repeals the physics of data movement; each relocates the place where infrastructure teams must spend power, cooling, cost, and software complexity.
@@ -6596,7 +6598,7 @@ The new wall is bandwidth. A representative CXL memory path over PCIe Gen5 x16 p
 
 At the opposite extreme from CXL sits the wafer-scale engine introduced in @sec-compute-wafer-scale. Its on-wafer fabric removes package- and board-level transfers for mapped operations, but it does not make communication free. Infrastructure planning instead shifts toward capacity, placement, and injection bandwidth.
 
-Our `{python} EmergingInfrastructureRecap.frontier_params_b_str` running model needs `{python} EmergingInfrastructureRecap.frontier_weights_gb_str` for FP16 weights alone, far beyond the `{python} EmergingInfrastructureRecap.wse_sram_gb_str` of on-wafer SRAM. Cerebras addresses this through weight streaming\index{Wafer-scale integration!weight streaming}: external MemoryX units feed weights to the wafer over a `{python} EmergingInfrastructureRecap.wse_memoryx_bw_tb_per_s_str` path while the wafer executes each layer, decoupling model capacity from the on-wafer memory. Weight streaming was designed for training. Activations stay on the wafer while weights stream in layer by layer and gradients stream back to MemoryX, which performs the optimizer update. The approach works when each layer's computation is large enough to hide the streaming time. The wafer trades the communication wall for a streaming-bandwidth wall.
+Our `{python} EmergingInfrastructureRecap.frontier_params_b_str` running model needs `{python} EmergingInfrastructureRecap.frontier_weights_gb_str` for FP16 weights alone, far beyond the `{python} EmergingInfrastructureRecap.wse_sram_gb_str` of on-wafer SRAM. Cerebras addresses this through weight streaming\index{Wafer-scale integration!weight streaming}: external MemoryX units feed weights to the wafer while it executes each layer, over the system's twelve 100 GbE ports, an aggregate of at most `{python} EmergingInfrastructureRecap.wse_memoryx_bw_gb_per_s_str` (Cerebras publishes no separate MemoryX streaming rate), decoupling model capacity from the on-wafer memory. Weight streaming was designed for training. Activations stay on the wafer while weights stream in layer by layer and gradients stream back to MemoryX, which performs the optimizer update. The approach works when each layer's computation is large enough to hide the streaming time. The wafer trades the communication wall for a streaming-bandwidth wall.
 
 The lesson for infrastructure planners is not that wafer-scale systems replace GPU fleets. It is that memory proximity and memory capacity trade against each other. WSE-style designs buy extraordinary local bandwidth by putting the working set near the arithmetic, while CXL buys flexible capacity by moving memory farther away. HBM sits between those extremes: off-chip but on-package, smaller than host memory but fast enough for the active computation. The right architecture is the one whose memory tier matches the workload's reuse pattern.
 

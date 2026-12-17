@@ -1,0 +1,157 @@
+"""Every device declares the numeric format of its headline peak rate.
+
+Added 2026-12-17 (SSOT audit decision D2). Without the declaration, consumers
+guessed: Jetson Orin NX's sparse INT8 TOPS and MI300X's sparse FP16 were taught
+as dense rates, and phone NPU INT8 TOPS answered FP16 requests silently.
+"""
+import pytest
+
+from mlsysim import Hardware
+from mlsysim.hardware.types import HardwareNode
+
+FORMATS = {"fp32", "tf32", "fp16", "bf16", "fp8", "fp4", "int8", "int4", "mxint8", "mxint4"}
+
+
+def _devices():
+    out = []
+    for group in ("Cloud", "Edge", "Mobile", "Tiny", "Workstation"):
+        reg = getattr(Hardware, group)
+        for name in dir(reg):
+            node = getattr(reg, name)
+            if isinstance(node, HardwareNode):
+                out.append((f"{group}.{name}", node))
+    return out
+
+
+DEVICES = _devices()
+
+
+def test_registry_has_devices():
+    assert len(DEVICES) >= 50
+
+
+@pytest.mark.parametrize("path,node", DEVICES, ids=[p for p, _ in DEVICES])
+def test_peak_precision_is_declared_and_consistent(path, node):
+    declared = node.compute.peak_precision
+    assert declared, f"{path} must declare compute.peak_precision"
+    base = declared.removesuffix("_sparse")
+    assert base in FORMATS, f"{path}: unknown format {declared!r}"
+    # When the device also lists the headline format, the two rates must agree.
+    rates = {k.lower(): v for k, v in node.compute.precision_flops.items()}
+    for key in (declared, f"{base}_dense" if not declared.endswith("_sparse") else declared):
+        if key in rates:
+            assert rates[key].to(node.compute.peak_flops.units).magnitude == pytest.approx(
+                node.compute.peak_flops.magnitude, rel=1e-6
+            ), f"{path}: precision_flops[{key!r}] disagrees with peak_flops"
+
+
+def test_headline_format_answers_its_own_request_without_warning(recwarn):
+    # A17 Pro's 35 TOPS is INT8: asking for INT8 returns it silently,
+    # asking for FP16 returns it with a warning (different format).
+    phone = Hardware.Mobile.iPhone15Pro
+    assert phone.peak_for_precision("int8") == phone.compute.peak_flops
+    assert not recwarn.list
+    with pytest.warns(UserWarning):
+        phone.peak_for_precision("fp16")
+
+
+def test_sparse_only_headline_is_labeled():
+    assert Hardware.Cloud.Cerebras_CS3.compute.peak_precision == "fp16_sparse"
+
+
+@pytest.mark.parametrize("path,node", DEVICES, ids=[p for p, _ in DEVICES])
+def test_headline_and_its_dense_alias_answer_without_warning(path, node, recwarn):
+    # Every device answers a request for its own headline format, and the
+    # "<fmt>_dense" spelling of a dense headline, with the headline rate and no
+    # fallback warning (WP1 audit 2026-12-17: fp16_dense warned on 20 devices).
+    declared = node.compute.peak_precision
+    rate = node.peak_for_precision(declared)
+    assert rate.to(node.compute.peak_flops.units).magnitude == pytest.approx(node.compute.peak_flops.magnitude)
+    if not declared.endswith("_sparse"):
+        assert node.peak_for_precision(f"{declared}_dense") == rate
+    assert not [w for w in recwarn.list if "not found" in str(w.message)]
+
+
+@pytest.mark.parametrize(
+    "device,precision,expected_tflops",
+    [
+        # Independently sourced rates (vendor datasheets, checked 2026-12-17).
+        ("Cloud.MI300X", "fp16", 1307.0),       # AMD: 1,307.4 dense
+        ("Cloud.MI300X", "bf16_sparse", 2615.0),  # AMD: 2,614.9 with sparsity
+        ("Cloud.MI300X", "fp8", 2615.0),        # AMD: 2,614.9 dense
+        ("Cloud.Trainium2", "bf16", 667.0),     # AWS Neuron chip table
+        ("Cloud.Trainium2", "fp8", 1299.0),
+        ("Cloud.Trainium2", "fp8_sparse", 2563.0),
+        ("Cloud.DMatrix_Corsair", "mxint8", 2400.0),  # d-Matrix white paper p. 7
+        ("Cloud.Gaudi3", "bf16", 1678.0),       # Intel white paper p. 11
+        ("Cloud.Gaudi3", "fp8", 1678.0),
+    ],
+)
+def test_sourced_rates(device, precision, expected_tflops, recwarn):
+    group, name = device.split(".")
+    node = getattr(getattr(Hardware, group), name)
+    assert node.peak_for_precision(precision).m_as("TFLOPs/s") == pytest.approx(expected_tflops)
+    assert not [w for w in recwarn.list if "not found" in str(w.message)]
+
+
+def test_fallback_warning_names_the_returned_format():
+    with pytest.warns(UserWarning, match="int8 rate"):
+        Hardware.Mobile.iPhone15Pro.peak_for_precision("fp16")
+
+
+def test_corsair_headline_is_mxint8_not_fp8():
+    assert Hardware.Cloud.DMatrix_Corsair.compute.peak_precision == "mxint8"
+
+
+# --- Resolver order and strict semantics (2026-12-17, Codex WP3 audit B01/B02) ---
+
+def _node(rates, headline="fp16", supported=None):
+    """A device whose 16-bit formats run at different rates, so a proxy would be visible."""
+    return HardwareNode(
+        name="Unequal16",
+        release_year=2025,
+        compute={"peak_flops": rates[headline], "peak_precision": headline,
+                 "precision_flops": rates, "supported_precisions": supported},
+        memory={"capacity": "16 GiB", "bandwidth": "1 TB/s"},
+    )
+
+
+def test_dense_alias_finds_its_own_format_before_the_other_16_bit_rate():
+    node = _node({"fp16": "10 TFLOPs/s", "bf16": "5 TFLOPs/s"})
+    for strict in (False, True):
+        assert node.peak_for_precision("bf16_dense", strict=strict).m_as("TFLOPs/s") == 5
+        assert node.peak_for_precision("fp16_dense", strict=strict).m_as("TFLOPs/s") == 10
+
+
+def test_strict_never_proxies_falls_back_or_raises():
+    node = _node({"fp16": "10 TFLOPs/s"}, supported=["fp16"])
+    assert node.peak_for_precision("bf16", strict=True) is None      # no 16-bit proxy
+    assert node.peak_for_precision("int8", strict=True) is None      # unsupported: None, not ValueError
+    assert Hardware.Cloud.B200.peak_for_precision("int4", strict=True) is None
+    assert Hardware.Cloud.TPUv1.peak_for_precision("fp16", strict=True) is None
+
+
+def test_non_strict_16_bit_proxy_warns_on_request():
+    node = _node({"fp16": "10 TFLOPs/s"})
+    with pytest.warns(UserWarning, match="fp16 rate as a proxy"):
+        assert node.peak_for_precision("bf16", warn_on_fallback=True).m_as("TFLOPs/s") == 10
+
+
+def test_unsupported_format_still_raises_without_strict():
+    with pytest.raises(ValueError):
+        Hardware.Cloud.TPUv1.peak_for_precision("fp16")
+
+
+def test_peak_precision_rejects_unknown_format():
+    from pydantic import ValidationError
+    _node({"fp16": "10 TFLOPs/s"})  # a known format builds
+    with pytest.raises(ValidationError):
+        HardwareNode(name="Typo", release_year=2025,
+                     compute={"peak_flops": "1 TFLOPs/s", "peak_precision": "not-a-format"},
+                     memory={"capacity": "1 GiB", "bandwidth": "1 GB/s"})
+
+
+def test_apple_formats_are_marked_as_assumptions():
+    assert Hardware.Mobile.iPhone15Pro.compute.peak_precision_assumed
+    assert Hardware.Mobile.AppleM2.compute.peak_precision_assumed
+    assert not Hardware.Cloud.H100.compute.peak_precision_assumed

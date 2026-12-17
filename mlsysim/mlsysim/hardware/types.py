@@ -1,9 +1,13 @@
+import re
 import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
+
+_PRECISION_KEY_RE = re.compile(r"(fp32|tf32|bf16|fp16|fp8|fp4|int16|int8|int4|mxint8|mxint4)(_sparse|_dense)?")
+
 
 class ComputeCore(BaseModel):
     """
@@ -15,6 +19,17 @@ class ComputeCore(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     peak_flops: Quantity
     precision_flops: Dict[str, Quantity] = Field(default_factory=dict)
+    # Numeric format the headline peak_flops is quoted in (added 2026-12-17,
+    # SSOT audit decision D2): "fp16", "bf16", "fp8", "int8", "fp32", ... and a
+    # "_sparse" suffix when the vendor publishes only a sparse rate
+    # (Cerebras CS-3, whose datasheet does not name the sparsity pattern). Dense unless suffixed. Before this field, consumers had
+    # to guess, and sparse or INT8 TOPS headlines were taught as dense FP16.
+    # tests/registry/test_peak_precision.py requires it on every device.
+    peak_precision: Optional[str] = None
+    # True when the vendor quotes the headline rate without naming its format,
+    # so peak_precision is an MLSysIM assumption (Apple's "35 TOPS" for the
+    # A17 Pro). Tables mark such rows (added 2026-12-17, SSOT audit B05).
+    peak_precision_assumed: bool = False
     # Numeric formats the silicon can execute, set only where the source states
     # them (added 2026-12-10). When present, asking for any other precision
     # raises instead of treating peak_flops as that precision's rate: TPU v1 has
@@ -155,6 +170,15 @@ class ComputeCore(BaseModel):
     def _validate_peak_flops(cls, v):
         return require_unit_family(v, ureg.flop / ureg.second, "peak_flops", "operation")
 
+    @field_validator("peak_precision", mode="after")
+    @classmethod
+    def _validate_peak_precision(cls, v):
+        # A typo here would silently mislabel every table and lookup that names
+        # the headline format (2026-12-17, Codex WP3 audit partial 12).
+        if v is not None and not _PRECISION_KEY_RE.fullmatch(v.lower()):
+            raise ValueError(f"peak_precision {v!r} is not a known format such as 'fp16', 'int8' or 'fp16_sparse'")
+        return v
+
     @field_validator("precision_flops", mode="after")
     @classmethod
     def _validate_precision_flops(cls, v):
@@ -182,7 +206,10 @@ class MemoryHierarchy(BaseModel):
     hierarchy, from primary HBM/DRAM down to on-chip SRAM or Flash storage.
     """
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
-    capacity: Quantity           # Primary memory (HBM for GPUs, SRAM for MCUs)
+    # Model-holding memory: HBM/DRAM for accelerators and SoCs, on-chip flash
+    # for MCUs (weights execute in place). An MCU's working SRAM is
+    # sram_capacity (clarified 2026-12-17; STM32F4 had stored SRAM here).
+    capacity: Quantity
     bandwidth: Quantity          # Primary memory bandwidth
     latency: Optional[Quantity] = None
     # On-chip SRAM (optional — for modeling FlashAttention tiling on GPUs,
@@ -298,8 +325,9 @@ class IOInterconnect(BaseModel):
     - ``per_direction`` (default): the one-way deliverable rate. PCIe entries
       (64 GB/s Gen5 x16) and Ethernet/RoCE entries use this.
     - ``bidirectional_total``: send + receive summed. NVIDIA quotes NVLink
-      this way (H100 "900 GB/s" = 450 GB/s each direction); Google quotes
-      TPU ICI the same way.
+      this way (H100 "900 GB/s" = 450 GB/s each direction), and so do the
+      TPU v5p and v6e ICI entries. The TPU v3 and v4 ICI entries store a
+      per-direction figure; read each entry's ``direction``, never assume.
 
     Formulas that divide bytes by a link rate (transfer time, ring-collective
     beta terms) need the ONE-WAY rate: always consume
@@ -523,7 +551,7 @@ class HardwareNode(BaseModel):
         peak = self.peak_for_precision(precision, warn_on_fallback=True)
         return (peak / self.memory.bandwidth).to('flop/byte')
 
-    def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False) -> Quantity:
+    def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False, strict: bool = False) -> Optional[Quantity]:
         """Return the registry compute ceiling used by Roofline solvers.
 
         Parameters
@@ -534,6 +562,13 @@ class HardwareNode(BaseModel):
             None selects the device's generic peak.
         warn_on_fallback : bool, optional
             Emit a warning when the requested format has no matching rate.
+        strict : bool, optional
+            Return only a rate registered for the requested format (its own key,
+            its ``_dense`` alias, or the headline rate when quoted in that
+            format); otherwise return None, including for a format the device
+            does not execute. No proxy, fallback, or exception (added 2026-12-17,
+            WP1 audit; semantics tightened after the WP3 audit), so a caller can
+            report the rate as unavailable rather than substitute.
 
         Returns
         -------
@@ -544,7 +579,8 @@ class HardwareNode(BaseModel):
         ------
         ValueError
             If the device declares ``compute.supported_precisions`` and the
-            requested format is not among them (TPU v1 executes INT8 only).
+            requested format is not among them (TPU v1 executes INT8 only),
+            unless ``strict`` is set.
 
         Notes
         -----
@@ -572,19 +608,56 @@ class HardwareNode(BaseModel):
             return self.compute.peak_flops
         key = precision.lower()
         key = {"float16": "fp16", "bfloat16": "bf16"}.get(key, key)
+        # "<fmt>_dense" names the same rate as "<fmt>" (vendors quote dense
+        # unless they say sparse), so it must not warn when only "<fmt>" is
+        # registered (2026-12-17, WP1 audit finding 11).
+        dense_alias = key.removesuffix("_dense") if key.endswith("_dense") else None
+        base = dense_alias or key
         supported = self.compute.supported_precisions
-        if supported is not None and key not in {s.lower() for s in supported}:
+        if supported is not None and base not in {s.lower() for s in supported}:
+            if strict:
+                return None
             raise ValueError(
                 f"{self.name} does not execute {precision}; it supports {', '.join(supported)}."
             )
         rates = {name.lower(): rate for name, rate in self.compute.precision_flops.items()}
-        candidates = (key, "fp16_dense", "fp16", "bf16") if key in ("fp16", "bf16") else (key,)
-        for name in candidates:
+        headline = (self.compute.peak_precision or "").lower()
+        # 1. The requested format itself, under its own key or its dense alias.
+        #    This runs before any proxy, so bf16_dense finds a registered bf16
+        #    rate rather than the fp16 one (2026-12-17, Codex WP3 audit B01).
+        for name in dict.fromkeys((key, base, f"{base}_dense")):
             if name in rates:
                 return rates[name]
-        if warn_on_fallback:
+        if headline == base:
+            return self.compute.peak_flops
+        # 2. strict=True answers only with a rate registered for the requested
+        #    format: no 16-bit proxy, no headline fallback, no exception for an
+        #    unsupported format (2026-12-17, Codex WP3 audit B02).
+        if strict:
+            return None
+        # 3. Documented proxy: the other 16-bit format's dense rate stands in
+        #    for a missing FP16 or BF16 rate (equal on most tensor units).
+        if base in ("fp16", "bf16"):
+            other = "bf16" if base == "fp16" else "fp16"
+            proxy = next((rates[n] for n in (f"{other}_dense", other) if n in rates), None)
+            if proxy is None and headline == other:
+                proxy = self.compute.peak_flops
+            if proxy is not None:
+                if warn_on_fallback:
+                    warnings.warn(
+                        f"Precision '{precision}' not found in hardware '{self.name}'; using its "
+                        f"{other} rate as a proxy.",
+                        stacklevel=2,
+                    )
+                return proxy
+        # 4. Any other request falls back to the headline rate and always warns
+        #    when the headline format is declared, because the answer is then a
+        #    different format's rate (INT8 TOPS for an FP16 ask).
+        if warn_on_fallback or headline:
+            returned = headline or "undeclared format"
             warnings.warn(
-                f"Precision '{precision}' not found in hardware '{self.name}'; using default peak_flops.",
+                f"Precision '{precision}' not found in hardware '{self.name}'; using the "
+                f"headline peak_flops, which is the {returned} rate.",
                 stacklevel=2,
             )
         return self.compute.peak_flops

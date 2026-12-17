@@ -417,9 +417,15 @@ class NetworkConstants:
         GB / second
     )
     wan_latency = (wan_example_distance / SPEED_OF_LIGHT_FIBER_KM_S).to(ms)
+    # Node-boundary latency cliff: one InfiniBand NDR hop against the in-node links.
+    ib_over_pcie_latency = (Systems.Fabrics.InfiniBand_NDR.latency / Hardware.Tech.Interconnect.PCIeGen5.latency).to("").magnitude
+    ib_over_nvlink_latency = (Systems.Fabrics.InfiniBand_NDR.latency / Hardware.Tech.Interconnect.NVLink.latency).to("").magnitude
+    roce_over_nvlink_latency = (Systems.Fabrics.RoCE_400G.latency / Hardware.Tech.Interconnect.NVLink.latency).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry values.
+    check(
+        1 < ib_over_pcie_latency < ib_over_nvlink_latency < roce_over_nvlink_latency, "Prose orders the latency cliff PCIe < NVLink < RoCE multiples"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_v100_bw_str = fmt_val(Hardware.Cloud.V100.nvlink.bandwidth)
@@ -452,6 +458,8 @@ class NetworkConstants:
     LATENCY_INFINIBAND_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_NDR.latency.to('ns'))
     nvlink_pcie_ratio_range_mult_str = fmt_multiple_range(round(nvlink_pcie_ratio_min), round(nvlink_pcie_ratio_max), precision=(0, 0), commas=False)
     nvlink_h100_ndr_ratio_mult_str = fmt_multiple(nvlink_h100_ndr_ratio.to("").magnitude, precision=0, commas=False)
+    ib_latency_cliff_range_mult_str = fmt_multiple_range(round(ib_over_pcie_latency), round(ib_over_nvlink_latency), precision=(0, 0), commas=False)
+    roce_over_nvlink_latency_mult_str = fmt_multiple(round(roce_over_nvlink_latency), precision=0, commas=False)
     wan_example_km_str = fmt_length(wan_example_distance, unit=km, precision=0)
     wan_fiber_speed_km_per_s_str = fmt_velocity(SPEED_OF_LIGHT_FIBER_KM_S, unit=km / second, precision=0, commas=True)
     wan_latency_ms_str = fmt_time(wan_latency, ms, precision=0, commas=False)
@@ -480,7 +488,7 @@ Splitting a single transformer layer across eight GPUs inside a server requires 
 
 ### Inter-node interconnects {.unnumbered}
 
-Once data crosses the node boundary, bandwidth drops by an order of magnitude and latency increases by 5--10$\times$. This cliff shapes every decision about parallelism strategy. Operations that require frequent, fine-grained communication (tensor parallelism) stay within the node, while operations with coarser communication patterns (data parallelism, pipeline parallelism) span nodes. To accommodate the different conventions used across chapters, @tbl-fleet-inter-node catalogs the byte-rate form of each fabric and, for InfiniBand HDR and NDR, the bit-rate form as well.
+Once data crosses the node boundary, bandwidth drops by an order of magnitude, and one InfiniBand NDR hop costs `{python} NetworkConstants.ib_latency_cliff_range_mult_str` the latency of the PCIe and NVLink paths inside the node, while a RoCE hop costs `{python} NetworkConstants.roce_over_nvlink_latency_mult_str` the NVLink latency. This cliff shapes every decision about parallelism strategy. Operations that require frequent, fine-grained communication (tensor parallelism) stay within the node, while operations with coarser communication patterns (data parallelism, pipeline parallelism) span nodes. To accommodate the different conventions used across chapters, @tbl-fleet-inter-node catalogs the byte-rate form of each fabric and, for InfiniBand HDR and NDR, the bit-rate form as well.
 
 | **Assumption**                                  |                            **Value**                             |                             **Unit**                            |
 |:------------------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------:|
