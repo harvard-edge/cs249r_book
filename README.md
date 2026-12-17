@@ -597,7 +597,7 @@ If this curriculum has helped you, there are two simple ways to help it grow.
 
 ## Citation
 
-If this book helped your work, please cite the MIT Press edition of Volume I:
+The textbook is the work to cite. If you use, quote, or teach from its material, please cite the MIT Press edition of Volume I:
 
 > Reddi, Vijay Janapa. *Introduction to Machine Learning Systems*. MIT Press, 2027. ISBN 978-0-262-05888-9. https://mlsysbook.ai/vol1/
 
@@ -618,11 +618,11 @@ The print edition came out on December 8, 2026, with a 2027 copyright date. Cita
 The same record is in [`CITATION.bib`](CITATION.bib) and [`CITATION.cff`](CITATION.cff), so the **Cite this repository** button in the GitHub sidebar exports it in APA or BibTeX.
 
 <details>
-<summary><b>Also citing the open-source project</b></summary>
+<summary><b>Where the idea started: the 2024 paper</b></summary>
 
 <br>
 
-If your work also builds on the project itself, such as TinyTorch, MLSys·im, or the labs, cite the paper that introduced it alongside the book:
+The first published description of MLSysBook, an open textbook built together with hands-on tools for learning machine learning systems engineering, is a short paper at CODES+ISSS 2024. Cite it alongside the book when you write about the project or its approach. For the material itself, cite the book.
 
 ```bibtex
 @inproceedings{reddi2024,
