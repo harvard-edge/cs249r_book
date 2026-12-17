@@ -658,11 +658,19 @@ def test_m15_resetting_all_progress_empties_the_record(completed):
 
 def test_m16_a_missing_module_source_neither_erases_nor_skips_that_module(completed):
     (completed.root / "src" / "02_activations").rename(completed.root / "src-02-moved")
-    start = completed.tito("module", "start", "03", "--no-jupyter")
-    assert start.code != 0 and "02" in start.out, "a missing 02 let the student skip it"
+    # Commands that build from src/ name the missing folder instead of skipping 02.
+    for args in (("module", "start", "03", "--no-jupyter"), ("module", "complete", "--all")):
+        result = completed.tito(*args)
+        assert result.code != 0 and "src/02_activations" in result.out, result
+        assert_clean(result)
+    status = completed.tito("module", "status")  # still shows the whole course
+    assert status.code == 0 and "1/20" in status.out.replace(" ", ""), status
     record = completed.progress()
     record["completed_modules"] = ["01", "02"]
     completed.progress_file.write_text(json.dumps(record), encoding="utf-8")
+    health = completed.tito("system", "health")  # names the missing folder instead of crashing on it
+    assert health.code == 1 and "src/02_activations" in health.out, health
+    assert_clean(health)
     assert completed.tito("module", "reset", "01", "--force").code == 0
     assert completed.progress()["completed_modules"] == ["02"], "02's completion was dropped"
 

@@ -634,6 +634,7 @@ def test_health_warns_when_jupyter_cannot_list_kernels(monkeypatch):
     (1, {"ok": True}, False),   # the process failed after writing a success verdict
     (0, {"ok": 1}, False),      # only a JSON true counts
     (0, None, False),           # no verdict: the process ended early
+    (0, [1], False),            # not a verdict the runner writes
     (0, {"ok": False, "test": "test_unit_x", "error": "AssertionError"}, False),
 ])
 def test_completion_certifies_only_a_clean_exit_with_an_ok_verdict(returncode, verdict, certified):
