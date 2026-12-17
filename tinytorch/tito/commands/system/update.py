@@ -47,9 +47,15 @@ class UpdateCommand(BaseCommand):
         "datasets",      # Sample datasets
         "bin",           # Entry point scripts
     ]
+    # Files that say which version is installed. They are copied last, and only
+    # if every other step worked (see _commit_version), so a failed update can
+    # never leave the install claiming to be the new version.
+    VERSION_FILES = [
+        "pyproject.toml",
+        "tinytorch/__init__.py",
+    ]
     UPDATE_FILES = [
         "requirements.txt",
-        "pyproject.toml",
         "settings.ini",
         "README.md",
         "LICENSE",
@@ -212,7 +218,7 @@ class UpdateCommand(BaseCommand):
 
             # Backup .tito state (progress, milestones, config)
             tito_dir = self.config.project_root / ".tito"
-            for state_file in ["progress.json", "milestones.json", "config.json"]:
+            for state_file in ["progress.json", "milestones.json", "config.json", "exports.json", "install.json"]:
                 src_file = tito_dir / state_file
                 if src_file.exists():
                     shutil.copy2(src_file, backup_root / state_file)
@@ -359,19 +365,14 @@ class UpdateCommand(BaseCommand):
         Update tinytorch/ package while preserving student implementations in core/.
 
         Updates:
-        - __init__.py (version info)
-        - Any new subpackages
+        - core/__init__.py and perf/__init__.py
 
         Preserves:
         - core/*.py (student implementations)
         """
         try:
-            # Update __init__.py
-            src_init = src_pkg / "__init__.py"
-            dst_init = dst_pkg / "__init__.py"
-            if src_init.exists():
-                shutil.copy2(src_init, dst_init)
-                self.console.print("[dim]  ✓ Updated tinytorch/__init__.py[/dim]")
+            # tinytorch/__init__.py carries the version, so _commit_version
+            # copies it at the end, only after everything else succeeded.
 
             # Update core/__init__.py and perf/__init__.py but NOT exported implementation files
             for subpkg in ["core", "perf"]:
@@ -439,7 +440,28 @@ class UpdateCommand(BaseCommand):
         except Exception:
             pass
 
-    def _run_update(self, tag_name: Optional[str] = None) -> bool:
+    def _commit_version(self, src_root: Path, project_root: Path, version: Optional[str]) -> bool:
+        """Copy the version-bearing files and stamp .tito/install.json.
+
+        Run last and only after every other update step succeeded.
+        """
+        from ...core.safe_io import atomic_write_json
+        try:
+            for rel in self.VERSION_FILES:
+                src_file = src_root / rel
+                if src_file.exists():
+                    shutil.copy2(src_file, project_root / rel)
+            atomic_write_json(project_root / ".tito" / "install.json", {
+                "version": version,
+                "updated_at": datetime.now().isoformat(),
+            })
+            self.console.print("[dim]  ✓ Version updated[/dim]")
+            return True
+        except Exception as e:
+            self.console.print(f"[yellow]  ⚠ Could not record the new version: {e}[/yellow]")
+            return False
+
+    def _run_update(self, tag_name: Optional[str] = None, latest_version: Optional[str] = None) -> bool:
         """
         Perform in-place update while preserving student work.
 
@@ -498,7 +520,19 @@ class UpdateCommand(BaseCommand):
             if not self._update_tinytorch_package(src_pkg, dst_pkg):
                 success = False
 
-            # Step 6: Reinstall package in development mode
+            # Step 6: Commit the new version, but only if every step above worked.
+            # Otherwise the old version stays, and the next `tito system update`
+            # sees it is still behind and tries again.
+            if success:
+                if not self._commit_version(src_root, project_root, latest_version):
+                    success = False
+            else:
+                self.console.print()
+                self.console.print(
+                    "[yellow]Some files could not be updated, so the version number was left "
+                    "unchanged. Fix the problem above and run `tito system update` again.[/yellow]")
+
+            # Step 6b: Reinstall package in development mode
             self.console.print()
             self.console.print("[bold]Reinstalling dependencies...[/bold]")
             if not self._reinstall_package():
@@ -582,7 +616,7 @@ class UpdateCommand(BaseCommand):
                 return 0
 
         # Run update
-        if self._run_update(tag_name=tag_name):
+        if self._run_update(tag_name=tag_name, latest_version=latest_version):
             self.console.print()
             self.console.print(Panel(
                 f"[green]✅ TinyTorch updated successfully[/green]\n\n"
