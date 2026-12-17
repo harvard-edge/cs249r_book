@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="#license"><img src="https://img.shields.io/badge/License-per%20component-blue.svg" alt="License: per component"></a>
-  <a href="CITATION.bib"><img src="https://img.shields.io/badge/Cite-IEEE%202024-blue?logo=ieee" alt="Cite"></a>
+  <a href="#citation"><img src="https://img.shields.io/badge/Cite-MIT%20Press%202027-blue" alt="Cite: MIT Press 2027"></a>
   <a href="https://opencollective.com/mlsysbook"><img src="https://img.shields.io/badge/Fund%20Us-Open%20Collective-blue.svg?logo=open-collective" alt="Fund Us"></a>
 </p>
 
@@ -59,7 +59,7 @@
   <b><a href="https://mlsysbook.ai/taxonomy/">Taxonomy</a></b>
 </p>
 
-<p align="center">📚 <b>Volume I is forthcoming in print from MIT Press.</b></p>
+<p align="center">📚 <b>Volume I is now in print from <a href="https://mitpress.mit.edu/9780262058889/introduction-to-machine-learning-systems/">MIT Press</a>.</b></p>
 
 </div>
 
@@ -176,7 +176,7 @@ The textbook spans four volumes. Each one widens the boundary of the system and 
       <td><a href="https://mlsysbook.ai/vol1/"><b>I. Introduction to Machine Learning Systems</b></a></td>
       <td>The model</td>
       <td>How does intelligence execute efficiently on a single machine?</td>
-      <td><b>Released</b><br>Forthcoming in print from MIT Press</td>
+      <td><b>Released</b><br>In print from <a href="https://mitpress.mit.edu/9780262058889/introduction-to-machine-learning-systems/">MIT Press</a></td>
     </tr>
     <tr>
       <td align="center">📘</td>
@@ -592,6 +592,51 @@ If this curriculum has helped you, there are two simple ways to help it grow.
 </table>
 
 **Branches.** Development happens on `dev`, which this page shows. The `main` branch holds what is live on [mlsysbook.ai](https://mlsysbook.ai), and the publish workflow promotes `dev` to `main` at each release.
+
+---
+
+## Citation
+
+If this book helped your work, please cite the MIT Press edition of Volume I:
+
+> Reddi, Vijay Janapa. *Introduction to Machine Learning Systems*. MIT Press, 2027. ISBN 978-0-262-05888-9. https://mlsysbook.ai/vol1/
+
+```bibtex
+@book{reddi2027intromlsys,
+  author    = {Reddi, Vijay Janapa},
+  title     = {Introduction to Machine Learning Systems},
+  publisher = {MIT Press},
+  year      = {2027},
+  isbn      = {978-0-262-05888-9},
+  pagetotal = {1004},
+  url       = {https://mlsysbook.ai/vol1/}
+}
+```
+
+The print edition came out on December 8, 2026, with a 2027 copyright date. Citation styles such as Chicago and APA use the copyright year, so the citation reads 2027. The [MIT Press catalog page](https://mitpress.mit.edu/9780262058889/introduction-to-machine-learning-systems/) lists the hardcover (ISBN 978-0-262-05888-9) and the eBook (ISBN 978-0-262-05890-2).
+
+The same record is in [`CITATION.bib`](CITATION.bib) and [`CITATION.cff`](CITATION.cff), so the **Cite this repository** button in the GitHub sidebar exports it in APA or BibTeX.
+
+<details>
+<summary><b>Citing the open-source project rather than the book</b></summary>
+
+<br>
+
+To cite the MLSysBook project as a whole, use the paper that introduced it:
+
+```bibtex
+@inproceedings{reddi2024,
+  author    = {Reddi, Vijay Janapa},
+  title     = {MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering},
+  booktitle = {2024 International Conference on Hardware/Software Codesign and System Synthesis (CODES+ISSS)},
+  publisher = {IEEE},
+  pages     = {41--42},
+  year      = {2024},
+  doi       = {10.1109/CODES-ISSS60120.2024.00015}
+}
+```
+
+</details>
 
 ---
 
