@@ -180,7 +180,13 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _DIV_ATTR = re.compile(r"^\s*:{3,}\s*\{.*\}\s*$")
 _CAPTION_ATTR = re.compile(r"\b(fig-cap|tbl-cap|lst-cap|title)=\"((?:[^\"\\]|\\.)*)\"")
 _FMT_MATH_CALL = re.compile(r"\bfmt_(display_)?math\s*\(")
-_PY_STR_TOKEN = re.compile(r'([rfRF]{0,2})(?:("""|\'\'\')((?:\\.|(?!\2).)*?)\2|(["\'])((?:\\.|(?!\4)[^\n])*?)\4)', re.S)
+# A Python string literal. A backslash is consumed only as an escape (the
+# plain-character branches exclude it); letting both branches take it made
+# an unterminated literal backtrack exponentially (CodeQL py/redos,
+# 2026-12-18). Valid literals match as before, with identical fmt_math
+# extraction on every chapter; a literal Python rejects, such as r"x\", no
+# longer matches by reading its escaped quote as a closing one.
+_PY_STR_TOKEN = re.compile(r'([rfRF]{0,2})(?:("""|\'\'\')((?:\\.|(?!\2)[^\\])*?)\2|(["\'])((?:\\.|(?!\4)[^\\\n])*?)\4)', re.S)
 _PSEUDOCODE_FENCE = re.compile(r"^\s*(```+|~~~+)\s*pseudocode\b")
 
 
