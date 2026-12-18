@@ -135,12 +135,23 @@ def build() -> dict:
         # INT8 roof for plotting INT8 workloads: only a rate registered for
         # INT8 (strict lookup), never a proxy (final audit 2026-12-18).
         int8 = hw.peak_for_precision("int8", strict=True)
+        # How far to trust the compute figure: an estimate (Google and Qualcomm
+        # publish no NPU rate), a headline whose format is assumed, or a listed
+        # rate. Displays must carry the qualifier (final audit 2026-12-18).
+        kind = getattr(getattr(hw.metadata, "provenance", None), "kind", None)
+        if getattr(kind, "value", kind) == "estimate":
+            basis = "estimate"
+        elif precision == "peak" and hw.compute.peak_precision_assumed:
+            basis = "assumed format"
+        else:
+            basis = "listed"
         hardware.append({
             "name": name,
             "tier": tier,
             "compute_tflops": num(tera),
             "compute_unit": unit,
             "int8_tops": num(int8.to("TOPS").magnitude) if int8 is not None else None,
+            "compute_basis": basis,
             "bandwidth_tbs": num(hw.memory.bandwidth.to("TB/s").magnitude),
             # Vendors quote HBM/LPDDR capacity in binary units ("80 GB" is
             # 80 GiB), so this field carries the GiB value under the GB label.

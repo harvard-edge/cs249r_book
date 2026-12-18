@@ -11,6 +11,7 @@ export interface HardwareSpec {
   compute_tflops: number;
   compute_unit: string; // "FP16" or "INT8" etc
   int8_tops: number | null; // registered INT8 rate (TOPS), or null when MLSysIM has none
+  compute_basis: 'listed' | 'estimate' | 'assumed format'; // provenance of compute_tflops
   bandwidth_tbs: number; // TB/s
   memory_gb: number; // vendor label: the GiB magnitude ("80 GB" HBM is 80 GiB)
   memory_bytes: number; // exact capacity; use for arithmetic against decimal GB

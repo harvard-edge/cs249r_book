@@ -47,7 +47,10 @@ export default function HardwareRef({ defaultOpen = false }: { defaultOpen?: boo
                 <div key={hw.name} className="flex items-center justify-between text-[11px] font-mono py-1 border-b border-border/50 last:border-0">
                   <span className="text-textPrimary truncate mr-2">{hw.name}</span>
                   <div className="flex items-center gap-3 text-textSecondary shrink-0">
-                    <span>{hw.compute_tflops} T</span>
+                    <span title={hw.compute_basis === 'listed' ? undefined : `MLSysIM ${hw.compute_basis}`}>
+                      {hw.compute_tflops}T {hw.compute_unit}
+                      {hw.compute_basis !== 'listed' && <span className="text-textTertiary">{hw.compute_basis === 'estimate' ? ' est.' : ' assumed'}</span>}
+                    </span>
                     <span>{formatBandwidth(hw.bandwidth_tbs)}</span>
                     <span>{formatMemory(hw.memory_gb)}</span>
                     <span>{hw.tdp_w}W</span>
