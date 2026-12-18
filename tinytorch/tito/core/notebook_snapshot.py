@@ -83,15 +83,30 @@ def _authored_metadata(metadata, transient: tuple) -> object:
     return {key: value for key, value in metadata.items() if key not in transient}
 
 
+# Cell magics whose body is still Python; any other %% magic (%%bash, %%html,
+# %%writefile, ...) makes the whole cell something other than Python.
+_PYTHON_CELL_MAGICS = ("%%time", "%%timeit", "%%capture", "%%prun")
+
+
 def _runs_code(source: str) -> bool:
     """True if the cell holds at least one Python statement, not only comments,
-    #| directives or IPython magics (% and ! lines). Code that doesn't parse
-    counts: the syntax check is what reports it."""
-    python = "\n".join(line for line in source.splitlines()
-                       if not line.lstrip().startswith(("#|", "%", "!")))
+    #| directives or IPython magics (% and ! lines, or a non-Python %% cell).
+    Code that doesn't parse counts: the syntax check is what reports it."""
+    # Split only where Python ends a line; str.splitlines() also splits on
+    # characters such as U+2028 that sit harmlessly inside a Python comment.
+    lines = [line for line in re.split(r"\r\n|\r|\n", source)
+             if not line.lstrip().startswith("#|")]
+    first = next((line.strip() for line in lines if line.strip()), "")
+    if first.startswith("%%"):
+        if first.split()[0] not in _PYTHON_CELL_MAGICS:
+            return False
+        lines = lines[lines.index(next(l for l in lines if l.strip())) + 1:]
+    python = "\n".join(line for line in lines if not line.lstrip().startswith(("%", "!")))
     try:
         return bool(ast.parse(python).body)
-    except (SyntaxError, ValueError):  # ValueError: a null byte in the source
+    # ValueError: a null byte; RecursionError/MemoryError: code too deeply
+    # nested to parse here. All are left for the syntax check to report.
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return True
 
 
