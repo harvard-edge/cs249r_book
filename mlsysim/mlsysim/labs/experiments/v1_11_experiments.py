@@ -9,6 +9,8 @@ dispatch, power, and purchase cost come from the hardware registry.
 
 from __future__ import annotations
 
+import warnings
+
 from dataclasses import dataclass, fields, is_dataclass
 from itertools import islice
 from math import ceil
@@ -48,6 +50,19 @@ def _peak_rate(hardware: HardwareNode, precision: str) -> tuple[Quantity, str]:
     rate = hardware.peak_for_precision(key, strict=True)
     if rate is not None:
         return rate, key
+    # The resolver's FP16/BF16 proxy answers a 16-bit request with the other
+    # 16-bit rate; name that format, not the headline's (final audit
+    # 2026-12-18: speedAI240's BF16 rate was labeled with its FP8 headline).
+    sibling = {"fp16": "bf16", "bf16": "fp16"}.get(key)
+    if sibling is not None:
+        rate = hardware.peak_for_precision(sibling, strict=True)
+        if rate is not None:
+            warnings.warn(
+                f"Precision {key!r} not found in hardware {hardware.name!r}; using its {sibling} rate.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return rate, sibling
     rate = hardware.peak_for_precision(key, warn_on_fallback=True)
     return rate, (hardware.compute.peak_precision or "unspecified")
 
