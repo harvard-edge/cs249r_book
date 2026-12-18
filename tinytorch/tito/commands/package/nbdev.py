@@ -3,6 +3,7 @@ nbdev command for TinyTorch CLI: runs nbdev commands for notebook development.
 """
 
 import subprocess
+from ...core import timeouts
 from argparse import ArgumentParser, Namespace
 from rich.panel import Panel
 
@@ -76,8 +77,12 @@ class NbdevCommand(BaseCommand):
         tool_path = resolve_venv_tool(command)
         try:
             result = subprocess.run(
-                [tool_path], capture_output=True, text=True, encoding="utf-8", errors="replace"
+                [tool_path], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeouts.CONVERT
             )
+        except subprocess.TimeoutExpired:
+            console.print(f"[red]❌ {label} did not finish within {timeouts.CONVERT}s and was stopped.[/red]")
+            return 1
         except FileNotFoundError:
             console.print(Panel(
                 f"[red]❌ '{command}' not found at '{tool_path}' and not on PATH.[/red]\n\n"
