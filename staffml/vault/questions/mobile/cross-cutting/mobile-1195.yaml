@@ -15,7 +15,7 @@ title: FedAvg Memory Bottleneck on Hexagon NPU
 scenario: A cross-device Federated Averaging (FedAvg) client runs on a Snapdragon 8 Gen 3 device. The local update phase processes a dataset of 1,000 user samples. The model requires 2 GOP of compute and 160MB of memory operations (weights, activations, gradients) per sample. Engineers expected the local training epoch to finish in under 50ms by utilizing the NPU. Instead, the system logs show the local epoch takes exactly 2.5 seconds. Given the device uses shared LPDDR5X RAM with an effective bandwidth of 64 GB/s.
 question: Why does a FedAvg local epoch take 2.5 seconds instead of under 50ms despite high TOPS?
 details:
-  realistic_solution: The local FL training phase is deeply memory-bound. Because federated learning on mobile devices often processes samples sequentially or with very small batch sizes to preserve memory, the arithmetic intensity (operations per byte transferred) is incredibly low. Even though the NPU peaks at an estimated 45 trillion INT8 inference operations per second (training runs well below that), it spends the vast majority of its time starving for data. The execution time is fundamentally dictated by the time it takes the shared LPDDR5X memory to shuttle the weights and gradients back and forth, completely ignoring the NPU's peak compute capabilities.
+  realistic_solution: The memory traffic accounts for the logged duration, and the local FL training phase is memory-bound if training sustains more than 0.8 TOPS. Because federated learning on mobile devices often processes samples sequentially or with very small batch sizes to preserve memory, the arithmetic intensity (operations per byte transferred) is incredibly low. Even though the NPU peaks at an estimated 45 trillion INT8 inference operations per second (training runs well below that), it spends the vast majority of its time starving for data. The execution time is fundamentally dictated by the time it takes the shared LPDDR5X memory to shuttle the weights and gradients back and forth, completely ignoring the NPU's peak compute capabilities.
   common_mistake: |
     **The Pitfall:** Assuming the NPU's peak TOPS is the sole factor determining training latency.
     **The Rationale:** Engineers look at the estimated peak (45 TOPS INT8) and the small dataset size and assume the compute will be trivial.
@@ -33,7 +33,7 @@ details:
     - Roofline ridge (INT8 inference peak over effective bandwidth): 45,000 GOP/s / 64 GB/s ≈ 703 ops/byte.
 
     **Conclusion & Interpretation:**
-    - **Result: Memory-Bound Execution**. Because the workload's arithmetic intensity (12.5) is vastly lower than the hardware ridge point (703), the NPU idles waiting on DRAM, so data transfer takes **2.5s** at the 64 GB/s effective bandwidth (at least 2.08s even at the 77 GB/s peak), matching the logs; memory stays the bound as long as sustained training compute exceeds 0.8 TOPS (2 TOp / 2.5 s).
+    - **Result: Memory-Bound Execution**. The 160 GB of traffic takes **2.5s** at the 64 GB/s effective bandwidth (at least 2.08s even at the 77 GB/s peak), matching the logs. The 703 ops/byte ridge uses the INT8 inference peak; for training, the crossover is 2 TOp / 2.5 s = 0.8 TOPS, so memory is the bound if training sustains more than 0.8 TOPS, and compute alone would also take 2.5s at exactly that rate.
 status: published
 provenance: imported
 requires_explanation: false
