@@ -1,0 +1,65 @@
+"""Number-boundary rules of the registry pin checker.
+
+Each case is a reader-visible edit that changes a pinned number without
+touching the quote (it must be caught), or ordinary prose next to a quote
+that must not be mistaken for a longer number. The cases come from the
+Codex re-audits of 2026-12-18 (second F2; third N1; fourth G1, G2, G4).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "audit"))
+import registry_pins as rp  # noqa: E402
+
+EXTENDED = [
+    ("800 MB", "is 1,", " / 51"),
+    ("800 MB", "is 1{,}", " / 51"),
+    ("800 MB", "is 1\\,", " / 51"),
+    ("800 MB", "is 1'", " / 51"),
+    ("800 MB", "is 1\u2019", " / 51"),
+    ("800 MB", "is 1 ", " / 51"),
+    ("800 MB", "is 1  ", " / 51"),
+    ("800 MB", "is 1\u2007", " / 51"),
+    ("800 MB", "is 1\u2009", " / 51"),
+    ("800 MB", "is 1\u202f", " / 51"),
+    ("800 MB", "is .", " / 51"),
+    ("800 MB", "is \u2212", " / 51"),
+    ("800 MB", "is 1", " / 51"),
+    ("x 0.003", "288,000 ", "% of checks"),
+    ("x 0.003", "288,000 ", " percent"),
+    ("x 0.003", "288,000 ", "5"),
+    ("x 0.003", "288,000 ", ".5"),
+    ("x 1", "a ", ",800"),
+    ("Two GPUs hold", "Twenty-", ""),
+    ("Two GPUs hold", "Twenty\u2011", ""),
+    ("Two GPUs hold", "Twenty ", ""),
+    ("GPUs hold", "Two", ""),
+]
+
+SEPARATE = [
+    ("3D U-Net about", "MLPerf Storage v1.0 ", ""),
+    ("201 KB fits", "At INT8 ", ""),
+    ("800 MB", "reads ", " / 51 GB/s"),
+    ("800 MB", "step 2: ", " / 51"),
+    ("x 0.003", "288,000 ", " = 864"),
+    ("Two GPUs hold", "Here ", ""),
+]
+
+
+@pytest.mark.parametrize("quote,before,after", EXTENDED)
+def test_edit_that_changes_the_number_is_caught(quote, before, after):
+    assert rp._extends_a_number(quote, before, after)
+
+
+@pytest.mark.parametrize("quote,before,after", SEPARATE)
+def test_separate_number_or_word_is_not_flagged(quote, before, after):
+    assert not rp._extends_a_number(quote, before, after)
+
+
+def test_json_escape_decodes_like_the_literal_character():
+    assert rp._decode_json_escapes("1\\u202f") == "1\u202f"

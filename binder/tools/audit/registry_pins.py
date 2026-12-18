@@ -129,34 +129,53 @@ def _spelled_number(words: str) -> float | None:
     return None
 
 
-# Spaces that group digits ("1 800", "1 800", "1 800") and a minus sign
-# or decimal point directly before a quote change the number it shows
-# (2026-12-18, Codex third re-audit N1).
-_GROUP_SPACE = "[ \u2009\u202f\u00a0]"
+# Separators that group digits in a thousands position ("1,800", "1 800",
+# "1'800", "1 800") and a minus sign or decimal point directly before a quote
+# change the number it shows (2026-12-18, Codex third re-audit N1, fourth G1).
+# A grouping separator counts only between a 1-3 digit group that is not part
+# of a word or decimal and a 3-digit group, so "v1.0 3D U-Net" and "INT8 201 KB"
+# stay separate numbers (fourth gate G4).
+_GROUP_SEP = "(?:,|\\{,\\}|\\\\,|'|\u2019|[ \u2007\u2009\u202f\u00a0]+)"
+_HYPHEN = "[-\u2010\u2011\u2012\u2013]"
 _NUMBER_WORD = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
     r"eighty|ninety|hundred|thousand|million|billion)"
 )
+_JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def _decode_json_escapes(text: str) -> str:
+    """Turn JSON \\uXXXX escapes into characters, so escaped and literal text compare alike."""
+    return _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
 
 
 def _extends_a_number(quote: str, before: str, after: str) -> bool:
     """True when the text around a quote continues the number it starts or ends with.
 
-    Covers digits, a leading decimal point or minus sign, digit grouping by
-    comma, TeX or a grouping space ("1,800", "1{,}800", "1\\,800", "1 800"),
+    Covers digits, a leading decimal point or minus sign, thousands grouping
+    by comma, TeX, apostrophe or space ("1,800", "1{,}800", "1'800",
+    "1 800"), a percent or per-mille sign after a final number ("0.003%"),
     and, for a quote that opens with a word, a letter or a number word before
-    it ("Twenty-Two", "Twenty Two"), (Codex second re-audit F2, third N1).
+    it ("Twenty-Two", "Twenty Two") (Codex second re-audit F2; third N1;
+    fourth G1, G2, G4).
     """
-    if quote[0].isdigit() and re.search(
-        rf"(\d|[.,\-\u2212]|\d\{{,\}}|\d\\,|\d{_GROUP_SPACE})$", before
+    before, after = before[-40:], after[:40]
+    if quote[0].isdigit():
+        if re.search(r"(\d|\.|[\-\u2212])$", before):
+            return True
+        if re.match(r"\d{3}(?!\d)", quote) and re.search(rf"(?<![\w.])\d{{1,3}}{_GROUP_SEP}$", before):
+            return True
+    if quote[-1].isdigit():
+        if re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d|\s?(?:[%\u2030]|\\%|percent\b))", after):
+            return True
+        if re.search(r"(?<![\w.])\d{1,3}$", quote) and re.match(rf"{_GROUP_SEP}\d{{3}}(?!\d)", after):
+            return True
+    if quote[0].isalpha() and re.search(rf"[A-Za-z]{_HYPHEN}?$", before):
+        return True
+    if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(
+        rf"\b{_NUMBER_WORD}(?:\s|{_HYPHEN})+$", before, re.I
     ):
-        return True
-    if quote[-1].isdigit() and re.match(rf"(\d|[.,]\d|\{{,\}}\d|\\,\d|{_GROUP_SPACE}\d{{3}}\b)", after):
-        return True
-    if quote[0].isalpha() and re.search(r"[A-Za-z]-?$", before):
-        return True
-    if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(rf"\b{_NUMBER_WORD}[\s-]+$", before, re.I):
         return True
     return False
 
@@ -260,6 +279,8 @@ def check(pins: list[dict]) -> list[str]:
         # the pinned one (2026-12-18, Codex re-audit N1).
         start = texts[rel].index(pin["quote"])
         before, after = texts[rel][:start], texts[rel][start + len(pin["quote"]):]
+        if rel.endswith(".json"):
+            before, after = _decode_json_escapes(before[-80:]), _decode_json_escapes(after[:80])
         if _extends_a_number(pin["quote"], before, after):
             failures.append(f"{rel}: [{pid}] quote is part of a longer number in the text")
             continue
