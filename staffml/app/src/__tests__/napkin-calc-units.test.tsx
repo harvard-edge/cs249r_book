@@ -15,7 +15,8 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import NapkinCalc from '@/components/NapkinCalc';
-import { FORMULAS, INTERCONNECTS } from '@/lib/hardware';
+import { FORMULAS, HARDWARE_SPECS, INTERCONNECTS } from '@/lib/hardware';
+import { formatDuration } from '@/lib/simulator';
 
 describe('NapkinCalc unit contract', () => {
   it('treats the "Tokens (T)" input as trillions, not billions', () => {
@@ -32,6 +33,22 @@ describe('NapkinCalc unit contract', () => {
     const tokensInput = screen.getByText('Tokens (T)').parentElement!.querySelector('input')!;
     fireEvent.change(tokensInput, { target: { value: '2' } });
     expect(screen.getByText(/6 × 70B × 2T = 840\.0e21 FLOP \|/)).toBeTruthy();
+  });
+
+  it('shows a short training run in minutes, not 0.0 days', () => {
+    // 2026-12-18 (Codex gate 12): the helper test alone would pass if the
+    // component stopped calling formatDuration, so check the rendered result.
+    render(<NapkinCalc defaultOpen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Training Time' }));
+    const field = (label: string) => screen.getByText(label).parentElement!.querySelector('input')!;
+    fireEvent.change(field('Params (B)'), { target: { value: '1' } });
+    fireEvent.change(field('GPUs'), { target: { value: '4096' } });
+    fireEvent.change(field('MFU'), { target: { value: '0.5' } });
+    const hw = HARDWARE_SPECS[0];
+    const days = FORMULAS.training_time_days(FORMULAS.training_flops(1, 1000), hw.compute_tflops, 4096, 0.5);
+    expect(days).toBeLessThan(1 / 24);
+    expect(screen.getByText(formatDuration(days))).toBeTruthy();
+    expect(screen.queryByText(/0\.0 days/)).toBeNull();
   });
 
   it('sizes AllReduce by the interconnect, not by HBM bandwidth', () => {
