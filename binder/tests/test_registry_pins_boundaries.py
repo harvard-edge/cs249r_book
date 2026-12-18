@@ -214,6 +214,33 @@ def test_svg_glyph_outline_swap_is_caught():
     assert rp._svg_glyph_problem(edited) is not None
 
 
+# 2026-12-18, Codex gate 21 S2-4: a glyph hidden, stacked, moved, re-referenced,
+# or overlaid, and a renamed text group, all fail.
+_ZERO = '<use xlink:href="#TeXGyreHeros-Regular-7a" transform="translate(166.78125 0)"/>'
+
+
+@pytest.mark.parametrize("old, new", [
+    (_ZERO, _ZERO.replace("/>", ' display="none"/>')),
+    (_ZERO, _ZERO.replace("/>", ' style="visibility: hidden"/>')),
+    (_ZERO, _ZERO.replace("166.78125", "111.1875")),
+    (_ZERO, _ZERO.replace("166.78125 0", "166.78125 40")),
+    (_ZERO, _ZERO.replace("/>", ' href="#TeXGyreHeros-Regular-6b"/>')),
+    ('<g id="text_6">', '<g id="reach_label">'),
+    ('<g id="text_6">', '<g id="text_6" opacity="0">'),
+    ("</svg>", '<text x="30" y="57">3–33 m</text></svg>'),
+    ("</style>", " #text_6 {display: none}</style>"),
+])
+def test_svg_glyph_tampering_is_caught(old, new):
+    svg = _LADDER.read_text(encoding="utf-8")
+    assert old in svg
+    assert rp._svg_glyph_problem(svg.replace(old, new, 1)) is not None
+
+
+def test_svg_renamed_group_with_swapped_glyph_is_caught():
+    svg = _LADDER.read_text(encoding="utf-8").replace('<g id="text_6">', '<g id="reach_label">', 1)
+    assert rp._svg_glyph_problem(svg.replace(_ZERO, _ZERO.replace("Regular-7a", "Regular-6b"), 1)) is not None
+
+
 # 2026-12-18, Codex gate 19 S2-1/S2-2: a spelled phrase must stand in its quote as
 # a whole number, and compounds the table lacks name no number at all.
 @pytest.mark.parametrize("words, value", [
@@ -287,3 +314,38 @@ def test_partial_readings_name_no_number(words):
 def test_digit_multiplier_before_spelled_scale_fails():
     assert not rp._value_in_quote({"quote": "Those same 2 million contact events", "spelled": "million",
                                    "value": "1000000"})
+
+
+# 2026-12-18, Codex gate 21 S2-1/S2-2/S3: fractional multipliers, TeX ties,
+# hyphenated mixed fractions, ordinals, and "score".
+@pytest.mark.parametrize("quote, before, after", [
+    ("million contact", "Those same one and a half ", " events"),
+    ("million contact", "Those same half a ", " events"),
+    ("million contact", "Those same two-thirds of a ", " events"),
+    ("over two", "x ", "~hundred micro"),
+    ("over two", "x ", "~dozen micro"),
+    ("by four", "total ", "-and-a-half assigns"),
+    ("by four", "total ", "\u2011and\u2011a\u2011half assigns"),
+    ("twenty", "", "-first"),
+])
+def test_gate21_continuations(quote, before, after):
+    assert rp._extends_a_number(quote, before, after)
+
+
+@pytest.mark.parametrize("words", ["one and a half million", "half a million", "twenty-first", "twenty-third",
+                                   "one millionth", "two-thirds of a million"])
+def test_gate21_partial_readings_name_no_number(words):
+    assert rp._spelled_number(words) is None
+
+
+@pytest.mark.parametrize("words, value", [("two-and-a-half", 2.5), ("two\u2011and\u2011a\u2011half", 2.5),
+                                          ("tens", 10)])
+def test_gate21_whole_readings(words, value):
+    assert rp._spelled_number(words) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("quote, before, after", [
+    ("one", "", " of the"), ("one", "", " or two"), ("one", "a ", "-second clip"), ("two", "", " score higher"),
+])
+def test_gate21_separate_constructions(quote, before, after):
+    assert not rp._extends_a_number(quote, before, after)

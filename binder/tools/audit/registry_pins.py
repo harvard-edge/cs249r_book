@@ -180,6 +180,9 @@ _NUMBER_WORDS = {
     # spaced hundreds and thousands ("two-hundred-token", "eight thousand").
     "halve": 0.5, "halves": 0.5, "halved": 0.5, "halving": 0.5, "single": 1,
     "thousand": 1000, "million": 1e6, "a million": 1e6,
+    # "tens of watts" names the decade of ten (2026-12-18, Codex gate 21: the
+    # ML Ops ladder's automotive rung).
+    "tens": 10,
     **{f"{w}{sep}{scale}": n * sv for w, n in _CARDINALS.items() if n >= 1 for sep in (" ", "-")
        for scale, sv in (("hundred", 100), ("thousand", 1000), ("million", 1e6), ("billion", 1e9))},
     **_fraction_words(),
@@ -189,7 +192,8 @@ _NUMBER_WORDS = {
 def _spelled_number(words: str) -> float | None:
     """The number a spelled phrase names ("nearly three times" -> 3), or None."""
     lowered = re.sub(r"[\u2010\u2011\u2012\u2013]", "-", words.lower())
-    lowered = re.sub(r"[\s\u00a0\u202f]+", " ", lowered)
+    lowered = re.sub(r"[\s\u00a0\u202f~]+", " ", lowered)
+    lowered = re.sub(r"-and-(an?|one)-", r" and \1 ", lowered)  # "two-and-a-half"
     for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
         match = re.search(rf"\b{re.escape(phrase)}\b", lowered)
         if match:
@@ -207,6 +211,8 @@ def _spelled_number(words: str) -> float | None:
     return None
 
 
+# "score" (a verb far more often than twenty) and "second" (a time unit in
+# "one-second") are left out on purpose (Codex gate 21 S3).
 _SCALE = r"(?:hundred|thousand|million|billion|trillion|dozen)"
 _TENS_WORD = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
 _UNIT_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine)"
@@ -215,21 +221,28 @@ _FRACTION_WORD = (
     r"(?:halves|half|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|"
     r"twelfths?|sixteenths?|twentieths?|hundredths?)"
 )
+# Ordinals that continue a cardinal: "twenty-first", "one millionth".
+_ORDINAL_WORD = r"(?:first|thousandths?|millionths?|billionths?)"
+# Spaces, TeX ties and nonbreaking spaces, and hyphens of every width.
+_SEP = r"(?:[\s\u00a0\u202f~]|[-\u2010\u2011\u2012\u2013])+"
 # One number token: digits, a cardinal or scale word (with an optional "fold"),
-# or a fraction word. Alternatives are tried with a trailing word boundary, so
-# "fourteen" is not read as "four".
+# a fraction word, or an ordinal. Alternatives are tried with a trailing word
+# boundary, so "fourteen" is not read as "four".
 _TOKEN = (
-    rf"(?:\d[\d,]*(?:\.\d+)?|(?:{_TENS_WORD}|{_TEEN_WORD}|{_UNIT_WORD}|{_SCALE})(?:fold)?|{_FRACTION_WORD})"
+    rf"(?:\d[\d,]*(?:\.\d+)?|(?:{_TENS_WORD}|{_TEEN_WORD}|{_UNIT_WORD}|{_SCALE})(?:fold)?"
+    rf"|{_FRACTION_WORD}|{_ORDINAL_WORD})"
 )
 
 
 def _token_kind(token: str) -> str | None:
-    """Classify one number token: digits, unit, teen, tens, scale or fraction."""
+    """Classify one number token: digits, unit, teen, tens, scale, fraction or ordinal."""
     t = token.lower()
     if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", t):
         return "digits"
     if re.fullmatch(_FRACTION_WORD, t):
         return "fraction"
+    if re.fullmatch(_ORDINAL_WORD, t):
+        return "ordinal"
     t = re.sub(r"fold$", "", t)
     for kind, pattern in (("scale", _SCALE), ("tens", _TENS_WORD), ("teen", _TEEN_WORD), ("unit", _UNIT_WORD)):
         if re.fullmatch(pattern, t):
@@ -240,22 +253,27 @@ def _token_kind(token: str) -> str | None:
 def _joins(left: str, right: str, digits_scale: bool = True) -> bool:
     """True when two adjacent number tokens make one number in English.
 
-    "ten thousand", "2 million", "two dozen", "twenty one", "twenty onefold",
-    "hundred five", and a proper fraction ("two thirds", "one half") join;
-    "one eight-GPU node" and "six quarters later" do not. A scale word after
-    digits joins only when ``digits_scale`` is set: a quote ending in "175"
-    before "billion" shows 175 in billions, a legitimate display unit.
+    "ten thousand", "2 million", "two dozen", "half [a] million", "twenty
+    one", "twenty onefold", "twenty-first", "one millionth", "hundred five",
+    and a proper fraction ("two thirds", "one half") join; "one eight-GPU
+    node" and "six quarters later" do not. A scale word after digits joins
+    only when ``digits_scale`` is set: a quote ending in "175" before
+    "billion" shows 175 in billions, a legitimate display unit.
     """
     kl, kr = _token_kind(left), _token_kind(right)
     if kl is None or kr is None:
         return False
     if kr == "scale":
-        return kl != "fraction" and (kl != "digits" or digits_scale)
+        return kl != "digits" or digits_scale
+    if kr == "ordinal":
+        return kl in ("tens", "unit", "teen", "scale", "digits")
     if kl == "tens" and kr == "unit":
         return True
     if kl == "scale" and kr in ("unit", "teen", "tens", "digits"):
         return True
-    if kr == "fraction" and kl in ("unit", "teen", "tens"):
+    if kr == "fraction" and kl == "tens":
+        return True  # "twenty-third" (an ordinal) or "twenty fifths"
+    if kr == "fraction" and kl in ("unit", "teen"):
         name = right.lower()
         if not name.endswith("s"):
             return left.lower() == "one"  # "one half", "one third"
@@ -268,29 +286,30 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
     """True when the text on either side makes a longer number with ``phrase``.
 
     The one compound recognizer for quote edges and spelled phrases (2026-12-18,
-    Codex gate 20 S2-1/S2-2): adjacent tokens that join (see ``_joins``), a
-    scale word with "and" ("one hundred and five"), and a mixed fraction
-    ("two and a half", "four and three quarters", "three and one half").
+    Codex gates 20-21): adjacent tokens that join (see ``_joins``), also across
+    "a" or "of a" ("half a million", "two-thirds of a million"), a scale word
+    with "and" ("one hundred and five"), and a mixed fraction ("two and a
+    half", "four-and-a-half", "three and one half").
     """
-    sep = rf"(?:\s|{_HYPHEN})+"
+    sep = _SEP
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
-    first = re.match(rf"({_TOKEN})\b", phrase, re.I)
+    first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
     last = re.search(rf"\b({_TOKEN})$", phrase, re.I)
     if first or re.match(fraction_phrase, phrase, re.I):
-        left = re.search(rf"\b({_TOKEN}){sep}$", before, re.I)
+        left = re.search(rf"\b({_TOKEN}){sep}(?:(?:of{sep})?an?{sep})?$", before, re.I)
         if left and first and _joins(left.group(1), first.group(1)):
             return True
-        left_and = re.search(rf"\b({_TOKEN})\s+and\s+$", before, re.I)
+        left_and = re.search(rf"\b({_TOKEN}){sep}and{sep}$", before, re.I)
         if left_and and (_token_kind(left_and.group(1)) == "scale" or re.match(fraction_phrase, phrase, re.I)
                          or (first and _token_kind(first.group(1)) == "fraction")):
             return True
     if last:
-        right = re.match(rf"{sep}({_TOKEN})\b", after, re.I)
+        right = re.match(rf"{sep}(?:(?:of{sep})?an?{sep})?({_TOKEN})\b", after, re.I)
         if right and _joins(last.group(1), right.group(1), digits_scale):
             return True
-        if re.match(rf"\s+and\s+{fraction_phrase}", after, re.I):
+        if re.match(rf"{sep}and{sep}{fraction_phrase}", after, re.I):
             return True
-        if _token_kind(last.group(1)) == "scale" and re.match(rf"\s+and\s+{_TOKEN}\b", after, re.I):
+        if _token_kind(last.group(1)) == "scale" and re.match(rf"{sep}and{sep}{_TOKEN}\b", after, re.I):
             return True
     return False
 
@@ -358,37 +377,122 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     return False
 
 
+_SVG_NS = "{http://www.w3.org/2000/svg}"
+_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+_MPL_STYLE = "*{stroke-linejoin: round; stroke-linecap: butt}"
+_NUM = r"-?\d+(?:\.\d+)?(?:e-?\d+)?"
+# Elements that can draw or hide text outside matplotlib's outlined glyphs.
+_SVG_FORBIDDEN = {"text", "tspan", "textPath", "foreignObject", "script", "image", "a", "switch",
+                  "animate", "set", "animateTransform", "animateMotion", "mask", "filter", "symbol"}
+
+
+def svg_text_labels(svg: str) -> tuple[list[tuple[str, list[tuple[str, float]]]], str | None]:
+    """The labels of a matplotlib SVG as (text, [(glyph id, x offset)]), or a reason it is not one.
+
+    Parses the XML and accepts only the structure matplotlib writes for
+    outlined text (2026-12-18, Codex gate 21 S2-4): each ``<!-- text -->``
+    comment opens its own ``<g id="text_N">``, whose single inner group
+    carries a fill and a translate/scale, an optional ``<defs>`` of glyph
+    outlines, and one ``<use>`` per glyph with an xlink reference and an
+    optional ``translate(x 0)``. Hiding attributes (display, visibility,
+    opacity), SVG 2 ``href``, extra stylesheets, and elements that draw
+    text of their own fail anywhere in the file.
+    """
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(svg.encode("utf-8"), parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    except ET.ParseError as error:
+        return [], f"the SVG does not parse ({error})"
+    parent = {child: node for node in root.iter() for child in node}
+    for el in root.iter():
+        if el.tag is ET.Comment:
+            holder = parent.get(el)
+            if (holder is None or holder.tag != _SVG_NS + "g" or not re.fullmatch(r"text_\d+", holder.get("id", ""))
+                    or holder[0] is not el):
+                return [], f"comment {el.text.strip()!r} does not open a matplotlib text group"
+            continue
+        name = el.tag.replace(_SVG_NS, "")
+        if name in _SVG_FORBIDDEN:
+            return [], f"the SVG has a <{name}> element, which can draw text the pins do not see"
+        if name == "style" and (el.text or "").strip() != _MPL_STYLE:
+            return [], "the SVG has a stylesheet other than matplotlib's"
+        for attr, value in el.attrib.items():
+            if attr in ("display", "visibility", "href") or (attr == "style" and re.search(r"display|visibility", value)):
+                return [], f"<{name}> sets {attr}={value!r}, which can hide or replace glyphs"
+    labels = []
+    for group in root.iter(_SVG_NS + "g"):
+        if not re.fullmatch(r"text_\d+", group.get("id", "")):
+            continue
+        if len(group) != 2 or group[0].tag is not ET.Comment or set(group.attrib) != {"id"}:
+            return [], f"text group {group.get('id')} is not one comment and one glyph group"
+        node = parent.get(group)
+        while node is not None and node is not root:
+            if set(node.attrib) - {"id", "clip-path"}:
+                return [], f"an ancestor of {group.get('id')} sets {sorted(node.attrib)}"
+            node = parent.get(node)
+        text, inner = html.unescape(group[0].text.strip()), group[1]
+        if (inner.tag != _SVG_NS + "g" or set(inner.attrib) - {"style"} != {"transform"}
+                or not re.fullmatch(r"fill: #[0-9a-fA-F]{6}", inner.get("style", "fill: #000000"))
+                or not re.fullmatch(rf"translate\({_NUM} {_NUM}\)(?: rotate\({_NUM}\))? scale\(({_NUM}) -\1\)",
+                                    inner.get("transform"))):
+            return [], f"label {text!r} has a glyph group matplotlib does not write"
+        glyphs = []
+        for child in inner:
+            if child.tag == _SVG_NS + "defs":
+                if any(d.tag != _SVG_NS + "path" or set(d.attrib) - {"id", "d", "transform"}
+                       or d.get("transform", "scale(0.015625)") != "scale(0.015625)" for d in child):
+                    return [], f"label {text!r} defines something other than a glyph outline"
+                continue
+            transform = child.get("transform", "translate(0 0)")
+            offset = re.fullmatch(rf"translate\(({_NUM}) 0\)", transform)
+            if child.tag != _SVG_NS + "use" or set(child.attrib) - {_XLINK_HREF, "transform"} or not offset \
+                    or not child.get(_XLINK_HREF, "").startswith("#"):
+                return [], f"label {text!r} places a glyph in a way matplotlib does not write"
+            glyphs.append((child.get(_XLINK_HREF)[1:], float(offset.group(1))))
+        labels.append((text, glyphs))
+    return labels, None
+
+
 def _svg_glyph_problem(svg: str) -> str | None:
     """Why the outlined glyphs of a matplotlib SVG may not show its text comments, or None.
 
     matplotlib writes each label as ``<!-- text -->`` followed by one ``<use>``
     glyph reference per character, so a pin on the comment guards the drawing
-    only while every character maps to one glyph and each glyph to one
-    character across the file. A hand edit of a glyph reference breaks that
-    mapping (2026-12-18, Codex gate 18 S2-5: changing "3–30 m" to "3–33 m"
-    at the glyph level used to leave the comment pin passing).
+    only when the glyphs draw that text. Each label must parse as matplotlib
+    writes it (``svg_text_labels``), map characters to glyphs one to one
+    (Codex gate 18 S2-5), use the font's outlines (gate 20 S2-4), and place
+    its glyphs at the font's advances (gate 21 S2-4: a hidden, stacked or
+    moved glyph). The table comes from svg_glyph_outlines.py, which renders
+    the labels in the font, so a label missing from it fails.
     """
     import hashlib
     import json
 
-    trusted = json.loads(GLYPH_OUTLINES_PATH.read_text(encoding="utf-8"))["glyphs"]
+    labels, problem = svg_text_labels(svg)
+    if problem:
+        return problem + "; regenerate the SVG"
+    table = json.loads(GLYPH_OUTLINES_PATH.read_text(encoding="utf-8"))
+    trusted, layouts = table["glyphs"], table["labels"]
     outlines = {g: d or "" for g, d in re.findall(r'<path id="([^"]+)"(?: d="([^"]*)")?', svg)}
     char_to_glyph: dict[str, str] = {}
     glyph_to_char: dict[str, str] = {}
-    for match in re.finditer(r'<g id="text_\d+">\s*<!-- (.*?) -->(.*?)(?=<g id="text_\d+">|</svg>)', svg, re.S):
-        text = html.unescape(match.group(1))
-        glyphs = re.findall(r'<use xlink:href="#([^"]+)"', match.group(2).split("</g>")[0])
+    for text, glyphs in labels:
         if len(glyphs) != len(text):
             return f"label {text!r} has {len(glyphs)} glyphs for {len(text)} characters; regenerate the SVG"
-        for char, glyph in zip(text, glyphs):
+        for char, (glyph, _) in zip(text, glyphs):
             if char_to_glyph.setdefault(char, glyph) != glyph or glyph_to_char.setdefault(glyph, char) != char:
                 return f"label {text!r} draws {char!r} with glyph {glyph}, which the file uses for another character"
-            # The outline itself must be the font's (Codex gate 20 S2-4); the
-            # table comes from svg_glyph_outlines.py, which renders the font.
             digest = hashlib.sha1(" ".join(outlines.get(glyph, "").split()).encode("utf-8")).hexdigest()
             if glyph not in outlines or trusted.get(glyph) != digest:
                 return (f"label {text!r} draws {char!r} with an outline for {glyph} that is not the font's; "
                         "regenerate the SVG, or the table with svg_glyph_outlines.py")
+        expected = layouts.get(text)
+        if expected is None:
+            return f"label {text!r} is not in the glyph table; run svg_glyph_outlines.py --write"
+        if [g for g, _ in glyphs] != [g for g, _ in expected] or any(
+                abs(x - ex) > 1e-3 for (_, x), (_, ex) in zip(glyphs, expected)):
+            return f"label {text!r} places its glyphs differently from the font; regenerate the SVG"
     return None
 
 
