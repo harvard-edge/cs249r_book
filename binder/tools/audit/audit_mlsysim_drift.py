@@ -291,6 +291,18 @@ def _rounding_half_width(value: float, rounding: str) -> float:
     raise ValueError(f"rounding {rounding!r} must be 'dp:N' or 'sf:N' with a nonzero value")
 
 
+def _on_rounding_grid(value: float, rounding: str) -> bool:
+    """True when ``value`` is a number ``rounding`` could have produced.
+
+    80.49 cannot be a ``dp:0`` rounding of anything, so it is rejected before
+    its distance from the registry is measured (2026-12-18, Codex re-audit N3).
+    """
+    kind, _, digits = rounding.partition(":")
+    n = int(digits)
+    grid = round(value, n) if kind == "dp" else float(f"{value:.{n}g}")
+    return math.isclose(value, grid, rel_tol=1e-12, abs_tol=1e-12)
+
+
 def resolve_row(row: Row, ns: dict) -> float:
     """Evaluate a row's expression and return its magnitude in the row's unit.
 
@@ -323,6 +335,12 @@ def verify_table() -> int:
     for row in CANONICAL:
         try:
             magnitude = resolve_row(row, ns)
+            # NaN compares false with everything, so it would pass the distance
+            # test; reject nonfinite values on both sides (Codex re-audit N3).
+            if not (math.isfinite(magnitude) and math.isfinite(row.value)):
+                raise ValueError(f"nonfinite value: table {row.value}, registry {magnitude}")
+            if not _on_rounding_grid(row.value, row.rounding):
+                raise ValueError(f"table value {row.value} is not a {row.rounding} rounding")
             half_width = _rounding_half_width(row.value, row.rounding)
         except ValueError as err:
             unresolved += 1

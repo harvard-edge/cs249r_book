@@ -14,6 +14,8 @@ records where such a number appears and how to recompute it:
       tol: 0.05                    # optional absolute tolerance; default: half a unit
                                    # in the last displayed digit
       chapter: books/vol1/.../x.qmd  # optional: also evaluate in the chapter's cells
+      anchor: answer               # optional (quiz JSON): the quote must open an answer
+      spelled: "eight times"       # optional: the number is written in words
 
 ``--check`` fails a pin when
   * the expression no longer rounds to the displayed value: the source changed,
@@ -30,8 +32,14 @@ that cannot hold ``{python}``; the manifest holds the current set.
 Tightened 2026-12-18 (final audit): the quote must occur exactly once, it must
 contain the pin's value as a whole number (or its ``spelled:`` words, for a
 number written out), and a non-finite expression result fails. A pin's value
-therefore cannot drift from the text it guards. Still unseen: a quote moved
-behind a wrong answer in the same file.
+therefore cannot drift from the text it guards.
+
+Tightened again 2026-12-18 (Codex re-audit): a quote that is part of a longer
+number in the file fails ("116 ms" no longer hides "16 ms"); an
+``anchor: answer`` pin fails unless its quote opens a quiz answer, so a wrong
+answer cannot be put in front of it; spelled words must name the pin's value;
+displayed values and tolerances must be finite. Still unseen: a wrong number
+added elsewhere in a sentence that is not pinned.
 """
 
 from __future__ import annotations
@@ -95,10 +103,30 @@ def _displayed(value) -> tuple[float, float]:
     return float(dec), half_unit
 
 
+# Number words a spelled pin may use, longest first so "two and a half" wins
+# over "two". A spelled pin's words must name the pin's value (2026-12-18,
+# Codex re-audit N4: "Two GPUs" with value 999 used to pass).
+_NUMBER_WORDS = {
+    "two and a half": 2.5, "a thousand": 1000, "one": 1, "two": 2, "three": 3, "four": 4,
+    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
+
+def _spelled_number(words: str) -> float | None:
+    """The number a spelled phrase names ("nearly three times" -> 3), or None."""
+    lowered = words.lower()
+    for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(phrase)}\b", lowered):
+            return _NUMBER_WORDS[phrase]
+    return None
+
+
 def _value_in_quote(pin: dict) -> bool:
     """True when the quote shows the pin's value as a whole number, or its spelled-out words."""
     if pin.get("spelled"):
-        return pin["spelled"] in pin["quote"]
+        named = _spelled_number(pin["spelled"])
+        return (pin["spelled"] in pin["quote"] and named is not None
+                and math.isclose(named, _displayed(pin["value"])[0]))
     text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
     return re.search(rf"(?<![\d.]){re.escape(str(pin['value']))}(?![\d]|\.\d)", text) is not None
 
@@ -131,6 +159,20 @@ def check(pins: list[dict]) -> list[str]:
         if occurrences > 1:
             failures.append(f"{rel}: [{pid}] quote occurs {occurrences} times; lengthen it until it is unique")
             continue
+        # The quote must not be the tail or head of a longer number in the
+        # file ("116 ms" contains "16 ms"), and an answer-anchored pin must
+        # still open its answer, so a wrong answer cannot be put in front of
+        # the pinned one (2026-12-18, Codex re-audit N1).
+        start = texts[rel].index(pin["quote"])
+        before, after = texts[rel][:start], texts[rel][start + len(pin["quote"]):]
+        if (pin["quote"][0].isdigit() and re.search(r"[\d.]$", before)) or (
+            pin["quote"][-1].isdigit() and re.match(r"\d|\.\d", after)
+        ):
+            failures.append(f"{rel}: [{pid}] quote is part of a longer number in the text")
+            continue
+        if pin.get("anchor") == "answer" and not re.search(r'"answer":\s*"$', before):
+            failures.append(f"{rel}: [{pid}] quote no longer opens its quiz answer")
+            continue
         if not _value_in_quote(pin):
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
@@ -145,6 +187,9 @@ def check(pins: list[dict]) -> list[str]:
             failures.append(f"{rel}: [{pid}] {pin['expr']} = {got}; expected a finite number")
             continue
         shown, half_unit = _displayed(pin["value"])
+        if not math.isfinite(shown):
+            failures.append(f"{rel}: [{pid}] value {pin['value']!r} must be a finite number")
+            continue
         tol = float(pin["tol"]) if "tol" in pin else half_unit
         # A NaN, infinite or negative tolerance would accept (or reject)
         # every value; reject the pin instead (2026-12-18, Codex final audit 16).
