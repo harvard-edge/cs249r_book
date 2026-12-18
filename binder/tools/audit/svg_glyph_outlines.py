@@ -33,11 +33,10 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PINS_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "registry_pins.yaml"
 TABLE_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "svg_glyph_outlines.json"
 _PATH_DEF = re.compile(r'<path id="([^"]+)"(?: d="([^"]*)")?')
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from registry_pins import svg_text_labels  # noqa: E402  (the checker's own parser)
+from registry_pins import load_pins, svg_text_labels  # noqa: E402  (the checker's own parser)
 
 
 def outline_hash(path_data: str) -> str:
@@ -47,9 +46,7 @@ def outline_hash(path_data: str) -> str:
 
 def pinned_svgs() -> list[Path]:
     """Every SVG that a registry pin guards through a matplotlib text comment."""
-    import yaml
-
-    pins = yaml.safe_load(PINS_PATH.read_text(encoding="utf-8"))["pins"]
+    pins = load_pins()
     return sorted({REPO_ROOT / p["file"] for p in pins if p["file"].endswith(".svg") and "<!--" in p["quote"]})
 
 

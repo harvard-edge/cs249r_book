@@ -312,8 +312,8 @@ def verify_drift_table(root: Path) -> list[RegistryIssue]:
 def check_registry_pins(root: Path) -> list[RegistryIssue]:
     """Fail when a pinned hand-typed number no longer matches its source, or its quote is gone.
 
-    Added 2026-12-17 (SSOT audit, Phase 5). Pins live in
-    binder/tools/audits/registry_pins.yaml; see binder/tools/audit/registry_pins.py.
+    Added 2026-12-17 (SSOT audit, Phase 5). Pins live beside the content they
+    check, in <unit>_pins.yml files; see binder/tools/audit/registry_pins.py.
     """
     script = root / "binder" / "tools" / "audit" / "registry_pins.py"
     proc = subprocess.run([sys.executable, str(script), "--check"], cwd=root,

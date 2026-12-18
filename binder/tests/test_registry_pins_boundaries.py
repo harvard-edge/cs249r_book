@@ -409,7 +409,7 @@ def test_svg_swapped_rows_are_caught():
 
 # 2026-12-18, gate 22 follow-up: one id names one pin.
 def test_duplicate_ids_fail():
-    pin = {"id": "X-1", "file": "binder/tools/audits/registry_pins.yaml", "quote": "pins:", "expr": "1", "value": "1"}
+    pin = {"id": "X-1", "file": "binder/tools/audit/registry_pins.py", "quote": "def check(", "expr": "1", "value": "1"}
     failures = rp.check([pin, dict(pin)])
     assert any("id is used by more than one pin" in f for f in failures)
 
@@ -601,3 +601,49 @@ def test_shape_coverage_flags_an_unpinned_operand():
     pin = {"id": "SC-1", "file": "binder/tests/test_registry_pins_boundaries.py",
            "quote": "SHAPE-PROBE: resize to 224" + "{" + "\\" + "times}224 then", "value": "224"}
     assert rp.shape_coverage([pin]) == []  # both operands are copies of the pinned value
+
+
+# Codex gate 27 S2-3 and S3: capitalized labels, units before a dash, entities, signed pairs.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("Wait \u2212 62 ms is", "62", False), ("Wait \u2212 62 ms is", "-62", True),
+    ("124 ms \u2212 62 ms is", "62", True), ("2 times \u2212 3 here", "3", False),
+    ("an offset of \u2212&nbsp;30 ms past", "30", False),
+    ("a delay of &minus;30 ms", "30", False), ("a delay of &minus;30 ms", "-30", True),
+    ("\\node[]at(TT2){matrix(-6,768)};", "-6", True), ("\\node[]at(TT2){matrix(-6,768)};", "768", True),
+    ("\\node[]at(TT2){matrix(+6,768)};", "+6", True), ("\\node[]at(TT2){matrix(6,768)};", "-6", False),
+])
+def test_sign_grammar_labels_units_entities_pairs(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+@pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
+def test_more_entity_and_word_multipliers_continue(before):
+    assert rp._extends_a_number("million contact", before, " events")
+
+
+def test_entity_padding_keeps_offsets():
+    text = "a delay of &minus;30"
+    assert len(rp._decode_spacing(text)) == len(text)
+    assert rp._decode_spacing(text).endswith("\u221230")
+
+
+# 2026-12-18: pins live beside the content they check, never under binder/.
+@pytest.mark.parametrize("rel,home", [
+    ("books/vol1/13_model_serving/model_serving_quizzes.json", "books/vol1/13_model_serving/model_serving_pins.yml"),
+    ("books/vol4/07_evaluation/images/svg/x.svg", "books/vol4/07_evaluation/evaluation_pins.yml"),
+    ("books/vol2/backmatter/glossary/glossary.qmd", "books/vol2/backmatter/backmatter_pins.yml"),
+    ("mlsysim/mlsysim/core/provenance_catalog.py", "mlsysim/mlsysim_pins.yml"),
+    ("tinytorch/src/17_acceleration/17_acceleration.py", "tinytorch/src/17_acceleration/acceleration_pins.yml"),
+    ("staffml/app/src/app/roofline/page.tsx", "staffml/app/src/app/roofline/roofline_pins.yml"),
+])
+def test_pins_home(rel, home):
+    assert rp.pins_home(rel) == home
+
+
+def test_pins_live_beside_their_content():
+    files = rp.pin_files()
+    assert files and not any("binder" in f.relative_to(rp.REPO_ROOT).parts for f in files)
+    assert rp.misplaced(rp.load_pins()) == []
+    stray = {"id": "X", "file": "books/vol1/13_model_serving/model_serving_quizzes.json",
+             "_home": "books/vol1/01_introduction/introduction_pins.yml"}
+    assert rp.misplaced([stray])

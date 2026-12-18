@@ -3,8 +3,12 @@
 
 Quiz JSON, figure alt text, study-sheet ``.tex`` and app code cannot run inline
 ``{python}``, so a number there is typed by hand even when MLSysIM or a chapter's
-LEGO cell computes it. Each pin in ``binder/tools/audits/registry_pins.yaml``
-records where such a number appears and how to recompute it:
+LEGO cell computes it. Each pin records where such a number appears and how to
+recompute it. Pins live beside the content they check, one ``<unit>_pins.yml``
+per chapter folder (``books/vol1/13_model_serving/model_serving_pins.yml``), per
+volume ``frontmatter``, ``backmatter`` or ``parts`` folder, per TinyTorch module
+or StaffML page folder, and ``mlsysim/mlsysim_pins.yml`` for MLSysIM sources
+(``pins_home``). Binder holds the check, not the data (2026-12-18):
 
     - id: L5-Q0123                 # SSOT audit errata id, or a new slug
       file: books/vol1/.../x_quizzes.json
@@ -66,13 +70,16 @@ import html
 import math
 import os
 import re
+import unicodedata
 import sys
 import warnings
 from decimal import Decimal
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PINS_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "registry_pins.yaml"
+# Where pin files live: beside the content, never under binder/ (2026-12-18).
+PINS_GLOBS = ("books/vol*/*/*_pins.yml", "mlsysim/*_pins.yml",
+              "tinytorch/src/*/*_pins.yml", "staffml/app/src/**/*_pins.yml")
 GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "svg_glyph_outlines.json"
 CELL_RE = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 
@@ -306,7 +313,8 @@ def _plain_markup(text: str) -> str:
     # Gate 24 S2-5 (2026-12-18): compact "\\frac12", "\\left(2\\right)",
     # "\\num{2}" and "\\SI{2}{...}" also show a multiplier.
     # HTML spacing entities are spaces ("2&nbsp;million"; Codex gate 26 S2-5).
-    text = re.sub(r"&(?:nbsp|thinsp|ensp|emsp|#160|#8239|#8201|#x202[fF]|#xa0|#xA0);", " ", text)
+    text = re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z]+);",
+                  lambda m: " " if _entity_char(m.group(1)) == " " else m.group(0), text)
     text = re.sub(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])", "", text)
     text = re.sub(r"\\SI\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1 \2", text)
     for _ in range(3):
@@ -344,7 +352,7 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
             or re.search(r"(?:\$|\\\))[\s\u00a0~]*$", raw_before)
             or re.search(r"[)\]}\d/+*^=][\s\u00a0~]*$", before)
             # A multiplying word: "twice a million", "double the million".
-            or re.search(rf"\b(?:twice|thrice|double|triple|quadruple|half)(?:{sep}(?:a|an|the|of))*{sep}$", before, re.I)):
+            or re.search(rf"\b(?:twice|thrice|double|triple|quadruple|half|times)(?:{sep}(?:a|an|the|of))*{sep}$", before, re.I)):
         return True
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
@@ -726,8 +734,35 @@ _SIGN_OPERATOR = (r"\\(?:approx|sim|simeq|le|leq|ge|geq|lt|gt|ll|gg|times|cdot|d
 _SIGN_WORD = re.compile(r"(?<![A-Za-z])(?:minus|negative)[\s\u00a0\u2010-\u2015-]+$", re.I)
 
 
+def _entity_char(ref: str) -> str | None:
+    """The character an HTML entity names, for the spaces and minus signs the
+    checker reads through ("&nbsp;", "&#x2009;", "&ThinSpace;", "&minus;")."""
+    named = {"nbsp": " ", "thinsp": " ", "ensp": " ", "emsp": " ", "ThinSpace": " ", "MediumSpace": " ",
+             "VeryThinSpace": " ", "hairsp": " ", "numsp": " ", "puncsp": " ", "minus": "\u2212"}
+    if ref.startswith("#"):
+        try:
+            ch = chr(int(ref[2:], 16) if ref[1:2] in "xX" else int(ref[1:]))
+        except ValueError:
+            return None
+        if ch in "-\u2212":
+            return "\u2212"
+        return " " if unicodedata.category(ch) == "Zs" else None
+    return named.get(ref)
+
+
+def _decode_spacing(text: str) -> str:
+    """Space and minus entities as their characters, padded to keep offsets:
+    "&minus;" becomes six spaces and a minus, so the sign stays attached."""
+    def one(m):
+        ch = _entity_char(m.group(1))
+        return m.group(0) if ch is None else " " * (len(m.group(0)) - 1) + ch
+    return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z]+);", one, text)
+
+
 def _sign_start(head: str) -> int | None:
-    # A minus in its own math span ("$-$ 62 ms") is the same sign.
+    # A minus in its own math span ("$-$ 62 ms") is the same sign; space and
+    # minus entities read as their characters (Codex gate 27 S2-3).
+    head = _decode_spacing(head)
     head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
     return _sign_start_plain(head)
 
@@ -765,7 +800,13 @@ def _sign_start_plain(head: str) -> int | None:
         # subtracts ("T − 5.6 s", "TB/s − 0.05", "x.magnitude - 5.6",
         # "\\TimeInstant - 10").
         last = re.search(r"\S+$", prefix)
-        word = bool(last and re.fullmatch(r"[a-z]{2,}|a", last.group(0)))  # a prose word, not x, T or TB/s
+        # A number and its unit before the dash make it subtraction: "124 ms − 62"
+        # (Codex gate 27 S2-3). Operator words after a number do not: "2 times − 3".
+        unit = re.search(r"\d[\d,.]*[\s\u00a0]*([A-Za-z\u00b5%][\w/%\u00b5]*)$", prefix)
+        if unit and unit.group(1).lower() not in {"times", "by", "over", "to", "and", "or", "than", "of",
+                                                  "at", "is", "in", "per", "from", "with"}:
+            return None
+        word = bool(last and re.fullmatch(r"[a-z]{2,}|a|[A-Z][a-z]+", last.group(0)))  # "of", "Wait"; not x, T, TB/s
         spaced_before = m.start() > len(prefix)
         attached_after = m.end() - m.start() == 1
         # A label before a spaced, attached sign: "(ROI −9.1%)", "a −6 shift".
@@ -814,14 +855,12 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         # A bracketed pair after a name, such as TikZ "matrix(6,768)", is a
         # list, not 6,768; "(4,500)" in prose is still one number (gate 24 S3).
         # Both coordinates count (gate 25 S3).
-        pair = ((re.search(r"\w[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():]))
-                or (re.search(r"\w[({\[]$", head) and re.match(r",\d{1,3}[)}\]]", text[m.end():])))
-        if pair and m.end() < len(text) and text[m.end()] == "," and not negative and not plus \
-                and _sign_start(context + head) is None:
-            found.append(m.span())
-            continue
+        # A coordinate may carry its own sign ("matrix(-6,768)"); the sign is
+        # validated below like any other (Codex gate 27 S3).
+        pair = ((re.search(r"\w[({\[][-\u2212+]?\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():]))
+                or (re.search(r"\w[({\[][-\u2212+]?$", head) and re.match(r",[-\u2212+]?\d{1,3}[)}\]]", text[m.end():])))
         # The head of a grouped number ("6" in "6,768") is not the value.
-        if not head.endswith(",") and re.match(r",\d{3}(?!\d)", text[m.end():]):
+        if not pair and not head.endswith(",") and re.match(r",\d{3}(?!\d)", text[m.end():]):
             continue
         # A value whose integer part is one 3-digit group is not counted
         # inside a longer grouped number: 500 in 4,500, 4,500.25 or 4,500,000.
@@ -859,6 +898,7 @@ def _shape_extent(text: str, a: int, b: int) -> tuple[int, int]:
     Braced ``{\\times}``, U+00D7 and an x between digits join dimensions;
     a spaced ``\\times`` is arithmetic and joins nothing.
     """
+    a0, b0 = a, b
     while True:
         m = re.search(rf"{_SHAPE_NUM}\s*{_SHAPE_OP}\s*$", text[max(0, a - 40):a])
         if not m:
@@ -867,10 +907,20 @@ def _shape_extent(text: str, a: int, b: int) -> tuple[int, int]:
     right = re.compile(rf"\s*{_SHAPE_OP}\s*{_SHAPE_NUM}")
     while True:
         m = right.match(text, b, b + 40)  # match at b keeps the digit before an x in view
-        if not m:
+        if not m or _raised(text, m.end()):
             break
         b = m.end()
+    # "1.4 × 10<tspan dy=-5>9", "3.3×10^{-7}", "1.34 × 2⁻³": a raised power
+    # makes the product scientific notation, not a shape (Codex gate 27 S3).
+    if _raised(text, b):
+        return a0, b0
     return a, b
+
+
+def _raised(text: str, at: int) -> bool:
+    """Whether a power follows text[:at]: ^, a superscript digit, or an SVG
+    tspan shifted upward (dy="-...") or set smaller (a raised exponent)."""
+    return bool(re.match(r"\s*(?:</tspan>\s*)?(?:\^|[\u2070\u00b9\u00b2\u00b3\u2074-\u207b]|<tspan[^>]*\bdy=\"-)", text[at:at + 60]))
 
 
 def slot_form(pin: dict) -> str:
@@ -1057,24 +1107,61 @@ def check(pins: list[dict]) -> list[str]:
     return failures
 
 
-def load_pins(path: Path) -> list[dict]:
-    """Load the pin list from a YAML file with a top-level ``pins:`` key."""
+def pins_home(rel: str) -> str:
+    """The pins file that owns a pin on ``rel``: the content unit's folder.
+
+    A chapter folder (``books/vol1/13_model_serving/...`` ->
+    ``books/vol1/13_model_serving/model_serving_pins.yml``), a volume's
+    ``frontmatter``/``backmatter``/``parts`` folder, ``mlsysim/mlsysim_pins.yml``
+    for MLSysIM sources (kept outside the package and its YAML data folders),
+    and otherwise the file's own folder (a TinyTorch module, a StaffML page).
+    """
+    parts = rel.split("/")
+    if parts[0] == "books" and len(parts) > 3 and parts[1].startswith("vol"):
+        unit = "/".join(parts[:3])
+    elif parts[0] == "mlsysim":
+        return "mlsysim/mlsysim_pins.yml"
+    else:
+        unit = "/".join(parts[:-1])
+    return f"{unit}/{re.sub(r'^[0-9]+_', '', unit.rsplit('/', 1)[-1])}_pins.yml"
+
+
+def pin_files() -> list[Path]:
+    """Every pins file in the repo, outside build output and node_modules."""
+    found = {p for pattern in PINS_GLOBS for p in REPO_ROOT.glob(pattern)}
+    return sorted(p for p in found if not {"_build", "node_modules"} & set(p.relative_to(REPO_ROOT).parts))
+
+
+def load_pins(path: Path | None = None) -> list[dict]:
+    """Load pins from one YAML file with a top-level ``pins:`` key, or with no
+    path from every pins file in the repo. Each pin carries ``_home``, the file
+    it was read from, so the check can hold it to ``pins_home``."""
     import yaml
 
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return list(data.get("pins") or [])
+    pins = []
+    for f in [path] if path is not None else pin_files():
+        data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        rel = f.resolve().relative_to(REPO_ROOT).as_posix() if f.resolve().is_relative_to(REPO_ROOT) else str(f)
+        pins += [dict(p, _home=rel) for p in (data.get("pins") or [])]
+    return pins
+
+
+def misplaced(pins: list[dict]) -> list[str]:
+    """A pin sits in the pins file beside the content it checks (``pins_home``)."""
+    return [f"{p['file']}: [{p.get('id', '?')}] belongs in {pins_home(p['file'])}, not {p['_home']}"
+            for p in pins if p.get("_home") and p["_home"] != pins_home(p["file"])]
 
 
 def main(argv: list[str] | None = None) -> int:
     """Check the pins file (or another YAML given with --file); exit 1 on any failure."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="verify every pin (default action)")
-    ap.add_argument("--file", type=Path, default=PINS_PATH, help="pins YAML to check")
+    ap.add_argument("--file", type=Path, help="check this pins YAML alone (default: every *_pins.yml)")
     args = ap.parse_args(argv)
     pins = load_pins(args.file)
     failures = check(pins)
-    if args.file.resolve() == PINS_PATH.resolve():
-        failures += shape_coverage(pins)
+    if args.file is None:
+        failures += shape_coverage(pins) + misplaced(pins)
     for line in failures:
         print(f"✗ {line}")
     print(f"registry pins: {len(pins)} checked, {len(failures)} failing")

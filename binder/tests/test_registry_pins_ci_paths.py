@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,18 +23,20 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "book-registry-pins.yml"
-MANIFEST = ROOT / "binder" / "tools" / "audits" / "registry_pins.yaml"
 CHECKER = "binder/tools/audit/registry_pins.py"
+sys.path.insert(0, str(ROOT / "binder" / "tools" / "audit"))
+import registry_pins as rp  # noqa: E402
+
+# Pins live beside the content they check, in <unit>_pins.yml files (2026-12-18).
 
 
 def _pins() -> list[dict]:
-    data = yaml.safe_load(MANIFEST.read_text())
-    return data["pins"] if isinstance(data, dict) else data
+    return rp.load_pins()
 
 
 def _targets() -> set[str]:
     """Every path whose change can alter a pinned number or its text."""
-    targets = {MANIFEST.relative_to(ROOT).as_posix(), CHECKER}
+    targets = {CHECKER} | {p.relative_to(ROOT).as_posix() for p in rp.pin_files()}
     for pin in _pins():
         targets.add(pin["file"])
         if pin.get("chapter"):
