@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor } from "../hardware";
-import { simulate, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
+import { simulate, bubbleRemedy, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
 
 // Regression cases from the 2026-12-18 final audit. Expected values are
 // rebuilt here from the configuration by plain arithmetic, not read back
@@ -101,5 +101,31 @@ describe("simulate: third re-audit N3/N4", () => {
     expect(small.numMicrobatches).toBe(2);
     const large = simulate(config({ numGpus: 64, tpDegree: 1, ppDegree: 4, batchSize: 256, seqLen: 512 }));
     expect(large.numMicrobatches).toBe(4);
+  });
+});
+
+describe("bubbleRemedy: advice only to valid configurations (fourth re-audit G3)", () => {
+  test("the page default has no valid lower-bubble change (fewer stages overflow memory)", () => {
+    const c = config({ model: MODEL_CONFIGS[2], numGpus: 256, tpDegree: 8, ppDegree: 4, batchSize: 128, seqLen: 2048 });
+    expect(bubbleRemedy(c, simulate(c))).toBeNull();
+  });
+
+  test("7B at 32K tokens on PP 16: a larger batch overflows, so no batch advice", () => {
+    const c = config({ model: MODEL_CONFIGS[1], numGpus: 2048, tpDegree: 1, ppDegree: 16, batchSize: 128, seqLen: 32768 });
+    const r = bubbleRemedy(c, simulate(c));
+    if (r) {
+      expect(r.change).toBe("pp");
+      expect(simulate({ ...c, ppDegree: r.value }).estimateValid).toBe(true);
+    }
+  });
+
+  test("any remedy returned is valid and lowers the bubble", () => {
+    const c = config({ numGpus: 64, tpDegree: 1, ppDegree: 8, batchSize: 64, seqLen: 2048 });
+    const cur = simulate(c);
+    const r = bubbleRemedy(c, cur);
+    expect(r).not.toBeNull();
+    const next = simulate(r!.change === "pp" ? { ...c, ppDegree: r!.value } : { ...c, batchSize: r!.value });
+    expect(next.estimateValid).toBe(true);
+    expect(next.pipelineBubblePct).toBeLessThan(cur.pipelineBubblePct);
   });
 });

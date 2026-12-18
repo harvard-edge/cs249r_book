@@ -187,3 +187,35 @@ export function simulate(config: SimConfig): SimResult {
     trainingTimeDays,
   };
 }
+
+// Choices the simulator page offers; the bubble advice searches the same lists.
+export const PP_OPTIONS = [1, 2, 4, 8, 16];
+export const BATCH_OPTIONS = [64, 128, 256, 512, 1024, 2048, 4096];
+
+export interface BubbleRemedy {
+  change: 'pp' | 'batch';
+  value: number; // the new PP degree or global batch
+  bubblePct: number;
+}
+
+/**
+ * The single change to PP (fewer stages) or global batch (larger) that most
+ * cuts the pipeline bubble while the estimate stays valid (batch split,
+ * topology, memory), or null when no offered change does. Added 2026-12-18
+ * (fourth re-audit G3): advice to "reduce stages" or "raise the batch" had
+ * pointed at configurations that do not fit.
+ */
+export function bubbleRemedy(config: SimConfig, current: SimResult): BubbleRemedy | null {
+  const candidates: BubbleRemedy[] = [];
+  for (const pp of PP_OPTIONS.filter(p => p < config.ppDegree)) {
+    const r = simulate({ ...config, ppDegree: pp });
+    if (r.estimateValid) candidates.push({ change: 'pp', value: pp, bubblePct: r.pipelineBubblePct });
+  }
+  for (const batch of BATCH_OPTIONS.filter(b => b > config.batchSize)) {
+    const r = simulate({ ...config, batchSize: batch });
+    if (r.estimateValid) candidates.push({ change: 'batch', value: batch, bubblePct: r.pipelineBubblePct });
+  }
+  const better = candidates.filter(c => c.bubblePct < current.pipelineBubblePct - 0.5);
+  if (better.length === 0) return null;
+  return better.reduce((best, c) => (c.bubblePct < best.bubblePct ? c : best));
+}

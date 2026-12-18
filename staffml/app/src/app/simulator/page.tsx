@@ -6,7 +6,7 @@ import clsx from "clsx";
 import {
   HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor
 } from "@/lib/hardware";
-import { simulate, SimConfig } from "@/lib/simulator";
+import { simulate, bubbleRemedy, SimConfig, PP_OPTIONS, BATCH_OPTIONS } from "@/lib/simulator";
 
 // A segment label is drawn only when the segment is wide enough to hold it at
 // phone width; the tooltip and the line under the bar still give every value
@@ -41,6 +41,10 @@ export default function SimulatorPage() {
   useEffect(() => { setMounted(true); }, []);
 
   const result = useMemo(() => simulate(config), [config]);
+  const remedy = useMemo(
+    () => (result.estimateValid && result.pipelineBubblePct > 15 ? bubbleRemedy(config, result) : null),
+    [config, result],
+  );
   const numNodes = Math.ceil(config.numGpus / config.gpusPerNode);
 
   const update = (patch: Partial<SimConfig>) => setConfig(prev => ({ ...prev, ...patch }));
@@ -121,7 +125,7 @@ export default function SimulatorPage() {
                 <label className="text-[10px] font-mono text-textTertiary uppercase block mb-2">Pipeline Parallel</label>
                 <select value={config.ppDegree} onChange={(e) => update({ ppDegree: Number(e.target.value) })}
                   className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm font-mono text-textPrimary focus:outline-none focus:border-accentBlue/50">
-                  {[1, 2, 4, 8, 16].map(n => <option key={n} value={n}>{n}</option>)}
+                  {PP_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
             </div>
@@ -132,7 +136,7 @@ export default function SimulatorPage() {
                 <label className="text-[10px] font-mono text-textTertiary uppercase block mb-2">Global Batch</label>
                 <select value={config.batchSize} onChange={(e) => update({ batchSize: Number(e.target.value) })}
                   className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm font-mono text-textPrimary focus:outline-none focus:border-accentBlue/50">
-                  {[64, 128, 256, 512, 1024, 2048, 4096].map(n => <option key={n} value={n}>{n}</option>)}
+                  {BATCH_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
               <div>
@@ -328,10 +332,9 @@ export default function SimulatorPage() {
                   <p className="flex items-start gap-2">
                     <span className="text-accentAmber font-bold shrink-0">!</span>
                     Pipeline bubble at {result.pipelineBubblePct.toFixed(0)}%: {result.numMicrobatches} microbatch{result.numMicrobatches === 1 ? '' : 'es'} over {config.ppDegree} stages.
-                    {result.numMicrobatches < config.ppDegree
-                      ? ` A larger global batch adds microbatches here, up to about ${config.ppDegree}; fewer stages also help.`
-                      : ` This simulator caps the count at about ${config.ppDegree}, so only fewer stages cut it here; real schedulers also add microbatches.`}
-                    {' '}Recheck the batch split and memory after any change.
+                    {remedy
+                      ? ` ${remedy.change === 'pp' ? `PP=${remedy.value}` : `A global batch of ${remedy.value}`} still fits and cuts it to ${remedy.bubblePct.toFixed(0)}%.`
+                      : ` No smaller PP or larger batch offered here keeps a valid estimate (batch split, topology and memory), so changing PP or the batch alone does not lower it here; real schedulers also add microbatches (interleaved 1F1B).`}
                   </p>
                 )}
                 {result.topologyValid && !result.fitsInMemory && (
