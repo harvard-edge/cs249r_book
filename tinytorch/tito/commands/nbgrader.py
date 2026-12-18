@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+from ..core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace, SUPPRESS
 from pathlib import Path
@@ -872,9 +873,14 @@ class NBGraderCommand(BaseCommand):
                 capture_output=capture_output,
                 text=True, encoding="utf-8", errors="replace",
                 env=env,
+                timeout=timeouts.TEST,
             )
         except FileNotFoundError as exc:
             return subprocess.CompletedProcess(exec_cmd, 127, "", str(exc))
+        except subprocess.TimeoutExpired:
+            # 124 is the conventional "timed out" exit code (as in coreutils timeout)
+            return subprocess.CompletedProcess(
+                exec_cmd, 124, "", f"timed out after {timeouts.TEST}s (raise it with TITO_TIMEOUT_TEST)")
 
     def _show_available_modules(self) -> None:
         modules = self._get_module_directories()

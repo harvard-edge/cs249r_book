@@ -35,6 +35,7 @@ from rich.console import Console, Group
 from rich.rule import Rule
 
 from ..base import BaseCommand
+from ...core import timeouts
 from ...core.modules import get_module_mapping, normalize_module_number
 
 
@@ -101,6 +102,13 @@ class ModuleTestCommand(BaseCommand):
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_number))
         return env
 
+    def _report_timeout(self, what: str) -> str:
+        """Print why a test phase was stopped (the phase summary alone doesn't say) and return it."""
+        message = (f"{what} did not finish within {timeouts.TEST}s and were stopped. "
+                   "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
+        self.console.print(f"[red]{message}[/red]")
+        return message
+
     def run_inline_tests(
         self, module_name: str, module_number: str, verbose: bool = False
     ) -> Tuple[bool, str]:
@@ -120,8 +128,6 @@ class ModuleTestCommand(BaseCommand):
         workflow.console = self.console
         try:
             result = workflow._run_inline_unit_tests(module_name, verbose)
-        except subprocess.TimeoutExpired:
-            return False, "Test timeout (>5 minutes)"
         except Exception as error:
             return False, f"Test execution failed: {error}"
         output = "\n".join(
@@ -166,7 +172,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=300,
+                timeout=timeouts.TEST,
             )
 
             # Always show pytest output for educational value
@@ -181,7 +187,7 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Pytest timeout (>5 minutes)"
+            return False, self._report_timeout("Module tests")
         except Exception as e:
             return False, f"Pytest execution failed: {str(e)}"
 
@@ -271,7 +277,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=600,  # 10 minute timeout for integration tests
+                timeout=timeouts.TEST,
             )
 
             if result.stdout:
@@ -285,7 +291,7 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Integration tests timeout (>10 minutes)"
+            return False, self._report_timeout("Integration tests")
         except Exception as e:
             return False, f"Integration tests failed: {str(e)}"
 
