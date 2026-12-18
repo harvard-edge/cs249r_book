@@ -17,7 +17,7 @@ scenario: You are tasked with optimizing an on-device 2B parameter INT4-quantize
 question: How would you decompose on-device LLM latency on Tensor G3 into TTFT, TPOT, and processing overheads?
 details:
   realistic_solution: |
-    Decompose the 2.5 second observation with timestamps, not attribution by guesswork. Record request start, tokenization end, prefill/KV-cache ready, first visible token, every decoded token, and final detokenized response. For the 50-word summary, estimate roughly 75 output tokens; streaming the 1 GB of weights once per token at the 60 GB/s peak bandwidth sets a decode floor of about 1.25 seconds (compute at peak is far smaller), leaving a 1.25 second residual. That residual is not necessarily TTFT: it can include tokenization, prompt prefill over the 500-word input, scheduling, first-token rendering, and postprocessing. Optimize TTFT with faster tokenization and prefill, TPOT with KV-cache and decode-kernel profiling, and only claim a bottleneck after the timestamp breakdown confirms it.
+    Decompose the 2.5 second observation with timestamps, not attribution by guesswork. Record request start, tokenization end, prefill/KV-cache ready, first visible token, every decoded token, and final detokenized response. For the 50-word summary, estimate roughly 75 output tokens; if prefill produces the first token, the other 74 each stream the 1 GB of weights once at the 60 GB/s peak bandwidth, a decode floor of about 1.23 seconds (compute at peak is far smaller), leaving about 1.27 seconds of residual. That residual is not necessarily TTFT: it can include tokenization, prompt prefill over the 500-word input, scheduling, first-token rendering, and postprocessing. Optimize TTFT with faster tokenization and prefill, TPOT with KV-cache and decode-kernel profiling, and only claim a bottleneck after the timestamp breakdown confirms it.
   common_mistake: |
     **The Pitfall:** Failing to differentiate between Time To First Token (TTFT) and Time Per Output Token (TPOT).
     **The Rationale:** Candidates treat LLM inference as a single monolithic block of latency instead of separating the compute-bound prefill phase from the memory-bound decoding phase.
@@ -32,12 +32,12 @@ details:
 
     **Calculations:**
     - Compute floor: 4 GOP / 15,000 GOP/s = 0.27 ms/token.
-    - Bandwidth floor: 1 GB / 60 GB/s = 16.7 ms/token, so decode is memory-bound; 75 tokens take at least 1.25 s.
-    - Residual above the decode floor: 2.5 s - 1.25 s = 1.25 s, including any decode stalls and work outside decode.
+    - Bandwidth floor: 1 GB / 60 GB/s = 16.7 ms/token, so decode is memory-bound; with the first token from prefill, the other 74 take at least 74 x 16.7 ms = 1.23 s.
+    - Residual above the decode floor: 2.5 s - 1.23 s = 1.27 s, including any decode stalls and work outside decode.
     - True TTFT and TPOT require instrumentation timestamps: request start, first decoded token, each later token, and response finish.
 
     **Conclusion & Interpretation:**
-    - **Result: estimated TPOT lower bound is about 16.7 ms/token (bandwidth-bound), with 1.25 s still to attribute.** Only timestamps show how much of the residual is prefill, decode stalls, or overhead.
+    - **Result: estimated TPOT lower bound is about 16.7 ms/token (bandwidth-bound), with about 1.27 s still to attribute.** Only timestamps show how much of the residual is prefill, decode stalls, or overhead.
 status: published
 provenance: imported
 requires_explanation: false

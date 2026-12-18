@@ -12,14 +12,14 @@ taxonomy_concepts:
   - mlsys.quantization
   - mlsys.lora
 title: Quantized LoRA Serving on Snapdragon 8 Gen 3
-scenario: You are deploying a QLoRA-quantized 1B model with NF4 base weights and BF16 adapters on Snapdragon 8 Gen 3. The Hexagon NPU only supports INT8/INT4 arithmetic.
-question: How should BF16 LoRA adapters run on Snapdragon 8 Gen 3 when Hexagon supports only INT8/INT4?
+scenario: You are deploying a QLoRA-quantized 1B model with NF4 base weights and BF16 adapters on Snapdragon 8 Gen 3. Your deployment backend runs the Hexagon NPU in integer mode only (INT8/INT4); BF16 is not available on it.
+question: How should BF16 LoRA adapters run on Snapdragon 8 Gen 3 when the Hexagon backend accepts only INT8/INT4?
 details:
-  realistic_solution: 'Quantize adapter weights to INT8 at deployment time. INT8 LoRA adapters lose <0.5% quality for rank-4. The merged result (W_base + B×A in INT8) can then run entirely on Hexagon NPU. Alternative: use QNN SDK''s AIMET to run adapter compute on Adreno GPU in pipeline with Hexagon NPU.'
+  realistic_solution: 'If the adapters are fixed, merge them offline in a common higher precision (dequantize the NF4 base weights, add B×A in FP16 or FP32), then quantize the merged weights to INT8 or INT4 for the NPU. A merged model has no separate adapter matmul, so it runs entirely on Hexagon. If adapters must stay unmerged (for example, swapped per user), quantize them to INT8 and run them on the NPU as well, or pipeline them on the Adreno GPU. Either way, measure the quality loss on the target rather than assuming it is small.'
   common_mistake: |
     **The Pitfall:** Running LoRA adapter matmuls on the CPU as a fallback.
     **The Rationale:** Since the Hexagon NPU doesn't support BF16 natively, engineers fall back to the CPU without realizing this serializes execution and causes massive pipeline bubbles.
-    **The Consequence:** Effective throughput is catastrophically cut by 40-60%.
+    **The Consequence:** Every decode step serializes on CPU-NPU handoffs; the throughput loss has to be measured on the target and can dominate step time.
   napkin_math: |
     **Assumptions & Constraints:**
     - Hexagon NPU: estimated 45 TOPS (INT8).
@@ -32,7 +32,7 @@ details:
     - Ratio of ideal compute times: 15.7 µs / 0.035 µs ≈ 450x (exactly 45 TOPS / 100 GFLOPS = 450x).
 
     **Conclusion & Interpretation:**
-    - **Result: 450x ratio of ideal compute floors**. The realized slowdown is smaller and set by adapter residency, memory traffic (streaming 786 KB of INT8 weights at 77 GB/s alone takes ~10 µs), and CPU-NPU handoff, which this estimate does not measure. Adapters must be quantized to INT8 to prevent pipeline bubbles.
+    - **Result: 450x ratio of ideal compute floors, for unmerged adapters**. The realized slowdown is smaller and set by adapter residency, memory traffic (streaming 786 KB of INT8 weights at 77 GB/s alone takes ~10 µs), and CPU-NPU handoff, which this estimate does not measure. Merging (or quantizing unmerged adapters to INT8) keeps the work on the NPU and avoids the fallback.
 status: published
 provenance: imported
 requires_explanation: false

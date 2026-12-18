@@ -16,7 +16,7 @@ title: Safety-Critical ASIL-D Pedestrian Detection on Hexagon NPU
 scenario: You are architecting an ASIL-D safety-critical pedestrian detection system for an autonomous micro-mobility vehicle powered by a Snapdragon 8 Gen 3 SoC. The perception stack runs on the Qualcomm Hexagon NPU, leveraging its estimated 45 TOPS INT8 compute capacity while sharing 16 GB of LPDDR5X memory with the heterogeneous CPU/GPU subsystem.
 question: How would you architect an ASIL-D pedestrian detection pipeline on Hexagon NPU with deterministic execution?
 details:
-  realistic_solution: Architect a statically scheduled, ahead-of-time compiled execution graph where the Hexagon NPU operates within a statically allocated, locked memory partition. Configure the SoC's system memory management unit (SMMU) to enforce strict bandwidth Quality of Service (QoS) guarantees for the NPU. Interleave lightweight Known-Answer Tests (KATs) directly into the NPU inference stream, paired with an independent, dedicated hardware watchdog timer that triggers a safe-state fallback if the NPU fails to signal completion within the 33.3ms window.
+  realistic_solution: Architect a statically scheduled, ahead-of-time compiled execution graph where the Hexagon NPU operates within a statically allocated, locked memory partition. Use the SoC's system memory management unit (SMMU) to isolate the NPU's memory, and require a documented interconnect and memory-controller bandwidth reservation for the NPU with bounded service latency; address translation and isolation alone guarantee no DRAM service rate. Interleave lightweight Known-Answer Tests (KATs) directly into the NPU inference stream, paired with an independent, dedicated hardware watchdog timer that triggers a safe-state fallback if the NPU fails to signal completion within the 33.3ms window.
   common_mistake: |
     **The Pitfall:** Relying on the standard OS scheduler and generic software watchdogs for safety guarantees.
     **The Rationale:** Candidates design a standard asynchronous pipeline, ignoring the non-deterministic nature of shared LPDDR5X memory access and CPU/GPU bus contention.
@@ -25,14 +25,14 @@ details:
     **Assumptions & Constraints:**
     - Safety Target: 30 FPS requires a strict 33.3ms deadline per frame.
     - Memory Footprint: 12MB weights + 8MB I/O = 20MB per frame.
-    - Bandwidth floor for budgeting: reserve only 25% of the ~77 GB/s LPDDR5X peak for the NPU under QoS, giving about 19.25 GB/s. This is a contract target, not an observed average.
+    - Bandwidth floor for budgeting: reserve only 25% of the ~77 GB/s LPDDR5X peak for the NPU under QoS, giving about 19.25 GB/s. This is a hypothetical reservation until the vendor documents it and you verify it, and it must bound service over each transfer window, not only on average.
     - Model compute: 150 GOPs INT8 per frame.
     - Sustained NPU rate for budgeting: assume the compiled graph sustains at least 30% of the 45 TOPS peak (13.5 TOPS). This floor must be measured under contention; the peak alone bounds nothing from above.
     - Use a preliminary WCET budget; final ASIL-D evidence still requires static timing analysis, fault injection, and measured worst-case bus contention.
 
     **Calculations:**
     - Compute: 150 GOP / 45,000 GOP/s = 3.33 ms at peak (a floor); 150 GOP / 13,500 GOP/s = 11.1 ms at the assumed sustained floor (the budget value).
-    - Memory transfer: 20 MB / 19,250 MB/s = 1.04 ms at the guaranteed QoS rate, an upper bound on transfer time while the guarantee holds (0.26 ms at the full 77 GB/s peak).
+    - Memory transfer: 20 MB / 19,250 MB/s = 1.04 ms at the reserved rate, an upper bound on transfer time only while the reservation holds (0.26 ms at the full 77 GB/s peak).
     - Add bounded DMA setup, static scheduling, KAT/watchdog checks, and instrumentation guard band: 3-5 ms.
     - Preliminary frame budget: 11.1 ms + 1.04 ms + 3-5 ms = 15.2-17.2 ms before certification margin.
 

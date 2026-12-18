@@ -16,7 +16,7 @@ title: Optimizing Intersectional Fairness Evaluation on Tensor G3
 scenario: We are deploying an on-device text classification model (similar to Gemini Nano) on the Google Tensor G3. To monitor intersectional fairness without sending user data to the cloud, we must periodically run an evaluation across 40 demographic subgroups using a local 1,000-sample dataset. Currently, the evaluation pipeline computes equalized odds by running inferences sequentially on the CPU, which takes over 5 minutes and triggers thermal throttling.
 question: How would you analyze the bottleneck and optimize this pipeline using the G3s hardware to quantify demographic parity and equalized odds efficiently?
 details:
-  realistic_solution: The optimal approach separates inference from metric calculation. First, we run batched inference for all 1,000 samples on the G3's TPU, storing the output logits in the 12 GB LPDDR5X memory. Then, we use a vectorized approach on the CPU to cross-reference these predictions with the 40 subgroup labels simultaneously to compute false positive and false negative rates, resolving the thermal bottleneck and drastically reducing execution time.
+  realistic_solution: The optimal approach separates inference from metric calculation. First, we run batched inference for all 1,000 samples on the G3's TPU, storing the output logits in the 12 GB LPDDR5X memory. Then, on the CPU, we join the predictions with each sample's ground-truth label and subgroup membership and compute all 40 subgroups in one vectorized pass. Demographic parity compares positive-prediction rates across subgroups, and equalized odds compares true-positive and false-positive rates across subgroups, conditioned on the true class. This removes the sequential CPU inference that triggered throttling and cuts execution time sharply.
   common_mistake: |
     **The Pitfall:** Suggesting off-device cloud evaluation or iterative inference on the CPU.
     **The Rationale:** Candidates frequently fail to utilize the Edge TPU for batched inference or ignore the memory bandwidth capabilities of the LPDDR5X.
@@ -31,7 +31,7 @@ details:
     - TPU compute floor (per pass): 3 GOP / 15,000 GOP/s = 0.2 ms at peak.
     - Total TPU time floor: 1,000 * 0.2 ms = 200 ms.
     - Logits Storage: < 1MB (fits easily in RAM).
-    - CPU Vectorized Metric Computation: ~50 ms.
+    - CPU vectorized metric computation: ~50 ms (assumed), after inference finishes.
     - Total combined floor: 200 ms + 50 ms = ~250 ms (before utilization, memory, and dispatch losses).
 
     **Conclusion & Interpretation:**
