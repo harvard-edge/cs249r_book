@@ -4139,26 +4139,6 @@ Provisioning a new container or swapping an active model stalls traffic until we
 
 ### Cold start and initialization dynamics {#sec-model-serving-model-loading-initialization-cc5a}
 
-When an autoscaler spins up a new serving container during a traffic surge, that replica can sit dark for 35 seconds before answering its first request, most of them spent compiling an execution engine after fetching weights from remote storage [@romero2021infaas]. That initialization delay, known as cold start\index{Cold start!scaling events}, governs how quickly a service recovers from node failures or scales out into a spike.
-
-::: {#dfn-model-serving-cold-start .callout-definition title="Cold start"}
-
-***Cold start***\index{Cold start!definition} is the initialization latency incurred when starting a new model replica.
-
-1.  **Significance**: It represents the fixed startup cost of loading weights, compiling graphs, and allocating buffers, which can take seconds or minutes and block elastic scaling during traffic bursts.
-2.  **Distinction**: Unlike inference latency $(\InferenceLatency)$, which is a per-request cost, cold start is an initialization cost paid when a replica or model instance is created, including deployment, scale-out, recovery, and on-demand model loading.
-3.  **Common pitfall**: A frequent misconception is that cold start is "just loading weights." In reality, it includes graph compilation and memory allocation, which can often take longer than the bandwidth-limited data transfer itself $(\DataVolume/\Bandwidth)$.
-
-:::
-
-Total cold-start latency compounds across four physical operations along the initialization path\index{Cold start!anatomy}. Weight loading\index{Weight loading!cold start} streams serialized parameters from persistent storage across the network or host I/O subsystem into host memory and then across the PCIe bus into GPU HBM. Graph compilation\index{Graph Compilation!JIT overhead} then lowers the framework computational graph into device-specific machine code by fusing operators and auto-tuning matrix multiplication kernels for the target accelerator. Once the compiled graph is ready, memory allocation reserves device arenas for activation scratchpads and intermediate buffers. Warmup\index{Warmup!cache population}[^fn-warmup-cold-start] execution then runs synthetic inferences to populate kernel caches, prime framework memory allocators, and complete any remaining lazy initialization before live traffic arrives.
-
-[^fn-warmup-cold-start]: **Warmup**\index{Warmup!cold start mitigation}: Borrowed from just-in-time (JIT) compilation, where initial executions compile hot paths into optimized machine code; for ML serving, warmup inferences trigger CUDA kernel compilation, cuDNN algorithm auto-tuning, and memory pool allocation that frameworks defer until first use.
-
-Establishing a CUDA context\index{CUDA!context, initialization overhead} is the first fixed cost on the device initialization timeline. Before launching any GPU kernel or allocating device memory, the runtime must instantiate a driver-level context: an internal control structure that manages virtual address spaces, loaded kernel binaries, and hardware event queues. Creating this context requires synchronous communication with the kernel-mode driver and allocates tens to hundreds of megabytes of device memory for bookkeeping. The 0.3–0.5 s range in @tbl-model-serving-resnet-coldstart reflects a typical data center environment. While CUDA lazy loading defers kernel module loading to shorten this initial pause, it merely defers that latency penalty to the first executed inference [@nvidiaCudaLazyLoading].
-
-In multi-process serving deployments where multiple worker processes share a single accelerator, replicating individual CUDA contexts wastes both memory capacity and initialization time. CUDA Multi-Process Service (MPS)\index{CUDA MPS!context sharing} coordinates concurrent work from multiple client processes, reducing scheduling overhead when individual processes underuse the device [@nvidiaCudaMps]. From the Volta generation (2017) onward, clients keep separate GPU address spaces and contexts while their kernels can execute concurrently, but separate address spaces do not provide hard fault containment. A fatal GPU fault can affect other clients sharing the affected GPU, so the serving design must budget for correlated replica failures.
-
 ```{python}
 #| echo: false
 #| label: cold-start-calc
@@ -4202,6 +4182,7 @@ class ColdStartCalc:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cs_local_s_str = fmt_time(cs_local_total_value, 'second', precision=1, commas=False, approx=True)
     cs_cloud_s_str = fmt_time(cs_cloud_total_value, 'second', precision=0, commas=False, approx=True)
+    cs_cloud_s_word_str = fmt_time(cs_cloud_total_value, 'second', precision=0, commas=False, style="word")
     cs_ssd_s_str = fmt_time(cs_ssd_value, 'second', precision=1, commas=False)
     cs_s3_str = fmt_time_range(*_s.ranges["weights from object storage"], "second", precision=0, commas=False)
     cs_cuda_str = fmt_time_range(*_s.ranges["CUDA context"], "second", precision=1, commas=False)
@@ -4211,6 +4192,26 @@ class ColdStartCalc:
     cs_compile_s_str = fmt_time(cs_compile_value, 'second', precision=0, commas=False)
     cs_weights_fp32_mb_str = fmt_memory(cs_weights_fp32, unit=MB, precision=1, commas=False)
 ```
+
+When an autoscaler spins up a new serving container during a traffic surge, that replica can sit dark for `{python} ColdStartCalc.cs_cloud_s_word_str` before answering its first request, most of them spent compiling an execution engine after fetching weights from remote storage [@romero2021infaas]. That initialization delay, known as cold start\index{Cold start!scaling events}, governs how quickly a service recovers from node failures or scales out into a spike.
+
+::: {#dfn-model-serving-cold-start .callout-definition title="Cold start"}
+
+***Cold start***\index{Cold start!definition} is the initialization latency incurred when starting a new model replica.
+
+1.  **Significance**: It represents the fixed startup cost of loading weights, compiling graphs, and allocating buffers, which can take seconds or minutes and block elastic scaling during traffic bursts.
+2.  **Distinction**: Unlike inference latency $(\InferenceLatency)$, which is a per-request cost, cold start is an initialization cost paid when a replica or model instance is created, including deployment, scale-out, recovery, and on-demand model loading.
+3.  **Common pitfall**: A frequent misconception is that cold start is "just loading weights." In reality, it includes graph compilation and memory allocation, which can often take longer than the bandwidth-limited data transfer itself $(\DataVolume/\Bandwidth)$.
+
+:::
+
+Total cold-start latency compounds across four physical operations along the initialization path\index{Cold start!anatomy}. Weight loading\index{Weight loading!cold start} streams serialized parameters from persistent storage across the network or host I/O subsystem into host memory and then across the PCIe bus into GPU HBM. Graph compilation\index{Graph Compilation!JIT overhead} then lowers the framework computational graph into device-specific machine code by fusing operators and auto-tuning matrix multiplication kernels for the target accelerator. Once the compiled graph is ready, memory allocation reserves device arenas for activation scratchpads and intermediate buffers. Warmup\index{Warmup!cache population}[^fn-warmup-cold-start] execution then runs synthetic inferences to populate kernel caches, prime framework memory allocators, and complete any remaining lazy initialization before live traffic arrives.
+
+[^fn-warmup-cold-start]: **Warmup**\index{Warmup!cold start mitigation}: Borrowed from just-in-time (JIT) compilation, where initial executions compile hot paths into optimized machine code; for ML serving, warmup inferences trigger CUDA kernel compilation, cuDNN algorithm auto-tuning, and memory pool allocation that frameworks defer until first use.
+
+Establishing a CUDA context\index{CUDA!context, initialization overhead} is the first fixed cost on the device initialization timeline. Before launching any GPU kernel or allocating device memory, the runtime must instantiate a driver-level context: an internal control structure that manages virtual address spaces, loaded kernel binaries, and hardware event queues. Creating this context requires synchronous communication with the kernel-mode driver and allocates tens to hundreds of megabytes of device memory for bookkeeping. The 0.3–0.5 s range in @tbl-model-serving-resnet-coldstart reflects a typical data center environment. While CUDA lazy loading defers kernel module loading to shorten this initial pause, it merely defers that latency penalty to the first executed inference [@nvidiaCudaLazyLoading].
+
+In multi-process serving deployments where multiple worker processes share a single accelerator, replicating individual CUDA contexts wastes both memory capacity and initialization time. CUDA Multi-Process Service (MPS)\index{CUDA MPS!context sharing} coordinates concurrent work from multiple client processes, reducing scheduling overhead when individual processes underuse the device [@nvidiaCudaMps]. From the Volta generation (2017) onward, clients keep separate GPU address spaces and contexts while their kernels can execute concurrently, but separate address spaces do not provide hard fault containment. A fatal GPU fault can affect other clients sharing the affected GPU, so the serving design must budget for correlated replica failures.
 
 ::: {#exmp-model-serving-resnet-50-cold-start-timeline .callout-example title="ResNet-50: Cold start timeline"}
 
