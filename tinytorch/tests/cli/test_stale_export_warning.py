@@ -24,6 +24,7 @@ from tito.commands.module.workflow import (
     stale_export_report,
 )
 from tito.core.config import CLIConfig
+from tito.core.modules import student_notebook_path
 
 
 TINYTORCH_ROOT = Path(__file__).resolve().parents[2]
@@ -163,19 +164,40 @@ def test_milestone_prints_nothing_when_fresh(tmp_path):
 
 # ------------------------------------------------------- export writes record
 
-def test_export_module_records_fingerprint(tmp_path):
-    """The real export path (used by `tito module complete`) writes the record."""
-    pytest.importorskip("nbdev")
-    src_notebook = TINYTORCH_ROOT / "modules" / MODULE / "activations.ipynb"
-    if not src_notebook.exists():
-        pytest.skip("student notebook for Module 02 not generated in this checkout")
-    (tmp_path / "src" / MODULE).mkdir(parents=True)
-    shutil.copy(TINYTORCH_ROOT / "src" / MODULE / f"{MODULE}.py", tmp_path / "src" / MODULE)
-    (tmp_path / "modules" / MODULE).mkdir(parents=True)
-    shutil.copy(src_notebook, tmp_path / "modules" / MODULE / "activations.ipynb")
+def _export_project(root: Path, module: str = MODULE) -> Path:
+    """A temp project holding a module's tracked source and its notebook; returns the notebook.
 
+    The notebook is built from src/ with jupytext, as `tito dev export` builds
+    it, so the test never depends on the checkout's generated (gitignored) notebooks.
+    """
+    pytest.importorskip("nbdev")
+    jupytext = pytest.importorskip("jupytext")
+    source = TINYTORCH_ROOT / "src" / module / f"{module}.py"
+    (root / "src" / module).mkdir(parents=True)
+    shutil.copy(source, root / "src" / module)
+    notebook = student_notebook_path(root, module)
+    notebook.parent.mkdir(parents=True)
+    jupytext.write(jupytext.read(source), notebook)
+    return notebook
+
+
+def _export_command(tmp_path) -> ModuleWorkflowCommand:
     cmd = ModuleWorkflowCommand(CLIConfig.from_project_root(tmp_path))
     cmd.console = Console(file=io.StringIO())
+    return cmd
+
+
+def _add_export_cell(notebook: Path, source: str) -> None:
+    """Save the notebook with one more exported cell, as the student would in Jupyter."""
+    nb = json.loads(notebook.read_text(encoding="utf-8"))
+    nb["cells"].append(_code(f"#| export\n{source}\n"))
+    notebook.write_text(json.dumps(nb), encoding="utf-8")
+
+
+def test_export_module_records_fingerprint(tmp_path):
+    """The real export path (used by `tito module complete`) writes the record."""
+    _export_project(tmp_path)
+    cmd = _export_command(tmp_path)
     assert cmd.export_module(MODULE) == 0
     assert (tmp_path / "tinytorch" / "core" / "activations.py").is_file()
 
@@ -183,6 +205,67 @@ def test_export_module_records_fingerprint(tmp_path):
     assert record["sha256"] == notebook_export_fingerprint(
         tmp_path / "modules" / MODULE / "activations.ipynb")
     assert stale_export_report(tmp_path, [2]) == {"stale": [], "unrecorded": []}
+
+
+def test_export_module_exports_the_snapshot_not_the_live_notebook(tmp_path):
+    """`module complete` exports the version it tested, even if Jupyter saved since."""
+    from tito.core.notebook_snapshot import NotebookSnapshot
+
+    notebook = _export_project(tmp_path)
+    snapshot = NotebookSnapshot.read(notebook)
+    _add_export_cell(notebook, "SAVED_AFTER_THE_SNAPSHOT = 1")
+    assert _export_command(tmp_path).export_module(MODULE, snapshot) == 0
+
+    exported = (tmp_path / "tinytorch" / "core" / "activations.py").read_text(encoding="utf-8")
+    assert "SAVED_AFTER_THE_SNAPSHOT" not in exported
+    assert "class ReLU" in exported
+    # nbdev names the real notebook, not the staged copy it read.
+    assert "File to edit: ../../modules/02_activations/activations.ipynb." in exported
+    # The staged copy never lands in modules/, and the staging folder is gone.
+    assert [p.relative_to(tmp_path).as_posix() for p in (tmp_path / "modules").rglob("*.ipynb")] \
+        == ["modules/02_activations/activations.ipynb"]
+    assert not list(tmp_path.glob("tinytorch-export-*"))
+
+
+def test_a_save_during_export_is_not_recorded_as_exported(tmp_path, monkeypatch):
+    """The export record describes the code that was exported, not a later save."""
+    nbdev_export = pytest.importorskip("nbdev.export")
+
+    notebook = _export_project(tmp_path)
+    exported_fingerprint = notebook_export_fingerprint(notebook)
+    real_nb_export = nbdev_export.nb_export
+
+    def export_then_save(*args, **kwargs):
+        real_nb_export(*args, **kwargs)
+        _add_export_cell(notebook, "SAVED_DURING_EXPORT = 1")
+
+    monkeypatch.setattr(nbdev_export, "nb_export", export_then_save)
+    assert _export_command(tmp_path).export_module(MODULE) == 0
+
+    package = (tmp_path / "tinytorch" / "core" / "activations.py").read_text(encoding="utf-8")
+    assert "SAVED_DURING_EXPORT" not in package
+    record = json.loads((tmp_path / ".tito" / "exports.json").read_text())["modules"]["02"]
+    assert record["sha256"] == exported_fingerprint, "the record claims code that was never exported"
+    assert stale_export_report(tmp_path, [2])["stale"] == ["02"], "the newer notebook is not flagged"
+
+
+@pytest.mark.parametrize("module", ["01_tensor", "02_activations", "03_layers", "20_capstone"])
+def test_export_module_writes_what_a_direct_nbdev_export_writes(tmp_path, module):
+    """Exporting from a staged snapshot changes nothing in the package file: same
+    "File to edit" line, same tinytorch.* imports made relative (02 and 03 import
+    earlier modules; 20 exports to the package root)."""
+    staged_root, direct_root = tmp_path / "staged", tmp_path / "direct"
+    notebook = _export_project(staged_root, module)
+    shutil.copytree(staged_root, direct_root)  # one notebook: jupytext gives each build new cell ids
+    direct_notebook = direct_root / notebook.relative_to(staged_root)
+    from nbdev.export import nb_export  # importorskip'd by _export_project
+
+    from tito.commands.export_utils import export_file_path, get_export_target
+
+    assert _export_command(staged_root).export_module(module) == 0
+    nb_export(direct_notebook, lib_path=direct_root / "tinytorch")
+    target = export_file_path(get_export_target(staged_root / "src" / module))
+    assert (staged_root / target).read_bytes() == (direct_root / target).read_bytes()
 
 
 # ------------------------------------------------------------------- registry
@@ -238,3 +321,50 @@ def test_extensions_are_not_labelled_autogenerated(name):
     text = "\n".join(head)
     assert "AUTOGENERATED" not in text
     assert "Hand-maintained" in text
+
+
+def _dev_export_all(tmp_path, monkeypatch, nb_export) -> tuple:
+    """`tito dev export --all` over 01_good and 02_bad, both converted, with this
+    nb_export. 02_bad's package file is left from an earlier export.
+    Returns (exit code, package folder, that earlier file)."""
+    nbdev_export = pytest.importorskip("nbdev.export")
+    from tito.commands.dev.export import DevExportCommand
+
+    for module, target in (("01_good", "core.good"), ("02_bad", "core.bad")):
+        (tmp_path / "src" / module).mkdir(parents=True)
+        (tmp_path / "src" / module / f"{module}.py").write_text(f"#| default_exp {target}\n", encoding="utf-8")
+    package = tmp_path / "tinytorch" / "core"
+    package.mkdir(parents=True)
+    earlier = package / "bad.py"
+    earlier.write_text("BAD = 'from an earlier export'\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(nbdev_export, "nb_export", nb_export)
+    command = DevExportCommand(CLIConfig.from_project_root(tmp_path))
+    command.console = Console(file=io.StringIO())
+    monkeypatch.setattr(command, "_convert_all_modules", lambda: ["01_good", "02_bad"])
+    return command._export_all_modules(command.console), package, earlier
+
+
+def _export_only_good(notebook, lib_path, bad_export) -> None:
+    if "02_bad" in str(notebook):
+        bad_export()
+    else:
+        (Path(lib_path) / "core" / "good.py").write_text("GOOD = 1\n", encoding="utf-8")
+
+
+def _raise() -> None:
+    raise RuntimeError("nbdev could not export this notebook")
+
+
+@pytest.mark.parametrize("bad_export", [_raise, lambda: None], ids=["raises", "writes-nothing"])
+def test_dev_export_all_fails_on_any_export_error_and_stamps_only_what_it_exported(
+        tmp_path, monkeypatch, bad_export):
+    """02_bad's nbdev export fails (raises, or returns having written nothing, as
+    nbdev does when no cell is exported): the command fails, and 02_bad's existing
+    package file is not passed off as this run's with a DO NOT EDIT header."""
+    code, package, earlier = _dev_export_all(
+        tmp_path, monkeypatch, lambda notebook, lib_path: _export_only_good(notebook, lib_path, bad_export))
+    assert code == 1
+    assert earlier.read_text(encoding="utf-8") == "BAD = 'from an earlier export'\n"
+    assert "DO NOT EDIT" in (package / "good.py").read_text(encoding="utf-8")
