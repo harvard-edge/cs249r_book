@@ -9,32 +9,22 @@ categories: ["capstone", "advanced"]
 #| echo: false
 #| output: false
 import mlsysim
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
+from mlsysim.systems.types import Fleet
 from mlsysim.infrastructure.registry import Grids
 from mlsysim.solvers import SustainabilityModel
 
 _model = mlsysim.Models.Language.Llama3_70B
 _h100 = mlsysim.Hardware.Cloud.H100
-_ib_ndr = mlsysim.Systems.Fabrics.InfiniBand_NDR
+_node = mlsysim.Systems.Nodes.DGX_H100
+_fabric = mlsysim.Systems.Fabrics.InfiniBand_NDR
 
 _params_b = _model.parameters.to("Bparam").magnitude
 _h100_cap_gb = _h100.memory.capacity.to("GB").magnitude
 _h100_cap_gib = _h100.memory.capacity.to("GiB").magnitude
 _h100_peak_tflops = _h100.compute.peak_flops.to("TFLOPs/s").magnitude
-_nvlink_gbs = _h100.nvlink.bandwidth.to("GB/s").magnitude
-_ib_gbps = _ib_ndr.bandwidth.to("Gbps").magnitude
+_nvlink_gbs = _node.intra_node_bw.to("GB/s").magnitude
+_ib_gbps = _fabric.bandwidth.to("Gbps").magnitude
 
-_node = Node(
-    name="DGX H100",
-    accelerator=_h100,
-    accelerators_per_node=8,
-    intra_node_bw=_h100.nvlink.bandwidth,
-)
-_fabric = NetworkFabric(
-    name="InfiniBand NDR",
-    topology="fat-tree",
-    bandwidth=_ib_ndr.bandwidth,
-)
 _fleet = Fleet(
     name="Training Cluster",
     node=_node,
@@ -54,8 +44,7 @@ _carbon_ratio = _sust_poland.carbon_footprint_kg / _sust_quebec.carbon_footprint
 What does a **complete** systems analysis look like? No single solver captures the full
 picture. Training a `{python} f"{_params_b:.0f}B"`-parameter model (`{python} _model.name`) on `{python} f"{_fleet.total_accelerators}"` `{python} _h100.name` GPUs involves compute walls, memory
 walls, communication overhead, checkpoint I/O, energy costs, and carbon emissions,
-all simultaneously. This tutorial traces all six taxonomy domains and exercises 12 of the 22
-systems walls through a single workload.
+all simultaneously. We use the same model across six domains to see how the questions and assumptions change.
 
 ::: {.callout-note}
 ## Prerequisites
@@ -70,7 +59,7 @@ with roofline analysis, distributed training, and binding constraint identificat
 ## Learning Objectives
 
 - **Compose** six solver families across all taxonomy domains into a holistic analysis
-- **Identify** which of the 22 systems walls bind for a real training workload
+- **Identify** capacity and throughput constraints for the modeled training job
 - **Quantify** the hidden costs: checkpoint overhead, carbon, water, and TCO
 - **Produce** a summary table mapping domain -> solver -> binding wall
 :::
@@ -85,13 +74,13 @@ accelerated learning path, the table below summarizes what each solver does:
 |:-------|:-------|:-----------------|
 | `SingleNodeModel` | Node | Roofline bottleneck, latency, throughput |
 | `DataModel` | Data | Whether the data pipeline can sustain GPU demand |
-| `ScalingModel` | Algorithm | Compute-optimal training budget (Chinchilla) |
+| `ScalingModel` | Algorithm | Affordable tokens at a fixed model size and compute budget |
 | `DistributedModel` | Fleet | Communication overhead and scaling efficiency |
 | `ReliabilityModel` | Fleet | Cluster MTBF and optimal checkpoint intervals |
 | `EconomicsModel` | Ops | CapEx, OpEx, and total cost of ownership (TCO) |
 | `SustainabilityModel` | Ops | Energy, carbon footprint, and water usage |
-| `SensitivitySolver` | Analysis | Partial derivatives identifying the binding constraint |
-| `SynthesisSolver` | Analysis | Minimum hardware specs from a latency target |
+| `SensitivitySolver` | Analysis | Fractional latency changes for equal percentage upgrades |
+| `SynthesisSolver` | Analysis | Resource bounds for a forward pass with a latency target |
 :::
 
 ::: {.callout-tip}
@@ -116,39 +105,19 @@ No single solver spans all six. The insight emerges from **composition**.
 ## 1. Setup: Build the Fleet
 
 We construct a `{python} f"{_fleet.total_accelerators}"`-GPU training cluster: `{python} f"{_fleet.count}"` `{python} _node.name` nodes, `{python} f"{_node.accelerators_per_node}"` GPUs per node,
-NVLink intra-node (`{python} f"{_nvlink_gbs:.0f} GB/s"`), InfiniBand NDR inter-node (`{python} f"{_ib_gbps:.0f} Gbps"`), powered by `{python} Grids.Quebec.name`'s hydroelectric grid (`{python} f"{Grids.Quebec.carbon_intensity_g_kwh:.0f} g CO2/kWh"`).
-
-```python
-import mlsysim
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
-from mlsysim.core.units import Q_
-```
+NVLink intra-node (`{python} f"{_nvlink_gbs:.0f} GB/s per direction"`), InfiniBand NDR inter-node (`{python} f"{_ib_gbps:.0f} Gbps"`), powered by `{python} Grids.Quebec.name`'s hydroelectric grid (`{python} f"{Grids.Quebec.carbon_intensity_g_kwh:.0f} g CO2/kWh"`).
 
 ```{python}
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
+import mlsysim
+from mlsysim.systems.types import Fleet
 from mlsysim.infrastructure.registry import Grids
 from mlsysim.core.units import Q_
 
 model = mlsysim.Models.Language.Llama3_70B
 h100 = mlsysim.Hardware.Cloud.H100
-ib_ndr = mlsysim.Systems.Fabrics.InfiniBand_NDR
+node = mlsysim.Systems.Nodes.DGX_H100
+fabric = mlsysim.Systems.Fabrics.InfiniBand_NDR
 
-# Build the DGX H100 node: 8 GPUs connected by NVLink 4.0
-node = Node(
-    name="DGX H100",
-    accelerator=h100,
-    accelerators_per_node=8,
-    intra_node_bw=h100.nvlink.bandwidth
-)
-
-# Build the cluster fabric: InfiniBand NDR
-fabric = NetworkFabric(
-    name="InfiniBand NDR",
-    topology="fat-tree",
-    bandwidth=ib_ndr.bandwidth
-)
-
-# Build the fleet: 64 nodes = 512 GPUs, Quebec grid
 fleet = Fleet(
     name="Training Cluster",
     node=node,
@@ -162,8 +131,8 @@ from mlsysim.show import table, info, banner
 info("Fleet Configuration",
      Model=f"{model.name} ({model.parameters.to('Bparam'):.1f~})",
      Fleet=f"{fleet.count} nodes x {node.accelerators_per_node} GPUs = {fleet.total_accelerators} GPUs",
-     Intra_node=f"NVLink 4.0 ({h100.nvlink.bandwidth.to('GB/s'):.0f~})",
-     Inter_node=f"IB NDR ({ib_ndr.bandwidth.to('Gbps'):.0f~})",
+     Intra_node=f"NVLink 4.0 ({node.intra_node_bw.to('GB/s'):.0f~} per direction)",
+     Inter_node=f"IB NDR ({fabric.bandwidth.to('Gbps'):.0f~})",
      Region=Grids.Quebec.name)
 ```
 
@@ -191,21 +160,31 @@ info(Feasible=node_result.feasible,
      Throughput=f"{node_result.throughput.to('1/s').magnitude:.1f} samples/s")
 ```
 
-At `{python} f"{model.parameters.to('Bparam').magnitude:.1f}B"` parameters, `{python} model.name` weights alone require `{python} f"{node_result.memory_footprint.to('GB'):~.1f}"` in FP16, exceeding a single `{python} h100.name`'s `{python} f"{_h100_cap_gib:.0f} GiB"` (`{python} f"{_h100_cap_gb:.1f} GB"`) HBM capacity (`feasible = `{python} f"{node_result.feasible}"``). Because the unsharded model spills across PCIe (`{python} f"{node_result.offload_effective_bw.to('GB/s'):~.0f}"`), `SingleNodeModel` reports **`{python} node_result.bottleneck`**-bound at `{python} f"{node_result.latency.to('ms'):~.1f}"` per step (`{python} f"{node_result.throughput.to('1/s').magnitude:.1f}"` samples/s).
+At `{python} f"{model.parameters.to('Bparam').magnitude:.1f}B"` parameters, `{python} model.name` weights alone require `{python} f"{node_result.memory_footprint.to('GB'):~.1f}"` in FP16, exceeding a single `{python} h100.name`'s `{python} f"{_h100_cap_gib:.0f} GiB"` (`{python} f"{_h100_cap_gb:.1f} GB"`) HBM capacity (`feasible` is `{python} str(node_result.feasible)`). Because the unsharded model spills across PCIe (`{python} f"{node_result.offload_effective_bw.to('GB/s'):~.0f}"`), `SingleNodeModel` reports **`{python} node_result.bottleneck`**-bound at `{python} f"{node_result.latency.to('ms'):~.1f}"` per forward pass (`{python} f"{node_result.throughput.to('1/s').magnitude:.1f}"` samples/s).
 
-Wall 2 (Memory Capacity) and Wall 3 (Memory Bandwidth) immediately rule out unsharded single-GPU execution and force intra-node tensor parallelism (`TP=8` in Section 5). The next question is whether the storage and preprocessing pipeline can keep up with `{python} f"{fleet.total_accelerators}"` GPUs demanding training tokens.
+This estimate includes offload. For training we choose tensor parallelism to split each layer across the GPUs in a node. The training footprint must also account for gradients, optimizer state, and activations. The next question is whether the storage and preprocessing pipeline can keep up with `{python} f"{fleet.total_accelerators}"` GPUs demanding training tokens.
 
 ---
 
 ## 3. Data (Walls 8--10): Whether the Pipeline Can Keep Up
 
-The storage and preprocessing pipeline must deliver tokenized batches at least as fast as the cluster consumes them. If it cannot, the GPUs stall.
+To estimate the rate at which the fleet consumes token IDs, first compute the training step time. Use one data-parallel replica per node. The GPUs within a replica share its input, so each sample in the global batch counts once. ZeRO stage 1 shards optimizer state across replicas, and activation recomputation reduces the memory needed for the backward pass.
 
 ```{python}
-from mlsysim.solvers import DataModel
+from mlsysim.solvers import DataModel, DistributedModel
 
-# Estimate data demand per step: 4 samples/GPU * 512 GPUs * 2048 tokens * 2 bytes ≈ 8 MB/step
-data_demand = Q_("8 MB/s")
+global_batch = 2048
+seq_len = 2048
+dist_result = DistributedModel().solve(
+    model=model, fleet=fleet, batch_size=global_batch, precision="fp16",
+    tp_size=node.accelerators_per_node, pp_size=1, seq_len=seq_len,
+    zero_stage=1, activation_recomputation=True, overlap_comm=True
+)
+assert dist_result.node_profile.feasible
+
+# Assume four bytes per token ID and one shared input stream.
+batch_bytes = global_batch * seq_len * Q_("4 B")
+data_demand = (batch_bytes / dist_result.step_latency_total).to("MB/s")
 
 data_solver = DataModel()
 data_result = data_solver.solve(
@@ -214,14 +193,14 @@ data_result = data_solver.solve(
 )
 
 banner("Domain: Data (Walls 8-10)")
-info(Data_demand=data_result.demand_bw,
+info(Data_demand=data_result.demand_bw.to("MB/s"),
      Data_supply=data_result.supply_bw,
      Utilization=f"{data_result.utilization:.2%}",
      Stalled=data_result.is_stalled,
-     Bottleneck=data_result.bottleneck)
+     Slowest_stage=data_result.bottleneck)
 ```
 
-At `{python} f"{data_result.demand_bw.to('MB/s'):~.0f}"` demand against `{python} f"{data_result.supply_bw.to('GB/s'):~.1f}"` storage bandwidth, storage utilization is only `{python} f"{data_result.utilization:.2%}"` (`is_stalled = `{python} f"{data_result.is_stalled}"``). For text-based training, the data pipeline is rarely the bottleneck because tokenized text is compact; for image or video training, this wall can dominate.
+The fleet reads `{python} f"{batch_bytes.to('MB'):~.2f}"` per step. Dividing by `{python} f"{dist_result.step_latency_total.to('s'):~.2f}"` per step gives `{python} f"{data_demand:~.2f}"`. Even a single storage path at the registered rate of `{python} f"{data_result.supply_bw.to('GB/s'):~.1f}"` can supply this stream at `{python} f"{data_result.utilization:.2%}"` utilization. Storage is the slowest stage, but it can keep up with the GPUs. This estimate assumes pretokenized data and excludes preprocessing and redundant reads.
 
 The remaining question is whether the 30-day compute budget on `{python} f"{fleet.total_accelerators}"` GPUs is allocated optimally according to scaling laws.
 
@@ -229,8 +208,7 @@ The remaining question is whether the 30-day compute budget on `{python} f"{flee
 
 ## 4. Algorithm (Walls 11--13): Compute-Optimal Budget
 
-The test of whether this training budget is compute-optimal is the Chinchilla scaling
-law, which prescribes $D = 20P$ (tokens = $20\times$ parameters) for optimal allocation.
+For an independent budget estimate, assume 40% model FLOP utilization (MFU) throughout the run. This is a planning input. The scaling efficiency from the previous calculation compares distributed throughput to ideal replica throughput and cannot substitute for MFU. Hold the parameter count $P$ fixed and compare the affordable token count $D$ with the simplified Chinchilla rule $D = 20P$.
 
 ```{python}
 from mlsysim.solvers import ScalingModel
@@ -238,9 +216,7 @@ from mlsysim.solvers import ScalingModel
 # MFU (Model FLOP Utilization): the fraction of peak hardware FLOP/s that goes
 # to useful model computation (excluding communication, idle time, overhead).
 # MFU = 0.4 means 40% of theoretical peak.
-gpu_flops = h100.compute.peak_flops.to("flop/s").magnitude
-total_flops = fleet.total_accelerators * gpu_flops * 30 * 86400 * 0.4
-compute_budget = Q_(total_flops, "flop")
+compute_budget = fleet.total_accelerators * h100.compute.peak_flops * Q_("30 days") * 0.4
 
 scaling_solver = ScalingModel()
 scaling_result = scaling_solver.solve(
@@ -250,12 +226,11 @@ scaling_result = scaling_solver.solve(
 
 banner("Domain: Algorithm (Walls 11-13)")
 info(Compute_budget=compute_budget.to('EFLOP'),
-     Optimal_tokens=f"{scaling_result.optimal_tokens.magnitude:.2e}",
-     Tokens_per_parameter=f"{scaling_result.tokens_per_parameter:.1f}",
-     Chinchilla_ratio=f"{'OVER' if scaling_result.tokens_per_parameter > 20 else 'UNDER'}-trained")
+     Affordable_tokens=f"{scaling_result.optimal_tokens.magnitude:.2e}",
+     Tokens_per_parameter=f"{scaling_result.tokens_per_parameter:.1f}")
 ```
 
-With `{python} f"{fleet.total_accelerators}"` GPUs at `{python} f"{_h100_peak_tflops:.0f} TFLOP/s"` peak FP16 and 40% MFU over 30 days, the compute budget reaches `{python} f"{compute_budget.to('EFLOP'):~.0f}"`, funding `{python} f"{scaling_result.optimal_tokens.magnitude / 1e12:.2f}T"` tokens (`{python} f"{scaling_result.tokens_per_parameter:.1f}"` tokens per parameter, slightly below the Chinchilla 20 tokens/parameter ratio). If the tokens-per-parameter ratio is significantly above or below 20, the training budget is not optimally allocated: over-training wastes compute, while under-training wastes model capacity.
+With `{python} f"{fleet.total_accelerators}"` GPUs at `{python} f"{_h100_peak_tflops:.0f} TFLOP/s"` peak FP16 and 40% MFU over 30 days, the compute budget reaches `{python} f"{compute_budget.to('EFLOP'):~.0f}"`, funding `{python} f"{scaling_result.optimal_tokens.magnitude / 1e12:.2f}T"` tokens (`{python} f"{scaling_result.tokens_per_parameter:.1f}"` tokens per parameter). Compare this figure to the reference ratio of 20. Changing the assumed MFU changes how much data fits the same time budget.
 
 ---
 
@@ -264,17 +239,9 @@ With `{python} f"{fleet.total_accelerators}"` GPUs at `{python} f"{_h100_peak_tf
 Sharding `{python} model.name` with `TP=8` within each `{python} node.name` node (`PP=1`, `DP=64` across the `{python} f"{fleet.count}"` nodes) divides the weights across 8 GPUs per replica. The distributed solver models both the replica's 2,048-token forward-backward pass and the AllReduce communication overhead, while the reliability solver computes cluster MTBF and optimal checkpoint intervals.
 
 ```{python}
-from mlsysim.solvers import DistributedModel, ReliabilityModel
+from mlsysim.solvers import ReliabilityModel
 
-# 3D parallelism: TP=8 (within node), PP=1, DP=64
-dist_solver = DistributedModel()
-dist_result = dist_solver.solve(
-    model=model, fleet=fleet,
-    batch_size=2048, precision="fp16",
-    tp_size=8, pp_size=1,
-    overlap_comm=True, seq_len=2048
-)
-
+# Reuse the step estimate from the data-rate calculation.
 banner("Domain: Fleet (Walls 14-16)")
 info(Replica_bottleneck=dist_result.node_profile.bottleneck,
      Replica_compute_latency=dist_result.node_profile.latency.to('ms'),
@@ -352,7 +319,7 @@ For the 30-day run, `EconomicsModel` reports **`{python} f"${econ_result.tco_usd
 
 ## 7. Analysis (Walls 21--22): Sensitivity and Synthesis
 
-Finally, run `SensitivitySolver` on a single `{python} h100.name` and `SynthesisSolver` for a 200 ms step latency target.
+Return to the unsharded single-GPU forward pass at batch size one. `SensitivitySolver` perturbs one hardware parameter at a time. `SynthesisSolver` estimates the bandwidth and peak compute needed for a 200 ms forward pass. Its capacity estimate covers only weights. Training state and the KV cache for serving require separate calculations.
 
 ```{python}
 from mlsysim.solvers import SensitivitySolver, SynthesisSolver
@@ -371,21 +338,21 @@ table(["Parameter", "Sensitivity"], sens_rows)
 ```
 
 ```{python}
-# Synthesis: minimum hardware specs for a 200 ms single-step target
+# Synthesis: resource requirements for a batch-one forward pass
 synth_solver = SynthesisSolver()
 synth_result = synth_solver.solve(
     model=model,
-    target_latency=Q_("200 ms"),   # per-GPU step target
+    target_latency=Q_("200 ms"),
     precision="fp16"
 )
 
-info("Synthesis (200ms step target)",
+info("Synthesis (200 ms forward pass)",
      Required_BW=synth_result.required_bw.to('TB/s'),
      Required_FLOPS=synth_result.required_flops.to('TFLOPs/s'),
      Required_memory=synth_result.required_memory.to('GB'))
 ```
 
-On an unsharded single `{python} h100.name`, `SensitivitySolver` identifies **`{python} sens_result.binding_constraint`** (`{python} f"{sens_result.sensitivities['memory_capacity']:+.4f}"`) as the binding constraint because the `{python} f"{synth_result.required_memory.to('GB'):~.1f}"` FP16 weight footprint exceeds `{python} f"{_h100_cap_gib:.0f} GiB"` (`{python} f"{_h100_cap_gb:.1f} GB"`): expanding HBM capacity reduces the spilled bytes crossing PCIe (`{python} f"{node_result.offload_effective_bw.to('GB/s'):~.0f}"`), whereas increasing `peak_flops` (`{python} f"{sens_result.sensitivities['peak_flops']:+.4f}"`) or HBM `memory_bandwidth` (`{python} f"{sens_result.sensitivities['memory_bandwidth']:+.4f}"`) barely moves step latency until model parallelism (`TP=8`) brings the per-GPU footprint inside HBM.
+`SensitivitySolver` reports **`{python} sens_result.binding_constraint`** because the `{python} f"{synth_result.required_memory.to('GB'):~.1f}"` of FP16 weights exceed the GPU's `{python} f"{_h100_cap_gb:.1f} GB"`. Even a `{python} f"{sens_result.perturbation_pct:g}%"` capacity increase leaves some weights off device. The latency changes describe a configuration that still spills. Check memory fit before using these changes to rank hardware upgrades.
 
 ---
 
@@ -415,11 +382,7 @@ table(["Domain", "Solver", "Key Metric", "Binding Wall"], summary_rows, "<<>>")
 ::: {.callout-important}
 ## Key Insight
 
-**No single solver captures the full picture; the systems view emerges from composition.**
-This end-to-end trace exercises 12 of 22 walls through a single model. At the single-GPU level,
-memory capacity (`{python} f"{synth_result.required_memory.to('GB'):~.1f}"` vs. `{python} f"{_h100_cap_gib:.0f} GiB"`) forces tensor parallelism (`TP=8`), where each 8-GPU replica is compute-bound (`{python} f"{dist_result.node_profile.latency.to('ms'):~.0f}"` per step at `{python} f"{dist_result.scaling_efficiency:.0%}"` scaling efficiency). The **hidden costs** only appear at fleet scale:
-a `{python} f"{rel_result.fleet_mtbf.to('hour'):~.1f}"` cluster MTBF forces checkpoints every `{python} f"{rel_result.optimal_checkpoint_interval.to('minute'):~.0f}"`, and infrastructure geography (`{python} Grids.Quebec.name` vs. `{python} Grids.Poland.name`) changes grid carbon intensity by `{python} f"{_ci_ratio:.0f}×"` and PUE-adjusted carbon emissions by `{python} f"{_carbon_ratio:.0f}×"` (as [Tutorial 7](07_geography.qmd) demonstrated). A complete
-systems analysis is not one solver run but the composition of all six domains.
+**Check feasibility before comparing performance.** The unsharded FP16 weights exceed one GPU's memory. With `TP=8`, optimizer sharding, and activation recomputation, each replica fits and is **`{python} dist_result.node_profile.bottleneck`**-bound. The fleet completes a step in `{python} f"{dist_result.step_latency_total.to('ms'):~.0f}"` at `{python} f"{dist_result.scaling_efficiency:.0%}"` scaling efficiency. At this scale, a `{python} f"{rel_result.fleet_mtbf.to('hour'):~.1f}"` cluster MTBF suggests a checkpoint interval of `{python} f"{rel_result.optimal_checkpoint_interval.to('minute'):~.0f}"`, and infrastructure geography (`{python} Grids.Quebec.name` vs. `{python} Grids.Poland.name`) changes grid carbon intensity by `{python} f"{_ci_ratio:.0f}×"` and PUE-adjusted carbon emissions by `{python} f"{_carbon_ratio:.0f}×"` (as [Tutorial 7](07_geography.qmd) demonstrated).
 :::
 
 ---
@@ -441,4 +404,4 @@ print(render_tutorial_links("12_full_stack_audit"))
 - **[Where to Invest: Sensitivity Analysis](09_sensitivity.qmd)**: Dive deeper into the Analysis domain solvers
 - **[GPU vs. Wafer-Scale](10_gpu_vs_wafer.qmd)**: See how architecture shifts the binding wall
 - **[Geography is a Systems Variable](07_geography.qmd)**: Explore how datacenter location changes sustainability
-- **[The \$9M Question](08_nine_million_dollar.qmd)**: Deep dive into inference scaling and TCO modeling
+- **[The Cost of Longer Answers](08_nine_million_dollar.qmd)**: Deep dive into inference scaling and TCO modeling

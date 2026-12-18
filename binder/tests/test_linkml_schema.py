@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from hashlib import sha256
 import csv
 import io
 import json
@@ -358,6 +359,15 @@ def test_public_release_downloads_validate_end_to_end():
     schema = json.loads(rel_map["mlsys-taxonomy.schema.json"])
     release = json.loads(rel_map["mlsys-taxonomy.json"])
 
+    digest = sha256((REPO_ROOT / "taxonomy/taxonomy.yml").read_bytes()).hexdigest()
+    revision = f"urn:sha256:{digest}"
+    assert release["content_revision"] == revision
+    assert revision in release["citation"]
+    for name in ("mlsys-taxonomy.bib", "mlsys-taxonomy.ttl", "mlsys-taxonomy.dcat.ttl",
+                 "mlsys-taxonomy-relations.ttl", "mlsys-concept-graph.graphml"):
+        assert revision in rel_map[name], name
+    assert yaml.safe_load(rel_map["CITATION.cff"])["identifiers"][0]["value"] == revision
+
     # 1. Public JSON release validates directly against public JSON Schema.
     jsonschema.validate(release, schema)
 
@@ -388,6 +398,32 @@ def test_public_release_downloads_validate_end_to_end():
     expected_subjects = sum(len(a["subjects"]) for g in release["groups"] for a in g["areas"])
     assert len(subj_rows) == expected_subjects
     assert len(conc_rows) == len(release["concepts"])
+
+    parents = {s["id"]: (s["code"], a["id"], g["id"])
+               for g in release["groups"] for a in g["areas"] for s in a["subjects"]}
+    homes = {c["id"]: c["home_id"] for c in release["concepts"]}
+    assert {r["subject_id"] for r in subj_rows} == set(parents)
+    assert {r["id"]: r["subject_id"] for r in conc_rows} == homes
+    for row in subj_rows + conc_rows:
+        assert row["version"] == release["version"]
+        assert row["content_revision"] == revision
+        assert parents[row["subject_id"]] == (row.get("code") or row["subject_code"], row["area_id"], row["group_id"])
+    readings = {r["id"] for r in release["readings"]}
+    assert len(readings) == len(release["readings"])
+    assert {c["reading_scope"] for c in release["concepts"]} == {"concept", "family"}
+    authored = {c["id"]: c for c in field["concepts"]}
+    families = {f["id"]: f["references"] for f in field["families"]}
+    for c in release["concepts"]:
+        source = authored[c["id"]]
+        assert c["reading_scope"] == ("concept" if "references" in source else "family")
+        assert c["references"] == source.get("references", families[source["family"]])
+        assert c["references"] and set(c["references"]) <= readings
+        assert all(t["term"] in c["aliases"] for t in c["reviewed_terms"])
+        for term in c["reviewed_terms"]:
+            if "see_also" in term:
+                assert term["kind"] == "related"
+                assert set(term["see_also"]) < authored.keys()
+                assert c["id"] not in term["see_also"]
 
     # 4. SKOS Turtle (.ttl) contains all prefixes, 17 object properties, collections, and concepts.
     ttl_text = rel_map["mlsys-taxonomy.ttl"]

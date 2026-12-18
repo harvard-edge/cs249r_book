@@ -1,6 +1,6 @@
 # Why does buffered supply outlast permission?
 
-Grow the original executed segment only until replacement, then inspect the retained first-chunk evidence and invalid supply tail without implying that the old chunk keeps acting. The original setpoint grid changes ownership: unavailable prefix, handed-off setpoints, discarded tail at replacement, and explicitly withheld expired remainder.
+Grow the original executed segment only until replacement, then inspect the retained first-chunk evidence and invalid supply tail without implying that the old chunk keeps acting. The original setpoint grid changes ownership: unavailable prefix, handed-off setpoints, and discarded tail at replacement. Red slashes mark the subset that also falls beyond the evidence horizon.
 
 Original direct-replacement timing strip. Exact chapter schedule and tracked-mug bound; no extra admission delay is charged. After replacement, the cursor inspects chunk 0 evidence and supply, not continued execution.
 

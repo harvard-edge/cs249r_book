@@ -5,7 +5,7 @@ import yaml
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
 from mlsysim.cli.schemas import MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
-from mlsysim.cli.renderers import render_optimization
+from mlsysim.cli.renderers import print_error, render_optimization
 from mlsysim.solvers import ParallelismOptimizer, BatchingOptimizer, PlacementOptimizer
 
 optimize_app = typer.Typer(
@@ -51,6 +51,7 @@ def optimize_parallelism(
             model=schema.model_obj,
             fleet=schema.fleet_obj,
             batch_size=schema.workload.batch_size,
+            seq_len=schema.workload.seq_len,
             precision=schema.hardware.precision,
             efficiency=schema.hardware.efficiency
         )
@@ -87,6 +88,12 @@ def optimize_batching(
             efficiency=schema.hardware.efficiency
         )
         
+        if not result.is_feasible:
+            if output_format == "json":
+                render_optimization("Batching vs. SLA", result, output_format)
+            else:
+                print_error("No feasible batch", "No tested batch fits memory and meets the requested P99 latency.", output_format)
+            exit_with_code(ExitCode.SLA_FAIL)
         render_optimization("Batching vs. SLA", result, output_format)
         
     exit_with_code(ExitCode.SUCCESS)

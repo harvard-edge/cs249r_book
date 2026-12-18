@@ -35,6 +35,9 @@ on:
       - 'site/**'
       - 'courses/**'
       - 'shared/**'
+      - 'binder/cli/**'
+      - '.github/workflows/site-validate-dev.yml'
+      - '.github/workflows/site-preview-dev.yml'
 
 permissions:
   contents: read
@@ -56,6 +59,7 @@ jobs:
   build-and-deploy:
     name: '🔨 Build & Deploy Landing Site'
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # longest successful run 14.1 min over 38 runs (measured 2026-12-05)
     needs: [validate]
     concurrency:
       group: cs249r-book-dev-deploy
@@ -88,6 +92,8 @@ jobs:
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release  # latest stable Quarto, resolved when the job runs
 
       - name: 🔨 Build unified site
         working-directory: site
@@ -102,7 +108,7 @@ jobs:
       - name: 🔗 Rewrite URLs for dev site
         run: |
           # Rewrite each subsite directory with correct relative prefix
-          for subsite in about community newsletter courses taxonomy; do
+          for subsite in about community newsletter courses; do
             bash .github/scripts/rewrite-dev-urls.sh "$subsite" "site/_build/$subsite"
           done
           # Rewrite root-level files (landing page) — shallow to avoid re-processing subdirs
@@ -161,13 +167,14 @@ jobs:
           stage_site() {
             for item in "$BUILD_DIR"/*; do
               basename="$(basename "$item")"
-              [[ "$basename" == "site_libs" ]] && continue
+              # taxonomy-preview-dev owns the isolated /taxonomy/ tree.
+              [[ "$basename" == "site_libs" || "$basename" == "taxonomy" ]] && continue
               if [[ -d "$basename" ]] && [[ "$basename" =~ ^(book|kits|tinytorch|labs|mlsysim|slides|instructors|interviews|staffml)$ ]]; then
                 continue
               fi
-              cp -r "$item" .
+              cp -R "$item" .
             done
-            cp -r "$BUILD_DIR/site_libs" . 2>/dev/null || true
+            cp -R "$BUILD_DIR/site_libs" . 2>/dev/null || true
             touch .nojekyll
           }
 

@@ -40,6 +40,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import reference_check
+from ._validation_targets import VOLUME_FLAGS, check_roots, is_chapter_qmd
 
 from core.discovery import VOLUME_DIRS
 
@@ -49,30 +50,6 @@ console = Console()
 SELF_XREF_SPAN_RE = re.compile(
     r"@[Ss]ec(-[a-zA-Z0-9_-]+)\s+(?:through|to)\s+@[Ss]ec(-[a-zA-Z0-9_-]+)"
 )
-
-# Files that live at the Quarto project root but are not chapter content: the
-# per-volume landing pages, the swapped index, and the 404 page. Before the
-# 2026-09 layout change these sat outside contents/ and so were never scanned;
-# now that the project root and the content root are the same directory they
-# have to be excluded explicitly. Directories whose name starts with "_" are
-# Quarto partials and are skipped for the same reason.
-_NON_CHAPTER_STEMS = {"index", "404"}
-
-
-def _is_chapter_qmd(path) -> bool:
-    """True when a .qmd is real chapter content rather than scaffolding."""
-    name = path.name
-    if name.startswith("index-vol") or path.stem in _NON_CHAPTER_STEMS:
-        return False
-    if path.parent.name in VOLUME_DIRS:
-        return False
-    if any(part.startswith("_") for part in path.parts[:-1]):
-        return False
-    if any(part.startswith("vol") and part not in VOLUME_DIRS for part in path.parts[:-1]):
-        return False
-    return "_shelved" not in name
-
-
 
 # Strict notation (2026-10-08). Volumes whose conversion to registry macros is
 # finished. For them, notation rows must be used by a chapter (not only by the
@@ -616,6 +593,8 @@ class ValidateCommand:
         ],
         "figures": [
             Scope("captions", "_run_figures"),
+            Scope("explore-bindings", "_run_explore_bindings", default=False,
+                  note="check Explore enrollments and player digests before rendering"),
             Scope("caption-heads", "_run_mitpress_caption_head_style",
                   note="fig-cap/tbl-cap/lst-cap use **Bold Title**: Explanation"),
             Scope("div-syntax", "_run_figure_div_syntax"),
@@ -858,7 +837,7 @@ class ValidateCommand:
             Scope("lego-equations", "_run_lego_equations",
                   note="A/B=C prose lines must match computed values", default=False),
             Scope("lego-units", "_run_lego_units",
-                  note="LEGO unit discipline (warning-only + baseline)", default=True),
+                  note="LEGO unit discipline (fail on new findings above baseline)", default=True),
             # Added 2026-08-17 after a pass that hand-tightened stage-3 guards
             # across ~15 chapters (46f6f80d, and the fix(...) run that followed).
             # lego.md forbids a guard that only proves a value exists or is
@@ -1187,41 +1166,36 @@ class ValidateCommand:
             self._print_check_help()
             return True
 
-        root_path = self._resolve_path(ns.path, ns.vol1, ns.vol2, getattr(ns, 'vol3', False), getattr(ns, 'vol4', False), getattr(ns, 'tinytorch', False))
-        if not root_path.exists():
-            self._emit(ns.json, {"status": "error", "message": f"Path not found: {root_path}"}, failed=True)
+        try:
+            roots = self._check_roots(ns)
+        except ValueError as exc:
+            self._emit(ns.json, {"status": "error", "message": str(exc)}, failed=True)
             return False
 
         runs: List[ValidationRunResult] = []
-
-        if ns.subcommand == "all":
-            for group_name in self.GROUPS:
-                runs.extend(self._run_group(group_name, None, root_path, ns))
-        else:
-            group_name = ns.subcommand
-            scope = ns.scope
-            if scope and not any(sc.name == scope for sc in self.GROUPS.get(group_name, [])):
-                valid = [sc.name for sc in self.GROUPS[group_name]]
-                console.print(f"[red]Unknown scope '{scope}' for group '{group_name}'.[/red]")
-                console.print(f"[yellow]Valid scopes: {', '.join(valid)}[/yellow]")
-                return False
-            runs.extend(self._run_group(group_name, scope, root_path, ns))
-            if not runs and not ns.json:
-                opt_in = ", ".join(sc.name for sc in self.GROUPS[group_name])
-                console.print(
-                    f"[yellow]Nothing ran: group '{group_name}' has no default scopes. "
-                    f"Use --all-scopes or --scope <name> (scopes: {opt_in}).[/yellow]")
+        groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
+        for root in roots:
+            for group in groups:
+                runs.extend(self._run_group(group, ns.scope, root, ns))
+        if not runs:
+            options = ", ".join(sc.name for sc in self.GROUPS.get(ns.subcommand, []))
+            message = (f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
+                       f"Use --all-scopes or --scope <name> (scopes: {options}).")
+            self._emit(ns.json, {"status": "error", "message": message, "runs": []}, failed=True)
+            return False
 
         self._fill_catalog_suggestions(runs)
         any_failed = any(not run.passed for run in runs)
         summary = {
             "status": "failed" if any_failed else "passed",
             "command": ns.subcommand,
-            "path": str(root_path),
+            "path": str(roots[0]) if len(roots) == 1 else None,
             "runs": [run.to_dict() for run in runs],
             "total_issues": sum(len(run.issues) for run in runs),
         }
 
+        if len(roots) > 1:
+            summary["paths"] = [str(path) for path in roots]
         if ns.json:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
         else:
@@ -1354,7 +1328,7 @@ class ValidateCommand:
             elif method_name == "_run_epub_hygiene":
                 results.append(method(root, fix=getattr(ns, 'fix', False)))
             elif group == "pdf":
-                flags = {flag: getattr(ns, flag, False) for flag in self._PDF_VOLUME_FLAGS}
+                flags = {flag: getattr(ns, flag, False) for flag in VOLUME_FLAGS}
                 if method_name == "_run_pdf_verify":
                     flags["log_path"] = getattr(ns, "pdf_log", None)
                 results.append(method(root, **flags))
@@ -1499,46 +1473,16 @@ class ValidateCommand:
 
     # ------------------------------------------------------------------
 
-    def _resolve_path(
-        self,
-        path_arg: Optional[str] = None,
-        vol1: bool = False,
-        vol2: bool = False,
-        vol3: bool = False,
-        vol4: bool = False,
-        tinytorch: bool = False,
-        volume: Optional[str] = None,
-        **kwargs,
-    ) -> Path:
-        """Resolve the file or directory a check should scan.
+    def _check_roots(self, ns: argparse.Namespace) -> List[Path]:
+        """Reject unknown check scopes before resolving the manuscript selection."""
+        if ns.scope:
+            if ns.subcommand == "all":
+                raise ValueError("Select a check group when using --scope")
+            valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
+            if ns.scope not in valid:
+                raise ValueError(f"Unknown scope '{ns.scope}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
 
-        An explicit path wins and is made absolute against the current directory. Otherwise an
-        existing ``volume`` subdirectory, then the first set flag among vol1 to vol4 and TinyTorch,
-        then any truthy keyword naming an existing subdirectory selects a directory under the book
-        root; the book root itself is the fallback.
-        """
-        if path_arg:
-            path = Path(path_arg)
-            if not path.is_absolute():
-                path = (Path.cwd() / path).resolve()
-            return path
-        base = self.config_manager.book_dir
-        if volume and (base / volume).is_dir():
-            return base / volume
-        if vol1:
-            return base / "vol1"
-        if vol2:
-            return base / "vol2"
-        if vol3:
-            return base / "vol3"
-        if vol4:
-            return base / "vol4"
-        if tinytorch:
-            return base / "tinytorch"
-        for k, v in kwargs.items():
-            if v and (base / k).is_dir():
-                return base / k
-        return base
+        return check_roots(self.config_manager.book_dir, ns)
 
     def _selected_label_types(self, ns: argparse.Namespace) -> Dict[str, List[re.Pattern[str]]]:
         """Return the label-definition patterns selected by the label-type flags.
@@ -1573,7 +1517,7 @@ class ValidateCommand:
         if root.is_file():
             return [root] if root.suffix == ".qmd" else []
         return sorted(
-            p for p in root.rglob("*.qmd") if _is_chapter_qmd(p)
+            p for p in root.rglob("*.qmd") if is_chapter_qmd(p)
         )
 
     def _bib_files(self, root: Path) -> List[Path]:
@@ -3998,6 +3942,19 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
+
+    def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
+        """Report outdated Explore inputs before the book falls back to static figures."""
+        from tools.scripts.compile_figure_explore import check_bindings
+
+        start = time.time()
+        try:
+            count, problems = check_bindings(root.resolve())
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            count = 0
+            problems = [("books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json", str(exc))]
+        issues = [ValidationIssue(path, 1, "explore-binding", message) for path, message in problems]
+        return self._result("explore-bindings", "Explore chapter and player bindings", count, issues, start)
 
     def _run_figures(self, root: Path) -> ValidationRunResult:
         """figures --scope captions: flag figures missing a caption or alt text.
@@ -10637,7 +10594,6 @@ class ValidateCommand:
             return [root.name]
         return ["vol1", "vol2"]
 
-    _PDF_VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4", "tinytorch")
 
     def _pdf_targets(self, root: Path, flags: Dict[str, bool]) -> Tuple[Path, Path, List[str]]:
         """Return ``(repo_root, quarto_dir, volumes)`` for a built-PDF scope."""
@@ -13034,7 +12990,7 @@ class ValidateCommand:
             vol_usage: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
             chapter_usage: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
             for qmd in sorted(v_dir.rglob("*.qmd")):
-                if not _is_chapter_qmd(qmd) and "frontmatter/notation" not in str(qmd):
+                if not is_chapter_qmd(qmd) and "frontmatter/notation" not in str(qmd):
                     continue
                 files_checked += 1
                 qmd_text = qmd.read_text(encoding="utf-8")
@@ -13592,7 +13548,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         files = 0
         for qmd in sorted(books.glob("vol*/**/*.qmd")):
-            if not _is_chapter_qmd(qmd):
+            if not is_chapter_qmd(qmd):
                 continue
             files += 1
             text = qmd.read_text(encoding="utf-8")
@@ -13938,7 +13894,7 @@ class ValidateCommand:
     def _run_json_syntax(self, root: Path) -> ValidationRunResult:
         """Validate JSON file syntax."""
         t0 = time.time()
-        json_files = sorted(root.rglob("*.json"))
+        json_files = [root] if root.is_file() else sorted(root.rglob("*.json"))
         if not json_files:
             return ValidationRunResult(
                 name="json-syntax", description="Validate JSON file syntax",
@@ -14728,7 +14684,7 @@ class ValidateCommand:
         )
 
     def _run_lego_units(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-units: warning-only LEGO unit discipline linter."""
+        """Report LEGO unit issues above the recorded baseline. New issues fail the check."""
         import json
         from cli.checks.lego_units import lint_file
 

@@ -8,24 +8,42 @@ class EvaluationLevel(BaseModel):
     summary: str
     metrics: Dict[str, Any] = {}
 
+
+def _distributed_memory_level(profile, capacity) -> EvaluationLevel:
+    footprint = profile.memory_footprint
+    usage = f"{footprint.to('GB'):~.1f} / {capacity.to('GB'):~.1f} per accelerator"
+    if profile.feasible:
+        summary = f"Modeled training state fits ({usage}). Full distributed memory feasibility is unassessed."
+    else:
+        summary = f"OOM: modeled training state exceeds capacity ({usage})."
+    return EvaluationLevel(
+        level_name="Feasibility", status="SKIPPED" if profile.feasible else "FAIL", summary=summary,
+        metrics={"memory_used_gb": footprint.m_as("GB"), "memory_capacity_gb": capacity.m_as("GB"),
+                 "memory_utilization": (footprint / capacity).m_as("")},
+    )
+
 class SystemEvaluation(BaseModel):
-    """
-    The multi-level scorecard for an analytical system evaluation.
-    Organizes results into the three analytical lenses by composing 
-    analytical models and analysis solvers.
+    """Feasibility, performance, and economics for one modeled configuration.
+
+    SystemEvaluator.evaluate and Scenario.evaluate return this scorecard.
+    Each level has a status, a summary, and a metrics dictionary.
     """
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     scenario_name: str
+    """Display name of the evaluated configuration."""
     
     # Level 1: Feasibility (The "Will it run?" check)
     feasibility: EvaluationLevel
+    """Capacity status for one accelerator. Overflow fails. A distributed fit leaves full fleet feasibility SKIPPED. Scenario.evaluate also tests any declared input data rate."""
     
     # Level 2: Performance (The "Is it fast enough?" check)
     performance: EvaluationLevel
+    """Batch or fleet-step latency (ms), throughput (samples/s), and utilization fractions. SystemEvaluator reports plain numbers. Scenario retains unit-bearing latency and throughput and compares any latency target."""
     
     # Level 3: Macro (The "Is it worth it?" check)
     macro: EvaluationLevel
+    """Costs in USD over the modeled operating period. SystemEvaluator skips this level without a fleet and duration and reports carbon in metric tons. Scenario uses one year and reports carbon_kg in kilograms."""
 
     def scorecard(self) -> str:
         """Generates a human-readable summary for students."""
@@ -70,9 +88,6 @@ class SystemEvaluation(BaseModel):
     def passed_all(self) -> bool:
         """Check whether every scorecard level is passed or skipped.
 
-        Parameters
-        ----------
-
         Returns
         -------
         bool
@@ -100,9 +115,11 @@ class SystemEvaluation(BaseModel):
         return all(l.status in {"PASS", "SKIPPED"} for l in [self.feasibility, self.performance, self.macro])
 
 class SystemEvaluator:
-    """
-    Orchestrator that wraps the 3-tier analytical solvers and constructs the 
-    unified SystemEvaluation "Envelope" payload. Keeps CLI "dumb".
+    """Evaluate memory capacity, performance, and operating costs for a system.
+
+    Call evaluate with a workload and accelerator for a single-device profile.
+    Supplying a fleet and selecting multiple nodes models a distributed training
+    step. Both paths return a SystemEvaluation.
     """
     @staticmethod
     def evaluate(
@@ -114,7 +131,8 @@ class SystemEvaluator:
         efficiency: float,
         fleet_obj: Optional[Any] = None,
         nodes: int = 1,
-        duration_days: Optional[float] = None
+        duration_days: Optional[float] = None,
+        seq_len: int = 2048,
     ) -> SystemEvaluation:
         """Compose performance and optional economics into a system scorecard.
 
@@ -139,15 +157,20 @@ class SystemEvaluator:
         nodes : int, optional
             Path selector, default one. This argument does not resize fleet_obj.
         duration_days : float, optional
-            Nonnegative modeled operating duration in days. Economics runs only when both
-            fleet_obj and duration_days are truthy.
+            Nonnegative operating period for the fleet. Zero days yields zero operating
+            cost. Omitting this argument skips the economics calculation.
+        seq_len : int, optional
+            Tokens per training sequence for the distributed model. A single-device
+            scorecard evaluates a forward step using the registered work per sample.
 
         Returns
         -------
         SystemEvaluation
             Feasibility and performance levels plus optional macro costs. Memory uses GB,
             latency ms, throughput 1/s, TCO USD, and carbon metric tons. Distributed memory
-            feasibility is SKIPPED; performance PASS is not an SLA comparison.
+            feasibility and performance fail if the modeled per-accelerator
+            footprint exceeds capacity. Otherwise full distributed feasibility
+            is SKIPPED; performance PASS is not an SLA comparison.
 
         See Also
         --------
@@ -158,13 +181,14 @@ class SystemEvaluator:
         -----
         Single-node memory utilization = footprint/capacity. Distributed effective MFU =
         node_mfu * scaling_efficiency. Macro carbon tons = EconomicsModel carbon_kg / 1000;
-        other outputs are selected solver fields.
+        the power estimate uses the MFU reported in the performance scorecard.
 
         Solver defaults apply, including TP=1 and PP=1 for the distributed path. The pipeline
         connects outputs by argument names; model and hardware must be compatible.
 
-        The method does not provide sLA thresholds, distributed memory feasibility, custom ZeRO/accumulation settings, and
-        measured deployment validation. Solver exceptions propagate.
+        The distributed check covers modeled training state on each accelerator.
+        SLA thresholds, runtime workspaces, and custom ZeRO or accumulation settings
+        are outside this scorecard. Solver exceptions propagate.
 
         Examples
         --------
@@ -185,8 +209,6 @@ class SystemEvaluator:
         else:
             resolvers.append(DistributedModel())
 
-        if fleet_obj and duration_days:
-            resolvers.append(EconomicsModel())
 
         pipeline = Pipeline(resolvers, name=f"Eval_{scenario_name}")
         
@@ -200,7 +222,7 @@ class SystemEvaluator:
             fleet=fleet_obj,
             tp_size=1,
             pp_size=1,
-            duration_days=duration_days,
+            seq_len=seq_len,
             raise_errors=False
         )
 
@@ -232,25 +254,14 @@ class SystemEvaluator:
             # Fleet-level MFU compounds two losses: per-node software efficiency
             # (node MFU) and the distributed tax (communication + bubbles).
             effective_mfu = dist_res.node_profile.mfu * dist_res.scaling_efficiency
-            # The distributed path does not run a memory-feasibility check here:
-            # correctly sizing per-accelerator training memory needs the ZeRO
-            # stage and gradient-accumulation (microbatch) assumptions this entry
-            # point does not thread through to the model. Report SKIPPED rather
-            # than a no-op PASS, so the scorecard never claims "will run" without
-            # having checked. To evaluate it, thread zero_stage +
-            # gradient_accumulation_steps into evaluate() and call
-            # TrainingMemoryModel for the distributed feasibility lens.
-            feasibility = EvaluationLevel(
-                level_name="Feasibility",
-                status="SKIPPED",
-                summary="Memory feasibility not evaluated for the distributed path "
-                        "(requires ZeRO/accumulation assumptions; size it with TrainingMemoryModel)",
-                metrics={}
-            )
+            feasibility = _distributed_memory_level(dist_res.node_profile, fleet_obj.node.accelerator.memory.capacity)
+            performance_summary = f"Scaling Efficiency: {dist_res.scaling_efficiency:.1%}"
+            if not dist_res.node_profile.feasible:
+                performance_summary += " (offload estimate; modeled training state exceeds accelerator capacity)"
             performance = EvaluationLevel(
                 level_name="Fleet Performance",
-                status="PASS",
-                summary=f"Scaling Efficiency: {dist_res.scaling_efficiency:.1%}",
+                status="PASS" if dist_res.node_profile.feasible else "FAIL",
+                summary=performance_summary,
                 metrics={
                     "step_latency": dist_res.step_latency_total.m_as("ms"),
                     "comm_overhead": dist_res.communication_latency.m_as("ms"),
@@ -265,8 +276,10 @@ class SystemEvaluator:
 
         # 2. Evaluate Macro / Economics
         macro = EvaluationLevel(level_name="Macro", status="SKIPPED", summary="No Ops config provided", metrics={})
-        if "EconomicsModel" in results:
-            econ_res = results["EconomicsModel"]
+        if fleet_obj is not None and duration_days is not None:
+            # A distributed step includes time spent on communication and bubbles.
+            # Use the same achieved MFU shown above to estimate dynamic power.
+            econ_res = EconomicsModel().solve(fleet_obj, duration_days, mfu=performance.metrics["mfu"])
             macro = EvaluationLevel(
                 level_name="Economics & Sustainability",
                 status="PASS",

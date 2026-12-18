@@ -24,27 +24,25 @@ import argparse
 import json
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from audit_lego_html import (  # noqa: E402
-    CHAPTER_LIST,
-    CLASS,
+    _match_html,
+    _ref_tails,
+    _display_kind,
     INLINE,
+    CLASS,
     LEGO_MARK,
     _chapter_paths,
-    _exec_cells,
+    _chapter_name_matches,
     _html_narrative,
-    _math_in_html,
-    _plain_in_html,
     _resolve,
 )
-from cell_exec import exec_cell_code, make_exec_namespace  # noqa: E402
+from audit_prose import _resolve_ref
+from cell_exec import exec_cell_code, make_exec_namespace, qmd_blocks  # noqa: E402
 
-CELL_START = re.compile(r"^```\{python\}")
-CELL_END = re.compile(r"^```\s*$")
 EXPORT = re.compile(r"^\s+(\w+(?:_str|_math|_eq|_frac))\s*=", re.M)
 GOAL = re.compile(r"#\s*[│├].*Goal:\s*(.+)", re.I)
 
@@ -74,46 +72,29 @@ def _parse_lego_cells(qmd: Path) -> list[dict]:
     """
     lines = qmd.read_text(encoding="utf-8").splitlines()
     cells: list[dict] = []
-    in_cell = False
-    buf: list[str] = []
-    start_line = 0
-    for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            buf = []
-            start_line = i
+    for kind, start_line, code in qmd_blocks(lines):
+        if kind != "python" or not LEGO_MARK.search(code):
             continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            code = "\n".join(buf)
-            is_lego = bool(LEGO_MARK.search(code))
-            if not is_lego:
-                continue
-            goal_m = GOAL.search(code)
-            goal = goal_m.group(1).strip() if goal_m else ""
-            for cls in _classes_in_code(code):
-                cells.append(
-                    {
-                        "cell_line": start_line,
-                        "class": cls,
-                        "is_lego": True,
-                        "code": code,
-                        "exports": _exports_for_class(code, cls),
-                        "goal": goal,
-                    }
-                )
-            continue
-        if in_cell:
-            buf.append(line)
+        goal_m = GOAL.search(code)
+        goal = goal_m.group(1).strip() if goal_m else ""
+        for cls in _classes_in_code(code):
+            cells.append({
+                "cell_line": start_line,
+                "class": cls,
+                "is_lego": True,
+                "code": code,
+                "exports": _exports_for_class(code, cls),
+                "goal": goal,
+            })
     return cells
 
 
 def _exec_with_cell_errors(
     qmd: Path,
-) -> tuple[dict, set[str], dict[str, str], list[tuple[str, str]]]:
+) -> tuple[dict, dict, dict[str, str], list[tuple[str, str]]]:
     """Exec cells; attribute exec failures to the cell line that failed.
 
-    Returns ``(namespace, lego_classes, errors, cell_warnings)`` where
+    Returns ``(namespace, inline_displays, errors, cell_warnings)`` where
     ``cell_warnings`` is a list of ``(class_or_cell_key, warning_message)``
     tuples captured during execution.
     """
@@ -121,48 +102,30 @@ def _exec_with_cell_errors(
 
     lines = qmd.read_text(encoding="utf-8").splitlines()
     ns = make_exec_namespace()
-    lego: set[str] = set()
     errors: dict[str, str] = {}
     cell_warnings: list[tuple[str, str]] = []
-    in_cell = False
-    buf: list[str] = []
-    start_line = 0
-
-    # Warning categories worth flagging during cell exec
-    _WARN_KEYWORDS = ("Precision", "not found", "deprecated", "Deprecated")
-
-    for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            buf = []
-            start_line = i
+    displays = {}
+    for kind, start_line, code in qmd_blocks(lines):
+        if kind != "python":
+            for m in INLINE.finditer(code):
+                displays[start_line, m.start()] = _resolve_ref(m[1], ns)
             continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            code = "\n".join(buf)
-            is_lego = bool(LEGO_MARK.search(code))
-            m = CLASS.search(code)
-            cls = m.group(1) if m else None
-            key = cls or f"cell@{start_line}"
-            try:
-                with _warnings.catch_warnings(record=True) as caught:
-                    _warnings.simplefilter("always")
-                    exec_cell_code(code, ns)
-                    for w in caught:
-                        msg = str(w.message)
-                        if w.category is UserWarning and any(
-                            kw in msg for kw in _WARN_KEYWORDS
-                        ):
-                            cell_warnings.append((key, msg))
-            except Exception as exc:
-                errors[key] = str(exc)
-                return ns, lego, errors, cell_warnings
-            if is_lego:
-                lego.update(_classes_in_code(code))
-            continue
-        if in_cell:
-            buf.append(line)
-    return ns, lego, errors, cell_warnings
+        classes = _classes_in_code(code)
+        key = classes[0] if classes else f"cell@{start_line}"
+        try:
+            with _warnings.catch_warnings(record=True) as caught:
+                _warnings.simplefilter("always")
+                exec_cell_code(code, ns)
+                for w in caught:
+                    msg = str(w.message)
+                    if w.category is UserWarning and any(
+                        kw in msg for kw in ("Precision", "not found", "deprecated", "Deprecated")
+                    ):
+                        cell_warnings.append((key, msg))
+        except Exception as exc:
+            errors[key] = str(exc)
+            break
+    return ns, displays, errors, cell_warnings
 
 
 def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
@@ -190,7 +153,7 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
         return row
 
     parsed = _parse_lego_cells(qmd)
-    ns, lego_classes, exec_errors, cell_warnings = _exec_with_cell_errors(qmd)
+    ns, displays, exec_errors, cell_warnings = _exec_with_cell_errors(qmd)
     if cell_warnings:
         row["cell_warnings"] = [
             {"class": ckey, "message": wmsg} for ckey, wmsg in cell_warnings
@@ -203,9 +166,7 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
 
     ht = _html_narrative(html)
     content = qmd.read_text(encoding="utf-8")
-    refs_by_class: dict[str, set[str]] = defaultdict(set)
-    for m in INLINE.finditer(content):
-        refs_by_class[m.group(1).split(".")[0]].add(m.group(1))
+    refs_by_class = _ref_tails(content.splitlines(), displays)
 
     chapter_ok = True
     for cell in parsed:
@@ -236,16 +197,13 @@ def audit_chapter(vol: str, name: str, qmd: Path, html: Path) -> dict:
 
         refs = sorted(refs_by_class.get(cls, []))
         ref_ok = True
-        for ref in refs:
+        for ref, val in refs:
             entry = {"ref": ref}
             try:
-                val, kind = _resolve(ref, ns)
-                if kind == "plain":
-                    found = _plain_in_html(val, ht) or (
-                        "$" in val and _math_in_html(val, ht)
-                    )
-                else:
-                    found = _math_in_html(val, ht)
+                if val.startswith("<MISSING:"):
+                    raise ValueError(val)
+                kind = _display_kind(ref)
+                found = all(_match_html(val, kind, ht, tail, prefix) for prefix, tail in refs_by_class[cls][ref, val])
                 entry.update(
                     {
                         "kind": kind,
@@ -294,8 +252,7 @@ def main() -> int:
     root = Path(__file__).resolve().parents[4]
     paths = _chapter_paths(root)
     if args.chapter:
-        vol, name = args.chapter.split("/", 1)
-        paths = [p for p in paths if p[0] == vol and p[1] == name]
+        paths = [p for p in paths if _chapter_name_matches(p[0], p[1], args.chapter)]
         if not paths:
             print(f"Unknown chapter: {args.chapter}", file=sys.stderr)
             return 2

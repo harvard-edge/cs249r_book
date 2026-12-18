@@ -55,9 +55,10 @@ An agent spends much of its life waiting. While a test suite runs or a remote se
 - Calculate retained attention-state memory and resident fit from model geometry, token count, and storage precision
 - Calculate the memory that block allocation and prefix sharing recover from full-cap reservation and duplicated prefixes
 - Distinguish compatible, available prefix reuse from the applicability of the underlying information
-- Calculate the token-weighted prefix hit rate of a radix prefix cache under leaf-first eviction
+- Calculate the token-weighted prefix hit rate of a radix prefix cache after availability, permission, and block-rounding limits
 - Select a chunked-prefill token budget that bounds the gap between output tokens for ongoing requests
-- Evaluate keep, move, and recompute policies for paused state against memory pressure, resume latency, and lossy approximation risk
+- Evaluate keep, move, and recompute policies for paused state against memory pressure and resume latency
+- Evaluate lossy KV approximation risks against dormant constraints, exact identifiers, and tool-schema syntax
 - Analyze how residence time converts a memory-fit bound into a sustainable turn rate
 
 :::
@@ -129,7 +130,7 @@ from mlsysim import *
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_math
 
 class KvGeometry:
-    # ┌── 1. LOAD ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _short = Scenarios.Llama3_70BShortContextAdmissionDgxH100
     _agent = Scenarios.Llama3_70BAgentContextAdmissionDgxH100
     _long = Scenarios.Llama3_70BLongContextAdmissionDgxH100
@@ -142,7 +143,7 @@ class KvGeometry:
     runtime_reserve = _agent.reserve  # scenario: activations and runtime buffers
     ctx_short, ctx_agent, ctx_long = _short.context_tokens, _agent.context_tokens, _long.context_tokens  # scenario token counts
 
-    # ┌── 2. EXECUTE ──────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _rs, _ra, _rl = _short.result, _agent.result, _long.result
     d_head = _ra.head_dim
     bytes_per_token = _ra.kv_per_token
@@ -156,7 +157,7 @@ class KvGeometry:
     conc_agent = _ra.max_requests
     conc_long = _rl.max_requests
 
-    # ┌── 3. GUARD ────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(bytes_per_token.to(byte).magnitude == 327_680, "Registry KV geometry changed")
     check(
         _agent.hbm_per_accelerator == _node.accelerator.memory.capacity and n_acc == _node.accelerators_per_node,
@@ -167,7 +168,8 @@ class KvGeometry:
     check(conc_agent * kv_agent <= kv_pool < (conc_agent + 1) * kv_agent, "Floor bound must bracket pool")
     check(kv_long / kv_short == ctx_long / ctx_short, "Payload must scale linearly with retained tokens")
 
-    # ┌── 4. OUTPUT ───────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    model_name_str = MarkdownStr(_model.name)
     params_str = fmt_params(_model.parameters, scale="B", precision=1)
     n_acc_str = fmt_int(n_acc)
     ctx_short_str = fmt_int(ctx_short)
@@ -203,7 +205,7 @@ None of the r18 context's internal structure survives into @eq-mem-token. In @fi
 ![](images/svg/prompt_context_window_anatomy.svg)
 :::
 
-Notebook \ref{nbk-05-sizing-the-attention-state-for} evaluates that resident-fit bound on a representative configuration: the Llama 3 70B model geometry, with `{python} KvGeometry.params_str` parameters, running on a DGX H100 node containing `{python} KvGeometry.n_acc_str` accelerators. While specific hardware platforms and checkpoint dimensions vary, the underlying capacity arithmetic remains unchanged. Unlike the single-device, 8-bit illustration in @sec-vol3-foundation-model-per-call-work-estimate, both weights and KV cache tensors use 16-bit storage here, with the model weights sharded across the node's accelerators by tensor parallelism. This aggregate derivation assumes perfectly balanced shards without redundant weight replication; in production, memory limits must be satisfied on every individual accelerator device.
+Notebook \ref{nbk-05-sizing-the-attention-state-for} evaluates that resident-fit bound on a representative configuration: the `{python} KvGeometry.model_name_str` model geometry, with `{python} KvGeometry.params_str` parameters, running on a DGX H100 node containing `{python} KvGeometry.n_acc_str` accelerators. While specific hardware platforms and checkpoint dimensions vary, the underlying capacity arithmetic remains unchanged. Unlike the single-device, 8-bit illustration in @sec-vol3-foundation-model-per-call-work-estimate, both weights and KV cache tensors use 16-bit storage here, with the model weights sharded across the node's accelerators by tensor parallelism. This aggregate derivation assumes perfectly balanced shards without redundant weight replication; in production, memory limits must be satisfied on every individual accelerator device.
 
 ::: {.column-margin .margin-pointer}
 ↪ The reference model geometry, node memory, and reserve inputs for substituting other hardware are collected for reference in @sec-vol3-appendix-inference-assumptions.
@@ -234,10 +236,10 @@ Because model weights incur a one-time memory cost amortized across all concurre
 [^fn-latent-kv-compression]: **Latent KV Compression**: Multi-head latent attention compresses keys and values into a single low-rank latent vector per token and dynamically reconstructs per-head tensors during attention, exchanging additional projection arithmetic for a substantially smaller memory footprint [@deepseek2024v2]. Although this technique modifies the calculation of $\KvCacheBytesPerToken$ in @eq-mem-token, it preserves the same system dynamics: latent cache tensors must still be paged, allocated, retained across idle periods, and evicted under memory pressure. \index{Multi-head latent attention!KV footprint}
 
 ```{python}
-#| label: calc-vol3-kv-footprint-by-architecture
 #| echo: false
+#| label: calc-vol3-kv-footprint-by-architecture
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ KV FOOTPRINT BY ATTENTION ARCHITECTURE (LEGO)
+# │ KV FOOTPRINT BY ATTENTION ARCHITECTURE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-kv-footprint-by-architecture and the paragraph after it.
 # │ Goal: Show how much attention architecture, not parameter count, sets
@@ -252,12 +254,12 @@ from mlsysim.core.units import GB, KB
 from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple
 
 class KvFootprintByArchitecture:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.KvBytesPerTokenByAttentionDesign
     mha, gqa, mla = _scenario.mha, _scenario.gqa, _scenario.mla
     session_tokens = _scenario.session_tokens  # the long regime of the worked estimate
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     mha_tok, gqa_tok, mla_tok = _r.per_token[mha.name], _r.per_token[gqa.name], _r.per_token[mla.name]
     mha_over_mla = round(_r.mha_over_mla)  # whole multiple in prose
@@ -265,12 +267,12 @@ class KvFootprintByArchitecture:
     gqa_session = _r.gqa_session
     mla_session = _r.mla_session
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
-    check(gqa_tok.to("byte").magnitude == 327_680, "Must agree with KvGeometry's Llama 3 70B per-token payload")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(gqa_tok.to("byte").magnitude == 327_680, "Must agree with KvGeometry's reference GQA per-token payload")
     check(mha_over_mla > 50 and 3 < gqa_over_mla < 6, "Prose ratios changed")
     check(mla.parameters > mha.parameters > gqa.parameters, "Caption says the latent-attention model is the largest of the three")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mha_name_str, gqa_name_str, mla_name_str = mha.name, gqa.name, mla.name
     mha_tok_str = fmt_memory(mha_tok, unit=KB, precision=1, commas=True)
     mla_tok_str = fmt_memory(mla_tok, unit=KB, precision=1)
@@ -358,7 +360,7 @@ for acc, dy in ((Hardware.Cloud.H100, 0.72), (Hardware.Cloud.B200, 1.18)):
     a2.text(
         1080,
         cap * dy,
-        f"One {acc.name.replace('NVIDIA ', '')} ({acc.memory.capacity.to('GiB').magnitude:.0f} GiB)",
+        f"One {acc.name.replace('NVIDIA ', '')} ({acc.memory.capacity.to('GB').magnitude:.1f} GB)",
         fontsize=9,
         color=COLORS["primary"],
         bbox=dict(fc="white", ec="none", pad=0.4, alpha=0.85),
@@ -388,7 +390,7 @@ plt.close()
 
 :::
 
-The spread in @fig-vol3-kv-footprint-by-architecture is fixed at pretraining; the serving engine can work within it but cannot change it. Full multi-head attention in the `{python} KvFootprintByArchitecture.mha_name_str` geometry retains `{python} KvFootprintByArchitecture.mha_tok_str` per token, `{python} KvFootprintByArchitecture.mha_over_mla_mult_str` the `{python} KvFootprintByArchitecture.mla_tok_str` of the latent-attention `{python} KvFootprintByArchitecture.mla_name_str`; even the grouped-query `{python} KvFootprintByArchitecture.gqa_name_str` of the worked estimate retains `{python} KvFootprintByArchitecture.gqa_over_mla_mult_str` as much. At the `{python} KvFootprintByArchitecture.session_tokens_str` tokens of the long regime, that is `{python} KvFootprintByArchitecture.gqa_session_str` against `{python} KvFootprintByArchitecture.mla_session_str` for one session. The choice of model therefore fixes the slope of every capacity line in this chapter, and the runtime's levers (retained tokens, sharing, precision, and eviction) act only along that slope. Whatever the slope, each retained byte stays allocated for as long as its sequence holds the prefix, which is where the lifecycle decisions begin.
+At the fixed storage precision in @fig-vol3-kv-footprint-by-architecture, the attention architecture determines how many cached values each token requires. Full multi-head attention in the `{python} KvFootprintByArchitecture.mha_name_str` geometry retains `{python} KvFootprintByArchitecture.mha_tok_str` per token, `{python} KvFootprintByArchitecture.mha_over_mla_mult_str` the `{python} KvFootprintByArchitecture.mla_tok_str` of the latent-attention `{python} KvFootprintByArchitecture.mla_name_str`; even the grouped-query `{python} KvFootprintByArchitecture.gqa_name_str` of the worked estimate retains `{python} KvFootprintByArchitecture.gqa_over_mla_mult_str` as much. At the `{python} KvFootprintByArchitecture.session_tokens_str` tokens of the long regime, that is `{python} KvFootprintByArchitecture.gqa_session_str` against `{python} KvFootprintByArchitecture.mla_session_str` for one session. The slope in bytes per token depends on both the number of cached values and the bytes per value. Changing storage precision can change that slope. Sharing and eviction change how many distinct tokens occupy the cache. Whatever the slope, each retained byte stays allocated for as long as its sequence holds the prefix, which is where the lifecycle decisions begin.
 
 Model geometry and numerical precision fix the raw tensor payload per token, setting an idealized ceiling on how many sequences fit in the KV pool at once. Reaching that ceiling in a live service, however, requires allocating physical memory for sequences whose final length is unknown when they arrive.
 
@@ -401,8 +403,8 @@ When the repair agent runs an integration test and receives a compiler traceback
 Provisioning a contiguous memory buffer for the full configured token cap ($\ContextWindow$) the moment a request arrives guarantees that a growing sequence never stalls for reallocation or runs out of memory mid-generation. Yet it locks every unpopulated slot for the entire life of the request, so no concurrent sequence can use that capacity. This upfront policy is **static reservation**\index{Static reservation!definition}: because the maximum buffer is secured at admission, the sequence expands in place within its pre-allocated envelope. The reservation covers only KV cache state; activation tensors and temporary runtime scratchpads draw from separate memory pools.
 
 ```{python}
-#| label: kv-static-reservation-calc
 #| echo: false
+#| label: kv-static-reservation-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ STATIC RESERVATION
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -430,7 +432,7 @@ class StaticReservation:
     mean_doubled = 2 * mean_final_tokens  # checkpoint variation on the same scenario
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(pool.to(byte).magnitude > 0, "The KV pool must be positive")
+    check(abs(pool.to(GB).magnitude - 526.0) < 0.1, "Prose sizes the reservations from a 526.0 GB KV pool")
     check(mean_doubled <= s_max, "The checkpoint variation must respect the cap")
     check(reservations * reservation <= pool < (reservations + 1) * reservation, "The count must be the whole-reservation fit bound")
     check(0 < mean_final_tokens <= s_max, "Final lengths must respect the cap")
@@ -441,13 +443,13 @@ class StaticReservation:
     pool_gb_str = fmt_memory(pool, unit=GB, precision=1)
     reservation_gb_str = fmt_memory(reservation, unit=GB, precision=2)
     reservations_str = fmt_int(reservations)
-    efficiency_str = fmt_percent(efficiency, precision=2, style="prose")
+    efficiency_pct_str = fmt_percent(efficiency, precision=2, style="prose")
     mean_doubled_str = fmt_int(mean_doubled)
 ```
 
-In the `{python} StaticReservation.pool_gb_str` KV pool from the Llama 3 70B node calculation, an admission cap of `{python} StaticReservation.s_max_str` tokens requires `{python} StaticReservation.reservation_gb_str` for each reservation. Dividing the pool by this single-request footprint bounds concurrency to at most `{python} StaticReservation.reservations_str` resident reservations, assuming balanced tensor-parallel sharding across accelerators and no auxiliary overhead beyond the baseline runtime reserve. The count matches the `{python} KvGeometry.ctx_agent_str`-token row of @tbl-vol3-kv-payload-fit because a full-cap reservation is exactly that context's footprint, whether or not the tokens ever arrive.
+In the `{python} StaticReservation.pool_gb_str` KV pool from the `{python} KvGeometry.model_name_str` node calculation, an admission cap of `{python} StaticReservation.s_max_str` tokens requires `{python} StaticReservation.reservation_gb_str` for each reservation. Dividing the pool by this single-request footprint bounds concurrency to at most `{python} StaticReservation.reservations_str` resident reservations, assuming balanced tensor-parallel sharding across accelerators and no auxiliary overhead beyond the baseline runtime reserve. The count matches the `{python} KvGeometry.ctx_agent_str`-token row of @tbl-vol3-kv-payload-fit because a full-cap reservation is exactly that context's footprint, whether or not the tokens ever arrive.
 
-Now consider the resulting capacity utilization for a mixed request population, mostly short turns with occasional long trajectories like r18, all admitted under the same cap. If those requests finish at a mean length of `{python} StaticReservation.mean_final_tokens_str` tokens, each reservation is only `{python} StaticReservation.efficiency_str` populated even upon completion, holding `{python} StaticReservation.mean_final_tokens_str` valid token states out of `{python} StaticReservation.s_max_str` allocated slots. During earlier decoding steps, utilization is lower still. Empirical evaluations confirm that this structural waste dominates naive serving systems: when @kwon2023vllm profiled early systems, actual token state accounted for only 20.4 to 38.2 percent of allocated KV memory, with the remainder lost to reservation slack and fragmentation.
+Now consider the resulting capacity utilization for a mixed request population, mostly short turns with occasional long trajectories like r18, all admitted under the same cap. If those requests finish at a mean length of `{python} StaticReservation.mean_final_tokens_str` tokens, each reservation is only `{python} StaticReservation.efficiency_pct_str` populated even upon completion, holding `{python} StaticReservation.mean_final_tokens_str` valid token states out of `{python} StaticReservation.s_max_str` allocated slots. During earlier decoding steps, utilization is lower still. Empirical evaluations confirm that this structural waste dominates naive serving systems: when @kwon2023vllm profiled early systems, actual token state accounted for only 20.4 to 38.2 percent of allocated KV memory, with the remainder lost to reservation slack and fragmentation.
 
 A second strategy grows a contiguous allocation incrementally as tokens arrive. When adjacent capacity is unavailable in the allocator's address space, the memory manager cannot extend the buffer in place. Instead, it must allocate a larger buffer elsewhere, copy all existing key and value entries from the old buffer to the new buffer, and then release the original space. That reallocation incurs two severe penalties: the allocator must hold both buffers simultaneously during the transfer, causing transient memory spikes, and the synchronous copy consumes substantial memory bandwidth.
 
@@ -503,8 +505,8 @@ In the ten-token prefix traced in @fig-vol3-pagedattention-mapping, physical blo
 Block size trades allocation granularity against indexing overhead. Smaller blocks (for example, 16 tokens) reduce worst-case tail waste and permit fine-grained prefix sharing and copy-on-write duplication, though they inflate block-table metadata and increase indexing overhead for the attention kernel. Larger blocks (for example, 64 tokens) amortize bookkeeping costs and align more effectively with memory bus transactions and tensor core tile dimensions on modern accelerators, at the cost of greater tail waste and copy overhead during branch forks. Selecting an appropriate block size therefore requires balancing sequence length distributions, tree-search branching patterns, and hardware memory access characteristics.
 
 ```{python}
-#| label: lego-05-physical-block-sizing
 #| echo: false
+#| label: lego-05-physical-block-sizing
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PHYSICAL BLOCK SIZING
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -539,6 +541,7 @@ class PhysicalBlockSizing:
     check(small_block * large_tokens == large_block * small_tokens, "Both block sizes must use the same KV geometry")
     check(large_tail_share < 0.005, "Prose claims the worst tail is a fraction of a percent at agent length")
     check(_scenario.cap == ctx_agent, "The tail share is taken over the agent context")
+    check(ctx_agent % large_tokens == 0, "At the context limit the last large block is full")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_per_token_str = fmt_memory(bytes_per_token, unit=byte, precision=0)
@@ -551,26 +554,26 @@ class PhysicalBlockSizing:
     small_tail_mb_str = fmt_memory(small_tail, unit=MB, precision=2)
     large_tail_mb_str = fmt_memory(large_tail, unit=MB, precision=2)
     ctx_agent_str = fmt_int(ctx_agent)
-    large_tail_share_str = fmt_percent(large_tail_share, precision=1, style="prose")
+    large_tail_share_pct_str = fmt_percent(large_tail_share, precision=1, style="prose")
 ```
 
 ::: {#nbk-05-sizing-physical-blocks-for-a .callout-notebook title="Converting block size into KV storage"}
 
-**Problem**: Given the Llama 3 70B geometry and a 16-bit KV representation, what physical storage granularity and maximum tail slack result from two candidate block sizes?
+**Problem**: Given the `{python} KvGeometry.model_name_str` geometry and a 16-bit KV representation, what physical storage granularity and maximum tail slack result from two candidate block sizes?
 
 **Math**: Each token requires `{python} PhysicalBlockSizing.bytes_per_token_str` across all model layers and attention heads. Multiplying that unit footprint by `{python} PhysicalBlockSizing.small_tokens_str` tokens yields `{python} PhysicalBlockSizing.small_block_mb_str` per block. Multiplying by `{python} PhysicalBlockSizing.large_tokens_str` tokens yields `{python} PhysicalBlockSizing.large_block_mb_str`. These values are node-wide footprints summed across all model shards, not the local allocation on a single accelerator.
 
 The maximum unused tail contains one fewer slot than a full block. A `{python} PhysicalBlockSizing.small_tokens_str`-token block can therefore leave at most `{python} PhysicalBlockSizing.small_tail_tokens_str` slots (`{python} PhysicalBlockSizing.small_tail_mb_str`) unused, while a `{python} PhysicalBlockSizing.large_tokens_str`-token block can leave at most `{python} PhysicalBlockSizing.large_tail_tokens_str` slots (`{python} PhysicalBlockSizing.large_tail_mb_str`) unused.
 
-For a `{python} PhysicalBlockSizing.ctx_agent_str`-token agent context, even the larger block's worst-case tail waste represents only `{python} PhysicalBlockSizing.large_tail_share_str` of the sequence's total memory footprint.
+At the `{python} PhysicalBlockSizing.ctx_agent_str`-token context limit, the sequence fills the last `{python} PhysicalBlockSizing.large_tokens_str`-token block exactly. A shorter sequence can leave slots unused, but even the largest possible tail occupies only `{python} PhysicalBlockSizing.large_tail_share_pct_str` of the KV memory of a full-length sequence.
 
 **Systems insight**: Because tail slack is bounded by at most one block per unshared sequence, its relative overhead diminishes as sequence length increases. At multi-thousand-token agent context lengths, tail waste ceases to be the governing constraint. Engineers should select block sizes primarily to optimize attention kernel throughput and sharing granularity, revisiting tail waste only when serving workloads dominated by short sequences.
 
 :::
 
 ```{python}
-#| label: kv-paged-waste-calc
 #| echo: false
+#| label: kv-paged-waste-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PAGED ALLOCATION PAYOFF
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -610,8 +613,8 @@ class PagedWaste:
     check(15 < gain < 17, "Prose claims about sixteen times as many sequences")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    frag_small_str = fmt_percent(frag_small, precision=1, style="prose")
-    frag_large_str = fmt_percent(frag_large, precision=1, style="prose")
+    frag_small_pct_str = fmt_percent(frag_small, precision=1, style="prose")
+    frag_large_pct_str = fmt_percent(frag_large, precision=1, style="prose")
     fit_paged_str = fmt_int(fit_paged)
     gain_mult_str = fmt_multiple(round(gain))  # prose says "roughly"
 ```
@@ -622,17 +625,17 @@ class PagedWaste:
 *The final-length snapshot estimate is about `{python} PagedWaste.gain_mult_str` the full-cap reservation count.*
 :::
 
-Translating these worst-case bounds into expected memory overhead requires evaluating the workload's sequence length distribution. Consider final sequence lengths modeled as a capped exponential distribution with a mean of `{python} StaticReservation.mean_final_tokens_str` tokens, bounded by the `{python} StaticReservation.s_max_str`-token ceiling established for static reservation. Under this distribution, `{python} PhysicalBlockSizing.small_tokens_str`-token blocks leave `{python} PagedWaste.frag_small_str` of allocated KV memory unused, whereas `{python} PhysicalBlockSizing.large_tokens_str`-token blocks leave `{python} PagedWaste.frag_large_str`.
+Translating these worst-case bounds into expected memory overhead requires evaluating the workload's sequence length distribution. Consider final sequence lengths modeled as a capped exponential distribution with a mean of `{python} StaticReservation.mean_final_tokens_str` tokens, bounded by the `{python} StaticReservation.s_max_str`-token ceiling established for static reservation. Under this distribution, `{python} PhysicalBlockSizing.small_tokens_str`-token blocks leave `{python} PagedWaste.frag_small_pct_str` of allocated KV memory unused, whereas `{python} PhysicalBlockSizing.large_tokens_str`-token blocks leave `{python} PagedWaste.frag_large_pct_str`.
 
-Dividing the same pool, which accommodated only `{python} StaticReservation.reservations_str` static worst-case reservations, by the expected paged footprint gives a planning estimate of approximately `{python} PagedWaste.fit_paged_str` final-length request snapshots, a `{python} PagedWaste.gain_mult_str` increase over full-cap reservation. This capacity multiplier represents the core payoff of paging: memory allocation expands incrementally as tokens are generated, rather than reserving buffer space for an upper bound that most requests never reach. Because the gain is close to the ratio of the cap to the mean final length (`{python} StaticReservation.s_max_str` to `{python} StaticReservation.mean_final_tokens_str`), it measures how far the population falls short of the cap.
+Dividing the same pool, which accommodated only `{python} StaticReservation.reservations_str` static worst-case reservations, by the expected paged footprint with `{python} PhysicalBlockSizing.small_tokens_str`-token blocks gives a planning estimate of approximately `{python} PagedWaste.fit_paged_str` final-length request snapshots, a `{python} PagedWaste.gain_mult_str` increase over full-cap reservation. This capacity multiplier represents the core payoff of paging: memory allocation expands incrementally as tokens are generated, rather than reserving buffer space for an upper bound that most requests never reach. Because the gain is close to the ratio of the cap to the mean final length (`{python} StaticReservation.s_max_str` to `{python} StaticReservation.mean_final_tokens_str`), it measures how far the population falls short of the cap.
 
 That snapshot estimate is not a live admission limit, because it samples a hypothetical population at completion. In a running service, the resident length distribution also depends on growth and residence time, and actual admission must account for current unique blocks and promised generation growth. An individual request like r18 that actually grows to the cap therefore gains no final-length capacity from paging, yet paging still buys it growth without relocation, memory claimed only as tokens arrive rather than at admission, and block-level sharing with forked candidates.
 
 ### Copy-on-write prefix sharing {#sec-vol3-kv-cache-cow-prefix-sharing}
 
 ```{python}
-#| label: kv-fork-copy-calc
 #| echo: false
+#| label: kv-fork-copy-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ FORK COST UNDER CONTIGUOUS ALLOCATION
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -665,7 +668,7 @@ class ForkCopy:
 
 When a repair agent samples parallel candidate patches from the same prompt and tool-execution prefix to verify them empirically (principle \ref{pri-vol3-verification-asymmetry}), giving each branch its own contiguous KV buffer duplicates gigabytes of identical prefix state across every candidate. The breadth allocation of @sec-vol3-test-time-compute-breadth-axis already priced this difference: with the prompt stored once, peak KV demand grows as the shared prefix plus each candidate's private tokens, whereas without sharing every candidate carries its own copy of the prompt. Paged allocation delivers the shared form by pointing every candidate's block table to the same physical blocks across the common prefix whenever the model architecture and runtime configuration allow block sharing.
 
-The difference is large at agent context scales. Under contiguous allocation, giving each of four candidate branches its own copy of an `{python} ForkCopy.prefix_str`-token prefix requires writing `{python} ForkCopy.copied_str` of KV state for the Llama 3 70B geometry, counting the four new copies and not the parent's original. That is the footprint of one full `{python} KvGeometry.ctx_agent_str`-token context, since four copies of `{python} ForkCopy.prefix_str` tokens hold that many token positions. Under paged allocation, duplicating the block tables avoids copying any tensor payload. The engine updates software metadata and increments reference counters; cloning a block table requires work proportional to the number of block entries rather than the roughly ten gigabytes of underlying KV data.
+The difference is large at agent context scales. Under contiguous allocation, giving each of four candidate branches its own copy of an `{python} ForkCopy.prefix_str`-token prefix requires writing `{python} ForkCopy.copied_str` of KV state for the `{python} KvGeometry.model_name_str` geometry, counting the four new copies and not the parent's original. That is the footprint of one full `{python} KvGeometry.ctx_agent_str`-token context, since four copies of `{python} ForkCopy.prefix_str` tokens hold that many token positions. Under paged allocation, duplicating the block tables avoids copying any tensor payload. The engine updates software metadata and increments reference counters; cloning a block table requires work proportional to the number of block entries rather than the roughly ten gigabytes of underlying KV data.
 
 A shared sequence tail requires special handling when branches diverge. If the final block of a shared prefix is only partially filled, two concurrent candidates cannot independently append new tokens into its remaining empty slots without overwriting each other. In the ten-token example, both candidates initially share the block table `[3, 7, 9]`. Physical block 9 contains only two valid tokens (positions 8 and 9 in slots 0 and 1). Before candidate B writes token position 10, the engine allocates a fresh physical block 14, copies the two initialized entries from block 9 into block 14, and updates candidate B's final block-table entry to point to block 14. Candidate B then writes token 10 into slot 2 of its private block 14. This **copy-on-write**\index{Copy-on-write!KV tail}[^fn-cow-tenex-pages] operation leaves candidate A's state unchanged, as panel (b) of @fig-vol3-pagedattention-mapping draws. @Tbl-vol3-kv-cow-trace records the ownership transition, assuming these two candidates are the sole owners of the prefix.
 
@@ -723,7 +726,7 @@ All three structural requirements (compatibility, residency, and permission) ope
 
 ### Radix prefix lookup {#sec-vol3-kv-cache-radix-lookup}
 
-Finding that divergence point quickly across thousands of retained multi-thousand-token agent prompts requires an index, because matching them token by token would build a deep, pointer-heavy structure. A **radix prefix cache**\index{Radix prefix cache!definition} avoids this by compressing chains of single-child token transitions into variable-length sequence edges in a radix tree [@zheng2024sglang].[^fn-radix-patricia-trie] To resolve a cache match, the scheduler walks the tree from the root, matching prompt tokens along successive edges until reaching a divergence point. This traversal simultaneously identifies the longest common prefix and the physical KV blocks storing its activations. Once a match is identified, the engine must acquire explicit ownership of those memory blocks before the background eviction thread can reclaim them. Lookup overhead scales with the prefix length examined, remaining on the order of microseconds on host CPUs. Alternatively, systems can implement an equivalent reuse contract using chained hash tables, where each fixed-size block is keyed by a cryptographic hash of its token content concatenated with the hash of its parent prefix.
+Finding that divergence point quickly across thousands of retained multi-thousand-token agent prompts requires an index over their shared prefixes, and an index that spends one node per token would be deep and pointer-heavy. A **radix prefix cache**\index{Radix prefix cache!definition} avoids this by compressing chains of single-child token transitions into variable-length sequence edges in a radix tree [@zheng2024sglang].[^fn-radix-patricia-trie] To resolve a cache match, the scheduler walks the tree from the root, matching prompt tokens along successive edges until reaching a divergence point. This traversal simultaneously identifies the longest common prefix and the physical KV blocks storing its activations. Once a match is identified, the engine must acquire explicit ownership of those memory blocks before the background eviction thread can reclaim them. Lookup overhead scales with the prefix length examined, remaining on the order of microseconds on host CPUs. Alternatively, systems can implement an equivalent reuse contract using chained hash tables, where each fixed-size block is keyed by a cryptographic hash of its token content concatenated with the hash of its parent prefix.
 
 [^fn-radix-patricia-trie]: **Compressed Prefix Tree**: The trie stored one symbol per edge, so a shared prefix was found by walking from the root [@fredkin1960]. PATRICIA collapsed chains of single-child nodes into one edge, so index size grows with the number of stored keys rather than their length [@morrison1968patricia]. The same compression matters for KV reuse, because agent prefixes run to thousands of tokens and a one-token-per-edge index would spend a node on each of them. \index{Radix tree!PATRICIA origin}
 
@@ -762,8 +765,8 @@ $$\PrefixHitRate = \frac{\sum_{i} \ReusedPrefixLength^{(\WorkloadRequestIndex)}}
 where $\PromptLength^{(\WorkloadRequestIndex)}$ represents the prompt token count of request $\WorkloadRequestIndex$, and $\ReusedPrefixLength^{(\WorkloadRequestIndex)}$ counts the prompt tokens whose compatible KV activations were attached without recomputation after enforcing availability, security permissions, and block-alignment constraints. In the earlier four-token block example, a request matching ten tokens under a full-block-only caching policy yields $\ReusedPrefixLength = 8$, leaving two tokens to be prefilled. A production telemetry pipeline should also distinguish warm hits (state already resident in accelerator HBM) from cold hits (state that must be restored across PCIe from host memory).
 
 ```{python}
-#| label: kv-prefix-hit-savings-calc
 #| echo: false
+#| label: kv-prefix-hit-savings-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ WHAT A PREFIX HIT AVOIDS
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -776,7 +779,7 @@ where $\PromptLength^{(\WorkloadRequestIndex)}$ represents the prompt token coun
 # │ Note: ChunkedIteration and PausedStateChoice reuse sustained_rate.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_qty_int, MarkdownStr
 
 class PrefixHit:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -811,17 +814,17 @@ class PrefixHit:
     state_str = fmt_memory(state, unit=GB, precision=2)
     linear_str = fmt_int(linear_ops.to(flop).magnitude / 1e12)
     attention_str = fmt_int(attention_ops.to(flop).magnitude / 1e12)
-    utilization_str = fmt_percent(utilization, precision=0, style="prose")
+    utilization_pct_str = fmt_percent(utilization, precision=0, style="prose")
     rate_str = fmt_int(sustained_rate.to(TFLOPs / second).magnitude)
-    rebuild_str = MarkdownStr(f"{fmt_int(t_rebuild.magnitude)} ms")
-    weight_read_str = MarkdownStr(f"{fmt_int(t_weight_read.magnitude)} ms")
+    rebuild_str = fmt_qty_int(t_rebuild, ms)
+    weight_read_str = fmt_qty_int(t_weight_read, ms)
 ```
 
-A `{python} PrefixHit.prefix_str`-token prefix of invariant system instructions and tool definitions, smaller than the shared zone of the r18 context, already shows the scale of the prefill work a hit avoids. Retaining this sequence in memory occupies `{python} PrefixHit.state_str` of KV activations distributed across the server node. Reconstructing that state from scratch requires roughly `{python} PrefixHit.linear_str` trillion operations for linear projection layers, plus approximately `{python} PrefixHit.attention_str` trillion operations for causal self-attention (@eq-appdx-prefill-long). If the node sustains `{python} PrefixHit.utilization_str` of its peak 16-bit floating-point throughput (about `{python} PrefixHit.rate_str` trillion operations per second), rebuilding that prefix incurs `{python} PrefixHit.rebuild_str` of prefill latency on every cache miss.
+A `{python} PrefixHit.prefix_str`-token prefix of invariant system instructions and tool definitions, smaller than the shared zone of the r18 context, already shows the scale of the prefill work a hit avoids. Retaining this sequence in memory occupies `{python} PrefixHit.state_str` of KV activations distributed across the server node. Reconstructing that state from scratch requires roughly `{python} PrefixHit.linear_str` trillion operations for linear projection layers, plus approximately `{python} PrefixHit.attention_str` trillion operations for causal self-attention (@eq-appdx-prefill-long). If the node sustains `{python} PrefixHit.utilization_pct_str` of its peak 16-bit floating-point throughput (about `{python} PrefixHit.rate_str` trillion operations per second), rebuilding that prefix incurs `{python} PrefixHit.rebuild_str` of prefill latency on every cache miss.
 
-In contrast, a turn that scores a cache hit and appends only a `{python} PrefixHit.suffix_str`-token suffix bypasses that prefix prefill entirely, requiring only a single memory-bandwidth-bound pass over the model weights. In general, a weight-only forward pass over $\ForwardPassTokenCount$ token positions takes $\WeightOnlyStepTime(\ForwardPassTokenCount) = \max\left(\PerDeviceWeightReadTime,\; 2\Parameters \ForwardPassTokenCount/\AttainableComputeRate\right)$, the larger of the time $\PerDeviceWeightReadTime$ to read the weights once from accelerator memory and the time to perform $2\Parameters \ForwardPassTokenCount$ weight operations at the sustained rate $\AttainableComputeRate$. These are the two per-token floors of @eq-vol3-fm-token-floors applied to a whole pass (@eq-appdx-batched-step derives the bound and its assumptions, while the full prefix rebuild adds the quadratic attention term). Because a `{python} PrefixHit.suffix_str`-token suffix provides too little parallel arithmetic to saturate the accelerator's matrix units, its pass sits at the weight-read floor of roughly `{python} PrefixHit.weight_read_str`. The hit thus replaces `{python} PrefixHit.rebuild_str` of prefix prefill with a pass of about `{python} PrefixHit.weight_read_str`, and a trajectory that keeps its invariant prefix stable collects that saving on every turn, in both latency and aggregate prefill work.
+In contrast, a turn that scores a cache hit and appends only a `{python} PrefixHit.suffix_str`-token suffix reuses the stored prefix state. The serving engine still evaluates the suffix, whose queries attend to that state. In general, a weight-only forward pass over $\ForwardPassTokenCount$ token positions takes $\WeightOnlyStepTime(\ForwardPassTokenCount) = \max\left(\PerDeviceWeightReadTime,\; 2\Parameters \ForwardPassTokenCount/\AttainableComputeRate\right)$, the larger of the time $\PerDeviceWeightReadTime$ to read the weights once from accelerator memory and the time to perform $2\Parameters \ForwardPassTokenCount$ weight operations at the sustained rate $\AttainableComputeRate$. These are the two per-token floors of @eq-vol3-fm-token-floors applied to a whole pass (@eq-appdx-batched-step derives the bound and its assumptions, while the full prefix rebuild adds the quadratic attention term). Because a `{python} PrefixHit.suffix_str`-token suffix provides too little parallel arithmetic to saturate the accelerator's matrix units, the weight-only estimate for its pass is roughly `{python} PrefixHit.weight_read_str`. A resident hit avoids the `{python} PrefixHit.rebuild_str` prefix rebuild. Both hits and misses must process the novel suffix. Its weight-only floor excludes attention work and KV reads.
 
-Although @eq-hprefix measures the computational work avoided during prefill, end-to-end request latency also includes novel suffix prefill, autoregressive token generation, batch scheduling delays, and memory transfers. Once a hit eliminates prefix compute, any of these can dominate total response time. When monitoring production clusters, a declining prefix hit rate warrants investigating both sides of the client-service interface. On the client side, minor modifications in prompt serialization (such as altered whitespace, injected timestamps, or reordered JSON schema keys) prematurely truncate prefix matches. On the server side, heightened memory pressure, poor cross-node routing, or mismatched runtime configurations can render compatible state unavailable or physically inaccessible.
+@Eq-hprefix counts the fraction of prompt tokens reused. To translate that fraction into a latency saving, the serving engine must account for prefix lengths and the work each hit avoids. End-to-end request latency also includes novel suffix prefill, autoregressive token generation, batch scheduling delays, and memory transfers. Once a hit eliminates prefix compute, any of these can dominate total response time. When monitoring production clusters, a declining prefix hit rate warrants investigating both sides of the client-service interface. On the client side, minor modifications in prompt serialization (such as altered whitespace, injected timestamps, or reordered JSON schema keys) prematurely truncate prefix matches. On the server side, heightened memory pressure, poor cross-node routing, or mismatched runtime configurations can render compatible state unavailable or physically inaccessible.
 
 When using hosted model APIs, application developers require an explicit reuse contract rather than relying on unverified assumptions about the provider's internal memory allocator. This contract must clearly define eligible token inputs, compatible execution configurations, tenant isolation boundaries, and supported retention lifetimes. In agentic workflows, cache expiration tightly couples this reuse contract to tool execution latency. If an external tool call blocks longer than the provider's idle eviction threshold, the subsequent turn discovers that its cached prefix has been purged and incurs a full prefill penalty. This is the remote equivalent of the drop-and-recompute policy described in @sec-vol3-kvcache-swapping. An agent harness aware of these eviction horizons can anticipate cache misses during long tool waits rather than absorbing unexpected latency spikes. The cached-token metric returned in API usage records is the client's primary telemetry signal, though interpreting it requires understanding its precise operational scope.
 
@@ -870,8 +873,8 @@ while ensuring that the admitted combination fits within available accelerator m
 A common scheduling policy prioritizes ongoing decoding requests by reserving $\lvert\DecodeRequestSet\rvert$ slots first, dedicating the remaining capacity $\IterationTokenBudget - \lvert\DecodeRequestSet\rvert$ to prefill chunks. This decoding-first priority ensures steady token generation for active streams without requiring them to wait for an entire multi-thousand-token prompt. However, the arriving request may require several iterations to complete its prefill, particularly if heavy decode traffic restricts the available chunk size. Conversely, allocating too much budget to prefill chunks can starve decode streams and trigger latency spikes. A robust scheduler must balance decode responsiveness against prefill completion progress to avoid both stream stalls and prompt starvation.
 
 ```{python}
-#| label: kv-chunked-iteration-calc
 #| echo: false
+#| label: kv-chunked-iteration-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CHUNKED PREFILL: STALL VERSUS CHUNK
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -883,7 +886,7 @@ A common scheduling policy prioritizes ongoing decoding requests by reserving $\
 # │      on the node with 16-bit weights; sustained rate from PrefixHit.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class ChunkedIteration:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -918,11 +921,11 @@ class ChunkedIteration:
     chunk_str = fmt_int(chunk_tokens)
     iter_tokens_str = fmt_int(chunk_tokens + decodes)
     n_chunks_str = "eight" if n_chunks == 8 else fmt_int(n_chunks)
-    t_decode_str = MarkdownStr(f"{fmt_int(t_decode.magnitude)} ms")
-    t_mono_str = MarkdownStr(f"{fmt_int(t_mono.magnitude)} ms")
-    gap_mono_str = MarkdownStr(f"{fmt_int(gap_mono.magnitude)} ms")
-    t_iter_str = MarkdownStr(f"{fmt_int(t_iter.magnitude)} ms")
-    t_done_str = MarkdownStr(f"{fmt_int(t_chunked_done.magnitude)} ms")
+    t_decode_str = fmt_qty_int(t_decode, ms)
+    t_mono_str = fmt_qty_int(t_mono, ms)
+    gap_mono_str = fmt_qty_int(gap_mono, ms)
+    t_iter_str = fmt_qty_int(t_iter, ms)
+    t_done_str = fmt_qty_int(t_chunked_done, ms)
     gap_ratio_mult_str = fmt_multiple(round(gap_ratio))
 ```
 
@@ -956,7 +959,7 @@ Because the KV pool is a mechanical bound, invariant closure (principle \ref{pri
 
 Evicting or offloading a paused trajectory frees far less memory than its logical token count suggests whenever its prefix blocks are still shared with active requests or pinned by in-flight transfers. Prefix blocks shared with concurrent trajectories, such as common system prompts or branching execution paths, must remain allocated on the accelerator as long as another request holds a valid reference. Similarly, blocks currently committed to in-flight asynchronous direct memory access (DMA) copies or active kernel operations cannot be freed until those transfers complete. The uniquely reclaimable footprint consists solely of unshared blocks with no pending operations, and every pause calculation must use this private footprint as its baseline.
 
-Offloading state requires available capacity at the target tier and a coordinated handoff protocol. To maintain memory safety, the engine must preserve source blocks in accelerator memory until the outbound DMA transfer to host memory verifies successfully. During the transfer window, the state consumes both device HBM and host DRAM concurrently. The host-memory budget must therefore accommodate these transient transfer buffers alongside already parked trajectories. Upon resumption, the sequence reverses: the scheduler must allocate accelerator blocks, initiate an inward transfer, and update page tables before attention kernels can resume execution.
+Offloading state requires available capacity at the target tier and a coordinated handoff protocol. To maintain memory safety, the engine must preserve source blocks in accelerator memory until the outbound DMA transfer to host memory verifies successfully. During the transfer window, the state consumes both device HBM and host DRAM concurrently. The host-memory budget must therefore accommodate these transient transfer buffers alongside already parked trajectories. Upon resumption, the sequence reverses: the scheduler must allocate accelerator blocks, initiate an inward transfer, and update the sequence's block table before attention kernels can resume execution.
 
 Discarding the KV cache relinquishes the computed state while preserving the underlying information, provided the raw input sequence and environment observations remain recorded in durable logs. Because attention state is derived from the token prefix (principle \ref{pri-vol3-prefix-coherence}), state lost this way can be derived again. If the request resumes, the engine reconstructs the missing attention state by re-running prefill across the historical prompt. This reconstruction requires exact provenance: the precise token sequence, active LoRA adapters, position encodings, attention masks, and multimodal embeddings. A compressed conversation summary cannot substitute for the raw token history. Reconstruction typically reuses any compatible prefix blocks that remain in memory and prefills only the missing suffix. In managed inference platforms, callers can exploit these trade-offs only to the degree that the hosting service exposes explicit prefix caching or session controls.
 
@@ -979,8 +982,8 @@ When pause durations extend across minutes or hours, as for workflows waiting fo
 ### Comparing reload and recompute during the test wait {#sec-vol3-kv-cache-test-wait-comparison}
 
 ```{python}
-#| label: kv-paused-state-choice-calc
 #| echo: false
+#| label: kv-paused-state-choice-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PAUSED-STATE CHOICE: RELOAD VERSUS RECOMPUTE DURING A TOOL WAIT
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -996,10 +999,10 @@ When pause durations extend across minutes or hours, as for workflows waiting fo
 # │      rate shared with PrefixHit; attention term omitted (weight work only).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_qty, fmt_time, fmt_bandwidth, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_qty, fmt_time, fmt_bandwidth, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class PausedStateChoice:
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.RepairToolWaitPausedState
     model = _scenario.pool.workload
     node = _scenario.prefill.node
@@ -1011,7 +1014,7 @@ class PausedStateChoice:
     rate = PrefixHit.sustained_rate  # scenario sustained prefill rate
     quarter = _scenario.link_fraction  # scenario: links sustain a quarter of rated bandwidth
 
-    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     blocks = _r.blocks
     state = _r.state
@@ -1030,7 +1033,7 @@ class PausedStateChoice:
     released_on_demand = _r.released_on_demand
     released_prefetch = _r.released_prefetch
 
-    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(context_tokens % block_tokens == 0, "No partial-tail waste in this example")
     check(state.to(byte).magnitude == 10_737_418_240, "Registry geometry must give the stated payload")
     check(0 < state < pool, "One state must fit the aggregate pool; shard fit is separate")
@@ -1041,16 +1044,16 @@ class PausedStateChoice:
     check(abs(held_occupancy.to(GB * second).magnitude - 483.1838208) < 1e-6, "Occupancy is capacity times time, not a monetary cost")
     check(released_prefetch < released_on_demand < wait, "Prefetch reserves the destination earlier than on-demand reload")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
     block_str = fmt_int(block_tokens)
     state_str = fmt_memory(state, unit=GB, precision=2)
     wait_str = fmt_time(wait, "second", precision=0)
     link_per_acc_str = fmt_bandwidth(link_per_acc, unit=GB / second, precision=0)
     link_str = fmt_bandwidth(link, unit=GB / second, precision=0)
-    out_str = MarkdownStr(f"{fmt_int(copy_out.magnitude)} ms")
-    in_str = MarkdownStr(f"{fmt_int(copy_in.magnitude)} ms")
-    transfer_str = MarkdownStr(f"{fmt_int(transfer_work.magnitude)} ms")
+    out_str = fmt_qty_int(copy_out, ms)
+    in_str = fmt_qty_int(copy_in, ms)
+    transfer_str = fmt_qty_int(transfer_work, ms)
     reconstruct_str = fmt_time(reconstruct, "second", precision=1)
     ratio_mult_str = fmt_multiple(round(ratio))
     ratio_quarter_mult_str = fmt_multiple(round(ratio_quarter))
@@ -1059,7 +1062,7 @@ class PausedStateChoice:
     prefetch_free_str = fmt_time(released_prefetch, "second", precision=2)
 ```
 
-When the repair agent pauses at r18 for its `{python} PausedStateChoice.wait_str` integration test on the eight-accelerator node, its `{python} PausedStateChoice.context_str`-token context puts concrete numbers on all three policies. With all historical KV entries materialized, every `{python} PausedStateChoice.block_str`-token block completely filled, and no blocks shared or committed to in-flight transfers, the uniquely reclaimable cache footprint is `{python} PausedStateChoice.state_str` (excluding auxiliary page tables and transfer buffers, which the runtime budgets separately).
+When the repair agent pauses at r18 for its `{python} PausedStateChoice.wait_str` integration test on the eight-accelerator node, its `{python} PausedStateChoice.context_str`-token context puts concrete numbers on all three policies. With all historical KV entries materialized, every `{python} PausedStateChoice.block_str`-token block completely filled, and no blocks shared or committed to in-flight transfers, the uniquely reclaimable cache footprint is `{python} PausedStateChoice.state_str` (excluding auxiliary block tables and transfer buffers, which the runtime budgets separately).
 
 The transfer and recompute durations derive directly from hardware specifications. Because tensor parallelism partitions key-value heads evenly across the eight accelerators, each device holds one-eighth of the total state and transfers data over its own `{python} PausedStateChoice.link_per_acc_str` PCIe link. When all eight links operate concurrently, the node moves state at an aggregate bandwidth of $\HostLinkBandwidth =$ `{python} PausedStateChoice.link_str`. Offloading the complete `{python} PausedStateChoice.state_str` payload across this interface requires `{python} PausedStateChoice.out_str`, and restoring it upon resumption takes an identical `{python} PausedStateChoice.in_str`.
 
@@ -1098,8 +1101,8 @@ External tool runs vary widely in duration: a test suite may fail immediately on
 Return-time variance is compounded when reloads overlap, because transfers rarely occur in isolation. Multiple paused trajectories frequently finish their external tasks in close temporal proximity, triggering a surge of concurrent reloads across shared host-memory buses, PCIe switches, and storage links. Summing nominal per-accelerator link rates is valid only if interconnect topologies and memory controllers maintain non-blocking throughput under concurrent load.
 
 ```{python}
-#| label: kv-return-burst-calc
 #| echo: false
+#| label: kv-return-burst-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CORRELATED-RETURN BURST
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1111,7 +1114,7 @@ Return-time variance is compounded when reloads overlap, because transfers rarel
 # │      shared path; registry host-memory bandwidth is higher, so links bind).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_time, fmt_multiple, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class ReturnBurst:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1134,7 +1137,7 @@ class ReturnBurst:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     returns_str = fmt_int(returns)
-    burst_str = MarkdownStr(f"{fmt_int(burst.to(GB).magnitude)} GB")
+    burst_str = fmt_qty_int(burst, GB)
     t_burst_str = fmt_time(t_burst, "second", precision=2)
     slowdown_mult_str = fmt_multiple(round(slowdown))
 ```
@@ -1177,22 +1180,29 @@ $$\left\lceil \frac{\SharedPrefixLength}{\KvBlockSize} \right\rceil + \BatchSize
 
 The resident-fit bound of @sec-vol3-kvcache-geometry, refined for blocks, headroom, and sharing, is the maximum integer $\BatchSize$ that satisfies @eq-kv-demand-shared. Setting $\SharedPrefixLength = 0$ yields the unshared baseline. Let $\SharedPrefixFraction$ denote the fraction of a full request's blocks that belong to the shared prefix, so each additional request allocates only the private fraction $1 - \SharedPrefixFraction$ of an unshared request's blocks. When the usable pool is large compared with the single copy of the shared prefix, paying for that prefix once leaves almost the entire pool for private blocks, and dividing by $1 - \SharedPrefixFraction$ per request raises the resident fit by nearly $1/(1 - \SharedPrefixFraction)$. Sharing therefore delivers its largest gains when common instructions and workspace state represent a dominant fraction of the total context and private working memory (the unique turn history and generation allowance) remains small.
 
-Notebook \ref{nbk-05-sizing-hbm-for-multi-turn-agent} grounds these formulations on the same eight-accelerator DGX H100 node serving Llama 3 70B. Rather than optimistically assuming an average generation length, the sizing calculation reserves the full $\OutputLimit$ token allowance, which guarantees that resident requests cannot trigger out-of-memory aborts during decoding, and treats the headroom fraction as a deliberate provisioning reserve.
+Notebook \ref{nbk-05-sizing-hbm-for-multi-turn-agent} grounds these formulations on the same eight-accelerator DGX H100 node serving `{python} KvGeometry.model_name_str`. Rather than optimistically assuming an average generation length, the sizing calculation reserves the full $\OutputLimit$ token allowance, which guarantees that resident requests cannot trigger out-of-memory aborts during decoding, and treats the headroom fraction as a deliberate provisioning reserve.
 
 ```{python}
-#| label: compute-agent-capacity
 #| echo: false
+#| label: compute-agent-capacity
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-05-sizing-hbm-for-multi-turn-agent and resident-time prose.
-# │ Goal: Bound resident requests with unique, block-rounded KV allocation.
-# │ Show: 41 unshared or 138 shared snapshots; memory-only residence constraints.
-# │ How: Registry model/node, explicit reserve/headroom, and whole-block counts.
+# │ AGENT KV CAPACITY WITH BLOCK SHARING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-05-sizing-hbm-for-multi-turn-agent and @nbk-05-residency-tax
+# │          in @sec-vol3-kv-capacity-formulations and
+# │          @sec-vol3-kv-workload-dynamics, plus resident-time prose in
+# │          @sec-vol3-kv-telemetry-metrics and @sec-vol3-kv-cache-fallacies.
+# │ Goal:    Bound resident requests with unique, block-rounded KV allocation.
+# │ Show:    41 unshared or 138 shared snapshots; memory-only residence
+# │          constraints.
+# │ How:     Registry model/node via Scenarios.RepairBlockSharingResidency,
+# │          explicit reserve/headroom, and whole-block counts.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_magnitude, fmt_multiple
 
 class AgentCapacity:
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.RepairBlockSharingResidency
     runtime_reserve = _scenario.pool.reserve  # scenario: aggregate activation/runtime reserve
     headroom = _scenario.headroom  # hypothetical extra fraction withheld from the KV pool
@@ -1203,7 +1213,7 @@ class AgentCapacity:
     generation = _scenario.generation  # hypothetical residence component, not a benchmark
     wait = _scenario.wait  # hypothetical tool wait with retained state
 
-    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
     bytes_per_token = _scenario.pool.result.kv_per_token
     pool = _scenario.pool.result.kv_budget
@@ -1227,8 +1237,8 @@ class AgentCapacity:
     share_bound = _r.share_bound  # large-pool limit of the sharing gain
     common_half = common // 2  # checkpoint variation, still block-aligned
 
-    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────
-    check(pool.to(GB).magnitude > 0, "Weights and reserve must leave a positive KV pool")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(pool.to(GB).magnitude - 526.0) < 0.1, "Prose gives a 526.0 GB KV pool after weights and the runtime reserve")
     check(0 <= common <= context and common % block_tokens == 0, "Shared prefix must be valid and block-aligned")
     check(usable <= (1 - headroom) * pool, "Block rounding must not exceed the usable pool")
     check(unshared_blocks == common_blocks + private_blocks, "Aligned shared/private blocks must recover the unshared count")
@@ -1242,11 +1252,11 @@ class AgentCapacity:
     check(abs(share_gain - share_bound) < 0.1, "Prose claims the sharing gain approaches 1/(1 - f)")
     check(common_half % block_tokens == 0, "Checkpoint variation must stay block-aligned")
 
-    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     precision_bits_str = fmt_int(BYTES_FP16.to(bit).magnitude)
     reserve_str = fmt_memory(runtime_reserve, unit=GB, precision=0)
     pool_str = fmt_memory(pool, unit=GB, precision=1)
-    headroom_str = fmt_percent(headroom, precision=0, style="prose")
+    headroom_pct_str = fmt_percent(headroom, precision=0, style="prose")
     context_str = fmt_int(context)
     output_str = fmt_int(output)
     common_str = fmt_int(common)
@@ -1267,7 +1277,7 @@ class AgentCapacity:
     retained_rate_value_str = fmt_magnitude(retained_rate, unit=1 / second, precision=2)
     released_rate_value_str = fmt_magnitude(released_rate, unit=1 / second, precision=1)
     residency_mult_str = fmt_multiple(residency_factor)
-    f_shared_str = fmt_percent(f_shared, precision=1, style="prose")
+    f_shared_pct_str = fmt_percent(f_shared, precision=1, style="prose")
     share_gain_mult_str = fmt_multiple(share_gain, precision=1)
     share_bound_mult_str = fmt_multiple(share_bound, precision=1)
     common_half_str = fmt_int(common_half)
@@ -1277,11 +1287,11 @@ class AgentCapacity:
 
 **Problem**: How many complete request snapshots fit when a common prefix is stored once rather than copied for every request?
 
-**Variables**: The Llama 3 70B model uses `{python} AgentCapacity.precision_bits_str`-bit weights and KV state on the DGX H100 node. After weights and the stipulated `{python} AgentCapacity.reserve_str` runtime reserve, its KV pool (@eq-mkv-pool) is `{python} AgentCapacity.pool_str`. Withhold an additional `{python} AgentCapacity.headroom_str`. Each request has `{python} AgentCapacity.context_str` input tokens and an allowance of `{python} AgentCapacity.output_str` output tokens. The requests come from a fleet of repair workers on one repository snapshot, so their first `{python} AgentCapacity.common_str` input tokens (instructions, tool schemas, and the shared workspace state) are identical and form the common prefix. Blocks hold `{python} AgentCapacity.block_tokens_str` tokens, or `{python} AgentCapacity.block_bytes_str` of KV state across the node.
+**Variables**: The `{python} KvGeometry.model_name_str` model uses `{python} AgentCapacity.precision_bits_str`-bit weights and KV state on the DGX H100 node. After weights and the stipulated `{python} AgentCapacity.reserve_str` runtime reserve, its KV pool (@eq-mkv-pool) is `{python} AgentCapacity.pool_str`. Withhold an additional `{python} AgentCapacity.headroom_pct_str`. Each request has `{python} AgentCapacity.context_str` input tokens and an allowance of `{python} AgentCapacity.output_str` output tokens. The requests come from repair workers forked from one trajectory on one repository snapshot, so their first `{python} AgentCapacity.common_str` input tokens (instructions, tool schemas, the shared workspace state, and the turn history recorded before the fork) are identical and form the common prefix. Blocks hold `{python} AgentCapacity.block_tokens_str` tokens, or `{python} AgentCapacity.block_bytes_str` of KV state across the node.
 
 **Math**: Divide the remaining pool by bytes per block and round down, giving `{python} AgentCapacity.usable_blocks_str` usable blocks. An unshared request occupies `{python} AgentCapacity.unshared_blocks_str` blocks (`{python} AgentCapacity.unshared_bytes_str`). Dividing the usable block count by that request count and rounding down gives `{python} AgentCapacity.fit_unshared_str` resident requests. That count is down from the `{python} KvGeometry.conc_agent_str` of @tbl-vol3-kv-payload-fit because each request also reserves its output allowance, the headroom is withheld, and allocation rounds to whole blocks. With sharing, subtract the common prefix's `{python} AgentCapacity.common_blocks_str` blocks (`{python} AgentCapacity.common_bytes_str`) once, then divide by `{python} AgentCapacity.private_blocks_str` private blocks per request (`{python} AgentCapacity.private_bytes_str`). Rounding down gives `{python} AgentCapacity.fit_shared_str` resident requests.
 
-**Systems insight**: The common prefix covers `{python} AgentCapacity.f_shared_str` of each request's blocks, and sharing it raises the fit `{python} AgentCapacity.share_gain_mult_str`, close to the large-pool limit $1/(1-\SharedPrefixFraction) \approx$ `{python} AgentCapacity.share_bound_mult_str` for a shared fraction $\SharedPrefixFraction$. In that limit, the gain depends on $\SharedPrefixFraction$ alone, making prompt layout and the scope of sharing the primary architectural levers. A prefix shared only across one deployment's instructions covers far less of each request than one that also spans a common workspace, as the repair-versus-support archetype comparison shows. Within a given scope, keeping invariant tokens at the front of the serialized input, strictly ahead of any volatile turn history, maximizes $\SharedPrefixFraction$. Although sharing does not reduce the decoding work per token or change any request's logical context, it multiplies concurrent capacity. These values are physical fit bounds for the designated memory partition, not runtime admission limits.
+**Systems insight**: The common prefix covers `{python} AgentCapacity.f_shared_pct_str` of each request's blocks, and sharing it raises the fit `{python} AgentCapacity.share_gain_mult_str`, close to the large-pool limit $1/(1-\SharedPrefixFraction) \approx$ `{python} AgentCapacity.share_bound_mult_str` for a shared fraction $\SharedPrefixFraction$. In that limit, the gain depends on $\SharedPrefixFraction$ alone, making prompt layout and the scope of sharing the primary architectural levers. A prefix shared only across one deployment's instructions covers far less of each request than one that also spans a common workspace and pre-fork history, as the repair column of @tbl-vol3-kv-residency-archetype shows. Within a given scope, keeping invariant tokens at the front of the serialized input, strictly ahead of any volatile turn history, maximizes $\SharedPrefixFraction$. Although sharing does not reduce the decoding work per token or change any request's logical context, it multiplies concurrent capacity. These values are physical fit bounds for the designated memory partition, not runtime admission limits.
 
 :::
 
@@ -1313,7 +1323,7 @@ The law's generality has a price.\index{Little's law!mean versus peak} Its proof
 
 :::
 
-Rearranging the relation as $\ArrivalRate = \MeanSlotOccupancy/\MeanHoldTime$ expresses the achievable service rate as a function of allocated capacity and residence duration. Here each resident item is one turn's generation-and-tool-wait cycle, not a complete multi-turn trajectory. Let $\ModelTime$ be the time a turn spends generating and $\ToolTime$ the time it then waits on its tool. A slot kept through the wait resides for $\ModelTime + \ToolTime$, while a slot released for the wait resides for $\ModelTime$ alone. For the same number of slots, the two policies' turn rates therefore differ by the factor $1 + \ToolTime/\ModelTime$. That factor is the **residency tax**\index{Residency tax!definition} of a synchronous tool wait, and notebook \ref{nbk-05-residency-tax} prices it for the repair turn.
+Rearranging the relation as $\ArrivalRate = \MeanSlotOccupancy/\MeanHoldTime$ expresses the achievable service rate as a function of allocated capacity and residence duration. Here each resident item is one turn's generation-and-tool-wait cycle, not a complete multi-turn trajectory. Let $\ModelTime$ be the time a turn spends generating and $\ToolTime$ the time it then waits on its tool. Ignoring transfer time, a slot kept through the wait remains occupied for $\ModelTime + \ToolTime$, while a slot released for the wait resides for $\ModelTime$ alone. For the same number of slots, the two policies' turn rates therefore differ by the factor $1 + \ToolTime/\ModelTime$. That factor is the **residency tax**\index{Residency tax!definition} of a synchronous tool wait, and notebook \ref{nbk-05-residency-tax} prices it for the repair turn.
 
 ::: {.column-margin .margin-pointer}
 ↪ Little's law applied to whole multi-turn trajectories with tool waits is developed in @sec-vol3-appendix-inference-queueing.
@@ -1325,7 +1335,7 @@ Rearranging the relation as $\ArrivalRate = \MeanSlotOccupancy/\MeanHoldTime$ ex
 
 **Math**: By @eq-vol3-littles-law, $\ArrivalRate = \MeanSlotOccupancy/\MeanHoldTime$. Keeping state through the wait gives $\MeanHoldTime =$ `{python} AgentCapacity.retained_time_str` and $\ArrivalRate =$ `{python} AgentCapacity.retained_rate_value_str` turns/s. Releasing the slot for the wait gives $\MeanHoldTime =$ `{python} AgentCapacity.generation_str` and $\ArrivalRate =$ `{python} AgentCapacity.released_rate_value_str` turns/s. The ratio is $1 + \ToolTime/\ModelTime$, or `{python} AgentCapacity.residency_mult_str`.
 
-**Systems insight**: Holding paused state through an idle tool wait penalizes the memory-bound turn rate by a factor of $1 + \ToolTime/\ModelTime$. The economic viability of keeping state in accelerator memory depends on the ratio of wait duration to generation time, not the wait duration alone. Once the wait dominates, moving the state out to host memory, at a restoration latency of about `{python} PausedStateChoice.in_str`, becomes the better default whenever memory is contested. This same factor scales the memory term of every attempt's cost, expanding $\mathbb{E}[\AttemptCost]$ in @eq-vol3-cost-per-accepted-task across the entire unevicted residence.
+**Systems insight**: Holding paused state through an idle tool wait penalizes the memory-bound turn rate by a factor of $1 + \ToolTime/\ModelTime$. At a fixed price per slot-second, the same factor scales the slot cost in $\mathbb{E}[\AttemptCost]$ (@eq-vol3-cost-per-accepted-task) when transfers take negligible time. In the reference configuration, the best-case estimate for restoring the state alone is `{python} PausedStateChoice.in_str` over uncontended links. Offloading frees useful capacity only if host memory is available and the wait leaves enough time for other requests to use the slot after accounting for transfers.
 
 :::
 
@@ -1342,8 +1352,8 @@ Because Little's law fixes only the mean, the residency calculation also hides t
 These dynamics manifest differently across agent architectures. The software repair agent operates in a batch-like regime characterized by deep context windows and prolonged tool waits during test suite runs. By contrast, the customer support agent services numerous concurrent, short sessions where users wait interactively for low-latency responses. These contrasting profiles place divergent demands on the key-value pool and require distinct sharing and retention strategies.
 
 ```{python}
-#| label: kv-residency-archetype-calc
 #| echo: false
+#| label: kv-residency-archetype-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RESIDENCY BY ARCHETYPE: REPAIR AGENT VS. SUPPORT AGENT
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1357,7 +1367,7 @@ These dynamics manifest differently across agent architectures. The software rep
 # │      Agents.Support.CustomerOps workload profile (teaching assumptions).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent, fmt_time, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent, fmt_time, fmt_qty_int, MarkdownStr
 
 class ResidencyByArchetype:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1411,8 +1421,8 @@ class ResidencyByArchetype:
     repair_ctx_str, support_ctx_str = fmt_int(repair_ctx), fmt_int(support_ctx)
     r_fit_unshared_str, r_fit_shared_str = fmt_int(r_fit_unshared), fmt_int(r_fit_shared)
     s_fit_unshared_str, s_fit_shared_str = fmt_int(s_fit_unshared), fmt_int(s_fit_shared)
-    r_shared_str = fmt_percent(r_shared, precision=1, style="symbol")
-    s_shared_str = fmt_percent(s_shared, precision=0, style="symbol")
+    r_shared_pct_str = fmt_percent(r_shared, precision=1, style="symbol")
+    s_shared_pct_str = fmt_percent(s_shared, precision=0, style="symbol")
     r_gain_mult_str = fmt_multiple(r_fit_shared / r_fit_unshared, precision=2)
     s_gain_mult_str = fmt_multiple(s_fit_shared / s_fit_unshared, precision=0)
     repair_gen_str, repair_wait_str = fmt_time(repair_gen, "second", precision=0), fmt_time(repair_wait, "second", precision=0)
@@ -1420,10 +1430,10 @@ class ResidencyByArchetype:
     r_tax_mult_str, s_tax_mult_str = fmt_multiple(r_tax), fmt_multiple(s_tax)
     r_recompute_str = fmt_time(r_recompute, "second", precision=1)
     s_recompute_str = fmt_time(s_recompute, "second", precision=2)
-    r_reload_str = MarkdownStr(f"{fmt_int(r_reload.magnitude)} ms")
-    s_reload_str = MarkdownStr(f"{fmt_int(s_reload.magnitude)} ms")
+    r_reload_str = fmt_qty_int(r_reload, ms)
+    s_reload_str = fmt_qty_int(s_reload, ms)
     r_cycle_str = fmt_time(repair_gen + repair_wait, "second", precision=0)
-    r_recompute_share_str = fmt_percent(r_recompute_share, precision=1, style="prose")
+    r_recompute_share_pct_str = fmt_percent(r_recompute_share, precision=1, style="prose")
     s_private_str = fmt_int(s_private)
     s_priv_reduction_mult_str = fmt_multiple(s_priv_reduction, precision=0)
     s_priv_reload_str = fmt_time(s_priv_reload, "millisecond", precision=1)
@@ -1432,12 +1442,12 @@ class ResidencyByArchetype:
 
 ::: {#lhs-05-residency-by-archetype .callout-lighthouse title="Attention-state residency by archetype"}
 
-@Tbl-vol3-kv-residency-archetype puts the repair agent beside a support agent on the same node and pool. Both deployments share a `{python} ResidencyByArchetype.common_str`-token prefix of system prompt and tool schemas across all their sessions. That prefix carries no customer or repository data, so isolation permits sharing it across sessions. The scope is narrower than in notebook \ref{nbk-05-sizing-hbm-for-multi-turn-agent}, where repair workers on one repository snapshot also share their workspace state. The support agent's inputs are scenario values, not measurements.
+@Tbl-vol3-kv-residency-archetype puts the repair agent beside a support agent on the same node and pool. Both deployments share a `{python} ResidencyByArchetype.common_str`-token prefix of system prompt and tool schemas across all their sessions. That prefix carries no customer or repository data, so isolation permits sharing it across sessions. The scope is narrower than in notebook \ref{nbk-05-sizing-hbm-for-multi-turn-agent}, where repair workers forked from one trajectory also share their workspace state and pre-fork turn history. The support agent's inputs are scenario values, not measurements.
 
 | **Quantity**                                         | **Repair agent**                                                                                          | **Support agent**                                                                                            |
 |:-----------------------------------------------------|:----------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------|
 | Retained tokens per session                          | `{python} ResidencyByArchetype.repair_ctx_str`                                                            | `{python} ResidencyByArchetype.support_ctx_str`                                                              |
-| Shared fraction of each session                      | `{python} ResidencyByArchetype.r_shared_str`                                                              | `{python} ResidencyByArchetype.s_shared_str`                                                                 |
+| Shared fraction of each session                      | `{python} ResidencyByArchetype.r_shared_pct_str`                                                          | `{python} ResidencyByArchetype.s_shared_pct_str`                                                             |
 | Resident sessions, unshared                          | `{python} ResidencyByArchetype.r_fit_unshared_str`                                                        | `{python} ResidencyByArchetype.s_fit_unshared_str`                                                           |
 | Resident sessions, prefix shared                     | `{python} ResidencyByArchetype.r_fit_shared_str`                                                          | `{python} ResidencyByArchetype.s_fit_shared_str`                                                             |
 | Generation, then idle wait per turn                  | `{python} ResidencyByArchetype.repair_gen_str`, then `{python} ResidencyByArchetype.repair_wait_str` test | `{python} ResidencyByArchetype.support_gen_str`, then `{python} ResidencyByArchetype.support_wait_str` reply |
@@ -1447,7 +1457,7 @@ class ResidencyByArchetype:
 
 : **Residency by archetype**: Payload fits use the unrounded KV pool of @tbl-vol3-kv-payload-fit without headroom or output allowance, so they exceed the block-rounded bounds computed earlier; resume times price restoring the full unshared session over the node's host links and sustained prefill rate from the paused-state comparison. {#tbl-vol3-kv-residency-archetype tbl-colwidths="[34,33,33]"}
 
-**Systems insight**: Prefix sharing yields asymmetric benefits across these two archetypes. Sharing the common prompt prefix expands the support agent's resident session capacity `{python} ResidencyByArchetype.s_gain_mult_str`, yet yields only a `{python} ResidencyByArchetype.r_gain_mult_str` expansion for the repair agent, because the shared prefix constitutes a far larger fraction of each support session's total context. Repair sessions recover a large sharing gain only when the scope widens to a common workspace, which raised the fit `{python} AgentCapacity.share_gain_mult_str` in the capacity notebook. While both workloads pay a similar residency tax, the optimal pause policy diverges based on who waits for the resume. The repair agent should migrate its state to host memory during tests, as the regime analysis of @fig-vol3-swapping-tradeoff recommends. It can fall back to dropping the state when host memory is tight, since even a full-session recomputation adds only `{python} ResidencyByArchetype.r_recompute_share_str` to a `{python} ResidencyByArchetype.r_cycle_str` turn cycle where an automated test harness waits. In contrast, the support agent should keep or move its state and avoid dropping it, because recomputation lands directly in front of an interactive user as added delay to the first token. For support workloads, keeping the `{python} ResidencyByArchetype.common_str`-token shared prefix resident across active peers cuts resume time by `{python} ResidencyByArchetype.s_priv_reduction_mult_str`, to about `{python} ResidencyByArchetype.s_priv_reload_str` by reload vs. `{python} ResidencyByArchetype.s_priv_recompute_str` by recompute for the remaining `{python} ResidencyByArchetype.s_private_str` tokens of private history. Rebuilding that private history is what the customer still waits for, so keeping or moving it, not enlarging the shared prefix, protects the first token.
+**Systems insight**: Prefix sharing yields asymmetric benefits across these two archetypes. Sharing the common prompt prefix expands the support agent's resident session capacity `{python} ResidencyByArchetype.s_gain_mult_str`, yet yields only a `{python} ResidencyByArchetype.r_gain_mult_str` expansion for the repair agent, because the shared prefix constitutes a far larger fraction of each support session's total context. Repair sessions recover a large sharing gain only when the scope widens to a common workspace and pre-fork history, which raised the fit `{python} AgentCapacity.share_gain_mult_str` in the capacity notebook. While both workloads pay a similar residency tax, the optimal pause policy diverges based on who waits for the resume. The repair agent should migrate its state to host memory during tests, as the regime analysis of @fig-vol3-swapping-tradeoff recommends. It can fall back to dropping the state when host memory is tight, since even a full-session recomputation adds only `{python} ResidencyByArchetype.r_recompute_share_pct_str` to a `{python} ResidencyByArchetype.r_cycle_str` turn cycle where an automated test harness waits. In contrast, the support agent should keep or move its state and avoid dropping it, because recomputation lands directly in front of an interactive user as added delay to the first token. For support workloads, keeping the `{python} ResidencyByArchetype.common_str`-token shared prefix resident across active peers cuts resume time by `{python} ResidencyByArchetype.s_priv_reduction_mult_str`, to about `{python} ResidencyByArchetype.s_priv_reload_str` by reload vs. `{python} ResidencyByArchetype.s_priv_recompute_str` by recompute for the remaining `{python} ResidencyByArchetype.s_private_str` tokens of private history. Rebuilding that private history is what the customer still waits for, so keeping or moving it, not enlarging the shared prefix, protects the first token.
 
 :::
 
@@ -1470,7 +1480,7 @@ Physical pool accounting provides only the static half of the operational pictur
 
 The definitive signature of memory thrashing is **cache churn**\index{Cache churn!definition}: the rapid cycle of evicting blocks only to reload or recompute them shortly thereafter.[^fn-thrashing-load-control] When cache churn coincides with degrading tail latency or falling completed work under sustained offered load, it signals that the aggregate working set of active trajectories has overrun physical memory capacity. Resolving this collapse requires adjusting admission policies, offload thresholds, or scheduling priorities. Because the memory occupancy threshold at which churn begins varies across allocators and workload compositions, operators must correlate physical pool states with queue dynamics rather than relying on a static utilization ceiling.
 
-Visibility into those pool states divides across the serving boundary. Client applications calling remote API endpoints observe only black-box latency and error codes, whereas infrastructure operators see the physical block states, page tables, and transfer telemetry needed to isolate the bottleneck. Coupling resident-fit bounds with telemetry across those block states lets operators see which KV blocks must stay pinned, which can be reclaimed or offloaded, and what restoration delay each choice adds to end-to-end execution.
+Visibility into those pool states divides across the serving boundary. Client applications calling remote API endpoints observe only black-box latency and error codes, whereas infrastructure operators see the physical block states, block tables, and transfer telemetry needed to isolate the bottleneck. Coupling resident-fit bounds with telemetry across those block states lets operators see which KV blocks must stay pinned, which can be reclaimed or offloaded, and what restoration delay each choice adds to end-to-end execution.
 
 [^fn-thrashing-load-control]: **Thrashing**: Multiprogrammed virtual-memory systems of the 1960s encountered this exact pathology: when the aggregate working sets of resident programs exceeded main memory, page faults forced continuous eviction of recently used pages, and processors spent their execution cycles servicing I/O rather than executing instructions [@denning1968thrashing]. The solution was explicit load control: restricting the multiprogramming level until the working sets of admitted programs fit comfortably in physical memory. In agentic KV cache serving, the corresponding remedy is admission control against the retained state of active trajectories, rather than tuning eviction algorithms to page faster. \index{Thrashing!KV churn}
 
@@ -1498,13 +1508,13 @@ Static model weights consume a fixed footprint allocated at initialization, leav
 ::: {.fallacy-pitfall}
 **Pitfall**: *Reserving every request's maximum context.*
 
-Allocating contiguous memory upfront for each request's worst-case context length severely throttles system throughput through internal fragmentation. When a serving system sizes every slot for a `{python} StaticReservation.s_max_str`-token cap while requests average a final length of only `{python} StaticReservation.mean_final_tokens_str` tokens, barely `{python} StaticReservation.efficiency_str` of the allocated memory actually holds valid attention state upon completion. Under this static reservation regime, the reference pool can admit only `{python} StaticReservation.reservations_str` concurrent sequences. In contrast, paged KV allocation dynamically allocates physical blocks on demand, giving the final-length snapshot estimate of approximately `{python} PagedWaste.fit_paged_str` over the same physical memory (@sec-vol3-kvcache-pagedattention). Systems should allocate memory blocks incrementally as tokens arrive during prefill and generation, reserving the output allowance the admission controller promises, as the capacity notebook does, rather than the full context cap.
+Allocating contiguous memory upfront for each request's worst-case context length severely throttles system throughput through internal fragmentation. When a serving system sizes every slot for a `{python} StaticReservation.s_max_str`-token cap while requests average a final length of only `{python} StaticReservation.mean_final_tokens_str` tokens, barely `{python} StaticReservation.efficiency_pct_str` of the allocated memory actually holds valid attention state upon completion. Under this static reservation regime, the reference pool can admit only `{python} StaticReservation.reservations_str` concurrent sequences. In contrast, paged KV allocation dynamically allocates physical blocks on demand, giving the final-length snapshot estimate of approximately `{python} PagedWaste.fit_paged_str` over the same physical memory (@sec-vol3-kvcache-pagedattention). Systems should allocate memory blocks incrementally as tokens arrive during prefill and generation, reserving the output allowance the admission controller promises, as the capacity notebook does, rather than the full context cap.
 :::
 
 ::: {.fallacy-pitfall}
 **Fallacy**: *Compatible cached attention state proves that its evidence is current.*
 
-Prefix caching operates strictly at the level of token identifiers and model configurations, without semantic awareness of environment state or external reality. On the reference node, a prefix match on the agent repair loop's `{python} PrefixHit.prefix_str`-token invariant prompt saves roughly `{python} PrefixHit.rebuild_str` of prefill computation per turn (@sec-vol3-kvcache-radix-tree). The inference engine achieves that speedup regardless of whether those cached tokens reflect stale diagnostics from revision 17 (r17) or up-to-date observations from the current repository source. Prefix match compatibility only confirms that the token sequence and attention architecture match bit-for-bit. Determining whether an earlier r17 failure supports a claim about revision 18 (r18) requires semantic validation in the agent harness before serializing the prompt. Updating the prompt with fresh r18 observations breaks prefix reuse at the first modified token and forfeits part of that computational saving. That forfeited saving is the correct price of grounding the next decision in current evidence (principle \ref{pri-vol3-source-authority}). Under that principle, no cached, staged, or derived copy supersedes the designated source for the claim it represents, which here is the repository at r18.
+Prefix caching operates strictly at the level of token identifiers and model configurations, without semantic awareness of environment state or external reality. On the reference node, a prefix match on a `{python} PrefixHit.prefix_str`-token invariant prompt, smaller than the shared zone of the r18 context, saves roughly `{python} PrefixHit.rebuild_str` of prefill computation per turn (@sec-vol3-kvcache-radix-tree). The inference engine achieves that speedup regardless of whether those cached tokens reflect stale diagnostics from revision 17 (r17) or up-to-date observations from the current repository source. Prefix match compatibility only confirms that the token sequence and attention architecture match bit-for-bit. Determining whether an earlier r17 failure supports a claim about revision 18 (r18) requires semantic validation in the agent harness before serializing the prompt. Updating the prompt with fresh r18 observations breaks prefix reuse at the first modified token and forfeits part of that computational saving. That forfeited saving is the correct price of grounding the next decision in current evidence (principle \ref{pri-vol3-source-authority}). Under that principle, no cached, staged, or derived copy supersedes the designated source for the claim it represents, which here is the repository at r18.
 :::
 
 ::: {.column-margin .margin-pointer}
@@ -1520,7 +1530,13 @@ Blindly offloading KV cache blocks to host memory whenever an agent pauses to ex
 ::: {.fallacy-pitfall}
 **Fallacy**: *A resident-fit count is a throughput guarantee.*
 
-Calculating how many concurrent request snapshots fit into physical accelerator memory establishes an instantaneous capacity limit, not a sustained throughput guarantee. The reference node fits `{python} AgentCapacity.fit_unshared_str` unshared repair trajectories in memory simultaneously. However, if those sessions hold their memory allocations across an idle `{python} AgentCapacity.wait_str` tool pause, the node sustains a maximum of only `{python} AgentCapacity.retained_rate_value_str` turns/s from memory alone. If the engine instead releases those memory slots during the pause, the memory-only throughput bound rises to `{python} AgentCapacity.released_rate_value_str` turns/s (notebook \ref{nbk-05-residency-tax}). Memory fit dictates maximum concurrency ($\MeanSlotOccupancy$), but Little's law ($\MeanSlotOccupancy = \ArrivalRate \MeanHoldTime$) dictates that arrival throughput ($\ArrivalRate$) is governed equally by mean residence time ($\MeanHoldTime$). When agent turns involve long execution pauses or queueing delays, residence time inflates and throughput collapses even though memory looks full. Occupancy stays high, but most of the resident state is idle, so the turn rate is low. Schedulers must validate admission against offered traffic distributions, burst arrivals, and latency targets rather than relying on static slot counts.
+Calculating how many concurrent request snapshots fit into physical accelerator memory establishes an instantaneous capacity limit, not a sustained throughput guarantee. The reference node fits `{python} AgentCapacity.fit_unshared_str` unshared repair trajectories in memory simultaneously. However, if those sessions hold their memory allocations across an idle `{python} AgentCapacity.wait_str` tool pause, the node sustains a maximum of only `{python} AgentCapacity.retained_rate_value_str` turns/s from memory alone. If the engine instead releases those memory slots during the pause, the memory-only throughput bound rises to `{python} AgentCapacity.released_rate_value_str` turns/s (notebook \ref{nbk-05-residency-tax}). Memory fit caps the mean occupancy ($\MeanSlotOccupancy$), but Little's law ($\MeanSlotOccupancy = \ArrivalRate \MeanHoldTime$) dictates that arrival throughput ($\ArrivalRate$) is governed equally by mean residence time ($\MeanHoldTime$). When agent turns involve long execution pauses or queueing delays, residence time inflates and throughput collapses even though memory looks full. Occupancy stays high, but most of the resident state is idle, so the turn rate is low. Schedulers must validate admission against offered traffic distributions, burst arrivals, and latency targets rather than relying on static slot counts.
+:::
+
+::: {.fallacy-pitfall}
+**Fallacy**: *Low perplexity validates KV token eviction or quantization.*
+
+Aggregate language-modeling perplexity averages across predictable prose tokens and can move very little even when an eviction heuristic drops a handful of low-attention tokens from earlier turns that change a task-critical prediction. To illustrate what low-attention eviction can break, consider a constructed failure mode on the `r18` connection-pool repair: a dormant constraint in the initial system prompt ("do not modify public lock signatures") or an exact commit hash read ten turns earlier can receive negligible attention across intermediate build-log turns. In that constructed failure mode, an attention-score evictor or sliding window that prunes those positions—or coarse KV quantization that perturbs their key vectors—can keep conversational perplexity near baseline while causing the final patch to violate the public interface or emit an invalid hash in its tool call (@sec-vol3-kvcache-intrasequence). Because lossy KV policies alter the model's forward pass rather than merely relocating exact blocks, they must be validated on end-to-end task acceptance and schema conformance across long-horizon trajectories rather than perplexity alone.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1531,7 +1547,7 @@ The KV cache is a hardware-bound optimization artifact, not a durable system of 
 
 ## Summary {#sec-vol3-kv-cache-summary}
 
-Retained KV attention state is a cache of intermediate computation. Like any cache, its cost has two parts, capacity and residency. Capacity is the bytes it occupies in high-bandwidth memory, which grow with the model's tensor geometry and the active sequence length. Allocation decides how many of those bytes do useful work, since coarse blocks strand bytes in internal fragmentation and branches that do not share a common prefix store it twice. Residency is how long a sequence holds those bytes. It is what turns capacity into throughput, because an agent blocked on a tool call still occupies accelerator memory, and every byte it holds is a byte another request cannot use. Every lossless memory management policy examined in this chapter (paged block tables, tree-based prefix eviction, offloading, and recomputation) trades memory footprint against recomputation work and scheduling delay. Cache mechanisms manage physical storage, but they cannot assess whether cached tokens remain semantically valid; context validity stays the responsibility of the agent harness and the context it supplies. @Tbl-vol3-kv-cache-key-equations summarizes the primary analytical relations used throughout this chapter to size, share, schedule, and reclaim key-value cache storage.
+Retained KV attention state is a cache of intermediate computation. Like any cache, its cost has two parts, capacity and residency. Capacity is the bytes it occupies in high-bandwidth memory, which grow with the model's tensor geometry and the active sequence length. Allocation decides how many of those bytes do useful work. Full-cap reservation strands bytes in internal fragmentation, fixed-size blocks shrink that slack to less than one block per sequence, and branches that do not share a common prefix store it twice. Residency is how long a sequence holds those bytes. It is what turns capacity into throughput, because an agent blocked on a tool call still occupies accelerator memory, and every byte it holds is a byte another request cannot use. Every lossless memory management policy examined in this chapter (paged block tables, tree-based prefix eviction, offloading, and recomputation) trades memory footprint against recomputation work and scheduling delay. Cache mechanisms manage physical storage, but they cannot assess whether cached tokens remain semantically valid; context validity stays the responsibility of the agent harness and the context it supplies. @Tbl-vol3-kv-cache-key-equations summarizes the primary analytical relations used throughout this chapter to size, share, schedule, and reclaim key-value cache storage.
 
 | **Equation**                                                                                                                                                                                                                                            | **What it bounds or decides**                                                                                                   | **Where derived**                  |
 |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------|
@@ -1553,7 +1569,7 @@ Retained KV attention state is a cache of intermediate computation. Like any cac
 * **Retained length is the capacity knob**: With model weights occupying a static allocation, resident capacity scales inversely with retained sequence length, falling from `{python} KvGeometry.conc_short_str` sequences at `{python} KvGeometry.ctx_short_str` tokens down to `{python} KvGeometry.conc_long_str` sequences at `{python} KvGeometry.ctx_long_str` tokens on the reference node. A context length that easily satisfies the model architecture's maximum context window can still quickly exhaust the serving node's physical memory pool.
 * **Physical blocks, not logical references, consume capacity**: Paged attention rounds private sequence state up to fixed-size blocks, whereas identical prefix sequences share physical blocks through reference counting. Reclaiming a finished trajectory frees only those physical blocks whose reference count drops to zero, ensuring active sequences and asynchronous transfer operations remain protected.
 * **Prefix reuse requires both structural compatibility and memory availability**: Matching token prefixes permit KV cache reuse only when the corresponding physical blocks remain resident and accessible under tenant-isolation rules. A cache hit guarantees neither the freshness of underlying external data nor the semantic validity of the trajectory; preserving cache affinity must never prevent an agent harness from invalidating stale context.
-* **Retention policies and compute schedulers manage complementary resources**: Chunked prefill schedules incoming prompt tokens alongside active decodes to prevent high latency spikes during token generation. Similarly, each way of handling a paused agent trajectory (retaining its blocks in accelerator memory, offloading them to host RAM or secondary storage, or recomputing them on demand) exchanges memory footprint for interconnect bandwidth and resumption latency. The optimal strategy depends on the link bandwidth and the expected wait duration.
+* **Retention policies and compute schedulers manage complementary resources**: Chunked prefill schedules incoming prompt tokens alongside active decodes to prevent high latency spikes during token generation. Similarly, each way of handling a paused agent trajectory (retaining its blocks in accelerator memory, offloading them to host RAM or secondary storage, or recomputing them on demand) exchanges memory footprint for interconnect bandwidth and resumption latency. The optimal strategy depends on whether other requests contend for the freed memory, how the expected wait compares with the round-trip transfer time that the link bandwidth sets, and who waits on the resume.
 * **Idle tool waits impose a severe residency tax on throughput**: Static resident-fit bounds govern instantaneous occupancy rather than sustained request throughput. Holding physical cache blocks resident while an agent waits on external tools or human feedback depresses sustainable turn throughput by the residency tax factor $1 + \ToolTime/\ModelTime$. Production admission and eviction policies must therefore optimize for end-to-end task completion rates and tail latency rather than raw accelerator memory utilization.
 * **Lossy KV approximations alter the computation and require task validation**: Quantizing KV tensors or evicting tokens within an active sequence shrinks memory occupancy without waiting for a tool pause, unlike lossless block reclamation and offloading. Because dormant constraints, exact identifiers, and schema delimiters can stay quiet for many turns before deciding the final step, any lossy cache policy must be validated against end-to-end task acceptance rather than aggregate perplexity.
 
@@ -1603,6 +1619,7 @@ Unless a problem states otherwise, use the hypothetical reference deployment in 
 (a) Compute $\KvCacheBytesPerToken$ from @eq-mem-token, the payload $\KvCacheMemory$ of one session, and the resident-fit bound in the pool.
 (b) A multi-head variant of the same model stores 64 key-value heads per layer instead of 8. Compute its fit, and explain why no allocator policy can recover the difference.
 (c) Two proposals would meet the target: storing KV at one byte per element, or having the harness cap retained context. Find the longest retained length that meets the target at two bytes per element. Then argue which proposal to try first and what evidence each must produce before it ships.
+(d) A third proposal keeps two bytes per element but applies an attention-sink sliding window that retains the first 64 tokens and the most recent 8,192 tokens of each 16,384-token session. Check whether this policy meets the 200-session resident-fit target, and explain why an `r18` repair trajectory can still fail even if aggregate perplexity stays unchanged, naming two classes of prompt tokens vulnerable to eviction.
 
 **2. When paging pays (Basic).** Static reservation sizes every request for a cap of 8,192 tokens. The request population's mean final length is 3,072 tokens.
 

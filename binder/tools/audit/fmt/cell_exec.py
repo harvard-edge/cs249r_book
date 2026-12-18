@@ -1,7 +1,39 @@
 """Headless execution helpers for audit scripts that eval Quarto python cells."""
 from __future__ import annotations
 import os
+import re
 from typing import Any
+
+_FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+_LITERAL_SPAN = re.compile(r"(?<!`)(`{2,})(?!`).*?(?<!`)\1(?!`)")
+
+
+def qmd_blocks(lines):
+    """Yield (kind, source line, text) for prose lines and executable Python cells.
+
+    Match the opening fence character and length so examples that quote a
+    shorter Python fence remain literal. Keep source coordinates for findings.
+    """
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        start = i + 1
+        i += 1
+        opening = _FENCE.match(line)
+        if not opening:
+            yield "prose", start, _LITERAL_SPAN.sub(lambda m: " " * len(m[0]), line)
+            continue
+        fence, indent = opening["fence"], opening["indent"]
+        close = re.compile(r"^[ \t]*" + fence[0] + "{" + str(len(fence)) + r",}[ \t]*$")
+        body_start = i
+        while i < len(lines) and not close.fullmatch(lines[i]):
+            i += 1
+        if opening["info"].strip() == "{python}":
+            if i == len(lines):
+                raise ValueError(f"Unclosed Python cell at line {start}")
+            yield "python", start, "\n".join(line.removeprefix(indent) for line in lines[body_start:i])
+        i += 1
+
 
 def setup_headless_matplotlib() -> None:
     """Force the non-interactive Agg backend and turn ``plt.show`` into a no-op.

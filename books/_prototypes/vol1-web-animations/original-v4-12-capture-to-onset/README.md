@@ -2,9 +2,9 @@
 
 Accumulate the original interval bars and corresponding travel while keeping observation age, dispatch allocation, and admission-relative lease clocks distinct.
 
-Original timing/travel strip, exact canonical interval endpoints at the chosen aisle speed. Dispatch allocation is unqualified; constant-speed travel maps the pre-onset budget only. Base icon follows the original travel row; icon size is schematic.
+Time starts at the last clear-frame exposure. The next renewal stalls. The dispatch-to-admission allocation is illustrative. Constant-speed travel ends at brake onset; the base icon is schematic.
 
-Guard: Lease starts at admission, observation age starts at capture, and dispatch-to-admission belongs to neither. Time is not double-counted. No motion after brake onset is simulated.
+Guard: The observation clock starts at exposure of the last clear frame. Its age at dispatch, the separate dispatch-to-admission interval, and the admission-relative lease each enter the elapsed time once. The following renewal stalls. The trajectory ends at brake onset.
 
 The chapter fixture retains the actual original chapter theme, prose, caption, and artwork. The shared player toolbar keeps playback and a concise state cue near the mechanism on a phone.
 

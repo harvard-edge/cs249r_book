@@ -6,7 +6,7 @@ const spec = {
   "asset": "retrieval_access_control_prefilter.svg",
   "question": "Why can eligible neighbors stay unreachable after access filtering?",
   "scope": "Filtered proximity-graph retrieval under an access-control mask (panel A, 3 left-side and 3 right-side eligible nodes separated by a masked bridge) compared against all 3 responses in panel B: partitioning separate sub-indexes by scope (scope X vs. scope Y), seeding an extra eligible entry point, or running an exact scan over the 5 displayed eligible nodes.",
-  "purpose": "Exhaust the permitted walk without crossing masked bridges, then show how an eligible seed or direct scoring changes reachability without broadening authority.",
+  "purpose": "Follow the greedy walk to its local minimum, then compare remedies that keep the same caller permissions.",
   "guard": "Access permission and graph reachability are distinct. Masked links remain unavailable in every state. The right-hand sketches are alternative responses, not the same graph physically transforming. Exact scanning covers its eligible candidate set but does not remove authorization checks or establish a universal performance benefit.",
   "slots": {
     "stall": {
@@ -38,7 +38,7 @@ const spec = {
   "fields": [
     "Permission",
     "Masked objects",
-    "Original frontier",
+    "Original greedy walk",
     "Remedy",
     "Candidate coverage"
   ],
@@ -59,19 +59,19 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At entry",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [],
             "remedy": "partition by scope",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": []
           },
           "camera": [
             180,
@@ -91,24 +91,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At first eligible neighbor",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [
+            "remedy": "partition by scope",
+            "examined_remedy": [],
+            "query_moved": false,
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": [
               [
                 120,
                 124
               ]
-            ],
-            "remedy": "partition by scope",
-            "examined_remedy": [],
-            "query_moved": false,
-            "similarity_ranking_invented": false
+            ]
           },
           "camera": [
             180,
@@ -139,10 +139,10 @@ const spec = {
           }
         },
         {
-          "label": "Exhaust the reachable eligible frontier",
-          "description": "The walk visits the remaining 2 left-side eligible neighbors (all 3 left-side eligible nodes now ringed in blue), and the frontier stalls at the masked bridge. The 3 eligible nodes near query q remain unreachable from the original entry.",
+          "label": "Stop at the local minimum",
+          "description": "At the circled node, the greedy walk has no eligible hop closer to q. The lower nodes on the left belong to the same connected component, but reaching them would first take the walk farther from q. The mask cuts every path to the eligible nodes on the right.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "eligible near q, still unreachable",
             "extra": "extra entry",
             "score": "score all"
@@ -150,32 +150,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "partition by scope",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             180,
@@ -187,45 +179,17 @@ const spec = {
               "y": 124,
               "color": "#0284c7",
               "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
-              "color": "#0284c7",
-              "r": 11
             }
           ],
-          "motion": {
-            "label": "walk",
-            "route": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
-            "role": "memory",
-            "lock_camera": true
-          }
+          "fade": [
+            "stall"
+          ]
         },
         {
           "label": "Select the caller scope partition",
           "description": "In panel B (top sketch, Partition by scope), building separate sub-indexes per scope routes the caller directly into the dedicated scope X partition (3 green eligible nodes) while scope Y remains isolated.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "score all"
@@ -233,28 +197,13 @@ const spec = {
           "values": [
             "Unchanged caller scope (scope X)",
             "Excluded from scope X index",
-            "Exhausted in A",
+            "Stalled at local minimum",
             "Partition by scope",
             "Entering dedicated scope X graph"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "partition by scope",
             "examined_remedy": [
               [
@@ -263,7 +212,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -273,18 +229,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -313,9 +257,9 @@ const spec = {
         },
         {
           "label": "Traverse the unmasked scope X edge",
-          "description": "Because every edge inside the scope X sub-index was built exclusively among scope X documents, the greedy walk hops cleanly to the second of the 3 scope X nodes without masked-bridge disconnects.",
+          "description": "The scope X index contains edges between eligible documents. Following the displayed edge reaches the next candidate without traversing a masked bridge.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "score all"
@@ -323,28 +267,13 @@ const spec = {
           "values": [
             "Unchanged caller scope (scope X)",
             "Excluded from scope X index",
-            "Exhausted in A",
+            "Stalled at local minimum",
             "Partition by scope",
             "2 / 3 scope X nodes examined"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "partition by scope",
             "examined_remedy": [
               [
@@ -357,7 +286,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -367,18 +303,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -415,7 +339,7 @@ const spec = {
           "label": "Complete the scope X partition walk",
           "description": "One more hop inside scope X reaches the third of the 3 scope X nodes while the 3 gray scope Y nodes in the adjacent box are never touched.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "score all"
@@ -423,28 +347,13 @@ const spec = {
           "values": [
             "Unchanged caller scope (scope X)",
             "Excluded from scope X index",
-            "Exhausted in A",
+            "Stalled at local minimum",
             "Partition by scope",
             "All 3 scope X nodes reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "partition by scope",
             "examined_remedy": [
               [
@@ -461,7 +370,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -471,18 +387,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -525,7 +429,7 @@ const spec = {
           "label": "Return candidates without relaxing permission",
           "description": "Partitioning by scope restores graph connectivity within scope X (all 3 scope X nodes reachable) at the storage cost of maintaining per-scope sub-indexes, without relaxing scope Y isolation.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "score all"
@@ -533,28 +437,13 @@ const spec = {
           "values": [
             "Unchanged caller scope (scope X)",
             "Never traversed",
-            "Exhausted in A",
+            "Stalled at local minimum",
             "Partition by scope",
             "3 / 3 scope X candidates returned"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "partition by scope",
             "examined_remedy": [
               [
@@ -571,7 +460,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -581,18 +477,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -634,19 +518,19 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At entry",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [],
             "remedy": "extra entry",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": []
           },
           "camera": [
             180,
@@ -666,24 +550,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At first eligible neighbor",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [
+            "remedy": "extra entry",
+            "examined_remedy": [],
+            "query_moved": false,
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": [
               [
                 120,
                 124
               ]
-            ],
-            "remedy": "extra entry",
-            "examined_remedy": [],
-            "query_moved": false,
-            "similarity_ranking_invented": false
+            ]
           },
           "camera": [
             180,
@@ -714,10 +598,10 @@ const spec = {
           }
         },
         {
-          "label": "Exhaust the reachable eligible frontier",
-          "description": "The walk visits the remaining 2 left-side eligible neighbors (all 3 left-side eligible nodes now ringed in blue), and the frontier stalls at the masked bridge. The 3 eligible nodes near query q remain unreachable from the original entry.",
+          "label": "Stop at the local minimum",
+          "description": "At the circled node, the greedy walk has no eligible hop closer to q. The lower nodes on the left belong to the same connected component, but reaching them would first take the walk farther from q. The mask cuts every path to the eligible nodes on the right.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "eligible near q, still unreachable",
             "extra": "extra entry",
             "score": "score all"
@@ -725,32 +609,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "extra entry",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             180,
@@ -762,45 +638,17 @@ const spec = {
               "y": 124,
               "color": "#0284c7",
               "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
-              "color": "#0284c7",
-              "r": 11
             }
           ],
-          "motion": {
-            "label": "walk",
-            "route": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
-            "role": "memory",
-            "lock_camera": true
-          }
+          "fade": [
+            "stall"
+          ]
         },
         {
           "label": "Seed the disconnected eligible region",
           "description": "In panel B (middle sketch), seeding 1 extra eligible entry point inside the right-side permitted component reaches the first of the 3 disconnected eligible nodes near query q without crossing any masked bridge.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra eligible entry",
             "score": "score all"
@@ -808,28 +656,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Extra eligible entry",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "extra entry",
             "examined_remedy": [
               [
@@ -838,7 +671,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             600,
@@ -848,18 +688,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -890,7 +718,7 @@ const spec = {
           "label": "Traverse inside the eligible region",
           "description": "From that seeded node, the walk follows an unmasked edge inside the right-side component to reach the second of the 3 eligible nodes near query q under the same caller scope.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra eligible entry",
             "score": "score all"
@@ -898,28 +726,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Extra eligible entry",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "extra entry",
             "examined_remedy": [
               [
@@ -932,7 +745,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             600,
@@ -942,18 +762,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -988,9 +796,9 @@ const spec = {
         },
         {
           "label": "Reach the remaining eligible candidate",
-          "description": "One more hop along an eligible edge reaches the third of the 3 right-side eligible nodes near query q. All 6 eligible nodes across both components are now examined.",
+          "description": "From the extra entry point, the traversal can reach all three candidates in this permitted component. The original entry in panel A could reach none of these candidates.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra eligible entry",
             "score": "score all"
@@ -998,28 +806,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Extra eligible entry",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "extra entry",
             "examined_remedy": [
               [
@@ -1036,7 +829,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             600,
@@ -1046,18 +846,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1100,7 +888,7 @@ const spec = {
           "label": "Return candidates without relaxing permission",
           "description": "Candidate retrieval finishes using only permitted nodes within the original caller scope. Neither extra entry points nor exact eligible scans grant access to masked objects.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "3 / 3 eligible returned",
             "score": "score all"
@@ -1108,28 +896,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Extra eligible entry",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "extra entry",
             "examined_remedy": [
               [
@@ -1146,7 +919,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             600,
@@ -1156,18 +936,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1187,24 +955,6 @@ const spec = {
               "x": 664,
               "y": 226,
               "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 426,
-              "y": 128,
-              "color": "#16a34a",
-              "r": 11
-            },
-            {
-              "x": 462,
-              "y": 114,
-              "color": "#16a34a",
-              "r": 11
-            },
-            {
-              "x": 498,
-              "y": 130,
-              "color": "#16a34a",
               "r": 11
             }
           ]
@@ -1227,19 +977,19 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At entry",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [],
             "remedy": "exact scan",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": []
           },
           "camera": [
             180,
@@ -1259,24 +1009,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Not exhausted",
+            "At first eligible neighbor",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": false,
-            "reachable_left": [
+            "remedy": "exact scan",
+            "examined_remedy": [],
+            "query_moved": false,
+            "similarity_ranking_invented": false,
+            "greedy_stalled": false,
+            "visited_left": [
               [
                 120,
                 124
               ]
-            ],
-            "remedy": "exact scan",
-            "examined_remedy": [],
-            "query_moved": false,
-            "similarity_ranking_invented": false
+            ]
           },
           "camera": [
             180,
@@ -1307,10 +1057,10 @@ const spec = {
           }
         },
         {
-          "label": "Exhaust the reachable eligible frontier",
-          "description": "The walk visits the remaining 2 left-side eligible neighbors (all 3 left-side eligible nodes now ringed in blue), and the frontier stalls at the masked bridge. The 3 eligible nodes near query q remain unreachable from the original entry.",
+          "label": "Stop at the local minimum",
+          "description": "At the circled node, the greedy walk has no eligible hop closer to q. The lower nodes on the left belong to the same connected component, but reaching them would first take the walk farther from q. The mask cuts every path to the eligible nodes on the right.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "eligible near q, still unreachable",
             "extra": "extra entry",
             "score": "score all"
@@ -1318,32 +1068,24 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Original walk",
             "Near-q eligible nodes disconnected"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "exact scan",
             "examined_remedy": [],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             180,
@@ -1355,45 +1097,17 @@ const spec = {
               "y": 124,
               "color": "#0284c7",
               "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
-              "color": "#0284c7",
-              "r": 11
             }
           ],
-          "motion": {
-            "label": "walk",
-            "route": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
-            "role": "memory",
-            "lock_camera": true
-          }
+          "fade": [
+            "stall"
+          ]
         },
         {
           "label": "Switch to an exact eligible scan",
           "description": "In panel B (bottom sketch), when the filtered graph is small or heavily fragmented, retrieval switches to an exact scan of the eligible set and scores the first of 5 displayed eligible candidates directly against query q.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "scoring eligible"
@@ -1401,28 +1115,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Exact eligible scan",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "exact scan",
             "examined_remedy": [
               [
@@ -1431,7 +1130,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -1441,18 +1147,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1487,7 +1181,7 @@ const spec = {
           "label": "Score eligible candidates directly",
           "description": "Direct scoring evaluates 2 more eligible candidates (3 of 5 displayed eligible nodes scored) without relying on graph edges or crossing masked bridge nodes.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "scoring eligible"
@@ -1495,28 +1189,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Exact eligible scan",
             "Permitted candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "exact scan",
             "examined_remedy": [
               [
@@ -1533,7 +1212,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -1543,18 +1229,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1601,7 +1275,7 @@ const spec = {
           "label": "Complete eligible scoring",
           "description": "The exact scan finishes scoring all 5 displayed eligible candidates directly against query q, ensuring that zero eligible candidates are missed due to graph disconnection.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
             "score": "all scored"
@@ -1609,28 +1283,13 @@ const spec = {
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Exact eligible scan",
             "Displayed eligible set scored"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "exact scan",
             "examined_remedy": [
               [
@@ -1655,7 +1314,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -1665,18 +1331,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1735,36 +1389,21 @@ const spec = {
           "label": "Return candidates without relaxing permission",
           "description": "Candidate retrieval finishes using only permitted nodes within the original caller scope. Neither extra entry points nor exact eligible scans grant access to masked objects.",
           "text": {
-            "stall": "frontier stalled",
+            "stall": "stalls here",
             "reach": "A: original reachability failure retained",
             "extra": "extra entry",
-            "score": "5 / 5 eligible returned"
+            "score": "5 / 5 scored"
           },
           "values": [
             "Unchanged caller scope",
             "Never traversed",
-            "Exhausted",
+            "Stalled at local minimum",
             "Exact eligible scan",
             "Displayed eligible set scored"
           ],
           "facts": {
             "masked_traversed": false,
             "permission_scope_unchanged": true,
-            "frontier_exhausted": true,
-            "reachable_left": [
-              [
-                120,
-                124
-              ],
-              [
-                90,
-                230
-              ],
-              [
-                70,
-                320
-              ]
-            ],
             "remedy": "exact scan",
             "examined_remedy": [
               [
@@ -1789,7 +1428,14 @@ const spec = {
               ]
             ],
             "query_moved": false,
-            "similarity_ranking_invented": false
+            "similarity_ranking_invented": false,
+            "greedy_stalled": true,
+            "visited_left": [
+              [
+                120,
+                124
+              ]
+            ]
           },
           "camera": [
             535,
@@ -1799,18 +1445,6 @@ const spec = {
             {
               "x": 120,
               "y": 124,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 90,
-              "y": 230,
-              "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 70,
-              "y": 320,
               "color": "#0284c7",
               "r": 11
             },
@@ -1842,24 +1476,6 @@ const spec = {
               "x": 660,
               "y": 330,
               "color": "#0284c7",
-              "r": 11
-            },
-            {
-              "x": 426,
-              "y": 128,
-              "color": "#16a34a",
-              "r": 11
-            },
-            {
-              "x": 462,
-              "y": 114,
-              "color": "#16a34a",
-              "r": 11
-            },
-            {
-              "x": 498,
-              "y": 130,
-              "color": "#16a34a",
               "r": 11
             }
           ]
@@ -1913,7 +1529,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Trace why a scope mask stalls greedy graph traversal after 3 left-side nodes and compare scope partitioning, extra entry points, and exact eligible scans.',scope:spec.scope,viewControls:choice,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow the greedy walk to the circled local minimum, then compare scope partitioning, an extra entry point, and an exact scan.',scope:spec.scope,viewControls:choice,steps,render,transition});
  const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

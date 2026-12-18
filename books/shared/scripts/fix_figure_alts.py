@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair Volume IV rendered image descriptions and the logo-only home link.
+"""Repair rendered image descriptions, lightbox titles and the logo-only home link.
 
 Some Quarto figure floats place ``fig-alt`` on a surrounding ``div`` while
 leaving its only ``img`` without alternate text. This pass changes only the
@@ -9,8 +9,9 @@ affected opening tags, preserving the rest of the rendered HTML verbatim.
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import dataclass, field
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -56,6 +57,7 @@ class _FigureAltParser(HTMLParser):
         self.div_depth = 0
         self.figures: list[_Figure] = []
         self.edits: list[tuple[int, int, str]] = []
+        self.titles_shortened = 0
         self.transferred = 0
         self.wrappers_cleaned = 0
         self.fallback_labeled = 0
@@ -74,6 +76,19 @@ class _FigureAltParser(HTMLParser):
                 for figure in self.figures:
                     figure.nested_figure = True
                 self.figures.append(_Figure(self.div_depth, start, raw))
+        elif tag == "a" and "lightbox" in (dict(attrs).get("class") or "").split():
+            # A lightbox title is plain text. Quarto copies the entire caption
+            # into it without math delimiters. Keep the readable heading here
+            # and leave the typeset caption and the image description intact.
+            title = _attribute(raw, "title")
+            if title:
+                text = unescape(title[2])
+                heading = re.match(r"^(Figure\s+[\w.-]+):\s*([^:]+):", text)
+                if heading and re.search(r"\\[A-Za-z]+", text):
+                    label = heading[1] if "\\" in heading[2] else f"{heading[1]}: {heading[2]}"
+                    self.edits.append((start + title[0], start + title[1],
+                                       f' title="{escape(label)}"'))
+                    self.titles_shortened += 1
         elif tag == "img":
             for figure in self.figures:
                 figure.images.append((start, raw))
@@ -141,6 +156,7 @@ def repair_figure_alts(source: str) -> tuple[str, dict[str, int]]:
     for start, end, replacement in sorted(parser.edits, reverse=True):
         output = output[:start] + replacement + output[end:]
     return output, {
+        "titles_shortened": parser.titles_shortened,
         "transferred": parser.transferred,
         "wrappers_cleaned": parser.wrappers_cleaned,
         "fallback_labeled": parser.fallback_labeled,
@@ -241,15 +257,17 @@ def repair_file(path: Path) -> dict[str, int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", nargs="?", type=Path,
-                        default=Path(__file__).resolve().parents[2]
-                        / "_build" / "html-vol4")
+                        default=os.environ.get("QUARTO_PROJECT_OUTPUT_DIR")
+                        or Path(__file__).resolve().parents[2] / "_build" / "html-vol4")
     args = parser.parse_args()
-    totals = {"transferred": 0, "wrappers_cleaned": 0,
+    if not args.build_dir.is_dir():
+        parser.error(f"build directory not found: {args.build_dir}")
+    totals = {"titles_shortened": 0, "transferred": 0, "wrappers_cleaned": 0,
               "fallback_labeled": 0, "navbar_links_labeled": 0}
     files_changed = 0
     for path in sorted(args.build_dir.rglob("*.html")):
         counts = repair_file(path)
-        if counts["wrappers_cleaned"] or counts["navbar_links_labeled"]:
+        if any(counts.values()):
             files_changed += 1
         for key in totals:
             totals[key] += counts[key]
@@ -257,6 +275,7 @@ def main() -> None:
           f"{totals['wrappers_cleaned']} wrapper alt(s) removed "
           f"in {files_changed} file(s); "
           f"{totals['fallback_labeled']} unusual float(s) retained an aria-label; "
+          f"{totals['titles_shortened']} lightbox title(s) shortened; "
           f"{totals['navbar_links_labeled']} logo home link(s) named.")
 
 

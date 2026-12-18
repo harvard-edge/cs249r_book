@@ -9,7 +9,7 @@ all: paper
 
 # ── Computed values and data figures (explicit, needs uv) ────
 # Runs against the in-repo mlsysim package (PYTHONPATH), never a pip install.
-# pytest, marimo, scipy, and ortools are only for the test-count step, which
+# pytest, marimo, scipy, ortools, plotly, and numpydoc are only for the test-count step, which
 # collects tests/ (optional backends change the collected count).
 MLSYSIM_ROOT = ..
 UV_RUN = uv run --no-project --python 3.11 \

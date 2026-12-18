@@ -335,7 +335,7 @@ def radix():
 
 def hit():
     fig, ax = plt.subplots(figsize=(2.9, 1.3))
-    rows = [('Miss: rebuild', 168.6174117, C['compute'], '169 ms'), ('Hit: one pass', 5.268656716, C['memory'], '5 ms')]
+    rows = [('Prefix rebuild', 168.6174117, C['compute'], '169 ms'), ('Suffix weight floor', 5.268656716, C['memory'], '5 ms')]
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v, color=col, height=0.55)
@@ -345,7 +345,7 @@ def hit():
     ax.set_ylim(-0.6, 1.6)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Time for a 4,096-token prefix (ms)')
+    ax.set_xlabel('Modeled time (ms)')
     save(fig, 'hit_time')
     fig, ax = plt.subplots(figsize=(2.9, 1.3))
     sglang = [('LLaVA-Next-34B', 52.4, '52.4'), ('Vicuna-33B', 74.1, '74.1')]

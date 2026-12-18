@@ -4,7 +4,6 @@ import { findSimilarParagraphsNonBlocking } from '../../libs/agents/fuzzy_match.
 import {showPopover, cleanupPopovers} from '../../libs/utils/utils.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 import { SpacedRepetitionStorageHandler } from '../spaced_repetition/handlers/storage-handler.js';
-import { SERVERLESSSCORE } from '../../../configs/env_configs';
 
 
 let shadowEl;
@@ -147,7 +146,8 @@ export function createButtonGroup(shadowRoot) {
             thumbsDownButton.setAttribute('data-last-score', '-1');
             thumbsDownButton.classList.add('text-red-500');
             enableTooltip(thumbsDownButton, "Click again to remove negative rating", shadowEl);
-            showPopover(shadowEl, "Thanks for the feedback! We'll improve this question.", "success", 3000);
+            // The rating is saved with this chat in the browser; nothing is sent.
+            showPopover(shadowEl, "Marked as unhelpful. This rating stays in your browser.", "success", 3000);
         } else {
             thumbsDownButton.removeAttribute('data-last-score');
             thumbsDownButton.classList.remove('text-red-500');
@@ -156,47 +156,13 @@ export function createButtonGroup(shadowRoot) {
         }
 
         try {
-            const quizData = JSON.parse(quizForm.getAttribute('data-quiz') || '[]');
-            if (quizData.length === 0) return;
-            
-            const questionId = quizData[0].id;
-            const chapterId = quizForm.getAttribute('chapter-title');
-            const sectionId = quizForm.getAttribute('data-quiz-title');
-            
-            const difficultyElement = quizForm.closest('[data-difficulty]');
-            const difficultyMap = {
-                '0': 'beginner',
-                '1': 'intermediate',
-                '2': 'advanced',
-                '3': 'blooms-taxonomy'
-            };
-            const difficulty = difficultyElement ? 
-                difficultyMap[difficultyElement.getAttribute('data-difficulty')] || 'intermediate' : 
-                'intermediate';
-
-            // Submit score based on current state
-            await submitScore(questionId, isCurrentlyNegative, chapterId, sectionId, difficulty);
-            
-            // Wait for popover to be visible before cleaning up and saving
+            // Wait for the popover to be visible before cleaning up and saving.
             await new Promise(resolve => setTimeout(resolve, 2000));
-            
-            // Clean up popovers and save chat history after successful score submission
             cleanupPopovers(shadowEl);
             await saveIndexChatHistory();
-
         } catch (error) {
-            console.error('Failed to submit score:', error);
-            // Revert UI changes on error
-            if (!isCurrentlyNegative) {
-                thumbsDownButton.removeAttribute('data-last-score');
-                thumbsDownButton.classList.remove('text-red-500');
-                enableTooltip(thumbsDownButton, "Rate this question negatively", shadowEl);
-            } else {
-                thumbsDownButton.setAttribute('data-last-score', '-1');
-                thumbsDownButton.classList.add('text-red-500');
-                enableTooltip(thumbsDownButton, "Click again to remove negative rating", shadowEl);
-            }
-            showPopover(shadowEl, "Failed to update rating", "error", 3000);
+            console.error('Failed to save the rating:', error);
+            showPopover(shadowEl, "Could not save the rating in this browser", "error", 3000);
         }
         
         return false;
@@ -402,33 +368,6 @@ export function createButtonGroup(shadowRoot) {
 
 
     return buttonGroup;
-}
-
-async function submitScore(questionId, isPositive, chapterId, sectionId, difficulty) {
-    try {
-        const response = await fetch(SERVERLESSSCORE, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                chapterId,
-                sectionId,
-                questionId,
-                difficulty,
-                scoreChange: isPositive ? 1 : -1
-            })
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        return await response.json();
-    } catch (error) {
-        console.error('Error submitting score:', error);
-        throw error;
-    }
 }
 
 export function reinitializeButtonListeners(shadowRoot) {

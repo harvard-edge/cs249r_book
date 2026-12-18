@@ -1,9 +1,9 @@
 # escape=`
 # MLSysBook Windows Quarto Build Container (Windows Server 2022)
 # - PowerShell 7 via ZIP (no MSI)
-# - Quarto via Scoop (extras bucket)
+# - Quarto: latest stable via Scoop (r-bucket); overridable via QUARTO_VERSION build arg
 # - Python 3.13.1 + requirements
-# - Ghostscript + Inkscape (Scoop)
+# - Ghostscript + Poppler + Inkscape (Scoop)
 # - TeX Live (latest by default; overridable via TEXLIVE_VERSION build arg) + packages from tl_packages
 # - R 4.5.2 + packages via install_packages.R
 # - Verifications: versions, kpsewhich font files, TikZ smoke test
@@ -145,12 +145,22 @@ RUN Write-Host '=== STARTING SCOOP INSTALLATION ===' ; `
     Write-Host '✅ Scoop installation completed!'
 
 # ------------------------------------------------------------
-# PHASE 5: Install Quarto via r-bucket (pins exact version for llms-txt support)
+# PHASE 5: Install the latest stable Quarto via r-bucket
+# The container workflow passes QUARTO_VERSION, resolved from quarto.org's
+# latest-stable feed, so the Linux and Windows images install the same
+# release. Without the argument Scoop installs the newest r-bucket version.
 # ------------------------------------------------------------
+ARG QUARTO_VERSION=
 RUN Write-Host '=== STARTING QUARTO INSTALLATION ===' ; `
-    Write-Host 'Adding r-bucket for version-pinned Quarto...' ; `
+    Write-Host 'Adding r-bucket for Quarto...' ; `
     scoop bucket add r-bucket https://github.com/cderv/r-bucket ; `
-    scoop install r-bucket/quarto@1.9.27 ; `
+    if ($env:QUARTO_VERSION) { `
+        Write-Host "📦 Installing Quarto $env:QUARTO_VERSION (latest stable)" ; `
+        scoop install "r-bucket/quarto@$env:QUARTO_VERSION" ; `
+    } else { `
+        Write-Host '📦 Installing the newest Quarto in r-bucket' ; `
+        scoop install r-bucket/quarto ; `
+    } ; `
     if (-not (Get-Command quarto -ErrorAction SilentlyContinue)) { `
         Write-Host '❌ Quarto install failed: executable not found in PATH' ; `
         exit 1 ; `
@@ -158,6 +168,10 @@ RUN Write-Host '=== STARTING QUARTO INSTALLATION ===' ; `
     $qv = quarto --version ; `
     if ($LASTEXITCODE -ne 0) { `
         Write-Host "❌ Quarto install failed: version check exited $LASTEXITCODE" ; `
+        exit 1 ; `
+    } ; `
+    if ($env:QUARTO_VERSION -and ($qv.Trim() -ne $env:QUARTO_VERSION)) { `
+        Write-Host "❌ quarto --version reports $qv, expected $env:QUARTO_VERSION" ; `
         exit 1 ; `
     } ; `
     Write-Host "📦 Quarto installed: $qv" ; `
@@ -177,6 +191,15 @@ RUN Write-Host '=== STARTING GHOSTSCRIPT INSTALLATION ===' ; `
     Write-Host "Resolved Ghostscript: $($gsCmd.Source)" ; `
     Write-Host '📦 Ghostscript installed (runtime check deferred to final verification)' ; `
     Write-Host '✅ Ghostscript installation complete'
+
+# Poppler supplies pdftotext, which the rendered-PDF verification step
+# (./binder/binder check pdf --scope verify) requires. Linux gets it from poppler-utils.
+RUN scoop install main/poppler ; `
+    if (-not (Get-Command pdftotext -ErrorAction SilentlyContinue)) { `
+        Write-Host '❌ Poppler install failed: pdftotext shim not found in PATH' ; `
+        exit 1 ; `
+    } ; `
+    Write-Host "📦 Poppler installed: $((Get-Command pdftotext).Source)"
 
 # ------------------------------------------------------------
 # PHASE 7: Install Inkscape and rsvg-convert (required for SVG processing)

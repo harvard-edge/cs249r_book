@@ -28,25 +28,46 @@ __all__ = [
 
 
 class ServingResult(SolverResult):
-    """Result from ServingModel: LLM two-phase inference performance."""
+    """Latency and resident storage for one batch from ServingModel.solve.
+
+    Read ``feasible`` before using the latency estimates. The inherited
+    ``constraint_trace`` records memory checks and decode timing components.
+    """
 
     __module__ = "mlsysim.engine.results"
 
     feasible: bool
+    """True when target weights and batch KV fit on both devices, including draft weights and KV on the decode device when used. A failed check leaves the analytical times available."""
     ttft: Quantity
+    """Milliseconds to the first output token for the batch prompt. Sums prefill chunks and includes KV transfer when prefill and decode run on separate devices. Excludes queueing."""
     itl: Quantity
+    """Milliseconds between successive output tokens for each active request at the modeled context length. Speculative decoding reports time per expected emitted token."""
     kv_cache_size: Quantity
+    """GB of target-model KV across all requests at the full prompt length, including cached prefix tokens."""
     model_weights_size: Quantity
+    """GB of resident target-model weights at the selected precision, shared by the batch."""
     total_memory_required: Quantity
+    """GB required on the decode device for target weights and batch KV, including draft-model weights and KV when used."""
     memory_utilization: float
+    """Decode storage required divided by decode device capacity. A value above one exceeds that device’s modeled memory."""
     prompt_cache_hit_ratio: float = 0.0
+    """Fraction of prompt tokens supplied by the cached prefix in each request."""
     prefill_chunks: int = 1
+    """Number of serial chunks covering the uncached prompt tokens in each request."""
     prefill_chunk_time: Optional[Quantity] = None
+    """Milliseconds for the longest prefill chunk, including dispatch. None when chunking is disabled."""
     decode_stall_bound: Optional[Quantity] = None
+    """Longest single-chunk interference with ongoing decode, in milliseconds. None when chunking is disabled."""
 
 
 class ServingCapacityResult(SolverResult):
-    """Result from ServingCapacityModel: replica count for an inference SLA."""
+    """Replica count and latency for a request-rate and P99 target.
+
+    When ``feasible`` is true, ``required_replicas`` is the smallest count
+    meeting both targets. Otherwise it carries the search limit. Check this
+    flag before using the count to price a deployment. ``base_request_latency``
+    spans prefill through the last output token and excludes queueing.
+    """
 
     __module__ = "mlsysim.engine.results"
 
@@ -264,14 +285,14 @@ class PrefixRebuildResult(SolverResult):
 
     __module__ = "mlsysim.engine.results"
 
-    n_params: float
+    n_params: float  # total stored parameter count
     state: Quantity  # KV bytes of the prefix
-    linear_ops: Quantity  # 2 P S
-    attention_ops: Quantity  # 2 L d S^2 (causal)
+    linear_ops: Quantity  # 2 x active parameters x prefix tokens
+    attention_ops: Quantity  # causal QK and probability-times-value products
     sustained_rate: Quantity  # accelerators x peak x utilization
     rebuild_time: Quantity  # (linear + attention) / rate
     weight_read_time: Quantity  # weights / node bandwidth
-    suffix_ops_time: Quantity  # 2 P S_suffix / rate
+    suffix_ops_time: Quantity  # 2 x active parameters x suffix tokens / rate
     rebuild_over_hit: float  # rebuild time / max(weight read, suffix ops)
 
 
@@ -284,8 +305,8 @@ class ChunkedPrefillResult(SolverResult):
     monolithic_prefill: Quantity  # the whole prompt in one iteration
     monolithic_gap: Quantity  # decode step + monolithic prefill
     chunks: int
-    chunked_iteration: Quantity  # one chunk beside the decodes
-    chunked_done: Quantity  # chunks x iteration
+    chunked_iteration: Quantity  # longest actual chunk beside the decodes
+    chunked_done: Quantity  # summed time across all actual chunks
     gap_ratio: float  # monolithic gap / chunked iteration
 
 

@@ -30,7 +30,7 @@ measurement is the theme.
 
 ```bash
 python3 -m pytest labs/tests/test_static.py labs/tests/test_protocol.py labs/tests/test_widget.py labs/tests/test_engine.py -v -k proposed
-python3 -m pytest mlsysim/tests/test_same_bits_experiments.py -v
+python3 -m pytest mlsysim/tests/labs/test_same_bits_experiments.py -v
 marimo edit labs/proposed/lab_same_bits.py
 ```
 

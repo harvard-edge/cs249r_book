@@ -58,6 +58,11 @@ on:
         description: 'Type "PUBLISH" to confirm (safety check)'
         required: true
         default: ''
+      override_retirement:
+        description: 'Labs is retired (2026-11-24). Tick only to deliberately bring /labs/ back.'
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       description:
@@ -79,6 +84,10 @@ on:
       confirm:
         type: string
         required: true
+      override_retirement:
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -88,6 +97,25 @@ permissions:
 # only. The guard runs without holding the lock.
 
 jobs:
+  # Labs was retired on 2026-11-24 and /labs/ now redirects to the study
+  # sheets. Refuse to deploy unless the caller sets override_retirement, so a
+  # stray dispatch or a Publish All run cannot bring the retired site back.
+  retired:
+    name: '⛔ Labs is retired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # a single shell check
+    steps:
+      - name: Refuse unless retirement is overridden
+        env:
+          OVERRIDE: ${{ inputs.override_retirement }}
+        run: |
+          if [ "$OVERRIDE" != "true" ]; then
+            echo "::error::Labs was retired on 2026-11-24; /labs/ redirects to the study sheets."
+            echo "::error::Re-run with override_retirement=true only to bring /labs/ back on purpose."
+            exit 1
+          fi
+          echo "override_retirement=true: continuing with a deliberate Labs publish."
+
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -112,9 +140,10 @@ jobs:
 
   build-and-deploy:
     name: '🔮 Build & Deploy Labs'
-    needs: [guard, prepare]
+    needs: [retired, guard, prepare]
     if: inputs.confirm == 'PUBLISH'
     runs-on: ubuntu-latest
+    timeout-minutes: 25  # longest successful run 8.1 min over 16 runs (measured 2026-12-05)
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -137,6 +166,8 @@ jobs:
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release  # latest stable Quarto, resolved when the job runs
 
       - name: ✂️ Drop unreleased volumes
         run: |

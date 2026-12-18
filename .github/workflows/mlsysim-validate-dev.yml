@@ -38,6 +38,9 @@ on:
       # The docs site imports its look and feel from the shared layer.
       - 'shared/styles/**'
       - 'shared/config/**'
+      - 'shared/release/**'
+      - '.github/workflows/mlsysim-validate-dev.yml'
+      - '.github/workflows/mlsysim-preview-dev.yml'
   push:
     branches: [dev]
     paths:
@@ -45,6 +48,9 @@ on:
       # The docs site imports its look and feel from the shared layer.
       - 'shared/styles/**'
       - 'shared/config/**'
+      - 'shared/release/**'
+      - '.github/workflows/mlsysim-validate-dev.yml'
+      - '.github/workflows/mlsysim-preview-dev.yml'
 
 permissions:
   contents: read
@@ -68,6 +74,7 @@ jobs:
   test:
     name: '🧪 Run Tests'
     runs-on: ubuntu-latest
+    timeout-minutes: 20  # longest successful run 3.8 min over 40 runs (measured 2026-12-05)
 
     steps:
       - name: 📥 Checkout
@@ -83,6 +90,19 @@ jobs:
       - name: 🐍 Install dependencies
         working-directory: mlsysim
         run: pip install ".[dev,viz,labs]"
+
+      - name: Set up Node for the VS Code Workbench
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mlsysim/vscode-ext/package-lock.json
+
+      - name: Package the Workbench and test it in VS Code
+        working-directory: mlsysim/vscode-ext
+        run: |
+          npm ci
+          xvfb-run -a npm test
 
       - name: Check package lint and modeling documentation
         working-directory: mlsysim
@@ -108,9 +128,22 @@ jobs:
         working-directory: mlsysim
         run: PYTHONPATH=. python paper/scripts/validate_anchors.py
 
+      # Run every textbook Python cell headlessly against this mlsysim, so a
+      # solver change that breaks a chapter's check() guard fails here rather
+      # than only at book render time. Added 2026-12-10 after a mutation audit:
+      # a 1000x carbon-unit bug passed the whole unit suite and was caught only
+      # by the Vol II sustainable-AI chapter's guard. About a minute; book cells
+      # also import pandas and IPython.
+      - name: 📚 Run textbook calculation guards
+        run: |
+          pip install pandas ipython
+          MPLBACKEND=Agg python mlsysim/scripts/downstream_impact.py snapshot \
+            --package mlsysim --workers 4 --output "$RUNNER_TEMP/book-guards.json"
+
   build-site:
     name: '🔨 Build Docs Site'
     runs-on: ubuntu-latest
+    timeout-minutes: 65  # longest successful run 30.7 min over 69 runs (measured 2026-12-05)
 
     steps:
       - name: 📥 Checkout
@@ -123,6 +156,8 @@ jobs:
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release  # latest stable Quarto, resolved when the job runs
 
       - name: 🐍 Install dependencies
         working-directory: mlsysim

@@ -33,7 +33,7 @@ from ...core.units import ureg
 from ...physics.agents import calc_unchecked_success
 from ...physics.robotics.actuation import calc_quasistatic_spill_acceleration, calc_seam_acceleration_torque_jump
 from ...physics.robotics.actuation import calc_smoothstep_blend_window
-from ...physics.robotics.kinematics import calc_dls_joint_rate, calc_two_link_singular_values
+from ...physics.robotics.kinematics import _two_link_spectrum, calc_dls_joint_rate
 from ...physics.robotics.stopping import (
     calc_c2_stop_suffix,
     calc_scurve_max_permitted_velocity,
@@ -98,7 +98,9 @@ class TwoLinkJointRateModel(ForwardModel):
         -------
         TwoLinkJointRateResult
             Jacobian singular values in meters, joint rates in rad/s, realized motion fraction,
-            and rate-limit comparison flags. These flags do not certify reachability of an
+            and rate-limit flags comparing the largest joint component with the
+            common per-joint limit. The reported norm/sqrt(2) remains a lower
+            bound on that component. These flags do not certify reachability of an
             arbitrary trajectory.
 
         See Also
@@ -141,16 +143,16 @@ class TwoLinkJointRateModel(ForwardModel):
         >>> 0 < result.realized_fraction < 1
         True
         """
-        s_max, s_min = calc_two_link_singular_values(upper_arm, forearm, elbow_angle)
+        s_max, s_min, component = _two_link_spectrum(upper_arm, forearm, elbow_angle)
         norm = (tool_speed / s_min).to(1 / ureg.second).magnitude * _RAD_S
         one = norm / math.sqrt(2)
         damped, realized = calc_dls_joint_rate(tool_speed, s_min, damping)
         ceiling = (tool_speed / (2 * damping)).to(1 / ureg.second).magnitude * _RAD_S
         return TwoLinkJointRateResult(
             reach=(upper_arm + forearm).to(ureg.meter), sigma_max=s_max, sigma_min=s_min,
-            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=bool(one > joint_speed_limit),
+            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=bool(component * norm > joint_speed_limit),
             damped_joint_rate=damped.to(_RAD_S), realized_fraction=realized, damped_ceiling=ceiling,
-            damped_exceeds_joint_limit=bool(damped > joint_speed_limit),
+            damped_exceeds_joint_limit=bool(component * damped > joint_speed_limit),
         )
 
 
@@ -427,7 +429,8 @@ class JerkLimitedStopModel(ForwardModel):
             speed=speed, deceleration=a, jerk=j, jerk_plateau_speed=plateau,
             reaches_deceleration_bound=bool(speed >= plateau),
             braking_travel=braking, braking_time=(speed / a).to(_MS),
-            jerk_ramp_travel=increment, ramp_time=(a / j).to(_MS), ramp_delay=(a / (2 * j)).to(_MS),
+            jerk_ramp_travel=increment, ramp_time=min((a / j).to(_MS), t_stop / 2),
+            ramp_delay=(increment / speed).to(_MS),
             scurve_travel=stop, stop_time=t_stop,
             polynomial_distance=poly["distance"].to(_MM), polynomial_time=poly["duration"].to(_MS),
             delay=tau, delay_travel=delay_travel, stop_distance=(delay_travel + stop).to(_MM), overhead=overhead,
@@ -896,15 +899,19 @@ class ShoulderSwingModel(ForwardModel):
         move = calc_scurve_rest_to_rest_time(swing.to(ureg.radian), a, j)
         t_jerk = move["duration"].to(ureg.second)
         v_jerk = move["peak_velocity"].to(_RAD_S)
-        ramp = (am / j.magnitude) * ureg.second
+        # Each half has two ramps bracketing a constant-acceleration hold.
+        # A short swing never reaches the acceleration limit and has only four ramps.
+        reaches_plateau = bool(move["reaches_max_acceleration"])
+        ramp = a / j if reaches_plateau else t_jerk / 4
+        hold = t_jerk / 2 - 2 * ramp
         return ShoulderSwingResult(
             holding_torque=tau_g, holding_share=_ratio(tau_g, torque_limit), effective_inertia=j_eff,
             accel_up=a_up, accel_down=a_dn, binding_acceleration=a, bang_bang_time=t_opt.to(_MS),
             peak_speed=v_peak, switch_torque_step=step, switch_step_time=(step / torque_rate_limit).to(_MS),
             jerk_bound=j, jerk_limited_time=t_jerk.to(_MS), jerk_limited_peak_speed=v_jerk,
-            reaches_plateau=bool(move["reaches_max_acceleration"]), penalty=(t_jerk - t_opt).to(_MS),
+            reaches_plateau=reaches_plateau, penalty=(t_jerk - t_opt).to(_MS),
             penalty_share=_ratio(t_jerk - t_opt, t_opt), ramp_time=ramp.to(_MS),
-            hold_time=(t_jerk / 2 - ramp).to(_MS),
+            hold_time=hold.to(_MS),
             within_velocity_limit=bool(v_peak < velocity_limit and v_jerk < velocity_limit),
         )
 
@@ -944,7 +951,7 @@ class DynamicWindowModel(ForwardModel):
         -------
         DynamicWindowResult
             Reachable speed-window half-width and admissible speed in meters per second, plus
-            whether the admissible speed exceeds the drive rating.
+            whether the admissible speed reaches or exceeds the drive rating.
 
         Notes
         -----
@@ -979,7 +986,7 @@ class DynamicWindowModel(ForwardModel):
         v_ok = ((2 * clear_distance * deceleration) ** 0.5).to(ureg.meter / ureg.second)
         return DynamicWindowResult(
             half_width=(max_acceleration * window).to(ureg.meter / ureg.second),
-            admissible_speed=v_ok, admits_drive_limit=bool(v_ok > drive_limit),
+            admissible_speed=v_ok, admits_drive_limit=bool(v_ok >= drive_limit),
         )
 
 

@@ -24,6 +24,7 @@ class NotationRegistry:
     AcceleratorConsumptionRate: NotationSymbol  # batches per second the accelerator can consume, its compute rate divided by the operations per batch ($R_{\text{accel}}$) [batches/s]
     AcceleratorCount: NotationSymbol  # number of accelerators one job runs on ($N_{\text{GPU}}$)
     AcceleratorDataConsumptionRate: NotationSymbol  # rate at which one accelerator consumes training input data while computing at full speed ($R_{\text{consumption}}$) [bytes/s]
+    AcceleratorEffectiveHourlyPrice: NotationSymbol  # all-in hourly accelerator cost including energy and facility PUE overhead, or the equivalent cloud rental rate ($R_{\text{GPU/hr,eff}}$) [USD/h]
     AcceleratorGain: NotationSymbol  # speedup an optimization or accelerator gives the fraction of execution it applies to, in Amdahl's law ($G_{\text{accel}}$) [dimensionless]
     AcceleratorHourlyPrice: NotationSymbol  # price of one accelerator-hour, excluding energy ($R_{\text{GPU/hr}}$) [USD/h]
     AcceleratorMemoryBandwidth: NotationSymbol  # sustained rate at which bytes move between an accelerator's own memory, such as HBM, and its compute units ($\text{BW}_{\text{accelerator}}$) [bytes/s]
@@ -44,6 +45,7 @@ class NotationRegistry:
     AcceptedSampleCount: NotationSymbol  # number of accepted tasks among the independently sampled tasks of a single-run evaluation, the binomial count a confidence interval for acceptance is built from ($X$)
     AcceptedTaskMeanCost: NotationSymbol  # mean task-account cost of the accepted tasks in a settled cohort ($C_{\text{succ}}$) [USD]
     AcceptedTasks: NotationSymbol  # number of distinct tasks in a cohort accepted under the declared contract ($N_{\text{acc}}$)
+    AcceptedTrialCount: NotationSymbol  # number of assigned evaluation trials that pass the full verification standard within their resource budgets ($N_{\text{acc}}$)
     AcceptingStateSet: NotationSymbol  # set of accepting states of an output-constraint automaton, those at which a complete permitted string ends ($F$)
     AccessAttemptTime: NotationSymbol  # time at which a proposed access is checked against a capability grant ($t$) [s]
     AccountQueryDistribution: NotationSymbol  # empirical distribution of the queries one API account sends, over a chosen representation of inputs ($p_{\text{user}}$)
@@ -81,7 +83,6 @@ class NotationRegistry:
     ActivationMatrix: NotationSymbol  # activation matrix of one layer for a batch, one example per row ($\mathbf{A}$)
     ActivationMemory: NotationSymbol  # memory holding the intermediate activations a model keeps for the backward pass or between serving stages ($M_{\text{activations}}$) [bytes]
     ActivationPayloadSize: NotationSymbol  # bytes of one activation tensor, batch by sequence by hidden width, that each tensor-parallel AllReduce carries ($M_{\text{act}}$) [bytes]
-    ActivationStagingTime: NotationSymbol  # time to stage a validated plan for activation in the execution queue ($t_{\text{activate}}$) [s]
     ActivationVector: NotationSymbol  # activation vector of one layer for one example ($\mathbf{a}$)
     ActiveContactIndex: NotationSymbol  # position of one active contact among the robot's contacts ($k$)
     ActiveControlTorque: NotationSymbol  # active joint torque a contact controller applies, excluding its virtual damping term ($\mathbf{u}_{\text{active}}$) [N*m]
@@ -94,12 +95,13 @@ class NotationRegistry:
     ActiveTargetTokenCount: NotationSymbol  # number of token positions in one example that the loss mask selects as training targets ($N_{\text{active}}$)
     ActorAccelerationBound: NotationSymbol  # validated bound on the acceleration of one tracked actor ($a_{k,\max}$) [m/s^2]
     ActorBodyRadius: NotationSymbol  # declared radius of the envelope covering a tracked person, limbs and carried objects included ($r$) [m]
-    ActorUpdateDelayCount: NotationSymbol  # number of critic updates between successive actor and target-network updates in delayed policy updates ($d$)
+    ActorUpdateDelayCount: NotationSymbol  # number of critic updates between successive actor and target-network updates in delayed policy updates ($d_{\text{delay}}$)
     ActuatedJointAccelerations: NotationSymbol  # accelerations of the actuated joints of a floating-base robot, the joint block of its generalized accelerations ($\ddot{\mathbf{q}}_j$)
     ActuatedJointBiasForces: NotationSymbol  # actuated-joint block of the generalized bias forces of a floating-base robot ($\mathbf{h}_j$)
     ActuatedJointCoordinates: NotationSymbol  # actuated joint angles of a floating-base robot, the joint block of its generalized coordinates ($\mathbf{q}_j$)
+    ActuatedJointInertiaBlock: NotationSymbol  # actuated-joint subblock of a floating-base generalized inertia matrix ($\mathbf{M}_{jj}$) [varies]
     ActuationSelectionBaseBlock: NotationSymbol  # block of the actuation selection matrix belonging to the six floating-base coordinates, identically zero because the base is unactuated ($\mathbf{S}_b$) [dimensionless]
-    ActuationSelectionMatrix: NotationSymbol  # matrix that maps actuator torques onto the actuated joints of a floating-base robot, leaving the six base coordinates unactuated ($\mathbf{S}$) [dimensionless]
+    ActuationSelectionMatrix: NotationSymbol  # matrix selecting the actuated rows of a floating-base system, excluding the six unactuated base coordinates ($\mathbf{S}$) [dimensionless]
     ActuatorAxisCount: NotationSymbol  # number of actuator axes, each with its own drive, sharing one power bus or fieldbus ($N_{\text{axes}}$)
     ActuatorBiasEffort: NotationSymbol  # steady force or torque from gravity, friction or payload that an actuator must overcome before it can brake ($u_{\text{bias}}$) [varies]
     ActuatorCyclePeriod: NotationSymbol  # period of one burst-and-recovery cycle, on-time plus off-time ($t_{\text{cycle}}$) [s]
@@ -142,7 +144,6 @@ class NotationRegistry:
     AdmissionInclusivePrebrakeDelay: NotationSymbol  # pre-brake delay plus the dispatch-to-admission interval, the complete delay from capture to brake onset ($T_{\text{true}}$) [s]
     AdmissionRouteYield: NotationSymbol  # probability that a candidate record passes every admission predicate of its route, the product of the conditional pass probabilities ($Y$) [dimensionless]
     AdmittedAttemptCap: NotationSymbol  # largest number of admitted attempts a gate allows, a safety property that a finite history can violate ($N$)
-    AdmittedCommand: NotationSymbol  # command the permission path has admitted for one step and alone may write to the drives ($u$)
     AdmittedContactForce: NotationSymbol  # contact force admitted for one control interval, the smallest of the proposed force, the energy-limited force and the force cap ($F^*$) [N]
     AdmittedControlCommand: NotationSymbol  # control command the permission path applies to the actuators after admitting, clipping or replacing a policy proposal ($\mathbf{u}$)
     AdmittedSpeedCommand: NotationSymbol  # speed command the speed governor admits, the candidate speed clamped to the stopping-envelope ceiling ($v^*$) [m/s]
@@ -161,7 +162,7 @@ class NotationRegistry:
     AgeBlindTravel: NotationSymbol  # distance the base travels during the observation age, before the observation is dispatched ($\Delta x_{\text{blind}}$) [m]
     AgeCheckInstant: NotationSymbol  # current instant on the permission path's clock at which the age of evidence is checked ($t_{\text{curr}}$) [s]
     AggregateSlotWork: NotationSymbol  # total slot time a task-precedence graph needs, the sum of its vertex durations ($W$) [s]
-    AggregatedRecoveryDataset: NotationSymbol  # dataset that dataset aggregation grows each round with states the learner visited, each labeled with the expert's recovery action ($\mathcal{D}$)
+    AggregatedRecoveryDataset: NotationSymbol  # dataset that dataset aggregation grows each round with states the learner visited, each labeled with the expert's recovery action ($\mathcal{D}_{\text{agg}}$)
     AggregatedSurrogateLoss: NotationSymbol  # best-in-class surrogate imitation loss on the states the learner visited, aggregated over the rounds so far ($\epsilon_N$) [dimensionless]
     AggregationLearnedPolicy: NotationSymbol  # policy trained in a round of corrective dataset aggregation, one of the sequence the bound selects from ($\hat{\pi}$)
     AggregationLearnerStateDistribution: NotationSymbol  # distribution of states the policy learned in one round of dataset aggregation visits when it executes ($d_{\hat{\pi}_i}$)
@@ -207,7 +208,7 @@ class NotationRegistry:
     AnnualQueryVolume: NotationSymbol  # number of queries a deployed model serves in one year ($Q_{\text{annual}}$)
     AnonymitySetSize: NotationSymbol  # smallest number of records that share every quasi-identifier value in a k-anonymous release ($k_{\text{anon}}$)
     AntiWindupTrackingTimeConstant: NotationSymbol  # tracking time constant of back-calculation anti-windup, setting how fast the actuator mismatch discharges the integrator ($T_t$) [s]
-    AntialiasingFilterVariance: NotationSymbol  # isotropic variance added to a projected Gaussian covariance as a low-pass filter against aliasing ($s$) [pixels^2]
+    AntialiasingFilterVariance: NotationSymbol  # isotropic variance added to a projected Gaussian covariance as a low-pass filter against aliasing ($s_{\text{aa}}$) [pixels^2]
     ApiAccount: NotationSymbol  # user account of a model API whose query stream an extraction detector scores and whose quota it adjusts ($u$)
     ApparentContrast: NotationSymbol  # contrast of an object as seen through the atmosphere at a given range ($C$) [dimensionless]
     AppearanceRealityGap: NotationSymbol  # appearance component of the reality gap: discrepancy between rendered and real images, weighted by what the policy is sensitive to ($\Delta_{\text{vis}}$) [varies]
@@ -215,7 +216,6 @@ class NotationRegistry:
     AppliedLoadCycleCount: NotationSymbol  # number of load cycles a component has experienced at one load level, in a cumulative fatigue-damage sum ($n$)
     ApproachChannelCount: NotationSymbol  # number of approach channels, each a zone and activation condition with its own approach-speed ceiling ($K_a$)
     ApproachDirection: NotationSymbol  # unit vector along which the gripper approaches a grasp affordance ($\hat{\mathbf{a}}_{\text{approach}}$) [dimensionless]
-    ApproachPosition: NotationSymbol  # position of the end effector along its approach direction into a contact ($x$) [m]
     ApproachPredicate: NotationSymbol  # motion predicate that holds when the tool center point lies within the positional and angular tolerances of the pregrasp pose ($P_{\text{approach}}$)
     ApproachSpeed: NotationSymbol  # speed at which the gripper approaches the latch during a demonstration ($v_{\text{app}}$) [m/s]
     ApprovalCatchFraction: NotationSymbol  # share of the defective changes missed by the canary that a human approval gate before the pivot catches ($q$) [dimensionless]
@@ -264,11 +264,13 @@ class NotationRegistry:
     AttentionQueryMatrix: NotationSymbol  # matrix of query vectors, one row per token, in an attention layer ($\mathbf{Q}$)
     AttentionScoreEntry: NotationSymbol  # attention score of query i against key j, one entry of the score matrix ($S_{ij}$) [dimensionless]
     AttentionScoreMatrix: NotationSymbol  # matrix of attention scores, the scaled dot products of every query with every key before the softmax ($\mathbf{S}$)
+    AttentionScoreOperations: NotationSymbol  # floating-point operations in the query-key score matrix multiply of one attention layer ($O_{\text{QK}}$) [FLOP]
     AttentionScoreRow: NotationSymbol  # row of the attention score matrix for one query token, the logits its softmax normalizes ($\mathbf{S}_{i, \cdot}$)
     AttentionScoreSummand: NotationSymbol  # attention score of query i against key k, the term a softmax normalizing sum runs over ($S_{ik}$) [dimensionless]
     AttentionScoreTile: NotationSymbol  # block of attention scores between query tile i and key tile j, computed on chip in tiled attention ($\mathbf{S}_{ij}$)
     AttentionTileSize: NotationSymbol  # block tile size used in streaming or flash attention ($b_{\text{tile}}$)
     AttentionValuesMatrix: NotationSymbol  # matrix of value vectors, one row per token, that attention weights combine into the output ($\mathbf{V}$)
+    AttentionValuesOperations: NotationSymbol  # floating-point operations in the multiply of attention probabilities with the value matrix in one attention layer ($O_{\text{AV}}$) [FLOP]
     AttentionValuesProjectionMatrix: NotationSymbol  # learned matrix that projects token representations into values ($\mathbf{W}_{V}$)
     AttentionValuesSourceMatrix: NotationSymbol  # representations attention draws its values from, before a head-specific value projection ($\mathbf{X}_{V}$)
     AttentionValuesVector: NotationSymbol  # value vector of one token, one row of the value matrix ($\mathbf{v}$)
@@ -303,7 +305,7 @@ class NotationRegistry:
     BackwardEulerEigenvalue: NotationSymbol  # eigenvalue of the backward (implicit) Euler transition matrix ($\lambda_{\text{BE}}$) [dimensionless]
     BackwardEulerTransitionMatrix: NotationSymbol  # discrete-time transition matrix that backward (implicit) Euler integration produces, the inverse of identity minus the system matrix times the step ($\mathbf{A}_{\text{BE}}$)
     BackwardPassTime: NotationSymbol  # time of the full backward pass over all layers in one training step ($T_{\text{backward}}$) [s]
-    BackwardReachableTube: NotationSymbol  # set of states from which a worst-case disturbance can force the plant into failure before the horizon despite the best control ($\mathcal{R}$)
+    BackwardReachableTube: NotationSymbol  # set of states from which a worst-case disturbance can force the plant into failure before the horizon despite the best control ($\mathcal{R}_{\text{BRT}}$)
     BalanceDivergenceTime: NotationSymbol  # time constant over which an unrecovered lean of a balancing biped grows by a factor of e, the reciprocal of the pendulum natural frequency ($\tau_{\text{fall}}$) [s]
     BallRadius: NotationSymbol  # radius of a Euclidean ball, also the radial coordinate when an integral switches to spherical coordinates ($r$) [dimensionless]
     BallVolume: NotationSymbol  # volume of a Euclidean ball in a space of the ambient dimension, as a function of its radius ($V_D$)
@@ -312,8 +314,8 @@ class NotationRegistry:
     BarrierConstraintBound: NotationSymbol  # bound on the right side of one affine control-barrier constraint, one entry of the stacked bound vector ($b_{\text{cbf}}$) [varies]
     BarrierConstraintCount: NotationSymbol  # number of control-barrier constraints an enforcement record parameterizes ($K_b$)
     BarrierConstraintNormal: NotationSymbol  # normal vector of a single affine control-barrier constraint on the control input ($\mathbf{a}_{\text{cbf}}$) [varies]
-    BarrierFunction: NotationSymbol  # control-barrier certificate: a margin function of the state that is nonnegative exactly on the safe set ($h$) [m]
-    BarrierFunctionRate: NotationSymbol  # time derivative of the control barrier function along the closed-loop dynamics ($\dot{h}$) [m/s]
+    BarrierFunction: NotationSymbol  # control-barrier certificate: a margin function of the state that is nonnegative exactly on the safe set ($h$) [varies]
+    BarrierFunctionRate: NotationSymbol  # time derivative of the control barrier function along the closed-loop dynamics ($\dot{h}$) [varies]
     BarrierHalfSpaceControlSet: NotationSymbol  # set of control inputs that satisfy the control barrier function inequality at the current state, before actuator limits are imposed ($\mathcal{U}_{\text{safe}}$)
     BarrierMargin: NotationSymbol  # margin a barrier value must keep above zero, in normalized distance ($\delta$) [dimensionless]
     BarrierNormalizationScale: NotationSymbol  # positive scale fixed in the enforcement contract that divides the barrier value to log a dimensionless margin ($h_{\text{scale}}$) [m]
@@ -333,7 +335,6 @@ class NotationRegistry:
     BaseJointInertiaCoupling: NotationSymbol  # block of the generalized inertia matrix through which actuated-joint accelerations load the floating-base equations ($\mathbf{M}_{bj}$) [varies]
     BaseLateralPosition: NotationSymbol  # lateral position of the mobile base, its offset from the reference line such as an aisle centerline ($y_{\text{base}}$) [m]
     BaseLateralVelocity: NotationSymbol  # lateral velocity of a mobile base in the plane ($\dot{y}$) [m/s]
-    BaseLayerCount: NotationSymbol  # number of layers in the base model before compound scaling ($N_{L,0}$)
     BaseLearningRate: NotationSymbol  # learning rate tuned at the reference batch size before linear scaling ($\eta_{\text{base}}$) [dimensionless]
     BaseLongitudinalPosition: NotationSymbol  # longitudinal position of the mobile base along the reference direction, such as distance along an aisle ($x_{\text{base}}$) [m]
     BaseLongitudinalVelocity: NotationSymbol  # forward velocity of a mobile base in the plane ($\dot{x}$) [m/s]
@@ -347,7 +348,6 @@ class NotationRegistry:
     BaseTrajectoryTokenCount: NotationSymbol  # number of output tokens the base trajectory generates, without any continuation branches ($N_{\text{base}}$)
     BaseTravelDistance: NotationSymbol  # distance the machine has traveled toward the boundary it must stop before, as a function of time during a stop ($d$) [m]
     BaseTravelSpeed: NotationSymbol  # speed at which the mobile base travels while a sensor captures a measurement ($v_{\text{base}}$) [m/s]
-    BaseWidthMultiplier: NotationSymbol  # width multiplier of the base model before compound scaling ($w_{\text{mult},0}$) [dimensionless]
     BaseWristTransform: NotationSymbol  # homogeneous transform mapping wrist-frame points into the base frame ($\mathbf{T}_{\text{base} \leftarrow \text{wrist}}$)
     BaseYawRateBias: NotationSymbol  # persistent bias in the commanded yaw rate of the mobile base, a steering drift ($\omega_{\text{bias}}$) [rad/s]
     BaselineAcceptanceEstimate: NotationSymbol  # observed acceptance share of the baseline configuration over the tasks of a paired comparison, its accepted count divided by the task count ($\hat{p}_{\text{base}}$) [dimensionless]
@@ -382,6 +382,7 @@ class NotationRegistry:
     BatchFormationDelay: NotationSymbol  # time a request waits for its batch to fill before the batch is dispatched ($L_{\text{lat,form}}$) [s]
     BatchIndex: NotationSymbol  # position of one batch in the sequence of batches a data loader or runtime delivers ($k$)
     BatchLabelComponent: NotationSymbol  # one-hot target indicator for class j on example i of a batch ($y_{ij}$) [dimensionless]
+    BatchLabelMatrix: NotationSymbol  # matrix of true labels for one mini-batch, one example per row ($\mathbf{Y}$)
     BatchLatencyEnvelope: NotationSymbol  # conservative bound on a request's batching latency, the full batching window plus the service time of its 99th-percentile batch ($L_{\text{lat,envelope}}$) [s]
     BatchLoss: NotationSymbol  # mean loss over the examples of one mini-batch ($\mathcal{L}_{\text{batch}}$) [dimensionless]
     BatchMaxOutputLength: NotationSymbol  # largest number of output tokens any request in a batch generates ($S_{\text{max}}$)
@@ -395,7 +396,6 @@ class NotationRegistry:
     BatchOperations: NotationSymbol  # floating-point operations of the forward and backward pass for one batch ($O_{\text{batch}}$) [FLOP]
     BatchPredictedProbability: NotationSymbol  # predicted probability for class j on example i of a batch ($\hat{y}_{ij}$) [dimensionless]
     BatchProcessingTime: NotationSymbol  # time the preprocessing stage spends on one batch ($T_{\text{process}}$) [s]
-    BatchRolloutCount: NotationSymbol  # number of rollouts in one training batch, across all of its tasks and groups ($N_{\text{batch}}$)
     BatchScalingFactor: NotationSymbol  # factor by which a training recipe multiplies its batch size, the multiplier the linear and square-root learning-rate scaling rules apply ($k$) [dimensionless]
     BatchServiceTime: NotationSymbol  # time an accelerator takes to process one batch once execution begins, as a function of batch size ($T_{\text{svc}}$) [s]
     BatchSize: NotationSymbol  # number of examples or requests processed together in one step ($B$)
@@ -464,7 +464,6 @@ class NotationRegistry:
     BlockingCallTimeout: NotationSymbol  # hard timeout after which a call blocked on an unresponsive dependency gives up the worker slot it occupies ($T_{\text{out}}$) [s]
     BlockingTaskIndex: NotationSymbol  # index of a lower-priority task whose critical sections can block the task under analysis ($k$)
     BodyAcceleration: NotationSymbol  # time derivative of the speed of a moving body ($\dot{v}$) [m/s^2]
-    BodyDisplacement: NotationSymbol  # displacement of a body along the line of an applied force ($x$) [m]
     BodyEndEffectorTransform: NotationSymbol  # rigid transform mapping end-effector coordinates into the robot base frame, the arm's forward kinematics ($\mathbf{T}_{BE}$)
     BodyFramePoint: NotationSymbol  # position of a perceived point expressed in the robot body frame ($\mathbf{p}_{\text{body}}$) [m]
     BodyFramePointCovariance: NotationSymbol  # covariance of a perceived point's position error expressed in the robot body frame, the spatial covariance an observation contract carries ($\boldsymbol{\Sigma}_{\text{body}}$) [m^2]
@@ -472,6 +471,7 @@ class NotationRegistry:
     BodyReferenceFrame: NotationSymbol  # coordinate frame attached to the mobile robot base ($\mathcal{F}_B$)
     BodyRegionMass: NotationSymbol  # effective mass of a human body region, here the hand, in the ISO/TS 15066 body model ($m_H$) [kg]
     BodySpeed: NotationSymbol  # magnitude of the linear velocity of a moving body or machine ($v$) [m/s]
+    BodyStoppingDistance: NotationSymbol  # stopping distance of the physical body alone, excluding perception and proposer timing ($d_{\text{stop,body}}$) [m]
     BoltzmannConstant: NotationSymbol  # Boltzmann constant, relating a temperature to the thermal energy scale ($k_B$) [J/K]
     BoltzmannStateEnergy: NotationSymbol  # energy of one microstate whose weight the Boltzmann distribution gives as the exponential of minus energy over Boltzmann constant times temperature ($E$) [J]
     BoltzmannTemperature: NotationSymbol  # absolute temperature of a system whose states follow the Boltzmann distribution ($T$) [K]
@@ -488,12 +488,11 @@ class NotationRegistry:
     BoxMinimumHorizontalCoordinate: NotationSymbol  # horizontal pixel coordinate of a bounding box's left edge ($x_{\text{min}}$) [pixels]
     BoxMinimumVerticalCoordinate: NotationSymbol  # smaller vertical pixel coordinate of a bounding box's edges ($y_{\text{min}}$) [pixels]
     BrakeChopperResistance: NotationSymbol  # resistance of the absorption resistor a dynamic brake chopper switches across the bus ($R_{\text{brake}}$) [Ohm]
-    BrakeCommandForce: NotationSymbol  # contact force against the latch at the instant the brake command issues, after the contact loop responds ($F_{\text{cmd}}$) [N]
     BrakeResistorPulseEnergy: NotationSymbol  # energy the braking resistor can absorb in one adiabatic pulse ($E_{\text{pulse}}$) [J]
     BrakeSetTime: NotationSymbol  # time from power loss until mechanical holding brakes fully engage ($t_{\text{set}}$) [s]
     BrakingDistance: NotationSymbol  # distance a machine travels from brake onset to rest ($d_{\text{brake}}$) [m]
     BrakingForce: NotationSymbol  # retarding force applied to bring a moving machine to rest ($F_{\text{brake}}$) [N]
-    BrakingOnsetContactForce: NotationSymbol  # contact force reached against the latch plate at physical braking onset ($F_{\text{cmd}}$) [N]
+    BrakingOnsetContactForce: NotationSymbol  # contact force reached against the latch plate at physical braking onset ($F_{\text{onset}}$) [N]
     BrakingWork: NotationSymbol  # mechanical work active brakes perform against a moving mass across a displacement, braking force times that displacement ($W_{\text{brake}}$) [J]
     BreadthCriticalPathLatency: NotationSymbol  # critical-path latency of one decision when test-time compute samples a pool of candidates concurrently along the breadth axis ($T^{\text{breadth}}$) [s]
     BreadthPeakKvCacheMemory: NotationSymbol  # peak memory the key-value caches of a breadth allocation occupy when its concurrent candidate streams share one prompt prefix ($M_{\text{KV}}^{\text{breadth}}$) [bytes]
@@ -558,7 +557,9 @@ class NotationRegistry:
     CalibrationDataset: NotationSymbol  # set of representative examples run through a model to estimate quantization ranges ($\mathcal{C}_{\text{cal}}$)
     CalibrationExampleCount: NotationSymbol  # number of held-out calibration examples, and so of nonconformity scores, used to set a conformal prediction threshold ($n_{\text{cal}}$)
     CalibrationModelPoint: NotationSymbol  # point of a planar calibration model in homogeneous world coordinates ($\mathbf{M}$)
+    CalibrationProbabilitySimplex: NotationSymbol  # probability simplex over predicted class probabilities in model calibration ($\Delta_{\text{simp}}$)
     CalibrationSceneIndex: NotationSymbol  # position of one labeled scene within a conformal calibration set ($j$)
+    CalibrationSoftmaxProbability: NotationSymbol  # predicted class probability output by a softmax layer in calibration analysis ($p_{\text{sm}}$) [dimensionless]
     CalibrationTemperature: NotationSymbol  # positive scalar fitted on held-out calibration data that divides a model's logits before softmax to calibrate its confidence ($T_{\text{cal}}$) [dimensionless]
     CalibrationViewCount: NotationSymbol  # number of distinct orientations of a planar calibration rig observed during camera calibration ($N$)
     CallLatency: NotationSymbol  # elapsed time of one model call, from request preparation to normalized response ($T_{\text{call}}$) [s]
@@ -577,15 +578,13 @@ class NotationRegistry:
     CameraFramePointCovariance: NotationSymbol  # covariance of a point's position error in the camera's optical frame, after unprojection of its pixel and depth measurement ($\boldsymbol{\Sigma}_c$) [m^2]
     CameraFrameVerticalCoordinate: NotationSymbol  # vertical coordinate of a point in a camera's optical frame ($Y_c$) [m]
     CameraIdentifierEmbedding: NotationSymbol  # learned embedding added to every patch token of one camera that identifies which camera it came from ($\mathbf{e}_{\text{cam}}$)
-    CameraImage: NotationSymbol  # camera image as a pixel array of height by width by color channels, the input a vision encoder reads ($\mathbf{I}$)
+    CameraImage: NotationSymbol  # camera image as a pixel array of height by width by color channels, the input a vision encoder reads ($\mathbf{I}_{\text{img}}$)
     CameraImuTimeOffset: NotationSymbol  # uncalibrated time offset between a camera's exposure and the inertial unit's sampling ($\Delta t_{\text{imu}}$) [s]
     CameraIntrinsicCalibrationMatrix: NotationSymbol  # three-by-three matrix of camera intrinsics, focal lengths and principal point, that maps camera-frame points to pixels ($\mathbf{K}$) [pixels]
     CameraIntrinsicInverseTranspose: NotationSymbol  # transpose of the inverse of a camera's intrinsic matrix, which carries an essential matrix into pixel coordinates on the left of the fundamental matrix ($\mathbf{K}^{-\top}$) [1/pixel]
     CameraLateralStandardDeviation: NotationSymbol  # standard deviation of an unprojected point position along the first camera axis ($\sigma_{x_c}$) [m]
-    CameraMountTiltAngle: NotationSymbol  # orientation angle of a camera's mount relative to its calibrated extrinsic pose ($\theta_{\text{ext}}$) [deg]
     CameraObjectTransform: NotationSymbol  # rigid transform giving a target object's pose in the camera frame ($\mathbf{T}_{\text{camera}}^{\text{object}}$)
     CameraProjectionFunction: NotationSymbol  # pinhole camera perspective projection mapping a 3D camera-frame point to image coordinates ($\pi$)
-    CameraReferenceFrame: NotationSymbol  # coordinate frame attached to a camera sensor ($\mathcal{F}_{\text{cam}}$)
     CameraRotationColumn: NotationSymbol  # one column of the rotation matrix of a camera pose relative to the calibration model, numbered r_1 to r_3 ($\mathbf{r}$) [dimensionless]
     CameraSampleTimestamp: NotationSymbol  # timestamp of a camera exposure on the clock used to fuse it with joint data ($t_{\text{cam}}$) [s]
     CameraSkewCoefficient: NotationSymbol  # skew entry of a camera intrinsic matrix, coupling the image axes ($\gamma$) [pixels]
@@ -627,7 +626,7 @@ class NotationRegistry:
     CandidateScoreVector: NotationSymbol  # normalized detector scores of the candidate referents, nonnegative and summing to one ($\mathbf{c}$) [dimensionless]
     CandidateScoringCost: NotationSymbol  # cost of running the active model's inference on one candidate sample ($c_{\text{infer}}$) [USD/sample]
     CandidateScoringError: NotationSymbol  # error a learned scorer adds to one candidate's true utility, independent across candidates with zero mean ($\epsilon$) [dimensionless]
-    CandidateSkill: NotationSymbol  # one low-level skill from a robot's library that a language-grounded planner may select ($a$)
+    CandidateSkill: NotationSymbol  # one low-level skill from a robot's library that a language-grounded planner may select ($a_{\text{skill}}$)
     CandidateSpeedCommand: NotationSymbol  # speed a candidate proposal commands before the speed governor clamps it to the envelope ceiling ($v_{\text{cand}}$) [m/s]
     CandidateTailCompletionTime: NotationSymbol  # empirical 99th-percentile task completion time of the candidate configuration across an evaluation cohort ($\widehat{T}_{c,0.99}$) [s]
     CandidateToolCallDistribution: NotationSymbol  # distribution of the candidate configuration's tool calls over the kinds of tool call, under one declared action-counting policy ($p_{c}$)
@@ -665,7 +664,6 @@ class NotationRegistry:
     CascadeTierDuration: NotationSymbol  # mean duration of the generation step at one tier of a model cascade, conditional on the task reaching that tier, excluding its acceptance gate ($t$) [s]
     CascadeTierIndex: NotationSymbol  # position of one tier in a model cascade, counted from one for the cheapest tier ($j$)
     CascadedBarrierCertificate: NotationSymbol  # one certificate in the cascade of a high-order control barrier function, the previous certificate's time derivative plus a class-K function of it, indexed by order ($\psi$) [varies]
-    CascadedBarrierClassKFunction: NotationSymbol  # class-K function applied to one certificate of a high-order control barrier function cascade to form the next, indexed by stage ($\alpha$)
     CascadedBarrierDerivative: NotationSymbol  # time derivative of one certificate of a high-order control barrier function cascade along the closed-loop dynamics ($\dot{\psi}$) [varies]
     CaseAmbientThermalResistance: NotationSymbol  # thermal resistance from the motor frame and housing to ambient air ($R_{\text{th,case-amb}}$) [K/W]
     CaseTemperature: NotationSymbol  # temperature of a motor or package case ($T_{\text{case}}$) [degC]
@@ -688,7 +686,6 @@ class NotationRegistry:
     CentroidalMomentumMatrix: NotationSymbol  # configuration-dependent matrix mapping generalized velocities to the six-component centroidal momentum ($\mathbf{A}_G$)
     CentroidalMomentumMatrixDerivative: NotationSymbol  # time derivative of the centroidal momentum matrix, a function of configuration and generalized velocity ($\dot{\mathbf{A}}_G$)
     CentroidalMomentumRate: NotationSymbol  # rate of change of the six-component centroidal momentum, equal to the net external wrench about the center of mass ($\dot{\mathbf{h}}_G$)
-    CertifiedCommandWindow: NotationSymbol  # sequence of control commands the safety filter admitted, from one step through the end of an action-chunk horizon ($\mathbf{u}^*_{t:t+H-1}$)
     CertifiedControlAction: NotationSymbol  # control command after the safety filter has projected it onto the admissible set ($\mathbf{u}^*$)
     CertifiedRadius: NotationSymbol  # radius within which no input perturbation can change a certified prediction, in the norm the certificate states ($R$) [varies]
     ChainRuleInput: NotationSymbol  # input variable of the scalar chain-rule illustration v = 3u with u = x squared ($x$) [dimensionless]
@@ -793,7 +790,6 @@ class NotationRegistry:
     ClusterCount: NotationSymbol  # number of clusters, and centroids, a k-means clustering maintains ($k$)
     ClusterHeadroom: NotationSymbol  # number of accelerators in a cluster free to run a deferrable job at a given time ($N$)
     ClusterNodeCount: NotationSymbol  # number of nodes in a cluster or job ($N_{\text{nodes}}$)
-    ClusterPower: NotationSymbol  # electrical power a training cluster draws, accelerators plus hosts ($P_{\text{cluster}}$) [W]
     CoarseCellCount: NotationSymbol  # number of coarse cells, each with its centroid and inverted list, into which an inverted-file vector index partitions its vectors ($C$)
     CodecDecodeTime: NotationSymbol  # time to decompress a compressed payload after it arrives ($T_{\text{decode}}$) [s]
     CodecEncodeTime: NotationSymbol  # time to compress a payload before it is sent ($T_{\text{encode}}$) [s]
@@ -817,7 +813,6 @@ class NotationRegistry:
     ColumnModeFactorSlice: NotationSymbol  # row of the column-mode factor matrix for one column index, holding its weight on every rank component ($\mathbf{b}$)
     ColumnParallelWeightMatrix: NotationSymbol  # weight matrix of the first layer of a Megatron tensor-parallel pair, split by columns across devices ($\mathbf{A}$)
     CombinedBatch: NotationSymbol  # set of training examples formed by the union of every data-parallel worker's minibatch for one update ($B_{\text{total}}$)
-    CombinedPlanValidationAllowance: NotationSymbol  # elapsed timing allowance for combined host geometry validation and local controller admission of a whole candidate plan ($t_{\text{validate}}$) [s]
     CommandComponentCount: NotationSymbol  # number of components of one command vector, in the order and units the static authority manifest fixes ($N_c$)
     CommandRateCeiling: NotationSymbol  # largest rate of change the enforcer allows a channel command, such as the jerk bound of an acceleration command or the torque rate of a torque command ($r$) [varies]
     CommandTransportTime: NotationSymbol  # time for a command to travel over the fieldbus from the permission path to the drive ($T_{\text{bus}}$) [s]
@@ -885,7 +880,6 @@ class NotationRegistry:
     ComposedFunctionInput: NotationSymbol  # input of a composition of layer functions ($x$) [dimensionless]
     ComposedFunctionOutput: NotationSymbol  # output of a composition of layer functions, whose derivative the chain rule computes ($y$) [dimensionless]
     ComposedMechanismCount: NotationSymbol  # number of differentially private mechanism applications whose privacy loss is composed, such as the training steps of a DP-SGD run ($k$)
-    CompoundScalingCoefficient: NotationSymbol  # exponent that sets how much compute compound scaling adds to a base model ($\phi$) [dimensionless]
     CompressedCommunicationTime: NotationSymbol  # total time to encode, transfer and decode a compressed payload ($T_{\text{compressed}}$) [s]
     CompressedGradientUpdate: NotationSymbol  # compressed update a worker transmits at one step, the compressor applied to its gradient plus error-feedback residual ($\mathbf{v}$)
     CompressedGradientUpdateElement: NotationSymbol  # value the compressor transmits for one gradient element at one step ($v$) [varies]
@@ -907,21 +901,20 @@ class NotationRegistry:
     ConditionalVelocityField: NotationSymbol  # velocity along one conditional flow-matching path given its endpoint sample ($v$)
     ConditioningTokenPrefix: NotationSymbol  # token prefix a language-model policy conditions on when choosing the next token, such as the context delivered before one sampled token of a rollout ($x$)
     ConductorCurrent: NotationSymbol  # electrical current flowing through a power-distribution conductor ($I$) [A]
-    ConeLimitStepSize: NotationSymbol  # positive step length along a direction, taken to zero in the definition of the contingent cone ($\tau$) [varies]
+    ConeLimitStepSize: NotationSymbol  # positive step length along a direction, taken to zero in the definition of the contingent cone ($t_{\text{step}}$) [varies]
     ConfidenceCalibrationDataset: NotationSymbol  # held-out labeled examples on which a post-hoc confidence calibration, such as a softmax temperature, is fitted ($\mathcal{D}_{\text{cal}}$)
     ConfidenceCriticalQuantile: NotationSymbol  # positive standard-Normal critical value for a two-sided test at the chosen confidence level ($z_{\alpha/2}$) [dimensionless]
-    ConfidenceLevel: NotationSymbol  # confidence level of a one-sided statistical bound, one minus its significance level ($C$) [dimensionless]
     ConfidentialityLabel: NotationSymbol  # set of recipients permitted to receive a record ($\kappa$)
     ConfigurationSpace: NotationSymbol  # set of all configurations of a mechanism, one point per assignment of its joint positions ($\mathcal{C}$)
     ConfirmationHitCount: NotationSymbol  # number of associated frames a tentative track needs within the confirmation window ($M$)
     ConfirmationWindowCount: NotationSymbol  # number of most recent frames an M-of-N track-confirmation rule examines ($N_{\text{conf}}$)
-    ConfluentVandermondeMatrix: NotationSymbol  # matrix of powers of the segment duration that maps polynomial coefficients to endpoint position, velocity and acceleration ($\mathbf{M}$)
+    ConfluentVandermondeMatrix: NotationSymbol  # matrix of powers of the segment duration that maps polynomial coefficients to endpoint position, velocity and acceleration ($\mathbf{V}_{\text{vand}}$)
     ConformalMiscoverageRate: NotationSymbol  # allowed probability that the conformal prediction set misses the true referent ($\epsilon$) [dimensionless]
     ConformalPredictionSet: NotationSymbol  # calibrated set of referent candidates that cannot be excluded at the miscoverage rate ($\mathcal{C}$)
     ConformalQuantileRank: NotationSymbol  # position, among the calibration scores sorted in ascending order, of the score that becomes the conformal prediction threshold ($k_{\epsilon}$)
     ConformalScoreQuantile: NotationSymbol  # nonconformity-score threshold calibrated on held-out data, the finite-sample corrected one-minus-miscoverage quantile of the calibration scores ($\widehat{q}_{1-\epsilon}$) [dimensionless]
     ConservativePenaltyWeight: NotationSymbol  # weight of the conservative penalty that pushes down values of unsupported actions in conservative Q-learning ($\alpha_{\text{CQL}}$) [dimensionless]
-    ConservativeSamplingDistribution: NotationSymbol  # action distribution from which the conservative Q-learning regularizer samples actions whose values it pushes down ($\mu$)
+    ConservativeSamplingDistribution: NotationSymbol  # action distribution from which the conservative Q-learning regularizer samples actions whose values it pushes down ($\mu_{\text{CQL}}$)
     ConsoleCommunicationTime: NotationSymbol  # time the operator console and link add to a takeover: video transport to the operator plus the returning protocol exchange ($T_{\text{comm}}$) [s]
     ConsolidationOverheadTime: NotationSymbol  # expected time lost per checkpoint to consolidating an incremental delta chain into a new base plus the expected restore of the chain, as a function of the consolidation period ($T_{\text{overhead}}$) [s]
     ConsolidationStride: NotationSymbol  # number of incremental checkpoints between consolidations of a delta chain into a new full base ($c$)
@@ -931,7 +924,7 @@ class NotationRegistry:
     ConstrainedDecodingAutomaton: NotationSymbol  # deterministic finite automaton over bytes that tracks whether a generated prefix can still complete to a string of the permitted output language ($\mathcal{D}$)
     ConstrainedParameterVector: NotationSymbol  # parameter vector a projected gradient descent step updates and then projects back onto the constraint set ($\mathbf{w}$)
     ConstrainedTestEnvelope: NotationSymbol  # set of states a constrained physical test permits, enforced by tethers, clamps, geofences or the permission path ($\mathcal{S}$)
-    ConstraintLagrangeMultiplier: NotationSymbol  # Lagrange multiplier attached to an inequality constraint in constrained optimization, nonnegative and nonzero only when the constraint is active ($\lambda$) [varies]
+    ConstraintLagrangeMultiplier: NotationSymbol  # Lagrange multiplier attached to an inequality constraint in constrained optimization, nonnegative and nonzero only when the constraint is active ($\lambda_{\text{dual}}$) [varies]
     ConstraintRetentionFraction: NotationSymbol  # fraction of a set of critical constraints retained without interruption across a number of compaction boundaries ($\eta_{\mathcal{C}}$) [dimensionless]
     ContactApproachSpeed: NotationSymbol  # speed at which the robot approaches and strikes a contact surface ($v_{\text{approach}}$) [m/s]
     ContactCount: NotationSymbol  # number of active contacts between a robot and its environment ($N_c$)
@@ -956,7 +949,6 @@ class NotationRegistry:
     ContactLoopResponseTime: NotationSymbol  # time the contact-control loop takes to respond after its tripwire fires ($T_c$) [s]
     ContactNaturalTimescale: NotationSymbol  # natural time scale of a mass-spring contact, the square root of effective mass over contact stiffness ($T_{\text{contact}}$) [s]
     ContactNormal: NotationSymbol  # unit vector normal to the contact plane at one contact, pointing into the robot ($\hat{\mathbf{n}}$) [dimensionless]
-    ContactNormalDeflection: NotationSymbol  # position of the contacting body along the contact normal, whose change from first touch is the contact deflection ($x$) [m]
     ContactNormalJacobian: NotationSymbol  # Jacobian of a contact gap function, the row that maps generalized velocities to the normal velocity of the contact ($\mathbf{J}_n$)
     ContactNormalJacobianDerivative: NotationSymbol  # time derivative of the contact normal Jacobian, a function of configuration and generalized velocity ($\dot{\mathbf{J}}_n$)
     ContactNormalPosition: NotationSymbol  # position of a tool or link along the contact normal, whose change from first contact is the contact penetration ($x$) [m]
@@ -968,7 +960,7 @@ class NotationRegistry:
     ContactPointJacobianDerivative: NotationSymbol  # time derivative of the Jacobian of one contact point ($\dot{\mathbf{J}}_{\text{c}}$)
     ContactPointOffset: NotationSymbol  # position of a grasp contact relative to the reference point of the grasped object, the moment arm of its force ($\mathbf{r}$) [m]
     ContactPointPosition: NotationSymbol  # position of the robot's contact point along the contact direction ($x$) [m]
-    ContactPointTorque: NotationSymbol  # moment the environment exerts on the robot at one contact patch, the torque part of the contact wrench ($\boldsymbol{\tau}$)
+    ContactPointTorque: NotationSymbol  # moment the environment exerts on the robot at one contact patch, the torque part of the contact wrench ($\boldsymbol{\tau}_{\text{c}}$)
     ContactReactionForce: NotationSymbol  # reaction force a stiff contact exerts when the robot's contact point deviates into it ($F$) [N]
     ContactResponseLatency: NotationSymbol  # time from the contact tripwire firing until the arm begins to decelerate, during which it keeps moving at its approach speed ($t_{\text{resp}}$) [s]
     ContactStiffness: NotationSymbol  # stiffness of a contact treated as a spring, force per unit penetration ($k_{\text{contact}}$) [N/m]
@@ -1000,7 +992,7 @@ class NotationRegistry:
     ContinuousFactorialFunction: NotationSymbol  # Euler's gamma function, the continuous extension of the factorial ($\Gamma$)
     ContinuousMeasurementNoiseIntensity: NotationSymbol  # intensity matrix of continuous-time white measurement noise, the weight of the delta function in its covariance kernel ($\mathbf{R}_{\text{cont}}$) [varies]
     ContinuousMotionModel: NotationSymbol  # motion model giving the state's rate of change for a given state and input ($\mathbf{f}$)
-    ContinuousOutcome: NotationSymbol  # value of a continuous random vector, such as a physical state, at which its probability density is evaluated or integrated ($\mathbf{x}$)
+    ContinuousOutcome: NotationSymbol  # value of a continuous random vector, such as a physical state, at which its probability density is evaluated or integrated ($\mathbf{x}_{\text{cont}}$)
     ContinuousRandomVariable: NotationSymbol  # continuous random variable, such as a physical state, described by a probability density ($\mathbf{X}$)
     ContinuousStateTransitionMatrix: NotationSymbol  # state transition matrix of a continuous-time linear system, the matrix exponential of the system matrix times elapsed time ($\boldsymbol{\Phi}$)
     ContinuousTorque: NotationSymbol  # largest motor torque a winding can sustain indefinitely at its temperature limit under the stated cooling ($\tau_{\text{cont}}$) [N*m]
@@ -1033,7 +1025,7 @@ class NotationRegistry:
     ConvolutionTimeInstant: NotationSymbol  # earlier time instant between zero and t, the variable a convolution integral over past noise runs over ($t'$) [s]
     CookedTokenKeyVector: NotationSymbol  # key vector of the token "cooked" in the chef-cooked-the-meal example ($\mathbf{k}_{\text{cooked}}$)
     CookedTokenQueryVector: NotationSymbol  # query vector of the token "cooked" in the chef-cooked-the-meal example ($\mathbf{q}_{\text{cooked}}$)
-    CoolantHeatLoad: NotationSymbol  # heat per unit time that a liquid cooling loop must carry away from a rack, the load that sets its coolant mass flow ($P_{\text{thermal}}$) [W]
+    CoolantHeatLoad: NotationSymbol  # heat per unit time that a liquid or air cooling loop must carry away from a rack, the load that sets its coolant mass flow ($P_{\text{thermal}}$) [W]
     CoolantMassFlowRate: NotationSymbol  # mass of coolant, liquid or air, passing through a cooling loop per second ($\dot{m}$) [kg/s]
     CoolantTemperature: NotationSymbol  # temperature of the liquid or air coolant in a cooling loop, whose finite change is its rise from inlet to outlet ($T$) [K]
     CoolingEnergy: NotationSymbol  # cooling energy attributable to a fleet's equipment over a stated interval ($E_{\text{cooling}}$) [J]
@@ -1079,6 +1071,7 @@ class NotationRegistry:
     CriticReturnEstimate: NotationSymbol  # remaining-return estimate a learned critic network with parameters phi predicts for an interaction history ($V_{\phi}$) [dimensionless]
     CriticalBatchSize: NotationSymbol  # batch size beyond which further growth yields diminishing reductions in optimization steps per added sample, estimated by the gradient noise scale ($B^{*}$)
     CriticalConstraint: NotationSymbol  # one critical constraint drawn from the task contract, such as a negative scope of the goal or a limit on a permitted action ($c$)
+    CriticalConstraintSet: NotationSymbol  # set of critical constraints drawn from the task contract that compaction must preserve across boundaries ($\mathcal{C}$)
     CriticalPathDuration: NotationSymbol  # duration of the longest source-to-sink path through a dependency graph, summing the durations of the vertices on it ($T_{\text{crit}}$) [s]
     CriticalSectionIndex: NotationSymbol  # index of one critical section of a lower-priority task in the priority ceiling protocol blocking bound ($s$)
     CriticalSectionWcet: NotationSymbol  # worst-case execution time of one critical section of a lower-priority task, indexed by task and critical section ($C^{\text{cs}}$) [s]
@@ -1091,7 +1084,7 @@ class NotationRegistry:
     CruiseSpeed: NotationSymbol  # constant speed the machine holds, with zero acceleration, when a stop begins ($v_{c}$) [m/s]
     CumulativeArrivals: NotationSymbol  # cumulative number of requests that have arrived at a system by a given time ($A$) [requests]
     CumulativeCompletions: NotationSymbol  # cumulative number of requests a system has completed by a given time ($C$) [requests]
-    CumulativeIncidentCount: NotationSymbol  # random number of catastrophic incidents a fleet records over a cumulative operating duration, a Poisson counting process ($N$)
+    CumulativeIncidentCount: NotationSymbol  # random number of catastrophic incidents a fleet records over a cumulative operating duration, a Poisson counting process ($N_{\text{inc}}$)
     CumulativeLogLikelihoodRatio: NotationSymbol  # cumulative log-likelihood ratio of the specified degradation against the baseline after the labels observed so far in a sequential test ($\Lambda$) [dimensionless]
     CumulativeScheduleStepIndex: NotationSymbol  # running diffusion step in the product that forms the cumulative noise schedule ($s$)
     CumulativeTransmittance: NotationSymbol  # fraction of light along a viewing ray not yet absorbed by the Gaussians in front of a given one ($T$) [dimensionless]
@@ -1162,7 +1155,6 @@ class NotationRegistry:
     DebounceFrameCount: NotationSymbol  # number of consecutive perception frames a newly observed class or mode must persist before the system commits to it ($N$)
     DecisionProcessState: NotationSymbol  # complete environment state of a decision process, including interaction history and variables the agent cannot observe ($s$)
     DecisionScore: NotationSymbol  # score a model assigns to an input, larger values favoring a positive decision, compared against a decision threshold and not necessarily a calibrated probability ($s_{\text{dec}}$) [dimensionless]
-    DecisionStepIndex: NotationSymbol  # position of one decision step in a finite-horizon episode, counted from zero to one less than the horizon ($k$)
     DecodeArithmeticIntensity: NotationSymbol  # arithmetic intensity of the weight-dominated part of an LLM decode step, operations per byte of weights and activations moved, as a function of batch size ($I_{\text{decode}}$) [FLOP/byte]
     DecodeBatchSize: NotationSymbol  # number of sequences decoding in one iteration, each contributing one token ($B_{\text{dec}}$)
     DecodeInterval: NotationSymbol  # time a call spends generating its whole output ($T_{\text{decode}}$) [s]
@@ -1173,7 +1165,7 @@ class NotationRegistry:
     DecodingConstraintState: NotationSymbol  # state of the parser or output-constraint automaton that constrains decoding, indexed by decoding step ($q$)
     DecomposedTensor: NotationSymbol  # multidimensional weight tensor that a tensor decomposition approximates ($\mathcal{Y}$)
     DecomposedTensorEntry: NotationSymbol  # one entry of a decomposed three-mode tensor, at row i, column j and depth t ($y_{ijt}$) [dimensionless]
-    DecouplingCapacitance: NotationSymbol  # capacitance of one decoupling capacitor or parallel capacitor branch of a power delivery network ($C$) [F]
+    DecouplingCapacitance: NotationSymbol  # capacitance of one decoupling capacitor or parallel capacitor branch of a power delivery network ($C_{\text{dec}}$) [F]
     DecouplingDriftVector: NotationSymbol  # state-dependent part of the stacked output derivatives that does not depend on the input, the repeated drift Lie derivatives of the outputs ($\mathbf{b}$)
     DecouplingMatrix: NotationSymbol  # decoupling matrix of input-output feedback linearization, mapping the control input to the stacked highest output derivatives ($\mathbf{E}$)
     DecouplingMatrixElement: NotationSymbol  # one entry of the decoupling matrix, a Lie derivative of an output along one input column ($E$) [varies]
@@ -1193,8 +1185,6 @@ class NotationRegistry:
     DeliveredActuatorTorque: NotationSymbol  # torque an actuator actually delivers at a given time, as measured in telemetry ($\tau_{\text{act}}$) [N*m]
     DeliveredCapacityFraction: NotationSymbol  # fraction of a dedicated deployment's latency-feasible reference output rate that the workload actually delivers ($u$) [dimensionless]
     DemandPriceElasticity: NotationSymbol  # magnitude of the price elasticity of demand, the percentage change in quantity demanded per percentage change in unit cost ($\epsilon_{\text{elast}}$) [dimensionless]
-    DemonstratedTargetA: NotationSymbol  # regression target a demonstration gives when it picks the first of two identical mugs ($\mathbf{y}_A$) [m]
-    DemonstratedTargetB: NotationSymbol  # regression target a demonstration gives when it picks the second of two identical mugs ($\mathbf{y}_B$) [m]
     DemonstrationActionDistribution: NotationSymbol  # conditional distribution of the actions demonstrators took given an observation, the target a behavioral cloning decoder models ($p$)
     DemonstrationActionLabel: NotationSymbol  # action recorded in a demonstration or log, the supervisory label paired with the state or observation at which it was taken ($\mathbf{a}$)
     DemonstrationArchiveActionDistribution: NotationSymbol  # conditional distribution of the actions recorded in a robot demonstration archive at one observation, whose separate modes a squared-error cloning loss averages ($p_{\text{demo}}$)
@@ -1203,18 +1193,16 @@ class NotationRegistry:
     DemonstrationRetentionRate: NotationSymbol  # fraction of collection attempts that survive task failure and quality filtering as usable demonstrations ($R$) [dimensionless]
     DemonstratorAction: NotationSymbol  # action vector the demonstrator recorded at one step, the reference a policy prediction is scored against ($\mathbf{a}^{*}$)
     DemonstratorActionComponent: NotationSymbol  # one component of the action a demonstrator recorded, indexed by component and written with a star ($a$) [varies]
-    DenseEvaluationEnergy: NotationSymbol  # energy one evaluation of a periodically evaluated dense model consumes ($E_{\text{eval}}$) [J]
-    DenseEvaluationRate: NotationSymbol  # number of times per second a periodically evaluated dense model runs ($f_{\text{eval}}$) [1/s]
     DenseVoxelGridMemory: NotationSymbol  # memory a dense voxel grid over a workspace occupies, voxels times bytes per voxel ($M_{\text{dense}}$) [bytes]
     DepartmentQuotaLimit: NotationSymbol  # total capacity limit of a department in a hierarchical quota tree ($Q_{\text{department}}$)
     DependencyGraphEdgeSet: NotationSymbol  # set of directed edges of a task-precedence graph, each meaning the head vertex needs a precondition the tail vertex supplies ($E$)
     DependencyGraphVertex: NotationSymbol  # one vertex of a task-precedence graph, a bounded unit of execution that occupies one worker slot ($v$)
     DependencyGraphVertexSet: NotationSymbol  # set of vertices of a task-precedence graph, each a bounded unit of execution such as an agent trajectory or a runtime check ($V$)
     DepletedBusVoltage: NotationSymbol  # DC bus voltage at the depleted end of the battery's operating range ($V_{\text{low}}$) [V]
-    DeploymentAge: NotationSymbol  # time a model has been in service since deployment or its most recent retraining ($t$) [s]
+    DeploymentAge: NotationSymbol  # time a model has been in service since deployment or its most recent retraining ($t$) [day]
     DeploymentDistribution: NotationSymbol  # joint distribution of inputs and labels a deployed model must serve, the population a verification guarantee is stated over ($p_{\text{deploy}}$)
     DeploymentDuration: NotationSymbol  # length of time one model version stays in production serving traffic ($T_{\text{deployment}}$) [s]
-    DepthBinCount: NotationSymbol  # number of discrete depth hypotheses a lift-splat network scores along each camera ray ($D$)
+    DepthBinCount: NotationSymbol  # number of discrete depth hypotheses a lift-splat network scores along each camera ray ($N_D$)
     DepthBinDistribution: NotationSymbol  # categorical distribution over the depth bins of one feature cell's ray, the softmax of its depth logits ($\boldsymbol{\alpha}_{u, v}$)
     DepthBinIndex: NotationSymbol  # index of one discrete depth hypothesis along a camera ray ($k$)
     DepthBinLogits: NotationSymbol  # logits a lift-splat network predicts over the depth bins of one feature cell's ray ($\mathbf{d}_{u, v}$)
@@ -1223,12 +1211,11 @@ class NotationRegistry:
     DepthCalibrationShift: NotationSymbol  # additive shift of the affine calibration that converts a relative-depth network's output to metric depth ($t$) [m]
     DepthCriticalPathLatency: NotationSymbol  # critical-path latency of one decision when test-time compute extends a single candidate along the depth axis ($T^{\text{depth}}$) [s]
     DepthFrameRate: NotationSymbol  # rate at which a depth camera streams range frames ($f_{\text{cam}}$) [Hz]
-    DepthHypothesis: NotationSymbol  # metric depth of one discrete depth hypothesis along a camera ray, indexed by bin ($d$) [m]
+    DepthHypothesis: NotationSymbol  # metric depth of one discrete depth hypothesis along a camera ray, indexed by bin ($d_{\text{bin}}$) [m]
     DepthModeComponentVector: NotationSymbol  # column of the depth-mode factor matrix for one rank-one component of a CP decomposition ($\mathbf{c}_s$)
     DepthModeFactorMatrix: NotationSymbol  # factor matrix for the depth mode of a tensor decomposition, one row per depth index and one column per rank component ($\mathbf{C}$)
     DepthModeFactorSlice: NotationSymbol  # row of the depth-mode factor matrix for one depth index, holding its weight on every rank component ($\mathbf{c}$)
     DepthRayCount: NotationSymbol  # number of rays one depth frame casts into a volumetric map, one per depth pixel ($N_{\text{rays}}$)
-    DepthScalingRatio: NotationSymbol  # ratio by which compound scaling multiplies network depth for each unit of the scaling coefficient ($\alpha$) [dimensionless]
     DepthStandardDeviation: NotationSymbol  # standard deviation of the depth a stereo or range sensor reports for one point ($\sigma_z$) [m]
     DerivativeControlEffort: NotationSymbol  # derivative-action component of a PID command, the derivative gain matrix times the error rate or the filtered measured velocity ($\mathbf{u}_{d}$)
     DerivativeFilterTimeConstant: NotationSymbol  # time constant of the first-order low-pass filter applied to a PID derivative term, the inverse of its roll-off frequency ($T_{f}$) [s]
@@ -1239,10 +1226,10 @@ class NotationRegistry:
     DesignLatencyQuantile: NotationSymbol  # quantile of a latency distribution at one minus the per-handoff exceedance probability, the design tail a replacement deadline is budgeted against ($Q_{1-\epsilon}$) [s]
     DesiredContactPosition: NotationSymbol  # setpoint position of the robot's contact point along the contact direction ($x_{\text{des}}$) [m]
     DesiredContactVelocity: NotationSymbol  # setpoint velocity of the robot's contact point along the contact direction ($\dot{x}_{\text{des}}$) [m/s]
-    DesiredTaskAcceleration: NotationSymbol  # desired task-space acceleration of the end effector in an impedance law ($\ddot{\mathbf{x}}_d$) [varies]
-    DesiredTaskPosition: NotationSymbol  # desired task-space position of the end effector in an impedance law ($\mathbf{x}_d$) [varies]
+    DesiredTaskAcceleration: NotationSymbol  # desired task-space acceleration of the end effector in an impedance law ($\ddot{\mathbf{x}}_{e,d}$) [varies]
+    DesiredTaskPosition: NotationSymbol  # desired task-space position of the end effector in an impedance law ($\mathbf{x}_{e,d}$) [varies]
     DesiredTaskSpaceAcceleration: NotationSymbol  # commanded acceleration of a whole-body control task's operational-space coordinates, the reference acceleration plus proportional-derivative correction of the task tracking error, which the whole-body QP tries to realize ($\ddot{\mathbf{x}}^{\text{des}}$)
-    DesiredTaskVelocity: NotationSymbol  # desired task-space velocity of the end effector in an impedance law ($\dot{\mathbf{x}}_d$) [varies]
+    DesiredTaskVelocity: NotationSymbol  # desired task-space velocity of the end effector in an impedance law ($\dot{\mathbf{x}}_{e,d}$) [varies]
     DestinationRankIndex: NotationSymbol  # position of the rank that receives a chunk in a collective exchange, such as AllToAll ($j$)
     DetectionCount: NotationSymbol  # number of candidate detections one perception frame yields ($n_{\text{det}}$)
     DetectionInterval: NotationSymbol  # time a detector takes to recognize a hazard or an expiry, beyond what the observation age already charges ($t_{\text{detect}}$) [s]
@@ -1272,6 +1259,7 @@ class NotationRegistry:
     DiffusionStepIndex: NotationSymbol  # position of one step in the diffusion noising or denoising sequence ($k$)
     DiffusionStepRetention: NotationSymbol  # fraction of the signal variance one forward diffusion step retains, one minus that step's noise variance ($\alpha$) [dimensionless]
     DiffusionTimeCoordinate: NotationSymbol  # normalized continuous position along the forward diffusion process, from clean data at zero to noise at one ($t_{\text{diff}}$) [dimensionless]
+    DiracImpulseDistribution: NotationSymbol  # Dirac delta impulse distribution in contact mechanics and impulsive dynamics ($\delta_{\text{Dirac}}$) [1/s]
     DirectAxisCurrent: NotationSymbol  # direct-axis current of a field-oriented drive, along the rotor field, which produces no torque ($i_d$) [A]
     DirectAxisInductance: NotationSymbol  # stator inductance along the direct axis of the rotor dq frame ($L_d$) [H]
     DirectAxisVoltage: NotationSymbol  # direct-axis voltage the inverter applies in a field-oriented drive ($v_d$) [V]
@@ -1288,6 +1276,7 @@ class NotationRegistry:
     DiscreteLqrQuadraticObjective: NotationSymbol  # infinite-horizon quadratic cost of discrete-time LQR: the sum over control steps of the weighted squared state plus the weighted squared control effort ($J_d$) [varies]
     DiscreteOutcome: NotationSymbol  # one outcome of a discrete random variable, the value at which a probability distribution is evaluated or summed ($x$)
     DiscretePlantDynamics: NotationSymbol  # discrete-time dynamics of the physical plant: the map from the current state and applied command to the next state ($f$)
+    DiscreteProbabilityOutcome: NotationSymbol  # discrete outcome value of a random variable in probability and information-theory derivations ($x_{\text{disc}}$) [dimensionless]
     DiscreteRandomVariable: NotationSymbol  # discrete random variable, the uncertain quantity whose outcomes a distribution describes ($X$)
     DiscreteSampleIndex: NotationSymbol  # position of one sample in a fixed-period discrete-time update, written in brackets as x[k] ($k$)
     DiscreteStateSpaceInputMatrix: NotationSymbol  # discrete-time input matrix of a sampled linear model under zero-order hold, mapping a held input to the next state ($\mathbf{B}_{d}$)
@@ -1313,7 +1302,7 @@ class NotationRegistry:
     DistillationTemperature: NotationSymbol  # softmax temperature that softens teacher and student output probabilities in knowledge distillation ($T_{\text{distill}}$) [dimensionless]
     DistortedImageAbscissa: NotationSymbol  # first normalized image coordinate after radial lens distortion ($x_d$) [dimensionless]
     DistortedImageOrdinate: NotationSymbol  # second normalized image coordinate after radial lens distortion ($y_d$) [dimensionless]
-    DistributedStepTime: NotationSymbol  # wall-clock time of one training step on N devices ($T_{\text{step}}$) [s]
+    DistributedStepTime: NotationSymbol  # wall-clock time of one training or inference step on N devices ($T_{\text{step}}$) [s]
     DisturbanceAccelerationBound: NotationSymbol  # bound on the unmodeled acceleration that disturbance forces impart to an unobserved body ($a_{\text{dist}}$) [m/s^2]
     DisturbanceBasisCoefficient: NotationSymbol  # coefficient of one basis function in a parameterized disturbance trajectory, a component of the disturbance parameter vector ($\psi$) [varies]
     DisturbanceBasisCount: NotationSymbol  # number of basis functions composing a parameterized disturbance trajectory ($K$)
@@ -1356,9 +1345,7 @@ class NotationRegistry:
     DrainSourceVoltage: NotationSymbol  # voltage between the drain and source of a power switch ($V_{\text{ds}}$) [V]
     DramBandwidth: NotationSymbol  # sustained DRAM bandwidth required by a memory-bound workload ($\text{BW}_{\text{DRAM}}$) [bytes/s]
     DriftElapsedTime: NotationSymbol  # time elapsed since a mobile base with a heading error or yaw-rate bias left its reference line, over which its lateral drift accumulates ($t_{\text{drift}}$) [s]
-    DriftImpactTime: NotationSymbol  # time until a persistent heading bias carries a mobile base across its lateral clearance into an obstacle ($t_{\text{impact}}$) [s]
     DriftLieDerivativeOperator: NotationSymbol  # Lie derivative operator along the drift field, mapping a scalar function of the state to its rate of change under the unforced dynamics ($L_{\mathbf{f}}$)
-    DriftSpeedBound: NotationSymbol  # bound on the unobserved speed at which a target drifts relative to its last measured position ($v_{\text{drift}}$) [m/s]
     DriftTestSampleSize: NotationSymbol  # number of observations in one of the two samples a two-sample drift test compares ($n$)
     DriftVelocityBound: NotationSymbol  # bound on the unmodeled velocity at which an unobserved estimate drifts from the true state ($v_{\text{drift}}$) [m/s]
     DriveBrakingForceCeiling: NotationSymbol  # largest retarding force a machine's current-limited drives can put on the floor ($F$) [N]
@@ -1372,7 +1359,6 @@ class NotationRegistry:
     DuplicateEffectProbability: NotationSymbol  # probability that one blind retry of a non-idempotent call applies its effect twice ($p_{\text{dup}}$) [dimensionless]
     DurableAcknowledgmentTime: NotationSymbol  # time at which a group-commit batch's durable acknowledgment becomes available ($t_{\text{ack}}$) [s]
     DurableStoreWriteBandwidth: NotationSymbol  # sustained rate at which the collector writes records to durable storage ($\text{BW}_{\text{store}}$) [bytes/s]
-    DutyCyclePeriod: NotationSymbol  # length of one wake-and-sleep cycle of a duty-cycled device ($T_{\text{period}}$) [s]
     DynamicPower: NotationSymbol  # power a chip draws switching its transistors, proportional to switched capacitance, supply voltage squared and clock frequency ($P_{\text{dynamic}}$) [W]
     DynamicReachableSet: NotationSymbol  # set of states reachable from the measured state within a given remaining time under the stated limits ($\mathcal{R}$)
     DynamicsRealityGap: NotationSymbol  # dynamics component of the reality gap: discrepancy between simulated and physical actuator response and contact mechanics under identical commands ($\Delta_{\text{dyn}}$) [varies]
@@ -1454,9 +1440,9 @@ class NotationRegistry:
     EndEffectorPose: NotationSymbol  # pose of the end-effector frame expressed in the world frame, a homogeneous transform ($\mathbf{T}_{WE}$)
     EndEffectorRollAngle: NotationSymbol  # roll angle of the end effector under a declared rotation convention ($\phi_{\text{roll}}$) [rad]
     EndEffectorSecondAxisPosition: NotationSymbol  # end-effector position along the second axis of the declared Cartesian frame ($y$) [m]
-    EndEffectorTaskAcceleration: NotationSymbol  # task-space acceleration of the end effector that an impedance law regulates ($\ddot{\mathbf{x}}$) [varies]
-    EndEffectorTaskPosition: NotationSymbol  # task-space position of the end effector that an impedance law regulates ($\mathbf{x}$) [varies]
-    EndEffectorTaskVelocity: NotationSymbol  # task-space velocity of the end effector that an impedance law regulates ($\dot{\mathbf{x}}$) [varies]
+    EndEffectorTaskAcceleration: NotationSymbol  # task-space acceleration of the end effector that an impedance law regulates ($\ddot{\mathbf{x}}_e$) [varies]
+    EndEffectorTaskPosition: NotationSymbol  # task-space position of the end effector that an impedance law regulates ($\mathbf{x}_e$) [varies]
+    EndEffectorTaskVelocity: NotationSymbol  # task-space velocity of the end effector that an impedance law regulates ($\dot{\mathbf{x}}_e$) [varies]
     EndEffectorThirdAxisPosition: NotationSymbol  # end-effector position along the third axis of the declared Cartesian frame ($z$) [m]
     EndEffectorTwist: NotationSymbol  # six-vector of end-effector angular and linear velocity in a declared spatial or body twist convention ($\mathbf{V}_E$) [varies]
     EndEffectorVelocity: NotationSymbol  # velocity of the end effector in operational space, the image of the joint rates under the manipulator Jacobian ($\mathbf{v}_e$)
@@ -1528,21 +1514,18 @@ class NotationRegistry:
     EstimatorDrawCount: NotationSymbol  # number of independent draws or simulation runs a Monte Carlo or importance-sampling estimator averages ($N$)
     EstimatorDrawStandardDeviation: NotationSymbol  # standard deviation of one draw of a Monte Carlo or importance-sampling estimator ($\sigma$) [dimensionless]
     EstimatorState: NotationSymbol  # true value of the state vector a recursive estimator tracks, such as a track's position and velocity ($\mathbf{x}$)
-    EstimatorStateVector: NotationSymbol  # state vector an estimator reconstructs from measurements, such as a tracked object's position and velocity ($\mathbf{x}$)
     EstimatorStepIndex: NotationSymbol  # index of one discrete step of a recursive estimator ($k$)
     EulerIntegralFirstShape: NotationSymbol  # first shape argument of the regularized incomplete beta function ($a$) [dimensionless]
     EulerIntegralSecondShape: NotationSymbol  # second shape argument of the regularized incomplete beta function ($b$) [dimensionless]
-    EulerIntegralVariable: NotationSymbol  # integration variable of the incomplete beta integral, a probability level between zero and the upper limit ($t$) [dimensionless]
+    EulerIntegralVariable: NotationSymbol  # integration variable of the incomplete beta integral, a probability level between zero and the upper limit ($u_{\beta}$) [dimensionless]
     EvaluationPredicate: NotationSymbol  # binary predicate that maps a realized trial trajectory to its task outcome, zero or one ($\phi$)
     EvaluationSampleCount: NotationSymbol  # number of examples in the evaluation set over which an accuracy or calibration metric is computed ($N$)
     EvaluationTrialCount: NotationSymbol  # number of trials assigned to an evaluation cohort, including incomplete, timed-out, crashed and budget-exhausted runs ($N$)
     EvaluationTrialIndex: NotationSymbol  # position of one trial within an evaluation campaign, counted from one, the index of per-trial outcomes and of sums over the campaign's trials ($i$)
     EventContrastThreshold: NotationSymbol  # threshold on the change in logarithmic intensity at which an event-camera pixel emits an event ($C_{\text{th}}$) [dimensionless]
-    EventDetectionPower: NotationSymbol  # constant power drawn by the circuitry that watches for input events in an event-driven design ($P_{\text{detect}}$) [W]
     EventIndicator: NotationSymbol  # indicator of an event, one when the braced condition holds and zero otherwise ($\mathbf{1}$)
     EventPacket: NotationSymbol  # packet an event-camera pixel emits when its log-intensity change crosses the contrast threshold: address, timestamp and polarity ($e$)
     EventPolarity: NotationSymbol  # sign of an event camera event, plus one when radiance increased and minus one when it decreased ($p$) [dimensionless]
-    EventProcessingEnergy: NotationSymbol  # energy an event-driven design spends processing one event ($E_{\text{event}}$) [J]
     EvidenceCaptureInstant: NotationSymbol  # instant at which the sensor evidence behind an observation or proposal was captured, on a monotonic clock ($t_{\text{capture}}$) [s]
     EvidenceEpoch: NotationSymbol  # capture instant of the most recent sensor measurement that constrained a stored belief ($t_0$) [s]
     EvidenceHorizon: NotationSymbol  # time for which a target estimate stays within its task tolerance without fresh evidence ($\tau_{\text{ev}}$) [s]
@@ -1562,7 +1545,6 @@ class NotationRegistry:
     ExecutedActionStepCount: NotationSymbol  # number of steps of a predicted action chunk executed before the policy replans, the executed prefix ($T_a$)
     ExecutedToolCall: NotationSymbol  # one tool call the harness executed on a turn, indexed by turn and by call within the turn ($a$)
     ExecutedTrialCount: NotationSymbol  # number of verification trials actually run on one candidate when verification stops at the first rejection ($N_{\text{trial}}$)
-    ExecutionHorizon: NotationSymbol  # number of leading steps of each predicted action chunk the controller executes before the next chunk replaces it, the execution prefix ($H_{\text{exec}}$)
     ExecutionNondeterminism: NotationSymbol  # run-to-run execution nondeterminism of a training job, such as random seeds, data ordering and the order of floating-point accumulation ($\xi$)
     ExecutionSwitchTime: NotationSymbol  # time one system call spends transferring execution to another thread or process ($T_{\text{switch}}$) [s]
     ExogenousDataDistribution: NotationSymbol  # exogenous stationary distribution from which a passive learner's samples are drawn independently ($\mathcal{D}$)
@@ -1578,7 +1560,6 @@ class NotationRegistry:
     ExpectedTaskCostSum: NotationSymbol  # expected sum over the horizon of the normalized immediate task costs a policy incurs ($J$) [dimensionless]
     ExperienceReplayBuffer: NotationSymbol  # buffer of past transitions, each a state, action, reward and next state, from which an off-policy learner samples minibatches ($\mathcal{D}$)
     ExperimentCount: NotationSymbol  # number of experiments a team conducts over an accounting period ($N_{\text{exp}}$)
-    ExperimentUserIndex: NotationSymbol  # index of one user, the experimental unit of an online experiment ($i$)
     ExpertCapacityFactor: NotationSymbol  # multiplier on an expert's uniform share of token assignments that sets how many assignments it may accept per step ($C_{\text{cap}}$) [dimensionless]
     ExpertCount: NotationSymbol  # number of expert subnetworks in one mixture-of-experts layer ($N_{\text{experts}}$)
     ExpertDiscountedStateVisitationDistribution: NotationSymbol  # normalized discounted distribution of states the expert demonstrator policy visits ($d^{\pi^*}$)
@@ -1590,13 +1571,12 @@ class NotationRegistry:
     ExploratoryStateVisitationDistribution: NotationSymbol  # distribution of states visited by an exploratory collection policy that deliberately seeks out uncovered regions ($p^{\pi_{\text{expl}}}$)
     ExponentBitIndex: NotationSymbol  # position of one bit in the exponent field of a floating-point number, counted from zero so that the bit has place value two to this power ($k$)
     ExponentialSeriesArgument: NotationSymbol  # argument of a power-series expansion of the exponential function ($u$) [dimensionless]
-    ExponentialStabilityConstant: NotationSymbol  # positive constant in the quadratic bounds that certify exponential stability, written with an index 1 to 3 ($k$) [varies]
+    ExponentialStabilityConstant: NotationSymbol  # positive constant in the quadratic bounds that certify exponential stability, written with an index 1 to 3 ($k_{\text{exp}}$) [varies]
     ExposedCommunicationTime: NotationSymbol  # communication and coordination time per step left on the critical path after overlap with computation ($T_{\text{comm,exposed}}$) [s]
     ExposedUnitCount: NotationSymbol  # number of exposure units, such as requests or users, a rollout exposes to a change during its period ($E_{\text{exposure}}$)
     ExposureDuration: NotationSymbol  # integration time of one camera frame ($t_{\text{exp}}$) [s]
     ExposureMidpointTime: NotationSymbol  # time at the midpoint of a camera frame's optical exposure, the instant its image represents ($t_{\text{mid}}$) [s]
     ExposureMotionDisplacement: NotationSymbol  # bound on how far a camera's optical center moves during one exposure, from linear and rotational motion ($\Delta x_{\text{motion}}$) [m]
-    ExposureStartTime: NotationSymbol  # time at which a camera latches its trigger and begins exposing a frame ($t_{\text{start}}$) [s]
     ExposureTravelDistance: NotationSymbol  # distance the machine travels during one camera exposure, its speed times the exposure duration ($\Delta x$) [m]
     ExtendedClassKInfinityFamily: NotationSymbol  # class of extended class-K functions that are unbounded, from which the barrier decay function is chosen ($\mathcal{K}_\infty$)
     ExtendedDepthLength: NotationSymbol  # number of additional output tokens a call generates when test-time compute extends one candidate along the depth axis ($K_{\text{ext}}$)
@@ -1610,7 +1590,7 @@ class NotationRegistry:
     ExternalWrench: NotationSymbol  # external force and moment (wrench) the environment applies at the end effector ($\mathbf{F}_{\text{ext}}$) [varies]
     ExtractionAnomalyClassifier: NotationSymbol  # trained classifier that maps an account's query features (volume, distribution, timing regularity) to an extraction anomaly score ($f_{\theta}$)
     ExtractionQueryCount: NotationSymbol  # number of API queries an attacker needs to extract a substitute model ($n_{\text{queries}}$)
-    ExtrinsicCalibrationCovariance: NotationSymbol  # covariance of a sensor's calibrated mounting extrinsic ($\boldsymbol{\Sigma}_{\text{ext}}$) [m^2]
+    ExtrinsicCalibrationCovariance: NotationSymbol  # covariance of a sensor's calibrated mounting extrinsic ($\boldsymbol{\Sigma}_{\text{ext}}$) [varies]
     ExtrinsicCovarianceJacobian: NotationSymbol  # Jacobian that projects the extrinsic covariance into world coordinates ($\mathbf{J}_{\text{ext}}$)
     ExtrinsicLateralError: NotationSymbol  # transverse position error an extrinsic orientation error induces at a given range ($\Delta y$) [m]
     ExtrinsicMisalignmentAngle: NotationSymbol  # angular misalignment of a sensor's extrinsic calibration relative to its true mounting ($\theta_{\text{ext}}$) [rad]
@@ -1625,7 +1605,7 @@ class NotationRegistry:
     FailureFlagLatency: NotationSymbol  # time from a physical failure to a fault flag the enforcer can read, the hardware detection latency ($\delta_{\text{flag}}$) [s]
     FailureMarginFunction: NotationSymbol  # Lipschitz function of the state that is negative inside the failure or collision region and nonnegative in the safe set ($l$)
     FailureModeOccurrenceCount: NotationSymbol  # number of executions in which one failure mode occurs over the period a trace-sampling policy covers ($n_{f}$)
-    FailureObservationInterval: NotationSymbol  # length of the time interval over which failures are counted under the Poisson failure model ($T$) [s]
+    FailureObservationInterval: NotationSymbol  # length of the time interval over which failures are counted under the Poisson failure model ($T$) [h]
     FailureOverheadFraction: NotationSymbol  # additional training time lost to failures and recovery, as a fraction of the baseline duration ($F_{\text{fail}}$) [dimensionless]
     FailureRecoveryTime: NotationSymbol  # time from a failure until useful training work resumes: detection, restart, checkpoint load and warmup ($T_{\text{recovery}}$) [s]
     FailureRegion: NotationSymbol  # subset of scenario parameters whose outcome violates the safety requirement ($F$)
@@ -1645,7 +1625,6 @@ class NotationRegistry:
     FalseApprovalPropensityLevel: NotationSymbol  # a particular level of a candidate's false-approval propensity, the variable integrated over in its beta density ($q$) [dimensionless]
     FalseDiscoveryRateTarget: NotationSymbol  # level at which the Benjamini-Hochberg procedure bounds the expected false-discovery proportion ($q$) [dimensionless]
     FalsificationInitialStateSet: NotationSymbol  # set of initial plant states a falsification search may choose from ($\mathcal{X}_0$)
-    FanoutBackendCount: NotationSymbol  # number of parallel backend sub-requests one user request fans out to and must wait for ($m$)
     FarthestCandidateDistance: NotationSymbol  # distance from a query vector to the farthest stored candidate vector, as a function of collection size and dimension ($D_{\max}$)
     FatTreeHostCount: NotationSymbol  # number of hosts a non-blocking fat-tree built from switches of a given radix supports ($N_{\text{hosts}}$)
     FatigueLifeCycleCount: NotationSymbol  # number of load cycles a component survives at one load level before fatigue failure, from its fatigue data ($N$)
@@ -1664,11 +1643,10 @@ class NotationRegistry:
     FeatureCategoryCount: NotationSymbol  # number of categories a categorical feature takes, the number of terms of a chi-square goodness-of-fit statistic ($k$)
     FeatureCategoryIndex: NotationSymbol  # position of one category among the categories of a categorical feature ($i$)
     FeatureCellVector: NotationSymbol  # feature vector a vision backbone computes at one cell of its feature map, indexed by the cell's pixel coordinates ($\mathbf{f}_{u, v}$)
-    FeatureChannelCount: NotationSymbol  # number of channels of each feature vector in a vision backbone's output feature map ($C$)
+    FeatureChannelCount: NotationSymbol  # number of channels of each feature vector in a vision backbone's output feature map ($C_{\text{feat}}$)
     FeatureCount: NotationSymbol  # number of features a feature store maintains for each entity ($N_{\text{features}}$)
     FeatureFreshnessLatency: NotationSymbol  # delay from a source event to the moment a feature value reflecting it is available for serving ($T_{\text{freshness}}$) [s]
     FeatureMapColumnCoordinate: NotationSymbol  # column coordinate of a position in a feature map, as a loop nest or parallel schedule traverses it ($x$)
-    FeatureMapGrowthRate: NotationSymbol  # number of new feature maps each DenseNet layer adds to the concatenated input of later layers ($g$)
     FeatureMapHeight: NotationSymbol  # height, in pixels, of the image or feature map a convolution layer reads ($H_{\text{img}}$)
     FeatureMapRowCoordinate: NotationSymbol  # row coordinate of a position in a feature map, as a loop nest or parallel schedule traverses it ($y$)
     FeatureMapWidth: NotationSymbol  # width, in pixels, of the image or feature map a convolution layer reads ($W_{\text{img}}$)
@@ -1705,7 +1683,7 @@ class NotationRegistry:
     FinalLayerWidth: NotationSymbol  # number of units in a network's last layer ($n_{N_L}$)
     FinalMiniBatchActivation: NotationSymbol  # activation of the last example in a mini-batch of batch size B ($a_{B}$) [dimensionless]
     FinalRecurrentHiddenState: NotationSymbol  # hidden state a recurrent network holds after the last step of a sequence ($\mathbf{h}_{S}$)
-    FinalWatchdogToken: NotationSymbol  # watchdog token after the last checkpoint stage of a tick, which must match its expected value before the watchdog is serviced ($T_{\text{final}}$)
+    FinalWatchdogToken: NotationSymbol  # watchdog token after the last checkpoint stage of a tick, which must match its expected value before the watchdog is serviced ($\text{tok}_{\text{final}}$)
     FingerNormalForce: NotationSymbol  # normal force one finger of a grasp presses against the object at its contact ($f_n$) [N]
     FingerTangentialForce: NotationSymbol  # tangential friction force one finger of a grasp carries at its contact, bounded by the friction coefficient times the normal force ($\mathbf{f}_t$) [N]
     FinishedWorkerCount: NotationSymbol  # number of parallel workers that have returned an admissible result by a given time ($j$)
@@ -1713,7 +1691,7 @@ class NotationRegistry:
     FiniteSampleGeneralizationBound: NotationSymbol  # error term of the dataset-aggregation guarantee that covers finite-sample generalization and the selection of one policy from the sequence ($\delta_N$) [dimensionless]
     FiniteTimeHorizon: NotationSymbol  # length of the finite time window over which an optimization, rollout, test or temporal-logic operator is evaluated ($T$) [s]
     FirstAdjacentCheckIndex: NotationSymbol  # label of the first of two adjacent independent admission predicates whose order is compared ($a$)
-    FirstAdjacentCheckPassProbability: NotationSymbol  # pass probability of the first of two adjacent independent admission predicates ($p_{a}$) [dimensionless]
+    FirstAdjacentCheckPassProbability: NotationSymbol  # pass probability of the first of two adjacent independent admission predicates ($p^{\text{chk}}_{a}$) [dimensionless]
     FirstAdjacentCheckSlotTime: NotationSymbol  # expected verifier slot time of the first of two adjacent independent admission predicates ($T_{a}$) [s]
     FirstCatalogDefinitionCount: NotationSymbol  # number of tool definitions each call stages under the first of two compared fixed catalogs ($n_{\text{def},A}$)
     FirstCatalogDefinitionSize: NotationSymbol  # mean number of tokens one tool definition of the first of two compared catalogs contributes to the serialized request ($S_{A}$) [tokens]
@@ -1864,7 +1842,7 @@ class NotationRegistry:
     GaussianPrimitiveOpacity: NotationSymbol  # stored opacity of one Gaussian primitive, between zero and one, the sigmoid of its opacity logit ($\alpha$) [dimensionless]
     GaussianPrimitiveScaleMatrix: NotationSymbol  # diagonal matrix of the positive axis scales of one three-dimensional Gaussian primitive ($\mathbf{S}$)
     GaussianSecondAxisScale: NotationSymbol  # positive scale of one three-dimensional Gaussian primitive along its second principal axis ($s_{y}$) [m]
-    GaussianStandardDeviation: NotationSymbol  # standard deviation of a Gaussian distribution, or of each coordinate of an isotropic one ($\sigma$) [varies]
+    GaussianStandardDeviation: NotationSymbol  # standard deviation of a Gaussian distribution, or of each coordinate of an isotropic one ($\sigma_{\text{iso}}$) [varies]
     GaussianThirdAxisScale: NotationSymbol  # positive scale of one three-dimensional Gaussian primitive along its third principal axis ($s_{z}$) [m]
     GaussianViewDependentColor: NotationSymbol  # view-dependent color one Gaussian primitive contributes, given by its spherical-harmonic coefficients ($c$) [dimensionless]
     GearFaceWidth: NotationSymbol  # face width of a gear tooth in the Lewis bending equation ($b$) [m]
@@ -1901,7 +1879,7 @@ class NotationRegistry:
     GeneralizedBiasForces: NotationSymbol  # generalized bias forces of the equations of motion, the Coriolis, centrifugal and gravity terms together ($\mathbf{h}$)
     GeneralizedCoordinateCount: NotationSymbol  # number of generalized coordinates of a mechanism, its degrees of freedom (joints for a serial arm) ($n$)
     GeneralizedCoordinates: NotationSymbol  # joint angles and prismatic extensions that fix the configuration of a mechanism ($\mathbf{q}$)
-    GeneralizedInertiaMatrix: NotationSymbol  # joint-space mass matrix of an articulated robot, mapping joint accelerations to the joint torques they require ($\mathbf{M}$) [kg*m^2]
+    GeneralizedInertiaMatrix: NotationSymbol  # mass matrix mapping generalized accelerations to inertial forces and torques ($\mathbf{M}$)
     GeneralizedJerk: NotationSymbol  # third time derivative of generalized joint coordinates ($\dddot{\mathbf{q}}$)
     GeneralizedParetoDistribution: NotationSymbol  # generalized Pareto cumulative distribution function of the excess over a high threshold ($H$)
     GeneralizedParetoLikelihood: NotationSymbol  # likelihood of the generalized Pareto scale and shape given the recorded threshold exceedances ($L$)
@@ -1956,7 +1934,7 @@ class NotationRegistry:
     GravityCenterHeight: NotationSymbol  # height of a vehicle's center of gravity above the floor ($h_{\text{cg}}$) [m]
     GravityVector: NotationSymbol  # gravitational acceleration as a vector, pointing down with magnitude the surface gravity ($\mathbf{g}_0$) [m/s^2]
     GridFeedCapacity: NotationSymbol  # largest electrical power the utility grid connection can deliver to a facility ($P_{\text{grid}}$) [W]
-    GridSideCellCount: NotationSymbol  # number of cells along each dimension of a cubic volumetric grid ($N$)
+    GridSideCellCount: NotationSymbol  # number of cells along each dimension of a cubic volumetric grid ($N_{\text{grid}}$)
     GripContactForce: NotationSymbol  # true normal contact force a gripper applies to its workpiece, the hidden state of the force-plus-bias example ($x$) [N]
     GripperContactAngle: NotationSymbol  # angle between the gripper and the workpiece contact surface during a contact task ($\theta_{\text{contact}}$) [deg]
     GripperOpeningCommand: NotationSymbol  # normalized gripper opening command between closed and fully open ($a_{\text{gripper}}$) [dimensionless]
@@ -1971,7 +1949,7 @@ class NotationRegistry:
     GroupRolloutIndex: NotationSymbol  # position of one rollout within the group sampled for a task ($i$)
     GroupSize: NotationSymbol  # number of rollouts sampled per task for group-relative scoring ($G$)
     GrpoSampledObjective: NotationSymbol  # sampled GRPO objective: the group average of per-rollout token means of the clipped surrogate minus the weighted reference penalty ($\widehat{\mathcal{J}}_{\text{GRPO}}$) [dimensionless]
-    GuardBandDuration: NotationSymbol  # duration of the guard band a time-aware shaper closes before each scheduled traffic window ($t_{\text{guard}}$) [s]
+    GuardBandDuration: NotationSymbol  # duration of the guard band a time-aware shaper closes before each scheduled traffic window ($t_{\text{gb}}$) [s]
     GuardedContactPredicate: NotationSymbol  # motion predicate that holds when the measured grasp contact force lies between the force floor that prevents slip and the ceiling that avoids crushing ($P_{\text{contact}}$)
     GuestImageMemory: NotationSymbol  # memory of the full image of one sandbox guest ($M_{\text{guest}}$) [bytes]
     GuestKernelBootTime: NotationSymbol  # time to initialize the guest kernel of one sandbox instance ($T_{\text{kernel}}$) [s]
@@ -2068,7 +2046,6 @@ class NotationRegistry:
     HourlyAccountQueryCount: NotationSymbol  # number of queries one API account issues in an hour, compared against a static extraction-alert threshold ($q_{\text{hourly}}$)
     HourlyComponentFailureRate: NotationSymbol  # per-component failure rate expressed in failures per hour, converted from a FIT rating ($\lambda_{\text{hour}}$) [failures/hour]
     HuberLossThreshold: NotationSymbol  # residual magnitude at which the Huber penalty switches from quadratic to linear growth ($\delta$) [dimensionless]
-    HullQueryTime: NotationSymbol  # time of one clearance query at the center of one collision hull ($t_{\text{query}}$) [s]
     HullSphereRadius: NotationSymbol  # radius of one spherical collision hull ($r_{\text{hull}}$) [m]
     HumanCommandRate: NotationSymbol  # time derivative of the operator's command vector, the slew the stabilization test bounds ($\dot{\mathbf{u}}_{\text{human}}$) [varies]
     HumanControlCommand: NotationSymbol  # control command vector the human operator issues during manual control ($\mathbf{u}_{\text{human}}$)
@@ -2083,7 +2060,6 @@ class NotationRegistry:
     HypothesisIndex: NotationSymbol  # index naming one of the two hypotheses of a test, zero for the null and one for the alternative ($h$)
     HypothesisTestFalseNegativeRate: NotationSymbol  # probability that a hypothesis test misses a true effect ($\beta_{\text{stat}}$) [dimensionless]
     HypothesisTestSignificanceLevel: NotationSymbol  # probability that a hypothesis test rejects a true null hypothesis ($\alpha_{\text{sig}}$) [dimensionless]
-    HypothesizedAcceptanceProbability: NotationSymbol  # acceptance probability a sequential probability ratio test specifies under one of its two simple hypotheses, indexed 0 for the baseline and 1 for the degraded alternative ($p$) [dimensionless]
     HypothesizedTrialFailureProbability: NotationSymbol  # per-trial failure probability a sequential probability ratio test specifies under one of its two hypotheses, indexed 0 for the unacceptable null and 1 for the acceptable alternative ($p$) [dimensionless]
     IdealAcceleratorTime: NotationSymbol  # accelerator-time a job's work needs when every device runs at the ideal rate with no scheduling, runtime or program loss ($T_{\text{ideal}}$) [s]
     IdealMemoryQueueDelay: NotationSymbol  # time a safety read waits behind the transactions queued ahead of it counting only their transfer time, before bank conflicts, refresh and turnaround ($t_{\text{queue,ideal}}$) [s]
@@ -2102,7 +2078,6 @@ class NotationRegistry:
     ImitationTargetCommand: NotationSymbol  # supervised imitation target command for one recorded step, chosen per interval from the logged fields or supplied by an expert ($\mathbf{u}_{\text{target}}$)
     ImmediateTaskCostScore: NotationSymbol  # normalized cost, between zero and one, of taking one action in one state of a delegated task, in the imitation-learning bounds ($C$) [dimensionless]
     ImpactInstant: NotationSymbol  # instant at which a collision occurs, the reference from which an incident timeline counts time backward ($T$) [s]
-    ImpactRiseTime: NotationSymbol  # time from first contact to the first impact force peak, a quarter of the natural period of the contact spring-mass system ($t_{\text{rise}}$) [s]
     ImpactSpeed: NotationSymbol  # speed of a moving mass along the contact normal at the instant it strikes an obstacle ($v_{\text{impact}}$) [m/s]
     ImpedanceControlledPosition: NotationSymbol  # measured position of the point an impedance controller regulates ($x$) [m]
     ImpedanceControlledVelocity: NotationSymbol  # measured velocity of the point an impedance controller regulates ($\dot{x}$) [m/s]
@@ -2136,7 +2111,6 @@ class NotationRegistry:
     InertiaMatchingRatio: NotationSymbol  # gear ratio that maximizes load acceleration for a given motor torque, where reflected rotor inertia equals load inertia ($N^*$) [dimensionless]
     InertialIntegrationTime: NotationSymbol  # time over which an inertial sensor's output is integrated without an external correction ($T$) [s]
     InevitableCollisionStates: NotationSymbol  # operator mapping an obstacle set to the set of inevitable collision states ($\text{ICS}$)
-    InferenceActiveTime: NotationSymbol  # time a duty-cycled device spends actively running inference in each period ($t_{\text{inference}}$) [s]
     InferenceCost: NotationSymbol  # recurring cost of serving a model in production ($C_{\text{infer}}$) [USD]
     InferenceDutyCycle: NotationSymbol  # fraction of time an accelerator actively runs inference rather than waiting in standby ($\alpha_{\text{duty}}$) [dimensionless]
     InferenceEnergy: NotationSymbol  # energy consumed to complete one inference request ($E_{\text{inf}}$) [J]
@@ -2148,7 +2122,6 @@ class NotationRegistry:
     InformationTechnologyEnergy: NotationSymbol  # energy delivered to a data center's IT equipment over a stated period ($E_{\text{IT}}$) [J]
     InformationTechnologyHeatLoad: NotationSymbol  # rate at which a facility's information technology equipment (servers, accelerators, network gear) produces heat ($\dot{Q}_{\text{IT}}$) [W]
     InformationTechnologyPower: NotationSymbol  # electrical power delivered to a data center's IT equipment: servers, accelerators, storage and networking ($P_{\text{IT}}$) [W]
-    InformativeTaskFraction: NotationSymbol  # probability that a fixed number of independent attempts on one task contains at least one success and at least one failure, the informative-task fraction ($p_{\text{inform}}$) [dimensionless]
     IngestionPricePerSample: NotationSymbol  # provider price charged to ingest one telemetry sample ($C_{\text{ingest/sample}}$) [USD/sample]
     InitialAccuracy: NotationSymbol  # model accuracy at deployment, or right after the most recent retraining ($\text{Accuracy}_0$) [dimensionless]
     InitialBusVoltage: NotationSymbol  # DC bus voltage at the moment a regenerative deceleration begins ($V_{\text{initial}}$) [V]
@@ -2177,7 +2150,6 @@ class NotationRegistry:
     InputConsumerAcceleratorCount: NotationSymbol  # number of accelerators that each consume a distinct local input batch, so devices cooperating on one batch count once ($N_{\text{GPU}}$)
     InputCoordinateCount: NotationSymbol  # number of coordinates of an input vector, such as the pixels of an image ($d$)
     InputDistribution: NotationSymbol  # probability distribution of a model's inputs, whose change is data drift ($p(x)$)
-    InputEventRate: NotationSymbol  # number of relevant input changes per second that make an event-driven design fire ($r_{\text{event}}$) [1/s]
     InputFeatureIndex: NotationSymbol  # index of an input feature of a neuron or layer ($i$)
     InputFeatureVector: NotationSymbol  # input feature vector of one example, written as a row vector ($\mathbf{x}$)
     InputLieDerivativeOperator: NotationSymbol  # Lie derivative operator along the input matrix field, mapping a scalar function of the state to its sensitivity to the control input ($L_{\mathbf{g}}$)
@@ -2187,7 +2159,6 @@ class NotationRegistry:
     InputPipelineServiceRate: NotationSymbol  # end-to-end rate at which the input pipeline delivers data, set by its slowest stage under bounded buffering ($r_{\text{pipeline}}$) [bytes/s]
     InputPipelineStageIndex: NotationSymbol  # position of one stage in the input pipeline service chain from storage read to host-to-device transfer ($j$)
     InputQuantizationScale: NotationSymbol  # quantization scale of a layer's input activation tensor ($s_X$) [varies]
-    InputResolution: NotationSymbol  # input image resolution of a convolutional model ($r$)
     InputStageServiceRate: NotationSymbol  # measured rate at which one stage of the input pipeline service chain delivers data, in output-equivalent bytes per second ($r$) [bytes/s]
     InputTokenPrice: NotationSymbol  # price of one uncached input token ($c_{\text{in}}$) [USD/token]
     InputTokenSequence: NotationSymbol  # sequence of input tokens a language model conditions on, positions one through the sequence length ($x_{1:S}$)
@@ -2212,7 +2183,6 @@ class NotationRegistry:
     IntegrityProvenance: NotationSymbol  # set of sources whose content may have influenced a record ($\iota$)
     IntentAcknowledgmentEvent: NotationSymbol  # event at which the log durably acknowledges an operation's recoverable intent record, and the records before it, under the declared failure domain ($e_{\text{flush}}$)
     IntentAdministrativeLease: NotationSymbol  # longest the application processor may hold an intent-lease goal without renewing it, the host-silence bound ($T_{\text{admin}}$) [s]
-    IntentDemonstrationDataset: NotationSymbol  # demonstration dataset that pairs observations with the operator's mapped setpoints, recorded before the permission path filters them ($\mathcal{D}_{\text{intent}}$)
     IntentLease: NotationSymbol  # time-bounded authorization from the permission path that binds an admitted target, its expiry, and its effort ceilings ($\mathcal{I}_{\text{intent}}$)
     IntentLeaseExpiry: NotationSymbol  # instant at which an intent lease expires: the earliest of evidence decay, host silence, and the stopping deadline ($t_{\text{intent\_exp}}$) [s]
     IntentProposalPeriod: NotationSymbol  # time between successive target proposals of the intent model ($T_{\text{period}}$) [s]
@@ -2220,13 +2190,12 @@ class NotationRegistry:
     InterAnnotatorAgreement: NotationSymbol  # Cohen's kappa, agreement between two annotators corrected for the agreement expected by chance ($\kappa$) [dimensionless]
     InterFeedInterval: NotationSymbol  # time between consecutive watchdog feeds when the controller feeds once after each successful tick ($T_{\text{feed}}$) [s]
     InterGroupColumnDelay: NotationSymbol  # minimum spacing between consecutive column commands to different DRAM bank groups ($t_{\text{CCD\_S}}$) [s]
-    InterKernelGapTime: NotationSymbol  # time the device sits idle between consecutive kernels on a profiler timeline ($T_{\text{gap}}$) [s]
     InterNodeContextParallelDegree: NotationSymbol  # number of nodes a sequence is split across by ring attention in hierarchical context parallelism ($c_{\text{inter}}$)
     InterQueryIntervalDeviation: NotationSymbol  # standard deviation of the time between one account's successive API queries, a timing-regularity feature for extraction detection ($\sigma_{\text{inter-query}}$)
     InterSensorClockSkew: NotationSymbol  # uncorrected time offset between the clocks of two sensors whose exposures are fused as if simultaneous ($\Delta t_{\text{skew}}$) [s]
     InteractionHistory: NotationSymbol  # transcript of delivered prompts, emitted actions and observations up to a turn of a rollout, the history a policy conditions on ($h$)
-    InteractionPortForce: NotationSymbol  # force at a physical interaction port, signed so that this force times the port velocity is the power entering the system ($F$) [N]
-    InteractionPortVelocity: NotationSymbol  # velocity at a physical interaction port, signed so that the port force times this velocity is the power entering the system ($v$) [m/s]
+    InteractionPortForce: NotationSymbol  # force at a physical interaction port, signed so that this force times the port velocity is the power entering the system ($F_{\text{port}}$) [N]
+    InteractionPortVelocity: NotationSymbol  # velocity at a physical interaction port, signed so that the port force times this velocity is the power entering the system ($v_{\text{port}}$) [m/s]
     InterarrivalVariationCoefficient: NotationSymbol  # coefficient of variation of the interarrival times of a renewal arrival stream, their standard deviation divided by their mean ($c_{a}$) [dimensionless]
     InterfaceMaterialThermalResistance: NotationSymbol  # thermal resistance through the thermal interface material between a package and its heat path ($R_{\text{th,TIM}}$) [K/W]
     InterferenceSlowdownFactor: NotationSymbol  # factor by which cross-workload interference lengthens the memory-stall share of a victim task ($r_{\text{slow}}$) [dimensionless]
@@ -2247,7 +2216,6 @@ class NotationRegistry:
     IntraGroupColumnDelay: NotationSymbol  # minimum spacing between consecutive column commands to the same DRAM bank group ($t_{\text{CCD\_L}}$) [s]
     IntraNodeContextParallelDegree: NotationSymbol  # number of devices inside one node that split attention heads by an all-to-all transpose in hierarchical context parallelism ($c_{\text{intra}}$)
     IntrusionDistance: NotationSymbol  # distance a body part can intrude past the sensing field before detection ($C$) [m]
-    IntrusionDistanceAllowance: NotationSymbol  # distance a body part may reach past a safeguard before detection, added in the ISO 13855 separation formula ($C$) [m]
     InvalidatedArtifactNode: NotationSymbol  # artifact node of a candidate plan's dependency graph whose supporting evidence fails, the root of a revision traversal ($v$)
     InverseDepth: NotationSymbol  # reciprocal of a point's depth along the optical axis, the parameterization that lets a landmark at infinity enter an estimator at zero ($\rho$) [1/m]
     InverseDepthLandmarkParameters: NotationSymbol  # six-component parameter vector of a visual landmark in inverse-depth form: optical center at first observation, azimuth, elevation and inverse depth ($\mathbf{y}$)
@@ -2270,7 +2238,7 @@ class NotationRegistry:
     IterationTokenBudget: NotationSymbol  # largest number of tokens, decode and prefill together, a hybrid scheduler admits into one iteration ($N_{\text{budget}}$)
     JaccardSimilarity: NotationSymbol  # Jaccard similarity of two sets, the size of their intersection divided by the size of their union ($J$) [dimensionless]
     JacobianLeftSingularMatrix: NotationSymbol  # orthogonal matrix whose columns are the left singular vectors of the manipulator Jacobian, the task-space directions ($\mathbf{U}$)
-    JacobianLeftSingularVector: NotationSymbol  # left singular vector of the manipulator Jacobian, a unit task-space direction ($\mathbf{u}$)
+    JacobianLeftSingularVector: NotationSymbol  # left singular vector of the manipulator Jacobian, a unit task-space direction ($\mathbf{u}_{\text{svd}}$)
     JacobianRightSingularMatrix: NotationSymbol  # orthogonal matrix whose columns are the right singular vectors of the manipulator Jacobian, the joint-space directions ($\mathbf{V}$)
     JacobianRightSingularVector: NotationSymbol  # right singular vector of the manipulator Jacobian, a unit joint-space direction ($\mathbf{v}$)
     JacobianSingularNumber: NotationSymbol  # singular value of the manipulator Jacobian, the tool speed a unit joint rate produces along one singular direction ($\sigma$) [varies]
@@ -2278,7 +2246,7 @@ class NotationRegistry:
     JawAperture: NotationSymbol  # opening between the gripper jaws that a grasp affordance requires ($w_{\text{aperture}}$) [m]
     JensenShannonDivergence: NotationSymbol  # Jensen-Shannon divergence between two probability distributions, a symmetric bounded measure of how far they differ ($\mathcal{D}_{\text{JS}}$)
     JensenShannonMixtureDistribution: NotationSymbol  # equal-weight average of the current and training distributions, the reference against which Jensen-Shannon divergence measures each ($\bar{P}$)
-    JerkLimit: NotationSymbol  # largest rate of change of acceleration a planned or stopping profile may command ($j_{\max}$) [m/s^3]
+    JerkLimit: NotationSymbol  # largest rate of change of acceleration a planned or stopping profile may command ($j_{\max}$) [varies]
     JerkWeightMatrix: NotationSymbol  # positive semidefinite matrix weighting joint jerk in the regularization term of a trajectory projection ($\mathbf{W}_j$) [varies]
     JitterBufferPlayoutDelay: NotationSymbol  # fixed delay by which a time-sorted jitter buffer's playhead trails real time ($T_{\text{buf}}$) [s]
     JobAbsoluteDeadline: NotationSymbol  # absolute deadline of one job of a real-time task, its release time plus the task's relative deadline ($d$) [s]
@@ -2295,7 +2263,6 @@ class NotationRegistry:
     JointAngleLowerLimit: NotationSymbol  # lowest angle a joint may be commanded to, its lower reach limit ($q_{\min}$) [rad]
     JointAngleUpperLimit: NotationSymbol  # highest angle a joint may be commanded to, its upper reach limit ($q_{\max}$) [rad]
     JointAngularAcceleration: NotationSymbol  # angular acceleration of a single arm joint ($\dot{\omega}$) [rad/s^2]
-    JointAngularRate: NotationSymbol  # angular rate of one revolute joint ($\omega$) [rad/s]
     JointAngularSpeed: NotationSymbol  # angular speed of a single arm joint ($\omega$) [rad/s]
     JointBaseInertiaCoupling: NotationSymbol  # block of the generalized inertia matrix through which floating-base accelerations load the actuated-joint equations ($\mathbf{M}_{jb}$) [varies]
     JointBiasTorque: NotationSymbol  # steady gravitational or dynamic torque acting on a joint, signed along its motion, that braking must overcome ($\tau_{\text{bias}}$) [N*m]
@@ -2303,7 +2270,7 @@ class NotationRegistry:
     JointCount: NotationSymbol  # number of joints of a manipulator, the length of its joint-position vector ($n$)
     JointFrictionTorque: NotationSymbol  # total friction torque of a joint referred to its output link ($\tau_{\text{fric}}$) [N*m]
     JointIndex: NotationSymbol  # position of one joint axis of a manipulator, from one to the number of joints ($i$)
-    JointJerk: NotationSymbol  # jerk of one joint's trajectory, the third time derivative of its position ($j_{\text{joint}}$) [rad/s^3]
+    JointJerk: NotationSymbol  # jerk of one joint's trajectory, the third time derivative of its position ($j_{\text{joint}}$) [varies]
     JointLoadTorque: NotationSymbol  # joint-side torque from link and payload inertia and external loads, apart from the reflected rotor inertia, in a single-joint model ($\tau_{\text{load}}$) [N*m]
     JointOutputTorque: NotationSymbol  # torque a joint delivers at the transmission output ($\tau_{\text{out}}$) [N*m]
     JointPosition: NotationSymbol  # position of a single joint along its axis, an angle for a revolute joint, one component of the generalized coordinates ($q$) [rad]
@@ -2313,8 +2280,7 @@ class NotationRegistry:
     JointPositionUpperLimit: NotationSymbol  # per-joint upper bounds on the generalized coordinates ($\mathbf{q}_{\max}$) [varies]
     JointReflectedRotorInertia: NotationSymbol  # diagonal entry of the reflected rotor inertia matrix: one joint's rotor inertia times the square of its gear ratio ($J_{m}$) [kg*m^2]
     JointSampleTimestamp: NotationSymbol  # timestamp of the joint-angle sample paired with a camera exposure ($t_{\text{joint}}$) [s]
-    JointTorque: NotationSymbol  # vector of torques the actuators apply at the joints ($\boldsymbol{\tau}$) [N*m]
-    JointTorqueConstant: NotationSymbol  # output torque a joint delivers per ampere of its motor's torque-producing current, including gear ratio and transmission efficiency ($K_t$) [N*m/A]
+    JointTorque: NotationSymbol  # vector of actuator efforts at the joints ($\boldsymbol{\tau}$)
     JointTorqueLimit: NotationSymbol  # largest torque the actuator of one joint can deliver, indexed by joint ($\tau_{\max}$) [N*m]
     JointTorqueLimits: NotationSymbol  # vector of the largest torques each joint actuator may deliver, its saturation limits ($\boldsymbol{\tau}_{\max}$) [N*m]
     JointTorqueLowerLimit: NotationSymbol  # per-joint lower bounds on the torque the actuators can deliver ($\boldsymbol{\tau}_{\min}$)
@@ -2336,8 +2302,7 @@ class NotationRegistry:
     KalmanBucyObserverGain: NotationSymbol  # gain of a continuous-time state observer that weights the innovation, optimal for the Kalman-Bucy filter ($\mathbf{L}$)
     KalmanGain: NotationSymbol  # matrix weighting the measurement innovation in the Kalman filter state update ($\mathbf{G}$)
     KeepContextPathCost: NotationSymbol  # remaining token cost of a trajectory that keeps its full uncompacted context, as a function of the remaining call count ($C_{\text{keep}}$) [USD]
-    KendallMarkovianCode: NotationSymbol  # Kendall-notation code marking a Markovian, memoryless arrival or service process in a queue model name such as M/M/1 ($M$)
-    KernelActiveTime: NotationSymbol  # time a resource spends executing useful kernels, the union of its kernel-active intervals ($T_{\text{compute}}$) [s]
+    KernelActiveTime: NotationSymbol  # time a resource spends executing useful kernels, the union of its kernel-active intervals ($T_{\text{active}}$) [s]
     KernelColumnOffset: NotationSymbol  # column offset of one position inside a convolution kernel window ($n$)
     KernelExecutionTime: NotationSymbol  # time a kernel spends executing on the device, as measured on a profiler timeline ($T_{\text{kernel}}$) [s]
     KernelHeight: NotationSymbol  # height of a convolution kernel, in input positions ($K_h$)
@@ -2389,7 +2354,7 @@ class NotationRegistry:
     LabelingRoundIndex: NotationSymbol  # position of one on-policy data-collection and retraining round ($k$)
     LaggedModelInput: NotationSymbol  # model input features as they existed a lag before the current time, as point-in-time retrieval reconstructs them for training ($x_{t-\Delta}$)
     LaggedStateDigest: NotationSymbol  # digest of the canonicalized workspace projection captured a recurrence period before the current observation step ($h_{\text{state},t-\ell}$)
-    LandmarkDepth: NotationSymbol  # distance of a landmark along its bearing ray from the optical center where it was first observed ($d$) [m]
+    LandmarkDepth: NotationSymbol  # distance of a landmark along its bearing ray from the optical center where it was first observed ($d_{\text{lm}}$) [m]
     LanguageInstruction: NotationSymbol  # high-level natural-language instruction a language-grounded planner must carry out ($c_{\text{instr}}$)
     LanguageSkillPrior: NotationSymbol  # probability a language model assigns that a skill contributes to completing an instruction, the semantic prior of a language-grounded planner ($p_{\text{LLM}}$)
     LaplaceLikelihoodScale: NotationSymbol  # scale parameter of the isotropic Laplace likelihood a decoder assigns to each action-chunk entry, which turns maximum likelihood into an l1 loss ($b$) [varies]
@@ -2410,7 +2375,6 @@ class NotationRegistry:
     LatchContactForce: NotationSymbol  # magnitude of the contact force between a gripper and the latch, measured at one control step ($f$) [N]
     LatchForceLimit: NotationSymbol  # structural force limit of the door latch the arm pushes against ($F_{\text{lim}}$) [N]
     LatchPlateStiffness: NotationSymbol  # spring stiffness of the cage-door latch plate the arm compresses ($k_{\text{latch}}$) [N/m]
-    LatchStallForce: NotationSymbol  # contact force the latch plate develops when the arm keeps pressing during an unbraked stall ($F$) [N]
     LatchStrengthFloor: NotationSymbol  # declared lower bound on a latch's structural yield strength, the force the interaction must not exceed ($F_{\text{floor}}$) [N]
     LateHandoffProbability: NotationSymbol  # probability that one plan handoff exceeds a stated latency budget, such as the p99 budget ($p$) [dimensionless]
     Latency: NotationSymbol  # fixed overhead time a step pays regardless of bytes moved or operations executed, such as kernel launch, dispatch or network round trip ($L_{\text{lat}}$) [s]
@@ -2424,7 +2388,7 @@ class NotationRegistry:
     LatentComponentMean: NotationSymbol  # mean of one coordinate of the diagonal Gaussian latent posterior a conditional VAE encoder outputs ($\mu_{\phi, j}$) [dimensionless]
     LatentComponentStandardDeviation: NotationSymbol  # standard deviation of one coordinate of the diagonal Gaussian latent posterior a conditional VAE encoder outputs ($\sigma_{\phi, j}$) [dimensionless]
     LatentDimension: NotationSymbol  # number of coordinates of the latent style variable of a conditional VAE ($d_z$)
-    LatentGaussianPolicyDensity: NotationSymbol  # Gaussian density that a squashed-Gaussian policy assigns to an unbounded latent action given the state, before the tanh change of variables ($\mu$)
+    LatentGaussianPolicyDensity: NotationSymbol  # Gaussian density that a squashed-Gaussian policy assigns to an unbounded latent action given the state, before the tanh change of variables ($\mu_{\text{lat}}$)
     LatentKlWeight: NotationSymbol  # weight on the KL divergence between the latent posterior and prior in a conditional variational autoencoder objective ($\beta$) [dimensionless]
     LatentPosteriorMean: NotationSymbol  # mean of the diagonal Gaussian latent posterior that a conditional VAE encoder outputs for an observation and demonstration chunk ($\boldsymbol{\mu}_\phi$)
     LatentPosteriorStandardDeviation: NotationSymbol  # per-coordinate standard deviations of the diagonal Gaussian latent posterior that a conditional VAE encoder outputs ($\boldsymbol{\sigma}_\phi$)
@@ -2432,8 +2396,8 @@ class NotationRegistry:
     LatentStyleVariable: NotationSymbol  # latent variable of a conditional VAE policy that captures the demonstration style ($\mathbf{z}$)
     LatentVariableSpace: NotationSymbol  # space of values the latent style variable of a conditional VAE can take, the domain its marginal likelihood integrates over ($\mathcal{Z}$)
     LaterRolloutTurnIndex: NotationSymbol  # position of the later turn of a pair of reinforcement-learning rollout turns compared in a covariance ($j$)
-    LaterStepIndex: NotationSymbol  # position of a later decision step summed over in a return, from the current step to the end of the episode ($j$)
     LateralClearance: NotationSymbol  # lateral clearance between a mobile base and the obstacles on either side of its lane ($W_{\text{clear}}$) [m]
+    LateralReadoutSkew: NotationSymbol  # apparent lateral displacement of an observed feature induced by base yaw during rolling-shutter readout ($\Delta y_{\text{skew}}$) [m]
     LayerAllReduceTime: NotationSymbol  # time to AllReduce the gradients of one layer ($T_{\text{layer comm}}$) [s]
     LayerBackwardTime: NotationSymbol  # backward compute time of one layer, the window in which the previous layer's gradient AllReduce can hide ($T_{\text{layer backward}}$) [s]
     LayerCount: NotationSymbol  # number of layers in a network ($N_L$)
@@ -2479,7 +2443,6 @@ class NotationRegistry:
     LearningRate: NotationSymbol  # step size the optimizer multiplies the gradient by in each parameter update ($\eta$) [dimensionless]
     LeaseAdmissionInstant: NotationSymbol  # instant at which the permission path admits an intent lease ($t_{\text{adm}}$) [s]
     LeaseDirtyMemory: NotationSymbol  # memory of the private pages one active sandbox lease writes under copy-on-write ($M_{\text{dirty}}$) [bytes]
-    LeaseExpiryDelaySubtotal: NotationSymbol  # subtotal of capture-to-brake-onset delay for a lease-expiry stop, excluding dispatch-to-admission time ($\tau_{\text{delay,sub}}$) [s]
     LeaseHoldTime: NotationSymbol  # mean time a trajectory holds a sandbox or other leased resource ($T_{\text{hold}}$) [s]
     LeasePathTravel: NotationSymbol  # distance the machine travels during the chunk lease, control tick and fieldbus transport ($d_{\text{lease}}$) [m]
     LeaseRefreshInstant: NotationSymbol  # local hardware time of the most recent execution-lease renewal accepted after authentication, freshness, state and evidence checks ($t_{\text{refresh}}$) [s]
@@ -2502,7 +2465,7 @@ class NotationRegistry:
     LidarSweepPeriod: NotationSymbol  # time a spinning lidar takes to complete one full azimuth sweep ($T_{\text{sweep}}$) [s]
     LidarSweepStartTime: NotationSymbol  # instant at which a lidar sweep begins, the reference epoch its returns are de-skewed to ($t_{\text{sweep}}$) [s]
     LieDerivativeAlongControl: NotationSymbol  # sensitivity of the barrier rate to the control input, the barrier gradient applied to the input field ($L_{\mathbf{g}} h$)
-    LieDerivativeAlongDrift: NotationSymbol  # rate at which the barrier value changes under the unforced dynamics alone ($L_{\mathbf{f}} h$) [m/s]
+    LieDerivativeAlongDrift: NotationSymbol  # rate at which the barrier value changes under the unforced dynamics alone ($L_{\mathbf{f}} h$) [varies]
     LieDerivativeOrder: NotationSymbol  # number of times the drift Lie derivative is applied in a repeated Lie derivative, below the relative degree ($k$)
     LikelihoodRatioWeight: NotationSymbol  # importance weight of one draw, the operational density over the proposal density at that draw ($w$) [dimensionless]
     LimitMarginFunction: NotationSymbol  # margin by which a checked trajectory signal stays below its limit at each instant ($M$) [varies]
@@ -2537,7 +2500,6 @@ class NotationRegistry:
     LocalizationBound: NotationSymbol  # bound on the error of localization and state estimation ($\delta_{\text{loc}}$) [m]
     LogFailureRatio: NotationSymbol  # natural logarithm of the probability that a claim-size subset of graded runs contains no pass, accumulated factor by factor ($s_{\text{fail}}$) [dimensionless]
     LogOddsLowerClamp: NotationSymbol  # lower bound at which a voxel's stored log-odds is clamped to prevent saturation lockup ($L_{\min}$) [dimensionless]
-    LogOddsState: NotationSymbol  # log-odds occupancy state of a voxel or grid cell ($\ell$) [dimensionless]
     LogOddsUpperClamp: NotationSymbol  # upper bound at which a voxel's stored log-odds is clamped to prevent saturation lockup ($L_{\max}$) [dimensionless]
     LogPositionIndex: NotationSymbol  # position of one entry or boundary in a trajectory's durable append-only log, counted from one ($j$)
     LoggedEvent: NotationSymbol  # one event recorded in a trajectory's durable append-only log, numbered by its log position ($e$)
@@ -2599,6 +2561,7 @@ class NotationRegistry:
     ManifestTrackIndex: NotationSymbol  # position of one confirmed or coasting track in a tracker manifest ($k$)
     ManipulatorBaseFrame: NotationSymbol  # coordinate frame at the manipulator base in which targets, tolerances and error envelopes are expressed ($\mathcal{F}_{\text{base}}$)
     ManipulatorJacobian: NotationSymbol  # matrix mapping joint velocities to the spatial velocity of the end effector ($\mathbf{J}$)
+    ManipulatorJointCount: NotationSymbol  # number of joints of a manipulator when distinct from the plant state dimension ($n_q$)
     ManualLease: NotationSymbol  # execution lease of a human operator in manual mode: the longest silence between authenticated heartbeats before manual authority lapses ($T_{\text{lease,man}}$) [s]
     ManualResetTime: NotationSymbol  # time a human technician takes to restore a physical rig to its initial configuration between trials ($t_{\text{reset,manual}}$) [s]
     ManualReviewCost: NotationSymbol  # cost of sending one item to manual review ($C_{\text{manual}}$) [USD/item]
@@ -2639,16 +2602,16 @@ class NotationRegistry:
     MaximumBreakerCooldownInterval: NotationSymbol  # largest cooldown a circuit breaker reaches when repeated failed probes keep doubling it ($T_{\text{cool}}^{\max}$) [s]
     MaximumCompletionOffset: NotationSymbol  # longest justified time from a tick's start to its completion, including declared execution, blocking and interference ($c_{\max}$) [s]
     MaximumDepthHypothesis: NotationSymbol  # farthest depth of the discrete depth bins a lift-splat network scores ($d_{\max}$) [m]
-    MaximumEntropyObjective: NotationSymbol  # expected discounted sum of rewards plus the temperature-weighted entropy of the policy at each visited state, the objective maximum-entropy reinforcement learning maximizes ($J$) [dimensionless]
+    MaximumEntropyObjective: NotationSymbol  # expected discounted sum of rewards plus the temperature-weighted entropy of the policy at each visited state, the objective maximum-entropy reinforcement learning maximizes ($J_{\text{ent}}$) [dimensionless]
     MaximumLoadCurrentStep: NotationSymbol  # largest step in load current a chip's rail must absorb ($\Delta I_{\max}$) [A]
     MaximumLogit: NotationSymbol  # largest logit in one example's logit vector ($z_{\max}$) [dimensionless]
-    MaximumObservationAge: NotationSymbol  # largest observation age a consumer tolerates before acting on the observation is no longer safe or stable ($t_{\text{age},\max}$) [s]
     MaximumPlateIndentation: NotationSymbol  # largest compression of the latch strike plate, reached when the braking arm comes to rest ($x_{\max}$) [m]
     MaximumRetryBackoffInterval: NotationSymbol  # cap on the backoff interval of any single retry under capped exponential backoff ($b_{\max}$) [s]
     MaximumTurnOffDelay: NotationSymbol  # longest turn-off delay of an inverter power switch over temperature and load ($t_{\text{off, max}}$) [s]
     McnemarTestStatistic: NotationSymbol  # McNemar test statistic, the squared difference of the two discordant counts divided by their sum ($\chi^2$) [dimensionless]
     McuCaptureTime: NotationSymbol  # capture instant of an observation expressed on the safety microcontroller's clock ($t_{\text{MCU,capture}}$) [s]
     McuDispatchTime: NotationSymbol  # instant an observation is dispatched, expressed on the safety microcontroller's clock ($t_{\text{MCU,dispatch}}$) [s]
+    MdpComparisonState: NotationSymbol  # reinforcement learning environment state in comparisons between optimal control and reinforcement learning ($s_{\text{rl}}$)
     MealTokenKeyVector: NotationSymbol  # key vector of the token "meal" in the chef-cooked-the-meal example ($\mathbf{k}_{\text{meal}}$)
     MealTokenQueryVector: NotationSymbol  # query vector of the token "meal" in the chef-cooked-the-meal example ($\mathbf{q}_{\text{meal}}$)
     MeanAcceptedDraftLength: NotationSymbol  # mean number of draft tokens the target model accepts per speculative-decoding round ($\bar{m}$) [tokens]
@@ -2693,8 +2656,8 @@ class NotationRegistry:
     MeasurementVectorDerivative: NotationSymbol  # time derivative of the measurement vector of a state-space model ($\dot{\mathbf{y}}$)
     MeasurementWindowEnd: NotationSymbol  # instant at which an energy measurement window closes ($t_{\text{end}}$) [s]
     MeasurementWindowStart: NotationSymbol  # start instant of a power or energy measurement window ($t_{\text{start}}$) [s]
-    MechanicalEnergy: NotationSymbol  # total mechanical energy of a second-order system, its kinetic energy plus the potential energy stored in its spring or proportional feedback ($E$) [J]
-    MechanicalEnergyDerivative: NotationSymbol  # time derivative of the total mechanical energy along system trajectories, the net power into the system ($\dot{E}$) [W]
+    MechanicalEnergy: NotationSymbol  # total mechanical energy of a second-order system, its kinetic energy plus the potential energy stored in its spring or proportional feedback ($E_{\text{mech}}$) [J]
+    MechanicalEnergyDerivative: NotationSymbol  # time derivative of the total mechanical energy along system trajectories, the net power into the system ($\dot{E}_{\text{mech}}$) [W]
     MechanicalImpedanceMap: NotationSymbol  # mechanical impedance, the map from an imposed motion to the force that answers it ($Z$) [varies]
     MechanicalPlantState: NotationSymbol  # state of the mechanical plant: generalized positions stacked with generalized velocities ($\mathbf{x}$)
     MechanicalWork: NotationSymbol  # mechanical work a force does on a body over the distance it acts ($W$) [J]
@@ -2747,7 +2710,7 @@ class NotationRegistry:
     MinimumPrefetchBufferCount: NotationSymbol  # smallest number of batches the prefetch queue must hold so a tail-latency I/O delay does not stall the accelerator ($Q_{\text{prefetch,min}}$)
     MinimumRailVoltage: NotationSymbol  # lowest voltage the DC rail reaches under load transients ($V_{\text{rail,min}}$) [V]
     MinimumRoundTripLatency: NotationSymbol  # smallest possible round-trip time over a network path, set by the propagation speed of the medium ($L_{\text{lat,min}}$) [s]
-    MinimumStableBatchSize: NotationSymbol  # batch size at which a batched server's effective service rate equals the arrival rate, the boundary that stable batch sizes must exceed ($B_{\text{min}}$)
+    MinimumStableBatchSize: NotationSymbol  # batch size at which a batched server's effective service rate equals the arrival rate, the boundary that stable batch sizes must exceed ($B_{\text{min}}$) [requests]
     MinimumTransitTime: NotationSymbol  # shortest nominal time for a rest-to-rest move of a given distance under acceleration and speed bounds ($t_{\min}$) [s]
     MinimumTurnOnDelay: NotationSymbol  # shortest turn-on delay of an inverter power switch over temperature and load ($t_{\text{on, min}}$) [s]
     MisclassifiedFraction: NotationSymbol  # fraction of items a model misclassifies at a given confidence threshold ($r_{\text{error}}$) [dimensionless]
@@ -2831,7 +2794,6 @@ class NotationRegistry:
     NeesStatistic: NotationSymbol  # normalized estimation error squared: the state error weighted by the inverse reported covariance ($\epsilon$) [dimensionless]
     NegativeGateSupplyVoltage: NotationSymbol  # negative supply rail of a gate driver, toward which it pulls the gate at turn-off ($V_{\text{ee}}$) [V]
     NeighborCount: NotationSymbol  # number of nearest neighbors a similarity search returns for one query ($k$)
-    NeighborUserIndex: NotationSymbol  # index of one peer user in another user's recorded connection set ($j$)
     NeighboringDataset: NotationSymbol  # dataset input to a randomized mechanism in the differential privacy definition, compared against a copy that differs in one record ($X$)
     NetAngularBrakingDeceleration: NotationSymbol  # angular deceleration a joint can produce after a gravity or load bias torque is subtracted from its peak torque ($\alpha_{\text{net}}$) [rad/s^2]
     NetBrakingDeceleration: NotationSymbol  # deceleration left after a gravity or load bias is subtracted from the available braking effort ($a_{\text{net}}$) [m/s^2]
@@ -2851,7 +2813,6 @@ class NotationRegistry:
     NextDecisionProcessState: NotationSymbol  # environment state of a decision process that a transition leads to after an action is taken in the current state ($s'$)
     NextFailureTime: NotationSymbol  # random time from the start of an attempt until the next failure, exponentially distributed with mean the system MTBF ($F$) [s]
     NextProprioceptiveObservation: NotationSymbol  # proprioceptive part of the next step's observation, formed from the measured plant response ($\mathbf{o}_{\text{proprio}, t+1}$)
-    NextRobotAction: NotationSymbol  # action the policy takes at the next state of a transition, inside the Bellman relation ($\mathbf{a}'$)
     NextTokenDistribution: NotationSymbol  # probability distribution a language model assigns over the next token given its context ($p$)
     NextTokenEntropy: NotationSymbol  # entropy of a policy's next-token distribution after a delivered prefix ($\mathcal{H}$) [nats]
     NextTokenLogitFunction: NotationSymbol  # function a language model with parameters theta computes, mapping input tokens and the generated prefix to next-token logits ($\mathbf{f}_\theta$)
@@ -2872,19 +2833,16 @@ class NotationRegistry:
     NominalBrakingDeceleration: NotationSymbol  # braking deceleration computed from bare chassis mass, ignoring the reflected rotor inertia ($a_{\text{nominal}}$) [m/s^2]
     NominalClearance: NotationSymbol  # separation between an obstacle's estimated position and the machine's envelope ($C_{\text{nominal}}$) [m]
     NominalClockFrequency: NotationSymbol  # nominal clock frequency of a processor cluster before any thermal throttling ($f_{\text{nom}}$) [Hz]
-    NominalCommandWindow: NotationSymbol  # sequence of nominal control commands from one step through the end of an action-chunk horizon ($\mathbf{u}_{\text{nom}, t:t+H-1}$)
     NominalContactForces: NotationSymbol  # nominal stacked contact forces a whole-body control objective regularizes toward ($\mathbf{f}_{\text{nom}}$) [N]
     NominalControlCommand: NotationSymbol  # control command the learned policy proposes, before the safety filter checks it ($\mathbf{u}_{\text{nom}}$)
     NominalFrameInterval: NotationSymbol  # nominal interval between successive frames of a sensor stream ($T_{\text{nominal}}$) [s]
     NominalFrictionCoefficient: NotationSymbol  # tire-floor friction coefficient on the nominal, undegraded surface ($\mu_{\text{nom}}$) [dimensionless]
     NominalFullBusVoltage: NotationSymbol  # fully charged DC bus voltage before regenerative braking energy absorption ($V_{\text{full}}$) [V]
     NominalOscillatorFrequency: NotationSymbol  # nominal frequency of a clock's oscillator, the reference for its fractional frequency error ($f_{\text{nom}}$) [Hz]
-    NominalPhaseMargin: NotationSymbol  # nominal closed-loop phase margin before observation latency erosion ($\text{PM}_{\text{nom}}$) [rad]
     NominalPlanExpiry: NotationSymbol  # instant, on the permission clock, at which the nominal setpoints of an admitted trajectory record end ($t_{\text{plan\_exp}}$) [s]
     NominalRatedSpeed: NotationSymbol  # speed rating of the machine in normal, non-derated operation ($v_{\text{nominal}}$) [m/s]
     NominalReferenceClearance: NotationSymbol  # clearance a reference trajectory keeps from an obstacle, before the tracking-error inset is subtracted ($c$) [m]
     NominalSupplyVoltage: NotationSymbol  # nominal regulated supply voltage of a core rail ($V_{\text{nom}}$) [V]
-    NominalTickPeriod: NotationSymbol  # nominal interval between consecutive tick starts of the task that feeds a watchdog ($T_{\text{period}}$) [s]
     NominalTrackingTolerance: NotationSymbol  # largest baseline tracking error a fault-injection bench may show before the trial is declared invalid ($\epsilon_{\text{nom}}$) [m]
     NonconformityScore: NotationSymbol  # conformal nonconformity score, how poorly a candidate label agrees with an input, larger meaning less conformity ($s$)
     NoninferiorityRatioMargin: NotationSymbol  # largest relative excess of a candidate intervention rate over the incumbent rate that a non-inferiority test still accepts, fixed before the trial ($\delta$) [dimensionless]
@@ -2916,10 +2874,10 @@ class NotationRegistry:
     NormalizedTrajectoryLength: NotationSymbol  # length of a generated trajectory normalized by the generation token cap ($\text{len}$) [dimensionless]
     NormalizerTokenIndex: NotationSymbol  # token of the vocabulary that a softmax normalizer sums over ($w$)
     NormalizingClassIndex: NotationSymbol  # index that runs over every output class in the softmax denominator ($k$)
-    NormalizingKeyIndex: NotationSymbol  # index that runs over every key token in the denominator of an attention softmax ($m$)
+    NormalizingKeyIndex: NotationSymbol  # index that runs over every key token in the denominator of an attention softmax ($l$)
     NormalizingNextState: NotationSymbol  # candidate next environment state that the normalizing sum of a belief update ranges over ($\tilde{s}$)
     NoticeByteAllocation: NotationSymbol  # bytes of the observation budget reserved for the notice that reports how many bytes were omitted ($M_{\text{notice}}$) [bytes]
-    NucleusProbabilityMass: NotationSymbol  # cumulative probability mass of the smallest high-probability token set that nucleus sampling draws from ($p$) [dimensionless]
+    NucleusProbabilityMass: NotationSymbol  # target cumulative probability for nucleus sampling ($p$) [dimensionless]
     NullSpaceProjector: NotationSymbol  # projection matrix onto the null space of a task Jacobian, N = I - J^dagger J ($\mathbf{N}$) [dimensionless]
     NumericBitWidth: NotationSymbol  # number of bits used to represent one numeric value, such as an arithmetic operand or a quantized weight or activation ($b$)
     NumericalStabilityConstant: NotationSymbol  # small positive constant added to a denominator or variance so the computation never divides by zero ($\epsilon$) [dimensionless]
@@ -2933,17 +2891,14 @@ class NotationRegistry:
     ObservationBinding: NotationSymbol  # function that binds a staged observation to the artifact it describes, as an artifact, kind, revision, range and content identifier tuple ($\lambda$)
     ObservationByteBudget: NotationSymbol  # maximum number of bytes of captured tool output staged as one observation ($M_{\text{obs},\max}$) [bytes]
     ObservationContractTuple: NotationSymbol  # formal observation contract tuple binding capture timestamp, frame, payload, and health metadata ($\mathcal{O}$)
-    ObservationCount: NotationSymbol  # number of observations in a dataset a model is fitted to ($N$)
+    ObservationCount: NotationSymbol  # number of observations in a dataset a model is fitted to ($N_{\text{obs}}$)
     ObservationDataset: NotationSymbol  # dataset or sequence of observations whose likelihood a model with given parameters evaluates, as in a Bayesian posterior ($\mathcal{D}$)
     ObservationEncodingTime: NotationSymbol  # time to encode one observation, visual backbone and proprioception, once per policy proposal ($t_{\text{enc}}$) [s]
-    ObservationFunction: NotationSymbol  # observation model of an estimator, mapping a state to the measurement the sensors would report ($h$)
     ObservationHistory: NotationSymbol  # stacked history of recent visual and proprioceptive observations that a generative action decoder is conditioned on ($\mathbf{O}$)
     ObservationHistoryLength: NotationSymbol  # number of past observation steps a policy's temporal encoder conditions on ($H_{\text{hist}}$)
     ObservationHistorySequence: NotationSymbol  # sequence of the robot's observations from the first step through step t, the history a policy may condition on ($\mathbf{o}_{0:t}$)
     ObservationHistoryWindow: NotationSymbol  # sliding window of the robot's most recent onboard observations, from the history length before the current step up to the current step ($\mathbf{o}_{t-H_{\text{hist}}:t}$)
-    ObservationIntervalEnd: NotationSymbol  # time at which an observation interval closes, its excluded end ($t_{b}$) [s]
     ObservationIntervalLength: NotationSymbol  # length of the observation interval over which arrivals, completions and in-system requests are counted, starting at time zero ($T_{\text{obs}}$) [s]
-    ObservationIntervalStart: NotationSymbol  # time at which an observation interval opens, its included start ($t_{a}$) [s]
     ObservationPairingLag: NotationSymbol  # uncompensated delay between when an observation was physically true and the action a logger pairs it with ($\Delta t_{\text{lag}}$) [s]
     ObservationPayload: NotationSymbol  # payload an observation contract carries: the raw sensor tensor or a derived geometric bounding envelope ($\mathbf{T}_{\text{payload}}$)
     ObservationResponseLatency: NotationSymbol  # latency from an observation to the actuator's response along a blocking sensor-to-actuation path, the sum of sensing, planning and actuator response times ($T_{\text{total}}$) [s]
@@ -2953,8 +2908,7 @@ class NotationRegistry:
     ObservedAnnotatorAgreement: NotationSymbol  # share of items on which two annotators assign the same label ($p_o$) [dimensionless]
     ObservedCategoryCount: NotationSymbol  # number of current observations that fall in one category of a categorical feature, in a chi-square goodness-of-fit test ($n_i^{\text{obs}}$)
     ObservedCycleCount: NotationSymbol  # number of operating cycles, each one observation of the monitored quantity, over which exceedances are counted ($N$)
-    ObservedDataPoint: NotationSymbol  # one observation of a dataset, such as a sensor reading, indexed by its position ($\mathbf{x}$)
-    ObservedFailureCount: NotationSymbol  # number of failures, catastrophic incidents, a test campaign observes over its trials or its operating time ($k$)
+    ObservedFailureCount: NotationSymbol  # number of failures, catastrophic incidents, a test campaign observes over its trials or its operating time ($k_{\text{inc}}$)
     ObservedFailureFraction: NotationSymbol  # observed fraction of a campaign's trials that fail, the sample estimate of the per-trial failure probability ($\hat{p}$) [dimensionless]
     ObservedFreeSpace: NotationSymbol  # part of the spatial memory map whose cells are observed free and still supported by current evidence ($\mathcal{M}_{\text{free}}$)
     ObservedLabelCount: NotationSymbol  # number of task labels a sequential test has observed so far ($n$)
@@ -2962,7 +2916,6 @@ class NotationRegistry:
     ObservedPixelCoordinates: NotationSymbol  # homogeneous pixel coordinates of a robot-link point as observed in the camera image ($\tilde{\mathbf{m}}_{\text{observed}}$) [pixels]
     ObservedPlantState: NotationSymbol  # plant state as independent truth instrumentation records it over a trial window ($\mathbf{x}_{\text{obs}}$)
     ObservedPointRange: NotationSymbol  # distance from a sensor to an observed point along the viewing ray ($r$) [m]
-    ObservedRelativeSpeed: NotationSymbol  # speed of an observed entity relative to the machine ($v_{\text{rel}}$) [m/s]
     ObservedSignificanceLevel: NotationSymbol  # p-value of a hypothesis test, the probability under the null hypothesis of a result at least as extreme as the one observed ($p_{\text{val}}$) [dimensionless]
     ObservedSuccessFraction: NotationSymbol  # fraction of a campaign's trials that succeed, the sample estimate of the per-trial success probability ($\hat{p}$) [dimensionless]
     ObservedTrialFailureCount: NotationSymbol  # number of failures observed among the trials of a test campaign, fixed-sample or sequential ($k$)
@@ -2995,7 +2948,7 @@ class NotationRegistry:
     OilBulkModulus: NotationSymbol  # bulk modulus of a hydraulic fluid, its resistance to compression ($\beta$) [N/m^2]
     OnDieDecouplingCapacitance: NotationSymbol  # decoupling capacitance fabricated on the silicon die, the fastest tier of a decoupling hierarchy ($C_{\text{die}}$) [F]
     OpenLoopTransferFunction: NotationSymbol  # open-loop transfer function of a feedback loop, evaluated along the imaginary axis for frequency response ($L$) [dimensionless]
-    OpenLoopTransferMatrix: NotationSymbol  # open-loop transfer function matrix of a multi-input feedback loop, broken at the plant input ($\mathbf{L}$)
+    OpenLoopTransferMatrix: NotationSymbol  # open-loop transfer function matrix of a multi-input feedback loop, broken at the plant input ($\mathbf{L}_{\text{ol}}$)
     OperationChargeBound: NotationSymbol  # enforced upper bound on the maximum monetary charge one billable operation can incur, reserved before it is dispatched ($\bar{c}$) [USD]
     OperationDispatchOverhead: NotationSymbol  # host time to dispatch one operation, including framework dispatch and kernel launch ($t_{\text{dispatch}}$) [s]
     OperationRecipient: NotationSymbol  # recipient a proposed operation would send its argument values to, as resolved by the host ($r$)
@@ -3034,13 +2987,13 @@ class NotationRegistry:
     OrientationTolerance: NotationSymbol  # largest angular orientation error a task accepts ($\theta_{\text{tol}}$) [rad]
     OrphanSweepInterval: NotationSymbol  # time between successive runs of a sweep that deletes environments no obligation owns ($T$) [s]
     OscillationPriorStateDigest: NotationSymbol  # digest of the canonicalized workspace projection captured two observation steps before the current one ($h_{\text{state},t-2}$)
-    OscillatorAcceleration: NotationSymbol  # acceleration of the undamped harmonic oscillator used to compare discretization schemes ($\ddot{q}$) [varies]
-    OscillatorNaturalFrequency: NotationSymbol  # natural angular frequency of the undamped harmonic oscillator used to compare discretization schemes ($\omega$) [rad/s]
-    OscillatorPosition: NotationSymbol  # position coordinate of the undamped harmonic oscillator used to compare discretization schemes ($q$) [varies]
+    OscillatorAcceleration: NotationSymbol  # acceleration of the undamped harmonic oscillator used to compare discretization schemes ($\ddot{q}_{\text{osc}}$) [varies]
+    OscillatorNaturalFrequency: NotationSymbol  # natural angular frequency of the undamped harmonic oscillator used to compare discretization schemes ($\omega_0$) [rad/s]
+    OscillatorPosition: NotationSymbol  # position coordinate of the undamped harmonic oscillator used to compare discretization schemes ($q_{\text{osc}}$) [varies]
     OscillatorStepVelocity: NotationSymbol  # velocity of the undamped test oscillator at one step of the semi-implicit (symplectic) Euler update ($v$) [varies]
-    OscillatorVelocity: NotationSymbol  # velocity of the undamped harmonic oscillator used to compare discretization schemes, the time derivative of its position ($\dot{q}$) [varies]
+    OscillatorVelocity: NotationSymbol  # velocity of the undamped harmonic oscillator used to compare discretization schemes, the time derivative of its position ($\dot{q}_{\text{osc}}$) [varies]
     OutcomeAlphabet: NotationSymbol  # finite set of values a discrete random variable can take, over which its entropy sums ($\mathcal{X}$)
-    OutcomeCheckPassProbability: NotationSymbol  # probability that a candidate passes the outcome-verification predicate of an admission route ($p_{\text{out}}$) [dimensionless]
+    OutcomeCheckPassProbability: NotationSymbol  # probability that a candidate passes the outcome-verification predicate of an admission route ($p^{\text{chk}}_{\text{out}}$) [dimensionless]
     OutcomeCheckSlotTime: NotationSymbol  # expected verifier slot time of the outcome-verification predicate for a record that reaches it ($T_{\text{out}}$) [s]
     OutcomePairPrivacyLoss: NotationSymbol  # privacy loss of a mechanism at one released outcome for one ordered adjacent pair of datasets, the log ratio of that outcome's probabilities on the first dataset and on the second ($\mathcal{L}_{\text{priv},(X,X')}^{(o)}$) [dimensionless]
     OutcomeStandardDeviation: NotationSymbol  # standard deviation of one user's outcome metric under the common-variance Normal approximation of an A/B test ($\sigma$) [dimensionless]
@@ -3051,7 +3004,7 @@ class NotationRegistry:
     OutputChannelCount: NotationSymbol  # number of channels, one per filter, in the feature map a convolution layer produces ($C_{\text{out}}$)
     OutputChannelIndex: NotationSymbol  # position of one output channel of a convolution layer ($k$)
     OutputComponentFunction: NotationSymbol  # one scalar component of the output map of a nonlinear system, a function of the state ($h$)
-    OutputDimension: NotationSymbol  # number of measured outputs of a state-space model, the length of the output vector ($p$)
+    OutputDimension: NotationSymbol  # number of measured outputs of a state-space model, the length of the output vector ($n_y$)
     OutputFeatureMapHeight: NotationSymbol  # number of output rows a convolution produces ($H_{\text{out}}$)
     OutputFeatureMapWidth: NotationSymbol  # number of output columns a convolution produces ($W_{\text{out}}$)
     OutputIndex: NotationSymbol  # position of one measured output channel of a multi-output system, from one to the output dimension ($\ell$)
@@ -3065,7 +3018,7 @@ class NotationRegistry:
     OutputNodePrimal: NotationSymbol  # value of the final output node of a computational graph, the function value ($v_W$) [dimensionless]
     OutputProjectionOperations: NotationSymbol  # floating-point operations of the output projection that maps attention output back to the hidden width, for one layer ($O_{\text{out}}$) [FLOP]
     OutputQuantizationScale: NotationSymbol  # quantization scale of a layer's output activation tensor ($s_Y$) [varies]
-    OutputRelativeDegree: NotationSymbol  # relative degree of an output of a control-affine system, the number of differentiations before the input appears ($r$)
+    OutputRelativeDegree: NotationSymbol  # relative degree of an output of a control-affine system, the number of differentiations before the input appears ($r_{\text{rel}}$)
     OutputToken: NotationSymbol  # token a language model generates at one output position ($y$)
     OutputTokenPrefix: NotationSymbol  # output tokens generated before the current position, the prefix the next token conditions on ($y_{<t}$)
     OutputTokenPrice: NotationSymbol  # price of one generated output token ($c_{\text{out}}$) [USD/token]
@@ -3075,7 +3028,7 @@ class NotationRegistry:
     OverheadCameraEmbedding: NotationSymbol  # camera-identifier embedding of the overhead scene camera ($\mathbf{e}_{\text{overhead}}$)
     OverlappedBackwardCommunicationTime: NotationSymbol  # time of the backward pass plus gradient communication when each layer's AllReduce overlaps the next layer's backward computation ($T_{\text{pipelined}}$) [s]
     OverlappedTime: NotationSymbol  # communication or coordination time per step hidden behind computation ($T_{\text{overlap}}$) [s]
-    OverlappingGaussianSet: NotationSymbol  # set of Gaussian primitives that overlap one pixel, ordered front to back by depth ($\mathcal{N}$)
+    OverlappingGaussianSet: NotationSymbol  # set of Gaussian primitives that overlap one pixel, ordered front to back by depth ($\mathcal{G}_{\text{tile}}$)
     OversubscriptionRatio: NotationSymbol  # ratio of endpoint-facing to upward bandwidth at a fabric tier, written R:1 ($R$) [dimensionless]
     OwnershipAcquisitionTime: NotationSymbol  # time a replacement worker takes to acquire a trajectory's ownership fence before resuming it ($T_{\text{own}}$) [s]
     PackageDecouplingCapacitance: NotationSymbol  # decoupling capacitance mounted on the chip package ($C_{\text{pkg}}$) [F]
@@ -3093,7 +3046,6 @@ class NotationRegistry:
     PairedAcceptanceDifference: NotationSymbol  # difference between a candidate's and a baseline's acceptance probabilities over the task population, measured on the same tasks ($\Delta$) [dimensionless]
     PairedDifferenceLowerLimit: NotationSymbol  # lower endpoint of a confidence interval for the paired acceptance difference between a candidate and its baseline ($L_{\Delta}$) [dimensionless]
     PairedDifferenceUpperLimit: NotationSymbol  # upper endpoint of a confidence interval for the paired acceptance difference between a candidate and its baseline ($U_{\Delta}$) [dimensionless]
-    PairedOutcomeCellCount: NotationSymbol  # number of paired tasks in one cell of the baseline-by-candidate outcome table, indexed by the baseline outcome then the candidate outcome, 1 for accepted and 0 for rejected ($n$)
     PairedRandomVariable: NotationSymbol  # second arbitrary real-valued random variable, paired with the first in a general probability inequality ($Y$)
     PairedTaskIndex: NotationSymbol  # index of a second periodic task compared with task i, such as the task whose period is longer ($j$)
     PairedTimeInstant: NotationSymbol  # second point in continuous time at which a random process is evaluated, paired with t in a covariance kernel ($s$) [s]
@@ -3102,7 +3054,7 @@ class NotationRegistry:
     PairwiseCoordinationCoefficient: NotationSymbol  # coordination overhead each pair of workers adds, as a fraction of serial time, in an assumed quadratic overhead model ($\beta_{\text{pair}}$) [dimensionless]
     PairwiseMaskSecret: NotationSymbol  # shared random mask vector two clients derive from a common secret, which one adds and the other subtracts so that it cancels in the secure-aggregation sum ($\mathbf{s}$)
     ParallelEnvironmentCount: NotationSymbol  # number of simulated environments stepped in parallel to collect one on-policy rollout ($n_{\text{env}}$)
-    ParallelFraction: NotationSymbol  # share of the work that divides among workers ($f_{\text{parallel}}$) [dimensionless]
+    ParallelFraction: NotationSymbol  # share of the work that can be parallelized across workers or accelerated by faster hardware ($f_{\text{parallel}}$) [dimensionless]
     ParallelLoopCount: NotationSymbol  # number of loops of a loop nest selected to run in parallel ($k_{\text{parallel}}$)
     ParallelRigCount: NotationSymbol  # number of physical rigs that run trials of one learning campaign in parallel ($N_{\text{rig}}$)
     ParameterPayload: NotationSymbol  # bytes of the full parameter set at the communication precision, the payload a fully sharded schedule gathers ($M_{\text{param}}$) [bytes]
@@ -3132,7 +3084,7 @@ class NotationRegistry:
     PassingSampleCount: NotationSymbol  # number of the candidates generated for one task in a pass@k estimate that pass the test criterion ($c$)
     PassiveModelPrediction: NotationSymbol  # prediction a passively deployed model outputs for an input ($\hat{Y}$)
     PastSynchronizationStepIndex: NotationSymbol  # summation index over past synchronization steps in a clock servo's integral term ($j$)
-    PatchColumnIndex: NotationSymbol  # column of one patch in the grid of patches a vision transformer cuts an image into ($w$)
+    PatchColumnIndex: NotationSymbol  # column of one patch in the grid of patches a vision transformer cuts an image into ($w_p$)
     PatchRowIndex: NotationSymbol  # row of one patch in the grid of patches a vision transformer cuts an image into ($h$)
     PatchTokenCount: NotationSymbol  # number of patch tokens a vision transformer cuts one image into, the image area divided by the squared patch size ($N$)
     PathCoordinate: NotationSymbol  # scalar coordinate along a geometric path, from zero at its start to one at its end, that time parameterization maps to time ($s$) [dimensionless]
@@ -3198,10 +3150,9 @@ class NotationRegistry:
     PermissionLoopPeriod: NotationSymbol  # period of the permission loop, the longest a hazard may wait before it is checked ($T_{\text{tick}}$) [s]
     PermissionPathKernel: NotationSymbol  # conditional distribution of the admitted command given the state and the policy's proposal, set by the permission-path parameters ($G_\kappa$)
     PermissionPathParameters: NotationSymbol  # configuration of the permission path in one rollout, such as lease durations and barrier thresholds ($\kappa$)
-    PermissionTickWaitTime: NotationSymbol  # time a staged plan waits for the next discrete tick of the permission loop ($t_{\text{wait}}$) [s]
     PermissionTickWcet: NotationSymbol  # declared worst-case execution time of the permission tick running in isolation, the falsification threshold a loaded cycle must not exceed ($T_{\text{wcet}}$) [s]
     PermittedActions: NotationSymbol  # set of tools the task may call, with the limits on each ($\mathcal{A}_{\text{perm}}$)
-    PermittedUsePassProbability: NotationSymbol  # probability that a candidate passes the permitted-use predicate (provenance, licensing, access rights, split compatibility) ($p_{\text{use}}$) [dimensionless]
+    PermittedUsePassProbability: NotationSymbol  # probability that a candidate passes the permitted-use predicate (provenance, licensing, access rights, split compatibility) ($p^{\text{chk}}_{\text{use}}$) [dimensionless]
     PersonApproachTravel: NotationSymbol  # distance a person travels toward the robot during the robot's reaction and stopping time ($S_h$) [m]
     PersonPositionUncertainty: NotationSymbol  # position uncertainty of the person from the sensing system ($Z_d$) [m]
     PersonalizationPenaltyWeight: NotationSymbol  # weight of the penalty that keeps a personalized client model near the global model ($\lambda_{\text{reg}}$) [dimensionless]
@@ -3223,6 +3174,7 @@ class NotationRegistry:
     PhysicalStateTrajectory: NotationSymbol  # state trajectory the physical machine produces under declared conditions and a control input history ($s_{\text{real}}$) [varies]
     PhysicalStlRobustness: NotationSymbol  # quantitative robustness of a signal temporal logic formula on the physical machine's trajectory ($\rho_{\text{real}}$) [varies]
     PhysicalTrajectorySet: NotationSymbol  # set of trajectories the physical machine can produce under given declared conditions ($\mathcal{S}_{\text{real}}$)
+    PhysicalTrialCycleTime: NotationSymbol  # total wall-clock duration of one physical evaluation trial including run time and reset latency ($T_{\text{trial}}$) [s]
     PhysicalWorldState: NotationSymbol  # ground-truth state of the machine, its environment and their contacts at step t ($s$)
     PidDerivativeGain: NotationSymbol  # feedback gain on the velocity error, the damping of a PD or impedance controller ($K_d$) [N*s/m]
     PidIntegralGain: NotationSymbol  # feedback gain on the accumulated error in a PI or PID controller ($K_i$) [varies]
@@ -3256,9 +3208,8 @@ class NotationRegistry:
     PlantDynamicsParameters: NotationSymbol  # physical parameters of a plant's dynamics, such as resistances, stiffness and friction, that drift over operating time ($\theta_{\text{plant}}$)
     PlantOutcomeFunction: NotationSymbol  # nonlinear map from an action applied to the plant to the physical outcome it produces ($g$)
     PlantParameters: NotationSymbol  # physical and hardware properties of the machine in one trial or rollout, such as tolerances, wear, payload mass, state of charge and calibration ($m$)
-    PlantStateAcceleration: NotationSymbol  # second time derivative of the mechanical plant state, the acceleration a force produces in a double-integrator plant ($\ddot{\mathbf{x}}$)
     PlantStateComponentCount: NotationSymbol  # number of sampled plant-state components an authority log entry records, fixed by the static manifest ($N_s$)
-    PlantStateDimension: NotationSymbol  # number of components of the plant state vector ($n$)
+    PlantStateDimension: NotationSymbol  # number of components of the plant state vector ($n_x$)
     PlantStateRate: NotationSymbol  # time derivative of the mechanical plant state ($\dot{\mathbf{x}}$)
     PlantStateSpace: NotationSymbol  # set of all states the mechanical plant can occupy, positions with velocities ($\mathcal{X}$)
     PlantTransitionDensity: NotationSymbol  # distribution of the next state given the state and the admitted command, for a plant with the given parameters ($p_m$)
@@ -3273,8 +3224,9 @@ class NotationRegistry:
     PoisonedModel: NotationSymbol  # model trained on the union of the original training data and the attacker's poisoning data ($f_{\mathcal{S} \cup \mathcal{S}_{\text{poison}}}$)
     PoisoningDataset: NotationSymbol  # set of crafted or mislabeled examples an attacker adds to a training set ($\mathcal{S}_{\text{poison}}$)
     PoisoningTargetDataset: NotationSymbol  # validation or target dataset on which a poisoning attacker seeks to raise the trained model's loss ($\mathcal{S}_{\text{test}}$)
-    PoissonSubintervalCount: NotationSymbol  # number of equal subintervals operating time is divided into when the Poisson model is derived as a limit of Bernoulli trials ($n$)
+    PoissonSubintervalCount: NotationSymbol  # number of equal subintervals operating time is divided into when the Poisson model is derived as a limit of Bernoulli trials ($n_{\text{sub}}$)
     Policy: NotationSymbol  # learned model viewed as a mapping from context or observation to actions, with parameters theta ($\pi_\theta$)
+    PolicyAcceptanceIndicator: NotationSymbol  # binary indicator equal to 1 when a trial under policy pi satisfies the declared acceptance criteria and 0 otherwise ($\text{Acc}_{\pi}$) [dimensionless]
     PolicyAction: NotationSymbol  # action a policy chooses given the state it observes ($a$)
     PolicyActionStandardDeviation: NotationSymbol  # standard deviation, given the state, of one action component of a diagonal Gaussian policy, indexed by action dimension ($\sigma^{\pi}$) [varies]
     PolicyActionWindow: NotationSymbol  # action chunk written with its time window, the actions a policy predicts from one control step through the last step of its horizon ($\mathbf{A}_{t:t+H-1}$)
@@ -3291,7 +3243,6 @@ class NotationRegistry:
     PolicyImitationLoss: NotationSymbol  # imitation loss of a policy averaged over demonstration pairs labeled with one chosen action tap ($\mathcal{L}_{\text{policy}}$)
     PolicyLipschitzBound: NotationSymbol  # Lipschitz bound of a learned policy over a specified operating domain, the largest ratio of action change to state change ($L_{\text{lip}}$) [varies]
     PolicyObservedState: NotationSymbol  # state or observation a policy conditions its choice of action on ($s$)
-    PolicyPassRate: NotationSymbol  # number of forward passes per second a learned policy can run, at most sustained memory bandwidth over weight memory when weight streaming dominates ($f$) [Hz]
     PolicyProbabilityRatio: NotationSymbol  # ratio of a sampled token's probability under the current policy to its probability under the behavior policy that generated it ($\rho$) [dimensionless]
     PolicyRemainingReturn: NotationSymbol  # expected remaining return under the current policy from a given interaction history at a decision step ($V^{\pi}$) [dimensionless]
     PolicyRequestLength: NotationSymbol  # number of tokens in the request a context policy produces at one decision step ($S_{\pi}$)
@@ -3300,7 +3251,7 @@ class NotationRegistry:
     PolicyTti: NotationSymbol  # time to intervention (TTI): elapsed time from granting a policy authority to the first permission-path override or operator takeover ($T_{\text{TTI}}$) [s]
     PolicyUpdateStepTime: NotationSymbol  # wall-clock time of one training step of a reinforcement-learning loop, from one parameter update to the next ($T_{\text{step}}$) [s]
     PolicyVersionLag: NotationSymbol  # version lag between the current trainer policy and the rollout behavior policy ($\Delta\text{ver}$)
-    PolyakAveragingCoefficient: NotationSymbol  # fraction of the active network's parameters blended into the target network's at each update in Polyak averaging ($\tau$) [dimensionless]
+    PolyakAveragingCoefficient: NotationSymbol  # fraction of the active network's parameters blended into the target network's at each update in Polyak averaging ($\rho_{\text{polyak}}$) [dimensionless]
     PolynomialCoefficientVector: NotationSymbol  # vector stacking the coefficients of a trajectory polynomial, lowest power first ($\mathbf{a}$)
     PolynomialTrajectoryCoefficient: NotationSymbol  # coefficient of one power of time in a polynomial joint trajectory segment ($a$) [varies]
     PomdpActionSet: NotationSymbol  # set of actions available to the agent in a partially observable Markov decision process ($\mathsf{A}$)
@@ -3341,9 +3292,8 @@ class NotationRegistry:
     PosteriorCovarianceMatrix: NotationSymbol  # covariance matrix of a Gaussian state estimate after a measurement update ($\boldsymbol{\Sigma}_{\text{post}}$) [varies]
     PosteriorDifferentialEntropy: NotationSymbol  # differential entropy of a state estimate after a measurement update ($h_{\text{post}}$) [nats]
     PostprocessingLatency: NotationSymbol  # time spent turning a model's output into the response ($L_{\text{lat,post}}$) [s]
-    PotentialOutcome: NotationSymbol  # potential outcome of one experimental unit as a function of the treatment assignment it receives ($Y^{\text{pot}}$)
     PowerCriticalQuantile: NotationSymbol  # positive standard-Normal critical value corresponding to the chosen statistical power of a test ($z_{\beta}$) [dimensionless]
-    PowerLimitBase: NotationSymbol  # positive base of a power whose exponent tends to zero, so the scaled power tends to its logarithm ($a$) [dimensionless]
+    PowerLimitBase: NotationSymbol  # positive base of a power whose exponent tends to zero, so the scaled power tends to its logarithm ($c_{\text{base}}$) [dimensionless]
     PowerRailInductance: NotationSymbol  # lumped inductance of the supply loop feeding the inverter ($L_{\text{bus}}$) [H]
     PowerRailResistance: NotationSymbol  # lumped resistance of the supply path feeding the inverter: battery cells, harness and switch ($R_{\text{bus}}$) [Ohm]
     PoweredHoldCommand: NotationSymbol  # resident fallback command that holds the machine at standstill under energized position control ($\mathbf{u}_{\text{hold}}$)
@@ -3361,7 +3311,7 @@ class NotationRegistry:
     PreTriggerWindowDuration: NotationSymbol  # length of the ring-buffer window before an intervention trigger that the logger freezes and keeps ($T_{\text{pre}}$) [s]
     PreactivationMatrix: NotationSymbol  # preactivation matrix of one layer for a batch, one example per row ($\mathbf{Z}$)
     PreactivationVector: NotationSymbol  # preactivation vector of one layer for one example, the logit vector at the output layer ($\mathbf{z}$)
-    PrebrakeDelay: NotationSymbol  # time from the capture of the frame that first shows a hazard to the onset of retarding force ($\tau_{\text{delay}}$) [s]
+    PrebrakeDelay: NotationSymbol  # delay charged before braking on the specified response path ($\tau_{\text{delay}}$) [s]
     PrebrakeDelayCeiling: NotationSymbol  # largest pre-brake delay that still lets the machine stop within its clearance, clearance minus margins and braking distance divided by speed ($\tau_{\text{delay},\max}$) [s]
     PredecessorGraphVertex: NotationSymbol  # vertex at the tail of a precedence edge, whose output the edge's head vertex needs before it can start ($u$)
     PredicateLipschitzConstant: NotationSymbol  # Lipschitz constant of a signal temporal logic predicate's margin with respect to the weighted state norm, the largest margin change per unit of normalized state discrepancy ($L_{\phi}$) [varies]
@@ -3404,13 +3354,14 @@ class NotationRegistry:
     PregraspPosition: NotationSymbol  # position the tool center point must reach before contact, on the approach axis short of the grasp ($\mathbf{p}_{\text{pre}}$) [m]
     PreprocessingLatency: NotationSymbol  # time spent preparing a request's input before inference ($L_{\text{lat,pre}}$) [s]
     PreprocessingServiceTime: NotationSymbol  # average time between batches the preprocessing workers deliver, across all workers ($T_{\text{preprocessing}}$) [s]
-    PreprocessingThroughput: NotationSymbol  # batches per second the host workers can transform into model-ready tensors ($R_{\text{preprocessing}}$) [batches/s]
+    PreprocessingThroughput: NotationSymbol  # batches per second the host delivers ready for transfer to the accelerator, the lesser of the storage delivery rate and the worker transformation capacity ($R_{\text{preprocessing}}$) [batches/s]
     PresaturationTorqueCommand: NotationSymbol  # joint torque vector a controller commands before actuator saturation ($\boldsymbol{\tau}_{\text{cmd}}$)
     PreviousLayerWidth: NotationSymbol  # number of units in the layer before layer l ($n_{\ell-1}$)
     PreviousPeriodCost: NotationSymbol  # observed cost of the accounting period before the current one ($C_{\text{previous}}$) [USD]
     PreviousRangeObservationHistory: NotationSymbol  # sequence of range observations from the first step through the step before the current one ($z_{1:t-1}$)
     PreviousUpdatedErrorCovariance: NotationSymbol  # error covariance at step k minus one after that step's update ($\mathbf{P}_{k-1|k-1}$)
     PreviousUpdatedStateEstimate: NotationSymbol  # state estimate at step k minus one after that step's update, the input to the next prediction ($\hat{\mathbf{x}}_{k-1|k-1}$)
+    PrimalConstraintFunction: NotationSymbol  # primal nonnegative-feasible inequality constraint function in optimization and contact complementarity ($c_{\text{ineq}}$) [varies]
     PrimitiveOperation: NotationSymbol  # elementary operation a computational graph node applies to the values of its parent nodes ($\phi$)
     PrincipalPointColumn: NotationSymbol  # horizontal pixel coordinate of the principal point, where the optical axis meets the image ($c_x$) [pixels]
     PrincipalPointRow: NotationSymbol  # vertical pixel coordinate of the principal point, where the optical axis meets the image ($c_y$) [pixels]
@@ -3431,7 +3382,7 @@ class NotationRegistry:
     ProbabilitySimplex: NotationSymbol  # probability simplex: the set of vectors with nonnegative entries that sum to one, the valid probability distributions over a finite set of classes ($\Delta$)
     ProbedCellCount: NotationSymbol  # number of nearest coarse cells an inverted-file index query scans, its recall knob ($n_{\text{probe}}$)
     ProcessConditionCheckTime: NotationSymbol  # expected verifier slot time of the process-conditions predicate for a record that reaches it ($T_{\text{proc}}$) [s]
-    ProcessConditionPassProbability: NotationSymbol  # probability that a candidate passes the process-conditions predicate, the audit of its execution history against operational constraints and tool policies ($p_{\text{proc}}$) [dimensionless]
+    ProcessConditionPassProbability: NotationSymbol  # probability that a candidate passes the process-conditions predicate, the audit of its execution history against operational constraints and tool policies ($p^{\text{chk}}_{\text{proc}}$) [dimensionless]
     ProcessNoiseCovariance: NotationSymbol  # covariance of the process noise that the predict step adds to the error covariance ($\mathbf{Q}$)
     ProcessNoiseIntensity: NotationSymbol  # intensity (power spectral density) matrix of continuous-time white process noise, the weight of the delta function in its covariance kernel ($\mathbf{Q}$)
     ProcessNoiseVector: NotationSymbol  # random disturbance acting on the state in the process model ($\mathbf{w}$)
@@ -3443,7 +3394,7 @@ class NotationRegistry:
     ProductionExecutionCount: NotationSymbol  # number of production executions, such as inference requests or training steps, that reuse one compiled program ($N_{\text{prod}}$)
     ProductionModelCount: NotationSymbol  # number of production models a fleet or shared platform operates ($N_{\text{models}}$)
     ProductionOnlyFailureCount: NotationSymbol  # number of paired requests on which the production model fails and the shadow model succeeds ($n_{\text{prod}}$)
-    ProfileAccelerationBound: NotationSymbol  # largest acceleration or deceleration a planned or interpolated profile may command ($a_{\max}$) [m/s^2]
+    ProfileAccelerationBound: NotationSymbol  # largest acceleration or deceleration a planned or interpolated profile may command ($a_{\max}$) [varies]
     ProfileJerk: NotationSymbol  # time derivative of the acceleration of a one-dimensional motion profile ($\dot{a}$) [m/s^3]
     ProgramGoodput: NotationSymbol  # ratio of ideal to actual program execution time during productive work ($\eta_{\text{program}}$) [dimensionless]
     ProgramInvariantPredicate: NotationSymbol  # predicate on program states that holds initially and is preserved by every transition, the inductive invariant of software verification ($P$)
@@ -3453,7 +3404,7 @@ class NotationRegistry:
     ProjectedTrajectoryRecord: NotationSymbol  # trajectory control record that a deterministic reducer rebuilds by folding logged events, indexed by the log position it reflects ($R$)
     ProjectedTurnGradientContribution: NotationSymbol  # contribution of one turn's action to a likelihood-ratio policy-gradient estimate, projected onto a fixed parameter-space direction ($Z$) [dimensionless]
     ProjectionBallRadius: NotationSymbol  # radius of the norm ball onto which projected gradient descent projects its iterate ($\epsilon$) [varies]
-    ProjectionConstraintSet: NotationSymbol  # convex constraint set onto which projected gradient descent projects each updated iterate ($\mathcal{C}$)
+    ProjectionConstraintSet: NotationSymbol  # convex constraint set onto which projected gradient descent projects each updated iterate ($\mathcal{C}_{\text{proj}}$)
     ProjectiveDistanceSample: NotationSymbol  # signed distance from a voxel to the measured return along the sensing ray, positive in front of the return, before truncation ($s$) [m]
     ProjectiveRayScale: NotationSymbol  # free positive scale along a camera ray: every multiple of a homogeneous pixel direction projects to the same pixel ($\lambda$) [varies]
     ProjectiveScaleFactor: NotationSymbol  # arbitrary nonzero scale of a homogeneous image point in the projection equation ($s$) [dimensionless]
@@ -3467,10 +3418,8 @@ class NotationRegistry:
     ProportionTestStatistic: NotationSymbol  # test statistic of a two-proportion z-test, the difference of two sample proportions divided by its pooled standard error ($z$) [dimensionless]
     ProportionalGainMatrix: NotationSymbol  # matrix of proportional feedback gains acting on the tracking error vector in joint-space PD or PID control ($\mathbf{K}_{p}$)
     ProportionalPotentialEnergy: NotationSymbol  # artificial quadratic potential of the tracking error that proportional feedback descends, one half the error weighted by the proportional gain matrix ($\mathcal{L}_{\text{pos}}$)
-    ProposalDeserializationTime: NotationSymbol  # time for the safety microcontroller to deserialize a received candidate proposal ($t_{\text{deser}}$) [s]
     ProposalExpiryInstant: NotationSymbol  # monotonic instant after which a proposal lapses and may no longer be executed ($t_{\text{valid}}$) [s]
     ProposalFirstWaypoint: NotationSymbol  # first waypoint of an incoming action proposal, which must match the robot's rest configuration before authority is restored ($\mathbf{a}_0$) [varies]
-    ProposalLinkTransportTime: NotationSymbol  # time for a candidate proposal to cross the link from the host to the safety microcontroller ($t_{\text{link}}$) [s]
     ProposalParameterVector: NotationSymbol  # parameter vector of a parametric proposal distribution, updated by the cross-entropy method ($\boldsymbol{\psi}$) [varies]
     ProposalPayload: NotationSymbol  # typed candidate-motion record a learned proposer sends to the real-time permission path, with its evidence capture time, expiry and provenance ($\mathcal{P}$)
     ProposedAccess: NotationSymbol  # access a tool call proposes, naming an operation, a target and its arguments, which an enforcement point admits or refuses under a capability grant ($r$)
@@ -3493,7 +3442,7 @@ class NotationRegistry:
     ProtectiveClearanceMargin: NotationSymbol  # fixed nonzero clearance kept between the machine envelope and the boundary after it stops ($\delta_{\text{margin}}$) [m]
     ProtectiveSeparationDistance: NotationSymbol  # minimum distance a speed-and-separation monitor must keep between a person and a robot ($S_p$) [m]
     ProtectiveSpringStiffness: NotationSymbol  # stiffness of a protective linear spring sized to absorb a design force ($k_{\text{spring}}$) [N/m]
-    ProtectiveSpringTravel: NotationSymbol  # compression of a protective linear spring under a given force, its travel ($\delta$) [m]
+    ProtectiveSpringTravel: NotationSymbol  # compression of a protective linear spring under a given force, its travel ($\delta_{\text{spring}}$) [m]
     ProxyTrajectoryReward: NotationSymbol  # reward the training loop computes for a trajectory, viewed as an imperfect proxy for the intended objective ($\hat{R}$) [dimensionless]
     PrunedWeightMatrix: NotationSymbol  # weight matrix of a layer after pruning, with the removed weights set to zero ($\hat{\mathbf{W}}$)
     PruningMask: NotationSymbol  # binary matrix, the same shape as a weight matrix, whose ones mark the weights pruning keeps ($\mathbf{M}$)
@@ -3513,6 +3462,7 @@ class NotationRegistry:
     PureNoiseActionChunk: NotationSymbol  # action chunk at the final forward diffusion step, pure Gaussian noise from which reverse denoising starts ($\mathbf{A}^N$)
     PureTransportDelay: NotationSymbol  # fixed delay in a feedback or communication channel ($T_d$) [s]
     PwmPeriod: NotationSymbol  # period of one pulse-width-modulation cycle of an inverter timer ($T_{\text{pwm}}$) [s]
+    QkvProjectionOperations: NotationSymbol  # floating-point operations in the query, key, and value projections of one attention layer ($O_{\text{QKV}}$) [FLOP]
     QuadratureAxisInductance: NotationSymbol  # stator inductance along the quadrature axis of the rotor dq frame, which sets the torque-current time constant ($L_q$) [H]
     QuadratureAxisVoltage: NotationSymbol  # quadrature-axis voltage the inverter applies in a field-oriented drive ($v_q$) [V]
     QualifiedAdmissionRate: NotationSymbol  # fraction of qualified applicants admitted, the same in every group under equal opportunity, the shared true positive rate ($r$) [dimensionless]
@@ -3522,6 +3472,7 @@ class NotationRegistry:
     QuantileThresholdCandidate: NotationSymbol  # candidate value of a statistic over which an empirical quantile's infimum is taken ($x$) [varies]
     QuantizationBitWidth: NotationSymbol  # number of bits in each integer code a quantizer produces ($b$)
     QuantizationBlockSize: NotationSymbol  # number of tensor elements in one block of block-wise quantization, all sharing one scale ($b_{\text{block}}$)
+    QuantizationGroupIndex: NotationSymbol  # index of one quantization group, channel, or tensor partition that shares a clipping range, scale, and zero-point ($g$)
     QuantizationScale: NotationSymbol  # real-valued step between adjacent integer levels of a uniform quantizer ($s$) [varies]
     QuantizationStep: NotationSymbol  # one quantization step of the quantity it prefixes, the smallest change a sensor resolves ($\delta$)
     QuantizationZeroPoint: NotationSymbol  # integer code that an affine quantizer assigns to real zero ($z$) [dimensionless]
@@ -3551,9 +3502,8 @@ class NotationRegistry:
     QueryWorkspaceGeneration: NotationSymbol  # workspace generation a memory query requires ($g_q$)
     QueueArrivalTime: NotationSymbol  # time at which one event or record enters a group-commit batching queue ($t_{\text{arr}, i}$) [s]
     QueueServerCount: NotationSymbol  # number of identical servers in an M/M/c queue ($c$)
-    QueueServiceVariationCoefficient: NotationSymbol  # coefficient of variation of a queue's service times, their standard deviation divided by their mean, in the lowercase Kingman notation ($c_{s}$) [dimensionless]
     QueueSystemCapacity: NotationSymbol  # largest number of requests a queueing system can hold at once, waiting plus in service, beyond which arrivals are rejected ($K$)
-    QueueWaitTime: NotationSymbol  # mean time a request waits in a queue before its service begins, excluding service time ($W_{q}$) [s]
+    QueueWaitTime: NotationSymbol  # mean time a request or job waits in a queue before its service begins, excluding service time ($W_{q}$) [s]
     QueuedJobCount: NotationSymbol  # number of jobs waiting in a queue, not in service, as an arrival sees it ($N_{\text{queue}}$)
     QueuedTransactionBytes: NotationSymbol  # bytes one memory transaction queued ahead of a safety read carries, the per-transaction term of the DRAM queueing delay ($D_{\text{vol}}$) [bytes]
     QueuedTransactionCount: NotationSymbol  # number of interconnect transactions admitted ahead of a safety-critical request in a shared queue ($K$)
@@ -3565,7 +3515,6 @@ class NotationRegistry:
     QuotaReductionSensitivity: NotationSymbol  # coefficient that sets how steeply an account's effective query quota shrinks, exponentially, with its anomaly score ($\gamma_{\text{rate}}$) [dimensionless]
     RadarChirpSweepSpan: NotationSymbol  # frequency sweep bandwidth of an FMCW radar chirp ($\text{BW}_{\text{chirp}}$) [Hz]
     RadarRangeResolution: NotationSymbol  # smallest separation in range at which an FMCW radar distinguishes two reflectors, set by its sweep bandwidth ($\Delta R$) [m]
-    RadialBasisKernelCoefficient: NotationSymbol  # coefficient of a radial basis function kernel, the factor multiplying the squared distance between two inputs in the exponent ($\gamma$) [varies]
     RadialDistortionCoefficient: NotationSymbol  # coefficient of one power of radius in a radial lens distortion polynomial, numbered k_1, k_2 ($k$) [dimensionless]
     RadialRange: NotationSymbol  # radial distance from an active ranging sensor, lidar or radar, to the surface that reflects its signal ($R$) [m]
     RadialRangeStandardDeviation: NotationSymbol  # standard deviation of a lidar's measured radial range, set by receiver timing jitter ($\sigma_R$) [m]
@@ -3575,7 +3524,6 @@ class NotationRegistry:
     RandomRetainedElementCount: NotationSymbol  # number of gradient elements that random-k sparsification selects uniformly at random and transmits ($K_{\text{rand}}$)
     RandomSampleCollectionSize: NotationSymbol  # total number of examples that must be collected and labeled at random to obtain a target number from one subgroup in expectation ($D_{\text{eval,total}}$)
     RandomVectorDimension: NotationSymbol  # number of components of a continuous random vector, the dimension of the space its density is defined on ($d$)
-    RandomizationClusterCount: NotationSymbol  # number of clusters to which treatment is assigned in graph cluster randomization ($K$)
     RandomizedMechanism: NotationSymbol  # randomized algorithm that maps a dataset to a released output, the object a differential privacy guarantee constrains ($\mathcal{M}$)
     RandomizedSmoothingNoise: NotationSymbol  # random Gaussian noise vector randomized smoothing adds to an input before the base classifier sees it ($\boldsymbol{\delta}$)
     RangeObservation: NotationSymbol  # one range observation a sensor returns at a time step ($z$)
@@ -3635,7 +3583,7 @@ class NotationRegistry:
     ReconcilableToolInterface: NotationSymbol  # three-part interface a mutating tool over an endpoint without deduplication ships: an actuation, a verification probe against the pre-dispatch baseline, and an optional compensation ($\mathbb{T}_{a}$)
     ReconstructedGradient: NotationSymbol  # gradient vector a receiver reconstructs by multiplying the quantized codes by their scale ($\hat{\mathbf{g}}$)
     ReconstructedWeight: NotationSymbol  # approximate weight a kernel reconstructs from a weight's integer code times its group scale ($\hat{w}$) [dimensionless]
-    RecordAdequacyPassProbability: NotationSymbol  # probability that a candidate passes the record-adequacy and fidelity predicate of an admission route ($p_{\text{record}}$) [dimensionless]
+    RecordAdequacyPassProbability: NotationSymbol  # probability that a candidate passes the record-adequacy and fidelity predicate of an admission route ($p^{\text{chk}}_{\text{record}}$) [dimensionless]
     RecordSizeCeiling: NotationSymbol  # largest size in bytes one trajectory record may reach, against which staging reservations and storage writes are dimensioned ($s_{\max}$) [bytes]
     RecordedAuthorityState: NotationSymbol  # active discrete authority state recorded in the per-tick evidence tuple ($S_{\text{auth}}$)
     RecoveryCompletionInstant: NotationSymbol  # time at which a post-takeover recovery completes and the episode returns to the nominal corridor ($t_{\text{rec}}$) [s]
@@ -3649,9 +3597,9 @@ class NotationRegistry:
     RecurrentStateWeights: NotationSymbol  # weight matrix a recurrent network applies to its previous hidden state at every step ($\mathbf{W}_{\text{hh}}$)
     ReduceScatterCompletionTime: NotationSymbol  # time to complete a ReduceScatter over a ring of devices, each ending with the reduced values of its own shard ($T_{\text{reducescatter}}$) [s]
     ReducedBoundaryConditionVector: NotationSymbol  # boundary-condition vector of the reduced system for the three highest polynomial coefficients, after the initial-condition terms are substituted ($\mathbf{b}_{\text{red}}$)
-    ReducedImpactMass: NotationSymbol  # two-body reduced mass of a collision between the robot and a body part ($m_{\text{red}}$) [kg]
+    ReducedGradientSum: NotationSymbol  # unnormalized sum of every rank's local gradient vector produced by an AllReduce collective ($\mathbf{g}_{\text{sum}}$)
+    ReducedImpactMass: NotationSymbol  # two-body reduced mass of a collision between the robot and a struck object or body part ($m_{\text{red}}$) [kg]
     ReducibleLoss: NotationSymbol  # part of a scaling-law loss that more parameters or data can remove, the loss minus its irreducible floor ($\hat{\mathcal{L}}$)
-    ReductionInputCount: NotationSymbol  # number of values one reduction combines ($n$)
     RedundantComponentCount: NotationSymbol  # number of interchangeable components in a parallel redundant system, any one of which can provide the service ($N_{\text{red}}$)
     RedundantReplicaCount: NotationSymbol  # number of independent replicas of a service in a redundancy availability calculation, any one of which can serve the load ($k$)
     RedundantServiceAvailability: NotationSymbol  # probability that at least one of a service's independent replicas is up at a randomly chosen instant ($A_{\text{system}}$) [dimensionless]
@@ -3710,7 +3658,7 @@ class NotationRegistry:
     RemoteHardwareEfficiency: NotationSymbol  # fraction of its peak compute rate the remote server sustains on an offloaded request ($\eta_{\text{hw,remote}}$) [dimensionless]
     RemotePathTime: NotationSymbol  # complete time to serve one request remotely: transmission, network round trip and remote compute ($T_{\text{remote}}$) [s]
     RemotePeakRate: NotationSymbol  # peak compute rate of the remote server that would execute an offloaded request ($R_{\text{peak,remote}}$) [FLOP/s]
-    RenderedPixelColor: NotationSymbol  # color rendered at one pixel by front-to-back alpha blending of the Gaussians that overlap it ($C$) [dimensionless]
+    RenderedPixelColor: NotationSymbol  # color rendered at one pixel by front-to-back alpha blending of the Gaussians that overlap it ($C_{\text{pix}}$) [dimensionless]
     RenewalJitterAllowance: NotationSymbol  # allowance for variation in the interval between successive chunk admissions ($T_{\text{jitter}}$) [s]
     RenyiDivergence: NotationSymbol  # Renyi divergence of the given order between two probability distributions ($\mathcal{D}_{\alpha_{\text{R}}}$)
     RenyiOrder: NotationSymbol  # order of the Renyi divergence at which a Renyi differential privacy guarantee is stated, a number greater than one ($\alpha_{\text{R}}$) [dimensionless]
@@ -3768,7 +3716,6 @@ class NotationRegistry:
     RequiredDetectionRange: NotationSymbol  # smallest range at which a forward detector must report a hazard ahead of the machine for the stop to fit ($d_{\text{detect}}$) [m]
     RequiredInputBandwidth: NotationSymbol  # input data rate the storage and data pipeline must deliver so the accelerators reach a target fraction of time computing ($\text{BW}_{\text{required}}$) [bytes/s]
     RequiredMemoryBandwidth: NotationSymbol  # memory bandwidth a workload needs to sustain a target operation rate at its arithmetic intensity ($\text{BW}_{\text{req}}$) [bytes/s]
-    RequiredPremiseClaim: NotationSymbol  # one required premise of a conjunctive assurance argument, a child claim that must hold for its parent claim to hold ($P$)
     RequiredPremiseConfidence: NotationSymbol  # probability, as assessed confidence, that one required premise of a conjunctive assurance argument holds ($p$) [dimensionless]
     RequiredPremiseCount: NotationSymbol  # number of independent required premises that jointly support a claim in a conjunctive assurance argument ($n$)
     RequiredResultCount: NotationSymbol  # number of interchangeable admissible results a task contract requires before a fan-out may stop ($k$)
@@ -3792,7 +3739,6 @@ class NotationRegistry:
     ResidualGate: NotationSymbol  # deterministic switch that admits a learned residual correction only inside the certified contact region ($g$) [dimensionless]
     ResidualPolicyTorque: NotationSymbol  # joint torque a learned residual policy with parameters theta adds to the analytical computed-torque command ($\boldsymbol{\tau}_{\text{res},\theta}$)
     ResidualSamplingDistribution: NotationSymbol  # normalized positive part of the target minus draft distribution, from which speculative sampling draws the replacement token at the first rejection ($p_{\text{res}}$)
-    ResolutionScalingRatio: NotationSymbol  # ratio by which compound scaling multiplies input resolution for each unit of the scaling coefficient ($\gamma$) [dimensionless]
     ResourceChangeRate: NotationSymbol  # mean rate at which other actors change one observed shared resource, modeled as a Poisson process ($r_{\text{chg}}$) [1/s]
     ResourceCostBudget: NotationSymbol  # largest resource cost a searched architecture may have ($C_{\text{max}}$) [varies]
     ResourceTypeIndex: NotationSymbol  # index of one resource type, such as GPUs, CPU cores or memory, in a multi-resource allocation ($r$)
@@ -3820,7 +3766,7 @@ class NotationRegistry:
     RetiringChunkReferenceState: NotationSymbol  # reference plant state along the retiring trajectory chunk at a seam, as a function of time ($\mathbf{x}_A$)
     RetrainingComputeCost: NotationSymbol  # compute cost of executing one retraining run ($C_{\text{compute}}$) [USD]
     RetrainingDeploymentCost: NotationSymbol  # cost of rolling a retrained model into production ($C_{\text{deployment}}$) [USD]
-    RetrainingInterval: NotationSymbol  # time between successive retrainings of a deployed model ($T$) [s]
+    RetrainingInterval: NotationSymbol  # time between successive retrainings of a deployed model ($T$) [day]
     RetrainingRiskCost: NotationSymbol  # expected cost of a production regression caused by a retrained model ($C_{\text{risk}}$) [USD]
     RetrainingRunCost: NotationSymbol  # fixed total cost of one retraining run, the sum of compute, validation, deployment and risk costs ($C$) [USD]
     RetrainingValidationCost: NotationSymbol  # cost of evaluating a retrained model before it is released ($C_{\text{validation}}$) [USD]
@@ -3844,7 +3790,6 @@ class NotationRegistry:
     ReviewerIndex: NotationSymbol  # index of one reviewer in a review ensemble ($j$)
     RevisionPassProbability: NotationSymbol  # probability that a revised candidate passes its check, given that the initial candidate failed and its diagnostics were fed back ($p_{\text{rev}}$) [dimensionless]
     Reward: NotationSymbol  # per-step reward an engineer writes for policy search ($r$) [dimensionless]
-    RewardFunction: NotationSymbol  # function that assigns a scalar reward to taking an action in a state of a decision process ($r$) [dimensionless]
     RewardModel: NotationSymbol  # learned reward model that scores a generated response to a prompt, trained from human preference comparisons ($r$)
     RightEvasionAction: NotationSymbol  # demonstrated action that steers a mobile manipulator around an obstacle on the right ($\mathbf{a}_{\text{right}}$)
     RightSingularVectorMatrix: NotationSymbol  # matrix whose columns are the right singular vectors of a weight matrix ($\mathbf{Q}$)
@@ -3872,20 +3817,18 @@ class NotationRegistry:
     RobotStructuralStiffness: NotationSymbol  # stiffness of the manipulator side of a contact, its pads, linkages and joint elasticity acting as one series spring ($k_{\text{robot}}$) [N/m]
     RobotTransitVolume: NotationSymbol  # region the robot sweeps along a candidate corridor up to a given elapsed time ($\mathcal{T}_{\text{robot}}$)
     RollingShutterDistortion: NotationSymbol  # apparent displacement of an image row caused by platform motion during rolling-shutter readout ($\Delta \mathbf{x}$) [m]
-    RollingShutterFrameSkew: NotationSymbol  # time between the exposures of the first and last rows of one rolling-shutter frame ($\Delta t_{\text{skew}}$) [s]
     RollingShutterRowReadout: NotationSymbol  # time between the exposure of adjacent rows of a rolling-shutter sensor ($t_{\text{row}}$) [s]
     RolloutAction: NotationSymbol  # response the policy samples at a turn of a reinforcement-learning rollout, a proposed tool call or a final answer ($a$)
-    RolloutActionSequence: NotationSymbol  # sequence of actions a policy takes in a rollout from its first step to its horizon ($\mathbf{a}_{0:T}$)
+    RolloutActionSequence: NotationSymbol  # actions taken during the transitions of one rollout, ending before the final state ($\mathbf{a}_{0:T-1}$)
     RolloutAdmissionAge: NotationSymbol  # wall-clock time from sampling a rollout's first prompt token to its admission into the training batch ($\Delta T_{\text{rollout}}$) [s]
     RolloutAssessmentTime: NotationSymbol  # time to run the final assessment of one completed rollout inside its environment slot ($T_{v}$) [s]
-    RolloutDuration: NotationSymbol  # wall-clock time one rollout has run since its first prompt token was sampled ($T_{\text{rollout}}$) [s]
     RolloutHorizon: NotationSymbol  # number of control steps in one executed rollout, the index of its final state ($T$)
     RolloutLoss: NotationSymbol  # loss of a simulated rollout, the sum over its steps of a per-step loss on the state and parameters ($\mathcal{L}$)
     RolloutPolicyParameters: NotationSymbol  # parameters of the policy that collected the current batch of rollouts, frozen while the updated parameters are optimized ($\theta_{\text{old}}$)
     RolloutPolicyTokenCount: NotationSymbol  # number of tokens the policy sampled in one rollout, excluding prompt, tool-output and environment tokens ($N$)
     RolloutStateSequence: NotationSymbol  # sequence of world states a rollout visits from its first step to its horizon ($s_{0:T}$)
     RolloutStepCount: NotationSymbol  # last step index of a simulated rollout, the number of steps after the initial state over which its loss is summed ($N$)
-    RolloutStepIndex: NotationSymbol  # position of one control step in a rollout, counted from zero to the horizon ($k$)
+    RolloutStepIndex: NotationSymbol  # position of one control step in a rollout, counted from zero up to but excluding the horizon ($k$)
     RolloutSurrogateObjective: NotationSymbol  # contribution of one rollout to the GRPO reward surrogate, its coefficient times the mean of its token log probabilities ($\mathcal{L}$) [dimensionless]
     RolloutTurnIndex: NotationSymbol  # position of an agent-environment turn within a reinforcement-learning rollout, counted from zero ($k$)
     RooflineRidgePoint: NotationSymbol  # arithmetic intensity at which a device's memory-bandwidth limit meets its compute limit ($I_{\text{ridge}}$) [FLOP/byte]
@@ -3909,7 +3852,6 @@ class NotationRegistry:
     RoundedClassProbability: NotationSymbol  # class probability an API returns after rounding the model's score to a fixed number of decimal places ($p^{\text{rnd}}$) [dimensionless]
     RoundingDecimalCount: NotationSymbol  # number of decimal places to which an API rounds the class probabilities it returns ($d_{\text{dec}}$)
     RoutedExpertCount: NotationSymbol  # number of experts a mixture-of-experts router sends each token to ($k_{\text{experts}}$)
-    RouterGateProbability: NotationSymbol  # probability a mixture-of-experts router assigns to the expert it selects for a token ($p_{\text{gate}}$) [dimensionless]
     RowActivationDelay: NotationSymbol  # minimum time from activating a DRAM row to the first column access to it, the row-to-column delay ($t_{\text{RCD}}$) [s]
     RowActiveTime: NotationSymbol  # minimum time a DRAM row must stay open after activation before it may be precharged ($t_{\text{RAS}}$) [s]
     RowAttitudeIncrement: NotationSymbol  # rotation a rolling-shutter camera accumulates between the first row's exposure and a given row's ($\Delta \boldsymbol{\theta}_{\text{att}}$) [rad]
@@ -3932,7 +3874,6 @@ class NotationRegistry:
     SafeSeparationDistance: NotationSymbol  # smallest separation from an obstacle that a clearance requirement allows ($d_{\text{safe}}$) [m]
     SafeSetProjection: NotationSymbol  # minimal-change projection that maps a proposed control command to the closest command keeping the state in the forward-invariant safe set ($\mathcal{P}_{\mathcal{C}}$)
     SafeStateConstraintSet: NotationSymbol  # set of plant states that satisfy the state constraints of a model predictive control problem, such as joint limits and obstacle margins ($\mathcal{X}_{\text{safe}}$)
-    SafeStateSet: NotationSymbol  # set of plant states a model-predictive controller keeps every predicted step inside, carrying the collision margins perception supplies ($\mathcal{X}_{\text{safe}}$)
     SafeWorldState: NotationSymbol  # physical world state in which a commanded trajectory executes safely, one of two states a safety filter must tell apart ($s_A$)
     SafeguardSeparationDistance: NotationSymbol  # minimum distance at which ISO 13855 positions a safeguard from a hazard, approach speed times overall stopping time plus an intrusion allowance ($S$) [m]
     SafeguardStoppingTime: NotationSymbol  # overall stopping time of a safeguarded machine in the ISO 13855 separation formula, from the safeguard's actuation to the end of the hazard ($T$) [s]
@@ -3963,7 +3904,7 @@ class NotationRegistry:
     ScalarTrackingError: NotationSymbol  # tracking error of a single-degree-of-freedom plant, reference minus measured position ($e$) [varies]
     ScalarTrackingErrorAcceleration: NotationSymbol  # second time derivative of the tracking error of a single-degree-of-freedom plant ($\ddot{e}$) [varies]
     ScalarTrackingErrorRate: NotationSymbol  # time derivative of the tracking error of a single-degree-of-freedom plant ($\dot{e}$) [varies]
-    ScaleCoefficient: NotationSymbol  # coefficient of the reducible power-law term of an empirical scaling law ($A_{\mathcal{L}}$) [dimensionless]
+    ScaleCoefficient: NotationSymbol  # coefficient of the reducible power-law term of an empirical scaling law ($A_{\mathcal{L}}$) [varies]
     ScaledBatchSize: NotationSymbol  # batch size a training recipe is scaled to under the linear scaling rule ($B_{\text{new}}$)
     ScaledJointStiffnessMatrix: NotationSymbol  # joint torsional stiffness matrix after nondimensional scaling, of order one, so that the physical stiffness is it divided by the squared time-scale ratio ($\tilde{\mathbf{K}}$) [dimensionless]
     ScaledLearningRate: NotationSymbol  # learning rate used at a new batch size under a batch-size scaling rule (linear or square root) ($\eta_{\text{new}}$) [dimensionless]
@@ -3981,7 +3922,7 @@ class NotationRegistry:
     ScheduledSessionDuration: NotationSymbol  # scheduled wall-clock length of one data-collection session ($T_{\text{sched}}$) [s]
     SchedulingClassWeight: NotationSymbol  # weight of one service class in weighted deficit round-robin, the multiplier on the per-round credit quantum ($w$) [dimensionless]
     SchedulingGoodput: NotationSymbol  # fraction of fleet capacity-time during which a job holds all the resources it needs for synchronous progress ($\eta_{\text{scheduling}}$) [dimensionless]
-    SchedulingIntervalLength: NotationSymbol  # length of a time interval over which a task set's processor demand is evaluated, the argument of the demand bound function ($t$) [s]
+    SchedulingIntervalLength: NotationSymbol  # length of a time interval over which a task set's processor demand is evaluated, the argument of the demand bound function ($t_{\text{win}}$) [s]
     ScoreNoiseStandardDeviation: NotationSymbol  # standard deviation of the Gaussian noise an API adds to each returned class probability as an extraction defense ($\sigma$) [dimensionless]
     ScoreNoiseVector: NotationSymbol  # Gaussian noise vector an API adds to a model's class-probability vector to make repeated extraction measurements less useful ($\mathbf{z}$)
     ScoreRefreshInterval: NotationSymbol  # number of training epochs between two re-scorings of the candidate pool ($k_{\text{refresh}}$)
@@ -4008,7 +3949,7 @@ class NotationRegistry:
     SearchDepthIndex: NotationSymbol  # depth of one level of a search tree, counted from the root ($d$)
     SearchQueryEmbedding: NotationSymbol  # embedding of a search query, the full-precision vector a vector index compares against its stored vectors ($\mathbf{q}$)
     SecondAdjacentCheckIndex: NotationSymbol  # label of the second of two adjacent independent admission predicates whose order is compared ($b$)
-    SecondAdjacentCheckPassProbability: NotationSymbol  # pass probability of the second of two adjacent independent admission predicates ($p_{b}$) [dimensionless]
+    SecondAdjacentCheckPassProbability: NotationSymbol  # pass probability of the second of two adjacent independent admission predicates ($p^{\text{chk}}_{b}$) [dimensionless]
     SecondAdjacentCheckSlotTime: NotationSymbol  # expected verifier slot time of the second of two adjacent independent admission predicates ($T_{b}$) [s]
     SecondCatalogDefinitionCount: NotationSymbol  # number of tool definitions each call stages under the second of two compared fixed catalogs ($n_{\text{def},B}$)
     SecondCatalogDefinitionSize: NotationSymbol  # mean number of tokens one tool definition of the second of two compared catalogs contributes to the serialized request ($S_{B}$) [tokens]
@@ -4045,7 +3986,6 @@ class NotationRegistry:
     SensorErrorBound: NotationSymbol  # bound on the norm of the error between the sensed and the true plant state ($\epsilon$) [varies]
     SensorFeatureTokens: NotationSymbol  # feature tokens an encoder computes from an observation's sensory payload ($\mathbf{z}_{\text{sensor}}$)
     SensorLeverArm: NotationSymbol  # displacement from the body rotation origin to a sensor mounted away from it ($\mathbf{r}_{P/O}$) [m]
-    SensorLeverArmLength: NotationSymbol  # length of the lever arm from a rotation center to a mounted sensor ($r$) [m]
     SensorLinkTransportTime: NotationSymbol  # time a frame spends on the sensor link after streaming readout, such as MIPI CSI-2 ($t_{\text{transport}}$) [s]
     SensorNoiseBound: NotationSymbol  # bound on the norm of the sensor measurement noise added to a policy input ($\epsilon$) [varies]
     SensorNoiseDensity: NotationSymbol  # white-noise density of an inertial sensor, its random error per square root of measurement bandwidth ($N_{\text{IMU}}$) [varies]
@@ -4055,21 +3995,16 @@ class NotationRegistry:
     SensorPitchAngle: NotationSymbol  # pitch angle of a sensor mounting relative to the mobile base frame ($\theta_{\text{pitch}}$) [rad]
     SensorPointAcceleration: NotationSymbol  # linear acceleration of a sensor point fixed to a rotating rigid body ($\mathbf{a}_P$) [m/s^2]
     SensorPointVelocity: NotationSymbol  # linear velocity of a sensor point fixed to a rotating rigid body ($\mathbf{v}_P$) [m/s]
-    SensorReadoutTime: NotationSymbol  # time for an image sensor to read out all rows of one frame ($t_{\text{readout}}$) [s]
     SensorReferenceFrame: NotationSymbol  # coordinate frame of the transducer in which a measurement is natively expressed ($\mathcal{F}_{\text{sensor}}$)
     SensorRowIndex: NotationSymbol  # index of a pixel row of a rolling-shutter image sensor, counted in readout order from the first row ($y$)
     SensorTraceMatrix: NotationSymbol  # matrix of stored sensor traces, one column per example, that dictionary learning factorizes ($\mathbf{X}$)
-    SequenceCounterReading: NotationSymbol  # value read from a seqlock sequence counter, S_1 before and S_2 after the bounded copy ($S$)
     SequenceIterationOperations: NotationSymbol  # operations one decode iteration spends on one sequence of a batch ($c_{\text{decode}}$) [FLOP]
     SequenceLength: NotationSymbol  # number of tokens in one input sequence ($S$)
     SequenceToken: NotationSymbol  # one token of a serialized input sequence, written with its position as an index ($x$)
-    SequentialAttemptIndex: NotationSymbol  # position of one attempt in a sequential retry sequence, counted from zero, so attempt j runs only after j rejections ($j$)
     SequentialBackwardCommunicationTime: NotationSymbol  # time of the backward pass plus gradient communication when communication starts only after the backward pass ends ($T_{\text{sequential}}$) [s]
-    SequentialCandidateCount: NotationSymbol  # number of candidates sequential generation starts on one task before the first one passes or the cap is reached, indexed by the cap ($M$)
     SequentialCostPerAcceptedTask: NotationSymbol  # expected cost per accepted task when candidates are generated and checked one at a time until the first passes ($C_{\text{eff,seq}}$) [USD/task]
     SequentialExecutionTime: NotationSymbol  # execution time when data movement, computation and fixed overhead run one after another with no overlap, the sum of the iron-law terms ($T_{\text{sequential}}$) [s]
     SequentialLogLikelihoodRatio: NotationSymbol  # cumulative log-likelihood ratio of the alternative to the null hypothesis after m trials of a sequential test ($\Lambda_m$) [dimensionless]
-    SequentialTestObservation: NotationSymbol  # one observation a sequential test collects, indexed in arrival order ($X$)
     SequentialTrialCount: NotationSymbol  # number of trials a sequential test has observed so far, the index of its running log-likelihood ratio ($m$)
     SerialAutocorrelation: NotationSymbol  # lag-one autocorrelation coefficient of a stationary first-order autoregressive telemetry series ($\rho$) [dimensionless]
     SerialCallCount: NotationSymbol  # number of model calls a trajectory makes one after another, each exposed to the per-call latency tail ($n$)
@@ -4152,6 +4087,8 @@ class NotationRegistry:
     SingleFrameSerializationTime: NotationSymbol  # serialization duration of a single fieldbus frame on the wire ($t_{\text{frame}}$) [s]
     SingleJointAccelerationLimit: NotationSymbol  # largest acceleration one joint may be commanded to reach, indexed by joint ($\ddot{q}_{i,\max}$) [varies]
     SingleJointInertia: NotationSymbol  # configuration-dependent inertia one joint presents in a scalar one-joint derivation, the diagonal counterpart of the generalized inertia matrix ($M$) [kg*m^2]
+    SingleJointJerk: NotationSymbol  # third time derivative of one joint coordinate along its axis ($\dddot{q}$) [varies]
+    SingleJointJerkLimit: NotationSymbol  # largest jerk magnitude one joint may be commanded to reach, indexed by joint ($\dddot{q}_{i,\max}$) [varies]
     SingleJointVelocityLimit: NotationSymbol  # largest speed one joint may be commanded to move at, indexed by joint ($\dot{q}_{i,\max}$) [varies]
     SingleLinkBandwidth: NotationSymbol  # bandwidth of one network link in one direction, written in the core bandwidth notation outside alpha-beta formulas ($\text{BW}_{\text{link}}$) [bytes/s]
     SingleStepImitationError: NotationSymbol  # bound on the probability that the imitation policy makes an error at a single step ($\epsilon$) [dimensionless]
@@ -4160,7 +4097,7 @@ class NotationRegistry:
     SisaTrainingShard: NotationSymbol  # one isolated partition of the training data in SISA training, on which one constituent model is trained ($S$)
     SixthHarmonicTorqueRipple: NotationSymbol  # torque ripple at six times the electrical frequency that dead-time voltage distortion produces in a three-phase motor ($\tau_{\text{ripple}}$) [N*m]
     SkewDisplacementEnvelope: NotationSymbol  # worst-case relative displacement two moving bodies can accumulate across the epoch skew between their state records ($d_{\text{skew}}$) [m]
-    SkillSelectionDistribution: NotationSymbol  # distribution over candidate skills given the current state and instruction, proportional to language relevance times affordance ($p$)
+    SkillSelectionDistribution: NotationSymbol  # distribution over candidate skills given the current state and instruction, proportional to language relevance times affordance ($p_{\text{skill}}$)
     SlaveDriveCount: NotationSymbol  # number of slave drives an EtherCAT frame traverses ($S$)
     SlaveDriveIndex: NotationSymbol  # position of one slave drive along an EtherCAT ring ($s$)
     SlaveForwardingDelay: NotationSymbol  # forwarding delay slave s adds to the EtherCAT frame ($t_{\text{slave},s}$) [s]
@@ -4180,8 +4117,8 @@ class NotationRegistry:
     SmoothnessConstant: NotationSymbol  # Lipschitz constant of the loss gradient, bounding how fast the gradient can change as the parameters move ($L_s$) [dimensionless]
     SnapshotReadTime: NotationSymbol  # time to read the safety snapshot itself once no traffic waits ahead of it ($t_{\text{own}}$) [s]
     SnapshotResetCycleTime: NotationSymbol  # environment-slot cycle time when each episode ends with a snapshot reset ($T_{\text{cycle,snap}}$) [s]
-    SoftExpectedActionReturn: NotationSymbol  # soft action value of maximum-entropy reinforcement learning: the reward for taking an action in a state plus the discounted soft state value of the next state ($Q$) [dimensionless]
-    SoftExpectedRemainingReturn: NotationSymbol  # soft state value of maximum-entropy reinforcement learning: the expected soft action value under the policy minus the temperature-weighted log-probability of its action ($V$) [dimensionless]
+    SoftExpectedActionReturn: NotationSymbol  # soft action value of maximum-entropy reinforcement learning: the reward for taking an action in a state plus the discounted soft state value of the next state ($Q_{\text{soft}}$) [dimensionless]
+    SoftExpectedRemainingReturn: NotationSymbol  # soft state value of maximum-entropy reinforcement learning: the expected soft action value under the policy minus the temperature-weighted log-probability of its action ($V_{\text{soft}}$) [dimensionless]
     SoftenedStudentProbabilityVector: NotationSymbol  # vector of class probabilities the student model outputs from a softmax at the distillation temperature ($\mathbf{p}_{\text{student}}^{(T_{\text{distill}})}$)
     SoftenedTeacherProbabilityVector: NotationSymbol  # vector of class probabilities the teacher model outputs from a softmax at the distillation temperature ($\mathbf{p}_{\text{teacher}}^{(T_{\text{distill}})}$)
     SoftmaxFunction: NotationSymbol  # softmax function, which maps a vector of logits to a probability vector that sums to one ($\sigma$)
@@ -4212,7 +4149,6 @@ class NotationRegistry:
     SpatialErrorVector: NotationSymbol  # total error of an estimated point's position: optical noise, transform-chain propagation and uncalibrated mounting bias ($\boldsymbol{\epsilon}_{\text{spatial}}$) [m]
     SpatialHashFunction: NotationSymbol  # spatial hash function mapping a voxel block coordinate to a hash-table bucket index ($h$)
     SpatialMemoryMap: NotationSymbol  # occupancy map in spatial memory that stores the obstacle geometry around the machine ($\mathcal{M}$)
-    SpatialPositionCount: NotationSymbol  # number of pixel positions in an image or feature map that a convolution filter is applied at ($N_{\text{pix}}$)
     SpatialRowIndex: NotationSymbol  # row coordinate of one output position of a convolution ($i$)
     SpatialTransformation: NotationSymbol  # spatial transformation, such as a translation, applied to an image or feature map ($\mathcal{T}$)
     SpecialEuclideanAlgebra: NotationSymbol  # Lie algebra of the special Euclidean group, the four-by-four twist matrices that form its tangent space at the identity ($\mathfrak{se}(3)$)
@@ -4224,7 +4160,7 @@ class NotationRegistry:
     SpeculativeDecodingSpeedup: NotationSymbol  # decoding speedup speculative decoding gives one isolated generation stream, verified tokens per round over target-step equivalents per round ($S_{\text{spec}}$) [dimensionless]
     SpeculativeDraftLength: NotationSymbol  # number of tokens a draft model proposes for the target model to verify in one speculative-decoding round ($K$)
     SpeedAtDetection: NotationSymbol  # speed of the machine at the moment the hazard is detected ($v$) [m/s]
-    SpeedBound: NotationSymbol  # largest speed the machine, a tracked object or an approaching body is credited with in a budget ($v_{\max}$) [m/s]
+    SpeedBound: NotationSymbol  # largest speed the machine, a tracked object or an approaching body is credited with in a budget ($v_{\max}$) [varies]
     SpendingWindowDuration: NotationSymbol  # duration of the trailing window over which spending is measured or new liabilities are limited ($T_{\text{win}}$) [s]
     SphereSurfaceArea: NotationSymbol  # surface area of the sphere bounding a ball of the ambient dimension, as a function of its radius ($S_{D-1}$)
     SplineDegree: NotationSymbol  # polynomial degree of the basis functions of a B-spline ($p$)
@@ -4236,13 +4172,14 @@ class NotationRegistry:
     SprtExpectedLogIncrement: NotationSymbol  # expected increment of a sequential probability ratio test's log-likelihood ratio per labeled observation, under the hypothesis its index names ($m$) [nats]
     SprtLowerBoundary: NotationSymbol  # lower stopping threshold of a sequential probability ratio test, below which the test accepts the null hypothesis ($\Lambda_{\text{lo}}$) [dimensionless]
     SprtLowerLogBoundary: NotationSymbol  # lower stopping boundary on the log-likelihood ratio of a release sequential probability ratio test, at or below which the test selects the baseline hypothesis ($b_{\text{low}}$) [nats]
+    SprtMeanLogIncrement: NotationSymbol  # expected per-trial log-likelihood ratio increment in Wald's sequential probability ratio test ($\mu_{\Lambda}$) [nats]
     SprtStoppingSampleCount: NotationSymbol  # random number of labeled observations a sequential probability ratio test takes before its statistic first crosses a boundary, without truncation ($N_{\text{stop}}$)
     SprtUpperBoundary: NotationSymbol  # upper stopping threshold of a sequential probability ratio test, above which the test accepts the alternative ($\Lambda_{\text{up}}$) [dimensionless]
     SprtUpperLogBoundary: NotationSymbol  # upper stopping boundary on the log-likelihood ratio of a release sequential probability ratio test, at or above which the test selects the degraded hypothesis ($u$) [nats]
     SquareGemmDimension: NotationSymbol  # side length of the square matrices in a matrix multiply, the shared row, column and inner dimension ($N$)
     SquaredGaussianSumQuantile: NotationSymbol  # quantile function of the chi-squared distribution, the sum of squares of independent standard normals ($\chi$)
     SquaredRadiusSubstitution: NotationSymbol  # integration variable equal to the squared radius, introduced to reduce a radial integral to a gamma function ($u$) [dimensionless]
-    SquashedActionComponent: NotationSymbol  # one component of a normalized action after tanh squashing, in the open interval from minus one to one ($a$) [dimensionless]
+    SquashedActionComponent: NotationSymbol  # one component of a normalized action after tanh squashing, in the open interval from minus one to one ($a_{\text{sq}}$) [dimensionless]
     SramCapacity: NotationSymbol  # capacity of the fast on-chip SRAM available to one kernel ($M_{\text{SRAM}}$) [words]
     StabilizationErrorThreshold: NotationSymbol  # calibrated limit on the post-takeover tracking-error norm below which operator control counts as stabilized ($\epsilon_{\text{stable}}$) [varies]
     StabilizationSlewCeiling: NotationSymbol  # channel-specific ceiling on the operator command slew below which operator control counts as stabilized ($j_{\text{stable}}$) [varies]
@@ -4258,7 +4195,7 @@ class NotationRegistry:
     StalenessBound: NotationSymbol  # largest number of iterations a stale-synchronous worker may run ahead of the slowest worker before it blocks ($s$)
     StallCounterTorque: NotationSymbol  # step counter-torque a dynamometer applies to an actuator in a mechanical-stall fault trial ($\tau_{\text{stall}}$) [N*m]
     StallTravelBound: NotationSymbol  # bound on the travel from the last valid lease renewal to rest when the proposer stalls (fault F1), as a function of speed ($d_{\text{F1}}$) [m]
-    StandardDeviationMultiple: NotationSymbol  # number of standard deviations above the mean at which a one-sided Gaussian exceedance is evaluated ($k$) [dimensionless]
+    StandardDeviationMultiple: NotationSymbol  # number of standard deviations above the mean at which a one-sided Gaussian exceedance is evaluated ($k_{\sigma}$) [dimensionless]
     StandardNormalCumulativeDistribution: NotationSymbol  # cumulative distribution function of the standard normal distribution ($\Phi$)
     StandardNormalQuantile: NotationSymbol  # standard-normal quantile function, the value below which a standard normal variable falls with a given probability ($z_q$)
     StandbyInstanceMemory: NotationSymbol  # private memory one idle standby instance keeps resident ($M_{\text{standby}}$) [bytes]
@@ -4272,7 +4209,7 @@ class NotationRegistry:
     StateDistribution: NotationSymbol  # average distribution of states a policy visits over the horizon ($d_\pi$)
     StateEstimate: NotationSymbol  # estimate of the state vector that a recursive estimator maintains ($\hat{\mathbf{x}}$)
     StateEstimateDerivative: NotationSymbol  # time derivative of the state estimate of a continuous-time estimator ($\dot{\hat{\mathbf{x}}}$)
-    StateEstimationError: NotationSymbol  # error between the true plant state and its estimate ($\mathbf{e}$)
+    StateEstimationError: NotationSymbol  # error between the true plant state and its estimate ($\mathbf{e}_{\text{est}}$)
     StateExposureLevel: NotationSymbol  # state exposure level, what a task carries between turns, from nothing to durable shared state ($S$) [dimensionless]
     StateNormWeighting: NotationSymbol  # declared reference scales and dimensionless task weights that turn a mixed-unit state error into a dimensionless weighted norm ($W$)
     StateOperation: NotationSymbol  # operation that maps a system's stored state to a new state, such as one pipeline write ($f$)
@@ -4280,6 +4217,8 @@ class NotationRegistry:
     StateRecurrencePeriod: NotationSymbol  # number of observation steps between the current workspace digest and the earlier digest it matches ($\ell$)
     StateScalarFunction: NotationSymbol  # generic smooth scalar function of the plant state, used to define its differential ($\phi$)
     StateSpaceDimension: NotationSymbol  # number of continuous coordinates in the task-relevant state ($d_s$)
+    StateSpaceInputDimension: NotationSymbol  # dimension of the control input vector in a state-space model ($m_u$)
+    StateSpaceInputField: NotationSymbol  # control-affine input matrix field in a general nonlinear state-space model ($\mathbf{B}_{\text{nl}}$) [varies]
     StateSpaceInputMatrix: NotationSymbol  # input matrix of a linear state-space model, mapping control inputs to state rates ($\mathbf{B}$)
     StateSpaceSystemMatrix: NotationSymbol  # system matrix of a linear state-space model, governing the unforced state dynamics ($\mathbf{A}_{\text{sys}}$)
     StateTokenCount: NotationSymbol  # number of proprioceptive state tokens the robot's configuration contributes to an embodied transformer's input ($K_s$)
@@ -4316,7 +4255,7 @@ class NotationRegistry:
     StereoBaseline: NotationSymbol  # distance between the optical centers of a stereo camera pair ($b$) [m]
     StereoDisparity: NotationSymbol  # horizontal pixel offset between the images of one scene point in the two views of a rectified stereo pair ($d$) [pixels]
     StlAtomicPredicate: NotationSymbol  # atomic physical predicate in a signal temporal logic specification ($\pi$)
-    StlEventuallyDeadline: NotationSymbol  # upper time bound of a signal temporal logic Eventually operator, the deadline within which the property must become true ($\tau$) [s]
+    StlEventuallyHorizon: NotationSymbol  # upper time horizon of a signal temporal logic Eventually operator within which the property must hold ($T_{\text{ev}}$) [s]
     StlFormula: NotationSymbol  # signal temporal logic formula a signal must satisfy, such as a safety invariant or a reachability deadline ($\phi$)
     StlIntervalEnd: NotationSymbol  # end offset, relative to the evaluation time, of the time interval of a timed temporal-logic operator ($b$) [s]
     StlIntervalStart: NotationSymbol  # start offset, relative to the evaluation time, of the time interval of a timed temporal-logic operator ($a$) [s]
@@ -4326,6 +4265,7 @@ class NotationRegistry:
     StockoutNormalQuantile: NotationSymbol  # standard normal quantile at one minus the stockout probability target, the reserve's safety factor ($z_{1-\epsilon}$) [dimensionless]
     StockoutProbabilityTarget: NotationSymbol  # largest acceptable probability that an arriving task finds the standby reserve empty ($\epsilon$) [dimensionless]
     StopAxisAcceleration: NotationSymbol  # acceleration along the admitted path during a stop, negative while braking, in one-dimensional stop derivations ($\ddot{q}_{\text{stop}}$) [m/s^2]
+    StopAxisJerk: NotationSymbol  # jerk along the admitted path during a stop, the third time derivative of the stop-axis coordinate ($\dddot{q}_{\text{stop}}$) [m/s^3]
     StopAxisPosition: NotationSymbol  # distance travelled along the admitted path during a stop, in one-dimensional stop derivations ($q_{\text{stop}}$) [m]
     StopCompletionInstant: NotationSymbol  # instant, on the permission clock, at which the matched stop of an admitted trajectory record reaches rest ($t_{\text{stop\_end}}$) [s]
     StopDecisionComputeBound: NotationSymbol  # bound on the stop-decision computation and any still-required input transfer that a hazard-triggered stop spends inside the pre-brake delay ($T_{\text{compute}}$) [s]
@@ -4342,6 +4282,7 @@ class NotationRegistry:
     StorageFunction: NotationSymbol  # storage function of a passive system, a non-negative function of the state equal to the energy it holds internally ($V$) [J]
     StorageFunctionDerivative: NotationSymbol  # time derivative of a passive system's storage function along its trajectories ($\dot{V}$) [W]
     StorageIngestBandwidth: NotationSymbol  # aggregate rate at which a storage tier absorbs writes, such as a checkpoint burst ($\text{BW}_{\text{ingest}}$) [bytes/s]
+    StorageOverheadFraction: NotationSymbol  # fraction of nominal storage bandwidth lost to filesystem, metadata, and protocol overhead before samples reach training ($f_{\text{io}}$) [dimensionless]
     StoragePrice: NotationSymbol  # price of keeping one gigabyte in storage for one month ($c_{\text{storage}}$) [USD/GB/month]
     StorageReadTime: NotationSymbol  # time to read one batch's raw data from storage at the effective storage throughput ($T_{\text{read}}$) [s]
     StorageRetentionTime: NotationSymbol  # length of time a dataset is kept in storage ($T_{\text{months}}$) [months]
@@ -4354,11 +4295,9 @@ class NotationRegistry:
     StragglerStepTime: NotationSymbol  # time of one synchronous training step on N devices when the slowest rank sets the pace and communication does not overlap compute ($T_{\text{step,straggler}}$) [s]
     StreamAcceptanceProbability: NotationSymbol  # stationary probability that one monitored task is accepted, the Bernoulli parameter a sequential release test compares at two hypothesized values ($p$) [dimensionless]
     StreamingEndToEndLatency: NotationSymbol  # time from capturing one streaming input to acting on its result, summed over capture, transfer, inference and action ($T_{\text{streaming}}$) [s]
-    StreamingInferenceTime: NotationSymbol  # wall-clock time to generate one full action chunk ($t_{\text{stream}}$) [s]
     StrideCheckpointCount: NotationSymbol  # number of checkpoints a policy takes over a trace, written with its stride as subscript ($N$)
     StrongConfigurationAttemptCost: NotationSymbol  # all-in monetary cost of one attempt by the stronger, more expensive agent configuration ($c_{\text{big}}$) [USD]
     StrongConfigurationPassProbability: NotationSymbol  # probability that one attempt by the stronger, more expensive agent configuration is accepted ($p_{\text{big}}$) [dimensionless]
-    StruckObjectMass: NotationSymbol  # mass of the object a robot strikes in a contact or collision, infinite for an immovable frame ($m_{\text{obj}}$) [kg]
     StructuredSparsityGroupSize: NotationSymbol  # number of consecutive values in one group of an N:M structured-sparsity pattern ($m_{\text{group}}$)
     StructuredSparsityNonzeroCount: NotationSymbol  # number of values kept nonzero in each group of an N:M structured-sparsity pattern ($n_{\text{keep}}$)
     StudentPolicy: NotationSymbol  # deployable student policy trained to match a teacher policy ($\pi_{\text{student}}$)
@@ -4410,8 +4349,6 @@ class NotationRegistry:
     SyncMessageInterval: NotationSymbol  # interval between successive clock-synchronization messages, over which residual frequency error accumulates as offset ($\Delta t_{\text{interval}}$) [s]
     SyncPairingDisplacement: NotationSymbol  # displacement the arm travels during an uncompensated lag between an observation and the action it is paired with ($\Delta \mathbf{x}_{\text{sync}}$) [m]
     SynchronizationBlackout: NotationSymbol  # interval during which a node receives no synchronization message and runs on its own clock ($T_{\text{blackout}}$) [s]
-    SynchronizationClearanceMargin: NotationSymbol  # extra clearance that covers the travel of an observed entity during the clock-synchronization error bound ($d_{\text{sync}}$) [m]
-    SynchronizationErrorBound: NotationSymbol  # bound on the error of converting a timestamp from one node's clock to another's ($\epsilon_{\text{sync}}$) [s]
     SynchronizationStepIndex: NotationSymbol  # index of one synchronization step of a clock servo ($k$)
     SynchronizationTime: NotationSymbol  # time per step lost to barriers, straggler waiting and other coordination at scale N ($T_{\text{sync}}$) [s]
     SyntheticDataGenerator: NotationSymbol  # generative model with learned parameters that maps latent noise vectors to synthetic data records ($G_{\theta}$)
@@ -4421,10 +4358,11 @@ class NotationRegistry:
     SystemFailureRate: NotationSymbol  # rate at which failures interrupt the whole job or system, the sum of its components' failure rates ($\lambda_{\text{system}}$) [failures/hour]
     SystemHazardRate: NotationSymbol  # rate of hazardous events of class h for the whole system, after the shield ($\lambda_{\text{system}, h}$) [1/h]
     SystemInstructionTokenCount: NotationSymbol  # number of tokens one call devotes to static system instructions, one term of the context budget partition ($S_{\text{system}}$)
-    SystemMatrixPowerIndex: NotationSymbol  # exponent of a power of the system matrix, the number of propagation steps a controllability column block represents ($k$)
+    SystemMatrixPowerIndex: NotationSymbol  # exponent of a power of the system matrix, the number of propagation steps a controllability column block represents ($k_{\text{pow}}$)
     SystemMemoryBandwidth: NotationSymbol  # sustained bandwidth of host system memory ($\text{BW}_{\text{system}}$) [bytes/s]
     SystemMtbf: NotationSymbol  # mean time between failures that interrupt the whole job or system ($\text{MTBF}_{\text{system}}$) [hours]
     SystemReliability: NotationSymbol  # probability that the whole system runs without failure up to time t ($R_{\text{system}}$) [dimensionless]
+    SystolicArrayDimension: NotationSymbol  # number of processing elements along each side of a square 2D systolic array ($N_{\text{arr}}$)
     TableRowCount: NotationSymbol  # number of rows in a database table ($N$)
     TailByteAllocation: NotationSymbol  # bytes of the observation budget reserved for the end of a tool's output, kept in a ring buffer that overwrites its oldest bytes ($M_{\text{tail}}$) [bytes]
     TailMomentOrder: NotationSymbol  # order of a raw moment of a random quantity, the power to which it is raised before taking the expectation ($k$) [dimensionless]
@@ -4476,7 +4414,7 @@ class NotationRegistry:
     TargetRepeatedRunConsistency: NotationSymbol  # repeated-run consistency, the probability that all k recurrences of a task pass, that a recurring workload is required to hold ($p_{\text{target}}$) [dimensionless]
     TargetSamplingDistribution: NotationSymbol  # normalized next-token distribution of the target model at a prefix in speculative sampling, after temperature, masks and other sampling transformations, the distribution exact speculative sampling preserves ($p$)
     TargetServingUtilization: NotationSymbol  # serving utilization a system is sized not to exceed, chosen below one to keep latency headroom ($\rho_{\text{target}}$) [dimensionless]
-    TargetSmoothingNoise: NotationSymbol  # zero-mean Gaussian noise vector added to the target actor's action before clipping, in target policy smoothing ($\boldsymbol{\epsilon}$)
+    TargetSmoothingNoise: NotationSymbol  # zero-mean Gaussian noise vector added to the target actor's action before clipping, in target policy smoothing ($\boldsymbol{\epsilon}_{\text{smooth}}$)
     TargetSmoothingNoiseStandardDeviation: NotationSymbol  # standard deviation of each component of the Gaussian noise added in target policy smoothing ($\sigma$) [varies]
     TargetTokenVolume: NotationSymbol  # total loss-selected target tokens of one trajectory category, its record count times the mean target tokens per record ($W$) [tokens]
     TargetTravelDistance: NotationSymbol  # straight-line distance from the measured end-effector position to the admitted target ($d$) [m]
@@ -4485,7 +4423,7 @@ class NotationRegistry:
     TargetTwinCriticReturnEstimate: NotationSymbol  # action-value estimate of the target copy of the i-th twin critic, minimized over both critics in the clipped Bellman target ($Q_{\phi'_i}$) [dimensionless]
     TargetUnitQuaternion: NotationSymbol  # unit quaternion of the target orientation a goal set is centered on ($\mathbf{q}_{\text{quat,target}}$) [dimensionless]
     TargetUpdateCount: NotationSymbol  # number of client updates a federated round waits for and aggregates ($K_{\text{target}}$)
-    TargetUtilizationBatchSize: NotationSymbol  # smallest batch size whose serving utilization stays at or below the target utilization, under the linear batch service model ($B_{\text{util}}$)
+    TargetUtilizationBatchSize: NotationSymbol  # real-valued batch-size bound at which serving utilization equals the target utilization under the linear batch service model ($B_{\text{util}}$) [requests]
     TargetXPosition: NotationSymbol  # x coordinate of a proposed or admitted target position in the robot base frame ($p_x$) [m]
     TargetYPosition: NotationSymbol  # y coordinate of a proposed or admitted target position in the robot base frame ($p_y$) [m]
     TargetZPosition: NotationSymbol  # z coordinate of a proposed or admitted target position in the robot base frame ($p_z$) [m]
@@ -4519,8 +4457,8 @@ class NotationRegistry:
     TaskSetUtilization: NotationSymbol  # share of processor time a set of periodic real-time tasks demands, the sum of each task's execution time over its period ($U$) [dimensionless]
     TaskSpaceAcceleration: NotationSymbol  # acceleration of the operational-space coordinates of a whole-body control task ($\ddot{\mathbf{x}}$)
     TaskSpaceCoordinates: NotationSymbol  # operational-space coordinates of a whole-body control task, such as an end-effector pose, the center-of-mass position or the torso orientation ($\mathbf{x}$)
-    TaskSpaceDimension: NotationSymbol  # number of operational-space coordinates of one whole-body control task ($m$)
-    TaskSpaceReference: NotationSymbol  # reference operational-space coordinates a high-level policy proposes for whole-body control task i ($\mathbf{x}_i^{\text{ref}}$)
+    TaskSpaceDimension: NotationSymbol  # number of operational-space coordinates of one whole-body control task ($m_{\text{task}}$)
+    TaskSpaceReference: NotationSymbol  # reference operational-space coordinates a high-level policy proposes for a whole-body control task ($\mathbf{x}^{\text{ref}}$)
     TaskSpaceReferenceAcceleration: NotationSymbol  # feedforward reference acceleration of a whole-body control task's operational-space coordinates, the second derivative of the proposed task reference ($\ddot{\mathbf{x}}^{\text{ref}}$)
     TaskSpaceReferenceVelocity: NotationSymbol  # reference velocity of a whole-body control task's operational-space coordinates, the first derivative of the proposed task reference ($\dot{\mathbf{x}}^{\text{ref}}$)
     TaskSpaceVelocity: NotationSymbol  # velocity of the operational-space coordinates of a whole-body control task ($\dot{\mathbf{x}}$)
@@ -4531,11 +4469,13 @@ class NotationRegistry:
     TaskTurnCost: NotationSymbol  # total monetary cost of one task turn's model call, its cached and uncached input tokens and its output tokens ($C_{\text{call}}$) [USD]
     TaskWeight: NotationSymbol  # finite weight on one task's error in a weighted whole-body control objective ($w$) [dimensionless]
     TasksPerComparisonArm: NotationSymbol  # number of tasks per arm needed for a two-proportion release comparison ($N_{\text{arm}}$)
+    TbtLatencySlo: NotationSymbol  # latency target a serving system's service-level objective sets for time between consecutive output tokens ($L_{\text{lat,TBT}}$) [s]
     TeacherPolicy: NotationSymbol  # privileged teacher policy used as a distillation target ($\pi_{\text{teacher}}$)
     TeamQuotaCap: NotationSymbol  # maximum allocation a team may hold under hierarchical quotas, as opposed to its guaranteed share ($Q_{\text{team}}$)
     TelemetryFlushTime: NotationSymbol  # time to flush onboard telemetry buffers between trials, part of the reset latency ($t_{\text{telemetry\_flush}}$) [s]
     TelemetryFreshnessBound: NotationSymbol  # largest age a measurement may reach before acting on it introduces intolerable error ($\Delta t_{\text{fresh}}$) [s]
     TelemetryRetentionDuration: NotationSymbol  # length of time stored telemetry samples are retained ($T_{\text{retention}}$) [s]
+    TelemetrySampleSize: NotationSymbol  # bytes needed to store one telemetry sample of one monitored time series ($s_{\text{tel}}$) [bytes/sample]
     TelemetrySamplingFrequency: NotationSymbol  # number of samples recorded per second for one telemetry series ($f_{\text{sample}}$) [Hz]
     TelemetrySeriesCount: NotationSymbol  # number of distinct telemetry time series after label expansion ($N_{\text{series}}$)
     TeleoperationCommandLatency: NotationSymbol  # time for a teleoperation command to cross from the leader to the follower controller ($t_{\text{cmd}}$) [s]
@@ -4545,19 +4485,15 @@ class NotationRegistry:
     TeleoperationStateVisitationDistribution: NotationSymbol  # distribution of states visited during cautious human teleoperation, the occupancy a conservative demonstration archive covers ($p^{\pi_{\text{teleop}}}$)
     TeleoperationUplinkTime: NotationSymbol  # network transport time of a teleoperation link from the operator station to the robot ($T_{\text{uplink}}$) [s]
     TeleoperationVideoLatency: NotationSymbol  # time a teleoperation video path spends on camera exposure, encoding and operator display processing, excluding network transport ($T_{\text{video}}$) [s]
-    TemperatureDualObjective: NotationSymbol  # dual objective of automatic entropy tuning, whose gradient with respect to the temperature drives policy entropy toward its target ($\mathcal{L}$)
+    TemperatureDualObjective: NotationSymbol  # dual objective of automatic entropy tuning, whose gradient with respect to the temperature drives policy entropy toward its target ($\mathcal{L}_{\alpha}$)
     TemperatureStepSize: NotationSymbol  # step size of the dual gradient descent update of the entropy temperature ($\lambda_{\alpha}$) [1/nats^2]
     TemplateSharedMemory: NotationSymbol  # memory of the golden template image that all pool instances share copy-on-write ($M_{\text{template}}$) [bytes]
-    TemporalDifferenceResidual: NotationSymbol  # sampled one-step temporal-difference residual: the turn reward plus the next history's value minus the current history's value ($\delta$) [dimensionless]
+    TemporalDifferenceResidual: NotationSymbol  # turn reward plus the discounted value of the next history minus the value of the current history ($\delta$) [dimensionless]
     TemporalEnsemblingWeight: NotationSymbol  # weight given to the prediction of a past chunk at offset i when blending overlapping chunks ($w_i$) [dimensionless]
     TenantIndex: NotationSymbol  # index of one tenant sharing a fleet ($i$)
     TenantResourceAllocation: NotationSymbol  # amount of one resource type allocated to one tenant ($a_{i,r}$) [varies]
     TensorAxisCount: NotationSymbol  # number of axes, or dimensions, of an array or tensor ($n$)
     TensorColumnModeSize: NotationSymbol  # size of the column mode of a decomposed three-mode tensor ($J$)
-    TensorCoreAccumulatorMatrix: NotationSymbol  # accumulator matrix added to the product in one Tensor Core matrix multiply-accumulate ($\mathbf{C}_{\text{acc}}$)
-    TensorCoreLeftInput: NotationSymbol  # left input matrix of one Tensor Core matrix multiply-accumulate ($\mathbf{A}_{\text{tc}}$)
-    TensorCoreOutputMatrix: NotationSymbol  # result matrix of one Tensor Core matrix multiply-accumulate ($\mathbf{D}_{\text{tc}}$)
-    TensorCoreRightInput: NotationSymbol  # right input matrix of one Tensor Core matrix multiply-accumulate ($\mathbf{B}_{\text{tc}}$)
     TensorDepthModeSize: NotationSymbol  # size of the depth mode of a decomposed three-mode tensor ($T$)
     TensorElementCount: NotationSymbol  # number of elements in one tensor ($N$)
     TensorModeIndex: NotationSymbol  # position of one axis (mode) of a tensor, the axis a mode-n product multiplies along ($n_{\text{mode}}$)
@@ -4597,6 +4533,7 @@ class NotationRegistry:
     TickPeriodJitterBound: NotationSymbol  # bound on how far the interval between consecutive tick starts deviates from the nominal tick period ($J_{\text{phase}}$) [s]
     TieredRequestServiceTime: NotationSymbol  # time to serve one request through a tiered storage hierarchy, a random variable that equals the hot-tier time on a hit and the miss-path time on a miss ($T$) [s]
     TightenedDiscreteSafeSet: NotationSymbol  # safe set shrunk by the worst-case inter-sample drift, so that checking the barrier at sample instants keeps the state safe between them ($\mathcal{C}_{\text{discrete}}$)
+    TileColumnIndex: NotationSymbol  # index of the tile column that an output block occupies in a tiled matrix multiply ($n$)
     TileRowIndex: NotationSymbol  # index of the tile row that an output block occupies in a tiled matrix multiply ($m$)
     TiltAngle: NotationSymbol  # angular deflection of a body from vertical ($\theta_{\text{tilt}}$) [rad]
     Time: NotationSymbol  # total wall-clock time to complete a unit of work, from start to finish ($T$) [s]
@@ -4671,7 +4608,6 @@ class NotationRegistry:
     TotalChipPower: NotationSymbol  # total power a chip dissipates, the sum of dynamic switching power and static leakage power ($P_{\text{total}}$) [W]
     TotalCollisionQueryTime: NotationSymbol  # total time of the clearance queries for every collision hull in one permission tick ($T_{\text{query\_total}}$) [s]
     TotalDataCost: NotationSymbol  # total cost of a training dataset over its lifecycle ($C_{\text{data}}$) [USD]
-    TotalDelayPhaseShift: NotationSymbol  # phase that the combined compute, bus and zero-order-hold delays contribute near crossover ($\phi_{\text{total}}$) [rad]
     TotalEnergy: NotationSymbol  # total energy a workload consumes ($E_{\text{total}}$) [J]
     TotalExecutedTrialCount: NotationSymbol  # total number of trials a test campaign executed ($N_{\text{total}}$)
     TotalFailureRecoveryTime: NotationSymbol  # wall-clock time from a failure until training is productive again, including replay of the work lost since the last checkpoint: detection, restart, checkpoint load and replay ($T_{\text{downtime}}$) [s]
@@ -4694,7 +4630,6 @@ class NotationRegistry:
     TrackPositionDeviation: NotationSymbol  # root-mean-square position deviation of a track covariance propagated forward over an elapsed time ($\sigma_{\text{track}}$) [m]
     TrackPredictedErrorCovariance: NotationSymbol  # error covariance of a track predicted to frame t from observations through frame t minus one ($\mathbf{P}_{t|t-1}$)
     TrackPredictedStateEstimate: NotationSymbol  # state of a track predicted to frame t from observations through frame t minus one ($\hat{\mathbf{x}}_{t|t-1}$)
-    TrackedEvidenceHorizon: NotationSymbol  # evidence horizon of a target whose steady drift a tracker cancels, leaving only slip acceleration ($\tau_{\text{ev,tracked}}$) [s]
     TrackerFrameIndex: NotationSymbol  # index of one perception frame in a multi-object tracker ($t$)
     TrackingErrorAcceleration: NotationSymbol  # second time derivative of the tracking error vector, the acceleration error ($\ddot{\mathbf{e}}$)
     TrackingErrorAllowance: NotationSymbol  # part of the swept-volume clearance left for tracking error after the structural deflection and compliance allowance is deducted, a ceiling on the tracking threshold ($\epsilon_{\text{pos}}$) [m]
@@ -4751,7 +4686,7 @@ class NotationRegistry:
     TrajectoryReturn: NotationSymbol  # discounted sum of the rewards a trajectory collects, a function of the whole trajectory ($R$) [dimensionless]
     TrajectoryReward: NotationSymbol  # reward a verifier assigns to a whole trajectory ($R$) [dimensionless]
     TrajectorySampleCount: NotationSymbol  # number of time samples in a candidate trajectory that a checker evaluates ($N$)
-    TrajectoryState: NotationSymbol  # context state the model saw at one turn of a trajectory, written with an explicit turn index ($s$)
+    TrajectoryState: NotationSymbol  # recorded state of the trajectory at one turn ($s$)
     TrajectoryStateSpace: NotationSymbol  # set of system states that simulated and physical trajectories take values in ($\mathcal{S}$)
     TrajectoryTimeLimit: NotationSymbol  # elapsed wall-clock time a trajectory budget allows, the trajectory deadline ($T_{\max}$) [s]
     TrajectoryTokenCost: NotationSymbol  # total token charge of one trajectory's calls under a declared tariff, fresh input, cached input and output ($C_{\text{session}}$) [USD]
@@ -4785,8 +4720,6 @@ class NotationRegistry:
     TransverseStandardDeviation: NotationSymbol  # standard deviation of an unprojected point's position perpendicular to the viewing ray ($\sigma_\perp$) [m]
     TravelPosition: NotationSymbol  # position of a body along the path over which a force acts ($x$) [m]
     TraverseDistance: NotationSymbol  # distance driven along a straight traverse ($d$) [m]
-    TreatedNeighborFraction: NotationSymbol  # fraction of one user's recorded connections that receive the treatment, its network exposure ($e$) [dimensionless]
-    TreatmentAssignment: NotationSymbol  # treatment assignment of one experimental unit, one if treated and zero for control ($w$) [dimensionless]
     TreatmentConversionRate: NotationSymbol  # observed conversion rate of the treatment variant of an A/B test ($\hat{p}_B$) [dimensionless]
     TreatmentSampleSize: NotationSymbol  # number of observations in the treatment variant of an A/B test ($m_B$)
     TreeAllReduceCompletionTime: NotationSymbol  # time to complete an AllReduce over a binary tree of devices ($T_{\text{tree}}$) [s]
@@ -4822,8 +4755,8 @@ class NotationRegistry:
     TruncatedDistanceSample: NotationSymbol  # projective distance sample at a voxel clamped to plus or minus the truncation band, in meters ($d_{\mu}$) [m]
     TruncationBandVolume: NotationSymbol  # volume of the shell around observed surfaces within the truncation band ($V_{\text{band}}$) [m^3]
     TruthInstrumentSet: NotationSymbol  # set of independent truth instruments (sensors and digitizers) that observe the plant separately from the system under test ($\mathcal{I}_{\text{truth}}$)
-    TsdfAccumulatedDistance: NotationSymbol  # running weighted average of the truncated signed distance at a voxel after t frames ($D$) [dimensionless]
-    TsdfAccumulatedWeight: NotationSymbol  # accumulated observation weight at a voxel after t frames ($W$) [dimensionless]
+    TsdfAccumulatedDistance: NotationSymbol  # running weighted average of the truncated signed distance at a voxel after t frames ($D$) [m]
+    TsdfAccumulatedWeight: NotationSymbol  # accumulated observation weight at a voxel after t frames ($W_{\text{tsdf}}$) [dimensionless]
     TsdfObservationWeight: NotationSymbol  # weight one new depth observation receives when it is fused into a voxel's running distance average ($w$) [dimensionless]
     TsdfTruncationBand: NotationSymbol  # distance from a surface within which signed distances are stored rather than clamped ($\mu_{\text{tsdf}}$) [m]
     TsdfWeightCap: NotationSymbol  # largest value the accumulated fusion weight of a voxel may reach, which keeps old evidence from dominating ($W_{\max}$) [dimensionless]
@@ -4861,6 +4794,7 @@ class NotationRegistry:
     TwistMatrix: NotationSymbol  # four-by-four matrix form of a twist, an element of the Lie algebra that the exponential map turns into a rigid transform ($\hat{\boldsymbol{\xi}}$)
     TwistRotationAngle: NotationSymbol  # rotation angle of a twist, the magnitude of its rotation coordinates ($\theta_{\text{rot}}$) [rad]
     TwistRotationCoordinates: NotationSymbol  # rotation part of a twist coordinate vector: rotation axis times rotation angle of a finite pose increment ($\boldsymbol{\omega}$) [rad]
+    TwistTranslationCoordinates: NotationSymbol  # integrated translation component of a finite-increment twist coordinate vector in the rigid-body Lie algebra ($\boldsymbol{\upsilon}$) [m]
     TwistTranslationMatrix: NotationSymbol  # three-by-three matrix that maps the translation coordinates of a twist to the translation of its exponential, the left Jacobian of SO(3) ($\mathbf{V}$)
     TwistWedgeOperator: NotationSymbol  # wedge operator of rigid-body motion, which maps six twist coordinates to their four-by-four matrix in the Lie algebra of the special Euclidean group ($\wedge$)
     UnacceptedTaskMeanCost: NotationSymbol  # mean task-account cost of the unaccepted tasks in a settled cohort: failures, cancellations and timeouts ($C_{\text{fail}}$) [USD]
@@ -4898,7 +4832,6 @@ class NotationRegistry:
     UnshardedLocalExecutionTime: NotationSymbol  # time one device needs to run a replica's whole unsharded local workload, its data movement, computation and host dispatch together, the reference the Fleet Law divides across devices ($T_{\text{compute}}$) [s]
     UnsquashedLatentAction: NotationSymbol  # unbounded latent action sampled from a squashed-Gaussian policy before the tanh squashing that bounds it ($\mathbf{u}$)
     UntilPrefixTime: NotationSymbol  # time between the evaluation time and an until operator's satisfaction time, over which the left formula must keep holding ($t''$) [s]
-    UntrackedEvidenceHorizon: NotationSymbol  # evidence horizon of a target that drifts at a bounded velocity with no tracker compensating ($\tau_{\text{ev,untracked}}$) [s]
     UpdatedErrorCovariance: NotationSymbol  # error covariance at step k after incorporating that step's measurement ($\mathbf{P}_{k|k}$)
     UpdatedModelParameters: NotationSymbol  # model parameters after one optimizer update ($\theta_{\text{new}}$)
     UpdatedParameterSubset: NotationSymbol  # subset of the model parameters a few-shot adaptation policy allows to change ($\theta_{\text{updated}}$)
@@ -4916,7 +4849,6 @@ class NotationRegistry:
     UsefulComputeFraction: NotationSymbol  # share of the distributed step time spent on useful local arithmetic ($f_{\text{compute}}$) [dimensionless]
     UsefulModelFlops: NotationSymbol  # floating-point operations the model's work actually requires, excluding recomputation and padding ($O_{\text{useful}}$) [FLOP]
     UsefulTrainingTime: NotationSymbol  # wall-clock time a training job spends on committed, productive steps that contribute to the final model ($T_{\text{useful}}$) [s]
-    UserConnectionSet: NotationSymbol  # set of users recorded as connected to one user in the social or interaction graph ($\mathcal{N}$)
     UserSpaceSetupTime: NotationSymbol  # time to set up the user-space runtime of one sandbox instance, such as language runtimes and libraries ($T_{\text{user}}$) [s]
     UvloThresholdVoltage: NotationSymbol  # DC bus voltage below which the gate driver enters under-voltage lockout and disables gate bias ($V_{\text{UVLO}}$) [V]
     VacuumLightSpeed: NotationSymbol  # speed of light in vacuum, the upper limit on how fast an electrical signal crosses a chip or link ($c$) [m/s]
@@ -4938,14 +4870,12 @@ class NotationRegistry:
     VerificationTrialCount: NotationSymbol  # number of verification trials an all-pass rule requires of one candidate, counting the first ($n_{\text{trial}}$)
     VerificationTrialIndex: NotationSymbol  # number of verification trials already run on a candidate, the index of a sum over trials ($j$)
     VerificationTrialTime: NotationSymbol  # mean time one verification trial occupies a worker slot, including environment provisioning, execution and cleanup ($T_{\text{trial}}$) [s]
-    VerifiedDemonstrationDataset: NotationSymbol  # demonstration dataset that pairs observations with the setpoints the permission path admitted ($\mathcal{D}_{\text{verified}}$)
     VerifierFalseAcceptanceRate: NotationSymbol  # probability that a verifier passes a candidate that does not meet the specification ($\epsilon_{\text{FA}}$) [dimensionless]
     VerifierFalseRejectionRate: NotationSymbol  # probability that a verifier fails a candidate that meets the specification ($\epsilon_{\text{FR}}$) [dimensionless]
     VerifierPassProbability: NotationSymbol  # probability that a verifier passes one candidate drawn from the generator, valid or not ($q$) [dimensionless]
     VerifierPrecision: NotationSymbol  # probability that a candidate meets the specification given that the verifier passed it, the precision of a passing verdict ($\Pi_{V}$) [dimensionless]
     VerifierTimeout: NotationSymbol  # hard timeout after which one verifier execution is stopped, the service time of every assessment during a stall ($T_{\text{out}}$) [s]
     VerifierTrueAcceptanceRate: NotationSymbol  # probability that a verifier passes a candidate that meets the specification ($u$) [dimensionless]
-    VerifierVerdict: NotationSymbol  # verdict of the training verifier on a rollout, written with a plus superscript for the event that it accepts ($V$)
     VersionSkewBound: NotationSymbol  # largest number of model versions by which deployment regions may differ under a bounded-staleness consistency policy ($k_{\text{skew}}$)
     VertexSlotTime: NotationSymbol  # time one vertex of a task-precedence graph occupies a worker slot, including model inference and tool execution ($d$) [s]
     VerticalFocalLength: NotationSymbol  # camera focal length expressed in pixels along the vertical image axis ($f_y$) [pixels]
@@ -4957,7 +4887,6 @@ class NotationRegistry:
     VisionBackboneTime: NotationSymbol  # time the perception vision backbone takes to process one frame ($t_{\text{backbone}}$) [s]
     VisionTokenEmbeddings: NotationSymbol  # token embeddings an embodied transformer computes from camera images ($\mathbf{z}_{\text{vision}}$)
     VisualConditioningEmbedding: NotationSymbol  # conditioning features a visual encoder extracts from the observation history once per action chunk, consumed by every denoising evaluation ($\mathbf{E}$)
-    VisualEncodingTime: NotationSymbol  # time to extract the visual conditioning features once per action chunk, before the first denoising evaluation ($t_{\text{vis}}$) [s]
     VitImagePatch: NotationSymbol  # flattened image patch vector that a vision transformer projects into a token ($\mathbf{x}_p$)
     VitPatchProjectionWeights: NotationSymbol  # learned linear map from a flattened image patch to a token embedding in a vision transformer ($\mathbf{W}_{\text{patch}}$)
     VitPatchSize: NotationSymbol  # side length of one square image patch a vision transformer tokenizes ($p_{\text{patch}}$) [pixels]
@@ -4968,7 +4897,7 @@ class NotationRegistry:
     VoxelBlockCoordinate: NotationSymbol  # integer coordinates of the voxel block that contains a point ($\mathbf{b}$)
     VoxelBlockEdgeLength: NotationSymbol  # edge length of one cubic voxel block, the voxel pitch times the voxels per edge ($L_{\text{blk}}$) [m]
     VoxelCenterPosition: NotationSymbol  # position of the center of one voxel of a volumetric map, the point at which a signed-distance field is evaluated ($\mathbf{p}_{\text{vox}}$)
-    VoxelIndex: NotationSymbol  # index of one voxel of a volumetric grid ($i$)
+    VoxelIndex: NotationSymbol  # index of one voxel of a volumetric grid ($i_{\text{vox}}$)
     VoxelOccupancyState: NotationSymbol  # binary occupancy state of one voxel, one when occupied and zero when free ($m$) [dimensionless]
     VoxelPitch: NotationSymbol  # edge length of one cubic voxel or grid cell ($r$) [m]
     VoxelStorageSize: NotationSymbol  # bytes one voxel of a volumetric map stores: distance, weight and evidence epoch ($s_{\text{voxel}}$) [bytes]
@@ -4982,7 +4911,7 @@ class NotationRegistry:
     WatchdogLowerWindowCount: NotationSymbol  # counter value below which a windowed watchdog's refresh is too late ($W_{\text{lower}}$)
     WatchdogReloadCount: NotationSymbol  # count loaded into a hardware watchdog's down-counter at initialization and on each valid refresh ($W_{\text{init}}$)
     WatchdogServiceTime: NotationSymbol  # time after the last reload at which software services a windowed watchdog ($t_{\text{service}}$) [s]
-    WatchdogToken: NotationSymbol  # rolling CRC token a control tick passes through its checkpoint stages, indexed by stage, which the watchdog refresh routine checks ($T$)
+    WatchdogToken: NotationSymbol  # rolling CRC token a control tick passes through its checkpoint stages, indexed by stage, which the watchdog refresh routine checks ($\text{tok}$)
     WatchdogUpperWindowCount: NotationSymbol  # counter value above which a windowed watchdog rejects a refresh as too early ($W_{\text{upper}}$)
     WaveImpedance: NotationSymbol  # characteristic impedance of a wave-variable transformation, the ratio of effort to flow it treats as matched ($b$) [N*s/m]
     WeightElementStorageSize: NotationSymbol  # bytes needed to store one model weight at the precision the weights are held in ($s_{\text{elem,W}}$) [bytes/element]
@@ -5007,8 +4936,6 @@ class NotationRegistry:
     WheelTrackWidth: NotationSymbol  # distance between the contact points of the two drive wheels of a differential-drive base ($b$) [m]
     WholeBodyDecisionVariables: NotationSymbol  # decision vector of a whole-body control quadratic program: generalized accelerations, stacked contact forces and joint torques ($\mathbf{z}$)
     WholeRepositoryShardGrant: NotationSymbol  # child capability grant proposed for a test shard over the whole repository ($\Gamma_{b}$)
-    WidthMultiplier: NotationSymbol  # channel count of a scaled model relative to its base model ($w_{\text{mult}}$) [dimensionless]
-    WidthScalingRatio: NotationSymbol  # ratio by which compound scaling multiplies network width for each unit of the scaling coefficient ($\beta$) [dimensionless]
     WilsonIntervalCenter: NotationSymbol  # center of the Wilson score interval for an acceptance probability, the observed share shrunk toward one half ($\tilde{p}$) [dimensionless]
     WindingCoreThermalResistance: NotationSymbol  # conductive thermal resistance from a motor's winding to its stator core ($R_{\text{th,wc}}$) [K/W]
     WindingCurrent: NotationSymbol  # electric current flowing through a motor winding, which heats it at the rate current squared times resistance ($I$) [A]
@@ -5035,6 +4962,7 @@ class NotationRegistry:
     WorkerCount: NotationSymbol  # number of equally capable workers, agents, threads, or verifier slots in one pool ($N_{\text{workers}}$)
     WorkerIndex: NotationSymbol  # position of one data-parallel worker among the devices of a job, counted from one ($k$)
     WorkerOverheadSlope: NotationSymbol  # normalized coordination overhead added by each worker beyond the first, in a linear overhead model of a fixed work partition ($\gamma$) [dimensionless]
+    WorkerTransformCapacity: NotationSymbol  # batches per second the host CPU worker pool can transform into model-ready tensors when storage keeps its queues full ($R_{\text{workers}}$) [batches/s]
     WorkerTransformTime: NotationSymbol  # time one preprocessing worker takes to transform one batch ($T_{\text{transform}}$) [s]
     WorkerWrittenFileCount: NotationSymbol  # number of distinct files each worker writes, its write-set size ($w$)
     WorkloadMeanOutputLength: NotationSymbol  # mean number of output tokens per request across a workload's output-length distribution ($\mu$) [tokens]

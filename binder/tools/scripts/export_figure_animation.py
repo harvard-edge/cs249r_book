@@ -52,7 +52,7 @@ def encode_gif(frames: list[Path], durations: list[int], destination: Path) -> N
 CAPTURE_CSS = """
 .mlsys-original-jump-anchor, .mlsys-original-jump, .mlsys-original-cue,
 .mlsys-original-dock, .mlsys-original-controls, .mlsys-original-tooltip,
-.mlsys-original-speed-popover, #quarto-header, #quarto-sidebar,
+.mlsys-original-speed-popover, .mlsys-original-stage button, #quarto-header, #quarto-sidebar,
 #quarto-margin-sidebar { visibility: hidden !important; pointer-events: none !important; }
 """
 
@@ -136,6 +136,7 @@ def export_text(locator, remove: str) -> str:
     return locator.evaluate(r"""(node, remove) => {
       const copy = node.cloneNode(true);
       copy.querySelectorAll(remove).forEach(e => e.remove());
+      copy.querySelectorAll('td + td, th + td, th + th, td + th').forEach(cell => cell.prepend(' '));
       copy.querySelectorAll('div,p,section,article,li,dt,dd,tr,h1,h2,h3,h4,br').forEach(e => {
         e.prepend(document.createTextNode('\n')); e.append(document.createTextNode('\n'));
       });
@@ -219,7 +220,7 @@ def export(args) -> dict:
             stage_path = frame_dir / f'stage-{ordinal:03d}.png'
             stage_path.write_bytes(png)
             narration = root.locator('.mlsys-original-narration').inner_text()
-            details = export_text(root.locator('.mlsys-original-details'), 'details,button,select')
+            details = export_text(root.locator('.mlsys-original-details'), 'summary,details,button,select')
             # Narrative and details are captured as text from the committed state,
             # not reconstructed from lesson source or inferred from an animation.
             states.append({'value': value, 'narration': narration, 'details': details,

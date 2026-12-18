@@ -685,6 +685,7 @@ def test_unit_tensor_creation():
 
     # Test scalar creation
     scalar = Tensor(5.0)
+    assert isinstance(scalar.data, np.ndarray)
     assert scalar.data == 5.0
     assert scalar.shape == ()
     assert scalar.size == 1

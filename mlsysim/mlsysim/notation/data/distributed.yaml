@@ -3,6 +3,14 @@
 # How to add or change an entry: README.md in this directory.
 
 symbols:
+- macro: \AcceleratorEffectiveHourlyPrice
+  latex: R_{\text{GPU/hr,eff}}
+  definition: all-in hourly accelerator cost including energy and facility PUE overhead, or the equivalent
+    cloud rental rate
+  kind: scalar
+  unit: USD/h
+  notes: Used in serving cost models where electricity and PUE are folded into one hourly rate. Distinct
+    from $\AcceleratorHourlyPrice$, which excludes energy.
 - macro: \AcceleratorHourlyPrice
   latex: R_{\text{GPU/hr}}
   definition: price of one accelerator-hour, excluding energy
@@ -411,8 +419,8 @@ symbols:
   definition: ratio of per-step communication time to per-device compute time
   kind: scalar
   unit: dimensionless
-  notes: $\rho = \CommunicationTime/(\IronlawTermTimesCompute/N)$. Values near or above 1 mean scaling
-    is communication-bound. Shares the glyph $\rho$ with $\CorrelationCoefficient$.
+  notes: $\rho = \CommunicationTime/(\IronLawComputeTime/N)$. At one, communication and per-device
+    compute take equal time before overlap. Synchronization and overlap determine the exposed cost.
   aliases:
   - \CommunicationcomputationRatio
 - macro: \CommunicationIntensity
@@ -435,9 +443,9 @@ symbols:
     devices at scale N
   kind: scalar
   unit: s
-  notes: The communication term of the Fleet Law, $\DistributedStepTime = \IronlawTermTimesCompute/N +
-    \CommunicationTime + \SynchronizationTime - \OverlappedTime$; only $\CommunicationTime - \OverlappedTime$
-    is exposed.
+  notes: In the Fleet Law, $\DistributedStepTime = \IronLawComputeTime/N +
+    \CommunicationTime + \SynchronizationTime - \OverlappedTime$. Subtract overlap once across
+    communication and synchronization together.
 - macro: \CommunicationTimeFraction
   latex: f
   definition: share of each training step a workload spends communicating
@@ -464,8 +472,7 @@ symbols:
   kind: scalar
   unit: failures/hour
   notes: The system-wide rate is $N\lambda$ under independent, identical components. FIT counts failures
-    per $10^9$ device-hours, so $\lambda = \text{FIT} \times 10^{-9}$ per hour. Shares $\lambda$ with
-    $\RegularizationWeight$.
+    per $10^9$ device-hours, so $\lambda = \text{FIT} \times 10^{-9}$ per hour.
   aliases:
   - \PercomponentFailureRate
 - macro: \ComponentHazardRate
@@ -622,10 +629,10 @@ symbols:
     Raw bit flips that hardware corrects do not count.
 - macro: \DistributedStepTime
   latex: T_{\text{step}}
-  definition: wall-clock time of one training step on N devices
+  definition: wall-clock time of one training or inference step on N devices
   kind: scalar
   unit: s
-  notes: 'Left-hand side of the Fleet Law: $\IronlawTermTimesCompute/N + \CommunicationTime + \SynchronizationTime
+  notes: 'Left-hand side of the Fleet Law: $\IronLawComputeTime/N + \CommunicationTime + \SynchronizationTime
     - \OverlappedTime$.'
 - macro: \DominantShare
   latex: d
@@ -839,10 +846,8 @@ symbols:
   latex: T
   definition: length of the time interval over which failures are counted under the Poisson failure model
   kind: scalar
-  unit: s
-  notes: Failures in the interval are Poisson with mean $T/\MeanTimeBetweenFailures$. A generic window;
-    a job's own length is $\JobDuration$. Not the queueing $\ObservationIntervalLength$, which counts
-    requests.
+  unit: h
+  notes: Failures in the interval are Poisson with mean $T/\MeanTimeBetweenFailures$ (operating hours when paired with \ConstantHazardRate in 1/h). A generic window; a job's own length is $\JobDuration$. Not the queueing $\ObservationIntervalLength$, which counts requests.
 - macro: \FailureOverheadFraction
   latex: F_{\text{fail}}
   definition: additional training time lost to failures and recovery, as a fraction of the baseline duration
@@ -1132,8 +1137,8 @@ symbols:
   definition: probability that a hypothesis test rejects a true null hypothesis
   kind: scalar
   unit: dimensionless
-  notes: One minus it is the confidence level. Also the target level of a multiple-testing procedure such
-    as Benjamini-Hochberg. Same meaning as $\SignificanceLevel$ ($\alpha$); the two should merge.
+  notes: One minus it is the confidence level. Same meaning as $\SignificanceLevel$ ($\alpha$); the two
+    should merge.
   aliases:
   - \TypeIAndTypeIiErrorRatesSig
 - macro: \IdealAcceleratorTime
@@ -1415,7 +1420,9 @@ symbols:
   kind: scalar
   unit: hours
   notes: The whole-job value is $\SystemMtbf$, which falls as $1/\RequiredComponentCount$; chapters still
-    write subscripted forms (system, cluster, node) that need their own entries.
+    write subscripted forms (system, cluster, node) that need their own entries. When substituted into Young's
+    checkpoint interval alongside \CheckpointWriteTime and \CheckpointInterval (in seconds), convert to
+    a common time unit (seconds).
   aliases:
   - \MeanTimeBetweenFailuresThree
 - macro: \MeanTimeToFailure
@@ -1604,7 +1611,8 @@ symbols:
   definition: communication or coordination time per step hidden behind computation
   kind: scalar
   unit: s
-  notes: Subtracted in the Fleet Law; the exposed communication is $\CommunicationTime - \OverlappedTime$.
+  notes: Only when synchronization is fully exposed does $\CommunicationTime - \OverlappedTime$
+    give exposed communication.
 - macro: \OversubscriptionRatio
   latex: R
   definition: ratio of endpoint-facing to upward bandwidth at a fabric tier, written R:1
@@ -1914,6 +1922,12 @@ symbols:
   kind: scalar
   unit: s
   notes: Same ring cost as $\AllGatherCompletionTime$; the two add up to $\RingAllReduceCompletionTime$.
+- macro: \ReducedGradientSum
+  latex: \mathbf{g}_{\text{sum}}
+  definition: unnormalized sum of every rank's local gradient vector produced by an AllReduce collective
+  kind: vector
+  notes: Equals $\sum_{\RankIndex=0}^{\DeviceCount-1} \LocalGradient_{\RankIndex}$. Distinct from a single
+    worker's $\LocalGradient$ ($\mathbf{g}$) and from the averaged $\GlobalBatchGradient$ ($\mathbf{g}_{\text{global}}$).
 - macro: \RedundantComponentCount
   latex: N_{\text{red}}
   definition: number of interchangeable components in a parallel redundant system, any one of which can
@@ -2122,9 +2136,10 @@ symbols:
   latex: A_{\mathcal{L}}
   definition: coefficient of the reducible power-law term of an empirical scaling law
   kind: scalar
-  unit: dimensionless
-  notes: In $\mathcal{L}(X) = \ScaleCoefficient X^{-\ScalingExponent} + \IrreducibleLoss$; strictly in
-    loss units times the resource unit raised to $\ScalingExponent$.
+  unit: varies
+  notes: In $\mathcal{L}(X) = \ScaleCoefficient X^{-\ScalingExponent} + \IrreducibleLoss$, the units
+    are loss times the resource unit raised to $\ScalingExponent$. The coefficient is dimensionless
+    when both loss and the resource measure are dimensionless.
 - macro: \ScaledResource
   latex: X
   definition: resource quantity a scaling law varies, such as parameters, training tokens or compute
@@ -2312,7 +2327,7 @@ symbols:
   notes: Bounds \GradientStaleness under stale-synchronous parallel ($\GradientStaleness \leq s$); zero
     recovers bulk-synchronous training.
 - macro: \StandardDeviationMultiple
-  latex: k
+  latex: k_{\sigma}
   definition: number of standard deviations above the mean at which a one-sided Gaussian exceedance is
     evaluated
   kind: scalar

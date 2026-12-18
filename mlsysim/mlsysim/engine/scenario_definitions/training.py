@@ -12,6 +12,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from ...systems.types import Fleet
 from ...datasets.types import DatasetProfile
+from ...physics.memory import FLASH_ATTENTION_ROW_STATISTICS
 from ...physics.layers import calc_separable_cost_fraction as _separable_fraction
 from .base import BaseScenario
 from .optimization import SelfContainedReplicaScenario
@@ -291,7 +292,7 @@ class PublishedRunScenario(BaseScenario):
 
     Optional (added 2026-10-20): a run reported as ``accelerator_hours`` (a
     model card's GPU hours) at ``device_power`` per accelerator. Its compute is
-    the workload's ``training_ops`` or, when unset, 6PD from its training tokens.
+    the workload's ``training_ops`` or, when unset, 6PD from its active parameters and training tokens.
 
     Notes
     -----
@@ -328,7 +329,7 @@ class PublishedRunScenario(BaseScenario):
     def training_operations(self) -> Quantity:
         """Recorded training work, falling back to parameter-token accounting when absent.
         Equation: stored ``training_ops`` or
-        ``mlsysim.physics.transformer.calc_transformer_training_flops(parameters,
+        ``mlsysim.physics.transformer.calc_transformer_training_flops(effective_compute_parameters,
         training_tokens)``. Units: FLOPs; the fallback is modeled, not measured.
         """
         w = self.workload
@@ -336,7 +337,7 @@ class PublishedRunScenario(BaseScenario):
             return w.training_ops
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(w.parameters, w.training_tokens).to("flop")
+        return calc_transformer_training_flops(w.effective_compute_parameters, w.training_tokens).to("flop")
 
     @property
     def achieved_rate(self) -> Quantity:
@@ -697,7 +698,7 @@ class ActivationMemoryScenario(BaseScenario):
         """
         from ...physics.transformer import calc_transformer_training_flops, calc_transformer_decode_flops
 
-        p = self.workload.parameters
+        p = self.workload.effective_compute_parameters
         return (calc_transformer_training_flops(p, 1) / calc_transformer_decode_flops(p, 1)).to("").magnitude
 
     @property
@@ -716,8 +717,9 @@ class ActivationMemoryScenario(BaseScenario):
         """
         from ...physics.transformer import calc_transformer_training_flops
 
-        full = calc_transformer_training_flops(self.workload.parameters, 1, activation_checkpointing=True)
-        base = calc_transformer_training_flops(self.workload.parameters, 1)
+        p = self.workload.effective_compute_parameters
+        full = calc_transformer_training_flops(p, 1, activation_checkpointing=True)
+        base = calc_transformer_training_flops(p, 1)
         return (full / base).to("").magnitude - 1
 
 
@@ -3374,7 +3376,7 @@ class AttentionTilingScenario(BaseScenario):
     bytes_per_value: Quantity
     io_tensors: int = 4  # Q, K, V, and the output
     stored_square_matrices: int = 2  # scores and probabilities
-    row_statistics: int = 2  # running maximum and sum
+    row_statistics: int = FLASH_ATTENTION_ROW_STATISTICS
 
     @property
     def score_matrix(self) -> Quantity:

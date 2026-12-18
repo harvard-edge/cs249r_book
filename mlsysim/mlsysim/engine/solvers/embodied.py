@@ -14,7 +14,8 @@ from typing import Optional
 from ..results import StoppingBudgetResult, TakeoverBudgetResult, TractionLossResult
 from ..results import ShieldCoverageBillResult  # added 2026-10-20
 from ..results import OnsetTrialResult, RailHoldUpResult
-from ...core.types import Quantity
+from ...core._validation import validate_nonnegative, validate_positive
+from ...core.types import Quantity, require_dimensionality
 from ...core.units import ureg
 from ...physics.drivetrain import calc_required_friction, calc_traction_deceleration_limit
 from ...physics.robotics.control import calc_watchdog_lease_bound
@@ -28,6 +29,7 @@ from ...physics.robotics.stopping import (
     calc_travel_between_speeds,
 )
 from .base import ForwardModel
+from .utils import _time_fraction_seconds
 
 
 def _ratio(a, b) -> float:
@@ -90,7 +92,8 @@ class StoppingBudgetModel(ForwardModel):
         clear_distance : Optional[Quantity]
             Available clearance in meters; None omits clearance checks.
         speed_at_delay_end : Optional[Quantity]
-            Recorded terminal delay speed in m/s; None uses entry speed.
+            Recorded terminal delay speed in m/s. This selects trapezoidal
+            travel and omits the constant-speed inverses. None uses entry speed.
         loc_margin : Optional[Quantity]
             Localization allowance in meters; None contributes zero.
         physical_margin : Optional[Quantity]
@@ -171,6 +174,9 @@ class StoppingBudgetModel(ForwardModel):
             spare = (clear_distance - required).to(m)
             out.update(clear_distance=clear_distance, spare=spare,
                        fits=spare.magnitude >= 0, clear_over_stop=_ratio(clear_distance, required))
+        # A recorded endpoint fixes travel along one observed trajectory.
+        # Constant-speed inverses solve a different distance equation.
+        if clear_distance is not None and speed_at_delay_end is None:
             if jerk is not None:
                 out["speed_ceiling"] = calc_scurve_max_permitted_velocity(
                     clear_distance, delay, deceleration, jerk, loc_margin=loc,
@@ -190,17 +196,17 @@ class StoppingBudgetModel(ForwardModel):
                     lead = (delay + out["ramp_delay"]).to(ureg.second)
                     out.update(ceiling_lead_time=lead,
                                ceiling_root=((lead ** 2 + 2 * room / deceleration) ** 0.5).to(ureg.second))
-            if jerk is not None and approach_speed is None and speed_at_delay_end is None:
+            if jerk is not None and approach_speed is None:
                 ceiling = ((room - braking - ramp) / speed).to(ureg.millisecond)
                 out.update(delay_ceiling=ceiling, delay_spare=(ceiling - delay).to(ureg.millisecond))
-            elif jerk is None and approach_speed is None and speed_at_delay_end is None:
+            elif jerk is None and approach_speed is None:
                 if room > braking:
                     ceiling = calc_watchdog_lease_bound(room, speed, deceleration)["t_total_delay_max"].to(ureg.millisecond)
                 else:
                     ceiling = ((room - braking) / speed).to(ureg.millisecond)
                 out.update(delay_ceiling=ceiling,
                            delay_spare=(ceiling - delay).to(ureg.millisecond))
-            if jerk is not None and approach_speed is None and speed_at_delay_end is None:
+            if jerk is not None and approach_speed is None:
                 # Weakest deceleration whose S-curve stop still fits (added 2026-10-20), jerk
                 # fixed: on the trapezoidal branch v^2/(2a) + v a/(2j) = room - delay travel,
                 # i.e. (v/(2j)) a^2 - R a + v^2/2 = 0; the smaller root is the branch where
@@ -324,7 +330,7 @@ class TakeoverBudgetModel(ForwardModel):
         deceleration : Quantity
             Available braking magnitude in m/s**2; positive.
         clear_distance : Quantity
-            Available clearance in meters; None omits clearance checks.
+            Available clearance in meters.
         takeover : Quantity
             Human response and transport duration in seconds; nonnegative.
         loc_margin : Optional[Quantity]
@@ -338,19 +344,20 @@ class TakeoverBudgetModel(ForwardModel):
         dispatch_to_admission : Optional[Quantity]
             Additional admission delay in seconds; None contributes zero.
         configured_timeout : Optional[Quantity]
-            Requested timeout in seconds; requires positive tick when supplied.
+            Nonnegative timeout in seconds. Supply tick with this argument.
         tick : Optional[Quantity]
             Permission tick period in seconds; positive when timeout is supplied.
         manual_lease : Optional[Quantity]
-            Manual command lease in seconds; requires chunk_lease when supplied.
+            Nonnegative command lease in seconds. Supply chunk_lease with this argument.
         chunk_lease : Optional[Quantity]
-            Reference command lease in seconds.
+            Nonnegative reference command lease in seconds.
 
         Returns
         -------
         TakeoverBudgetResult
             Stopping budgets, travel in millimeters, and deadlines, timeouts, and
             time reserves in milliseconds; permission counts are dimensionless.
+            A travel-to-spare ratio is None when its denominator is zero.
 
         Notes
         -----
@@ -374,6 +381,20 @@ class TakeoverBudgetModel(ForwardModel):
         """
         ms, mm = ureg.millisecond, ureg.millimeter
         da = 0 * ms if dispatch_to_admission is None else dispatch_to_admission.to(ms)
+        validate_nonnegative(takeover, "takeover")
+        validate_nonnegative(da, "dispatch_to_admission")
+        if configured_timeout is not None and tick is None:
+            raise ValueError("configured_timeout requires a positive tick")
+        if manual_lease is not None and chunk_lease is None:
+            raise ValueError("manual_lease requires a reference chunk_lease")
+        if tick is not None:
+            tick = require_dimensionality(tick, ms, "tick")
+            validate_positive(tick, "tick")
+        for name, duration in (("configured_timeout", configured_timeout),
+                               ("manual_lease", manual_lease), ("chunk_lease", chunk_lease)):
+            if duration is not None:
+                require_dimensionality(duration, ms, name)
+                validate_nonnegative(duration, name)
         stop = StoppingBudgetModel()
 
         def budget(d):
@@ -398,8 +419,8 @@ class TakeoverBudgetModel(ForwardModel):
             takeover_travel=travel, admission_travel=admission,
             time_left=(deadline - takeover).to(ms), time_left_after_admission=(deadline_da - takeover).to(ms),
             spare_after_takeover=after_takeover, spare_after_admission=after_admission,
-            takeover_over_spare=_ratio(travel, machine.spare),
-            takeover_over_spare_after_admission=_ratio(travel, machine_da.spare),
+            takeover_over_spare=_ratio(travel, machine.spare) if machine.spare.magnitude else None,
+            takeover_over_spare_after_admission=_ratio(travel, machine_da.spare) if machine_da.spare.magnitude else None,
         )
         if manual_lease is not None and chunk_lease is not None:
             extension = (manual_lease - chunk_lease).to(ms)
@@ -414,12 +435,14 @@ class TakeoverBudgetModel(ForwardModel):
                 return max(zero, t).to(ms)
 
             def ticks(t):
-                return int(math.floor(round((t / tick).to("").magnitude, 9)))
+                return _time_fraction_seconds(t) // _time_fraction_seconds(tick)
 
             t_cfg, t_cfg_da = clip(deadline), clip(deadline_da)
             out.update(configured_timeout=configured_timeout.to(ms), timeout=t_cfg, timeout_ticks=ticks(t_cfg),
                        timeout_after_admission=t_cfg_da, timeout_ticks_after_admission=ticks(t_cfg_da))
         return TakeoverBudgetResult(**out)
+
+
 class OnsetTrialModel(ForwardModel):
     """
     One stopping trace scored against a precommitted oracle (added 2026-10-20).
@@ -634,12 +657,24 @@ class ShieldCoverageBillModel(ForwardModel):
             calc_zero_failure_sample_size,
         )
         per_hour = 1 / ureg.hour
+        validate_positive(fleet_units, "fleet_units")
+        validate_positive(cycle_days, "cycle_days")
+        validate_positive(hours_per_day, "hours_per_day")
+        validate_nonnegative(common_cause_rate, "common_cause_rate")
+        if not 0 < coverage < 1:
+            raise ValueError("coverage must be in (0, 1)")
+        if not 0 < confidence < 1:
+            raise ValueError("confidence must be in (0, 1)")
         alpha = 1.0 - confidence
         exposure = (fleet_units * cycle_days * hours_per_day).to(ureg.hour)
-        ln_inv = -math.log(alpha)
+        ln_inv = -math.log1p(-confidence)
         upper = (ln_inv / exposure).to(per_hour)
         cc = common_cause_rate.to(per_hour)
         target = target_rate.to(per_hour)
+        if target <= cc:
+            raise ValueError("target_rate must exceed common_cause_rate")
+        # The unmodified proposal bound may already meet the target.
+        required_coverage = max(0.0, 1.0 - ((target - cc) / upper).to("").magnitude)
         residual = calc_shielded_system_hazard_rate(upper, coverage, cc)
         limit = ((target - cc) / (1.0 - coverage)).to(per_hour)
         needed = calc_empirical_testing_exposure(limit, confidence=confidence).to(ureg.hour)
@@ -650,7 +685,7 @@ class ShieldCoverageBillModel(ForwardModel):
         upper_joint = (ln_inv_half / exposure).to(per_hour)
         return ShieldCoverageBillResult(
             exposure=exposure, ln_inv_alpha=ln_inv, proposal_rate_upper=upper, residual_rate=residual,
-            meets_target=residual <= target, required_coverage=float(1.0 - ((target - cc) / upper).to("").magnitude),
+            meets_target=residual <= target, required_coverage=required_coverage,
             proposal_rate_limit=limit, exposure_needed=needed, days_needed=days,
             days_beyond_cycle=(days - cycle_days).to(ureg.day),
             coverage_trials=calc_zero_failure_sample_size(coverage, confidence=confidence),

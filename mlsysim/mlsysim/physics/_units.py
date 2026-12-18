@@ -6,13 +6,13 @@ import numbers
 
 import pint
 
+from mlsysim.core.types import require_dimensionality, require_unit_family
 from mlsysim.core.units import ureg
 
 
 def _ensure_unit(val, expected_unit, param_name="Value"):
     """
-    Attach a unit if val is a raw number; verify dimensional correctness AND
-    convert to ``expected_unit`` if it is already a Pint Quantity.
+    Attach a unit to a raw number, or validate and convert a Pint quantity.
 
     Returning the *converted* quantity (audit fix 2026-06-06; previously the
     quantity was returned unconverted) makes a downstream ``.magnitude`` read
@@ -33,6 +33,18 @@ def _ensure_unit(val, expected_unit, param_name="Value"):
                     f"{expected_unit.dimensionality}. You provided '{val.units}'."
                 ),
             )
+        # Pint treats bits and counts as dimensionless. Check the input before
+        # conversion can turn a frequency into bandwidth or bytes into parameters.
+        if expected_unit in (ureg.byte, ureg.byte / ureg.second):
+            require_unit_family(val, expected_unit, param_name, "data")
+        elif expected_unit in (ureg.count, ureg.param) and val.units != ureg.dimensionless:
+            require_unit_family(val, expected_unit, param_name, "count")
+        elif expected_unit == ureg.hertz:
+            # An arrival rate may explicitly count requests per unit time.
+            if val.to_root_units().units == ureg.count / ureg.second:
+                require_unit_family(val, ureg.count / ureg.second, param_name, "count")
+            else:
+                require_dimensionality(val, expected_unit, param_name, match_root_units=True)
         return val.to(expected_unit)
     raise TypeError(
         f"Expected a number or Pint Quantity for {param_name}, got {type(val).__name__}"

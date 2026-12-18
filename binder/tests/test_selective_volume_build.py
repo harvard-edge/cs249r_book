@@ -253,7 +253,8 @@ def test_build_signal_stops_renderer_before_shared_file_restoration(
     import os
     from binder.cli.commands import build as build_module
 
-    books, source, chapter, canonical, command = fixture_book(tmp_path)
+    volume = 'vol1' if build_kind == 'full' else 'vol4'
+    books, source, chapter, canonical, command = fixture_book(tmp_path, volume=volume)
     command.verbose = verbose
     original = canonical.read_bytes()
     active = books / '_quarto.yml'
@@ -265,7 +266,6 @@ def test_build_signal_stops_renderer_before_shared_file_restoration(
     header.write_text('\\CropMarksfalse\n')
     events = []
     previous_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    monkeypatch.setattr(command.config_manager, 'get_config_file', lambda *args: canonical)
 
     renderer = Mock(pid=987654321)
     renderer.poll.return_value = None
@@ -315,6 +315,7 @@ def test_no_cover_edits_the_generated_config_not_the_source(tmp_path):
     def render(cmd, *, cwd, description):
         assert '    coverpage: false' in active.read_text()
         assert canonical.read_bytes() == original
+        (books / '_build/pdf-vol4/Whole-Volume.pdf').write_bytes(b'BUILT')
         return True
 
     command._run_command = Mock(side_effect=render)
@@ -331,6 +332,7 @@ def test_print_marks_toggles_the_shared_header_and_restores_it(tmp_path):
 
     def render(cmd, *, cwd, description):
         assert '\\CropMarkstrue' in header.read_text()
+        (books / '_build/pdf-vol4/Whole-Volume.pdf').write_bytes(b'BUILT')
         return True
 
     command._run_command = Mock(side_effect=render)

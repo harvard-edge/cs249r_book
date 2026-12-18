@@ -80,8 +80,13 @@ def numbers(tex: Path) -> None:
 
 
 def ensure_macros() -> None:
-    if not (INCLUDES / "_macros.tex").exists():
-        subprocess.run([sys.executable, str(ROOT / "tools" / "build_notation.py")], cwd=ROOT, check=True)
+    macros = INCLUDES / "_macros.tex"
+    builder = ROOT / "tools" / "build_notation.py"
+    yaml_dir = ROOT / "mlsysim" / "mlsysim" / "notation" / "data"
+    inputs = [builder, *yaml_dir.glob("*.yaml")]
+    stale = (not macros.exists()) or any(p.exists() and p.stat().st_mtime > macros.stat().st_mtime for p in inputs)
+    if stale:
+        subprocess.run([sys.executable, str(builder)], cwd=ROOT, check=True)
 
 
 def chapter_url(tex: Path) -> str:

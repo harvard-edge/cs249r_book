@@ -34,15 +34,15 @@ window.MLSysFigureLessons["original-v4-07-open-vs-closed-loop"]=async(root,conte
  ['Start from the recorded centerline','At x = 0.00 m (t = 0.00 s), both the blue replay marker in panel (a) and the red base in panel (b) start on the centerline with 0.150 m of rack side clearance and a 1.0° heading bias.'],
  ['Advance two meters','At x = 2.00 m (t = 1.33 s at 1.5 m/s), panel (a) scores the 1.0° bias at 3.05 × 10⁻⁴ rad² MSE and resets to y = 0.000 m, whereas panel (b) integrates prior motion to y = 0.035 m (0.115 m clearance left).'],
  ['Advance four meters','At x = 4.00 m (t = 2.67 s), offline replay still reports the same 3.05 × 10⁻⁴ rad² per-step score on the centerline, while the physical base in panel (b) drifts to y = 0.070 m (0.080 m clearance left).'],
- ['Advance six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving only 0.045 m of side clearance—where a permission path must already intervene to reserve stopping distance.'],
- ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory in panel (b) crosses the 0.15 m side-clearance line while panel (a) replay remains flat at 0.000 m.']
+ ['Advance six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving 0.045 m of side clearance. Predict where this unmitigated trajectory reaches the rack.'],
+ ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory reaches the 0.15 m side-clearance line while replay remains at 0.000 m. The latest safe intervention also depends on detection, actuation delay and braking travel.']
  ].map(([label,description])=>({label,description}));
  const positions=[0,2,4,6,D.exhausted];
  function frame(x){const y=x*Math.tan(D.theta),remaining=D.clearance-y;
   upper.setAttribute('cx',X(x));lower.setAttribute('cx',X(x));lower.setAttribute('cy',Y(y));trace.setAttribute('d',`M ${X(0)} ${Y(0)} L ${X(x)} ${Y(y)}`);
   base.setAttribute('transform',`translate(${X(x)} ${Y(y)}) rotate(-1)`);root.dataset.position=String(x);root.dataset.offset=String(y);root.dataset.remaining=String(remaining);
   readout.textContent=`Forward ${x.toFixed(2)} m · replay input offset 0.000 m · physical offset ${y.toFixed(3)} m · remaining side clearance ${Math.max(0,remaining).toFixed(3)} m`;
-  equation.textContent=`y = x tan(1°) = ${y.toFixed(3)} m; t = x / (v cos 1°), v = ${D.speed.toFixed(1)} m/s = ${(x/(D.speed*Math.cos(D.theta))).toFixed(2)} s. Recorded-state angular MSE = ${D.mse.toExponential(3)} rad². ${remaining<1e-9?'Clearance exhausted; stopping would have to begin earlier.':'Stopping reserve is not modeled by this drift plot.'}`;
+  equation.textContent=`y = x tan(1°) = ${y.toFixed(3)} m; At v = ${D.speed.toFixed(1)} m/s, t = x / (v cos 1°) = ${(x/(D.speed*Math.cos(D.theta))).toFixed(2)} s. Recorded-state angular MSE = ${D.mse.toExponential(3)} rad². ${remaining<1e-9?'Clearance exhausted; stopping would have to begin earlier.':'Stopping reserve is not modeled by this drift plot.'}`;
  }
  function render(i,{stage,details}){root.dataset.lessonCommittedIndex=String(i);mount(stage,details);frame(positions[i]);follow(X(positions[i]),Y(positions[i]*Math.tan(D.theta)));}
  function transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{frame(positions[from]+(positions[to]-positions[from])*p);root.dataset.animationProgress=String(p);});}

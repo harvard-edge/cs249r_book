@@ -18,11 +18,11 @@ notation-local: [\BaseAccelerationCommand, \BumplessTransferBlendAcceleration, \
 
 ::: {.content-visible when-format="pdf"}
 \noindent
-![](images/png/cover_intervention_blueprint_labeled_print.png){fig-alt="Isometric vehicle steering blueprint with a perception mast, steering wheel, steer-by-wire rack, intervention relay, and tire contact patches. Arrows distinguish the operator request from the actuator path."}
+![](images/png/cover_intervention_blueprint_labeled_print.png){fig-alt="Isometric vehicle chassis with a perception mast, a steering wheel labeled manual steering input, a steering rack, an intervention relay, and a traction motor."}
 :::
 
 ::: {.content-visible unless-format="pdf"}
-![](images/webp/cover_intervention_blueprint_labeled.webp){fig-alt="Isometric vehicle steering blueprint with a perception mast, steering wheel, steer-by-wire rack, intervention relay, and tire contact patches. Arrows distinguish the operator request from the actuator path."}
+![](images/webp/cover_intervention_blueprint_labeled.webp){fig-alt="Isometric vehicle chassis with a perception mast, a steering wheel labeled manual steering input, a steering rack, an intervention relay, and a traction motor."}
 :::
 
 :::
@@ -70,10 +70,10 @@ Supervisory intervention transfers the right to propose actions from an autonomo
 How often that exchange happens on a mature fleet is a matter of public record in one jurisdiction. For the reporting years shown here, California required companies testing autonomous vehicles on its public roads to file annual reports of autonomous miles and of the disengagements, transfers of control to a person, that occurred during them [@cadmv2026disengagement]. @Fig-14-disengagement-record plots the filings of one long-running fleet, Waymo's.
 
 ```{python}
-#| label: calc-intervention-disengagement-record
 #| echo: false
+#| label: calc-intervention-disengagement-record
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ A DECADE OF REPORTED DISENGAGEMENTS (LEGO)
+# │ A DECADE OF REPORTED DISENGAGEMENTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-14-disengagement-record and the paragraph after it.
 # │ Goal: Show that human takeover remains a recurring event on a mature fleet,
@@ -86,14 +86,14 @@ from mlsysim.fmt import check, fmt_int, fmt_multiple
 from binder.tools.figures import style as book_style
 
 class DisengagementRecord:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = [
         r
         for r in book_style.load_series("vol4/14_intervention/data/ca_dmv_disengagements.csv").entries
         if r["company"] == "Waymo" and r["filer_type"] in ("annual", "first_report")
     ]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _drv = sorted((r for r in _rows if r["permit_type"] == "drivered_AVT"), key=lambda r: int(r["report_year"]))
     _dls = sorted((r for r in _rows if r["permit_type"] == "driverless_AVDT"), key=lambda r: int(r["report_year"]))
     first, latest, dl = _drv[0], _drv[-1], _dls[-1]
@@ -102,11 +102,11 @@ class DisengagementRecord:
     drop = float(_r2020["miles_per_disengagement"]) / float(_r2021["miles_per_disengagement"])
     miles_growth = float(_r2021["autonomous_miles"]) / float(_r2020["autonomous_miles"])
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(drop > 3 and miles_growth > 3, "Prose: the rate fell over threefold while miles grew over threefold")
     check(dl["miles_per_disengagement"] > latest["miles_per_disengagement"], "Prose: driverless testing logs fewer disengagements per mile")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     first_str = fmt_int(round(first["miles_per_disengagement"], -2))
     latest_str = fmt_int(round(latest["miles_per_disengagement"], -2))
     latest_n_str = fmt_int(latest["disengagements"])
@@ -186,8 +186,8 @@ Over the decade the safety-driver rate rose from about `{python} DisengagementRe
 The central engineering problem of supervisory intervention is how authority can change hands on a moving machine without exhausting stopping clearance, letting two controllers drive the same actuator at once, or losing track of who commanded each instant. The fourth law, permission must be earned (principle \ref{pri-vol4-evidence-bounds-authority}), frames the answer, and here Part IV applies it for the first time to a person. Like an autonomous policy, a human operator receives control authority only while valid evidence supports that grant, and loses it the moment that evidence lapses. Until the platform's permission path checks it, every command from an operator is an untrusted request that cannot cross the causal boundary. A safe transfer must therefore bind each authenticated role to explicit actuator channels and timing bounds, commit ownership atomically on a control tick, blend reference changes within drivetrain rate limits, and log who held authority at every cycle for incident review and policy retraining.
 
 ```{python}
-#| label: calc-intervention-shared-authority-scene
 #| echo: false
+#| label: calc-intervention-shared-authority-scene
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -211,7 +211,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionSharedAuthorityScene:
     """Travel during an out-of-loop takeover pause at the aisle speed."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     pause = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed  # out-of-loop takeover at the aisle speed
     v = pause.speed  # category: chosen (AISLE.v_aisle)
     t_pause = pause.takeover  # category: derived (sourced p90 take-over time + transport)
@@ -219,17 +219,17 @@ class InterventionSharedAuthorityScene:
     permission_rate = RM.permission_rate  # category: chosen
     tick = AISLE.t_tick  # category: chosen (from RM.permission_rate)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     travel = pause.result.takeover_travel.to(meter)
     travel_ratio = (travel / d_clear).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(travel.magnitude - 5.8045) < 5e-4, f"travel during the pause: {travel}")
     check(travel > 5 * d_clear, "The pause must carry the machine more than five times the clear distance.")
     check(abs((tick * permission_rate).to("").magnitude - 1.0) < 1e-9, "The permission tick is one period of the permission loop.")
     check(abs(tick.to(millisecond).magnitude - 1.0) < 1e-9, "Canon: 1 kHz permission loop, 1 ms tick.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     t_pause_str = fmt_latency(t_pause, unit=second, precision=1)
     travel_str = fmt_length(travel, unit=meter, precision=1)
@@ -316,68 +316,59 @@ Together, those five dimensions fix the scope of supervisory intervention in def
 On the warehouse mobile manipulator, a coworker taking a mug from the gripper at the packing station would be at risk if their station credential also allowed them to command the arm's joints or drive the base. The capability matrix prevents that cross-channel hazard by letting the remote assistant redirect motion while denying any motion authority to the coworker accepting an item.
 
 ```{python}
-#| label: calc-intervention-coworker-handover
 #| echo: false
+#| label: calc-intervention-coworker-handover
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COWORKER HANDOVER SPEED UNDER accept_item
+# │ COWORKER HANDOVER SPEED UNDER ACCEPT_ITEM
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-intervention-human-authority, the capability example
 # │          (veto_path and manual_drive for the remote assistant, accept_item
 # │          for the coworker).
-# │
 # │ Goal:    Recall the handover cap that the enforcement record's handover
-# │          entry holds (@sec-enforcement-telemetry owns it) and the contact
-# │          ceilings derived in @sec-enforcement-intentional-contact
-# │          (@eq-release-unbraked-force); no derivation here.
-# │ Show:    Chosen TCP handover speed; the free-hand and clamped-hand ceilings.
-# │ How:     calc_transient_contact_speed_limit with the ISO/TS 15066 Annex A hand
-# │          body model (AISLE.k_contact_human, AISLE.m_contact_human) and the
-# │          machine's effective mass, the same MLSysIM call the enforcement
-# │          chapter's calc-enforcement-contact-force makes.
+# │          entry holds (@sec-enforcement-telemetry owns it); contact-force
+# │          ceilings are derived in @sec-enforcement-intentional-contact.
+# │ Show:    Chosen TCP handover speed alongside free- and clamped-hand ceilings.
+# │ How:     AISLE.v_handover and calc_transient_contact_speed_limit from mlsysim.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.core.units import meter, second, kilogram, newton, millimeter
+from mlsysim.core.units import meter, second
+from mlsysim.fmt import fmt_velocity, check
 from mlsysim.physics.robotics import calc_transient_contact_speed_limit
-from mlsysim.fmt import fmt_velocity, fmt_force, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
 
 class InterventionCoworkerHandover:
-    """Arm approach speed for the coworker's accept_item handover."""
+    """Arm approach speed and contact bounds for the coworker's accept_item handover."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v_handover = AISLE.v_handover  # category: chosen
-    k_hand = AISLE.k_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
-    m_hand = AISLE.m_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
-    f_criterion = AISLE.f_contact_criterion  # category: chosen
     m_eff = RM.arm_effective_contact_mass  # category: derived
+    m_hand = AISLE.m_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
+    k_hand = AISLE.k_contact_human  # category: datasheet (ISO/TS 15066 hand body model)
+    f_contact = AISLE.f_contact_criterion  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
-    v_ceiling = calc_transient_contact_speed_limit(f_criterion, m_eff, k_hand, human_mass=m_hand).to(meter / second)
-    v_ceiling_clamped = calc_transient_contact_speed_limit(f_criterion, m_eff, k_hand).to(meter / second)
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    v_ceiling_free = calc_transient_contact_speed_limit(f_contact, m_eff, k_hand, human_mass=m_hand).to(meter / second)
+    v_ceiling_clamped = calc_transient_contact_speed_limit(f_contact, m_eff, k_hand).to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
-    check(abs(v_ceiling.magnitude - 0.2415) < 5e-5, f"free-hand handover speed ceiling: {v_ceiling}")
-    check(abs(v_ceiling_clamped.magnitude - 0.0527) < 5e-5, f"clamped-hand handover speed ceiling: {v_ceiling_clamped}")
-    check(abs(m_eff.to(kilogram).magnitude - 12.0) < 1e-9, f"arm effective contact mass: {m_eff}")
-    check(v_handover < v_ceiling, "The chosen handover speed must sit under the free-hand ceiling.")
-    check(v_handover > v_ceiling_clamped, "The chosen handover speed must exceed the clamped ceiling, so clamping must be excluded.")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        v_ceiling_clamped < v_handover < v_ceiling_free,
+        "Chosen handover cap sits between the clamped-hand and free-hand ceilings.",
+    )
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
-    v_handover_str = fmt_velocity(v_handover, unit=meter / second, precision=2)
-    v_ceiling_str = fmt_velocity(v_ceiling, unit=meter / second, precision=2)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    v_handover_str = fmt_velocity(v_handover, unit=meter / second, precision=3)
+    v_ceiling_free_str = fmt_velocity(v_ceiling_free, unit=meter / second, precision=3)
     v_ceiling_clamped_str = fmt_velocity(v_ceiling_clamped, unit=meter / second, precision=3)
-    force_str = fmt_force(f_criterion)
 ```
 
 In that matrix, the remote assistant who supervises the mobile manipulator may hold a signed **trajectory veto** capability for the base's planner channel: role `remote_assistant`, operation `veto_path`, channel `planner_proposal`, preemption tier above the learned planner but below the local enforcer, authenticated session and nonce, and a clearance-derived acknowledgment deadline. The enforcer responds to a valid veto with a checked local hold or stop. The same session carries a second entry, `manual_drive`, on the base-velocity and arm-joint channels, which becomes active only through a handover that commits within the clearance-derived deadline, and lapses with the manual lease of @sec-intervention-authority-transitions. Every command it carries still passes the permission check. A wheel drive-torque packet from that credential is denied, because neither entry grants the base's wheel drive-torque channel.
 
-The coworker at the packing station holds a different entry, `accept_item`, which lets the coworker take from the gripper the mug the arm picked from the takeaway conveyor. That entry grants no motion authority. The item-handover channel of the enforcement record caps the arm's approach to the coworker's hand at `{python} InterventionCoworkerHandover.v_handover_str`, and no capability lifts that cap. The handover is a collaborative application in the sense of ISO 10218-2:2025 [@iso10218part2], and the body model of the hand that bounds it, with the contact force that model predicts, is set out once in @sec-enforcement-intentional-contact. ISO 10218-2 leaves out the hazards of mounting the arm on a mobile platform, which ANSI/A3 R15.08-2 addresses for the running machine [@ansi1508part2].
-
-The ceiling behind that cap comes from the contact-force model (@eq-release-unbraked-force). For a free hand, which recoils, the selected `{python} InterventionCoworkerHandover.force_str` criterion admits up to `{python} InterventionCoworkerHandover.v_ceiling_str`, and the cap sits under that ceiling. A hand clamped against a rack upright or the arm itself cannot recoil, and the same criterion then admits only `{python} InterventionCoworkerHandover.v_ceiling_clamped_str`, below the cap. The cap therefore holds only if the handover geometry excludes clamping, a premise the release case must evidence. The ceiling is conditional on these inputs and does not by itself establish a pressure or injury limit for a particular contact geometry; the site's risk assessment qualifies the effective mass, the force criterion, and the contact geometry before the cap is qualified.
+The coworker at the packing station holds a different entry, `accept_item`, which lets the coworker take from the gripper the mug the arm picked from the takeaway conveyor. That entry grants no motion authority. The item-handover channel of the enforcement record caps the arm's approach to the coworker's hand at the chosen `{python} InterventionCoworkerHandover.v_handover_str` operating cap, and no capability lifts that cap. In the free- versus clamped-hand contact-force model (@eq-release-unbraked-force) of @sec-enforcement-intentional-contact, that `{python} InterventionCoworkerHandover.v_handover_str` operating cap sits between the approximately `{python} InterventionCoworkerHandover.v_ceiling_free_str` free-hand bound and the approximately `{python} InterventionCoworkerHandover.v_ceiling_clamped_str` clamped-hand bound, so it satisfies the contact-force criterion only while the handover geometry excludes clamping—a premise the site's risk assessment and release case must substantiate.
 
 ::: {.column-margin .margin-pointer}
 ↪ The release criterion that holds the handover's contact force under its assessed limit is developed in @sec-release-question.
@@ -394,8 +385,8 @@ The first three terms belong to the person and depend on engagement and expectat
 Waiting consumes distance before the selected stop begins. The finished stopping budget from @sec-enforcement-composite-budget supplies the machine delay, resident stop, and fixed allowances. Adding the human waiting interval exposes whether remote rescue can fit at the current speed; it does not authorize waiting when the local stop is already required.
 
 ```{python}
-#| label: calc-intervention-admission-allocation
 #| echo: false
+#| label: calc-intervention-admission-allocation
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -405,7 +396,6 @@ Waiting consumes distance before the selected stop begins. The finished stopping
 # │          @sec-intervention-clearance-deadlines (the in-loop redesign),
 # │          @sec-intervention-session-admission, @sec-intervention-authenticating-intervention,
 # │          the verifier-flooding pitfall, and the summary.
-# │
 # │ Goal:    Charge the allocated Delta_da of @sec-placement-dispatch-admission to the chapter's
 # │          partial budgets and show which verdicts change.
 # │ Show:    Delta_da and its aisle-speed ceiling; the waiting it leaves at the
@@ -432,7 +422,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionAdmissionAllocation:
     """The allocated dispatch-to-admission interval charged to the takeover budgets."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     at_aisle = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed  # in-loop takeover at the aisle speed
     at_request = Scenarios.WarehouseInLoopTakeoverAtRequestSpeed  # the same after the derived slow-down
     at_retired = Scenarios.WarehouseInLoopTakeoverAtRetiredSlowdown  # the same at the retired 0.8 m/s slow-down
@@ -445,7 +435,7 @@ class InterventionAdmissionAllocation:
     # The @sec-placement-dispatch-admission allocation (calc-placement-transport-budget), from MLSysIM
     delta_da = AISLE.t_dispatch_to_admission  # category: illustrative (allocation, not a measurement)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_ceiling = at_aisle.result.deadline.to(millisecond)  # the most Delta_da the aisle-speed spare can pay for
     left_aisle = at_aisle.result.deadline_after_admission.to(millisecond)
     left_old = at_retired.result.time_left.to(millisecond)
@@ -456,7 +446,7 @@ class InterventionAdmissionAllocation:
     ceil_in_da = at_aisle.result.with_takeover_and_dispatch.speed_ceiling.to(meter / second)
     ceil_ool_da = ool_at_aisle.result.with_takeover_and_dispatch.speed_ceiling.to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(delta_da.to(millisecond).magnitude - 63.31072) < 1e-6, f"allocation must match @sec-placement: {delta_da}")
     check(abs(t_ceiling.magnitude - 100.775) < 5e-3, f"aisle-speed ceiling on Delta_da: {t_ceiling}")
     check(abs(left_aisle.magnitude - 37.464) < 5e-3, f"waiting left at the aisle speed: {left_aisle}")
@@ -465,12 +455,11 @@ class InterventionAdmissionAllocation:
     check(abs(ceil_in_da.magnitude - AISLE.v_takeover_in_loop_ceiling.magnitude) < 1e-9, "Charged ceiling matches the registry.")
     check(abs(ceil_in_da.magnitude - 0.797) < 5e-4, f"Delta_da-charged in-loop ceiling: {ceil_in_da}")
     check(v_in < ceil_in_da < v_in + v_step, "The slow-down is the charged ceiling rounded down to the resolution.")
-    check(left_in_da.magnitude > 0, "Charged with Delta_da, the derived in-loop slow-down now meets its deadline.")
+    check(abs(left_in_da.magnitude - 83.298) < 5e-3, f"Charged with Delta_da, the derived in-loop slow-down still leaves 83.3 ms: {left_in_da}")
     check(v_ool < ceil_ool_da, "The crawl must survive the Delta_da charge.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     delta_da_str = fmt_latency(delta_da, unit=millisecond, precision=1)
-    t_ceiling_str = fmt_latency(t_ceiling, unit=millisecond, precision=1)
     left_aisle_str = fmt_latency(left_aisle, unit=millisecond, precision=1)
     left_old_str = fmt_latency(left_old, unit=millisecond, precision=1)
     short_old_str = fmt_latency(short_old, unit=millisecond, precision=1)
@@ -488,8 +477,8 @@ class InterventionAdmissionAllocation:
 The budgets that follow are illustrative design comparisons, not measured takeover performance. Each of them must also pay for the dispatch-to-admission interval $\DispatchAdmissionInterval$, which @sec-placement-dispatch-admission allocated but has not yet measured. A takeover does not remove that interval. The policy must still infer on the frame that shows the blocked aisle before it can request help, and its request, like any proposal, reaches the arbiter only through the safety microcontroller, so the base keeps rolling through $\DispatchAdmissionInterval$ before the human response even begins. This chapter calls a budget without the interval the *partial budget*\index{Stopping budget!partial and complete} and a budget with it the *complete budget*. The stops and overruns that follow use the complete budget. The speed ceilings and deadlines give the partial value first and then the charged one, because the gap between the two is itself a design lesson.
 
 ```{python}
-#| label: calc-intervention-operator-takeover-budget
 #| echo: false
+#| label: calc-intervention-operator-takeover-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -539,7 +528,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionTakeoverBudget:
     """Operator takeover delay spent against the finished stopping budget."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     in_loop = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed  # in-loop takeover at the aisle speed
     out_of_loop = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed  # out-of-loop takeover at the aisle speed
     v = in_loop.speed  # category: chosen
@@ -565,7 +554,7 @@ class InterventionTakeoverBudget:
     # starts at the earliest 10 s after the transition demand.
     t_r157 = 10 * second  # category: sourced
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ib, ob = in_loop.result, out_of_loop.result
     reaction = ib.machine.delay_travel.to(millimeter)
     r157_over_ool = (t_r157 / t_ool).to("").magnitude
@@ -579,7 +568,7 @@ class InterventionTakeoverBudget:
     t_sum = (t_sensory + t_cognitive + t_motor + t_comm).to(millisecond)
     travel_in = ib.takeover_travel.to(millimeter)
     travel_ool = ob.takeover_travel.to(millimeter)
-    travel_prebrake_ool = ob.with_takeover_and_dispatch.delay_travel.to(millimeter)  # all coasting before the brake command
+    travel_prebrake_ool = ob.with_takeover_and_dispatch.delay_travel.to(millimeter)  # all coasting before braking begins
     d_stop_in = ib.with_takeover_and_dispatch.required_distance.to(millimeter)
     d_stop_ool = ob.with_takeover_and_dispatch.required_distance.to(millimeter)
     stop_ratio = (d_stop_ool / d_stop_in).to("").magnitude
@@ -590,7 +579,7 @@ class InterventionTakeoverBudget:
     ceil_in = ib.with_takeover.speed_ceiling.to(meter / second)
     ceil_ool = ob.with_takeover.speed_ceiling.to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(spare.magnitude - 131.01) < 5e-3, f"spare margin at the aisle speed: {spare}")
     check(abs(t_sum.magnitude - t_in.to(millisecond).magnitude) < 1e-9, "The four stages must sum to the in-loop takeover.")
     check(abs((t_video + t_handshake - t_comm).to(millisecond).magnitude) < 1e-9, "Transport is video plus the four-phase exchange.")
@@ -615,7 +604,7 @@ class InterventionTakeoverBudget:
     check(abs((stop - calc_scurve_stop_distance(v, a_brake, j_brake)).to(millimeter).magnitude) < 1e-9, "Resident stop matches MLSysIM.")
     check(abs(travel_over_spare - 16.15) < 0.01, f"in-loop travel over the complete spare: {travel_over_spare}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     d_clear_str = fmt_length(d_clear, unit=meter, precision=2)
     spare_str = fmt_length(spare, unit=millimeter, precision=1)
@@ -624,6 +613,7 @@ class InterventionTakeoverBudget:
     travel_da_str = fmt_length(travel_da, unit=millimeter, precision=1)
     t_in_str = fmt_latency(t_in, unit=millisecond, precision=0)
     t_ool_str = fmt_latency(t_ool, unit=second, precision=1)
+    t_ool_precise_str = fmt_latency(t_ool, unit=second, precision=3)
     t_sensory_str = fmt_latency(t_sensory, unit=millisecond, precision=0)
     t_cognitive_str = fmt_latency(t_cognitive, unit=millisecond, precision=0)
     t_motor_str = fmt_latency(t_motor, unit=millisecond, precision=0)
@@ -649,7 +639,6 @@ class InterventionTakeoverBudget:
     a_brake_str = fmt_acceleration(a_brake, unit=meter / second**2, precision=0)
     j_brake_str = fmt_jerk(j_brake, unit=meter / second**3, precision=2)
     overhead_str = fmt_length(overhead, unit=millimeter, precision=0)
-    budget_str = fmt_length(budget, unit=millimeter, precision=1)
     overrun_in_str = fmt_length(overrun_in, unit=millimeter, precision=1)
     overrun_ool_str = fmt_length(overrun_ool, unit=meter, precision=2)
     travel_over_spare_mult_str = fmt_multiple(travel_over_spare, precision=1)
@@ -664,35 +653,39 @@ class InterventionTakeoverBudget:
     d_stop_ool_value_str = fmt_magnitude(d_stop_ool, unit=millimeter, precision=2)
 
     haptic_display_math = fmt_display_math(
-        rf"\StoppingDistance^{{(1)}} = \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \SpeedAtDetection\,\TakeoverResponseTime + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance = "
-        rf"{reaction_value_str} + {travel_da_value_str} + {travel_in_value_str} + {stop_value_str} + {overhead_value_str} = {d_stop_in_value_str}\text{{ mm}}"
+        r"\begin{aligned}"
+        rf"\StoppingDistance^{{(1)}} &= \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \SpeedAtDetection\,\TakeoverResponseTime + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance"
+        rf" \\ &\approx {reaction_value_str} + {travel_da_value_str} + {travel_in_value_str} + {stop_value_str} + {overhead_value_str} \approx {d_stop_in_value_str}\text{{ mm}}"
+        r"\end{aligned}"
     )
     ool_display_math = fmt_display_math(
-        rf"\StoppingDistance^{{(2)}} = \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \SpeedAtDetection\,\DisengagedTakeoverResponseTime + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance = "
-        rf"{reaction_value_str} + {travel_da_value_str} + {travel_ool_value_str} + {stop_value_str} + {overhead_value_str} = {d_stop_ool_value_str}\text{{ mm}}"
+        r"\begin{aligned}"
+        rf"\StoppingDistance^{{(2)}} &= \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \SpeedAtDetection\,\DisengagedTakeoverResponseTime + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance"
+        rf" \\ &\approx {reaction_value_str} + {travel_da_value_str} + {travel_ool_value_str} + {stop_value_str} + {overhead_value_str} \approx {d_stop_ool_value_str}\text{{ mm}}"
+        r"\end{aligned}"
     )
     machine_display_math = fmt_display_math(
-        rf"\StoppingDistance^{{(0)}} = \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance = "
-        rf"{reaction_value_str} + {travel_da_value_str} + {stop_value_str} + {overhead_value_str} = {fmt_magnitude(budget_da, unit=millimeter, precision=2)}\text{{ mm}}"
+        rf"\StoppingDistance^{{(0)}} = \SpeedAtDetection\,\PrebrakeDelay + \SpeedAtDetection\,\DispatchAdmissionInterval + \ResidentStopDistance(\SpeedAtDetection) + \FixedClearanceAllowance \approx "
+        rf"{reaction_value_str} + {travel_da_value_str} + {stop_value_str} + {overhead_value_str} \approx {fmt_magnitude(budget_da, unit=millimeter, precision=2)}\text{{ mm}}"
     )
 ```
 
 The stopping budget of @tbl-enforcement-stopping-budget shows what @eq-intervention-reaction-floor costs on the mobile manipulator. At the `{python} InterventionTakeoverBudget.v_str` aisle speed it leaves `{python} InterventionTakeoverBudget.spare_str` of the `{python} InterventionTakeoverBudget.d_clear_str` rack-end clear distance before dispatch-to-admission travel, and `{python} InterventionTakeoverBudget.spare_da_str` once the `{python} InterventionTakeoverBudget.travel_da_str` of travel during $\DispatchAdmissionInterval$ is charged. A takeover delay adds to the machine's own pre-brake delay $\PrebrakeDelay$, and every millisecond of it becomes travel at the aisle speed:
 
-1. **Mode 1: Continuous in-loop teleoperation**: An attending operator with hands on the controls of a synchronized leader arm or a real-time console, responding to the stimulus the task has led them to expect, makes a simple reaction. The Model Human Processor[^fn-model-human-processor] [@card1983psychology] prices that reaction as one perceptual, one cognitive, and one motor cycle [@jastrzembski2007model]. At the slow end of each cycle's range, $\OperatorSensoryTime =$ `{python} InterventionTakeoverBudget.t_sensory_str`, $\OperatorCognitiveTime =$ `{python} InterventionTakeoverBudget.t_cognitive_str`, and $\OperatorMotorTime =$ `{python} InterventionTakeoverBudget.t_motor_str`. The console adds $\ConsoleCommunicationTime =$ `{python} InterventionTakeoverBudget.t_comm_str`: the scene reaches the operator after a video glass-to-glass latency[^fn-video-glass-latency] of `{python} InterventionTakeoverBudget.t_video_str`, measured for a wired teleoperation link [@schimpe2022opensource], and the request returns through a `{python} InterventionTakeoverBudget.t_handshake_str` protocol exchange, the four-phase handshake that @sec-intervention-handshake-protocol builds and budgets phase by phase. By @eq-intervention-reaction-floor, $\TakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_in_str`. The machine travels `{python} InterventionTakeoverBudget.travel_in_str` during that delay, several times the spare margin. Solving the complete budget for speed, with $\TakeoverResponseTime$ and $\DispatchAdmissionInterval$ added to $\PrebrakeDelay$, bounds the machine to `{python} InterventionAdmissionAllocation.ceil_in_da_str`. The value holds only for the expected stimulus. A driver who is waiting for a brake signal needs up to `{python} InterventionTakeoverBudget.t_expected_str` to detect it and reach the pedal, and a surprise raises that to about `{python} InterventionTakeoverBudget.t_surprise_str` [@green2000stop]. @Sec-intervention-speed-ceilings prices those cases.
-2. **Mode 2: Passive out-of-the-loop supervisory takeover**: An assistant who monitors the telemetry of several machines passively does not make a simple reaction, and its stages cannot be priced separately. Driver take-over studies measure the whole interval, from the take-over request to the first control input. Across 520 experimental conditions in 129 studies, the mean take-over time averaged `{python} InterventionTakeoverBudget.t_tot_mean_str`, and the distribution of those condition means is skewed to the right [@zhang2019takeover]. For this illustrative comparison, the selected design value is the 90th percentile of the condition means, `{python} InterventionTakeoverBudget.t_tot_p90_str`, computed from the study's published data. With the same `{python} InterventionTakeoverBudget.t_comm_str` console term, the takeover delay is $\DisengagedTakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_ool_str`, during which the machine covers `{python} InterventionTakeoverBudget.travel_ool_str`, more than five times the clear distance, before any brake command. The same solution bounds the machine to `{python} InterventionAdmissionAllocation.ceil_ool_da_str`.
+1. **Mode 1: Continuous in-loop teleoperation**: An attending operator with hands on the controls of a synchronized leader arm or a real-time console, responding to the stimulus the task has led them to expect, makes a simple reaction. The Model Human Processor[^fn-model-human-processor] [@card1983psychology] prices that reaction as one perceptual, one cognitive, and one motor cycle [@jastrzembski2007model]. At the slow end of each cycle's range, $\OperatorSensoryTime =$ `{python} InterventionTakeoverBudget.t_sensory_str`, $\OperatorCognitiveTime =$ `{python} InterventionTakeoverBudget.t_cognitive_str`, and $\OperatorMotorTime =$ `{python} InterventionTakeoverBudget.t_motor_str`. The console adds $\ConsoleCommunicationTime =$ `{python} InterventionTakeoverBudget.t_comm_str`: the scene reaches the operator after a video glass-to-glass latency[^fn-video-glass-latency] of `{python} InterventionTakeoverBudget.t_video_str`, measured for a wired teleoperation link [@schimpe2022opensource], and the request returns through a `{python} InterventionTakeoverBudget.t_handshake_str` protocol exchange, the four-phase handshake that @sec-intervention-handshake-protocol builds and budgets phase by phase. By @eq-intervention-reaction-floor, $\TakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_in_str`. The machine travels `{python} InterventionTakeoverBudget.travel_in_str` during that delay, several times the spare margin. Solving the budget for speed with $\TakeoverResponseTime$ added to $\PrebrakeDelay$ bounds the machine to `{python} InterventionTakeoverBudget.ceil_in_str`, and charging $\DispatchAdmissionInterval$ as well lowers that to `{python} InterventionAdmissionAllocation.ceil_in_da_str`. The value holds only for the expected stimulus. A driver who is waiting for a brake signal needs up to `{python} InterventionTakeoverBudget.t_expected_str` to detect it and reach the pedal, and a surprise raises that to about `{python} InterventionTakeoverBudget.t_surprise_str` [@green2000stop]. @Sec-intervention-speed-ceilings prices those cases.
+2. **Mode 2: Passive out-of-the-loop supervisory takeover**: An assistant who monitors the telemetry of several machines passively does not make a simple reaction, and its stages cannot be priced separately. Driver take-over studies measure the whole interval, from the take-over request to the first control input. Across 520 experimental conditions in 129 studies, the mean take-over time averaged `{python} InterventionTakeoverBudget.t_tot_mean_str`, and the distribution of those condition means is skewed to the right [@zhang2019takeover]. For this illustrative comparison, the selected design value is the 90th percentile of the condition means, `{python} InterventionTakeoverBudget.t_tot_p90_str`, computed from the study's published data. With the same `{python} InterventionTakeoverBudget.t_comm_str` console term, the takeover delay is $\DisengagedTakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_ool_precise_str`, during which the machine covers `{python} InterventionTakeoverBudget.travel_ool_str`, more than five times the clear distance, before any brake command. The same solution bounds the machine to `{python} InterventionTakeoverBudget.ceil_ool_str`, and charging $\DispatchAdmissionInterval$ as well lowers that to `{python} InterventionAdmissionAllocation.ceil_ool_da_str`.
 
 [^fn-model-human-processor]: **Model Human Processor**\index{Model Human Processor!slow bound}: @card1983psychology modeled a person responding to a stimulus as three processors in series, perceptual, cognitive, and motor, and gave each cycle time a typical value and a range rather than a single number. The range is the design input. A budget built on the typical cycles admits a speed that a slower but still normal operator overruns, so this chapter's design row takes the slow end of every range.
 
 [^fn-video-glass-latency]: **Glass-to-Glass Latency**\index{Glass-to-glass latency!teleoperation}: The interval from light entering the remote camera's lens to the matching image leaving the operator's display, covering exposure, encoding, transport, decoding, and display refresh. It is the only video delay the operator experiences, and every stage of that path contributes to it, so a value measured on a wired link does not carry over to a warehouse wireless link. The site must measure its own link before the value enters the takeover budget.
 
-In Mode 2 at the aisle speed, the machine would reach a static obstacle at the rack end at full speed, because contact occurs before braking ever begins. Stronger braking can raise a finite stopping-speed ceiling, but cannot recover distance already spent waiting. As braking distance tends toward zero, reaction travel still sets a limiting ceiling. A percentile of condition means also understates the tail an individual operator can produce, because each condition's own spread grows with its mean; the site must measure its operators, console, and task load before any of these values admits a speed.
+In Mode 2 at the aisle speed, the machine would reach a static obstacle at the rack end at full speed, because contact occurs before braking ever begins. Stronger braking can raise a finite stopping-speed ceiling, but cannot recover distance already spent waiting. As braking distance tends toward zero, reaction travel still sets a limiting ceiling. A percentile of condition means tells us how conditions differ. Individual responses can exceed it even within a condition whose mean is low. The site must measure its operators, console, and task load before any of these values admits a speed.
 
 Road regulation sizes that waiting interval generously for a vehicle that can keep driving while it waits. For an unanswered transition demand in the cited 2021 version of UN Regulation No. 157, an automated lane-keeping system begins its minimum risk manoeuvre no earlier than `{python} InterventionTakeoverBudget.t_r157_str` after it issues the demand [@unece2021r157], `{python} InterventionTakeoverBudget.r157_mult_str` the design takeover here. Severe system or vehicle failures permit an immediate minimum risk manoeuvre, and an obstacle can require an emergency response during the transition phase. The vehicle can afford that wait because it stays in its lane under automated control throughout. At the aisle speed the same wait would carry the mobile manipulator `{python} InterventionTakeoverBudget.travel_r157_str`, so the machine cannot borrow the road's interval, only its structure of a demand, a bounded wait, and an automatic fallback. @Sec-intervention-clearance-deadlines turns the two design values into the speeds at which the machine may request each kind of takeover.
 
 Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the Mode 1 budget shows where the clearance goes (@fig-14-in-loop-takeover-strip). The `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget corresponds to `{python} InterventionAdmissionAllocation.left_aisle_str` at the `{python} InterventionTakeoverBudget.v_str` aisle speed, so the machine has spent it long before the `{python} InterventionTakeoverBudget.t_video_str` video stage ends and before the operator has perceived anything. The perceptual, cognitive, and motor cycles and the handshake that follow are all travel the budget cannot absorb, `{python} InterventionTakeoverBudget.travel_in_str` in total.
 
-::: {#fig-14-in-loop-takeover-strip fig-env="figure" fig-pos="t" fig-cap="**Where an in-loop takeover spends its time**: The `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover drawn to scale from the request, stage by stage: video transport to the console, the operator's perceptual, cognitive, and motor cycles at the slow end of the Model Human Processor, and the four-phase handshake through commit notification. Local commit starts the enforcer-owned blend before notification; the full exchange remains the conservative waiting allocation. The distance row converts the same axis into travel at the `{python} InterventionTakeoverBudget.v_str` aisle speed; the bracket at its left marks the `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget, which the machine exhausts within the video stage." fig-alt="Timing strip with three lanes over 0 to about 630 milliseconds. The console lane holds a video interval from 0 to 104 milliseconds. The operator lane holds perceive 200, decide 170, and act 100 milliseconds end to end, ending at 574. The permission lane holds a 31 millisecond handshake ending at commit notification at 605 milliseconds. Local commit precedes notification. A bracket above spans the whole 605 millisecond takeover. A distance row below, labeled travel at 1.30 meters per second, carries a bracket of 786 millimeters across the whole interval and a short bracket of 49 millimeters of spare ending near 37 milliseconds."}
+::: {#fig-14-in-loop-takeover-strip fig-env="figure" fig-pos="t" fig-cap="**Where an in-loop takeover spends its time**: The `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover drawn to scale from scene capture through the operator's request and its confirmation. The stages are video transport to the console, the operator's perceptual, cognitive, and motor cycles at the slow end of the Model Human Processor, and the four-phase handshake through commit notification. Local commit starts the enforcer-owned blend before notification; the full exchange remains the conservative waiting allocation. The distance row converts the same axis into travel at the `{python} InterventionTakeoverBudget.v_str` aisle speed; the bracket at its left marks the `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget, which the machine exhausts within the video stage." fig-alt="Timing strip with three lanes over 0 to about 630 milliseconds. The console lane starts at scene capture and holds a video interval from 0 to 104 milliseconds. The operator lane holds perceive 200, decide 170, and act 100 milliseconds end to end, ending with the operator's request at 574. The permission lane holds a 31 millisecond handshake ending at commit notification at 605 milliseconds. Local commit precedes notification. A bracket above spans the whole 605 millisecond takeover. A distance row below, labeled travel at 1.30 meters per second, carries a bracket of 786 millimeters across the whole interval and a short bracket of 49 millimeters of spare ending near 37 milliseconds."}
 
 ```{python}
 #| echo: false
@@ -706,7 +699,7 @@ Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the
 # │ Goal: Draw the Mode 1 takeover stages on one to-scale time axis with the
 # │       travel they cost at the aisle speed.
 # │ Show: video 104 + perceive 200 + decide 170 + act 100 + handshake 31
-# │       = 605 ms; 786.5 mm of travel at 1.3 m/s against the 131.0 mm spare.
+# │       = 605 ms; 786.5 mm of travel at 1.3 m/s against the complete-budget spare.
 # │ How: the shared viz.takeover_strip builder reads the scenario terms;
 # │      InterventionTakeoverBudget supplies the speed and the spare.
 # │ Provenance: Modeled Mode 1 remote-operator takeover latency stages and 1.3 m/s
@@ -719,25 +712,27 @@ import matplotlib.pyplot as plt
 
 TB = InterventionTakeoverBudget
 
-# ┌── 1. LOAD ─────────────────────────────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 v = TB.v  # category: chosen (aisle speed)
 spare = TB.spare_da  # category: derived (complete-budget spare)
 t_spare = (spare / v).to(millisecond).magnitude  # category: derived
 
-# ┌── 2. EXECUTE ──────────────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 strip = viz.takeover_strip(AISLE, speed=v)
 strip.brackets = list(strip.brackets) + [
     viz.Bracket(0, t_spare, f"{spare.magnitude:.0f} mm spare", "structural", "distance", 1),
 ]
 t_exchange_end = max(e.t for e in strip.events)
 
-# ┌── 3. GUARD ────────────────────────────────────────────────────────────────
+# ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
 check(abs(t_exchange_end - TB.t_in.to(millisecond).magnitude) < 1e-9, "The strip must end at the in-loop takeover.")
 check(t_spare < TB.t_video.to(millisecond).magnitude, "The spare must be spent within the video stage.")
 
 # ┌── 4. PLOT ─────────────────────────────────────────────────────────────────
 for _e in strip.events:  # end-of-strip label stays inside the time axis at print width
-    if _e.label == "commit notification":
+    if _e.label == "request":
+        _e.label = "scene capture"
+    elif _e.label == "commit notification":
         _e.ha = "right"
 strip.figsize = (6.4, 4.0)  # print scale: the strip's default canvas is 10 in wide
 fig, ax, axd = viz.plot_timing_strip(strip)
@@ -758,9 +753,9 @@ Adding the resident braking curve and fixed allowances to that pre-brake travel 
 * $\PrebrakeDelay =$ `{python} InterventionTakeoverBudget.tau_delay_str`, the machine's own pre-brake delay (Derived; @tbl-enforcement-stopping-budget), which excludes the dispatch-to-admission interval, and $\DispatchAdmissionInterval =$ `{python} InterventionTakeoverBudget.delta_da_str`, the allocation of @sec-placement-dispatch-admission (Illustrative), which a takeover still spends before braking.
 * $\ResidentStopDistance(\SpeedAtDetection) = \SpeedAtDetection^2/(2\CredibleBrakingDeceleration) + \SpeedAtDetection\,\CredibleBrakingDeceleration/(2\JerkLimit)$, the jerk-limited resident stop of @eq-plan-c2-stopping-suffix, with $\CredibleBrakingDeceleration =$ `{python} InterventionTakeoverBudget.a_brake_str` (Illustrative) and $\JerkLimit =$ `{python} InterventionTakeoverBudget.j_brake_str` (Derived).
 * $\FixedClearanceAllowance = \LocalizationBound + \ProtectiveClearanceMargin + \TrackingErrorBound =$ `{python} InterventionTakeoverBudget.overhead_str` (Illustrative and Chosen).
-* $\TakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_in_str` in-loop and $\DisengagedTakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_ool_str` out-of-loop (Derived, from the measured human and transport terms of Modes 1 and 2 plus the chosen handshake).
+* $\TakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_in_str` in-loop and $\DisengagedTakeoverResponseTime =$ `{python} InterventionTakeoverBudget.t_ool_precise_str` out-of-loop (Derived, from the sourced human and transport terms of Modes 1 and 2 plus the chosen handshake).
 
-**Math**: Every term is in millimeters. The machine alone, charged with the dispatch-to-admission travel, leaves a `{python} InterventionTakeoverBudget.spare_da_str` spare:
+**Math**: All distances are in millimeters. The totals use unrounded terms, so adding the displayed values can change the last digit. The machine alone, charged with the dispatch-to-admission travel, leaves a `{python} InterventionTakeoverBudget.spare_da_str` spare:
 
 `{python} InterventionTakeoverBudget.machine_display_math`
 
@@ -784,7 +779,7 @@ Setting $\ExternalWait = \SupervisoryTakeoverLatency$ and solving for speed give
 
 The three stops of notebook \ref{nbk-intervention-operator-takeover-budget-spatial-clearance-margin} differ only in how long the machine coasts before an identical jerk-limited resident stop begins (@fig-14-takeover-timeline). Every trace ends with the same braking curve, so the whole difference between stopping `{python} InterventionTakeoverBudget.spare_da_str` short of the clear distance and stopping at `{python} InterventionTakeoverBudget.d_stop_ool_str` is coasting.
 
-::: {#fig-14-takeover-timeline fig-env="figure" fig-pos="t" fig-cap="**Two takeovers against one clear distance**: Clearance consumed at the `{python} InterventionTakeoverBudget.v_str` aisle speed, starting from the fixed allowances. Each trace coasts through its delay, including the dispatch-to-admission interval, and then follows the same jerk-limited resident stop. The machine alone stops `{python} InterventionTakeoverBudget.spare_da_str` short of the `{python} InterventionTakeoverBudget.d_clear_str` clear distance. A `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover inserted before braking carries the stop to `{python} InterventionTakeoverBudget.d_stop_in_str`, and a `{python} InterventionTakeoverBudget.t_ool_str` out-of-loop takeover carries it to `{python} InterventionTakeoverBudget.d_stop_ool_str`. The waiting, not the braking, spends the clearance." fig-alt="Two stacked panels of clearance consumed in meters against time in seconds. Three traces start at a shaded band of fixed allowances, rise linearly while the machine waits, and flatten during an identical braking curve. A dashed horizontal line marks the rack-end clear distance. The top panel shows the first two seconds: the machine-only trace ends below the line with a bracket marking the spare margin, and the in-loop takeover trace ends above it. The bottom panel shows six seconds and seven meters, where the out-of-loop takeover trace rises far above the line before braking."}
+::: {#fig-14-takeover-timeline fig-env="figure" fig-pos="t" fig-cap="**Two takeovers against one clear distance**: Clearance consumed at the `{python} InterventionTakeoverBudget.v_str` aisle speed, starting from the fixed allowances. Each trace coasts through its delay, including the dispatch-to-admission interval, and then follows the same jerk-limited resident stop. The machine alone stops `{python} InterventionTakeoverBudget.spare_da_str` short of the `{python} InterventionTakeoverBudget.d_clear_str` clear distance. A `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover inserted before braking carries the stop to `{python} InterventionTakeoverBudget.d_stop_in_str`, and a `{python} InterventionTakeoverBudget.t_ool_precise_str` out-of-loop takeover carries it to `{python} InterventionTakeoverBudget.d_stop_ool_str`. The waiting, not the braking, spends the clearance." fig-alt="Two stacked panels of clearance consumed in meters against time in seconds from observation capture. Three traces start at a shaded band of fixed allowances, rise linearly while the machine waits, and flatten during an identical braking curve. A dashed horizontal line marks the rack-end clear distance. The top panel shows the first two seconds: the machine-only trace ends below the line with a bracket marking the spare margin, and the in-loop takeover trace ends above it. The bottom panel shows six seconds and seven meters, where the out-of-loop takeover trace rises far above the line before braking."}
 
 ```{python}
 #| echo: false
@@ -794,7 +789,6 @@ The three stops of notebook \ref{nbk-intervention-operator-takeover-budget-spati
 # │ TWO TAKEOVERS AGAINST ONE CLEAR DISTANCE (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-14-takeover-timeline
-# │
 # │ Goal:    Show that the takeover delay, not the braking, spends the clearance.
 # │ Show:    Clearance consumed vs. time at the aisle speed for the machine
 # │          alone, the in-loop takeover, and the out-of-loop takeover; the
@@ -804,9 +798,9 @@ The three stops of notebook \ref{nbk-intervention-operator-takeover-budget-spati
 # │          jerk-limited resident stop (trapezoidal deceleration, a_brake,
 # │          j_brake), integrated numerically and guarded against
 # │          calc_scurve_stop_distance through the budget endpoints.
-# │
-# │ Imports: InterventionTakeoverBudget (calc-intervention-takeover-budget)
-# │ Exports: (figure only)
+# │          Provenance: modeled jerk-limited S-curve stopping trajectories
+# │          (resident autonomy vs in-loop and out-of-loop human takeover
+# │          delays) from InterventionTakeoverBudget.
 # │ Provenance: Modeled jerk-limited S-curve stopping trajectories (resident autonomy
 # │             vs in-loop and out-of-loop human takeover delays) from InterventionTakeoverBudget.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -817,7 +811,7 @@ from mlsysim.fmt import check
 
 TB = InterventionTakeoverBudget
 
-# ┌── 1. LOAD ─────────────────────────────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 v = TB.v.to(meter / second).magnitude  # category: chosen
 a = TB.a_brake.to(meter / second**2).magnitude  # category: illustrative
 j = TB.j_brake.to(meter / second**3).magnitude  # category: derived
@@ -830,7 +824,7 @@ cases = [
     (f"out-of-loop takeover, {TB.t_ool_str}", TB.t_ool.to(second).magnitude),
 ]
 
-# ┌── 2. EXECUTE ──────────────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 def stop_profile(dt=1e-4):
     """Speed and distance during the trapezoidal-deceleration stop from v."""
     t_j = a / j
@@ -849,7 +843,7 @@ for name, t_take in cases:
     y = np.concatenate([delta + v * np.linspace(0.0, t_wait, 200), delta + v * t_wait + d_stop])
     traces.append((name, t_wait, t, y))
 
-# ┌── 3. GUARD ────────────────────────────────────────────────────────────────
+# ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
 ends = [tr[3][-1] for tr in traces]
 check(abs(ends[0] - TB.budget_da.to(meter).magnitude) < 1e-4, "machine-alone trace must end at the complete budget")
 check(abs(ends[1] - TB.d_stop_in.to(meter).magnitude) < 1e-4, "in-loop trace must end at the in-loop stop")
@@ -877,7 +871,7 @@ for ax, t_max, y_max, title in panels:
             ax.plot([t_wait], [delta + v * t_wait], "o", ms=5, color=st["color"], zorder=9)
     ax.set_xlim(0.0, t_max)
     ax.set_ylim(0.0, y_max)
-    ax.set_xlabel("time since the hazard appears (s)")
+    ax.set_xlabel("time since observation capture (s)")
     ax.set_title(title, loc="left", fontsize=10.5)
 axes[0].set_ylabel("clearance consumed (m)")
 axes[1].set_ylabel("clearance consumed (m)")
@@ -899,7 +893,7 @@ ax.text(traces[2][2][-1] - 0.05, ends[2] + 0.12, f"stops at {TB.d_stop_ool_str}"
 ax.text(
     2.1,
     delta + v * 2.1 + 0.25,
-    f"{TB.travel_prebrake_ool_str} of travel\nbefore any brake command",
+    f"{TB.travel_prebrake_ool_str} of travel\nbefore braking begins",
     ha="right",
     va="bottom",
     fontsize=9,
@@ -913,8 +907,8 @@ plt.show()
 :::
 
 ```{python}
-#| label: calc-intervention-takeover-ladder
 #| echo: false
+#| label: calc-intervention-takeover-ladder
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -928,7 +922,7 @@ plt.show()
 # │          travel at the aisle speed, and the speed at which the finished
 # │          budget still fits. Rows: Model Human Processor simple reaction
 # │          (nominal and slow bound); perception-brake times for an expected,
-# │          an unexpected, and a surprise signal; percentiles of condition-mean
+# │          an unexpected, and a surprise signal; summaries of condition-mean
 # │          take-over time.
 # │ How:     Scenarios.WarehouseTakeoverCeilingLadder: each total adds to
 # │          tau_delay of the WarehouseAisle finished budget; the ceiling is the
@@ -943,13 +937,13 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionTakeoverLadder:
     """Speed ceiling for each sourced human response time."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ladder = Scenarios.WarehouseTakeoverCeilingLadder  # one takeover budget per sourced response
     v = ladder.base.speed  # category: chosen (AISLE.v_aisle)
     t_comm = ladder.transport  # category: sourced video + chosen exchange
     human = ladder.responses  # category: sourced (Card, Moran, Newell 1983; Green 2000; Zhang et al. 2019 data)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Plain loops: class-body comprehensions cannot see class-level names.
     rows = ladder.result.rows
     total, travel, ceiling = {}, {}, {}
@@ -960,7 +954,7 @@ class InterventionTakeoverLadder:
     order = list(human)
     ceiling_list = list(ceiling.values())  # insertion order follows human
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((total["mhp_slow"] - AISLE.t_takeover_in_loop).to(millisecond).magnitude) < 1e-9, "Design in-loop row is the registry total.")
     check(abs((total["p90"] - AISLE.t_takeover_out_of_loop).to(millisecond).magnitude) < 1e-9, "Design out-of-loop row is the registry total.")
     check(abs(ceiling["mhp"].magnitude - 1.0094) < 5e-5, f"nominal in-loop ceiling: {ceiling['mhp']}")
@@ -973,7 +967,7 @@ class InterventionTakeoverLadder:
     console_cost = (ladder.base.variant(takeover=human["mhp_slow"]).result.with_takeover.speed_ceiling - ceiling["mhp_slow"]).magnitude
     check((ceiling["expected"] - ceiling["surprise"]).magnitude > console_cost, "Expectation must outweigh the console term.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     t_comm_str = fmt_latency(t_comm, unit=millisecond, precision=0)
     mhp_human_str = fmt_latency(human["mhp"], unit=millisecond, precision=0, commas=True)
@@ -1014,7 +1008,7 @@ class InterventionTakeoverLadder:
     p99_ceiling_str = fmt_velocity(ceiling["p99"], unit=meter / second, precision=2)
 ```
 
-@Tbl-14-teleop-stability prices each sourced response time. Every row adds the `{python} InterventionTakeoverLadder.t_comm_str` console term to the human response, adds the total to $\PrebrakeDelay$, and solves the finished stopping budget for the largest speed at which the machine still stops inside the rack-end clear distance. Before charging the missing admission delay, the ceiling falls from `{python} InterventionTakeoverLadder.mhp_ceiling_str` for an attending operator who meets the expected stimulus at the nominal pace to `{python} InterventionTakeoverLadder.p99_ceiling_str` for the slowest percentile of takeover conditions. No row fits at the `{python} InterventionTakeoverLadder.v_str` aisle speed. Two facts dominate the table. Expectation matters more than the console, because moving from an expected to a surprising stimulus costs more speed than the whole console term does. The tail matters more than the average, because a speed chosen for the mean take-over time is overrun by every condition slower than the mean.
+@Tbl-14-teleop-stability prices each sourced response time. Every row adds the `{python} InterventionTakeoverLadder.t_comm_str` console term to the human response, adds the total to $\PrebrakeDelay$, and solves the finished stopping budget for the largest speed at which the machine still stops inside the rack-end clear distance. Before charging the missing admission delay, the ceiling falls from `{python} InterventionTakeoverLadder.mhp_ceiling_str` for an attending operator who meets the expected stimulus at the nominal pace to `{python} InterventionTakeoverLadder.p99_ceiling_str` for the 99th percentile of condition means. No row fits at the `{python} InterventionTakeoverLadder.v_str` aisle speed. Two facts dominate the table. Expectation matters more than the console, because moving from an expected to a surprising stimulus costs more speed than the whole console term does. The tail matters more than the average, because a speed chosen for the mean take-over time is overrun by every condition slower than the mean.
 
 | Operator state and response                         |                                             Human response |                                          With console term |                                 Added travel at aisle speed |                                                Speed ceiling |
 |:----------------------------------------------------|-----------------------------------------------------------:|-----------------------------------------------------------:|------------------------------------------------------------:|-------------------------------------------------------------:|
@@ -1028,7 +1022,7 @@ class InterventionTakeoverLadder:
 | **Out-of-loop takeover, 90th percentile (design)**  |        `{python} InterventionTakeoverLadder.p90_human_str` |        `{python} InterventionTakeoverLadder.p90_total_str` |        `{python} InterventionTakeoverLadder.p90_travel_str` |        `{python} InterventionTakeoverLadder.p90_ceiling_str` |
 | Out-of-loop takeover, 99th percentile               |        `{python} InterventionTakeoverLadder.p99_human_str` |        `{python} InterventionTakeoverLadder.p99_total_str` |        `{python} InterventionTakeoverLadder.p99_travel_str` |        `{python} InterventionTakeoverLadder.p99_ceiling_str` |
 
-: **Takeover speed ceiling against the sourced human response**: The first two rows are Model Human Processor simple reactions, one perceptual, cognitive, and motor cycle at nominal and slow-bound cycle times [@jastrzembski2007model]. The next three are driver perception-brake times for an expected, an unexpected, and a surprise signal [@green2000stop]. The last four are percentiles of the mean take-over time across 520 experimental conditions, computed from the published data of @zhang2019takeover; they describe conditions, not individual operators, whose tail is longer. Each total adds the console term (video glass-to-glass latency [@schimpe2022opensource] plus the four-phase exchange) and excludes the dispatch-to-admission interval, so every ceiling is optimistic; charging that allocation lowers the design in-loop ceiling to `{python} InterventionAdmissionAllocation.ceil_in_da_str`. Bold rows are the design values. {#tbl-14-teleop-stability tbl-colwidths="[32,16,17,17,18]"}
+: **Takeover speed ceiling against the sourced human response**: The first two rows are Model Human Processor simple reactions, one perceptual, cognitive, and motor cycle at nominal and slow-bound cycle times [@jastrzembski2007model]. The next three are driver perception-brake times for an expected, an unexpected, and a surprise signal [@green2000stop]. The last four rows summarize the mean take-over times for 520 experimental conditions in @zhang2019takeover. They give the median, arithmetic mean, 90th percentile, and 99th percentile of those condition means. Individual responses can exceed these values. Each total adds the console term (video glass-to-glass latency [@schimpe2022opensource] plus the four-phase exchange) and excludes the dispatch-to-admission interval, so every ceiling is optimistic; charging that allocation lowers the design in-loop ceiling to `{python} InterventionAdmissionAllocation.ceil_in_da_str`. Bold rows are the design values. {#tbl-14-teleop-stability tbl-colwidths="[32,16,17,17,18]"}
 
 The table also locates the other interfaces a site might offer. Continuous velocity guidance or supervisory waypoint dispatch places the operator somewhere between an expected-stimulus reaction and an out-of-loop takeover, and only a measured response distribution for that interface, console, and task says where. A hardwired protective input removes the console term but not the human response, so its operator still needs the local stop to hold the machine safe while that response runs.
 
@@ -1037,8 +1031,8 @@ $$\SpeedBound(\SupervisoryTakeoverLatency) = \CredibleBrakingDeceleration\left[\
 The term $\FullSpeedTravelTime$ collects every interval during which the machine still moves at $\SpeedAtDetection$: its own delay, the human's, and the half jerk ramp before full braking. Below $\CredibleBrakingDeceleration^2/\JerkLimit$ the stop never reaches full deceleration and the cubic branch of @eq-plan-c2-stopping-suffix applies instead, which is why the table's slower rows come from the solver rather than from this root. Notebook \ref{nbk-intervention-takeover-speed-ceiling} evaluates @eq-intervention-speed-ceiling for the design in-loop row and checks its zero-braking-distance limit.
 
 ```{python}
-#| label: calc-intervention-ceiling-root
 #| echo: false
+#| label: calc-intervention-ceiling-root
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1066,7 +1060,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionCeilingRoot:
     """Closed-form takeover speed ceiling for the design in-loop response."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     in_loop = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed  # in-loop takeover at the aisle speed
     a = AISLE.a_brake  # category: illustrative
     j = AISLE.j_brake  # category: derived (stipulated jerk bound)
@@ -1076,7 +1070,7 @@ class InterventionCeilingRoot:
     delta_da = AISLE.t_dispatch_to_admission  # category: illustrative (allocation of @sec-placement-dispatch-admission)
     v_aisle = in_loop.speed  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     partial = in_loop.result.with_takeover  # the budget with T_Sigma in tau_delay
     complete = in_loop.result.with_takeover_and_dispatch  # the same with Delta_da charged
     half_ramp = partial.ramp_delay.to(second)
@@ -1084,11 +1078,12 @@ class InterventionCeilingRoot:
     radicand = (partial.ceiling_root**2).to(second**2)
     v_max = partial.speed_ceiling.to(meter / second)
     v_knee = partial.jerk_plateau_speed.to(meter / second)
+    d_wait = partial.delay_travel.to(meter)  # travel before braking at aisle speed
     v_rigid = partial.rigid_speed_ceiling.to(meter / second)  # ideal zero-distance braking bound
     b_da = complete.ceiling_lead_time.to(second)
     v_max_da = complete.speed_ceiling.to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs((a * (partial.ceiling_root - b)).to(meter / second).magnitude - v_max.magnitude) < 1e-9, "Root must equal the solver's in-loop ceiling."
     )
@@ -1100,10 +1095,12 @@ class InterventionCeilingRoot:
     )
     check(v_max > v_knee, "The design in-loop row must sit on the quadratic branch.")
     check(InterventionTakeoverBudget.ceil_ool < v_knee, "The out-of-loop row must sit on the cubic branch.")
+    check(abs((d_wait - v_aisle * (tau + t_in)).to(meter).magnitude) < 1e-12, "Wait travel must exclude dispatch to admission.")
+    check(d_avail < d_wait < AISLE.d_clear, "Travel exceeds the clearance left after the fixed allowances.")
     check(v_rigid < v_aisle, "Even instantaneous braking must not admit the aisle speed.")
     check(abs(v_rigid.magnitude - 1.232) < 5e-4, f"rigid-braking ceiling: {v_rigid}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a_str = fmt(a.to(meter / second**2).magnitude, precision=0, commas=False)
     j_str = fmt(j.to(meter / second**3).magnitude, precision=2, commas=False)
     tau_str = fmt(tau.to(second).magnitude, precision=4, commas=False)
@@ -1115,6 +1112,7 @@ class InterventionCeilingRoot:
     root_str = fmt(radicand.magnitude**0.5, precision=4, commas=False)
     v_max_str = fmt_velocity(v_max, unit=meter / second, precision=3)
     v_knee_str = fmt_velocity(v_knee, unit=meter / second, precision=3)
+    d_wait_str = fmt_length(d_wait, unit=meter, precision=2)
     v_rigid_str = fmt_velocity(v_rigid, unit=meter / second, precision=2)
     v_aisle_str = fmt_velocity(v_aisle, unit=meter / second, precision=1)
     v_max_da_str = fmt_velocity(v_max_da, unit=meter / second, precision=3)
@@ -1128,14 +1126,14 @@ class InterventionCeilingRoot:
 **Variables**:
 
 * $\CredibleBrakingDeceleration =$ `{python} InterventionCeilingRoot.a_str` m/s² (Illustrative) and $\JerkLimit =$ `{python} InterventionCeilingRoot.j_str` m/s³ (Derived).
-* $\PrebrakeDelay =$ `{python} InterventionCeilingRoot.tau_str` s (Derived) and $\TakeoverResponseTime =$ `{python} InterventionCeilingRoot.t_in_str` s (Derived, from the measured human and transport terms of Mode 1 plus the chosen handshake).
+* $\PrebrakeDelay =$ `{python} InterventionCeilingRoot.tau_str` s (Derived) and $\TakeoverResponseTime =$ `{python} InterventionCeilingRoot.t_in_str` s (Derived, from the sourced human and transport terms of Mode 1 plus the chosen handshake).
 * $\ClearDistance - \FixedClearanceAllowance =$ `{python} InterventionCeilingRoot.d_avail_str` m (Illustrative, less the fixed allowances).
 
 **Math**: $\FullSpeedTravelTime =$ `{python} InterventionCeilingRoot.tau_str` $+$ `{python} InterventionCeilingRoot.t_in_str` $+$ `{python} InterventionCeilingRoot.a_str` $/ (2 \times$ `{python} InterventionCeilingRoot.j_str`$) =$ `{python} InterventionCeilingRoot.tau_str` $+$ `{python} InterventionCeilingRoot.t_in_str` $+$ `{python} InterventionCeilingRoot.half_ramp_str` $=$ `{python} InterventionCeilingRoot.b_str` s. Then $\FullSpeedTravelTime^2 + 2 \times$ `{python} InterventionCeilingRoot.d_avail_str` $/$ `{python} InterventionCeilingRoot.a_str` $=$ `{python} InterventionCeilingRoot.radicand_str` s², whose square root is `{python} InterventionCeilingRoot.root_str` s, so by @eq-intervention-speed-ceiling $\SpeedBound =$ `{python} InterventionCeilingRoot.a_str` $\times$ (`{python} InterventionCeilingRoot.root_str` $-$ `{python} InterventionCeilingRoot.b_str`). The root lies above $\CredibleBrakingDeceleration^2/\JerkLimit =$ `{python} InterventionCeilingRoot.v_knee_str`, so the quadratic branch was the right one. If both the deceleration and jerk bounds are removed so that the resident stopping distance tends to zero, the limiting ceiling is $(\ClearDistance - \FixedClearanceAllowance)/(\PrebrakeDelay + \SupervisoryTakeoverLatency)$.
 
 **Result**: $\SpeedBound =$ `{python} InterventionCeilingRoot.v_max_str`, the design in-loop row of @tbl-14-teleop-stability; instantaneous braking would raise it only to `{python} InterventionCeilingRoot.v_rigid_str`.
 
-**Systems insight**: Even a perfect brake leaves the ceiling below the `{python} InterventionCeilingRoot.v_aisle_str` aisle speed, because the travel during $\PrebrakeDelay + \SupervisoryTakeoverLatency$ alone exceeds the clear distance at that speed. The waiting term of $\StoppingDistance \le \ClearDistance$ sets the request speed, so faster brakes cannot buy back a slow human; adding the `{python} InterventionCeilingRoot.delta_da_str` admission allocation to $\FullSpeedTravelTime$ lowers the root to `{python} InterventionCeilingRoot.v_max_da_str`.
+**Systems insight**: At the `{python} InterventionCeilingRoot.v_aisle_str` aisle speed, the base travels `{python} InterventionCeilingRoot.d_wait_str` during $\PrebrakeDelay + \SupervisoryTakeoverLatency$. Only `{python} InterventionCeilingRoot.d_avail_str` m remains after the fixed allowances, so even instantaneous braking would come too late. Adding the `{python} InterventionCeilingRoot.delta_da_str` admission allocation to $\FullSpeedTravelTime$ lowers the speed ceiling to `{python} InterventionCeilingRoot.v_max_da_str`.
 
 :::
 
@@ -1152,8 +1150,8 @@ $$\FallbackDeadline = \frac{\ClearDistance-\LocalizationBound-\ProtectiveClearan
 For a live check, the safety microcontroller dispatches fallback **no later than** the last permission tick before the resulting deadline. A nonpositive $\FallbackDeadline$ calls for immediate fallback and may mean stopping is already infeasible. The configured protocol ceiling cannot extend that physical deadline or the expiry of active permission.
 
 ```{python}
-#| label: calc-intervention-timeout-budget
 #| echo: false
+#| label: calc-intervention-timeout-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1161,7 +1159,6 @@ For a live check, the safety microcontroller dispatches fallback **no later than
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-intervention-authority-transitions, the T_latest paragraph and
 # │          the takeover-speed paragraphs that follow it.
-# │
 # │ Goal:    Spend the finished budget's spare margin as a handover deadline and
 # │          derive the speeds at which each takeover may be requested.
 # │ Show:    T_latest at the aisle speed (the unallocated timing allowance of
@@ -1186,7 +1183,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionTimeoutBudget:
     """Latest fallback dispatch after a handover request, and the speeds it forces."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     at_aisle = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed  # in-loop request at the aisle speed
     ool_at_aisle = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed
     at_fast = Scenarios.WarehouseInLoopTakeoverAtFastSlowdown  # a slow-down sized for a much faster response
@@ -1208,8 +1205,10 @@ class InterventionTimeoutBudget:
     config = at_aisle.configured_timeout  # category: chosen (configured protocol ceiling)
     manual_lease = at_aisle.manual_lease  # category: chosen (loss-of-engagement lease)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     aisle = at_aisle.result
+    t_input = t_in - t_handshake  # video and reaction precede the operator request
+    t_commit = t_in - t_confirm  # local commit precedes notification
     t_latest = aisle.deadline.to(millisecond)
     spare = aisle.machine.spare.to(millimeter)
     t_latest_fast = at_fast.result.deadline.to(millisecond)
@@ -1227,7 +1226,7 @@ class InterventionTimeoutBudget:
     ceil_ool = ool_at_aisle.result.with_takeover.speed_ceiling.to(meter / second)
     ceil_ool_p99 = at_crawl_p99.result.with_takeover.speed_ceiling.to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_latest.magnitude - 100.775) < 5e-3, f"T_latest at the aisle speed: {t_latest}")
     check(abs(spare.magnitude - 131.01) < 5e-3, f"spare margin at the aisle speed: {spare}")
     check(abs((spare - v * t_latest).to(millimeter).magnitude) < 1e-9, "The spare is T_latest at the aisle speed.")
@@ -1237,14 +1236,17 @@ class InterventionTimeoutBudget:
     check(abs(spare_in.magnitude - 563.706) < 5e-3, f"spare margin at the in-loop slow-down: {spare_in}")
     check(abs(left_in.magnitude - 146.608) < 5e-3, f"T_latest left after the in-loop takeover: {left_in}")
     check(left_in > AISLE.t_dispatch_to_admission, "The remainder must also pay the allocated Delta_da.")
-    check(left_ool.magnitude > 0, "The crawl must cover the design out-of-loop takeover.")
-    check(short_ool_p99.magnitude > 0, "The crawl must not cover the 99th-percentile takeover.")
+    check(abs(left_ool.to(second).magnitude - 1.3228) < 5e-4, f"The crawl must cover the design out-of-loop takeover with 1.32 s unspent: {left_ool}")
+    check(abs(short_ool_p99.magnitude - 1347.17) < 5e-3, f"The crawl must not cover the 99th-percentile takeover: {short_ool_p99}")
     check(admitted.magnitude == 100, f"tick-rounded fallback dispatch: {admitted}")
     check(t_latest < config, "The clearance deadline must bind before the configured ceiling.")
     check(abs(t_handshake.to(millisecond).magnitude - 31.0) < 1e-9, f"four-phase handshake: {t_handshake}")
-    # margin_takeover_allowance_envelope.svg fig-alt hand-types 31, 605, 100.8, 751.6 ms, 1.3 and 0.75 m/s
+    # The margin figure compares these durations with both speeds’ waiting allowances after the dispatch-to-admission charge.
     check(abs(t_in.to(millisecond).magnitude - 605.0) < 1e-9, f"in-loop takeover in the fig-alt: {t_in}")
     check(abs(v_in.to(meter / second).magnitude - 0.75) < 1e-9 and abs(v.to(meter / second).magnitude - 1.3) < 1e-9, "speeds in the fig-alt")
+    check(
+        config == at_request.configured_timeout and config < t_input < t_commit < t_in, "A policy request at capture expires before operator input."
+    )
     check(t_handshake < t_latest, "The four-phase handshake must fit inside T_latest.")
     check(t_in > t_latest, "An in-loop takeover must not fit at the aisle speed.")
     check(abs(ceil_in.magnitude - 0.8362) < 5e-5, f"in-loop takeover ceiling: {ceil_in}")
@@ -1252,7 +1254,7 @@ class InterventionTimeoutBudget:
     check(v_in < ceil_in < v_fast_slowdown < v, "The slow-down sits under the sourced in-loop ceiling; 1.2 m/s does not.")
     check(ceil_ool_p99 < v_ool < ceil_ool, "The crawl sits under the design ceiling and above the 99th-percentile ceiling.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     spare_str = fmt_length(spare, unit=millimeter, precision=1)
     t_latest_str = fmt_latency(t_latest, unit=millisecond, precision=1)
@@ -1264,6 +1266,8 @@ class InterventionTimeoutBudget:
     t_acknowledge_str = fmt_latency(t_acknowledge, unit=millisecond, precision=0)
     t_confirm_str = fmt_latency(t_confirm, unit=millisecond, precision=0)
     t_handshake_str = fmt_latency(t_handshake, unit=millisecond, precision=0)
+    t_input_str = fmt_latency(t_input, unit=millisecond, precision=0)
+    t_commit_str = fmt_latency(t_commit, unit=millisecond, precision=0)
     t_in_str = fmt_latency(t_in, unit=millisecond, precision=0)
     t_ool_str = fmt_latency(t_ool, unit=second, precision=1)
     t_ool_p99_str = fmt_latency(t_ool_p99, unit=second, precision=1)
@@ -1283,8 +1287,8 @@ class InterventionTimeoutBudget:
 ```
 
 ```{python}
-#| label: calc-intervention-waiting-allowance
 #| echo: false
+#| label: calc-intervention-waiting-allowance
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1313,7 +1317,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionWaitingAllowance:
     """T_latest at two speeds with every operand visible."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     at_aisle = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed
     at_request = Scenarios.WarehouseInLoopTakeoverAtRequestSpeed
     v_hi = at_aisle.speed  # category: chosen
@@ -1325,7 +1329,7 @@ class InterventionWaitingAllowance:
     t_in = at_aisle.takeover  # category: derived (sourced human + transport)
     delta_da = AISLE.t_dispatch_to_admission  # category: illustrative (allocation of @sec-placement-dispatch-admission)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     hi, lo = at_aisle.result, at_request.result
     d_hi = hi.machine.scurve_travel.to(meter)
     d_lo = lo.machine.scurve_travel.to(meter)
@@ -1335,7 +1339,7 @@ class InterventionWaitingAllowance:
     left_lo_da = lo.time_left_after_admission.to(millisecond)
     ratio = (t_lo / t_hi).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(v_lo >= a**2 / j, "Both speeds must lie on the quadratic branch of the resident stop.")
     check(abs((d_hi - (v_hi**2 / (2 * a) + v_hi * a / (2 * j))).to(meter).magnitude) < 1e-12, "Resident stop at the aisle speed is v^2/2a + v a/2j.")
     check(abs((d_lo - (v_lo**2 / (2 * a) + v_lo * a / (2 * j))).to(meter).magnitude) < 1e-12, "Resident stop at the slow-down is v^2/2a + v a/2j.")
@@ -1352,7 +1356,7 @@ class InterventionWaitingAllowance:
     check(abs((left_lo_da - InterventionAdmissionAllocation.left_in_da).magnitude) < 1e-9, "Charged remainder matches the allocation cell.")
     check(t_in > 5 * t_hi, "The in-loop takeover must overrun the aisle-speed allowance several times.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_hi_str = fmt(v_hi.to(meter / second).magnitude, precision=1, commas=False)
     v_lo_str = fmt(v_lo.to(meter / second).magnitude, precision=2, commas=False)
     v_hi_unit_str = fmt_velocity(v_hi, unit=meter / second, precision=1)
@@ -1374,17 +1378,17 @@ class InterventionWaitingAllowance:
 
 ::: {#nbk-intervention-waiting-allowance .callout-notebook title="The waiting allowance"}
 
-**Problem**: How long may the mobile manipulator wait after a handover request before it must dispatch its own stop, at the `{python} InterventionWaitingAllowance.v_hi_unit_str` aisle speed and at the `{python} InterventionWaitingAllowance.v_lo_unit_str` slow-down, and does the `{python} InterventionWaitingAllowance.t_in_str` in-loop takeover fit either allowance?
+**Problem**: How much additional waiting time does the stopping distance allow at the `{python} InterventionWaitingAllowance.v_hi_unit_str` aisle speed and at the `{python} InterventionWaitingAllowance.v_lo_unit_str` slow-down, and does the `{python} InterventionWaitingAllowance.t_in_str` in-loop takeover fit either allowance?
 
 **Variables**:
 
 * $\ClearDistance - \FixedClearanceAllowance =$ `{python} InterventionWaitingAllowance.d_avail_str` m (Illustrative) and $\PrebrakeDelay =$ `{python} InterventionWaitingAllowance.tau_str` s (Derived).
 * $\ResidentStopDistance(\SpeedAtDetection) = \SpeedAtDetection^2/(2\CredibleBrakingDeceleration) + \SpeedAtDetection\,\CredibleBrakingDeceleration/(2\JerkLimit)$ (Derived; @eq-plan-c2-stopping-suffix): `{python} InterventionWaitingAllowance.d_hi_str` m at `{python} InterventionWaitingAllowance.v_hi_str` m/s and `{python} InterventionWaitingAllowance.d_lo_str` m at `{python} InterventionWaitingAllowance.v_lo_str` m/s.
-* $\TakeoverResponseTime =$ `{python} InterventionWaitingAllowance.t_in_str` (Derived, measured human and transport terms plus the chosen handshake) and $\DispatchAdmissionInterval =$ `{python} InterventionWaitingAllowance.delta_da_str` (Illustrative; the unmeasured allocation of @sec-placement-dispatch-admission).
+* $\TakeoverResponseTime =$ `{python} InterventionWaitingAllowance.t_in_str` (Derived, sourced human and transport terms plus the chosen handshake) and $\DispatchAdmissionInterval =$ `{python} InterventionWaitingAllowance.delta_da_str` (Illustrative; the unmeasured allocation of @sec-placement-dispatch-admission).
 
 **Math**: By @eq-intervention-latest-fallback, $\FallbackDeadline =$ (`{python} InterventionWaitingAllowance.d_avail_str` $-$ `{python} InterventionWaitingAllowance.d_hi_str`)/`{python} InterventionWaitingAllowance.v_hi_str` $-$ `{python} InterventionWaitingAllowance.tau_str` $=$ `{python} InterventionWaitingAllowance.t_hi_s_str` at the aisle speed, and (`{python} InterventionWaitingAllowance.d_avail_str` $-$ `{python} InterventionWaitingAllowance.d_lo_str`)/`{python} InterventionWaitingAllowance.v_lo_str` $-$ `{python} InterventionWaitingAllowance.tau_str` $=$ `{python} InterventionWaitingAllowance.t_lo_s_str` at the slow-down. Reserving the takeover leaves `{python} InterventionWaitingAllowance.t_lo_str` $-$ `{python} InterventionWaitingAllowance.t_in_str` $=$ `{python} InterventionWaitingAllowance.left_lo_str`, and charging $\DispatchAdmissionInterval$ leaves `{python} InterventionWaitingAllowance.left_lo_da_str`.
 
-**Result**: At the aisle speed the takeover overruns a `{python} InterventionWaitingAllowance.t_hi_str` allowance; at the slow-down it fits with `{python} InterventionWaitingAllowance.left_lo_da_str` to spare on the complete budget.
+**Result**: At the aisle speed the takeover overruns a `{python} InterventionWaitingAllowance.t_hi_str` clearance allowance. At the slow-down it fits with `{python} InterventionWaitingAllowance.left_lo_da_str` to spare on the complete budget.
 
 **Systems insight**: Slowing from `{python} InterventionWaitingAllowance.v_hi_str` to `{python} InterventionWaitingAllowance.v_lo_str` m/s multiplies the waiting allowance `{python} InterventionWaitingAllowance.ratio_mult_str`, because both the stop term and the travel per millisecond of $\StoppingDistance \le \ClearDistance$ shrink with speed. The deadline is a function of the current state, so no single configured timeout can be correct at both speeds.
 
@@ -1408,16 +1412,16 @@ The two ways to mix them fail in opposite directions. A live check that takes th
 The `{python} InterventionTimeoutBudget.t_handshake_str` protocol exchange fits the aisle-speed allowance on both budgets. The sourced `{python} InterventionTimeoutBudget.t_in_str` in-loop response does not. It exceeds the aisle-speed allowance several times over, so an in-loop request needs a slower machine, and the human response time, not the machine, sets how much slower. Assuming a faster human gives the wrong answer. A slow-down to `{python} InterventionTimeoutBudget.v_fast_str` would suit an operator who responds in a small fraction of a second; there the budget leaves `{python} InterventionTimeoutBudget.t_latest_fast_str`, and the sourced response overruns it by `{python} InterventionTimeoutBudget.short_fast_str`. Such a design passes every check that uses an optimistic human and fails the first operator who needs the time the literature measures.
 
 ::: {.column-margin}
-![](images/svg/margin_takeover_allowance_envelope.svg){width="100%" fig-alt="Budget envelope in milliseconds. A 31 milliseconds handshake bar and a 605 milliseconds in-loop takeover bar are drawn against a red dashed limit at 100.8 milliseconds, the waiting allowance at 1.3 meters per second, which the takeover bar crosses. A dotted mark at 751.6 milliseconds shows the allowance at 0.75 meters per second, beyond the end of the takeover bar."}
+![](images/svg/margin_takeover_allowance_envelope.svg){width="100%" fig-alt="The handshake bar ends at 31 milliseconds, just before the red dashed waiting limit of 37.5 milliseconds at 1.3 meters per second. The in-loop takeover bar reaches 605 milliseconds. A dotted line at 688.3 milliseconds marks the waiting limit at 0.75 meters per second."}
 
-*The handshake fits the aisle-speed allowance; the whole takeover needs the slow-down.*
+*After the dispatch-to-admission charge, the handshake still fits at aisle speed. The whole takeover needs the slow-down.*
 :::
 
-The design slows to `{python} InterventionTimeoutBudget.v_in_str` before requesting an in-loop takeover. That speed comes from solving the budget with both the sourced response and $\DispatchAdmissionInterval$ added to $\PrebrakeDelay$, which gives a complete-budget ceiling of `{python} InterventionAdmissionAllocation.ceil_in_da_str`, rounded down to the next `{python} InterventionAdmissionAllocation.v_step_str` step. At that speed the capture-origin budget leaves `{python} InterventionTimeoutBudget.spare_in_str`, or `{python} InterventionTimeoutBudget.t_latest_in_str` of additional delay. Reserving the response leaves `{python} InterventionTimeoutBudget.left_in_str`, and charging $\DispatchAdmissionInterval$ still leaves `{python} InterventionAdmissionAllocation.left_in_da_str`. That is a conservative design allocation, not a claim that every request at that speed receives the same live timeout, and it holds only while the operator meets the expected stimulus. An unexpected hazard moves the operator to the slower rows of @tbl-14-teleop-stability, whose ceilings the slow-down exceeds.
+The design slows to `{python} InterventionTimeoutBudget.v_in_str` before the camera captures the cue for the in-loop operator. That speed comes from solving the budget with both the sourced response and $\DispatchAdmissionInterval$ added to $\PrebrakeDelay$, which gives a complete-budget ceiling of `{python} InterventionAdmissionAllocation.ceil_in_da_str`, rounded down to the next `{python} InterventionAdmissionAllocation.v_step_str` step. At that speed the capture-origin budget leaves `{python} InterventionTimeoutBudget.spare_in_str`, or `{python} InterventionTimeoutBudget.t_latest_in_str` of additional delay. Reserving the response leaves `{python} InterventionTimeoutBudget.left_in_str`, and charging $\DispatchAdmissionInterval$ still leaves `{python} InterventionAdmissionAllocation.left_in_da_str`. That is a conservative design allocation, not a claim that every request at that speed receives the same live timeout, and it holds only while the operator meets the expected stimulus. An unexpected hazard moves the operator to the slower rows of @tbl-14-teleop-stability, whose ceilings the slow-down exceeds.
 
 Solving with both intervals matters. The partial-budget ceiling, with the response alone added, is `{python} InterventionTimeoutBudget.ceil_in_str`, and a designer who stopped there might choose `{python} InterventionAdmissionAllocation.v_in_old_str`, which sits under it. At that speed the response leaves `{python} InterventionAdmissionAllocation.left_old_str`, less than the `{python} InterventionAdmissionAllocation.delta_da_str` allocation, so once the omitted interval is charged the slow-down misses its deadline by `{python} InterventionAdmissionAllocation.short_old_str`. A budget that leaves out one interval of a few tens of milliseconds admits a speed that the complete budget rejects.
 
-The out-of-loop takeover forces a larger change. Its `{python} InterventionTimeoutBudget.t_ool_str` design response caps the request speed at `{python} InterventionTimeoutBudget.ceil_ool_str`, so the crawl before an out-of-loop request is `{python} InterventionTimeoutBudget.v_ool_str`, where the budget leaves `{python} InterventionTimeoutBudget.t_latest_ool_str` and the design response leaves `{python} InterventionTimeoutBudget.left_ool_str` of it unspent. The crawl survives the $\DispatchAdmissionInterval$ charge, which lowers its ceiling only to `{python} InterventionAdmissionAllocation.ceil_ool_da_str`. It still fails the 99th-percentile condition, whose `{python} InterventionTimeoutBudget.t_ool_p99_str` response admits only `{python} InterventionTimeoutBudget.ceil_ool_p99_str`, and an individual operator's tail is longer than any condition mean. A crawl slow enough for every operator is no longer motion worth keeping. The robust design therefore stops the machine automatically before handing over. The local stop runs first, and the out-of-loop takeover begins from standstill, where waiting costs time but no clearance.
+The out-of-loop takeover forces a larger change. Its `{python} InterventionTimeoutBudget.t_ool_str` design response caps the request speed at `{python} InterventionTimeoutBudget.ceil_ool_str`, so the crawl before an out-of-loop request is `{python} InterventionTimeoutBudget.v_ool_str`, where the budget leaves `{python} InterventionTimeoutBudget.t_latest_ool_str` and the design response leaves `{python} InterventionTimeoutBudget.left_ool_str` of it unspent. The crawl survives the $\DispatchAdmissionInterval$ charge, which lowers its ceiling only to `{python} InterventionAdmissionAllocation.ceil_ool_da_str`. It still fails at the 99th percentile of condition means, where a `{python} InterventionTimeoutBudget.t_ool_p99_str` response admits only `{python} InterventionTimeoutBudget.ceil_ool_p99_str`. An individual response can take longer still. The design therefore stops the machine automatically before handing over. The local stop runs first, and the out-of-loop takeover begins from standstill, where waiting costs time but no clearance.
 
 Both moving candidates still require qualified admission delay, current clearance, and a feasible stopping continuation. The hidden pallet leaves no room for an anticipatory slow-down at all, so the machine answers it with its own local stop and requests the takeover from standstill. A planned slow-down or crawl can prepare an anticipated request; neither permits waiting at aisle speed for a newly discovered obstacle. Even from a slow-down, a crawl, or a standstill, every one of these budgets holds only if granted authority expires when a proposer falls silent and moves between proposers without two sources ever commanding the same channel.
 
@@ -1480,21 +1484,25 @@ These states separate proposer identity from actuator access. Each carries a sho
 
 At no point do two software masters write to an actuator simultaneously. Even during the `Blend` state, the enforcer alone owns the actuator channel, executing a precomputed profile between the latched references and validating dynamic constraints against the current state on each tick. Each edge in @tbl-14-authority-state-matrix therefore names its guard and deadline, its single actuator owner, and the fallback taken when the guard fails or an active lease lapses.
 
-| From → to                                           | Guard and deadline                                                                                      | Actuator owner / command                                                                                                                 | Failure response                                           |
-|:----------------------------------------------------|:--------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------|
-| Autonomous → Handover-Pending                       | Policy requests supervision; deadline computed from clearance                                           | Enforcer admits policy proposals while feasible                                                                                          | Validated fallback if deadline reached                     |
-| Autonomous or Handover-Pending → Blend              | Authenticated operator ACK, fresh state, feasible target and stopping reserve; commit on a control tick | At commit, revoke the policy's proposal token, latch last approved command and checked manual target; **enforcer alone** writes actuator | Deny invalid target; retain valid active mode or fall back |
-| Blend → Human-Manual                                | Profile completes and manual lease remains valid                                                        | Enforcer admits live human proposals within physical limits                                                                              | Validated fallback on lease or enabling-device loss        |
-| Handover-Pending, Blend, or Human-Manual → Fallback | Timeout, stale lease, or invalid state                                                                  | The permission path executes the validated HOLD or STOP rung and records it                                                              | Re-arm only after validated recovery procedure             |
-| Any state → Protective                              | Independent protective input or qualified critical fault                                                | Safety circuit/controller selects plant-specific protective stop                                                                         | Validated brake or hold, not torque removal alone          |
+| From → to                                                       | Guard and deadline                                                                                      | Actuator owner / command                                                                                                                 | Failure response                                           |
+|:----------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------|
+| Autonomous → Handover-Pending                                   | Policy requests supervision; deadline computed from clearance                                           | Enforcer admits policy proposals while feasible                                                                                          | Validated fallback if deadline reached                     |
+| Autonomous or Handover-Pending → Blend                          | Authenticated operator ACK, fresh state, feasible target and stopping reserve; commit on a control tick | At commit, revoke the policy's proposal token, latch last approved command and checked manual target; **enforcer alone** writes actuator | Deny invalid target; retain valid active mode or fall back |
+| Blend → Human-Manual                                            | Profile completes and manual lease remains valid                                                        | Enforcer admits live human proposals within physical limits                                                                              | Validated fallback on lease or enabling-device loss        |
+| Autonomous, Handover-Pending, Blend, or Human-Manual → Fallback | Timeout, chunk or manual lease expiry, stale evidence, or invalid state                                 | The permission path executes the validated HOLD or STOP rung and records it                                                              | Re-arm only after validated recovery procedure             |
+| Any state → Protective                                          | Independent protective input or qualified critical fault                                                | Safety circuit/controller selects plant-specific protective stop                                                                         | Validated brake or hold, not torque removal alone          |
 
 : **Authority state machine transition matrix**: Each row names the single actuator owner and the state-dependent fallback. The example uses a `{python} InterventionSharedAuthorityScene.tick_str` permission tick. The `BLEND` state interpolates only latched, checked endpoints, under enforcer ownership. {#tbl-14-authority-state-matrix tbl-colwidths="[16,28,31,25]"}
 
 ### The four-phase takeover handshake {#sec-intervention-handshake-protocol}
 
+The two paths in @tbl-14-authority-state-matrix start their clocks at different events. In @fig-14-in-loop-takeover-strip the camera captures the cue while the policy still holds the token in `AUTO`. Video and reaction take `{python} InterventionTimeoutBudget.t_input_str` before the operator sends the request. If renewals and evidence stay current and the transfer passes its checks, the schedule places local commit at `{python} InterventionTimeoutBudget.t_commit_str` and notification at `{python} InterventionTimeoutBudget.t_in_str` from capture. The clearance budget must cover the whole interval.
+
+If the policy requests assistance at capture instead, `PEND` starts then. Its `{python} InterventionTimeoutBudget.config_str` deadline passes before the operator can respond on this schedule. Even at `{python} InterventionTimeoutBudget.v_in_str`, where the distance budget fits, the arbiter must dispatch fallback by that limit or sooner if clearance, lease, or evidence runs out.
+
 If a single network packet could switch a channel directly from `Autonomous` to `Human-Manual`, a delayed request could hand the actuators to an operator whose view of the aisle is already stale. With the same single packet, a dropped reply could leave the operator and the machine disagreeing on who is driving. Moving a channel between states instead takes a deterministic **four-phase takeover protocol**\index{Four-phase takeover protocol}\index{Handover!four-phase protocol} (`Request` $\to$ `Acknowledge` $\to$ `Commit` $\to$ `Confirm`) run by the safety microcontroller. This four-stage exchange separates the local hardware commit from the physical blend and from the final release of manual proposal rights, checks cryptographic freshness so replayed frames cannot trigger a switch, and changes ownership on a single tick boundary:
 
-1. **Notice (`Request` phase)**: Either the human supervisor notices policy drift and requests an override (for example, by pressing an enabling button or moving a joystick past its calibrated deadband), or the autonomous policy hits an epistemic uncertainty spike and requests teleoperation assistance. Upon receipt, the arbiter initializes the clearance-derived countdown timer $\HandoverTimeout = \max(0, \min(\HandoverTimeoutCeiling, \FallbackDeadline))$ of @eq-intervention-latest-fallback.
+1. **Notice (`Request` phase)**: Either the human supervisor notices policy drift and requests an override (for example, by pressing an enabling button or moving a joystick past its calibrated deadband), or the autonomous policy hits an epistemic uncertainty spike and requests teleoperation assistance. On receipt of the request, the arbiter initializes the clearance-derived countdown timer $\HandoverTimeout = \max(0, \min(\HandoverTimeoutCeiling, \FallbackDeadline))$ of @eq-intervention-latest-fallback.
 2. **Declutch (`Acknowledge` phase)**: The enforcer validates target prerequisites across the system. It verifies that sensor telemetry is fresh, network links are live, and the current plant state $\MechanicalPlantState(\TimeInstant)$ retains sufficient stopping reserve to brake safely if the transfer aborts. It then captures a synchronous state snapshot before preparing to revoke the autonomous policy's proposal authority.
 3. **Transition (`Commit` phase)**: At the next synchronous control tick boundary, the enforcer executes the state transition. It revokes the policy's proposal token on the committed channels, latches the last approved policy setpoint alongside the checked manual target setpoint, and assigns sole write authority to the enforcer in the `Blend` state. The enforcer drives the $\TwiceDifferentiableClass$-continuous transition profile, continuously checking that the trajectory remains feasible under measured plant dynamics.
 4. **Notification (`Confirm` phase)**: The permission path broadcasts confirmation of the committed owner and the active `Blend` state to the operator console. A dropped confirmation packet alarms the operator interface, but does not undo or stall the local commit on the robot. After the physical profile completes under valid state, sufficient stopping reserve, and an active manual lease, the arbiter separately grants the proposal token\index{Proposal token!grant at blend end} on the committed channels to the operator and transitions to `Human-Manual`. This release timing is dictated by physical profile completion rather than the network notification round trip.
@@ -1561,15 +1569,15 @@ At commit time $\TimeInstant_0$, the enforcer latches the last admitted policy c
 
 ### Command steps and mechanical drivetrain shock {#sec-intervention-command-steps}
 
-A step change in torque or acceleration excites torsional resonances and snaps gearboxes across their backlash, while a slower blend lowers the command rate at the cost of stopping reserve. Because the $\PowerRailInductance\,d\ConductorCurrent/d\TimeInstant$ coupling to the DC supply also turns a current step into a voltage sag on the shared rail, the command transition must satisfy the drive's rate limits while leaving enough clearance for fallback. A smooth profile therefore needs both a rate bound and a check against the remaining physical envelope.
+A step change in torque or acceleration excites torsional resonances and snaps gearboxes across their backlash, while a slower blend lowers the command rate at the cost of stopping reserve. Because the $\PowerRailInductance\,d\SourceCurrent/d\TimeInstant$ coupling to the DC supply also turns a current step into a voltage sag on the shared rail, the command transition must satisfy the drive's rate limits while leaving enough clearance for fallback. A smooth profile therefore needs both a rate bound and a check against the remaining physical envelope.
 
 ::: {.column-margin .margin-pointer}
-↩ The $\PowerRailInductance\,d\ConductorCurrent/d\TimeInstant$ coupling through which a current step sags the shared DC bus is established in @sec-body-power-distribution-impedance.
+↩ The $\PowerRailInductance\,d\SourceCurrent/d\TimeInstant$ coupling through which a current step sags the shared DC bus is established in @sec-body-power-distribution-impedance.
 :::
 
 ::: {#dfn-intervention-c-bumpless-authority-transfer-ramp .callout-definition title="C² bumpless authority transfer ramp"}
 
-***$\TwiceDifferentiableClass$ bumpless authority transfer ramp***\index{C2 bumpless authority transfer ramp!definition}\index{Bumpless transfer!definition} is the enforcer-owned command profile between two checked, latched references $\ControlCommand_0$ and $\ControlCommand_1$. It is parameterized by a monotonic weighting function $\BumplessTransferBlend(\TimeInstant) \in [0,1]$ with vanishing first and second boundary derivatives ($\BumplessTransferBlendRate = \BumplessTransferBlendAcceleration = 0$) over a finite blending window $\BlendingTransitionWindow$. The profile keeps that command and its first two derivatives continuous across the fixed-endpoint handoff. When the command is acceleration, its first derivative is commanded jerk; when it is torque, the first derivative is torque rate.
+***$\TwiceDifferentiableClass$ bumpless authority transfer ramp***\index{C2 bumpless authority transfer ramp!definition}\index{Bumpless transfer!definition} is the enforcer-owned command profile between two checked, latched references $\ControlCommand_0$ and $\ControlCommand_1$. It is parameterized by a monotonic weighting function $\BumplessTransferBlend(\BumplessTransferProgress) \in [0,1]$ of normalized blend progress $\BumplessTransferProgress = (\TimeInstant - \TimeInstant_0)/\BlendingTransitionWindow \in [0,1]$ with vanishing first and second boundary derivatives ($\BumplessTransferBlendRate = \BumplessTransferBlendAcceleration = 0$) over a finite blending window $\BlendingTransitionWindow$. The profile keeps that command and its first two derivatives continuous across the fixed-endpoint handoff. When the command is acceleration, its first derivative is commanded jerk; when it is torque, the first derivative is torque rate.
 
 1.  **Significance**: A setpoint step has an unbounded ideal derivative. A $\TwiceDifferentiableClass$ command profile removes that discontinuity; measured actuator tracking and plant limits still decide physical feasibility.
 2.  **Distinction**: Unlike a linear interpolation ramp whose derivative jumps at both endpoints, a $\TwiceDifferentiableClass$ quintic spline enforces vanishing first and second derivatives ($\BumplessTransferBlendRate = \BumplessTransferBlendAcceleration = 0$) at entry and exit, making the interpolated command and its first two derivatives continuous for stationary endpoint derivatives. The physical meaning of those derivatives depends on the command channel.
@@ -1582,8 +1590,8 @@ A step change in torque or acceleration excites torsional resonances and snaps g
 Smoothing an acceleration command from cruising speed to emergency braking delays the onset of maximum deceleration, so bumpless transfer consumes clearance. It trades stopping reserve for lower mechanical stress, and sizing the blend window means balancing the actuator's jerk limit against the clearance that remains.
 
 ```{python}
-#| label: calc-intervention-blend-budget
 #| echo: false
+#| label: calc-intervention-blend-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1592,7 +1600,6 @@ Smoothing an acceleration command from cruising speed to emergency braking delay
 # │ Context: @sec-intervention-bumpless-transfer (the smoothstep bound, the
 # │          base stop example, the one-tick step), the tau_blend sentence of
 # │          @sec-intervention-authority-log, and @tbl-14-authority-timing-contract.
-# │
 # │ Goal:    Size the enforcer's blend window on the mobile manipulator and
 # │          price the stopping reserve a blend uses.
 # │ Show:    Base at the in-loop request speed: a stop blended from cruise to
@@ -1632,7 +1639,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionBlendBudget:
     """Fixed-endpoint smoothstep blends on the machine's base and arm."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     blend = Scenarios.WarehouseTakeoverBrakingBlend  # base blend at the in-loop request speed, and an arm joint
     v0 = blend.speed  # category: chosen (speed at which the in-loop takeover commits)
     a_target = AISLE.a_brake  # category: illustrative (canon a_brake; the base's blended step)
@@ -1642,7 +1649,7 @@ class InterventionBlendBudget:
     arm_delta = blend.torque_change  # category: illustrative (an arm-joint command change)
     arm_rate = blend.torque_rate_limit  # category: chosen (torque-command rate ceiling)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = blend.result
     d_res = r.scurve_travel.to(meter)
     t_ramp = r.ramp_time.to(millisecond)  # the resident stop's own jerk ramp
@@ -1665,17 +1672,17 @@ class InterventionBlendBudget:
     arm_ticks = r.arm_window_ticks
     arm_budget = r.arm_window_budget.to(millisecond)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(j_allowable.to(meter / second**3).magnitude - 64 / 9) < 1e-9, f"stipulated jerk bound: {j_allowable}")
     check(abs(T.to(millisecond).magnitude - 527.34375) < 1e-6, f"base blend window: {T}")
     check(T_budget.magnitude == 528, f"base blend in whole ticks: {T_budget}")
     check(T > t_ramp, "The smoothstep must take longer than the resident stop's linear jerk ramp.")
-    check(v1.magnitude > 0, "The base must still be moving when the blend ends.")
+    check(abs(v1.to(meter / second).magnitude - 0.2227) < 5e-5, f"The base must still be moving at 0.22 m/s when the blend ends: {v1}")
     check(abs(d_blend.to(millimeter).magnitude - 316.05) < 5e-3, f"distance during the blend: {d_blend}")
     check(abs(d_total.to(millimeter).magnitude - 328.45) < 5e-3, f"blended stop: {d_total}")
     check(abs(d_penalty.to(millimeter).magnitude - 187.82) < 5e-3, f"penalty against a step: {d_penalty}")
     check(abs(d_over_res.to(millimeter).magnitude - 82.35) < 5e-3, f"blended stop beyond the resident stop: {d_over_res}")
-    check(d_over_res.magnitude > 0, "A stop through the blend must be longer than the resident stop.")
+    check(abs((d_total - d_res - d_over_res).to(millimeter).magnitude) < 1e-9, "The blended stop exceeds the resident stop by the excess.")
     check(abs((d_res - calc_scurve_stop_distance(v0, a_target, j_allowable)).to(meter).magnitude) < 1e-12, "Resident stop matches MLSysIM.")
     check(
         abs((arm_blend - calc_quintic_blend_duration(arm_delta, arm_rate)).to(millisecond).magnitude) < 1e-9,
@@ -1691,7 +1698,7 @@ class InterventionBlendBudget:
     check(arm_budget.magnitude == 38, f"arm blend in whole ticks: {arm_budget}")
     check(arm_delta < arm_torque_max, "The arm command change must sit inside the joint torque rating.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v0_str = fmt_velocity(v0, unit=meter / second, precision=2)
     delta_a_str = fmt_acceleration(a_target, unit=meter / second**2, precision=0)
     j_allowable_str = fmt_jerk(j_allowable, unit=meter / second**3, precision=2)
@@ -1740,7 +1747,7 @@ Although an idealized step stop is mathematically shorter, it serves only as a c
 
 ### Initial condition matching and integrator pre-biasing {#sec-intervention-integrator-prebiasing}
 
-Command blending removes the chosen output discontinuity, but it cannot remove one that a controller upstream of the blend produces. On the remote assistant's side that controller is the console-side tracking loop, the software that turns joystick deflection, or a measured guiding force (the force-guided input that @sec-intervention-impedance-admittance describes next), into a velocity target for the channel. While the policy still owns the channel, that loop runs against a plant it does not drive, and its integrator accumulates the difference between its target and a motion that never follows. At commit it would emit that accumulated correction as a jump in the manual target, a step the blend window was never sized to absorb. **Initial condition matching**\index{Initial condition matching} pre-biases that loop against the measured state before commit, so its internal controller state matches the output required at transfer rather than releasing accumulated error. It does not force the deliberate human target to equal the last policy command. The enforcer latches both endpoints, sizes the blend for their actual difference, and checks the resulting command and stopping reserve throughout transfer.[^fn-sys-blend-abort]
+Command blending removes the chosen output discontinuity, but it cannot remove one that a controller upstream of the blend produces. On the remote assistant's side that controller is the console-side tracking loop, the software that turns joystick deflection or a measured guiding force into a velocity target for the channel. While the policy still owns the channel, that loop runs against a plant it does not drive, and its integrator accumulates the difference between its target and a motion that never follows. At commit it would emit that accumulated correction as a jump in the manual target, a step the blend window was never sized to absorb. **Initial condition matching**\index{Initial condition matching} pre-biases that loop against the measured state before commit, so its internal controller state matches the output required at transfer rather than releasing accumulated error. It does not force the deliberate human target to equal the last policy command. The enforcer latches both endpoints, sizes the blend for their actual difference, and checks the resulting command and stopping reserve throughout transfer.[^fn-sys-blend-abort]
 
 [^fn-sys-blend-abort]: **Mid-Blend Re-Intervention Abort**\index{Bumpless transfer!mid-blend abort}: If an operator commands a secondary protective stop while a bumpless transfer blend is actively underway ($0 < \BumplessTransferProgress < 1$), the enforcer does not wait for $\BlendingTransitionWindow$ to complete. It uses the measured plant position, velocity, and acceleration, together with the active command and their uncertainty, to select a qualified state-matched fallback. A new polynomial seeded only from the intermediate command does not establish that the physical plant can execute it.
 
@@ -1758,19 +1765,9 @@ The enforcer's `{python} InterventionSharedAuthorityScene.permission_rate_str` l
 ↪ **Protocol:** The enforcer's cadence, memory and write invariants, and per-state execution steps are given in @sec-appendix-systems-authority-protocol.
 :::
 
-### Mapping operator input to arm motion {#sec-intervention-impedance-admittance}
-
-Once the operator holds the arm channel, commanding a rigid position target into a bin wall or rack upright builds contact force until the enforcer trips, whereas guiding the arm through measured contact force lets the wrist comply. Position streaming supplies kinematic targets directly; force guiding uses measured contact force to generate a motion target through an admittance controller[^fn-admittance-impedance-duality] [@hogan1985impedance]. Either mapping remains subject to the arm's qualified limits. The choice also changes the logged learning target, so the record must retain whether a sample is a requested pose, a force measurement, or an admitted command.
-
-[^fn-admittance-impedance-duality]: **Admittance and Impedance Control**\index{Admittance control!impedance duality}: @hogan1985impedance framed interaction control as programming the relation between force and motion at the contact. An impedance controller answers imposed motion with a commanded force; an admittance controller is its dual, turning a measured force into commanded motion, which suits stiff, highly geared arms whose position loops are accurate but which cannot render force directly. On such an arm a force-guided target is still a motion command, so it passes the same enforcer checks as a streamed pose.
-
-### Bilateral teleoperation and haptic feedback passivity {#sec-intervention-haptic-passivity}
-
-When a takeover console also reflects contact forces back to the operator's hands, transmission delay can pump energy into the coupled loop and destabilize contact even when authority ownership is correct (@sec-data-bilateral-passivity; @sec-appendix-control-passivity). The basic warehouse takeover does not require bilateral force reflection. If a site adds a force-reflecting console, it must bound and ramp the console's force output within its own measured stability and passivity limits, because the arm's accepted blend duration does not automatically qualify the console. Whichever input mapping and console a site chooses, the session that carries them must still fit the clearance left after the operator's response.
-
 ### Admitting the remote-assistant session {#sec-intervention-session-admission}
 
-Every interval priced so far in this chapter now draws from the same finite stopping reserve when a remote session begins. Admitting the remote assistant requires bounding four timing parameters against the machine's limits: the operator reaction budget\index{Operator reaction budget} (the takeover latency $\SupervisoryTakeoverLatency$ of @eq-intervention-reaction-floor for the takeover mode in use), the **handshake protocol latency**\index{Handshake protocol latency} $\HandshakeProtocolLatency$, the manual lease $\ManualLease$, and the minimum blending window\index{Blending window} $\BlendingTransitionWindow$. @Tbl-14-authority-timing-contract states them for the machine's two command channels, the base and the arm, which one remote-assistant session commands together.
+Every interval priced so far in this chapter now draws from the same finite stopping reserve when a remote session begins. Regardless of whether the operator commands the arm through direct position streaming or force-guided admittance (@sec-body-transmission-compliance; @sec-nervous) [@hogan1985impedance], every manual target passes the same enforcer checks and the authority record tags the active input mapping so downstream logs distinguish requested poses, measured forces, and admitted commands. Basic warehouse takeover does not require bilateral force reflection; if a site adds a force-reflecting console, transmission delay can inject destabilizing energy into the coupled loop, so the console requires its own passivity qualification beyond the arm's blend duration (@sec-data-bilateral-passivity; @sec-appendix-control-passivity). Admitting the remote assistant therefore requires bounding four timing parameters against the machine's limits: the operator reaction budget\index{Operator reaction budget} (the takeover latency $\SupervisoryTakeoverLatency$ of @eq-intervention-reaction-floor for the takeover mode in use), the **handshake protocol latency**\index{Handshake protocol latency} $\HandshakeProtocolLatency$, the manual lease $\ManualLease$, and the minimum blending window\index{Blending window} $\BlendingTransitionWindow$. @Tbl-14-authority-timing-contract states them for the machine's two command channels, the base and the arm, which one remote-assistant session commands together.
 
 ::: {.column-margin .margin-pointer}
 ↪ How many machines one remote assistant can serve before requests wait minutes for a person is developed in @sec-responsibility-supervisor-utilization.
@@ -1784,8 +1781,8 @@ Every interval priced so far in this chapter now draws from the same finite stop
 : **Blending windows on the mobile manipulator**: One remote-assistant session commands both channels, and each window is rounded up to whole `{python} InterventionBlendBudget.tick_str` permission ticks. The rate ceiling $\CommandRateCeiling$ bounds the derivative of each *command*. The base window is the same at every speed, because the jerk bound belongs to the loaded base. At the in-loop request speed a braking blend does not fit the clearance that remains, so the base receives the resident stop and its window applies only to non-braking changes. Every lease and pending deadline must fit the state-dependent stopping reserve. {#tbl-14-authority-timing-contract tbl-colwidths="[18,26,15,18,23]"}
 
 ```{python}
-#| label: calc-intervention-assistant-session
 #| echo: false
+#| label: calc-intervention-assistant-session
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1793,7 +1790,6 @@ Every interval priced so far in this chapter now draws from the same finite stop
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-intervention-authority-log, the four timing parameters that
 # │          follow @tbl-14-authority-timing-contract, and the A3 fault case.
-# │
 # │ Goal:    Bound an in-loop takeover and its manual lease at the slowed speed.
 # │ Show:    Spare margin at the in-loop request speed, travel during the
 # │          sourced in-loop takeover, the remainder in mm and ms, and the
@@ -1818,7 +1814,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionAssistantSession:
     """In-loop remote-assistant takeover on the machine after it slows down."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     at_request = Scenarios.WarehouseInLoopTakeoverAtRequestSpeed  # in-loop session after the slow-down
     at_crawl = Scenarios.WarehouseOutOfLoopTakeoverAtCrawl  # out-of-loop takeover at the crawl
     v_in = at_request.speed  # category: derived (Delta_da-charged ceiling, rounded down)
@@ -1834,7 +1830,7 @@ class InterventionAssistantSession:
     t_latest = InterventionTimeoutBudget.t_latest  # category: derived
     t_latest_in = InterventionTimeoutBudget.t_latest_in  # category: derived
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     s = at_request.result
     spare_in = s.machine.spare.to(millimeter)
     travel_react = s.takeover_travel.to(millimeter)
@@ -1848,7 +1844,7 @@ class InterventionAssistantSession:
     left_da_lease = s.spare_after_lease.to(millimeter)
     t_latest_check = (Scenarios.WarehouseInLoopTakeoverAtAisleSpeed.result.machine.spare / v_aisle).to(millisecond)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(spare_in.magnitude - 563.706) < 5e-3, f"spare margin at the in-loop request speed: {spare_in}")
     check(abs(travel_react.magnitude - 453.75) < 1e-9, f"in-loop takeover travel: {travel_react}")
     check(abs(remainder.magnitude - 109.956) < 5e-3, f"remainder after takeover: {remainder}")
@@ -1860,7 +1856,10 @@ class InterventionAssistantSession:
     check(abs(lease_travel.magnitude - 30.0) < 1e-9, f"travel the manual lease adds in MAN: {lease_travel}")
     check(lease_travel < remainder, "In MAN the manual lease must fit the remainder at the in-loop request speed.")
     check(abs(travel_da.magnitude - 47.483) < 5e-3, f"travel during the allocated Delta_da: {travel_da}")
-    check(left_da_lease.magnitude > 0, "The remainder pays Delta_da and the manual lease together at the derived slow-down.")
+    check(
+        abs(left_da_lease.magnitude - 32.473) < 5e-3,
+        f"The remainder pays Delta_da and the manual lease together at the derived slow-down: {left_da_lease}",
+    )
     check(t_handshake < t_react, "The handshake is a share of the in-loop takeover delay.")
     check(abs(t_latest_check.magnitude - t_latest.magnitude) < 1e-9, "T_latest agrees with the timeout cell.")
     check(abs(t_latest.magnitude - 100.775) < 5e-3, f"T_latest at the aisle speed: {t_latest}")
@@ -1868,12 +1867,12 @@ class InterventionAssistantSession:
         abs((t_latest_in - t_react - remainder_time).to(millisecond).magnitude) < 1e-9,
         "The remainder is T_latest at the slowed speed less the takeover.",
     )
-    check(remainder_crawl.magnitude > 0, f"remainder after an out-of-loop takeover at the crawl: {remainder_crawl}")
+    check(abs(remainder_crawl.magnitude - 198.424) < 5e-3, f"remainder after an out-of-loop takeover at the crawl: {remainder_crawl}")
     # No base braking blend fits the in-loop remainder.
     check(InterventionBlendBudget.v0 == v_in, "Both cells describe the same takeover speed.")
     check(InterventionBlendBudget.excess_in > remainder, "A base blend at the in-loop request speed must overrun the remainder.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_in_str = fmt_velocity(v_in, unit=meter / second, precision=2)
     v_crawl_str = fmt_velocity(v_crawl, unit=meter / second, precision=2)
     left_da_str = fmt_length(left_da, unit=millimeter, precision=1)
@@ -1894,7 +1893,7 @@ class InterventionAssistantSession:
     v_aisle_str = fmt_velocity(v_aisle, unit=meter / second, precision=1)
 ```
 
-Consider an illustrative remote-assistant in-loop takeover, requested after the mobile manipulator has slowed to `{python} InterventionAssistantSession.v_in_str` with the assistant's `manual_drive` entry. The four parameters take the values already derived. The reaction budget $\SupervisoryTakeoverLatency$ is the `{python} InterventionAssistantSession.t_react_str` in-loop takeover of @sec-intervention-reaction-drift, which already includes transport and the `{python} InterventionAssistantSession.t_handshake_str` four-phase exchange of @tbl-14-handshake-protocol, so the handshake is part of $\SupervisoryTakeoverLatency$, not an addition to it. The manual lease, the longest silence tolerated from the assistant before the permission path falls back, is `{python} InterventionAssistantSession.manual_lease_str`, and @tbl-14-authority-timing-contract gives the blending window for each channel.
+Consider an illustrative remote-assistant in-loop takeover, initiated by the operator after the mobile manipulator has slowed to `{python} InterventionAssistantSession.v_in_str` with the assistant's `manual_drive` entry. The four parameters take the values already derived. The reaction budget $\SupervisoryTakeoverLatency$ is the `{python} InterventionAssistantSession.t_react_str` in-loop takeover of @sec-intervention-reaction-drift, which already includes transport and the `{python} InterventionAssistantSession.t_handshake_str` four-phase exchange of @tbl-14-handshake-protocol, so the handshake is part of $\SupervisoryTakeoverLatency$, not an addition to it. The manual lease, the longest silence tolerated from the assistant before the permission path falls back, is `{python} InterventionAssistantSession.manual_lease_str`, and @tbl-14-authority-timing-contract gives the blending window for each channel.
 
 An in-loop session at `{python} InterventionAssistantSession.v_in_str` closes its complete budget by only a few centimeters, and only because the base takes its resident stop rather than a braking blend. A session that begins at the `{python} InterventionAssistantSession.v_crawl_str` crawl or from standstill has far more room, so those are the configurations worth qualifying. @Tbl-14-session-budget charges the in-loop session's intervals one at a time against the clearance the finished budget leaves at that speed.
 
@@ -1921,8 +1920,8 @@ Every command in that session, whether a streamed pose, a force-guided target, o
 On a shared wireless link, a legitimate `veto_path` intervention packet and an unauthorized drive-torque packet can arrive within the very same control cycle. The permission architecture must prevent an adversary or malformed network frame from seizing kinetic authority, yet it must never obstruct an authorized operator from arresting the machine before a collision. Systems engineers reconcile the two demands by classifying intervention operations according to the mechanical work they produce. Stopping the machine by removing power or engaging a mechanical holding brake is not symmetrical with injecting active motion commands, so the two actions take different verification paths. A protective stop brings the machine to a controlled halt along a braking or holding rung of the fallback ladder rather than abruptly cutting actuator torque. Commanding base velocities, wheel torques, or joint trajectories, by contrast, injects fresh mechanical energy into the plant. A forged or corrupted trajectory command can drive a moving mass into an obstacle, whereas an authenticated out-of-band protective input only requests a plant-specific minimum-risk stop.
 
 ```{python}
-#| label: calc-intervention-auth-budget
 #| echo: false
+#| label: calc-intervention-auth-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1951,7 +1950,7 @@ from mlsysim.fmt import fmt, fmt_int, fmt_frequency, fmt_length, fmt_latency, fm
 class InterventionAuthBudget:
     """Takeover authentication as one more pre-brake delay on the machine."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     auth = Scenarios.WarehouseRemoteCommandAuthentication  # Ed25519 and AES-128 cycle counts at the MCU clock
     v = auth.budget.speed  # category: chosen
     spare = InterventionTimeoutBudget.spare  # category: derived
@@ -1964,7 +1963,7 @@ class InterventionAuthBudget:
     mac_blocks = auth.mac_blocks  # category: illustrative (48-byte frame: counter, timestamp, role, channel mask, command)
     tau_fresh = auth.freshness_window  # category: illustrative (freshness window)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = auth.result
     t_sig = r.verify_time.to(millisecond)
     t_mac = r.mac_time.to(microsecond)
@@ -1976,7 +1975,7 @@ class InterventionAuthBudget:
     dx_fresh = r.freshness_travel.to(millimeter)
     left_fresh = r.spare_after_freshness.to(millimeter)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((r.deadline - t_auth_max).to(millisecond).magnitude) < 1e-9, "The verification deadline is T_latest of the timeout cell.")
     check(abs((spare - auth.budget.result.machine.spare).to(millimeter).magnitude) < 1e-9, "One spare for the chapter.")
     check(abs(t_auth_max.magnitude - 100.775) < 5e-3, f"verification deadline: {t_auth_max}")
@@ -1994,7 +1993,7 @@ class InterventionAuthBudget:
     check(tau_fresh > InterventionAdmissionAllocation.left_aisle, "Charged with Delta_da, a replay at the freshness edge must overrun the spare.")
     check(t_sig < InterventionAdmissionAllocation.left_aisle, "One signature must still fit once Delta_da is charged.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     spare_str = fmt_length(spare, unit=millimeter, precision=1)
     t_auth_max_str = fmt_latency(t_auth_max, unit=millisecond, precision=1)
@@ -2052,15 +2051,15 @@ In the Tempe, Arizona collision, the National Transportation Safety Board (NTSB)
 ↩ The Tempe timeline, including the action suppression that withheld emergency braking, is established in @sec-boundary-when-fails.
 :::
 
-Even when channel ownership and local stops are properly configured, a human operator's manual command can oppose an active safety barrier without creating a multi-writer conflict on the actuator bus. When an operator commands a manipulator toward a prohibited obstacle, the downstream safety enforcer either projects the trajectory onto the safe half-space or rejects the command entirely, dispatching only the admitted control action to the motor drives. However, the supervisory console must make this active constraint immediately visible to the human. If the interface conceals why the robot has stopped responding, the operator will instinctively command higher control effort or larger joystick displacements, leading to severe command saturation and instability once the constraint clears. In addition, when the console incorporates bilateral teleoperation or force-feedback interfaces, system stability depends directly on the passivity-based energy bounds established in @sec-intervention-haptic-passivity; ownership tokens alone cannot prevent feedback oscillations across a physical-virtual coupled loop. War story \ref{ws-intervention-when-automation-holds-authority-crew-cannot} shows the extreme form of an unannunciated automated constraint, in which ground-contact interlocks locked out a flight crew's braking commands during a waterlogged landing.
+Even when channel ownership and local stops are properly configured, a human operator's manual command can oppose an active safety barrier without creating a multi-writer conflict on the actuator bus. When an operator commands a manipulator toward a prohibited obstacle, the downstream safety enforcer either projects the trajectory onto the safe half-space or rejects the command entirely, dispatching only the admitted control action to the motor drives. However, the supervisory console must make this active constraint immediately visible to the human. If the interface conceals why the robot has stopped responding, the operator will instinctively command higher control effort or larger joystick displacements, leading to severe command saturation and instability once the constraint clears. In addition, when the console incorporates bilateral teleoperation or force-feedback interfaces, system stability depends directly on the passivity-based energy bounds developed in @sec-appendix-control-passivity; ownership tokens alone cannot prevent feedback oscillations across a physical-virtual coupled loop. War story \ref{ws-intervention-when-automation-holds-authority-crew-cannot} shows the extreme form of an unannunciated automated constraint, in which ground-contact interlocks locked out a flight crew's braking commands during a waterlogged landing.
 
 ::: {=latex}
 \clearpage
 :::
 
 ```{python}
-#| label: calc-intervention-flight2904-strip
 #| echo: false
+#| label: calc-intervention-flight2904-strip
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2068,7 +2067,6 @@ Even when channel ownership and local stops are properly configured, a human ope
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: ws-intervention-when-automation-holds-authority-crew-cannot
 # │          (ws_flight2904_authority_lockout.svg).
-# │
 # │ Goal:    Keep the hand-drawn, to-scale strip in step with its source.
 # │ Show:    Left-gear contact and the start of wheel braking after right-gear
 # │          contact; the strip's time scale.
@@ -2076,9 +2074,6 @@ Even when channel ownership and local stops are properly configured, a human ope
 # │          right; the wheel brakes began to act about 4 s after the left gear
 # │          touched. The SVG places t at x = 190 + 30 px/s; this cell reads the
 # │          drawn guide lines back from the file.
-# │
-# │ Imports: (none)
-# │ Exports: (none; guard only)
 # └─────────────────────────────────────────────────────────────────────────────
 import os as _os
 import re as _re
@@ -2088,12 +2083,12 @@ from mlsysim.fmt import check
 class InterventionFlight2904Strip:
     """Timing values drawn in ws_flight2904_authority_lockout.svg."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     t_left_gear_s = 9  # category: sourced (bfu1994warsaw)
     t_brake_after_left_s = 4  # category: sourced (bfu1994warsaw, "about 4 seconds")
     x0_px, px_per_s = 190, 30  # category: chosen (drawing scale)
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_brake_s = t_left_gear_s + t_brake_after_left_s
     _svg_rel = "images/svg/ws_flight2904_authority_lockout.svg"
     _svg_path = next(_p for _p in (_svg_rel, "books/vol4/14_intervention/" + _svg_rel, "vol4/14_intervention/" + _svg_rel) if _os.path.exists(_p))
@@ -2101,10 +2096,13 @@ class InterventionFlight2904Strip:
         _svg = _f.read()
     _guides = {int(m) for m in _re.findall(r'<line x1="(\d+)" y1="30"', _svg)}
 
-    # ┌── 3. GUARD (Invariants) ────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_guides == {x0_px + px_per_s * t_left_gear_s, x0_px + px_per_s * t_brake_s}, "flight 2904 strip guides are stale")
     check(f"left gear contact, {t_left_gear_s} s" in _svg, "flight 2904 left-gear label is stale")
     check(f"brakes act, {t_brake_s} s" in _svg, "flight 2904 brake label is stale")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Guard only: the strip is a hand-drawn SVG, so no prose string is formatted here.
 ```
 
 ::: {#ws-intervention-when-automation-holds-authority-crew-cannot .callout-war-story title="Ground-contact interlocks on flight 2904"}
@@ -2113,9 +2111,9 @@ class InterventionFlight2904Strip:
 
 **Context**: On Lufthansa Flight 2904 at Warsaw, the flight crew executed an approach based on outdated wind reports, encountering an unreported tailwind that caused the aircraft to touch down at high speed far down a waterlogged runway. Upon touchdown, the crew immediately commanded maximum manual braking and deployed thrust reversers, but the aircraft's automated flight-control logic refused to grant deceleration authority [@bfu1994warsaw].
 
-**Mechanism**: Crosswinds and runway hydroplaning delayed the left gear compression: the right main gear made contact 9 s before the left. The aircraft's deceleration interlocks were rigid. Ground spoiler deployment required weight-on-wheels shock-strut compression on both main gears **or** wheel spin-up above 72 knots. Thrust reversers required weight compression on both main struts. Mechanical wheel braking was locked out until the main wheels achieved synchronized spin-up. Because hydroplaning prevented wheel spin-up and an asymmetric roll angle kept the left strut uncompressed, the control logic determined the aircraft was still airborne. As a result, the flight computer locked out spoilers and reversers for 9 s and inhibited wheel brakes for even longer.
+**Mechanism**: A right-wing-low touchdown in a crosswind delayed left gear compression: the right main gear made contact 9 s before the left. The aircraft's deceleration interlocks were rigid. Ground spoiler deployment required weight-on-wheels shock-strut compression on both main gears **or** wheel spin-up above 72 knots. Thrust reversers required weight compression on both main struts. Mechanical wheel braking was locked out until the main wheels achieved synchronized spin-up. Because hydroplaning prevented wheel spin-up and an asymmetric roll angle kept the left strut uncompressed, the control logic determined the aircraft was still airborne. As a result, the flight computer locked out spoilers and reversers for 9 s and inhibited wheel brakes for even longer.
 
-**Impact**: Wheel braking was inhibited until 13 s after initial touchdown. With braking authority locked out across the primary deceleration zone, the aircraft could not dissipate its kinetic energy along the remaining wet runway. It overran the runway threshold at 72 knots, struck an airport embankment, and caught fire, resulting in two fatalities and total hull loss.
+**Impact**: Wheel braking was inhibited until 13 s after initial touchdown. With braking authority locked out across the primary deceleration zone, the aircraft could not dissipate its kinetic energy along the remaining wet runway. It overran the end of the runway at 72 knots, struck an airport embankment, and caught fire, resulting in two fatalities and total hull loss.
 
 **Response**: Official accident investigators cited the ground-contact interlock logic as a critical contributing cause alongside crew decision-making and delayed meteorological updates. The crew could not override the spoiler and reverser lockouts. The report identifies those design constraints alongside crew actions and incomplete landing-distance guidance; it does not establish that a manual override alone would have prevented the overrun.
 
@@ -2129,8 +2127,8 @@ The formal authority arbiter detailed in @sec-intervention-authority-transitions
 Consider a robotic arm striking a warehouse racking upright during a supervisory takeover. If the operational log contains an unrecorded gap, investigators cannot determine whether the policy proposed the damaging trajectory, the enforcer admitted it, or the operator received authority too late to intervene. Rigorous incident reconstruction requires two foundational properties: declared loss handling and an operational record engineered to survive physical failure.
 
 ```{python}
-#| label: calc-intervention-record-baselines
 #| echo: false
+#| label: calc-intervention-record-baselines
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2154,7 +2152,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionRecordBaselines:
     """Regulated vehicle pre-crash recording against the permission tick."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # NHTSA, 49 CFR Part 563 (Sec. 563.7 Table I and footnote 4), via cited literature.
     edr_old_window = 5 * second  # category: sourced
     edr_old_rate = 2 * hertz  # category: sourced
@@ -2164,17 +2162,17 @@ class InterventionRecordBaselines:
     dssad_accuracy = 1 * second  # category: sourced
     tick = AISLE.t_tick  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     edr_new_period = (1 / edr_new_rate).to(millisecond)
     edr_ticks = (edr_new_period / tick).to("").magnitude
     dssad_ticks = (dssad_accuracy / tick).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(edr_new_period.magnitude - 100.0) < 1e-9, f"new recorder sample period: {edr_new_period}")
     check(abs(edr_ticks - 100.0) < 1e-9, f"recorder period in permission ticks: {edr_ticks}")
     check(abs(dssad_ticks - 1000.0) < 1e-9, f"DSSAD accuracy in permission ticks: {dssad_ticks}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     edr_old_window_str = fmt_latency(edr_old_window, unit=second, precision=0)
     edr_old_rate_str = fmt_frequency(edr_old_rate, unit=hertz, precision=0)
     edr_new_window_str = fmt_latency(edr_new_window, unit=second, precision=0)
@@ -2219,8 +2217,8 @@ Second, the storage pipeline must be strictly tiered by guarantee level. Minimal
 Third, loss must be declared explicitly. When buffer exhaustion or bus stalls occur, the logger must record a missing entry or overwritten frame as a declared gap in the evidence, never as an implied safe pass. A declared gap alerts both post-incident auditors and downstream training pipelines that the trajectory continuity was broken, whereas a silent drop makes two separated ticks appear contiguous in time.
 
 ```{python}
-#| label: calc-intervention-pre-trigger-window
 #| echo: false
+#| label: calc-intervention-pre-trigger-window
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2242,18 +2240,18 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionPreTriggerWindow:
     """Pre-trigger window that reaches back past the design takeover."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     t_ool = AISLE.t_takeover_out_of_loop  # category: derived (sourced p90 take-over time + transport)
     t_pre = AISLE.pre_trigger_window  # category: derived
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     headroom = (t_pre - t_ool).to(second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(t_pre >= t_ool, "The window must reach back past the design takeover.")
     check(abs(t_pre.to(second).magnitude - 5.0) < 1e-9, f"pre-trigger window: {t_pre}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_ool_str = fmt_latency(t_ool, unit=second, precision=1)
     t_pre_str = fmt_latency(t_pre, unit=second, precision=0)
 ```
@@ -2289,7 +2287,7 @@ In addition to credential validation, each manifest entry enforces four operatio
 
 ### Per-tick evidence tuples and the fault injection suite {#sec-intervention-evidence-tuples}
 
-A general telemetry tuple that records only a single machine-wide mode cannot show which channels were mid-blend, which fallback rung fired, or why a higher-tier source preempted a lower one. Every entry in the authority record's per-tick log therefore expands the evidence tuple of @sec-intervention-trustworthy-logs with further fields. Each entry adds the actuator channels governed by the arbitration decision, the ladder rung of any active `FALLBACK`, the cause of any preemption, the instantaneous blend factor $\BumplessTransferBlend(\TimeInstant)$ of the enforcer-managed profile, and a cryptographic hash link to the preceding log block authenticated through the platform's protected anchoring scheme. The versioned static manifest supplies the decoding context, specifying physical units, field serialization order, clock synchronization mappings with their associated error bounds, credential validation rules, and hardware access control masks.
+A general telemetry tuple that records only a single machine-wide mode cannot show which channels were mid-blend, which fallback rung fired, or why a higher-tier source preempted a lower one. Every entry in the authority record's per-tick log therefore expands the evidence tuple of @sec-intervention-trustworthy-logs with further fields. Each entry adds the actuator channels governed by the arbitration decision, the ladder rung of any active `FALLBACK`, the cause of any preemption, the instantaneous blend factor $\BumplessTransferBlend(\BumplessTransferProgress)$ of the enforcer-managed profile, and a cryptographic hash link to the preceding log block authenticated through the platform's protected anchoring scheme. The versioned static manifest supplies the decoding context, specifying physical units, field serialization order, clock synchronization mappings with their associated error bounds, credential validation rules, and hardware access control masks.
 
 ::: {.column-margin .margin-pointer}
 ↪ **Byte layout:** The operator payload's and the authority record's fields, types, and offsets are given in @sec-appendix-systems-wire-authority.
@@ -2307,14 +2305,14 @@ These authority rules turn the event log into a checkable contract. The same syn
 ### Causal masking and recovery eligibility {#sec-intervention-recovery-eligibility}
 
 If a training pipeline feeds an entire rescued episode into behavioral cloning without filtering, the policy learns to imitate the autonomous drift that caused the near-miss, the enforcer's synthetic blend spline, and the operator's initial startled oscillations. The curation rules of @sec-data-intervention-recovery prevent that contamination by deciding which logged samples may train a policy: drift commands are quarantined, drift states are relabeled only by an automated expert, and only stabilized, reviewed recovery is admitted. Each rule keys on a timestamp that the authority record supplies, so a logging system that records intervention episodes for downstream policy retraining must preserve controller ownership, target meaning, and declared sample eligibility. This chapter's conservative direct-imitation policy applies **causal intervention masking**\index{Causal intervention masking} to that record. Its optimization objective over recorded trajectories is formulated as:
-$$\MaskedImitationLoss(\ModelParameters) = \mathbb{E}_{(\MechanicalPlantState, \ImitationTargetCommand, \CausalInterventionMask) \sim \MaskedImitationDataset} \left[ \sum_{k=0}^{\BehaviorCloningHorizon} \CausalInterventionMask(\ControlSampleIndex) \cdot \PerSampleLoss\left(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex)\right) \right]$$ {#eq-intervention-causal-masking-loss}
+$$\MaskedImitationLoss(\ModelParameters) = \mathbb{E}_{(\MechanicalPlantState, \ImitationTargetCommand, \CausalInterventionMask) \sim \MaskedImitationDataset} \left[ \sum_{k=0}^{\BehaviorCloningHorizon-1} \CausalInterventionMask(\ControlSampleIndex) \cdot \PerSampleLoss\left(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex)\right) \right]$$ {#eq-intervention-causal-masking-loss}
 where $\PerSampleLoss(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex))$ denotes the policy prediction loss (such as mean squared error across action chunks or score-matching denoising loss for diffusion policies), $\CausalInterventionMask(\ControlSampleIndex) \in \{0, 1\}$ is a binary causal mask, and $\ImitationTargetCommand(\ControlSampleIndex)$ is the supervised training target, each evaluated at that sample's logged hardware timestamp.
 
 The supervision target carries its own symbol because the command admitted and dispatched to the hardware ($\CertifiedControlAction$ of the evidence tuple) is not automatically the training signal. Every logged state keeps its chronological position in $\MaskedImitationDataset$, while its target $\ImitationTargetCommand(\TimeInstant)$ and mask $\CausalInterventionMask(\TimeInstant)$ depend on the physical regime of the recording interval, chosen from the logged fields or supplied by an expert as the interval list below states. Deterministic authority transitions stamped by the safety microcontroller establish controller ownership, while empirical stabilization criteria, task-validity checks, and the availability of expert labels determine which samples receive $\CausalInterventionMask(\TimeInstant) = 1$.
 
 ```{python}
-#| label: calc-intervention-learning-evidence
 #| echo: false
+#| label: calc-intervention-learning-evidence
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2340,7 +2338,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionLearningEvidence:
     """Published interval lengths against the machine's takeover and window."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Liu et al., RSS 2023 (Sirius), Sec. IV-D: pre-intervention class of
     # l = 15 robot actions, matching an observed operator reaction time of 2 s.
     sirius_actions = 15  # category: sourced
@@ -2352,16 +2350,16 @@ class InterventionLearningEvidence:
     t_ool = AISLE.t_takeover_out_of_loop  # category: derived (sourced)
     t_pre = AISLE.pre_trigger_window  # category: derived
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_ool_over_sirius = (t_ool / sirius_window).to("").magnitude
     merat_over_pre = (merat_lo / t_pre).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_ool_over_sirius - 2.23) < 0.01, f"design takeover over Sirius window: {t_ool_over_sirius}")
     check(abs(merat_over_pre - 7.0) < 1e-9, f"stabilization over pre-trigger window: {merat_over_pre}")
     check(t_ool > sirius_window, "The design takeover must outlast the fixed window.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sirius_actions_str = fmt_count(sirius_actions, precision=0)
     sirius_window_str = fmt_latency(sirius_window, unit=second, precision=0)
     t_ool_over_sirius_mult_str = fmt_multiple(t_ool_over_sirius, precision=1)
@@ -2380,7 +2378,7 @@ A supervisory intervention does not occur as a single monolithic demonstration. 
 
 1. **Compounding policy drift ($\DivergenceInstant \le \TimeInstant < \CommitmentInstant$)**: The autonomous policy $\Policy$ drifts away from the expert state distribution, accumulating compounding errors while the human supervisor perceives the anomaly, orients, and decides to intervene (the pre-commit latency modeled in @eq-intervention-reaction-floor).
    - *Masking policy*: The autonomous proposals $\NominalControlCommand(\TimeInstant)$ executed during this drift are quarantined from training targets. Without an external expert label, the system sets $\CausalInterventionMask(\TimeInstant) = 0$.
-   - *Relabeling*: The *learner-visited states* $\MechanicalPlantState(\TimeInstant)$ remain in the log for the corrective aggregation of @sec-data-intervention-recovery, whose relabeling rule accepts only an automated expert's labels. A drift state therefore enters training with $\CausalInterventionMask(\TimeInstant) = 1$ and target $\ImitationTargetCommand(\TimeInstant) = \OptimalPolicy(\MechanicalPlantState_t)$ only when such an expert, for example an omniscient trajectory planner with privileged simulation state, supplies the correction.
+   - *Relabeling*: The *learner-visited states* $\MechanicalPlantState(\TimeInstant)$ remain in the log for the corrective aggregation of @sec-data-intervention-recovery, whose relabeling rule accepts only an automated expert's labels. A drift state therefore enters training with $\CausalInterventionMask(\TimeInstant) = 1$ and target $\ImitationTargetCommand(\TimeInstant) = \OptimalPolicy(\MechanicalPlantState(\TimeInstant))$ only when such an expert, for example an omniscient trajectory planner with privileged simulation state, supplies the correction.
 2. **Atomic handover and enforcer blend ($\CommitmentInstant \le \TimeInstant < \CommitmentInstant + \BlendingTransitionWindow$)**: The safety microcontroller latches the channel endpoints and computes a $\TwiceDifferentiableClass$ continuous smoothstep trajectory between controllers.
    - *Masking policy*: The system sets $\CausalInterventionMask(\TimeInstant) = 0$ unconditionally. Dispatched setpoints $\ControlCommand(\TimeInstant)$ during this window are synthetic interpolation splines generated by the enforcer's deterministic quintic polynomial profile. Because they reflect neither learned neural policy intent nor human cognitive demonstration, training on this interval would condition the network to emit open-loop kinematic ramps detached from environmental feedback.
 3. **Operator re-orientation and hunting ($\CommitmentInstant + \BlendingTransitionWindow \le \TimeInstant < \OperatorStabilizationInstant$)**: Upon receiving the active manual lease ($\ManualLease$), the operator experiences neuromuscular latency, visual parallax, and control re-orientation, producing high-jerk, oscillatory corrections while regaining situational awareness.
@@ -2431,15 +2429,14 @@ The authority record is useful twice, once to an investigator and once to a lear
 Flipping a bit in an authority register does not complete a safe supervisory handover\index{Handover!authority register}. A real-time physical AI system must preserve its dynamic stopping margin\index{Safety!stopping margin} and protective enforcement functions\index{Enforcement!transfer boundaries} throughout every stage of transfer. In addition, downstream imitation learning pipelines cannot treat intervention logs as unblemished expert recoveries\index{Imitation learning!expert recovery} without explicit causal filtering. When systems fail in deployment, the breakdown almost always traces back to one of four subtle architectural traps.
 
 ```{python}
-#| label: calc-intervention-fixed-window-pitfall
 #| echo: false
+#| label: calc-intervention-fixed-window-pitfall
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ONE FIXED ACKNOWLEDGMENT WINDOW AT TWO SPEEDS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-intervention-fallacies-pitfalls, the fixed-timeout pitfall.
-# │
 # │ Goal:    Show that one configured window fits at the crawl and overruns at
 # │          the aisle speed.
 # │ Show:    Travel during the window and the complete-budget overrun at
@@ -2458,7 +2455,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionFixedWindowPitfall:
     """A configured acknowledgment window judged against the budget at two speeds."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     at_aisle = Scenarios.WarehouseFixedWindowAtAisleSpeed  # the 500 ms window waited out at the aisle speed
     at_crawl = Scenarios.WarehouseFixedWindowAtCrawl  # the same window at the crawl
     v = at_aisle.speed  # category: chosen
@@ -2466,7 +2463,7 @@ class InterventionFixedWindowPitfall:
     d_clear = AISLE.d_clear  # category: illustrative
     window = InterventionTimeoutBudget.config  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fast, slow = at_aisle.result, at_crawl.result
     budget = fast.machine.required_distance.to(millimeter)
     budget_da = fast.machine_with_dispatch.required_distance.to(millimeter)
@@ -2479,7 +2476,7 @@ class InterventionFixedWindowPitfall:
     d_stop = fast.with_takeover_and_dispatch.required_distance.to(millimeter)
     d_stop_crawl = slow.with_takeover_and_dispatch.required_distance.to(millimeter)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(budget.magnitude - 968.99) < 5e-3, f"partial budget at the aisle speed: {budget}")
     check(abs(budget_da.magnitude - 1051.30) < 5e-3, f"complete budget at the aisle speed: {budget_da}")
     check(abs((at_aisle.takeover - window).to(millisecond).magnitude) < 1e-12, "The waited window is the configured ceiling.")
@@ -2497,10 +2494,13 @@ class InterventionFixedWindowPitfall:
         round(window.to(millisecond).magnitude) == 500 and round(d_clear.to(millimeter).magnitude) == 1100, "window and clear distance in the fig-alt"
     )
     check(abs(v_crawl.to(meter / second).magnitude - 0.15) < 1e-9, f"crawl speed in the fig-alt: {v_crawl}")
-    check(overrun.magnitude > 0, "The window must overrun the clear distance at the aisle speed.")
+    check(
+        abs((d_stop - d_clear - overrun).to(millimeter).magnitude) < 1e-6,
+        "The overrun is the window stop beyond the clear distance at the aisle speed.",
+    )
     check(t_latest_crawl > window, "The same window must leave positive margin at the crawl.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     v_crawl_str = fmt_velocity(v_crawl, unit=meter / second, precision=2)
     window_str = fmt_latency(window, unit=millisecond, precision=0)
@@ -2543,8 +2543,8 @@ In addition, manual intervention must operate under strictly bounded, perishable
 :::
 
 ```{python}
-#| label: calc-intervention-verifier-flood-pitfall
 #| echo: false
+#| label: calc-intervention-verifier-flood-pitfall
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2574,12 +2574,12 @@ from mlsysim.fmt import fmt_int, fmt_latency, fmt_count, check
 class InterventionVerifierFloodPitfall:
     """Forged takeover packets that delay a genuine veto past T_latest."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     t_verify = InterventionAuthBudget.t_sig  # category: derived (sourced cycles / MCU clock)
     t_mac = InterventionAuthBudget.t_mac  # category: derived
     t_latest = InterventionTimeoutBudget.t_latest  # category: derived
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     flood = Scenarios.WarehouseRemoteCommandAuthentication.result
     # Fewest forged packets n with (n + 1) * t_verify > t_latest.
     n_forged = flood.forged_to_miss
@@ -2590,7 +2590,7 @@ class InterventionVerifierFloodPitfall:
     # The same count once the allocated Delta_da of @sec-placement-dispatch-admission is charged.
     n_forged_da = flood.forged_to_miss_after_admission
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_forged == 55, f"forged packets that push the veto past T_latest: {n_forged}")
     check(t_admit > t_latest, "The queued forgeries must push the veto past T_latest.")
     check(n_forged * t_verify <= t_latest, "One fewer forgery must still let the veto fit.")
@@ -2602,7 +2602,7 @@ class InterventionVerifierFloodPitfall:
     check(n_forged_da == 20, f"forged packets once Delta_da is charged: {n_forged_da}")
     check(abs((flood.verify_time - t_verify).to(millisecond).magnitude) < 1e-12, "The flood prices the same verification as the authentication cell.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_verify_str = fmt_latency(t_verify, unit=millisecond, precision=1)
     t_latest_str = fmt_latency(t_latest, unit=millisecond, precision=2)
     t_admit_str = fmt_latency(t_admit, unit=millisecond, precision=2)
@@ -2619,7 +2619,7 @@ class InterventionVerifierFloodPitfall:
 
 Cryptographic authentication guarantees message authenticity and integrity, but it introduces an asymmetric computation cost that an adversary or a misbehaving transceiver can exploit to starve real-time processing. Suppose an admission controller validates incoming signed remote takeover requests (@sec-intervention-authenticating-intervention) using an embedded microcontroller that requires `{python} InterventionVerifierFloodPitfall.t_verify_str` to verify each Ed25519 digital signature\index{Authentication!signature verification}. Malformed inputs may be rejected cheaply, but well-formed invalid signatures can still reach the expensive verification path. The following queue model charges every such request the stated verification time.
 
-If a malfunctioning or compromised device on the network link\index{Network!availability} floods the interface with bogus signed `manual_drive` packets, a burst of as few as `{python} InterventionVerifierFloodPitfall.n_forged_str` forged requests queued ahead of a critical `veto_path` message from a remote supervisor delays its verification to `{python} InterventionVerifierFloodPitfall.t_admit_str`. At aisle speed, this delay exceeds the fallback deadline $\FallbackDeadline$ of `{python} InterventionVerifierFloodPitfall.t_latest_str`. When charging the allocated downstream admission delay $\DispatchAdmissionInterval$, the usable admission margin shrinks to `{python} InterventionVerifierFloodPitfall.left_da_str`, meaning a burst of just `{python} InterventionVerifierFloodPitfall.n_forged_da_str` forged packets queued ahead of the veto suffices to cause a deadline violation. Preventing that backlog from draining once formed requires sustaining an injection rate of at least `{python} InterventionVerifierFloodPitfall.arrival_rate_str` packets per second (exceeding the serial verifier's service rate), a trivial load for even a low-bandwidth industrial wireless channel.
+If a malfunctioning or compromised device on the network link\index{Network!availability} floods the interface with bogus signed `manual_drive` packets, a burst of as few as `{python} InterventionVerifierFloodPitfall.n_forged_str` forged requests queued ahead of a critical `veto_path` message from a remote supervisor delays its verification to `{python} InterventionVerifierFloodPitfall.t_admit_str`. At aisle speed, this delay exceeds the fallback deadline $\FallbackDeadline$ of `{python} InterventionVerifierFloodPitfall.t_latest_str`. When charging the allocated downstream admission delay $\DispatchAdmissionInterval$, the usable admission margin shrinks to `{python} InterventionVerifierFloodPitfall.left_da_str`, meaning a burst of just `{python} InterventionVerifierFloodPitfall.n_forged_da_str` forged packets queued ahead of the veto suffices to cause a deadline violation. Preventing that backlog from draining once formed requires sustaining an injection rate of at least `{python} InterventionVerifierFloodPitfall.arrival_rate_str` packets per second (exceeding the serial verifier's service rate), a load well within the capacity of an ordinary warehouse wireless network.
 
 Substituting symmetric MACs shifts the computational bottleneck to the network transceiver without eliminating the underlying vulnerability. Validating a MAC requires far fewer cycles, so roughly `{python} InterventionVerifierFloodPitfall.n_forged_mac_str` forged frames within the same window are needed to induce a miss, yet the queue remains susceptible to line-rate saturating traffic. The robot's independently wired protective stops and hardware lease timers must never share queues with network ingress. Those local safety channels must remain fully operational even when the cryptographic verifier is saturated. To protect real-time responsiveness, the ingestion pipeline must deploy hardware mailbox filters and per-source rate limiters\index{Network!rate limiting} ahead of the verification queue, and safety qualification tests must evaluate worst-case intervention latency under full adversarial packet inundation.
 
@@ -2648,8 +2648,8 @@ The methods in @tbl-14-intervention-learning require attribution of who generate
 ## Summary {#sec-intervention-summary}
 
 ```{python}
-#| label: calc-intervention-summary-waiting
 #| echo: false
+#| label: calc-intervention-summary-waiting
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2676,7 +2676,7 @@ AISLE = Embodied.Scenario.WarehouseAisle
 class InterventionSummaryWaiting:
     """Spare stopping margin spent as waiting time, and the takeover speeds it forces."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     in_loop = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed
     out_of_loop = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed
     v = in_loop.speed  # category: chosen
@@ -2686,13 +2686,13 @@ class InterventionSummaryWaiting:
     v_ool = AISLE.v_takeover_out_of_loop  # category: chosen
     t_latest_in = InterventionTimeoutBudget.t_latest_in  # category: derived
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     spare = in_loop.result.machine.spare.to(millimeter)
     t_latest = in_loop.result.deadline.to(millisecond)
     ceil_in = in_loop.result.with_takeover.speed_ceiling.to(meter / second)
     ceil_ool = out_of_loop.result.with_takeover.speed_ceiling.to(meter / second)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(spare.magnitude - 131.01) < 5e-3, f"spare margin at the aisle speed: {spare}")
     check(abs(t_latest.magnitude - 100.775) < 5e-3, f"T_latest at the aisle speed: {t_latest}")
     check(abs(ceil_in.magnitude - 0.8362) < 5e-5, f"in-loop takeover ceiling: {ceil_in}")
@@ -2700,7 +2700,7 @@ class InterventionSummaryWaiting:
     check(v_in < ceil_in and v_ool < ceil_ool, "The chosen request speeds must sit under their ceilings.")
     check(abs(t_latest_in.magnitude - 751.608) < 5e-3, f"T_latest at the in-loop slow-down: {t_latest_in}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     spare_str = fmt_length(spare, unit=millimeter, precision=1)
     t_latest_str = fmt_latency(t_latest, unit=millisecond, precision=1)
@@ -2729,15 +2729,15 @@ The authority record turns every handover into evidence. It binds the sealed sta
 | $\SpeedBound = \CredibleBrakingDeceleration\bigl[\sqrt{\FullSpeedTravelTime^2 + 2(\ClearDistance-\FixedClearanceAllowance)/\CredibleBrakingDeceleration} - \FullSpeedTravelTime\bigr]$                                                                | The highest speed at which a takeover with delay $\SupervisoryTakeoverLatency$ may be requested | @eq-intervention-speed-ceiling                                        |
 | $\TimeInstant - \LeaseRefreshInstant < \ChunkLease$ or $\ManualLease$                                                                                                                                                                                 | Whether a proposer still holds authority; expiry invokes the validated local response           | @eq-intervention-lease-age                                            |
 | $\BumplessTransferBlend(\BumplessTransferProgress) = 10\BumplessTransferProgress^3 - 15\BumplessTransferProgress^4 + 6\BumplessTransferProgress^5$ with $\BlendingTransitionWindow \ge 1.875\,\lVert \FiniteChange \ControlCommand \rVert/\JerkLimit$ | The minimum window within the fixed-endpoint quintic family under the stated rate ceiling       | @eq-intervention-quintic-smoothstep and @eq-intervention-blend-window |
-| $\LossFunction = \mathbb{E}\bigl[\sum_k \CausalInterventionMask(\ControlSampleIndex)\,\PerSampleLoss(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex))\bigr]$                                                           | Which logged samples train the next policy, and with which target                               | @eq-intervention-causal-masking-loss                                  |
+| $\MaskedImitationLoss(\ModelParameters) = \mathbb{E}\bigl[\sum_k \CausalInterventionMask(\ControlSampleIndex)\,\PerSampleLoss(\Policy(\MechanicalPlantState_k), \ImitationTargetCommand(\ControlSampleIndex))\bigr]$                                  | Which logged samples train the next policy, and with which target                               | @eq-intervention-causal-masking-loss                                  |
 
 : **Key equations of supervisory intervention**: Each equation fixes one quantity a takeover design must declare. The kinematic relations assume the jerk-limited resident stop and a constant speed while the machine waits; the ceiling's closed form holds only above $\CredibleBrakingDeceleration^2/\JerkLimit$. The delays inside them must be measured on the site's operators, console, and link. {#tbl-14-key-equations tbl-colwidths="[44,40,16]"}
 
 ::: {.callout-takeaways title="Supervisory intervention and authority bounds"}
 * **State-dependent fallback and monotonic leases:** Bind each proposer to an explicit, mode-specific lease and stopping reserve. Lease expiry invokes the validated local fallback response appropriate for the current physical state, along with the sensing, drive energy, braking, and holding premises required to execute it safely. For manual teleoperation, the reference design chooses a `{python} InterventionTimeoutBudget.manual_lease_str` lease, bounded from below by heartbeat loss and jitter and from above by the clearance its extra travel over the chunk lease consumes after the takeover.
 * **Clearance governs waiting:** A takeover delay is travel before braking, so its allowance comes from the stopping budget, not from a configured timer. The subtotal before dispatch-to-admission travel allows `{python} InterventionSummaryWaiting.t_latest_str` of waiting at the aisle speed, `{python} InterventionAdmissionAllocation.left_aisle_str` once the `{python} InterventionAdmissionAllocation.delta_da_str` admission allocation is charged, and `{python} InterventionSummaryWaiting.t_latest_in_str` at the `{python} InterventionSummaryWaiting.v_in_str` slow-down, which still leaves `{python} InterventionAdmissionAllocation.left_in_da_str` after an in-loop takeover and the charge. Price human responses at design percentiles, not averages. On the complete budget, the `{python} InterventionSummaryWaiting.t_in_str` in-loop design response caps the request speed at `{python} InterventionAdmissionAllocation.ceil_in_da_str` and the `{python} InterventionSummaryWaiting.t_ool_str` out-of-loop response caps it at `{python} InterventionAdmissionAllocation.ceil_ool_da_str`. Dispatch the fallback at the earliest of the protocol, lease, evidence, and clearance deadlines, and stop before handing an unexpected hazard to an out-of-loop operator.
-* **Single-writer actuator ownership:** Explicit source arbitration and exclusive enforcer command ownership eliminate conflicting actuator writes; low-level bus arbitration alone cannot establish safety authority. Every request, commit, and confirmation message must explicitly declare its channel mask. A partial transfer, such as reassigning arm control while the base keeps navigating autonomously, is admissible only while the console annunciates the untransferred channel's owner; otherwise that channel holds. A four-phase protocol (Request, Acknowledge, Commit, Confirm) transitions authority deterministically. The commit transition revokes the autonomous policy token on the designated channels and latches its last admitted command. No proposer holds the proposal token during `BLEND`, while the enforcer owns the command; the arbiter grants the token to the operator only after the profile completes, and the enforcer then checks human proposals against the same physical envelopes as the policy's.
-* **Smooth command blending and haptic passivity:** A fixed-endpoint $\TwiceDifferentiableClass$ acceleration profile bounds peak jerk during authority transitions, and its additional stopping displacement must be reserved in the braking envelope. If the system incorporates bilateral force reflection, the console feedback loop requires its own passivity and stability argument evaluated under realistic network latency, packet loss, and actuator dynamics.
+* **Single-writer actuator ownership:** Explicit source arbitration and exclusive enforcer command ownership eliminate conflicting actuator writes; low-level bus arbitration alone cannot establish safety authority. Every request, acknowledgment, commit, and confirmation message must explicitly declare its channel mask. A partial transfer, such as reassigning arm control while the base keeps navigating autonomously, is admissible only while the console annunciates the untransferred channel's owner; otherwise that channel holds. A four-phase protocol (Request, Acknowledge, Commit, Confirm) transitions authority deterministically. The commit transition revokes the autonomous policy token on the designated channels and latches its last admitted command. No proposer holds the proposal token during `BLEND`, while the enforcer owns the command; the arbiter grants the token to the operator only after the profile completes, and the enforcer then checks human proposals against the same physical envelopes as the policy's.
+* **Smooth command blending:** A fixed-endpoint $\TwiceDifferentiableClass$ acceleration profile bounds peak jerk during authority transitions, and its additional stopping displacement must be reserved in the braking envelope. If the system incorporates bilateral force reflection, the console feedback loop requires its own passivity and stability argument evaluated under realistic network latency, packet loss, and actuator dynamics.
 * **Independent stopping paths:** Dedicated, hardwired protective circuits execute risk-assessed mechanical and electrical stops independent of software. Network-delivered commands undergo cryptographic admission checks: corrupted or unauthenticated packets are dropped at ingress, whereas a failure to refresh a valid lease triggers an autonomous local fallback.
 * **Causal data attribution:** Training on intervention logs requires preserving controller provenance and declaring target and eligibility rules. This chapter's conservative direct-imitation mask $\CausalInterventionMask(\TimeInstant)$ (@eq-intervention-causal-masking-loss) preserves learner-visited drift states for failure analysis and automated relabeling, zeros out synthetic enforcer blending splines ($\BlendingTransitionWindow$) and initial operator hunting, and admits only validated, stabilized human recovery as post-takeover demonstration targets. Other objectives may retain or weight early corrections differently (@tbl-14-intervention-learning).
 * **Authority as auditable evidence:** The authority record logs per-tick evidence tuples $\langle \MicrocontrollerClockTime, \RecordedAuthorityState, \MechanicalPlantState, \NominalControlCommand, \CertifiedControlAction, \JointTorque, \text{ID}_{\text{operator}}, \RemainingExecutionLease\rangle$ into tamper-evident cryptographic hash chains, treating a missing entry as an explicit fault rather than an implied pass. The manifest's four authority rules serve as primary test targets for verification fault injection; their passing logs, anchored by the authority record, are the evidence the release argument needs before it may admit remote takeover.
@@ -2765,7 +2765,7 @@ Six works trace this lineage from the ironies of automation to learning from int
 - @sheridan1992telerobotics provides the definitive monograph uniting supervisory control, teleoperation architectures, and the dynamics of delayed human-in-the-loop systems.
 - @sarter1995mode identifies the cognitive mechanics of mode awareness breakdowns in complex cockpits, illustrating the failure modes that per-channel masks and state announcements mitigate in @sec-intervention-failure-modes.
 - @parasuraman2000model establishes the multi-dimensional taxonomy of automation across acquisition, analysis, decision, and action, providing the conceptual architecture behind channel-by-channel capability matrices.
-- @anderson1989bilateral develops a passive communication-channel construction for delayed bilateral teleoperation, forming the analytical basis for @sec-intervention-haptic-passivity. Its closed-loop stability argument depends on the specified channel terminations and control architecture.
+- @anderson1989bilateral develops a passive communication-channel construction for delayed bilateral teleoperation, forming the analytical basis for the passivity condition in @sec-appendix-control-passivity. Its closed-loop stability argument depends on the specified channel terminations and control architecture.
 - @ross2011reduction introduces the DAgger algorithm and demonstrates that imitation learners must be trained against corrections collected on their own visited state distributions, explaining why the authority record must capture policy drift intervals and takeover boundaries.
 
 ::: {.callout-chapter-connection title="From authority revocation to verification"}

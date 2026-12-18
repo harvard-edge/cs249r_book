@@ -36,9 +36,9 @@ def audit_main(
     output: Optional[str] = typer.Option(None, "--output", "-o", help=OUTPUT_FORMAT_HELP),
 ):
     """
-    **[Audit] Profile local hardware against the Iron Law.**
+    **Compare two registry-based performance estimates.**
 
-    Detects your local CPU/GPU and compares its theoretical capability against the hardware registry.
+    Detects the local accelerator family and selects a reference device. On an unrecognized host the reference is a Jetson Orin NX.
     """
     output_format = resolve_output_format(ctx, output, supported={"text", "json", "markdown"})
 
@@ -49,6 +49,7 @@ def audit_main(
 
         # 2. Mapping to Registry
         # For the audit, we'll pick a "reference" if we can't find the exact match
+        reference_selection = "device family"
         if "H100" in gpu_name:
             ref_hardware = Hardware.Cloud.H100
         elif "A100" in gpu_name:
@@ -57,13 +58,14 @@ def audit_main(
             ref_hardware = Hardware.Workstation.MacBookM3Max
         else:
             ref_hardware = Hardware.Edge.JetsonOrinNX
+            reference_selection = "fallback"
 
         # 3. Running Simulation
         model_obj = _resolve_model(workload)
         benchmark_precision = "fp16"
 
         eval_obj = SystemEvaluator.evaluate(
-            scenario_name=f"Audit: {gpu_name} running {workload}",
+            scenario_name=f"Audit: {ref_hardware.name} running {workload}",
             model_obj=model_obj,
             hardware_obj=ref_hardware,
             batch_size=1,
@@ -81,9 +83,12 @@ def audit_main(
             efficiency=0.45
         )
 
-        # Relative speed via inverse latency: 1.0 = H100 parity, 0.5 = the local
-        # device takes twice as long for the same workload.
-        ratio = h100_eval.performance.metrics['latency'] / eval_obj.performance.metrics['latency']
+        feasible = eval_obj.feasibility.status == "PASS"
+        baseline_feasible = h100_eval.feasibility.status == "PASS"
+        ratio = (h100_eval.performance.metrics["latency"] / eval_obj.performance.metrics["latency"]
+                 if feasible and baseline_feasible else None)
+        speed = f"{ratio:.2f}x" if ratio is not None else "unavailable (capacity exceeded)"
+        comparison = f"{ref_hardware.name} and H100 estimates at {benchmark_precision}"
 
         if output_format == "json":
             payload = {
@@ -95,11 +100,15 @@ def audit_main(
                     "type": gpu_type,
                 },
                 "reference_hardware": ref_hardware.name,
+                "reference_selection": reference_selection,
+                "feasible": feasible,
+                "baseline_feasible": baseline_feasible,
+                "throughput_unit": "samples/s",
                 "estimated_latency_ms": float(eval_obj.performance.metrics["latency"]),
                 "estimated_throughput": float(eval_obj.performance.metrics["throughput"]),
                 "bottleneck": eval_obj.performance.summary,
-                "h100_relative_speed": float(ratio),
-                "benchmark": f"local estimate vs H100 estimate at {benchmark_precision}",
+                "h100_relative_speed": ratio,
+                "benchmark": comparison,
             }
             print_json(payload)
             return
@@ -112,11 +121,11 @@ def audit_main(
             print(f"- **Accelerator**: {gpu_name}")
             print(f"- **Type**: {gpu_type}")
             print("\n### Theoretical Results")
-            print(f"- **Reference match**: {ref_hardware.name}")
+            print(f"- **Reference device**: {ref_hardware.name} ({reference_selection})")
             print(f"- **Estimated latency**: {eval_obj.performance.metrics['latency']:.2f} ms")
-            print(f"- **Estimated throughput**: {eval_obj.performance.metrics['throughput']:.2f} tokens/s")
+            print(f"- **Estimated throughput**: {eval_obj.performance.metrics['throughput']:.2f} samples/s")
             print(f"- **Bottleneck**: {eval_obj.performance.summary}")
-            print(f"- **H100-relative speed**: {ratio:.2f}x")
+            print(f"- **H100-relative speed**: {speed}")
             return
 
         banner("MLSys·im LOCAL HARDWARE AUDIT")
@@ -129,12 +138,12 @@ def audit_main(
 
         info("Audit Results (Theoretical)",
              Workload=workload,
-             Reference_Match=ref_hardware.name,
+             Reference_Device=f"{ref_hardware.name} ({reference_selection})",
              Est_Latency=f"{eval_obj.performance.metrics['latency']:.2f} ms",
-             Est_Throughput=f"{eval_obj.performance.metrics['throughput']:.2f} tokens/s",
+             Est_Throughput=f"{eval_obj.performance.metrics['throughput']:.2f} samples/s",
              Bottleneck=eval_obj.performance.summary)
 
         print("\n" + "-" * 44)
-        print(f"H100-relative speed: {ratio:.2f}x")
-        print(f"Benchmark: local estimate vs H100 estimate at {benchmark_precision}")
+        print(f"H100-relative speed: {speed}")
+        print(f"Comparison: {comparison}")
         print("-" * 44)

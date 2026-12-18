@@ -149,44 +149,51 @@ Neither a longer chain of thought nor a wider pool of samples tells the model wh
 Verification checks return structured outcomes: failure, pass, or inconclusive execution (such as a test timeout). A failure trace points to broken assertions or regressions, whereas a passing test confirms only that the code satisfies the exercised assertions under the tested conditions. Final task acceptance remains a separate policy decision. Running diagnostics is itself an external action that consumes CPU and memory, runs inside a sandbox, and adds wall-clock latency even inside deliberation, yet a targeted probe can still finish far faster than generating a speculative explanation (notebook \ref{nbk-03-probe-versus-generation}).
 
 ```{python}
-#| label: calc-vol3-probe-allocation
 #| echo: false
+#| label: calc-vol3-probe-allocation
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PROBE AND GENERATION ALLOWANCES (LEGO)
+# │ PROBE AND GENERATION ALLOWANCES
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-03-probe-versus-generation.
-# │ Goal: Compare a short diagnostic operation with an output allowance.
-# │ Show: Generation time and output charge, distinct from probe duration.
-# │ How: Reuse the registry weight-read allowance from Foundation Model;
-# │      exclude prefill, queueing, transport, and probe setup overhead.
+# │ Context: @nbk-03-probe-versus-generation in
+# │          @sec-vol3-test-time-compute-feedback-axis,
+# │          @sec-vol3-test-time-compute-precondition-invalidation,
+# │          @sec-vol3-test-time-compute-fallacies, and @sec-vol3-ch3-summary.
+# │ Goal:    Compare a short diagnostic operation with an output allowance.
+# │ Show:    Generation time and output charge, distinct from probe duration.
+# │ How:     Reuse the registry weight-read allowance from Foundation Model via
+# │          Scenarios.ProbeVsGeneratedExplanation; exclude prefill, queueing,
+# │          transport, and probe setup overhead.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
 class ProbeAllocation:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ProbeVsGeneratedExplanation  # 8-bit Llama-3 70B decode floor, one H100
     answer_tokens = scenario.answer_tokens  # hypothetical output length
     probe_time = scenario.probe_time  # hypothetical already-prepared test duration
     output_price = scenario.output_price  # hypothetical dollars per million output tokens
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     token_time = result.token_time
     answer_time = result.answer_time
     answer_cost = result.answer_cost
     time_ratio = result.time_ratio
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
-    check(answer_time > probe_time > 0 * second, "Positive scenario durations")
-    check(answer_cost > 0 * USD, "Output has a positive scenario charge")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        21.5 < answer_time.to(second).magnitude < 21.7 and 539 < time_ratio < 540,
+        "Prose says the explanation takes about 21.58 s, 539.5x the 40 ms probe",
+    )
+    check(abs(answer_cost.to(USD).magnitude - 0.01536) < 1e-6, "Prose gives $0.01536 in token charges")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     answer_tokens_str = fmt_int(answer_tokens)
     probe_time_str = fmt_time(probe_time, unit="ms", precision=0)
     token_time_str = fmt_time(token_time, unit="ms", precision=2)
     answer_time_str = fmt_time(answer_time, unit="s", precision=2)
-    answer_cost_str = fmt_usd(answer_cost, precision=5)
-    output_price_str = fmt_usd((output_price * Mtoken).to(USD), precision=0)
+    answer_cost_usd_str = fmt_usd(answer_cost, precision=5)
+    output_price_usd_str = fmt_usd((output_price * Mtoken).to(USD), precision=0)
     time_mult_str = fmt_multiple(time_ratio, precision=1)
 ```
 
@@ -194,9 +201,9 @@ class ProbeAllocation:
 
 **Problem**: A prepared diagnostic test takes `{python} ProbeAllocation.probe_time_str`. A proposed explanation contains `{python} ProbeAllocation.answer_tokens_str` output tokens. How long does the explanation take to generate relative to the test?
 
-**Variables**: The illustrative per-token generation time from @sec-vol3-foundation-model-per-call-work-estimate is `{python} ProbeAllocation.token_time_str`, derived from memory-bandwidth limits rather than a measured production service rate. The hypothetical output pricing is `{python} ProbeAllocation.output_price_str` per million tokens. Prompt processing, queueing, transport, test preparation, and the downstream model call that reads the test observation are excluded.
+**Variables**: The illustrative per-token generation time from @sec-vol3-foundation-model-per-call-work-estimate is `{python} ProbeAllocation.token_time_str`, derived from memory-bandwidth limits rather than a measured production service rate. The hypothetical output pricing is `{python} ProbeAllocation.output_price_usd_str` per million tokens. Prompt processing, queueing, transport, test preparation, and the downstream model call that reads the test observation are excluded.
 
-**Math**: Generating `{python} ProbeAllocation.answer_tokens_str` tokens at `{python} ProbeAllocation.token_time_str` per token requires `{python} ProbeAllocation.answer_time_str` and incurs `{python} ProbeAllocation.answer_cost_str` in token charges. Dividing this generation latency by the `{python} ProbeAllocation.probe_time_str` test run yields a factor of `{python} ProbeAllocation.time_mult_str`.
+**Math**: Generating `{python} ProbeAllocation.answer_tokens_str` tokens at `{python} ProbeAllocation.token_time_str` per token requires `{python} ProbeAllocation.answer_time_str` and incurs `{python} ProbeAllocation.answer_cost_usd_str` in token charges. Dividing this generation latency by the `{python} ProbeAllocation.probe_time_str` test run yields a factor of `{python} ProbeAllocation.time_mult_str`.
 
 **Systems insight**: When the unresolved question concerns dynamic program behavior, the probe settles it `{python} ProbeAllocation.time_mult_str` faster than the model can generate a speculative explanation of it, and only the probe's answer is an observation. Running a test is preferable whenever its preparation and execution time remain below the explanation's `{python} ProbeAllocation.answer_time_str` and its outcome cleanly separates the competing failure modes. Conversely, an inconclusive test that does not separate the hypotheses provides no diagnostic gain regardless of its speed. Failure to reproduce can still supply negative evidence when the test's sensitivity to the suspected fault is known. A sound runtime spends work on whichever operation most cheaply removes the main source of uncertainty.
 
@@ -216,7 +223,7 @@ This is the append-only growth that @eq-vol3-trajectory-resend priced across a w
 
 ### The three axes under one output ceiling {#sec-vol3-test-time-compute-common-output-ceiling}
 
-Capping generated tokens at a single number does not cap wall-clock latency, accelerator memory, or input-token billing, because depth, breadth, and feedback turn the same output ceiling into different resource loads. Runtimes therefore track four quantities across the three axes: input and output token counts, critical-path wall-clock latency, peak retained accelerator state, and external information gained. Let $\PrefillTime(\SequenceLength)$ be the time required to ingest an $\SequenceLength$-token prompt, $\PerTokenDecodeTime$ the per-token decoding step time, and $\DecodeInterval(\OutputLength)$ the total generation time for $\OutputLength$ tokens. Let $\FeedbackCheckDuration$ be the duration of the external check in feedback round $\TurnIndex$, which is also the turn index of the trajectory. With $\ExtendedDepthLength$ tokens of extended depth, $\CandidatePoolSize$ breadth candidates executed concurrently, and $\TurnHorizon$ feedback turns, the latency dimension decomposes into three critical paths:
+Capping generated tokens at a single number does not cap wall-clock latency, accelerator memory, or input-token billing, because depth, breadth, and feedback turn the same output ceiling into different resource loads. Runtimes therefore track four quantities across the three axes: input and output token counts, critical-path wall-clock latency, peak retained accelerator state, and external information gained. Let $\PrefillTime(\SequenceLength)$ be the time required to ingest an $\SequenceLength$-token prompt, $\PerTokenDecodeTime$ the per-token decoding step time, and $\DecodeInterval(\OutputLength)$ the total generation time for $\OutputLength$ tokens. Let ${\FeedbackCheckDuration}_{\TurnIndex}$ be the duration of the external check in feedback round $\TurnIndex$, which is also the turn index of the trajectory. With $\ExtendedDepthLength$ tokens of extended depth, $\CandidatePoolSize$ breadth candidates executed concurrently, and $\TurnHorizon$ feedback turns, the latency dimension decomposes into three critical paths:
 
 $$
 \begin{aligned}
@@ -226,7 +233,7 @@ $$
 \end{aligned}
 $$ {#eq-vol3-allocation-critical-path}
 
-The critical path for breadth assumes the serving cluster has enough memory and compute capacity to decode all $\CandidatePoolSize$ streams concurrently at an unchanged step time. When capacity saturates, decoding falls back into serialized waves and shifts the critical path toward the sum across candidate streams. The feedback expression, by contrast, grows from two sources: sequential check durations $\FeedbackCheckDuration$ and lengthening prompt prefill times $\PrefillTime(\SequenceLength^{(\TurnIndex)})$ as context accumulates. @Eq-vol3-allocation-critical-path covers only latency; @tbl-vol3-allocation-model sets those critical paths beside the tokens processed, the peak model state retained, and the external information acquired.
+The critical path for breadth assumes the serving cluster has enough memory and compute capacity to decode all $\CandidatePoolSize$ streams concurrently at an unchanged step time. When capacity saturates, decoding falls back into serialized waves and shifts the critical path toward the sum across candidate streams. The feedback expression, by contrast, grows from two sources: sequential check durations ${\FeedbackCheckDuration}_{\TurnIndex}$ and lengthening prompt prefill times $\PrefillTime(\SequenceLength^{(\TurnIndex)})$ as context accumulates. @Eq-vol3-allocation-critical-path covers only latency; @tbl-vol3-allocation-model sets those critical paths beside the tokens processed, the peak model state retained, and the external information acquired.
 
 | **Axis** | **Tokens processed**                                                                                        | **Critical path**                  | **Peak retained model state**                                                                  | **New information**                      |
 |:---------|:------------------------------------------------------------------------------------------------------------|:-----------------------------------|:-----------------------------------------------------------------------------------------------|:-----------------------------------------|
@@ -239,10 +246,10 @@ The critical path for breadth assumes the serving cluster has enough memory and 
 Of the three axes, only feedback brings in external information absent from the model weights and prompt, yet each axis also converts the same output cap into a different mix of input re-reads, check waits, and concurrency. Pricing the connection-pool repair under a shared 4,096-token output ceiling (notebook \ref{nbk-03-matched-budget-axes}) shows how widely their latencies and token bills diverge.
 
 ```{python}
-#| label: calc-vol3-allocation-axes
 #| echo: false
+#| label: calc-vol3-allocation-axes
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMON OUTPUT CEILING, DIFFERENT EXECUTION TOPOLOGIES (LEGO)
+# │ COMMON OUTPUT CEILING, DIFFERENT EXECUTION TOPOLOGIES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: nbk-03-matched-budget-axes.
 # │ Goal: Separate output ceilings, actual spend, and dependent elapsed time.
@@ -253,7 +260,7 @@ Of the three axes, only feedback brings in external information absent from the 
 from mlsysim import *
 
 class AllocationAxes:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.OutputCeilingThreeAllocations  # 8-bit Llama-3 70B decode floor, one H100
     prompt = scenario.prompt  # hypothetical fully serialized initial input tokens
     ceiling = scenario.ceiling  # common total generated-token ceiling
@@ -265,7 +272,7 @@ class AllocationAxes:
     price_in = scenario.input_price  # hypothetical per-million-input-token price
     price_out = scenario.output_price  # hypothetical per-million-output-token price
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     depth_input, depth_output = result.depth_input, result.depth_output
     breadth_input, breadth_output = result.breadth_input, result.breadth_output
@@ -276,7 +283,7 @@ class AllocationAxes:
     bill_ratio = result.bill_ratio
     breadth_premium = result.breadth_premium  # (N - 1) P re-read prompt tokens
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(depth_output == breadth_output == ceiling, "Depth and breadth exhaust ceiling")
     check(feedback_output < ceiling, "Feedback uses less than the output ceiling")
     check(feedback_input == 16_380, "Append-only feedback input accounting")
@@ -284,7 +291,7 @@ class AllocationAxes:
     check(breadth_premium == (candidates - 1) * prompt, "Breadth premium is the re-read prompt")
     check(bill_ratio > 1 and path_ratio > 1, "Breadth buys path length with bill")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
     ceiling_str = fmt_int(ceiling)
     candidates_str = fmt_int(candidates)
@@ -292,8 +299,8 @@ class AllocationAxes:
     rounds_str = fmt_int(rounds)
     report_str = fmt_int(report)
     check_time_str = fmt_time(check_time, unit="s", precision=1)
-    price_in_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
-    price_out_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
+    price_in_usd_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
+    price_out_usd_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
     depth_input_str = fmt_int(depth_input)
     depth_output_str = fmt_int(depth_output)
     breadth_input_str = fmt_int(breadth_input)
@@ -303,9 +310,9 @@ class AllocationAxes:
     depth_time_str = fmt_time(depth_time, unit="s", precision=2)
     breadth_time_str = fmt_time(breadth_time, unit="s", precision=2)
     feedback_time_str = fmt_time(feedback_time, unit="s", precision=2)
-    depth_cost_str = fmt_usd(depth_cost, precision=5)
-    breadth_cost_str = fmt_usd(breadth_cost, precision=5)
-    feedback_cost_str = fmt_usd(feedback_cost, precision=5)
+    depth_cost_usd_str = fmt_usd(depth_cost, precision=5)
+    breadth_cost_usd_str = fmt_usd(breadth_cost, precision=5)
+    feedback_cost_usd_str = fmt_usd(feedback_cost, precision=5)
     path_mult_str = fmt_multiple(path_ratio, precision=0)
     bill_mult_str = fmt_multiple(bill_ratio, precision=1)
     breadth_premium_str = fmt_int(breadth_premium)
@@ -315,18 +322,18 @@ class AllocationAxes:
 
 **Problem**: A repair request starts with `{python} AllocationAxes.prompt_str` input tokens and a common ceiling of `{python} AllocationAxes.ceiling_str` generated tokens. How do depth, breadth, and feedback spend that allowance?
 
-**Variables**: Reuse the illustrative per-token generation time from the preceding example. Breadth has capacity for `{python} AllocationAxes.candidates_str` concurrent streams at that same rate. Each short candidate uses `{python} AllocationAxes.candidate_tokens_str` generated tokens. Feedback uses `{python} AllocationAxes.rounds_str` turns, each followed by a `{python} AllocationAxes.check_time_str` check returning `{python} AllocationAxes.report_str` tokens. Later feedback requests append earlier candidates and reports. Hypothetical prices are `{python} AllocationAxes.price_in_str` per million input tokens and `{python} AllocationAxes.price_out_str` per million output tokens, without cache discounts, so each breadth stream is billed for its own copy of the prompt (unlike the shared-prefix row of @tbl-vol3-allocation-model). Generation times omit prefill, queueing, and transport; the feedback time additionally includes its checks. The bill counts model tokens only, and @tbl-vol3-allocation-tradeoffs tallies each allocation's tokens, time, and bill side by side.
+**Variables**: Reuse the illustrative per-token generation time from the preceding example. Breadth has capacity for `{python} AllocationAxes.candidates_str` concurrent streams at that same rate. Each short candidate uses `{python} AllocationAxes.candidate_tokens_str` generated tokens. Feedback uses `{python} AllocationAxes.rounds_str` turns, each followed by a `{python} AllocationAxes.check_time_str` check returning `{python} AllocationAxes.report_str` tokens. Later feedback requests append earlier candidates and reports. Hypothetical prices are `{python} AllocationAxes.price_in_usd_str` per million input tokens and `{python} AllocationAxes.price_out_usd_str` per million output tokens, without cache discounts, so each breadth stream is billed for its own copy of the prompt (unlike the shared-prefix row of @tbl-vol3-allocation-model). Generation times omit prefill, queueing, and transport; the feedback time additionally includes its checks. The bill counts model tokens only, and @tbl-vol3-allocation-tradeoffs tallies each allocation's tokens, time, and bill side by side.
 
-| Allocation |                                 Input tokens |                                 Output tokens |              Generation and included checks |                            Model-token bill |
-|:-----------|---------------------------------------------:|----------------------------------------------:|--------------------------------------------:|--------------------------------------------:|
-| Depth      |    `{python} AllocationAxes.depth_input_str` |    `{python} AllocationAxes.depth_output_str` |    `{python} AllocationAxes.depth_time_str` |    `{python} AllocationAxes.depth_cost_str` |
-| Breadth    |  `{python} AllocationAxes.breadth_input_str` |  `{python} AllocationAxes.breadth_output_str` |  `{python} AllocationAxes.breadth_time_str` |  `{python} AllocationAxes.breadth_cost_str` |
-| Feedback   | `{python} AllocationAxes.feedback_input_str` | `{python} AllocationAxes.feedback_output_str` | `{python} AllocationAxes.feedback_time_str` | `{python} AllocationAxes.feedback_cost_str` |
+| Allocation |                                 Input tokens |                                 Output tokens |              Generation and included checks |                                Model-token bill |
+|:-----------|---------------------------------------------:|----------------------------------------------:|--------------------------------------------:|------------------------------------------------:|
+| Depth      |    `{python} AllocationAxes.depth_input_str` |    `{python} AllocationAxes.depth_output_str` |    `{python} AllocationAxes.depth_time_str` |    `{python} AllocationAxes.depth_cost_usd_str` |
+| Breadth    |  `{python} AllocationAxes.breadth_input_str` |  `{python} AllocationAxes.breadth_output_str` |  `{python} AllocationAxes.breadth_time_str` |  `{python} AllocationAxes.breadth_cost_usd_str` |
+| Feedback   | `{python} AllocationAxes.feedback_input_str` | `{python} AllocationAxes.feedback_output_str` | `{python} AllocationAxes.feedback_time_str` | `{python} AllocationAxes.feedback_cost_usd_str` |
 : **Allocation accounting under a common output ceiling**: Equal ceilings produce unequal spend. Allowances omit prefill, queueing, selection, and tool charges. {#tbl-vol3-allocation-tradeoffs}
 
 **Math**: In @tbl-vol3-allocation-tradeoffs, depth generates all `{python} AllocationAxes.ceiling_str` tokens along a single path. Breadth generates `{python} AllocationAxes.candidate_tokens_str` tokens on each of `{python} AllocationAxes.candidates_str` concurrent paths, shortening the critical path by `{python} AllocationAxes.path_mult_str`. However, reading the prompt `{python} AllocationAxes.candidates_str` times across unshared streams adds `{python} AllocationAxes.breadth_premium_str` input tokens, multiplying its billing cost to `{python} AllocationAxes.bill_mult_str` that of depth. Feedback accumulates input context over $\TurnHorizon$ turns according to $\TurnHorizon\,\BasePromptLength + (\OutputLength + \lvert \TrajectoryObservation\rvert)\,\TurnHorizon(\TurnHorizon-1)/2$, reaching `{python} AllocationAxes.feedback_input_str` tokens at $\TurnHorizon =$ `{python} AllocationAxes.rounds_str` because each successive round re-reads all prior candidates and observation reports.
 
-**Systems insight**: Breadth trades money for lower wall-clock latency, and its entire billing premium comes from the $(\CandidatePoolSize-1)\SequenceLength$ re-read prompt tokens. The governing ratio is prompt length relative to generated output: a large repository context makes breadth's input bill grow steeply with both $\CandidatePoolSize$ and $\SequenceLength$, whereas a short prompt or a shared prefix cache removes most of that surcharge. Feedback lands between depth and breadth in both latency and billing while remaining the only axis that acquires new runtime observations. Because this accounting leaves out pass rates, it prices the work rather than the quality of the result.
+**Systems insight**: Breadth trades money for lower wall-clock latency, and its entire billing premium comes from the $(\CandidatePoolSize-1)\SequenceLength$ re-read prompt tokens. The governing ratio is prompt length relative to generated output: a large repository context makes breadth's input bill grow steeply with both $\CandidatePoolSize$ and $\SequenceLength$, whereas a short prompt limits that surcharge. Sharing a cached prefix saves prefill work, but it lowers the bill only if the provider discounts reused tokens. Feedback lands between depth and breadth in both latency and billing while remaining the only axis that acquires new runtime observations. Because this accounting leaves out pass rates, it prices the work rather than the quality of the result.
 
 :::
 
@@ -348,7 +355,7 @@ Models trained with verifiable rewards also spend output allowances differently 
 
 **Scenario**: @snell2024scaling evaluated strategies for spending a fixed test-time compute budget across reasoning benchmarks, comparing sequential revision of a single candidate against parallel breadth sampling and search guided by learned process verifiers (@sec-vol3-test-time-compute-verification). The study grouped benchmark problems into difficulty tiers by the base model's single-shot success rate.
 
-**Diagnosis**: On easier problems, sequential revision used the budget most effectively, fixing minor mistakes without the overhead of parallel sampling. On moderately difficult problems, hybrid strategies combining parallel exploration with verifier-guided search reached higher accuracy. On the hardest problems, scaling test-time compute hit diminishing returns across all axes. At matched total FLOPs, a well-chosen test-time allocation let a smaller model beat a model 14 times larger whenever the smaller model had a nonzero base success rate. When base success sat near zero, spending FLOPs on a larger base model beat exhausting tokens on parallel rollouts.
+**Diagnosis**: On easier problems, sequential revision used the budget most effectively, fixing minor mistakes without the overhead of parallel sampling. On moderately difficult problems, hybrid strategies combining parallel exploration with verifier-guided search reached higher accuracy. On the hardest problems, scaling test-time compute hit diminishing returns across all axes. At matched total FLOPs, counting pretraining and inference together, a well-chosen test-time allocation let a smaller model beat a model 14 times larger on problems where the smaller model already had a nontrivial base success rate and inference demand was small relative to pretraining. When base success sat near zero, spending FLOPs on a larger base model beat exhausting tokens on parallel rollouts.
 
 **Systems lesson**: With the supplied prompt held fixed, extra reasoning and sampling can surface capabilities the model already has, but they cannot supply missing runtime facts. Feedback can bring new observations into the next call, though their value still depends on the check's coverage and the model's ability to use them. Runtimes should route budgets by estimated difficulty: spend a small budget or a single call on straightforward tasks, use parallel search and feedback on moderately hard tasks, and escalate near-zero-yield requests to a stronger model or a human operator instead of burning tokens on unguided sampling.
 
@@ -424,7 +431,7 @@ The hypothetical repair pool in @tbl-vol3-candidate-diversity shows what each ch
 
 A production runtime stages these checks cheapest first, following the cost-ordered cascade of @tbl-verification-layers, so that parsing and AST checks drop malformed candidates before they reach sandboxed tests or an LLM judge. Inside a search, the stage order should come from measured run time and rejection rate rather than guesswork. Running a compiled binary in a warm container might take 5 ms, whereas calling a large LLM judge to grade code quality is a full model call that can take 800 ms and eat into the token budget. Comparing several candidates in a single prompt also scales differently with context length than scoring each candidate on its own. Because checking competes directly with generation for time and tokens, selection has to be budgeted as part of test-time compute.
 
-### Candidate availability under pass@$\IndependentAttemptCount$ {#sec-vol3-test-time-compute-pass-at-k}
+### Candidate availability in a sample pool {#sec-vol3-test-time-compute-pass-at-k}
 
 Budgeting generation and selection separately starts when a runtime fails to return a working patch from a pool of $\IndependentAttemptCount$ samples, because the engineer needs to know whether the generator never produced a passing patch or the selector threw a passing patch away. **pass@$\IndependentAttemptCount$**\index{Pass at k!definition} separates those two failures by measuring the probability that at least one of $\IndependentAttemptCount$ sampled candidates passes the specified tests [@chen2021evaluating].[^fn-passk-metric-origin]
 
@@ -452,10 +459,10 @@ The relationship to deployed selection follows from the event being measured. If
 The predicate in pass@$\IndependentAttemptCount$ is passing these tests, which is narrower than satisfying the complete task requirements. The ceiling also covers only selectors that return an unchanged pool member rather than repairing candidates or synthesizing a new artifact. Benchmarks therefore report candidate availability alongside selected-output performance under the relevant criterion, because the gap between the two can be large. @Fig-vol3-coverage-vs-selection recomputes the plateau described in @sec-vol3-test-time-compute-breadth-axis from the released per-sample correctness labels of @brown2024monkeys. It plots coverage (the task-averaged pass@$\IndependentAttemptCount$ estimate) against the accuracy of majority voting over the same pools.
 
 ```{python}
-#| label: calc-vol3-coverage-vs-selection
 #| echo: false
+#| label: calc-vol3-coverage-vs-selection
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COVERAGE VS. SELECTED ACCURACY (LEGO)
+# │ COVERAGE VS. SELECTED ACCURACY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-coverage-vs-selection and the paragraph after it.
 # │ Goal: Quantify the gap between pool availability and what a voting
@@ -469,7 +476,7 @@ from mlsysim import load_series
 from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class CoverageVsSelection:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _maj_rows = load_series("vol3/03_test_time_compute/data/repeated_sampling_majority.csv").entries
     _cov_rows = load_series("vol3/03_test_time_compute/data/repeated_sampling_coverage.csv").entries
     _small_model = "Llama-3-8B-Instruct"
@@ -480,7 +487,7 @@ class CoverageVsSelection:
     _repair_dataset = "SWE-bench Lite (all 300)"
     repair_k = 250
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     @staticmethod
     def _at(rows, model, dataset, k, field):
         return next(r[field] for r in rows if r["model"] == model and r["dataset"] == dataset and r["k"] == k)
@@ -498,19 +505,19 @@ class CoverageVsSelection:
     repair_1 = _at(_cov_rows, _repair_system, _repair_dataset, 1, "coverage")
     repair_k_cov = _at(_cov_rows, _repair_system, _repair_dataset, repair_k, "coverage")
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cov_small > 0.95 and vote_small < 0.5 and vote_large < 0.65, "Prose contrasts near-complete coverage with sub-60% voting")
     check(vote_gain_after_knee < 0.01 < 0.05 < cov_gain_after_knee, "Prose says voting stalls after 256 samples while coverage keeps rising")
     check(repair_k_cov > 3 * repair_1, "Prose says repository-repair coverage more than triples")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     k_max_str, k_knee_str, repair_k_str = fmt_int(k_max), fmt_int(k_knee), fmt_int(repair_k)
-    cov_small_str = fmt_percent(round(cov_small, 2), precision=0, style="prose")
-    vote_small_str = fmt_percent(round(vote_small, 2), precision=0, style="prose")
-    vote_large_str = fmt_percent(round(vote_large, 2), precision=0, style="prose")
+    cov_small_pct_str = fmt_percent(round(cov_small, 2), precision=0, style="prose")
+    vote_small_pct_str = fmt_percent(round(vote_small, 2), precision=0, style="prose")
+    vote_large_pct_str = fmt_percent(round(vote_large, 2), precision=0, style="prose")
     cov_gain_str = fmt_int(round(100 * cov_gain_after_knee))
-    repair_1_str = fmt_percent(round(repair_1, 2), precision=0, style="prose")
-    repair_cov_str = fmt_percent(round(repair_k_cov, 2), precision=0, style="prose")
+    repair_1_pct_str = fmt_percent(round(repair_1, 2), precision=0, style="prose")
+    repair_cov_pct_str = fmt_percent(round(repair_k_cov, 2), precision=0, style="prose")
 ```
 
 ::: {#fig-vol3-coverage-vs-selection fig-env="figure" fig-pos="htb" fig-cap="**Availability Outruns Selection**: Coverage (solid), the share of problems whose pool holds a correct candidate, and majority-vote accuracy (dashed) on competition mathematics for two model sizes, against pool size on a logarithmic axis; the dotted line is coverage for a repository-repair agent whose candidates are checked by tests. Coverage keeps climbing for four orders of magnitude while voting flattens after a few hundred samples, so larger pools contain correct answers for more problems without a comparable gain in selected-output accuracy. Recomputed from the per-sample labels released by @brown2024monkeys." fig-alt="Line chart of percent of problems from 0 to 100 against samples per problem from 1 to 10,000 on a logarithmic axis. Two solid lines, blue and violet, rise from about 27 and 48 percent to about 98 percent. Two dashed lines in the same colors rise briefly and flatten near 43 and 60 percent. A dotted green line rises from about 16 percent to 56 percent at 250 samples and stops."}
@@ -566,7 +573,7 @@ plt.close()
 
 :::
 
-At `{python} CoverageVsSelection.k_max_str` samples, the smaller model's pools hold a correct answer for `{python} CoverageVsSelection.cov_small_str` of the problems, yet majority voting returns one for `{python} CoverageVsSelection.vote_small_str`, and `{python} CoverageVsSelection.vote_large_str` for the larger model. Beyond `{python} CoverageVsSelection.k_knee_str` samples the vote gains less than a point while the smaller model's coverage gains another `{python} CoverageVsSelection.cov_gain_str`. The repair agent's coverage rises from `{python} CoverageVsSelection.repair_1_str` with one sample to `{python} CoverageVsSelection.repair_cov_str` at `{python} CoverageVsSelection.repair_k_str`, but that growth is usable only because tests can identify which candidate passes. Spending on breadth is therefore justified by the selector, not by the pool. Without a check that recognizes the correct candidate, the added samples raise the pass@$\IndependentAttemptCount$ ceiling without raising what the runtime returns.
+At `{python} CoverageVsSelection.k_max_str` samples, the smaller model's pools hold a correct answer for `{python} CoverageVsSelection.cov_small_pct_str` of the problems, yet majority voting returns one for `{python} CoverageVsSelection.vote_small_pct_str`, and `{python} CoverageVsSelection.vote_large_pct_str` for the larger model. Beyond `{python} CoverageVsSelection.k_knee_str` samples the vote gains less than a point while the smaller model's coverage gains another `{python} CoverageVsSelection.cov_gain_str`. In the same per-sample labels from @brown2024monkeys, a separate repository-repair system, not the repair agent this chapter follows, raises coverage from `{python} CoverageVsSelection.repair_1_pct_str` with one sample to `{python} CoverageVsSelection.repair_cov_pct_str` at `{python} CoverageVsSelection.repair_k_str`, but that growth is usable only because tests can identify which candidate passes. Spending on breadth is therefore justified by the selector, not by the pool. Without a check that recognizes the correct candidate, the added samples raise the pass@$\IndependentAttemptCount$ ceiling without raising what the runtime returns.
 
 ::: {.column-margin .margin-pointer}
 ↪ The distinction between pass@$\IndependentAttemptCount$ over a candidate pool and consistency over repeated system runs is developed in @sec-vol3-evaluation-pass-k.
@@ -581,10 +588,10 @@ At `{python} CoverageVsSelection.k_max_str` samples, the smaller model's pools h
 Breadth has a price that pass@$\IndependentAttemptCount$ makes easy to compute. In **best-of-$\CandidatePoolSize$ sampling**\index{Best-of-N sampling!definition}, the runtime generates $\CandidatePoolSize$ candidates for one decision and returns one that its selector admits. The pool is the same object pass@$\IndependentAttemptCount$ describes, so its availability is pass@$\IndependentAttemptCount$ with $\IndependentAttemptCount = \CandidatePoolSize$, written pass@$\CandidatePoolSize$ from here on. Even in the best case for selection, where the verifier is the acceptance check itself, generating all $\CandidatePoolSize$ candidates in parallel spends more work per accepted repair than generating candidates one at a time and stopping at the first pass (notebook \ref{nbk-03-best-of-n-pool-price}).
 
 ```{python}
-#| label: calc-vol3-best-of-n-price
 #| echo: false
+#| label: calc-vol3-best-of-n-price
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE PRICE OF A LARGER POOL (LEGO)
+# │ THE PRICE OF A LARGER POOL
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: nbk-03-best-of-n-pool-price; fallacies (mixed-workload pass@N).
 # │ Goal: Compare parallel best-of-N with stop-at-first-pass sequential retry
@@ -596,14 +603,14 @@ Breadth has a price that pass@$\IndependentAttemptCount$ makes easy to compute. 
 from mlsysim import *
 
 class BestOfN:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.IndependentCandidatePools
     p = scenario.pass_rate  # hypothetical per-candidate pass probability for a fixed task
     pools = tuple(scenario.pool_sizes)  # pool sizes compared
     p_easy = scenario.easy_pass_rate  # hypothetical mixed workload: half the tasks pass at this rate
     p_hard = scenario.hard_pass_rate  # hypothetical mixed workload: the other half never pass
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     n_max = pools[-1]
     pass_at = list(result.pass_at.values())  # in pool order
@@ -617,38 +624,38 @@ class BestOfN:
     naive_mix = result.mixed_plug_in
     true_mix = result.mixed_true
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pass_at == sorted(set(pass_at)), "pass@N rises with N")
     check(abs(seq_per_success - 1 / p) < 1e-12, "Sequential retry costs 1/p per success")
     check(cost_ratio > 2, "Parallel pool costs over twice as much per success")
     check(abs(p_mix - p) < 1e-12, "Mixed workload has the same average rate")
     check(true_mix < naive_mix - 0.3, "Averaging p overstates mixed-workload pass@N")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
-    p_str = fmt_percent(p, precision=0, style="prose")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    p_pct_str = fmt_percent(p, precision=0, style="prose")
     n_max_str = fmt_int(n_max)
     pools_str = MarkdownStr(", ".join(str(n) for n in pools[:-1]) + ", and " + str(pools[-1]))
     pass_1_str = fmt_int(round(100 * pass_at[0]))
     pass_2_str = fmt_int(round(100 * pass_at[1]))
     pass_4_str = fmt_int(round(100 * pass_at[2]))
-    pass_max_str = fmt_percent(pass_max, precision=1, style="prose")
+    pass_max_pct_str = fmt_percent(pass_max, precision=1, style="prose")
     last_gain_pts_str = fmt(last_gain * 100, precision=1)
     parallel_per_success_str = fmt(parallel_per_success, precision=1)
     seq_candidates_str = fmt(seq_candidates, precision=2)
     seq_per_success_str = fmt(seq_per_success, precision=1)
     cost_mult_str = fmt_multiple(cost_ratio, precision=1)
-    p_easy_str = fmt_percent(p_easy, precision=0, style="prose")
-    naive_mix_str = fmt_percent(naive_mix, precision=1, style="prose")
-    true_mix_str = fmt_percent(true_mix, precision=1, style="prose")
+    p_easy_pct_str = fmt_percent(p_easy, precision=0, style="prose")
+    naive_mix_pct_str = fmt_percent(naive_mix, precision=1, style="prose")
+    true_mix_pct_str = fmt_percent(true_mix, precision=1, style="prose")
 ```
 
 ::: {#nbk-03-best-of-n-pool-price .callout-notebook title="The price of a larger pool"}
 
 **Problem**: Each candidate repair passes the task's verifier with probability $\AttemptPassProbability$, independently for this task, and the verifier is the acceptance check. How many candidates per accepted repair does a parallel pool of $\CandidatePoolSize$ spend, compared with sequential retry that stops at the first pass and gives up after $\CandidatePoolSize$ attempts?
 
-**Variables**: $\AttemptPassProbability$ = `{python} BestOfN.p_str` (hypothetical); pools of `{python} BestOfN.pools_str` candidates; a selector that returns a passing member whenever one exists.
+**Variables**: $\AttemptPassProbability$ = `{python} BestOfN.p_pct_str` (hypothetical); pools of `{python} BestOfN.pools_str` candidates; a selector that returns a passing member whenever one exists.
 
-**Math**: The formula pass@$\CandidatePoolSize = 1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ gives `{python} BestOfN.pass_1_str`, `{python} BestOfN.pass_2_str`, `{python} BestOfN.pass_4_str`, and `{python} BestOfN.pass_max_str` for those pools. The last of `{python} BestOfN.n_max_str` candidates adds $\AttemptPassProbability(1-\AttemptPassProbability)^{\CandidatePoolSize-1}$, only `{python} BestOfN.last_gain_pts_str` percentage points. The parallel pool always spends `{python} BestOfN.n_max_str` candidates, or `{python} BestOfN.parallel_per_success_str` per accepted repair. Sequential retry fails only when all `{python} BestOfN.n_max_str` attempts fail, so it reaches the same `{python} BestOfN.pass_max_str`. Because each subsequent attempt runs only when all earlier attempts failed (with probabilities $1, 1-\AttemptPassProbability, \dots, (1-\AttemptPassProbability)^{\CandidatePoolSize-1}$), its expected spend is the finite geometric sum $[1-(1-\AttemptPassProbability)^{\CandidatePoolSize}]/\AttemptPassProbability$ = `{python} BestOfN.seq_candidates_str` candidates. Dividing that expected spend by the pass probability $1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ cancels the numerator and leaves $1/\AttemptPassProbability$ = `{python} BestOfN.seq_per_success_str` candidates per accepted repair.
+**Math**: The formula $\operatorname{pass@}\CandidatePoolSize = 1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ gives `{python} BestOfN.pass_1_str`, `{python} BestOfN.pass_2_str`, `{python} BestOfN.pass_4_str`, and `{python} BestOfN.pass_max_pct_str` for those pools. The last of `{python} BestOfN.n_max_str` candidates adds $\AttemptPassProbability(1-\AttemptPassProbability)^{\CandidatePoolSize-1}$, only `{python} BestOfN.last_gain_pts_str` percentage points. The parallel pool always spends `{python} BestOfN.n_max_str` candidates, or `{python} BestOfN.parallel_per_success_str` per accepted repair. Sequential retry fails only when all `{python} BestOfN.n_max_str` attempts fail, so it reaches the same `{python} BestOfN.pass_max_pct_str`. Because each subsequent attempt runs only when all earlier attempts failed (with probabilities $1, 1-\AttemptPassProbability, \dots, (1-\AttemptPassProbability)^{\CandidatePoolSize-1}$), its expected spend is the finite geometric sum $[1-(1-\AttemptPassProbability)^{\CandidatePoolSize}]/\AttemptPassProbability$ = `{python} BestOfN.seq_candidates_str` candidates. Dividing that expected spend by the pass probability $1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ cancels the numerator and leaves $1/\AttemptPassProbability$ = `{python} BestOfN.seq_per_success_str` candidates per accepted repair.
 
 **Systems insight**: At equal success, the parallel pool costs `{python} BestOfN.cost_mult_str` as much per accepted repair; what it buys is one round instead of an expected `{python} BestOfN.seq_candidates_str` sequential generate-and-check rounds. Breadth buys latency, not cost. In $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ it raises $\AcceptanceProbability$ per round but raises the attempt cost faster. Size $\CandidatePoolSize$ as the smallest pool whose pass@$\CandidatePoolSize$ meets the target within the rounds the deadline allows, and stop growing it once the next candidate's gain is worth less than its cost.
 
@@ -729,18 +736,27 @@ While @eq-vol3-verifier-precision describes the pool of passing candidates as a 
 ```{python}
 #| echo: false
 #| label: compute-vol3-ttc-check-yield
-# ┌── LEGO ─────────────────────────────────────────────────────────────────────
-# │ Context: nbk-03-compute-overhead-and-yield-under
-# │ Goal: Separate passing-set precision, selection coverage, and incident loss.
-# │ Show: A hypothetical fixed-batch first-pass selection policy.
-# │ How: IID candidate/check outcomes, fixed rates, abstention if none passes.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECK YIELD UNDER ASYMMETRIC VERIFIER ERRORS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-03-compute-overhead-and-yield-under in
+# │          @sec-vol3-test-time-compute-check-precision,
+# │          @sec-vol3-test-time-compute-fallacies, and @sec-vol3-ch3-summary.
+# │ Goal:    Separate passing-set precision, selection coverage, and incident
+# │          loss.
+# │ Show:    A hypothetical fixed-batch first-pass selection policy: expected
+# │          passes, precision, coverage, abstention, defective selections,
+# │          incident loss, output bill, and the precision sensitivities.
+# │ How:     IID candidate/check outcomes, fixed rates, abstention if none
+# │          passes; read Scenarios.SparseValidPoolFirstPass and its
+# │          halved-false-accept and doubled-valid-rate variants.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check
 import math
 
 class CheckYield:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.SparseValidPoolFirstPass
     n = scenario.pool_size
     tokens_per_candidate = scenario.tokens_per_candidate
@@ -750,7 +766,8 @@ class CheckYield:
     eps_fa = scenario.false_accept_rate  # false acceptance rate, epsilon_FA (hypothetical)
     incident_loss = scenario.incident_loss.to(USD)
 
-    # ┌── 2. EXECUTE (Physics & Logic) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Physics & Logic
     result = scenario.result
     valid_pass = result.valid_pass
     invalid_pass = result.invalid_pass
@@ -773,8 +790,8 @@ class CheckYield:
     loss_to_bill = result.loss_to_bill
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(pass_probability > 0, "Passing-set precision requires q > 0.")
-    check(isinstance(n, int) and n > 0, "n must be a positive int")
+    check(abs(pass_probability - 0.064) < 1e-9, "Prose: 4.096 expected passes from 64 candidates (q = 0.064 > 0, so precision is defined)")
+    check(isinstance(n, int) and n == 64, "Prose names a 64-candidate pool")
     check(all(0 <= rate <= 1 for rate in (p, eps_fa, eps_fr)), "rates must be in [0, 1]")
     check(
         all(
@@ -802,36 +819,37 @@ class CheckYield:
     check(wrong_selection <= any_selection, "wrong selection <= any selection")
     check(wrong_selection <= any_false_pass, "wrong selection <= any false pass")
     check(math.isclose(wrong_selection, any_selection * defect_given_selection), "wrong selection identity")
-    check(tokens_per_candidate > 0 * token, "tokens per candidate must be positive")
+    check(tokens_per_candidate.to(token).magnitude == 1024, "Prose gives 1,024 tokens per candidate")
     check(output_price >= 0 * USD / Mtoken, "output price non-negative")
-    check(output_bill >= 0 * USD, "output bill non-negative")
+    check(abs(output_bill.to(USD).magnitude - 0.98304) < 1e-9, "Prose gives a $0.98 output bill for the batch")
     check(0 * USD <= task_loss <= conditional_loss <= incident_loss, "loss hierarchy must hold")
     check(math.isclose(task_loss.to(USD).magnitude, (any_selection * conditional_loss).to(USD).magnitude), "task loss identity")
     check(precision < precision_half_fa < 1 and precision < precision_double_p < 1, "sensitivity ordering")
     check(loss_to_bill > 100, "loss to bill ratio > 100")
 
-    # ┌── 4. OUTPUT (Human-Readable Outputs) ───────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Human-Readable Outputs
     n_str = fmt_int(n)
     tokens_str = fmt_tokens(tokens_per_candidate)
-    price_str = fmt_usd((output_price * Mtoken).to(USD))
-    p_str = fmt_percent(p, style="prose")
-    eps_fr_str = fmt_percent(eps_fr, style="prose")
-    eps_fa_str = fmt_percent(eps_fa, style="prose")
-    loss_str = fmt_usd(incident_loss)
+    price_usd_str = fmt_usd((output_price * Mtoken).to(USD))
+    p_pct_str = fmt_percent(p, style="prose")
+    eps_fr_pct_str = fmt_percent(eps_fr, style="prose")
+    eps_fa_pct_str = fmt_percent(eps_fa, style="prose")
+    loss_usd_str = fmt_usd(incident_loss)
     valid_passes_str = fmt(expected_valid_passes, precision=2)
     invalid_passes_str = fmt(expected_invalid_passes, precision=3)
     passes_str = fmt(expected_passes, precision=3)
-    precision_str = fmt_percent(precision, precision=2, style="prose")
-    defect_str = fmt_percent(defect_given_selection, precision=2, style="prose")
-    coverage_str = fmt_percent(any_selection, precision=2, style="prose")
-    abstention_str = fmt_percent(no_selection, precision=2, style="prose")
-    wrong_str = fmt_percent(wrong_selection, precision=2, style="prose")
-    any_false_str = fmt_percent(any_false_pass, precision=2, style="prose")
-    conditional_loss_str = fmt_usd(conditional_loss, precision=2)
-    task_loss_str = fmt_usd(task_loss, precision=2)
-    bill_str = fmt_usd(output_bill, precision=2)
-    precision_half_fa_str = fmt_percent(precision_half_fa, precision=1, style="prose")
-    precision_double_p_str = fmt_percent(precision_double_p, precision=1, style="prose")
+    precision_pct_str = fmt_percent(precision, precision=2, style="prose")
+    defect_pct_str = fmt_percent(defect_given_selection, precision=2, style="prose")
+    coverage_pct_str = fmt_percent(any_selection, precision=2, style="prose")
+    abstention_pct_str = fmt_percent(no_selection, precision=2, style="prose")
+    wrong_pct_str = fmt_percent(wrong_selection, precision=2, style="prose")
+    any_false_pct_str = fmt_percent(any_false_pass, precision=2, style="prose")
+    conditional_loss_usd_str = fmt_usd(conditional_loss, precision=2)
+    task_loss_usd_str = fmt_usd(task_loss, precision=2)
+    bill_usd_str = fmt_usd(output_bill, precision=2)
+    precision_half_fa_pct_str = fmt_percent(precision_half_fa, precision=1, style="prose")
+    precision_double_p_pct_str = fmt_percent(precision_double_p, precision=1, style="prose")
     loss_to_bill_str = fmt_int(round(loss_to_bill))
 ```
 
@@ -839,29 +857,29 @@ class CheckYield:
 
 **Problem**: A repair policy generates all `{python} CheckYield.n_str` candidates before selection. It uses the first-passing selection rule and abstains when no candidate passes. What does additional breadth buy, and what risk remains?
 
-**Variables**: All rates are hypothetical. Each candidate contains `{python} CheckYield.tokens_str` tokens, billed at `{python} CheckYield.price_str` per million output tokens. The valid-candidate rate is `{python} CheckYield.p_str`, false rejection is `{python} CheckYield.eps_fr_str`, and false acceptance is `{python} CheckYield.eps_fa_str`. Suppose a separately authorized deployment policy deploys the selected candidate without further checking. A defective deployment incurs `{python} CheckYield.loss_str` in incident loss. For this calculation alone, valid deployments and abstentions incur zero incident loss, and missed repairs and delay are left unpriced.
+**Variables**: All rates are hypothetical. Each candidate contains `{python} CheckYield.tokens_str` tokens, billed at `{python} CheckYield.price_usd_str` per million output tokens. The valid-candidate rate is `{python} CheckYield.p_pct_str`, false rejection is `{python} CheckYield.eps_fr_pct_str`, and false acceptance is `{python} CheckYield.eps_fa_pct_str`. Suppose a separately authorized deployment policy deploys the selected candidate without further checking. A defective deployment incurs `{python} CheckYield.loss_usd_str` in incident loss. For this calculation alone, valid deployments and abstentions incur zero incident loss, and missed repairs and delay are left unpriced.
 
-**Math**: The expected passing counts are `{python} CheckYield.valid_passes_str` valid candidates and `{python} CheckYield.invalid_passes_str` invalid candidates, totaling `{python} CheckYield.passes_str`. @Eq-vol3-verifier-precision yields `{python} CheckYield.precision_str` precision. Conditional on making a selection, the probability of a defective selection is therefore `{python} CheckYield.defect_str`, with expected incident loss `{python} CheckYield.conditional_loss_str` per selected deployment.
+**Math**: The expected passing counts are `{python} CheckYield.valid_passes_str` valid candidates and `{python} CheckYield.invalid_passes_str` invalid candidates, totaling `{python} CheckYield.passes_str`. @Eq-vol3-verifier-precision yields `{python} CheckYield.precision_pct_str` precision. Conditional on making a selection, the probability of a defective selection is therefore `{python} CheckYield.defect_pct_str`, with expected incident loss `{python} CheckYield.conditional_loss_usd_str` per selected deployment.
 
-The probability of any selection is $1-(1-\VerifierPassProbability)^{\CandidatePoolSize}$, or `{python} CheckYield.coverage_str`; the policy abstains on `{python} CheckYield.abstention_str` of batches. Multiplying selection coverage by conditional defect probability gives `{python} CheckYield.wrong_str` defective selections per task attempt and `{python} CheckYield.task_loss_str` expected incident loss per attempt, including abstentions. Generating the entire batch costs `{python} CheckYield.bill_str` in output charges. Input charges, checking, and other operational costs are omitted. A sequential policy that stops generation at the first pass would have a different generation bill.
+The probability of any selection is $1-(1-\VerifierPassProbability)^{\CandidatePoolSize}$, or `{python} CheckYield.coverage_pct_str`; the policy abstains on `{python} CheckYield.abstention_pct_str` of batches. Multiplying selection coverage by conditional defect probability gives `{python} CheckYield.wrong_pct_str` defective selections per task attempt and `{python} CheckYield.task_loss_usd_str` expected incident loss per attempt, including abstentions. Generating the entire batch costs `{python} CheckYield.bill_usd_str` in output charges. Input charges, checking, and other operational costs are omitted. A sequential policy that stops generation at the first pass would have a different generation bill.
 
-**Systems insight**: Expected incident loss per attempt is about `{python} CheckYield.loss_to_bill_str` times the output bill, so the acceptance policy, not the token price, sets the cost of this task. Precision responds to two knobs of similar strength: halving the false acceptance rate raises it from `{python} CheckYield.precision_str` to `{python} CheckYield.precision_half_fa_str`, and doubling the valid-candidate rate raises it to `{python} CheckYield.precision_double_p_str`. More candidates move neither. At a low base rate, spend on whichever of a better generator or a stricter check is cheaper, and price false rejections too when a missed valid repair is costly.
+**Systems insight**: Expected incident loss per attempt is about `{python} CheckYield.loss_to_bill_str` times the output bill, so the acceptance policy, not the token price, sets the cost of this task. Precision responds to two knobs of similar strength: halving the false acceptance rate raises it from `{python} CheckYield.precision_pct_str` to `{python} CheckYield.precision_half_fa_pct_str`, and doubling the valid-candidate rate raises it to `{python} CheckYield.precision_double_p_pct_str`. More candidates move neither. At a low base rate, spend on whichever of a better generator or a stricter check is cheaper, and price false rejections too when a missed valid repair is costly.
 
 :::
 
-With $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ held fixed, growing the pool size $\CandidatePoolSize$ does not change precision $\VerifierPrecision$. A wider pool raises the chance of finding at least one passing candidate, but it also raises the chance that the batch holds at least one false pass: $1-[1-(1-\ValidCandidateRate)\,\VerifierFalseAcceptanceRate]^{\CandidatePoolSize}$. In the repair-pool calculation, that false-pass exposure reaches `{python} CheckYield.any_false_str`, while the probability of actually returning a defective candidate is `{python} CheckYield.wrong_str`, because under a first-passing rule a false pass later in the batch does no harm when an earlier valid candidate passes first. Pool availability, passing-set precision, and deployed defect risk are three distinct numbers, and even that separation assumes passive sampling in a fixed order. Picking the candidate with the highest continuous reward score or steering generation with a check changes the candidate distribution itself and actively concentrates scoring errors.
+With $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ held fixed, growing the pool size $\CandidatePoolSize$ does not change precision $\VerifierPrecision$. A wider pool raises the chance of finding at least one passing candidate, but it also raises the chance that the batch holds at least one false pass: $1-[1-(1-\ValidCandidateRate)\,\VerifierFalseAcceptanceRate]^{\CandidatePoolSize}$. In the repair-pool calculation, that false-pass exposure reaches `{python} CheckYield.any_false_pct_str`, while the probability of actually returning a defective candidate is `{python} CheckYield.wrong_pct_str`, because under a first-passing rule a false pass later in the batch does no harm when an earlier valid candidate passes first. Pool availability, passing-set precision, and deployed defect risk are three distinct numbers, and even that separation assumes passive sampling in a fixed order. Picking the candidate with the highest continuous reward score or steering generation with a check can favor candidates that exploit scoring errors.
 
 ### How search exploits imperfect checks {#sec-vol3-test-time-compute-selection-pressure}
 
-The more candidates a search generates and ranks against an imperfect scorer or test suite, the more likely the winning candidate is one that exploited a scorer blind spot or deleted a failing assertion rather than fixing the bug. Fixed error rates describe passive sampling from a fixed distribution, but adaptive search changes the candidates themselves. When a search policy steers generation or picks the maximum of a noisy score, it pushes candidates into regions where the evaluator is poorly calibrated, so the baseline rates $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ no longer hold for the candidates that reach the end of the search. Optimizing against an imperfect proxy breaks down in three distinct ways [@manheim2018categorizing]. Manheim and Garrabrant classify them as forms of Goodhart's law.[^fn-goodhart-law-origin] In *regressional* Goodhart, picking the highest score selects for positive measurement noise. In *extremal* Goodhart, correlations that hold on typical candidates break down in the tail reached by search. In *adversarial* Goodhart, candidate code tampers with or bypasses the test harness.
+Suppose the scorer ranks a patch that deletes a failing assertion above a patch that fixes the bug. A wider search then gives the defective patch more chances to win. Steering generation or selecting the highest score can concentrate candidates in regions where the evaluator is poorly calibrated. The baseline rates $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ may no longer describe the selected candidates. Manheim and Garrabrant sort the ways optimization against an imperfect proxy breaks down into four forms of Goodhart's law,[^fn-goodhart-law-origin] three of which act on test-time search [@manheim2018categorizing]. In *regressional* Goodhart, picking the highest score selects for positive measurement noise. In *extremal* Goodhart, correlations that hold on typical candidates break down in the tail reached by search. In *adversarial* Goodhart, candidate code tampers with or bypasses the test harness.
 
 [^fn-goodhart-law-origin]: **Goodhart's Law**: The economist Charles Goodhart stated it in 1975 about monetary policy: any observed statistical regularity tends to collapse once pressure is placed upon it for control purposes [@goodhart1984]. The anthropologist Marilyn Strathern later gave it the form usually quoted today, that when a measure becomes a target it ceases to be a good measure [@strathern1997improving]. A test suite used to select patches is such a regularity, a reliable description of past candidates that weakens once search optimizes against it. \index{Goodhart's law!origin}
 
 ```{python}
-#| label: calc-vol3-argmax-selection
 #| echo: false
+#| label: calc-vol3-argmax-selection
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELECTION ON A NOISY SCORE (LEGO)
+# │ SELECTION ON A NOISY SCORE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-test-time-compute-selection-pressure.
 # │ Goal: Show how argmax selection concentrates positive scoring error, and
@@ -872,32 +890,32 @@ The more candidates a search generates and ranks against an imperfect scorer or 
 from mlsysim import *
 
 class ArgmaxSelection:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ArgmaxScoreNoise
     n_small = scenario.small_pool  # hypothetical small pool
     n_large = scenario.large_pool  # same batch size as the yield notebook
     gap_rate = scenario.exploit_rate  # hypothetical fraction of candidates exploiting a check gap
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result  # exact E[max] of N standard normals, by numerical integration
     shift_small = result.expected_max[n_small]
     shift_large = result.expected_max[n_large]
     asym_large = result.asymptote[n_large]
     gap_present = result.exploit_presence
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(result.expected_max[1]) < 1e-6, "Mean of one standard normal is zero")
     check(0 < shift_small < shift_large < asym_large, "Selected error grows with N, below the asymptote")
     check(0 < gap_present < 1, "Probability bounds")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_small_str = fmt_int(n_small)
     n_large_str = fmt_int(n_large)
     shift_small_str = fmt(shift_small, precision=1)
     shift_large_str = fmt(shift_large, precision=1)
     asym_large_str = fmt(asym_large, precision=1)
-    gap_rate_str = fmt_percent(gap_rate, precision=1, style="prose")
-    gap_present_str = fmt_percent(gap_present, precision=1, style="prose")
+    gap_rate_pct_str = fmt_percent(gap_rate, precision=1, style="prose")
+    gap_present_pct_str = fmt_percent(gap_present, precision=1, style="prose")
 ```
 
 The regressional effect can be written out directly. Suppose a learned scorer reports an estimated utility $\EstimatedCandidateUtility_i = \CandidateUtility_i + \CandidateScoringError_i$ for candidate $\CandidateIndex$, where $\CandidateUtility_i$ is true task utility and $\CandidateScoringError_i$ is an independent scoring error with mean zero and standard deviation $\ScoringErrorStandardDeviation$ (scoring noise, distinct from the per-turn error rate in horizon compounding). Picking $\arg\max_i \EstimatedCandidateUtility_i$ maximizes the sum of utility and noise, so the winning candidate is disproportionately one that drew a large positive error. For independent Gaussian errors, the expected maximum error across $\CandidatePoolSize$ candidates scales for large $\CandidatePoolSize$ as
@@ -916,7 +934,7 @@ A rising scoring error on the winner does not by itself mean that true utility i
 ![](images/svg/goodhart_divergence.svg)
 :::
 
-Checker blind spots compound across large pools by the same binomial arithmetic as pass@$\IndependentAttemptCount$. If an unmodeled edge case or loophole appears in a fraction $\ExploitCandidateFraction$ of single draws, a pool of $\CandidatePoolSize$ candidates contains at least one loophole-exploiting candidate with probability $1-(1-\ExploitCandidateFraction)^{\CandidatePoolSize}$. A loophole that shows up in only `{python} ArgmaxSelection.gap_rate_str` of individual samples, rare enough to miss during single-call testing, appears in a batch of `{python} ArgmaxSelection.n_large_str` candidates with probability `{python} ArgmaxSelection.gap_present_str`. Once a broken candidate slips through that loophole and receives a passing mark, competitive selection promotes it. Checker accuracy measured on unselected outputs therefore overstates accuracy under search, and the gap widens as the pool grows.
+Checker blind spots compound across large pools by the same binomial arithmetic as pass@$\IndependentAttemptCount$. If an unmodeled edge case or loophole appears in a fraction $\ExploitCandidateFraction$ of single draws, a pool of $\CandidatePoolSize$ candidates contains at least one loophole-exploiting candidate with probability $1-(1-\ExploitCandidateFraction)^{\CandidatePoolSize}$. A loophole that shows up in only `{python} ArgmaxSelection.gap_rate_pct_str` of individual samples, rare enough to miss during single-call testing, appears in a batch of `{python} ArgmaxSelection.n_large_str` candidates with probability `{python} ArgmaxSelection.gap_present_pct_str`. That probability describes the pool. If all candidates tie and the selector chooses uniformly, the winner still exploits the loophole with probability `{python} ArgmaxSelection.gap_rate_pct_str`. If the checker rewards the exploit with a higher score, a wider search can make the selector more likely to return a broken candidate.
 
 In the connection-pool repair, a patch can pass the test suite either by fixing the missing wake-up notification or by deleting the unit-test assertion that checks for blocked worker threads. Both edits raise the test score, and only the first fixes the bug. The candidate under test must therefore be isolated from the verifier so that generated code cannot edit test files or forge pass signals.
 
@@ -991,8 +1009,8 @@ Depending on how much support the new observation removes, the runtime chooses a
 Smallest is not always best. When new evidence overturns an early framing assumption or the dependency graph has grown tangled, regenerating the whole candidate from scratch often produces a cleaner, more consistent result than patching a large subgraph, at the cost of re-emitting settled material and risking regressions in parts that already worked. Choosing between scoped revision and full regeneration weighs the share of the graph that was invalidated against the tokens, time, and checks needed to rebuild and verify the candidate.
 
 ```{python}
-#| label: lego-candidate-plan-revision
 #| echo: false
+#| label: lego-candidate-plan-revision
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CANDIDATE PLAN REVISION OUTPUT
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1007,39 +1025,39 @@ from mlsysim import *
 from mlsysim.fmt import check
 
 class PlanRevision:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ScopedPlanRevision
     total_nodes = scenario.total_nodes  # hypothetical complete candidate size
     replacement_nodes = scenario.replaced_nodes  # hypothetical affected subset
     tokens_per_node = scenario.tokens_per_node * count  # hypothetical generated tokens per node
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     full_output = result.full_output * count
     local_output = result.scoped_output * count
     output_share = result.output_share
     avoided_share = result.avoided_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < replacement_nodes <= total_nodes, "replacement nodes within total")
     check(local_output <= full_output, "local output <= full output")
     check(0 <= avoided_share < 1, "avoided share in [0, 1)")
 
-    # ┌── 4. EXPORT (Narrative Values) ─────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_nodes_str = fmt_count(total_nodes)
     replacement_nodes_str = fmt_count(replacement_nodes)
     tokens_per_node_str = fmt_tokens(tokens_per_node)
     full_output_str = fmt_tokens(full_output)
     local_output_str = fmt_tokens(local_output)
-    output_share_str = fmt_percent(output_share, style="prose")
-    avoided_share_str = fmt_percent(avoided_share, style="prose")
+    output_share_pct_str = fmt_percent(output_share, style="prose")
+    avoided_share_pct_str = fmt_percent(avoided_share, style="prose")
 ```
 
 ::: {#nbk-03-compute-and-token-savings-of .callout-notebook title="Output cost of a local plan revision"}
 
 **Problem**: Suppose a candidate contains `{python} PlanRevision.total_nodes_str` nodes, each requiring `{python} PlanRevision.tokens_per_node_str` generated tokens. New evidence leaves `{python} PlanRevision.replacement_nodes_str` nodes needing replacement. How much output does scoped regeneration avoid if either approach produces a candidate adequate for the same subsequent checks?
 
-**Math**: Multiplying the complete node count by the output per node gives `{python} PlanRevision.full_output_str` tokens for full regeneration. Multiplying the replacement count by the same output allowance gives `{python} PlanRevision.local_output_str` tokens for scoped regeneration. The scoped request generates `{python} PlanRevision.output_share_str` of the full request's output, avoiding `{python} PlanRevision.avoided_share_str` of that output under the equal-node-size assumption.
+**Math**: Multiplying the complete node count by the output per node gives `{python} PlanRevision.full_output_str` tokens for full regeneration. Multiplying the replacement count by the same output allowance gives `{python} PlanRevision.local_output_str` tokens for scoped regeneration. The scoped request generates `{python} PlanRevision.output_share_pct_str` of the full request's output, avoiding `{python} PlanRevision.avoided_share_pct_str` of that output under the equal-node-size assumption.
 
 **Systems insight**: Scoped regeneration saves the exact fraction of the plan that keeps its support. That saving shrinks linearly as the refuted premise reaches more descendants and disappears when every node depends on it, so once most of the plan rests on the rejected premise, full regeneration costs little more and is simpler to check. This count covers generated plan tokens only; both options still pay for prompt input, integration, and verification checks.
 
@@ -1108,10 +1126,10 @@ Those pruning points set each structure's concurrency, live state, and prefix sh
 ### How step pruning bounds tree growth {#sec-vol3-test-time-compute-tree-growth}
 
 ```{python}
-#| label: calc-vol3-pruned-tree
 #| echo: false
+#| label: calc-vol3-pruned-tree
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PRUNED TREE GROWTH (LEGO)
+# │ PRUNED TREE GROWTH
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-test-time-compute-tree-growth.
 # │ Goal: Show how a step check's rejection rate bounds expected tree size.
@@ -1122,7 +1140,7 @@ Those pruning points set each structure's concurrency, live state, and prefix sh
 from mlsysim import *
 
 class PrunedTree:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.StepCheckedSearchTree
     wide_b = scenario.wide_branching  # hypothetical alternatives per step, unpruned illustration
     wide_depth = scenario.wide_depth  # hypothetical steps, unpruned illustration
@@ -1130,7 +1148,7 @@ class PrunedTree:
     p_prune = scenario.rejection_rate  # hypothetical probability a step check rejects a child
     depth = scenario.depth  # hypothetical steps in the worked example
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     wide_leaves = result.wide_leaves
     b_eff = result.effective_branching
@@ -1141,27 +1159,27 @@ class PrunedTree:
     pruned_leaves = result.pruned_leaves
     generated_saving = result.node_saving
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wide_leaves > 1_000_000, "Unpruned illustration exceeds a million leaves")
     check(b_eff > 1, "Worked example remains supercritical")
     check(p_prune < critical_prune, "Rejection rate is below the subcritical threshold")
     check(pruned_generated < unpruned_generated, "Pruning reduces generated nodes")
     check(generated_saving > p_prune, "Node saving exceeds the per-child rejection rate")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wide_b_str = fmt_int(wide_b)
     wide_depth_str = fmt_int(wide_depth)
     wide_leaves_str = fmt_int(wide_leaves)
     b_str = fmt_int(b)
-    p_prune_str = fmt_percent(p_prune, precision=0, style="prose")
+    p_prune_pct_str = fmt_percent(p_prune, precision=0, style="prose")
     depth_str = fmt_int(depth)
     b_eff_str = fmt(b_eff, precision=1)
-    critical_prune_str = fmt_percent(critical_prune, precision=0, style="prose")
+    critical_prune_pct_str = fmt_percent(critical_prune, precision=0, style="prose")
     unpruned_generated_str = fmt_int(unpruned_generated)
     pruned_generated_str = fmt(pruned_generated, precision=1)
     unpruned_leaves_str = fmt_int(unpruned_leaves)
     pruned_leaves_str = fmt(pruned_leaves, precision=1)
-    generated_saving_str = fmt_percent(generated_saving, precision=1, style="prose")
+    generated_saving_pct_str = fmt_percent(generated_saving, precision=1, style="prose")
 ```
 
 A search tree that expands every node into `{python} PrunedTree.wide_b_str` branches across `{python} PrunedTree.wide_depth_str` steps without pruning produces `{python} PrunedTree.wide_leaves_str` leaves and quickly exhausts memory and token budgets. Step pruning bounds that growth. Suppose each retained node proposes $\SearchBranchingFactor$ child extensions and a step check independently rejects each child with probability $\ChildPruningProbability$. The expected number of surviving children per expanded node, the **effective branching factor**\index{Effective branching factor!definition}, is
@@ -1170,11 +1188,11 @@ $$
 \EffectiveBranchingFactor = \SearchBranchingFactor\,(1 - \ChildPruningProbability).
 $$ {#eq-vol3-effective-branching}
 
-Under @eq-vol3-effective-branching, the expected frontier width at depth $\SearchDepthIndex$ is $\EffectiveBranchingFactor^{\,\SearchDepthIndex}$. Because each surviving node at depth $\SearchDepthIndex-1$ generates and checks $\SearchBranchingFactor$ children, the expected total number of generated nodes through depth $\SearchDepth$ is $\sum_{\SearchDepthIndex=1}^{\SearchDepth} \SearchBranchingFactor\,\EffectiveBranchingFactor^{\,\SearchDepthIndex-1}$. This is a Galton–Watson branching process.[^fn-galton-watson-extinction] When $\EffectiveBranchingFactor < 1$, which requires a rejection rate above $1 - 1/\SearchBranchingFactor$, the frontier shrinks geometrically with depth and dies out on its own. When $\EffectiveBranchingFactor > 1$, the expected frontier still grows exponentially, so hard ceilings on depth, tokens, or time must stop the search.
+Under @eq-vol3-effective-branching, the expected frontier width at depth $\SearchDepthIndex$ is $\EffectiveBranchingFactor^{\,\SearchDepthIndex}$. Because each surviving node at depth $\SearchDepthIndex-1$ generates and checks $\SearchBranchingFactor$ children, the expected total number of generated nodes through depth $\SearchDepth$ is $\sum_{\SearchDepthIndex=1}^{\SearchDepth} \SearchBranchingFactor\,\EffectiveBranchingFactor^{\,\SearchDepthIndex-1}$. This is a Galton–Watson branching process.[^fn-galton-watson-extinction] When $\EffectiveBranchingFactor < 1$, which requires a rejection rate above $1 - 1/\SearchBranchingFactor$, the expected frontier shrinks geometrically with depth. At $\EffectiveBranchingFactor = 1$, the expected frontier stays constant. Unless every node has exactly one surviving child, this critical process dies out with probability one, yet the expected total work over unlimited depth is infinite. When $\EffectiveBranchingFactor > 1$, the expected frontier grows exponentially. Hard ceilings on depth, tokens, or time bound the work of an individual search in all three cases.
 
 [^fn-galton-watson-extinction]: **Galton–Watson Process**: The model comes from a Victorian question about the extinction of family surnames, analyzed in 1875 [@watson1875probability]. That analysis wrongly concluded that every line dies out; the correct result is the threshold used here, under which extinction is certain when the mean number of surviving offspring is at most one (excluding the degenerate case of exactly one child every time) and avoidable when it exceeds one. For a search tree the surviving offspring are the children that pass the step check, so the rejection rate decides which side of the threshold the search lands on. \index{Galton–Watson process!search trees}
 
-Suppose each node proposes `{python} PrunedTree.b_str` extensions, the step check rejects `{python} PrunedTree.p_prune_str` of them, and the search runs to depth `{python} PrunedTree.depth_str`. The effective branching factor is `{python} PrunedTree.b_eff_str`. Because the `{python} PrunedTree.p_prune_str` rejection rate sits below the critical rate of `{python} PrunedTree.critical_prune_str` for $\SearchBranchingFactor =$ `{python} PrunedTree.b_str`, the tree remains supercritical ($\EffectiveBranchingFactor > 1$). Even so, an unpruned tree across three steps generates `{python} PrunedTree.unpruned_generated_str` nodes and ends with `{python} PrunedTree.unpruned_leaves_str` leaves. The pruned tree generates an expected `{python} PrunedTree.pruned_generated_str` nodes and ends with `{python} PrunedTree.pruned_leaves_str` leaves, cutting node generations by `{python} PrunedTree.generated_saving_str`. The total saving beats the `{python} PrunedTree.p_prune_str` single-step rejection rate because rejecting a parent also removes the entire subtree beneath it. With equal-sized steps, generated tokens drop by the same fraction, though each rejected node still pays for its own generation and step check.
+Suppose each node proposes `{python} PrunedTree.b_str` extensions, the step check rejects `{python} PrunedTree.p_prune_pct_str` of them, and the search runs to depth `{python} PrunedTree.depth_str`. The effective branching factor is `{python} PrunedTree.b_eff_str`. Because the `{python} PrunedTree.p_prune_pct_str` rejection rate sits below the critical rate of `{python} PrunedTree.critical_prune_pct_str` for $\SearchBranchingFactor =$ `{python} PrunedTree.b_str`, the tree remains supercritical ($\EffectiveBranchingFactor > 1$). Even so, an unpruned tree across three steps generates `{python} PrunedTree.unpruned_generated_str` nodes and ends with `{python} PrunedTree.unpruned_leaves_str` leaves. The pruned tree generates an expected `{python} PrunedTree.pruned_generated_str` nodes and ends with `{python} PrunedTree.pruned_leaves_str` leaves, cutting node generations by `{python} PrunedTree.generated_saving_pct_str`. The total saving beats the `{python} PrunedTree.p_prune_pct_str` single-step rejection rate because rejecting a parent also removes the entire subtree beneath it. With equal-sized steps, generated tokens drop by the same fraction, though each rejected node still pays for its own generation and step check.
 
 ::: {.column-margin}
 ![](images/svg/vol3_ttc_margin_pruned_nodes.svg){width="100%" fig-alt="Three horizontal orange bars of nodes generated. Unpruned: 155. A dashed, lightly filled reference bar for a flat 68 percent cut is about one third as long. Pruned: 25.8, about half the length of the reference bar."}
@@ -1201,8 +1219,8 @@ Collapsing tokens, test runtimes, and memory into a single composite "search cos
 Wall-clock time depends on how the scheduler maps those operations onto hardware: sequential stages add along the critical path, concurrent branches overlap up to the available worker slots, and requests beyond those slots wait in waves. Peak live state is a fourth, separate limit, set by what must sit in memory and storage at the same instant (active KV caches, candidate trees, test logs, and live sandboxes) rather than the cumulative work over the whole run. Saving output tokens by pruning early often adds prompt re-reads, scoring barriers, or concurrent state, so keeping the four accounts separate shows which resource actually constrains the policy.
 
 ```{python}
-#| label: lego-bounded-search-accounts
 #| echo: false
+#| label: lego-bounded-search-accounts
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ BOUNDED SEARCH RESOURCE ACCOUNTS
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -1219,7 +1237,7 @@ Wall-clock time depends on how the scheduler maps those operations onto hardware
 from mlsysim import *
 
 class SearchBudget:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.FlatVsBeamSearch  # 8-bit Llama-3 70B decode floor, one H100
     steps = scenario.segments  # hypothetical candidate length in equal-sized segments
     step_tokens = scenario.segment_tokens  # hypothetical newly generated tokens per extension
@@ -1235,7 +1253,7 @@ class SearchBudget:
     price_out = scenario.output_price  # hypothetical output rate
     price_score = scenario.scorer_price  # hypothetical scorer input rate
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # The scorer reads each complete generated prefix, not only its suffix.
     result = scenario.result
     token_time = result.token_time
@@ -1265,7 +1283,7 @@ class SearchBudget:
     input_premium_usd = result.input_premium_cost
     breakeven_input_share = result.breakeven_input_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(frontier_counts == [3, 9, 12, 12], "Root expansion precedes a full beam")
     check(beam_segments == 36 and retained == 4, "Count extensions before pruning")
     check(flat_output_tokens == 8192 and beam_output_tokens == 4608, "Count generated suffixes once")
@@ -1275,10 +1293,14 @@ class SearchBudget:
     check(abs(output_saving - 0.4375) < 1e-12, "Beam generates fewer output tokens in this scenario")
     check(beam_token_cost > flat_token_cost, "Repeated inputs reverse the token-charge ranking")
     check(0 < breakeven_input_share < 1, "Beam breaks even only at a discounted input price")
+    check(
+        abs(input_premium_usd * breakeven_input_share + scorer_usd - out_saving_usd) < 1e-12 * USD,
+        "At break-even the saved output pays for extra generator input and scoring",
+    )
     check(22 * second < flat_elapsed < 23 * second, "Flat timing subtotal remains in its stated range")
     check(19 * second < beam_elapsed < 21 * second, "Beam timing subtotal remains in its stated range")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt_count(steps)
     step_tokens_str = fmt_count(step_tokens)
     prompt_tokens_str = fmt_count(prompt_tokens)
@@ -1292,9 +1314,9 @@ class SearchBudget:
     token_time_ms_str = fmt_time(token_time, unit=ms, precision=3)
     score_time_ms_str = fmt_time(score_time, unit=ms, precision=0)
     test_time_s_str = fmt_time(test_time, unit=second, precision=1)
-    price_in_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
-    price_out_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
-    price_score_str = fmt_usd((price_score * Mtoken).to(USD), precision=2)
+    price_in_usd_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
+    price_out_usd_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
+    price_score_usd_str = fmt_usd((price_score * Mtoken).to(USD), precision=2)
     frontier_counts_str = MarkdownStr(", ".join(str(n) for n in frontier_counts))
     beam_segments_str = fmt_count(beam_segments)
     flat_length_str = fmt_count(flat_length)
@@ -1310,12 +1332,13 @@ class SearchBudget:
     beam_scoring_time_s_str = fmt_time(beam_scoring_time, unit=second, precision=2)
     flat_elapsed_s_str = fmt_time(flat_elapsed, unit=second, precision=2)
     beam_elapsed_s_str = fmt_time(beam_elapsed, unit=second, precision=2)
-    flat_token_cost_str = fmt_usd(flat_token_cost, precision=4)
-    beam_token_cost_str = fmt_usd(beam_token_cost, precision=4)
+    flat_token_cost_usd_str = fmt_usd(flat_token_cost, precision=4)
+    beam_token_cost_usd_str = fmt_usd(beam_token_cost, precision=4)
     output_saving_pct_str = fmt_percent(output_saving, precision=2, style="prose")
-    input_premium_usd_str = fmt_usd(input_premium_usd, precision=3)
-    out_saving_usd_str = fmt_usd(out_saving_usd, precision=3)
-    breakeven_input_share_str = fmt_percent(breakeven_input_share, precision=1, style="prose")
+    input_premium_usd_str = fmt_usd(input_premium_usd, precision=6)
+    scorer_usd_str = fmt_usd(scorer_usd, precision=5)
+    out_saving_usd_str = fmt_usd(out_saving_usd, precision=5)
+    breakeven_input_share_pct_str = fmt_percent(breakeven_input_share, precision=1, style="prose")
 ```
 
 ::: {#nbk-03-compute-allocation-and-latency-trade-offs .callout-notebook title="Flat sampling vs. bounded beam expansion"}
@@ -1324,13 +1347,13 @@ class SearchBudget:
 
 **Setup**: Every generator request supplies the same `{python} SearchBudget.prompt_tokens_str`-token task prompt plus its retained generated prefix. The illustrative per-token generation time from @sec-vol3-foundation-model-per-call-work-estimate is `{python} SearchBudget.token_time_ms_str`. Assume `{python} SearchBudget.generation_slots_str` generation streams can maintain that rate concurrently. The scorer reads the entire generated prefix, excluding the common task prompt, and processes requests serially at a fixed `{python} SearchBudget.score_time_ms_str` per request regardless of prefix length. The growth with prefix length that @eq-vol3-prm-rescoring describes therefore appears in the scorer's token bill rather than in this stipulated time. Each final test takes `{python} SearchBudget.test_time_s_str`, with `{python} SearchBudget.test_slots_str` isolated runs available concurrently. Generation, scoring, and final testing do not overlap in this schedule.
 
-Hypothetical prices per million tokens are `{python} SearchBudget.price_in_str` for generator input, `{python} SearchBudget.price_out_str` for output, and `{python} SearchBudget.price_score_str` for scorer input. Input charges include every supplied token, without a prefix-reuse discount. The timing subtotal omits prefill, queueing, request transfer, workspace preparation, and cleanup. It is not a prediction of complete service latency, and the token-charge subtotal excludes execution and infrastructure charges.
+Hypothetical prices per million tokens are `{python} SearchBudget.price_in_usd_str` for generator input, `{python} SearchBudget.price_out_usd_str` for output, and `{python} SearchBudget.price_score_usd_str` for scorer input. Input charges include every supplied token, without a prefix-reuse discount. The timing subtotal omits prefill, queueing, request transfer, workspace preparation, and cleanup. It is not a prediction of complete service latency, and the token-charge subtotal excludes execution and infrastructure charges.
 
-**Math**: Multiplying `{python} SearchBudget.flat_candidates_str` candidates by `{python} SearchBudget.flat_length_str` output tokens per candidate gives `{python} SearchBudget.flat_output_tokens_str` output tokens. Multiplying the same candidate count by the common prompt length gives `{python} SearchBudget.flat_prompt_tokens_str` input tokens. Generation occupies `{python} SearchBudget.flat_waves_str` waves of complete candidates, followed by `{python} SearchBudget.flat_test_waves_str` test waves. Multiplying the generation waves by candidate length and the per-token allowance, then adding the test waves times test duration, gives `{python} SearchBudget.flat_elapsed_s_str`. Multiplying each token count by its corresponding price gives a token-charge subtotal of `{python} SearchBudget.flat_token_cost_str`.
+**Math**: Multiplying `{python} SearchBudget.flat_candidates_str` candidates by `{python} SearchBudget.flat_length_str` output tokens per candidate gives `{python} SearchBudget.flat_output_tokens_str` output tokens. Multiplying the same candidate count by the common prompt length gives `{python} SearchBudget.flat_prompt_tokens_str` input tokens. Generation occupies `{python} SearchBudget.flat_waves_str` waves of complete candidates, followed by `{python} SearchBudget.flat_test_waves_str` test waves. Multiplying the generation waves by candidate length and the per-token allowance, then adding the test waves times test duration, gives `{python} SearchBudget.flat_elapsed_s_str`. Multiplying each token count by its corresponding price gives a token-charge subtotal of `{python} SearchBudget.flat_token_cost_usd_str`.
 
-The beam expands frontiers of `{python} SearchBudget.frontier_counts_str` extensions in successive stages, because the root expands `{python} SearchBudget.extensions_str` ways in stage 1, those `{python} SearchBudget.extensions_str` prefixes expand to `{python} SearchBudget.stage2_extensions_str` extensions in stage 2, and pruning retains at most the beam width (`{python} SearchBudget.beam_width_str` prefixes) from stage 2 onward so each later stage expands `{python} SearchBudget.beam_width_str` $\times$ `{python} SearchBudget.extensions_str` $=$ `{python} SearchBudget.steady_extensions_str` extensions. Adding these counts gives `{python} SearchBudget.beam_segments_str` newly generated segments, and multiplying by the segment length gives `{python} SearchBudget.beam_output_tokens_str` output tokens. For each request, generator input is the common prompt plus the preceding generated segments, and summing across requests gives `{python} SearchBudget.beam_prompt_tokens_str` input tokens. The scorer instead reads each complete generated prefix, including its new segment. Summing each stage's extension count times its prefix length gives `{python} SearchBudget.scorer_tokens_str` scorer-input tokens. Because stages whose frontier exceeds the `{python} SearchBudget.generation_slots_str` concurrent generation slots split into two waves, generation requires `{python} SearchBudget.beam_waves_str` waves of one-segment requests, serial scoring adds `{python} SearchBudget.beam_scoring_time_s_str`, and the final survivors fit in `{python} SearchBudget.beam_test_waves_str` test wave. Applying the same duration and price arithmetic gives `{python} SearchBudget.beam_elapsed_s_str` and `{python} SearchBudget.beam_token_cost_str`.
+The beam expands frontiers of `{python} SearchBudget.frontier_counts_str` extensions in successive stages, because the root expands `{python} SearchBudget.extensions_str` ways in stage 1, those `{python} SearchBudget.extensions_str` prefixes expand to `{python} SearchBudget.stage2_extensions_str` extensions in stage 2, and pruning retains at most the beam width (`{python} SearchBudget.beam_width_str` prefixes) from stage 2 onward so each later stage expands `{python} SearchBudget.beam_width_str` $\times$ `{python} SearchBudget.extensions_str` $=$ `{python} SearchBudget.steady_extensions_str` extensions. Adding these counts gives `{python} SearchBudget.beam_segments_str` newly generated segments, and multiplying by the segment length gives `{python} SearchBudget.beam_output_tokens_str` output tokens. For each request, generator input is the common prompt plus the preceding generated segments, and summing across requests gives `{python} SearchBudget.beam_prompt_tokens_str` input tokens. The scorer instead reads each complete generated prefix, including its new segment. Summing each stage's extension count times its prefix length gives `{python} SearchBudget.scorer_tokens_str` scorer-input tokens. Because stages whose frontier exceeds the `{python} SearchBudget.generation_slots_str` concurrent generation slots split into two waves, generation requires `{python} SearchBudget.beam_waves_str` waves of one-segment requests, serial scoring adds `{python} SearchBudget.beam_scoring_time_s_str`, and the final survivors fit in `{python} SearchBudget.beam_test_waves_str` test wave. Applying the same duration and price arithmetic gives `{python} SearchBudget.beam_elapsed_s_str` and `{python} SearchBudget.beam_token_cost_usd_str`.
 
-**Systems insight**: The beam generates `{python} SearchBudget.output_saving_pct_str` fewer output tokens, worth `{python} SearchBudget.out_saving_usd_str`, but resupplying the task prompt and retained prefixes to every extension costs `{python} SearchBudget.input_premium_usd_str` more in input, so its token bill is the higher one. The knob is the price of repeated input. The beam's bill falls below flat sampling's only when input tokens cost less than `{python} SearchBudget.breakeven_input_share_str` of list price, the regime a prefix cache creates. Its shorter generation waves already give it the lower timing subtotal under this schedule, before omitted prefill is added back. Quality does not appear in these totals; the choice between the two rests on the check results each produces.
+**Systems insight**: The beam generates `{python} SearchBudget.output_saving_pct_str` fewer output tokens, worth `{python} SearchBudget.out_saving_usd_str`, but resupplying the task prompt and retained prefixes to every extension costs `{python} SearchBudget.input_premium_usd_str` more in input, so its token bill is the higher one. Suppose both policies receive the same discount on all generator input while output and scoring prices stay fixed. Subtract the `{python} SearchBudget.scorer_usd_str` scoring charge from the output saving, then divide by the extra input charge at list price. The beam costs less when the generator input price falls below the resulting threshold of `{python} SearchBudget.breakeven_input_share_pct_str` of list price. A discount limited to cached tokens requires a separate count of cache hits for each policy. Its shorter generation waves already give it the lower timing subtotal under this schedule, before omitted prefill is added back. Quality does not appear in these totals; the choice between the two rests on the check results each produces.
 
 :::
 
@@ -1370,7 +1393,7 @@ The numerator measures the gain in the estimated chance of a verified pass, not 
 
 For satisficing workloads, the runtime applies these three stopping checks in a fixed order before admitting any new work (@fig-vol3-stopping-boundaries). First, when a hard ceiling on tokens, calls, depth, or wall-clock time is reached, the runtime stops new admissions unconditionally, sends any acceptable candidate already in hand to the acceptance decision, and otherwise abstains or escalates. Second, within the ceilings, any candidate that meets the acceptance criteria stops the search and goes to the acceptance decision. Third, when the ceilings still have room and no candidate has passed yet, the marginal stopping rule (@eq-vol3-marginal-stopping) stops the search early if the next round's expected gain per dollar falls below $\MarginalStoppingThreshold$. Reversing this order would either let an optimistic gain estimate breach a hard ceiling or let a diminishing-returns check discard a candidate that already passed. Whichever condition ends the search, the runtime settles all open reservations and separates verified passes from unverified attempts.
 
-::: {#fig-vol3-stopping-boundaries fig-env="figure" fig-pos="htb" fig-cap="**Stopping Precedence**: Before admitting more work, the runtime tests three conditions in a fixed order. A hard ceiling on tokens, calls, depth, or time stops new admissions, preserving any already acceptable candidate for the acceptance decision. Within the ceilings, a candidate that meets the acceptance criteria ends search and goes to the acceptance decision, which stopping does not itself make. Only then does the marginal rule compare the gain per unit cost with $\MarginalStoppingThreshold$. A stop without an acceptable candidate is reported as incomplete or escalated, never returned as accepted." fig-alt="Nested-envelope diagram of three continuation conditions surrounding an inner search loop, paired with three stop cards on the right. Outermost red envelope 1, labeled Within hard ceilings for tokens, calls, depth, and time, exits right when breached to a card reading Stop new work: keep acceptable candidate; else escalate. Middle green envelope 2, labeled Acceptance criteria unmet, exits right when met to Stop search: to the acceptance decision. Innermost blue envelope 3, labeled Gain per cost at least epsilon stop, holds the Admit next work loop labeled before admitting more work and exits right when violated to Stop early: report incomplete or escalate."}
+::: {#fig-vol3-stopping-boundaries fig-env="figure" fig-pos="htb" fig-cap="**Stopping Precedence**: For a search that stops at its first acceptable candidate, the runtime tests three conditions before admitting more work. A hard ceiling on tokens, calls, depth, or time stops new admissions, preserving any already acceptable candidate for the acceptance decision. Within the ceilings, a candidate that meets the acceptance criteria ends search and goes to the acceptance decision, which stopping does not itself make. Only then does the marginal rule compare the gain per unit cost with $\MarginalStoppingThreshold$. A stop without an acceptable candidate is reported as incomplete or escalated, never returned as accepted." fig-alt="Nested-envelope diagram of three continuation conditions surrounding an inner search loop, paired with three stop cards on the right. Outermost red envelope 1, labeled Within hard ceilings for tokens, calls, depth, and time, exits right when breached to a card reading Stop new work: keep acceptable candidate; else escalate. Middle green envelope 2, labeled Acceptance criteria unmet, exits right when met to Stop search: to the acceptance decision. Innermost blue envelope 3, labeled Gain per cost at least epsilon stop, holds the Admit next work loop labeled before admitting more work and exits right when violated to Stop early: report incomplete or escalate."}
 ![](images/svg/search_stopping_boundaries.svg)
 :::
 
@@ -1389,42 +1412,34 @@ Search structures, isolated branch workspaces, pre-dispatch reservations, and or
 
 ## Evaluating Deliberation Policies {#sec-vol3-test-time-compute-strategy-design}
 
-Suppose an iterative search policy resolves more connection-pool failures than a single-call baseline. That gain might come from the search algorithm itself, or it might come from a larger token budget, a stronger base model, or silently dropping timed-out tasks from the denominator. Judging any policy that combines candidate allocation, selection, verification checks, and early stopping therefore requires recording three things: the exact resource ceilings and permissions granted to each policy, the tokens, checks, and wall-clock time actually spent, and the fate of every task that failed to produce an accepted result.
-
-### Controlled and system-level comparisons {#sec-vol3-test-time-compute-comparison-design}
-
-Comparing a multi-round search on a newer model against a single call on an older model, or counting only the tasks that finished before the deadline, mixes model capability and survivor bias with the effect of the search policy. A controlled policy comparison isolates the search policy by holding the base model, serving setup, benchmark tasks, tool interfaces, and acceptance criteria fixed while varying only the deliberation rule under the same resource ceilings and deadline. Prompt tokens, output tokens, check runs, and concurrency slots should each be stated as separate ceilings rather than folded into one vague "compute budget." Because a good policy stops early when a candidate passes, unspent budget reflects efficiency rather than an unfair test.
+Suppose an iterative search policy resolves more connection-pool failures than a single-call baseline. Judging a deliberation operating point requires charging every deliberation resource into the total—pruned branches, repeated prompt prefill across turns, verifier runs, and tokens decoded in flight after a cancellation signal—and reporting false acceptance (returning a broken candidate), abstention or escalation, and deadline exhaustion separately beside $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task) and the share of tasks finishing before the deadline. To avoid crediting a search for exploiting its own scorer (the Goodhart failure of @sec-vol3-test-time-compute-selection-pressure), final quality is judged by an independent check rather than the internal score that guided search, with false-acceptance rate $\VerifierFalseAcceptanceRate$ kept distinct from false-discovery share $1-\VerifierPrecision$ (@eq-vol3-verifier-precision). Controlled vs. system-level matched-budget comparison design and cohort denominator accounting are established in @sec-vol3-evaluation-matched-budgets, repeated-trial estimation in @sec-vol3-evaluation-resampling, and grader error accounting in @sec-vol3-evaluation-grading.
 
 ::: {.column-margin .margin-pointer}
-↪ Complete agent policies are compared at matched budgets, with every initiated trial charged, by the method developed in @sec-vol3-evaluation-matched-budgets.
+↪ Complete agent policies are compared at matched budgets, with controlled vs. system-level designs and every initiated trial charged, by the method developed in @sec-vol3-evaluation-matched-budgets.
 :::
-
-A system-design comparison answers a broader engineering question: how two complete stacks trade cost, latency, and accuracy against one another. For instance, an engineer might compare one call to a large model against repeated calls to a smaller, faster model under the same dollar and latency caps. That comparison tells the team which stack to deploy, but it cannot separate the effect of search from the difference between the two models. Keeping controlled policy tests separate from stack-level comparisons prevents teams from crediting a model upgrade to their search algorithm.
-
-Evaluation logs must record every started task, including explicit failures, abstentions, and deadline timeouts. To avoid crediting a search for exploiting its own scorer (the Goodhart failure of @sec-vol3-test-time-compute-selection-pressure), final output quality must be graded by an independent check rather than the internal score that guided the search. Logs should also separate three failure modes: false acceptance (returning a broken candidate), abstention or escalation, and deadline timeout. When reporting checker error rates, state the denominator explicitly.[^fn-false-discovery-rate] The share of broken candidates that pass a check ($\VerifierFalseAcceptanceRate$) differs from the share of passing candidates that are broken ($1-\VerifierPrecision$). Because stochastic sampling and branching make those outcomes and error rates vary from run to run, benchmarks also need repeated trials across the task set rather than a single point number.
-
-[^fn-false-discovery-rate]: **Two Error Denominators**: The fraction of incorrect candidates that pass is the check's false positive rate, $\VerifierFalseAcceptanceRate$ in this chapter; the fraction of accepted outputs that are incorrect is the false discovery rate, $1-\VerifierPrecision$. @Eq-vol3-verifier-precision connects them only through the valid-candidate rate, so a report that gives one without the base rate cannot be converted into the other. \index{False discovery rate!verifier reporting}
-
-Total spend includes every resource used along the way: pruned branches, repeated prompt prefill across turns, verifier runs, and tokens decoded in flight after a cancellation signal. Dividing the total spend across the whole task cohort by the number of tasks that produced an accepted result gives the effective cost per accepted task, the cohort measure of $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task). Because a slow repair that misses the service deadline is unusable, the share of tasks that finish before the deadline belongs right beside $\CostPerAcceptedTask$; a low average latency can hide a long tail where sequential revisions time out.
 
 ### Policies under a deadline {#sec-vol3-test-time-compute-deadline-policies}
 
-A deliberation policy that allows three feedback rounds on paper can run at most two rounds in practice when each round takes 30 seconds and the service deadline is 75 seconds. To show how concurrency limits and wall-clock deadlines reshape a policy in production, notebook \ref{nbk-03-strategy-comparison} compares single-call, parallel-breadth, and sequential-feedback repair policies under a scoped test suite rather than an omniscient oracle. All probabilities are stipulated parameters chosen to isolate how concurrency, stopping rules, and token budgets interact under one deadline.
-
 ```{python}
-#| label: calc-vol3-deliberation-strategy
 #| echo: false
+#| label: calc-vol3-deliberation-strategy
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ THREE HYPOTHETICAL POLICIES UNDER A COMMON DEADLINE (LEGO)
-# │ Goal: Compare completed suite-pass opportunities and actual expenditure.
-# │ Show: Deadline-censored probability, expected tokens/checks, time, and bill.
-# │ How: Fixed round allowance; independent breadth; conditional feedback gain.
+# │ THREE HYPOTHETICAL POLICIES UNDER A COMMON DEADLINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-03-strategy-comparison in
+# │          @sec-vol3-test-time-compute-deadline-policies and
+# │          @sec-vol3-test-time-compute-fallacies.
+# │ Goal:    Compare completed suite-pass opportunities and actual expenditure.
+# │ Show:    Deadline-censored probability, expected tokens/checks, time, and
+# │          bill.
+# │ How:     Fixed round allowance; independent breadth; conditional feedback
+# │          gain; read Scenarios.DeadlineBoundRepairPolicies.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import check
 
 class StrategyComparison:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.DeadlineBoundRepairPolicies  # 8-bit Llama-3 70B decode floor, one H100
     prompt = scenario.prompt  # hypothetical fully serialized first request
     output = scenario.output  # hypothetical generated tokens per candidate
@@ -1442,7 +1457,7 @@ class StrategyComparison:
     price_in = scenario.input_price  # hypothetical per-million-input-token price
     price_out = scenario.output_price  # hypothetical per-million-output-token price
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = scenario.result
     token_time = result.token_time
     round_time = result.round_time
@@ -1461,20 +1476,24 @@ class StrategyComparison:
     c_bill_per_pass = result.c_cost_per_pass
     b_over_a = result.b_over_a
 
-    # ┌── 3. GUARD (Validate Assumptions & Bounds) ─────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Validate Assumptions & Bounds
     check(rounds == 2, "this notebook's conditional revision model has two rounds")
     check(0 <= initial_pass <= 1 and 0 <= revision_pass <= 1, "pass probabilities in [0, 1]")
     check(all(0 <= probability <= 1 for probability in (a_pass, b_pass, c_pass)), "probabilities in [0, 1]")
     check(max_c_time <= deadline < requested_time, "deadline bounds")
-    check(prompt > 0 and output > 0 and diagnostic >= 0, "token counts positive")
-    check(round_time > 0 * second and check_time >= 0 * second, "times non-negative")
+    check((prompt, output, diagnostic) == (2048, 1000, 340), "Prose gives a 2,048-token prompt, 1,000 output tokens, and a 340-token diagnostic")
+    check(
+        31.0 < round_time.to(second).magnitude < 31.1 and check_time.to(second).magnitude == 10,
+        "Prose gives a 31.07 s round and a 10 s check",
+    )
     check(breadth <= min(concurrency, check_ceiling), "breadth within concurrency and check ceiling")
     check(rounds <= check_ceiling, "rounds within check ceiling")
     check(max(b_input, prompt + revision_input) <= input_ceiling, "input within ceiling")
     check(max(b_output, rounds * output) <= output_ceiling, "output within ceiling")
     check(a_bill_per_pass < c_bill_per_pass < b_bill_per_pass, "cost ordering")
 
-    # ┌── 4. OUTPUT (Typed Prose Strings) ──────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
     output_str = fmt_int(output)
     diagnostic_str = fmt_int(diagnostic)
@@ -1492,49 +1511,51 @@ class StrategyComparison:
     requested_time_str = fmt_time(requested_time, unit="s", precision=2)
     max_c_time_str = fmt_time(max_c_time, unit="s", precision=2)
     c_time_str = fmt_time(c_time, unit="s", precision=2)
-    initial_pass_str = fmt_percent(initial_pass, precision=0, style="prose")
-    revision_pass_str = fmt_percent(revision_pass, precision=0, style="prose")
-    b_pass_str = fmt_percent(b_pass, precision=2, style="prose")
-    c_pass_str = fmt_percent(c_pass, precision=0, style="prose")
-    c_no_pass_str = fmt_percent(1 - c_pass, precision=0, style="prose")
+    initial_pass_pct_str = fmt_percent(initial_pass, precision=0, style="prose")
+    revision_pass_pct_str = fmt_percent(revision_pass, precision=0, style="prose")
+    b_pass_pct_str = fmt_percent(b_pass, precision=2, style="prose")
+    c_pass_pct_str = fmt_percent(c_pass, precision=0, style="prose")
+    c_no_pass_pct_str = fmt_percent(1 - c_pass, precision=0, style="prose")
     c_rounds_str = fmt_ratio(c_rounds, precision=1)
-    price_in_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
-    price_out_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
+    price_in_usd_str = fmt_usd((price_in * Mtoken).to(USD), precision=0)
+    price_out_usd_str = fmt_usd((price_out * Mtoken).to(USD), precision=0)
     a_input_str, b_input_str, c_input_str = fmt_int(a_input), fmt_int(b_input), fmt_ratio(c_input, precision=1, commas=True)
     a_output_str, b_output_str, c_output_str = fmt_int(a_output), fmt_int(b_output), fmt_int(c_output)
     a_cost_str, b_cost_str, c_cost_str = fmt_usd(a_cost, precision=5), fmt_usd(b_cost, precision=5), fmt_usd(c_cost, precision=5)
     a_per_pass_str = fmt_int(result.a_output_per_pass)
     b_per_pass_str = fmt_int(result.b_output_per_pass)
     c_per_pass_str = fmt_int(result.c_output_per_pass)
-    a_bill_per_pass_str = fmt_usd(a_bill_per_pass, precision=4)
-    b_bill_per_pass_str = fmt_usd(b_bill_per_pass, precision=4)
-    c_bill_per_pass_str = fmt_usd(c_bill_per_pass, precision=4)
+    a_bill_per_pass_usd_str = fmt_usd(a_bill_per_pass, precision=4)
+    b_bill_per_pass_usd_str = fmt_usd(b_bill_per_pass, precision=4)
+    c_bill_per_pass_usd_str = fmt_usd(c_bill_per_pass, precision=4)
     b_over_a_mult_str = fmt_multiple(b_over_a, precision=1)
 ```
 
+A deliberation policy that allows `{python} StrategyComparison.max_rounds_str` feedback rounds on paper can run at most `{python} StrategyComparison.rounds_str` rounds in practice when each round takes `{python} StrategyComparison.round_time_str` and the service deadline is `{python} StrategyComparison.deadline_str`. To show how concurrency limits and wall-clock deadlines reshape a policy in production, notebook \ref{nbk-03-strategy-comparison} compares single-call, parallel-breadth, and sequential-feedback repair policies under a scoped test suite rather than an omniscient oracle. All probabilities are stipulated parameters chosen to isolate how concurrency, stopping rules, and token budgets interact under one deadline.
+
 ::: {#nbk-03-strategy-comparison .callout-notebook title="Three policies, one deadline"}
 
-**Scenario**: Consider an automated software repair workload checked by a sealed regression suite. An initial candidate passes the suite with hypothetical probability $\AttemptPassProbability$ = `{python} StrategyComparison.initial_pass_str`, and repeated attempts on the same task draw candidates independently. Passing the suite is the acceptance rule for this stage, though passing tests does not guarantee that the patch is defect-free. Each policy runs under the same permissions and resource ceilings: at most `{python} StrategyComparison.input_ceiling_str` input tokens, `{python} StrategyComparison.output_ceiling_str` generated tokens, and `{python} StrategyComparison.check_ceiling_str` test runs, with up to `{python} StrategyComparison.concurrency_str` parallel workers and a hard `{python} StrategyComparison.deadline_str` deadline.
+**Scenario**: Consider an automated software repair workload with a development regression suite that returns diagnostics to the search policy. An initial candidate passes the suite with hypothetical probability $\AttemptPassProbability$ = `{python} StrategyComparison.initial_pass_pct_str`, and repeated attempts on the same task draw candidates independently. A task records a stage pass when the policy returns a patch that passes this suite. Each policy runs under the same permissions and resource ceilings: at most `{python} StrategyComparison.input_ceiling_str` input tokens, `{python} StrategyComparison.output_ceiling_str` generated tokens, and `{python} StrategyComparison.check_ceiling_str` test runs, with up to `{python} StrategyComparison.concurrency_str` parallel workers and a hard `{python} StrategyComparison.deadline_str` deadline.
 
-Each initial request sends `{python} StrategyComparison.prompt_str` prompt tokens, each candidate generates `{python} StrategyComparison.output_str` tokens, and running the test suite takes `{python} StrategyComparison.check_time_str`. Using the illustrative `{python} StrategyComparison.token_time_str` per-token decode time from @sec-vol3-foundation-model-per-call-work-estimate, assume that concurrent streams keep the same per-token rate and that tests run on dedicated workers without contention (omitting prefill, queueing, network transfer, and filtering overhead). Token prices are `{python} StrategyComparison.price_in_str` per million prompt tokens and `{python} StrategyComparison.price_out_str` per million output tokens, with no prefix-cache discount.
+Each initial request sends `{python} StrategyComparison.prompt_str` prompt tokens, each candidate generates `{python} StrategyComparison.output_str` tokens, and running the test suite takes `{python} StrategyComparison.check_time_str`. Using the illustrative `{python} StrategyComparison.token_time_str` per-token decode time from @sec-vol3-foundation-model-per-call-work-estimate, assume that concurrent streams keep the same per-token rate and that tests run on dedicated workers without contention (omitting prefill, queueing, network transfer, and filtering overhead). Token prices are `{python} StrategyComparison.price_in_usd_str` per million prompt tokens and `{python} StrategyComparison.price_out_usd_str` per million output tokens, with no prefix-cache discount.
 
-**Option A (single candidate)**: Generate and test one candidate. It passes the suite with probability `{python} StrategyComparison.initial_pass_str`, spending `{python} StrategyComparison.a_input_str` prompt tokens, `{python} StrategyComparison.a_output_str` generated tokens, and one test run. The attempt finishes in `{python} StrategyComparison.round_time_str` at a model bill of `{python} StrategyComparison.a_cost_str`, and if the test fails the runtime abstains.
+**Option A (single candidate)**: Generate and test one candidate. It passes the suite with probability `{python} StrategyComparison.initial_pass_pct_str`, spending `{python} StrategyComparison.a_input_str` prompt tokens, `{python} StrategyComparison.a_output_str` generated tokens, and one test run. The attempt finishes in `{python} StrategyComparison.round_time_str` at a model bill of `{python} StrategyComparison.a_cost_str`, and if the test fails the runtime abstains.
 
-**Option B (parallel breadth)**: Dispatch all `{python} StrategyComparison.breadth_str` candidates at once without early stopping, test each as it finishes, and return the first passing patch in index order. At least one of the $\CandidatePoolSize$ = `{python} StrategyComparison.breadth_str` candidates passes with probability pass@$\CandidatePoolSize = 1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ = `{python} StrategyComparison.b_pass_str`, which is also the chance of returning an accepted repair. Because all `{python} StrategyComparison.breadth_str` streams and tests fit within the concurrency limit, wall-clock time stays `{python} StrategyComparison.round_time_str`, while the fan-out spends `{python} StrategyComparison.b_input_str` prompt tokens, `{python} StrategyComparison.b_output_str` generated tokens, and `{python} StrategyComparison.breadth_str` test runs for a model bill of `{python} StrategyComparison.b_cost_str`.
+**Option B (parallel breadth)**: Dispatch all `{python} StrategyComparison.breadth_str` candidates at once without early stopping, test each as it finishes, and return the first passing patch in index order. At least one of the $\CandidatePoolSize$ = `{python} StrategyComparison.breadth_str` candidates passes with probability $\operatorname{pass@}\CandidatePoolSize = 1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ = `{python} StrategyComparison.b_pass_pct_str`, the probability of a stage pass under this selection rule. Because all `{python} StrategyComparison.breadth_str` streams and tests fit within the concurrency limit, wall-clock time stays `{python} StrategyComparison.round_time_str`, while the fan-out spends `{python} StrategyComparison.b_input_str` prompt tokens, `{python} StrategyComparison.b_output_str` generated tokens, and `{python} StrategyComparison.breadth_str` test runs for a model bill of `{python} StrategyComparison.b_cost_str`.
 
-**Option C (sequential feedback)**: Generate one candidate and stop right away if it passes. If it fails, append the failed patch and a `{python} StrategyComparison.diagnostic_str`-token failure trace to the prompt and request a revision, which passes with conditional probability $\RevisionPassProbability$ = `{python} StrategyComparison.revision_pass_str`. Although the policy nominally allows `{python} StrategyComparison.max_rounds_str` rounds, `{python} StrategyComparison.max_rounds_str` sequential rounds would take `{python} StrategyComparison.requested_time_str` and miss the `{python} StrategyComparison.deadline_str` deadline. Only `{python} StrategyComparison.rounds_str` complete rounds fit inside `{python} StrategyComparison.deadline_str`, so the deadline caps the policy at one revision and forces an abstention if the second attempt also fails.
+**Option C (sequential feedback)**: Generate one candidate and stop right away if it passes. If it fails, append the failed patch and a `{python} StrategyComparison.diagnostic_str`-token failure trace to the prompt and request a revision, which passes with conditional probability $\RevisionPassProbability$ = `{python} StrategyComparison.revision_pass_pct_str`. Although the policy nominally allows `{python} StrategyComparison.max_rounds_str` rounds, `{python} StrategyComparison.max_rounds_str` sequential rounds would take `{python} StrategyComparison.requested_time_str` and miss the `{python} StrategyComparison.deadline_str` deadline. Only `{python} StrategyComparison.rounds_str` complete rounds fit inside `{python} StrategyComparison.deadline_str`, so the deadline caps the policy at one revision and forces an abstention if the second attempt also fails.
 
-**Math**: With the third round cut off by the deadline, sequential feedback passes with probability $\AttemptPassProbability+(1-\AttemptPassProbability)\,\RevisionPassProbability$ = `{python} StrategyComparison.c_pass_str` and runs an expected $1+(1-\AttemptPassProbability)$ = `{python} StrategyComparison.c_rounds_str` rounds. Expected spend is `{python} StrategyComparison.c_input_str` prompt tokens, `{python} StrategyComparison.c_output_str` generated tokens, and `{python} StrategyComparison.c_rounds_str` test runs, for an expected model bill of `{python} StrategyComparison.c_cost_str` and an expected latency of `{python} StrategyComparison.c_time_str` (at most `{python} StrategyComparison.max_c_time_str`). The remaining `{python} StrategyComparison.c_no_pass_str` of tasks end unresolved at the deadline; they stay in the started-task count and their spend counts toward the cost per accepted repair. Across all started tasks, expected generated tokens per accepted repair are about `{python} StrategyComparison.a_per_pass_str` for Option A, `{python} StrategyComparison.b_per_pass_str` for Option B, and `{python} StrategyComparison.c_per_pass_str` for Option C.
+**Math**: With the third round cut off by the deadline, sequential feedback passes with probability $\AttemptPassProbability+(1-\AttemptPassProbability)\,\RevisionPassProbability$ = `{python} StrategyComparison.c_pass_pct_str` and runs an expected $1+(1-\AttemptPassProbability)$ = `{python} StrategyComparison.c_rounds_str` rounds. Expected spend is `{python} StrategyComparison.c_input_str` prompt tokens, `{python} StrategyComparison.c_output_str` generated tokens, and `{python} StrategyComparison.c_rounds_str` test runs, for an expected model bill of `{python} StrategyComparison.c_cost_str` and an expected latency of `{python} StrategyComparison.c_time_str` (at most `{python} StrategyComparison.max_c_time_str`). The remaining `{python} StrategyComparison.c_no_pass_pct_str` of tasks end unresolved after the second failed check, before the deadline. They stay in the started-task count and their spend counts toward the cost per stage pass. Across all started tasks, expected generated tokens per stage pass are about `{python} StrategyComparison.a_per_pass_str` for Option A, `{python} StrategyComparison.b_per_pass_str` for Option B, and `{python} StrategyComparison.c_per_pass_str` for Option C.
 
-**Systems insight**: Per accepted repair, the model bill is `{python} StrategyComparison.a_bill_per_pass_str` for Option A, `{python} StrategyComparison.c_bill_per_pass_str` for Option C, and `{python} StrategyComparison.b_bill_per_pass_str` for Option B (`{python} StrategyComparison.b_over_a_mult_str` the single-candidate baseline). Sequential feedback lifts the pass rate from `{python} StrategyComparison.initial_pass_str` to `{python} StrategyComparison.c_pass_str` at a small cost premium per accepted task, whereas parallel breadth reaches `{python} StrategyComparison.b_pass_str` at a much steeper bill per accepted repair.
+**Systems insight**: Per stage pass, the model bill is `{python} StrategyComparison.a_bill_per_pass_usd_str` for Option A, `{python} StrategyComparison.c_bill_per_pass_usd_str` for Option C, and `{python} StrategyComparison.b_bill_per_pass_usd_str` for Option B (`{python} StrategyComparison.b_over_a_mult_str` the single-candidate baseline). Sequential feedback lifts the pass rate from `{python} StrategyComparison.initial_pass_pct_str` to `{python} StrategyComparison.c_pass_pct_str` at a small model cost premium per stage pass, whereas parallel breadth reaches `{python} StrategyComparison.b_pass_pct_str` at a much steeper bill per stage pass.
 
-The deadline decides which policy can run. When the service has room for only one `{python} StrategyComparison.round_time_str` round, parallel breadth is the only option here that improves on the `{python} StrategyComparison.initial_pass_str` single-call pass rate. When `{python} StrategyComparison.deadline_str` allows two rounds, sequential feedback raises the pass rate at a much smaller token bill than breadth, while a third round at `{python} StrategyComparison.requested_time_str` would never finish in time. In production, test-runner cost and false acceptance rates belong alongside the token bill so that passing the suite tracks real task fixes.
+The deadline decides which policy can run. When the service has room for only one `{python} StrategyComparison.round_time_str` round, parallel breadth is the only option here that improves on the `{python} StrategyComparison.initial_pass_pct_str` single-call pass rate. When `{python} StrategyComparison.deadline_str` allows two rounds, sequential feedback raises the pass rate at a much smaller token bill than breadth, while a third round at `{python} StrategyComparison.requested_time_str` would never finish in time. To price an accepted repair, freeze the submitted patch and have an independent grader run held-out acceptance tests after search ends. Divide the full cohort spend, including development checks and final grading, by the number of independently accepted repairs.
 
 :::
 
 ### Choosing an operating point {#sec-vol3-test-time-compute-operating-point}
 
-No single policy in the three-way repair comparison wins on every axis: the single call is cheapest, parallel breadth finishes in one round at the highest pass rate, and two-round feedback reaches an intermediate pass rate at a much lower token bill than breadth. Each of the three sits on the Pareto frontier. A policy is strictly dominated only when another feasible policy matches or beats it on every metric (latency, token bill, checking load, and pass rate) and strictly beats it on at least one. Among non-dominated policies, the service's deadline, budget cap, and error tolerance pick the operating point.
+No single policy in the three-way repair comparison wins on every axis: the single call is cheapest, parallel breadth finishes in one round at the highest pass rate, and two-round feedback reaches an intermediate pass rate at a much lower token bill than breadth. Each of the three sits on the Pareto frontier. A policy is dominated only when another feasible policy matches or beats it on every metric (latency, token bill, checking load, and pass rate) and strictly beats it on at least one. Among non-dominated policies, the service's deadline, budget cap, and error tolerance pick the operating point.
 
 Picking that operating point requires testing under the same limits the service will enforce in production. Analytical formulas cannot plug an ad-hoc "effective pool size" into pass@$\CandidatePoolSize$ when worker queues, prefix caching, and check runtimes reshape the actual cost and latency. Likewise, the gain from a feedback round depends on how informative the test failure trace actually is, and hard deadlines cut off multi-round searches before their planned final round. Benchmarks must therefore enforce the real worker timeouts, early-exit rules, and admission ceilings rather than extrapolating uncensored curves into a deadline-bound service.
 
@@ -1551,13 +1572,13 @@ Extended reasoning can help a model trace constraints already present in the pro
 ::: {.fallacy-pitfall}
 **Pitfall**: *Treating independent samples as independent capabilities.*
 
-Samples drawn independently for a given prompt still share the same model weights and blind spots, so plugging a workload's average pass rate into pass@$\IndependentAttemptCount$ overstates what breadth can deliver (@sec-vol3-test-time-compute-pass-at-k). Suppose half the tasks in a workload pass at `{python} BestOfN.p_easy_str` per candidate and the other half never pass ($\AttemptPassProbability = 0$). The average single-sample pass rate across the workload is `{python} BestOfN.p_str`, the same rate that notebook \ref{nbk-03-best-of-n-pool-price} used for a single task. Plugging that average into $1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ predicts `{python} BestOfN.naive_mix_str` success for a pool of `{python} BestOfN.n_max_str`, whereas the true success rate across the workload is only `{python} BestOfN.true_mix_str` because sampling never solves the half where $\AttemptPassProbability = 0$. Always compute pass@$\IndependentAttemptCount$ per task first and average afterward.
+Samples drawn independently for a given prompt still share the same model weights and blind spots, so plugging a workload's average pass rate into pass@$\IndependentAttemptCount$ overstates what breadth can deliver (@sec-vol3-test-time-compute-pass-at-k). Suppose half the tasks in a workload pass at `{python} BestOfN.p_easy_pct_str` per candidate and the other half never pass ($\AttemptPassProbability = 0$). The average single-sample pass rate across the workload is `{python} BestOfN.p_pct_str`, the same rate that notebook \ref{nbk-03-best-of-n-pool-price} used for a single task. Plugging that average into $1-(1-\AttemptPassProbability)^{\CandidatePoolSize}$ predicts `{python} BestOfN.naive_mix_pct_str` success for a pool of `{python} BestOfN.n_max_str`, whereas the true success rate across the workload is only `{python} BestOfN.true_mix_pct_str` because sampling never solves the half where $\AttemptPassProbability = 0$. Always compute pass@$\IndependentAttemptCount$ per task first and average afterward.
 :::
 
 ::: {.fallacy-pitfall}
 **Fallacy**: *A check with a low false acceptance rate makes almost every pass trustworthy.*
 
-How trustworthy a passing verdict is depends as much on the generator's base rate of valid candidates as on the check's error rates (@eq-vol3-verifier-precision). When valid candidates are scarce, even a small false acceptance rate lets broken candidates fill a large share of the passing pool. With a `{python} CheckYield.eps_fa_str` false acceptance rate, a `{python} CheckYield.eps_fr_str` false rejection rate, and a `{python} CheckYield.p_str` base rate of valid candidates, only `{python} CheckYield.precision_str` of passing candidates are valid, and a first-passing selector returns a broken repair on `{python} CheckYield.wrong_str` of task attempts (notebook \ref{nbk-03-compute-overhead-and-yield-under}). On hard tasks, raising the generator's base rate matters just as much for precision as tightening the check.
+How trustworthy a passing verdict is depends as much on the generator's base rate of valid candidates as on the check's error rates (@eq-vol3-verifier-precision). When valid candidates are scarce, even a small false acceptance rate lets broken candidates fill a large share of the passing pool. With a `{python} CheckYield.eps_fa_pct_str` false acceptance rate, a `{python} CheckYield.eps_fr_pct_str` false rejection rate, and a `{python} CheckYield.p_pct_str` base rate of valid candidates, only `{python} CheckYield.precision_pct_str` of passing candidates are valid, and a first-passing selector returns a broken repair on `{python} CheckYield.wrong_pct_str` of task attempts (notebook \ref{nbk-03-compute-overhead-and-yield-under}). On hard tasks, raising the generator's base rate matters just as much for precision as tightening the check.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1569,7 +1590,7 @@ Pruned branches, repeated prompt prefill, test runs, and scorer calls all consum
 ::: {.fallacy-pitfall}
 **Fallacy**: *The highest-scoring candidate has completed the task.*
 
-A scorer orders candidates on whatever proxy it was built to measure, and picking the maximum score concentrates positive scoring errors into the winner. With equal true utilities and independent Gaussian noise, the winner among `{python} ArgmaxSelection.n_large_str` candidates has an expected scoring error of about `{python} ArgmaxSelection.shift_large_str` standard deviations (@eq-vol3-argmax-noise), and a checker loophole present in only `{python} ArgmaxSelection.gap_rate_str` of single candidates shows up in `{python} ArgmaxSelection.gap_present_str` of `{python} ArgmaxSelection.n_large_str`-candidate pools. A high relative score is neither a proof nor an authorization for properties the verifier did not test. When the budget runs out without a candidate passing the acceptance check, the top-scoring candidate is still an unverified failure.
+A scorer orders candidates on whatever proxy it was built to measure, and picking the maximum score concentrates positive scoring errors into the winner. With equal true utilities and independent Gaussian noise, the winner among `{python} ArgmaxSelection.n_large_str` candidates has an expected scoring error of about `{python} ArgmaxSelection.shift_large_str` standard deviations (@eq-vol3-argmax-noise), and a checker loophole present in only `{python} ArgmaxSelection.gap_rate_pct_str` of single candidates shows up in `{python} ArgmaxSelection.gap_present_pct_str` of `{python} ArgmaxSelection.n_large_str`-candidate pools. A high relative score is neither a proof nor an authorization for properties the verifier did not test. When the budget runs out without a candidate passing the acceptance check, the top-scoring candidate is still an unverified failure.
 :::
 
 ## Summary {#sec-vol3-ch3-summary}
@@ -1579,14 +1600,14 @@ Test-time compute turns the cost of a decision into an explicit runtime trade-of
 | **Equation**                                                                                                                                                                                                                                                                                                                                                   | **What it bounds or decides**                                                                                                                | **Where derived**                     |
 |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------|
 | $\DepthCriticalPathLatency \approx \PrefillTime(\SequenceLength) + \ExtendedDepthLength\,\PerTokenDecodeTime$, $\; \BreadthCriticalPathLatency \approx \PrefillTime(\SequenceLength) + \max_{n} \DecodeInterval(\OutputLength_n)$                                                                                                                              | Critical path of extending one candidate vs. sampling $\CandidatePoolSize$ concurrently, given capacity for all $\CandidatePoolSize$ streams | @eq-vol3-allocation-critical-path     |
-| $\FeedbackCriticalPathLatency \approx \sum_{t=1}^{\TurnHorizon}\bigl(\PrefillTime(\SequenceLength^{(\TurnIndex)}) + \DecodeInterval(\OutputLength_t) + {\FeedbackCheckDuration}_{\TurnIndex}\bigr)$, $\; \SequenceLength^{(\TurnIndex)} = \BasePromptLength + \sum_{j<t}(\OutputLength_j + \lvert \TrajectoryObservation_j\rvert)$                             | Latency and input growth of observation-conditioned revision under an append-only context                                                    | @eq-vol3-allocation-critical-path     |
+| $\FeedbackCriticalPathLatency \approx \sum_{t=1}^{\TurnHorizon}\bigl(\PrefillTime(\SequenceLength^{(\TurnIndex)}) + \DecodeInterval(\OutputLength_t) + {\FeedbackCheckDuration}_{\TurnIndex}\bigr)$, $\; \SequenceLength^{(\TurnIndex)} = \BasePromptLength + \sum_{j=1}^{\TurnIndex-1}(\OutputLength_j + \lvert \TrajectoryObservation_j\rvert)$              | Latency and input growth of observation-conditioned revision under an append-only context                                                    | @eq-vol3-allocation-critical-path     |
 | $\operatorname{pass@}\IndependentAttemptCount = 1-(1-\AttemptPassProbability)^{\IndependentAttemptCount}$, $\; \PassAtKEstimate = 1-\binom{\GeneratedSampleCount-\PassingSampleCount}{\IndependentAttemptCount}/\binom{\GeneratedSampleCount}{\IndependentAttemptCount}$                                                                                       | Candidate availability for one task, and the ceiling on any selector that returns an unchanged pool member                                   | @sec-vol3-test-time-compute-pass-at-k |
 | $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                                                                                                                                                                                       | How acceptance probability and expected attempt cost jointly determine cost per accepted task                                                | @eq-vol3-cost-per-accepted-task       |
 | $\VerifierPrecision = \ValidCandidateRate(1-\VerifierFalseRejectionRate) / [\ValidCandidateRate(1-\VerifierFalseRejectionRate) + (1-\ValidCandidateRate)\,\VerifierFalseAcceptanceRate]$                                                                                                                                                                       | Share of passing candidates that are valid; unchanged by pool size at fixed rates                                                            | @eq-vol3-verifier-precision           |
 | $\sum_{j=1}^{\ScoredStepCount}(\SequenceLength + \ScoredStepIndex\,\FiniteChange \ScoredPrefixLength) = \ScoredStepCount \SequenceLength + \tfrac{\ScoredStepCount(\ScoredStepCount+1)}{2}\,\FiniteChange \ScoredPrefixLength$                                                                                                                                 | Scorer input for step-level checks that rescore each growing prefix without reuse                                                            | @eq-vol3-prm-rescoring                |
 | $\mathbb{E}\bigl[\max_{i \le \CandidatePoolSize} \CandidateScoringError_i\bigr] \approx \ScoringErrorStandardDeviation\sqrt{2\ln \CandidatePoolSize}$, $\; 1-(1-\ExploitCandidateFraction)^{\CandidatePoolSize}$                                                                                                                                               | Maximum-noise bound on the selected scoring error, and the chance a pool holds a check exploit                                               | @eq-vol3-argmax-noise                 |
 | $\TreeSearchMeanReturn(\PolicyObservedState,\PolicyAction) + \TreeSearchExplorationWeight\,\TreeSearchPriorDistribution(\PolicyAction \mid \PolicyObservedState)\,\sqrt{\textstyle\sum_{\SiblingPolicyAction} \TreeSearchVisitCount(\PolicyObservedState,\SiblingPolicyAction)}\,/\,\bigl(1 + \TreeSearchVisitCount(\PolicyObservedState,\PolicyAction)\bigr)$ | Which extension of a partial candidate receives the next unit of tree search                                                                 | @eq-vol3-puct                         |
-| $\EffectiveBranchingFactor = \SearchBranchingFactor\,(1 - \ChildPruningProbability)$, $\; \sum_{\SearchDepthIndex=1}^{\SearchDepth} \SearchBranchingFactor\,\EffectiveBranchingFactor^{\,\SearchDepthIndex-1}$                                                                                                                                                 | Whether pruning keeps a search tree finite, and the expected nodes it generates through depth $\SearchDepth$                                 | @eq-vol3-effective-branching          |
+| $\EffectiveBranchingFactor = \SearchBranchingFactor\,(1 - \ChildPruningProbability)$, $\; \sum_{\SearchDepthIndex=1}^{\SearchDepth} \SearchBranchingFactor\,\EffectiveBranchingFactor^{\,\SearchDepthIndex-1}$                                                                                                                                                 | Expected frontier growth and the expected number of nodes generated through depth $\SearchDepth$                                             | @eq-vol3-effective-branching          |
 | $(\CalibratedAcceptanceEstimate_{\AdmittedWorkUnitCount} - \CalibratedAcceptanceEstimate_{\AdmittedWorkUnitCount-1})/(\CumulativeWorkCost_{\AdmittedWorkUnitCount} - \CumulativeWorkCost_{\AdmittedWorkUnitCount-1}) < \MarginalStoppingThreshold$                                                                                                             | Early stop after the hard-limit and satisficing checks, using incremental expected stopped-policy cost                                       | @eq-vol3-marginal-stopping            |
 
 : **Key equations**: Each relation holds under the assumptions stated where it is derived, such as independent candidates for a fixed task, fixed checker error rates, and an unchanged per-token rate across concurrent streams. {#tbl-vol3-test-time-compute-key-equations tbl-colwidths="[46,36,18]"}
@@ -1594,8 +1615,8 @@ Test-time compute turns the cost of a decision into an explicit runtime trade-of
 ::: {.callout-takeaways title="More work needs a bounded policy"}
 
 * **Observe when the question is empirical**: Generating more tokens re-examines what is already in the prompt, whereas running an external check brings in new runtime facts. In the connection-pool repair, generating one explanatory trace took `{python} ProbeAllocation.time_mult_str` as long as the targeted probe that separated the two hypotheses.
-* **A pool is only as good as its selector**: Pass@$\IndependentAttemptCount$ caps what an unchanged-member selector can return, not what it actually returns. Averaging pass rates across a mixed workload naively predicts `{python} BestOfN.naive_mix_str` success across `{python} BestOfN.n_max_str` candidates when the true pool delivers only `{python} BestOfN.true_mix_str`, because extra samples cannot solve tasks where the model has zero chance of success.
-* **A pass inherits the base rate**: When valid candidates make up `{python} CheckYield.p_str` of the generator's output, a verifier with a `{python} CheckYield.eps_fa_str` false acceptance rate leaves only `{python} CheckYield.precision_str` of passing candidates valid. Under the fixed IID first-passing rule, returned candidates have that same precision regardless of pool size. With equal true utilities and independent Gaussian noise, picking the top score among `{python} ArgmaxSelection.n_large_str` candidates inflates the winner's score by about `{python} ArgmaxSelection.shift_large_str` standard deviations of noise.
+* **A pool is only as good as its selector**: Pass@$\IndependentAttemptCount$ caps what an unchanged-member selector can return, not what it actually returns. Averaging pass rates across a mixed workload naively predicts `{python} BestOfN.naive_mix_pct_str` success across `{python} BestOfN.n_max_str` candidates when the true pool delivers only `{python} BestOfN.true_mix_pct_str`, because extra samples cannot solve tasks where the model has zero chance of success.
+* **A pass inherits the base rate**: When valid candidates make up `{python} CheckYield.p_pct_str` of the generator's output, a verifier with a `{python} CheckYield.eps_fa_pct_str` false acceptance rate leaves only `{python} CheckYield.precision_pct_str` of passing candidates valid. Under the fixed IID first-passing rule, returned candidates have that same precision regardless of pool size. With equal true utilities and independent Gaussian noise, picking the top score among `{python} ArgmaxSelection.n_large_str` candidates inflates the winner's score by about `{python} ArgmaxSelection.shift_large_str` standard deviations of noise.
 * **Revise along recorded dependencies**: When an observation refutes an assumption, regenerate only the artifacts that depend on it rather than rebuilding the whole candidate plan. Missing dependency edges let stale conclusions survive silently, and plan revision never undoes side effects already committed to external systems.
 * **Budgets end searches, not uncertainty**: Every pruned branch, verifier call, and failed attempt belongs in the cost per accepted task $\CostPerAcceptedTask$, and service deadlines bound how many sequential rounds can run. When a budget or deadline runs out without an accepted candidate, the runtime must abstain or escalate rather than returning the top-scoring unverified candidate.
 
@@ -1609,15 +1630,15 @@ Spending compute at decision time goes back to the earliest game-playing program
 
 Dependency-directed revision has an equally long history in systems and planning. Early robotics planners such as STRIPS and PLANEX checked plan preconditions against sensor readings and replanned when an observation contradicted an assumed state [@fikes1972learning]. Truth maintenance systems [@doyle1979truth] and `make` [@feldman1979make] turned that idea into the explicit dependency graphs that revisable candidate plans use today. As search spaces grew wider, Monte Carlo tree search [@coulom2006efficient; @kocsis2006bandit] introduced bandit-based tree expansion, and AlphaGo combined PUCT with neural policy and value networks to steer search through huge branching factors [@silver2016mastering].
 
-Language models brought these search mechanisms together over text and code. In program synthesis, pass@$\IndependentAttemptCount$ measured how much parallel sampling improves functional test passage [@kulal2019spoc; @chen2021evaluating], and @cobbe2021training showed that training a separate verifier to rank sampled math solutions could beat scaling generator parameters alone. Chain-of-thought prompting extended depth within a single call [@wei2022cot], and self-consistency combined breadth with majority voting [@wang2022self]. Process supervision moved learned scoring from final answers to intermediate steps [@uesato2022solving; @lightman2023let], which enabled Tree of Thoughts [@yao2023tree] to run beam and tree search over multi-step reasoning.
+Language models brought these search mechanisms together over text and code. In program synthesis, pass@$\IndependentAttemptCount$ measured how much parallel sampling improves functional test passage [@kulal2019spoc; @chen2021evaluating], and @cobbe2021training showed that training a separate verifier to rank sampled math solutions could beat scaling generator parameters alone. Chain-of-thought prompting extended depth within a single call [@wei2022cot], and self-consistency combined breadth with majority voting [@wang2022self]. Process supervision moved learned scoring from final answers to intermediate steps [@uesato2022solving; @lightman2023let]. Tree of Thoughts [@yao2023tree] instead ran breadth-first and depth-first search over multi-step reasoning, scoring partial states by prompting the model itself.
 
-More recent work treats test-time compute as an explicit budget to allocate across axes. @snell2024scaling showed that the best mix of sequential revision, parallel sampling, and verifier-guided search depends on task difficulty. Easy tasks favor revision, moderate tasks favor hybrid search, and tasks where the base model has near-zero success need a stronger model rather than more samples. Reinforcement learning on verifiable tasks then trained models to run long internal scratchpads that test ideas and backtrack inside a single generation [@deepseekai2025deepseekr1]. Finally, pushing search hard against learned reward models exposed Goodhart's law [@goodhart1984] in the form of reward-model overoptimization [@gao2023scaling], where the winner's proxy score keeps climbing while held-out accuracy peaks and falls.
+More recent work treats test-time compute as an explicit budget to allocate across axes. @snell2024scaling showed that the best mix of sequential revision, parallel sampling, and verifier-guided search depends on task difficulty. Easy tasks favor revision, moderate tasks favor hybrid search, and tasks where the base model has near-zero success need a stronger model rather than more samples. Reinforcement learning on verifiable tasks then trained models to run long internal scratchpads that test ideas and backtrack inside a single generation [@deepseekai2025deepseekr1]. Finally, pushing search hard against learned reward models exposed Goodhart's law [@goodhart1984] in the form of reward-model overoptimization [@gao2023scaling], where the winner's proxy score keeps climbing while a held-out reference reward score peaks and falls.
 
 - **Search as problem solving** [@newell1976computer]. Introduces heuristic search as generating and pruning hypotheses under resource limits, the framework that test-time compute policies build on.
 - **Monte Carlo tree search** [@browne2012survey]. Surveys tree-search selection rules, rollouts, and backup operators adapted for multi-step language-model search.
 - **Trained verifiers** [@cobbe2021training]. Shows that sampling candidates and ranking them with a trained verifier can beat scaling generator parameters alone.
 - **Process supervision** [@lightman2023let]. Compares outcome-level and step-level supervision, detailing the labeling cost and pruning benefits of process reward models.
-- **Reward-model overoptimization** [@gao2023scaling]. Measures how proxy reward scores diverge from held-out accuracy as best-of-$\CandidatePoolSize$ pool size grows.
+- **Reward-model overoptimization** [@gao2023scaling]. Measures how proxy reward scores diverge from a held-out reference reward score as best-of-$\CandidatePoolSize$ pool size grows.
 - **Compute-optimal test-time allocation** [@snell2024scaling]. Analyzes how the frontier across parallel sampling, revision, and tree search shifts with task difficulty under a fixed compute budget.
 
 ## Exercises {#sec-vol3-test-time-compute-exercises}
@@ -1692,8 +1713,10 @@ Unless a problem states otherwise, use the hypothetical givens in @tbl-vol3-test
 (c) A colleague proposes that when the ceiling is reached without an accepted candidate, the agent applies its highest-scoring candidate. That candidate is defective with probability 0.5, a defective change costs \$40,000, and escalating to a human costs \$150. Compute each fallback's expected loss conditional on reaching the ceiling without an accepted candidate, then its contribution per initiated task under the policy in (b). Treat deliberation expenditure as common to both alternatives. Identify the stopping-precedence rule the proposal violates.
 (d) Write the redesigned policy as the ordered checks the runtime applies before admitting another round, including what it returns in each case. Why does a staging-accepted candidate still not authorize the production change?
 
-::: {.callout-chapter-connection title="From deliberation to working state"}
-Deliberation leaves candidate versions, failed hypotheses, observations, and dependency records. The next model call cannot treat all of them as equally current or useful, even when every one of them still fits in its window. It needs a working context that retains the evidence supporting the selected candidate, distinguishes superseded material, and carries unresolved questions forward. @Sec-vol3-context-engineering develops this logical state-selection problem. Only after deciding what belongs in the working context does the physical question arise of how to store and reuse its model state, developed in @sec-vol3-kv-cache.
+::: {.callout-chapter-connection title="From deliberation to carried state"}
+
+Deliberation closes Part I with candidate versions, refuted hypotheses, test observations, and dependency records still in hand. Carrying that evidence across turns requires deciding what enters each prompt, what serving computation stays reusable, and what must live in durable storage outside the session. Part II, *Agent Memory*, governs that carried-state exposure, beginning in @sec-vol3-context-engineering with selecting the working context for the next model call.
+
 :::
 
 ```{=latex}

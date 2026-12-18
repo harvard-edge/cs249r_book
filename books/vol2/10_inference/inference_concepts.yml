@@ -20,13 +20,16 @@ concept_map:
     - Token-denominated tenant isolation
     - Phase-aware autoscaling and cold start
     - Tail latency under fan-out
+    - Feature-parallel sparse serving
+    - Edge response and semantic caching
+    - Cascaded and decoupled serving pipelines
   claims:
     Serving cost dominance: Lifetime cost is training once plus cost per query times traffic times deployment time,
       so at high volume serving overtakes training within days to weeks and the lever is cost per completed request
       at a fixed mix, quality, and SLO.
-    SLO goodput and the serving tax: Serving capacity is the rate of completed requests that meet stated TTFT and
-      per-token targets for a fixed mix, and end-to-end latency adds network, serialization, coordination, and queueing
-      to model time, so a 70 ms model in a 100 ms budget leaves 30 ms for everything else.
+    SLO goodput and the serving tax: For a fixed request mix, SLO goodput counts completions per second that meet the
+      endpoint's acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
+      network, serialization, coordination, and queueing.
     Batch formation trades waiting for reuse: With batch service time t_0 + B t_req throughput saturates toward
       1/t_req past a knee near t_0/t_req, and request latency is queueing plus formation plus execution, so a batching
       window caps formation but not queueing, while Little's law (in-flight work = arrival rate x mean latency) sizes
@@ -34,12 +37,9 @@ concept_map:
     Iteration-level batching: Fixed batch membership strands slots when output lengths differ, and admitting requests
       at iteration boundaries recovers that capacity only when requests are waiting, KV memory is free, and per-iteration
       scheduling is cheap relative to a decode step.
-    Prefill-decode interference and chunked prefill: Prefill sits far above the ridge while decode intensity grows
-      roughly linearly with batch, so batching buys a large cost-per-token cut until KV capacity stops it, and a
-      monolithic prefill colocated with active streams lands in every decoder's per-token latency, which chunked prefill
-      caps per iteration by moving rather than removing the cost into the long prompt's time to first token; separate
-      prefill and decode pools remove the interference instead but pay alpha + KV bytes / beta per handoff, so
-      disaggregation earns that transfer cost only through measured goodput.
+    Prefill-decode interference and chunked prefill: Batching raises decode intensity while weight reads dominate, with gains limited by compute, KV
+      traffic, capacity, or latency, and chunking prefill limits decoder stalls at the cost of prompt delay
+      while separate pools must repay KV transfer costs in measured goodput.
     KV cache as admission budget: KV bytes per token = 2 x layers x KV heads x head dimension x bytes, so maximum
       batch is free HBM over context times bytes per token, weight fit does not establish serving capacity, and
       each lever changes a different factor; resident LoRA adapters draw on the same HBM pool, so adapter locality
@@ -52,7 +52,8 @@ concept_map:
       static model, but serving needs a work signal (active tokens, remaining decode, KV pressure) and atomic admit-or-reject
       because probes go stale and requests differ fiftyfold in remaining work; across regions the balancer first
       filters by data-placement policy, artifact version, readiness, and capacity and only then chooses by measured
-      latency or cost.
+      latency or cost. Routing a request to a replica with a cached prefix pays off only when the saved prefill
+      time exceeds the extra wait.
     Paged KV allocation and prefix sharing: Contiguous maximum-length reservation strands most reserved KV memory,
       and paged allocation through per-sequence block tables bounds waste to the last block and lets compatible
       prefixes share physical blocks copy-on-write.
@@ -70,9 +71,9 @@ concept_map:
     Phase-aware autoscaling and cold start: Average utilization is the wrong control signal, so scaling acts on
       outstanding work against phase-specific service rates with asymmetric hysteresis, and a large-model cold start
       takes minutes that a ready reserve must cover.
-    Per-request compute budget: Serial reasoning tokens multiply latency by the ratio of reasoning tokens to answer
-      tokens and extend KV residency, so test-time compute is a recurring serving cost per request whose budget must
-      be stated in both time and capacity and justified by measured quality gain.
+    Per-request compute budget: At a fixed decode rate, serial reasoning adds the time to generate the reasoning tokens to the direct
+      answer time and extends KV residency. Its quality gain must justify the recurring latency and capacity
+      cost.
     Tail latency under fan-out: A request that waits for N independent leaves is slow with probability 1 - (1 - q)^N,
       so 100 leaves at their own p99 leave about 63 percent of requests slow and holding the request at p99 needs
       each leaf near p99.99, which makes fan-out width a tail cost that fewer shards, queue-aware routing, deadlines
@@ -80,6 +81,13 @@ concept_map:
     Speculative decoding: A draft model proposes K tokens that the target verifies in one pass while preserving
       its distribution, so the gain depends on acceptance rate, draft cost, and spare compute, and it vanishes as
       batching consumes decode's compute headroom.
+    Feature-parallel sparse serving: Recommendation serving batches sparse embedding lookups alongside dense stages
+      and places hot, warm, and cold table shards across memory tiers to meet the lookup tail deadline.
+    Edge response and semantic caching: Serving exact-match and semantic caches at CDN points of presence cuts
+      central inference load and latency only under explicit authorization, tenant-isolation, and freshness gates.
+    Cascaded and decoupled serving pipelines: Multi-stage ranking cascades (L0 through L3) spend compute in proportion
+      to candidate survival, while two-tower retrieval decouples offline item embedding refresh from online query
+      scoring under freshness bounds.
   previews:
     - concept: Adaptation method by budget term
       owner: 11_edge_intelligence
@@ -329,9 +337,9 @@ concept_map:
           at a fixed mix, quality, and SLO.
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: Serving capacity is the rate of completed requests that meet stated TTFT and per-token targets
-          for a fixed mix, and end-to-end latency adds network, serialization, coordination, and queueing to
-          model time, so a 70 ms model in a 100 ms budget leaves 30 ms for everything else.
+        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
+          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
+          network, serialization, coordination, and queueing.
     - source: Batch formation trades waiting for reuse
       predicate: trades throughput against
       target:
@@ -350,9 +358,9 @@ concept_map:
           and replica count a target rate and latency imply.
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: Serving capacity is the rate of completed requests that meet stated TTFT and per-token targets
-          for a fixed mix, and end-to-end latency adds network, serialization, coordination, and queueing to
-          model time, so a 70 ms model in a 100 ms budget leaves 30 ms for everything else.
+        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
+          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
+          network, serialization, coordination, and queueing.
     - source: SLO goodput and the serving tax
       predicate: includes network completion costs from
       target:
@@ -364,9 +372,9 @@ concept_map:
       evidence:
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: Serving capacity is the rate of completed requests that meet stated TTFT and per-token targets
-          for a fixed mix, and end-to-end latency adds network, serialization, coordination, and queueing to
-          model time, so a 70 ms model in a 100 ms budget leaves 30 ms for everything else.
+        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
+          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
+          network, serialization, coordination, and queueing.
       - chapter: 03_network_fabrics
         concept: ML traffic inversion
         quote: Synchronous training releases a few large, correlated flows whose completion gates a job-wide
@@ -399,21 +407,28 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'How can a new request join a batch before the longest response finishes?'
+      links:
+        - relationship: rel.continuous-batching.batching
+          section: sec-inference-scale-continuous-batching-llm-inference-f8e6
+          quote: 'Once a request completes, another can enter if its prompt has been processed and sufficient cache capacity is available.'
+          context: 'At a token boundary, the scheduler can give a vacated slot to a request that has finished prefill and fits in the KV cache.'
     concepts:
     - id: vol2.serving.slo-goodput
-      label: SLO goodput
+      label_from: mlsys.slo-goodput
       teaches: SLO goodput and the serving tax
-      summary: The rate of completed requests that meet the stated time-to-first-token (TTFT) and time-per-output-token
-        (TPOT) targets for a fixed request mix.
+      summary: The number of completed requests per second whose responses meet the endpoint's acceptance and latency
+        requirements for a fixed request mix.
       section: sec-inference-scale-fundamental-inversion-training-vs-inference-8834
     - id: vol2.serving.batching
-      label: Request batching
+      label_from: mlsys.batching
       teaches: Batch formation trades waiting for reuse
       summary: Grouping requests for shared accelerator execution to trade weight reuse against waiting
         time and resource demand.
       section: sec-inference-scale-physics-batching-efficiency-curve-021c
     - id: vol2.serving.kv-cache
-      label: KV cache
+      label_from: mlsys.kv-cache
       teaches: KV cache as admission budget
       summary: Stored attention keys and values whose per-sequence growth constrains concurrent autoregressive
         requests.
@@ -467,13 +482,9 @@ concept_map:
       evidence:
         section: sec-inference-scale-fundamental-inversion-training-vs-inference-8834
         quote: The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained}
-          is the rate of completed requests that meet the stated TTFT and TPOT targets for a fixed request
-          mix. It is the serving counterpart of the useful-progress goodput that coordination protects in
-          training (@sec-vol2-introduction-dim-coord). ML goodput measures how much of the fleet's
-          capacity becomes useful work at the ideal rate; SLO goodput counts only the part of that capacity that completes
-          requests within their targets. A request that misses its contract counts
-          for nothing, however busy the accelerators were while serving it, so increasing arrivals without
-          completing more requests within those targets does not increase useful capacity.
+          is the number of completed requests per second whose responses meet the endpoint's acceptance and latency
+          requirements for a fixed request mix. A ranking service may require a ranked list of acceptable quality
+          by a full-response deadline. A streaming generator may set targets for both TTFT and TPOT.
     - id: vol2.field.54
       source: vol2.hardware.memory-capacity
       predicate: bounds admission using

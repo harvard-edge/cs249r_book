@@ -3,7 +3,7 @@ number-offset: [5]
 quiz: nn_architectures_quizzes.json
 concepts: nn_architectures_concepts.yml
 engine: jupyter
-notation-local: [\AttentionOutputProjectionMatrix, \AttentionValuesProjectionMatrix, \AttentionValuesSourceMatrix, \AttentionValuesVector, \BatchNormMean, \BatchNormOutput, \BatchNormStandardDeviation, \ConvolutionActivation, \CookedTokenKeyVector, \CookedTokenQueryVector, \FeatureMapColumnCoordinate, \FeatureMapRowCoordinate, \FeedForwardWidth, \FilterWeight, \FinalLayerFunction, \FinalMiniBatchActivation, \FinalRecurrentHiddenState, \FlattenedFilterWeights, \GemvArithmeticIntensity, \HeadComponentIndex, \HeadKeyProjectionMatrix, \HeadQueryProjectionMatrix, \HeadValuesProjectionMatrix, \InputChannelIndex, \KernelColumnOffset, \KernelHorizontalLoopOffset, \KernelRowOffset, \KernelVerticalLoopOffset, \KernelWeight, \KeyComponent, \KeyProjectionMatrix, \KeySourceMatrix, \KeyVector, \LayerNonlinearity, \LayerNormMean, \LayerNormStandardDeviation, \MealTokenKeyVector, \MealTokenQueryVector, \MiniBatchActivation, \NormalizationShift, \NormalizedActivation, \OutputChannelIndex, \QueryComponent, \QueryProjectionMatrix, \QuerySourceMatrix, \QueryVector, \RecurrentHiddenBias, \RecurrentHiddenState, \RecurrentInputWeights, \RecurrentOutputWeights, \RecurrentStateWeights, \ReductionInputCount, \ResidualBlockOutput, \ResidualFunction, \SpatialColumnIndex, \SpatialPositionCount, \SpatialRowIndex, \SpatialTransformation, \TimeStepIndex, \TranslationComponent, \TranslationVector, \UnfoldedConvolutionOutput, \UnfoldedPatchMatrix]
+notation-local: [\AttentionOutputProjectionMatrix, \AttentionValuesProjectionMatrix, \AttentionValuesSourceMatrix, \BatchNormMean, \BatchNormOutput, \BatchNormStandardDeviation, \ConvolutionActivation, \CookedTokenKeyVector, \CookedTokenQueryVector, \FeatureMapColumnCoordinate, \FeatureMapRowCoordinate, \FeedForwardWidth, \FilterWeight, \FinalLayerFunction, \FinalMiniBatchActivation, \FinalRecurrentHiddenState, \FlattenedFilterWeights, \GemvArithmeticIntensity, \HeadComponentIndex, \HeadKeyProjectionMatrix, \HeadQueryProjectionMatrix, \HeadValuesProjectionMatrix, \InputChannelIndex, \KernelColumnOffset, \KernelHorizontalLoopOffset, \KernelRowOffset, \KernelVerticalLoopOffset, \KernelWeight, \KeyComponent, \KeyProjectionMatrix, \KeySourceMatrix, \KeyVector, \LayerNonlinearity, \LayerNormMean, \LayerNormStandardDeviation, \MealTokenKeyVector, \MealTokenQueryVector, \MiniBatchActivation, \NormalizationShift, \NormalizedActivation, \OutputChannelIndex, \QueryComponent, \QueryProjectionMatrix, \QuerySourceMatrix, \QueryVector, \RecurrentHiddenBias, \RecurrentHiddenState, \RecurrentInputWeights, \RecurrentOutputWeights, \RecurrentStateWeights, \ResidualBlockOutput, \ResidualFunction, \SpatialColumnIndex, \SpatialRowIndex, \SpatialTransformation, \TimeStepIndex, \TranslationComponent, \TranslationVector, \UnfoldedConvolutionOutput, \UnfoldedPatchMatrix]
 ---
 
 # Network Architectures {#sec-network-architectures}
@@ -74,35 +74,40 @@ Three requests reach the same accelerator: a camera frame for an image classifie
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ INDUCTIVE BIAS LOCALITY PARAMETER REDUCTION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Inductive bias definition quantitative significance.
-# │
-# │ Goal: Keep the CNN-vs.-MLP locality ratio computed at its first use.
-# │ How: Compare an ImageNet-sized dense input connection with a 3x3 RGB filter.
-# │
+# │ Context: @sec-network-architectures-architectural-principles-engineering-tradeoffs-362e
+# │          (the Significance item of the inductive bias definition).
+# │ Goal:    Quantify how many fewer parameters one shared 3x3 RGB filter needs
+# │          than one dense feature detector on an ImageNet-sized input.
+# │ Show:    The parameter-reduction multiple of the shared filter over the
+# │          dense detector.
+# │ How:     Compare an ImageNet-sized dense input connection with a 3x3 RGB
+# │          filter (Scenarios.ImageNetRgbFilterVersusDense).
+# │ Note:    Kept at its first use so the CNN-vs.-MLP locality ratio is computed
+# │          where the definition cites it.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+
 from mlsysim.fmt import fmt_int, fmt, fmt_qty_int, check, fmt_memory, fmt_bandwidth, fmt_flop_rate, fmt_power
 
 class InductiveBiasLocalityCalc:
     """ImageNet-sized locality-bias parameter reduction for one feature detector."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.ImageNetRgbFilterVersusDense  # 224x224 RGB, one 3x3 filter
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dense_input_weights = layer.dense_weights
     local_filter_weights = layer.weights
     spatial_locality_reduction = layer.sharing_ratio
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(spatial_locality_reduction > 5_000, f"Expected ImageNet locality reduction above 5,000x, got {spatial_locality_reduction:.1f}x.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     spatial_locality_reduction_mult_str = fmt_multiple(round(spatial_locality_reduction), precision=0, commas=True)
 ```
 
@@ -168,14 +173,13 @@ from mlsysim import Hardware, Models
 from mlsysim.fmt import fmt_int, fmt, check, fmt_flops, fmt_memory, fmt_params, fmt_ratio
 from mlsysim.physics import model_memory
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LighthouseSpecs:
     """
     Namespace for Lighthouse Model Comparison Table.
     Aggregates specs for ResNet, GPT-2, DLRM, MobileNet, and KWS.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m_resnet = Models.Vision.ResNet50
     m_gpt2 = Models.Language.GPT2
     m_dlrm = Models.Recommendation.DLRM
@@ -184,7 +188,7 @@ class LighthouseSpecs:
 
     hw_a100 = Hardware.Cloud.A100
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: ResNet-50
     resnet_params = m_resnet.parameters.to(Mparam).magnitude
     resnet_flops = m_resnet.inference_flops.to(GFLOPs).magnitude
@@ -216,13 +220,13 @@ class LighthouseSpecs:
     # Step 7: Reference Hardware
     a100_mem = hw_a100.memory.capacity
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Ensure numbers match the book's narrative
     check(abs(resnet_flops - 8.2) <= 0.1, f"ResNet FLOPs {resnet_flops} != 8.2")
     check(abs(gpt2_params - 1.5) <= 0.1, f"GPT-2 Params {gpt2_params} != 1.5 billion")
     check(abs(mobilenet_params - 3.5) <= 0.1, f"MobileNet Params {mobilenet_params} != 3.5M")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(m_resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(m_resnet.inference_flops, unit=GFLOPs, precision=1)
     resnet_fp32_mb_str = fmt_memory(resnet_mem, unit=MB, precision=1, commas=True)
@@ -442,22 +446,21 @@ Assuming the least about the input means letting every feature interact directly
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MLPDefinitionCosts:
     """Quantitative anchor for dense layer scaling in the MLP definition."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.Dense1024LayerFp16
     layer_width = layer.in_features
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dense_params = layer.weights
     dense_fp16_memory = layer.weight_bytes
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dense_params == 1_048_576, f"1024x1024 dense layer should have 1,048,576 weights, got {dense_params}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layer_width_str = fmt(layer_width, precision=0, commas=True)
     dense_params_str = fmt_count(dense_params, label="parameter")
     dense_fp16_mb_str = fmt_memory(dense_fp16_memory, unit=MB, precision=1, commas=False)
@@ -492,29 +495,28 @@ Universal expressive power, however, does not explain why deeper, more constrain
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MLPDim:
     """
     Namespace for MLP Dimensionality Examples.
     Scenario: Input vector size for flattened images.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     mnist_w = Datasets.MNIST.image_width
     mnist_h = Datasets.MNIST.image_height
 
     std_w = 256
     std_h = 256
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mnist_dim = mnist_w * mnist_h
     std_dim = std_w * std_h
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mnist_dim == 784, f"MNIST input dimension mismatch: {mnist_dim}")
     check(std_dim == 65_536, f"256x256 image dimension mismatch: {std_dim}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mlp_28_dim_str = fmt(mnist_dim, precision=0, commas=True)
     mlp_256_dim_str = fmt(std_dim, precision=0, commas=True)
 
@@ -552,7 +554,6 @@ This distinction resolves the apparent paradox between universal approximation a
 
 from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_count
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MLPvsCNN:
     """
     Namespace for MNIST Parameter Comparison.
@@ -560,7 +561,7 @@ class MLPvsCNN:
     plus whole-network weight counts for the neural-computation MLP and a small CNN.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # The 784-128-64-10 network used throughout @sec-neural-computation.
     mlp = Scenarios.MnistMlpLayerStack
     # First layer: 32 features as 3x3 filters or as dense units.
@@ -571,7 +572,7 @@ class MLPvsCNN:
     # The 784 -> 128 first dense layer drawn in @fig-mlp.
     mlp_first_layer = Scenarios.MnistMlpFirstLayer
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: First layer at equal feature count (c1_out features)
     dense_first_w = first.dense_weights  # one weight per pixel per feature
     conv_first_w = first.weights  # one 3x3 filter per feature
@@ -586,13 +587,13 @@ class MLPvsCNN:
     # Step 3: MACs per sample of the first dense layer (@fig-mlp)
     mlp_first_layer_macs = mlp_first_layer.macs_per_example
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mlp_first_layer_macs == 100_352, f"Expected 784 x 128 = 100,352 MACs in the first dense layer, got {mlp_first_layer_macs}.")
     check(ratio >= 10, f"Dense first layer ({dense_first_w}) is not significantly larger than conv ({conv_first_w}). Ratio: {ratio:.1f}x")
     check(mlp_p < cnn_p, f"Expected the 784-128-64-10 MLP ({mlp_p}) to have fewer weights than the CNN ({cnn_p}).")
     check(cnn_head_share > 0.9, f"Expected the CNN's dense head to hold >90% of its weights, got {cnn_head_share:.2f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Count and multiplier formatters own compact suffixes and glyphs.
     dense_first_str = fmt_count(dense_first_w)
     conv_first_str = fmt_count(conv_first_w)
@@ -791,38 +792,7 @@ $$
 \HiddenActivation^{(\LayerIndex)} = \ActivationFunction\big(\HiddenActivation^{(\LayerIndex-1)}\WeightMatrix^{(\LayerIndex)} + \BiasVector^{(\LayerIndex)}\big)
 $$ {#eq-dense-layer}
 
-$\HiddenActivation^{(\LayerIndex)}$ represents the layer $\LayerIndex$ output, $\HiddenActivation^{(\LayerIndex-1)}$ represents the input from the previous layer, $\WeightMatrix^{(\LayerIndex)}$ denotes the weight matrix for layer $\LayerIndex$, $\BiasVector^{(\LayerIndex)}$ denotes the bias vector, and $\ActivationFunction(\cdot)$ denotes the activation function. The dimensions of these operations reveal the computational scale of dense pattern processing. The input vector $\HiddenActivation^{(0)} \in \mathbb{R}^{\LayerInputWidth}$ (treated as a row vector in this formulation) supplies all potential input features, the weight matrix $\WeightMatrix^{(\LayerIndex)} \in \mathbb{R}^{\LayerInputWidth \times \LayerOutputWidth}$ captures every possible input-output relationship, and the output vector $\HiddenActivation^{(\LayerIndex)} \in \mathbb{R}^{\LayerOutputWidth}$ carries the transformed representation forward. A four-pixel example recalls that arithmetic in miniature before this section turns to what full connectivity costs.
-
-::: {#exmp-nn-architectures-concrete-computation-example .callout-example title="Concrete computation example"}
-
-Consider a simplified 4-pixel image processed by a 3-neuron hidden layer:
-
-**Input**: $\HiddenActivation^{(0)} = [0.8, 0.2, 0.9, 0.1]$ (4 pixel intensities)
-
-```{=latex}
-\begingroup
-\renewcommand{\arraystretch}{1.05}
-```
-
-**Weight matrix**:
-$$
-\WeightMatrix^{(1)} = \begin{bmatrix} 0.5 & 0.1 & -0.2 \\ -0.3 & 0.8 & 0.4 \\ 0.2 & -0.4 & 0.6 \\ 0.7 & 0.3 & -0.1 \end{bmatrix}\quad (4{\times}3 \text{ matrix})
-$$
-
-**Preactivation** $\PreactivationVector^{(1)}$ (the weighted sums before the activation function is applied):
-\begin{gather*}
-\mathbf{z}^{(1)T} = (\mathbf{h}^{(0)}\mathbf{W}^{(1)})^T = \begin{bmatrix} 0.5{\times}0.8 + (-0.3)\times 0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 \\ 0.1{\times}0.8 + 0.8{\times}0.2 + (-0.4)\times 0.9 + 0.3{\times}0.1 \\ (-0.2)\times 0.8 + 0.4{\times}0.2 + 0.6{\times}0.9 + (-0.1)\times 0.1 \end{bmatrix}
-= \begin{bmatrix} 0.59 \\ -0.09 \\ 0.45 \end{bmatrix}
-\end{gather*}
-**After ReLU**: $\HiddenActivation^{(1)} = [0.59, 0, 0.45]$ (negative values zeroed)
-
-```{=latex}
-\endgroup
-```
-
-**Systems insight**: Each hidden neuron combines all input pixels with different weights, demonstrating unrestricted feature interaction. Dense layers buy generality by paying the maximum connectivity cost.
-
-:::
+Here the input vector $\HiddenActivation^{(0)} \in \mathbb{R}^{\LayerInputWidth}$ multiplies the full weight matrix $\WeightMatrix^{(\LayerIndex)} \in \mathbb{R}^{\LayerInputWidth \times \LayerOutputWidth}$ before bias addition $\BiasVector^{(\LayerIndex)}$ and activation $\ActivationFunction(\cdot)$, paying the full $\LayerInputWidth \times \LayerOutputWidth$ connectivity cost derived in @sec-neural-computation-matrix-multiplication-formulation-417c.
 
 ```{python}
 #| echo: false
@@ -841,19 +811,18 @@ $$
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_arithmetic_intensity
 
-# ┌── LEGO ───────────────────────────────────────────────
 class MLPLayerStats:
     """
     Namespace for MNIST MLP Computation Costs.
     Scenario: First dense layer of the 784-128-64-10 network (784 -> 128).
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.MnistMlpFirstLayer  # 784 -> 128, FP32, batch one
     input_dim = layer.in_features  # 784
     hidden_dim = layer.out_features  # first hidden layer of the Neural Computation running network
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # MACs = Input * Output
     macs = layer.macs_per_example
 
@@ -863,11 +832,11 @@ class MLPLayerStats:
     dense_batch1_intensity = layer.intensity  # FP32, batch size 1
     weight_mem = layer.weight_bytes  # one FP32 weight per MAC
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs == 100_352, f"MLP single dense layer MAC mismatch: {macs}")
     check(dense_batch1_intensity == 0.5, f"Batch-1 intensity mismatch: {dense_batch1_intensity}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mnist_mlp_macs_str = fmt_count(macs, precision=0, commas=True, label="MAC")
     mnist_mlp_params_str = fmt_count(macs, precision=0, commas=True, label="parameter")
     hidden_dim_str = fmt(hidden_dim, precision=0, commas=False)
@@ -908,38 +877,37 @@ The function `mlp_layer_matrix` mirrors @eq-dense-layer directly, using high-lev
 ```{python}
 #| echo: false
 #| label: mac-energy-footnote
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MAC ENERGY FOOTNOTE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-network-architectures-computational-mapping-cf30, footnote
+# │          fn-mac-energy-cost (the first MAC definition in this chapter).
+# │ Goal:    Give the arithmetic and DRAM energy of one MAC before
+# │          DenseLayerEnergy.
+# │ Show:    About 4.6 pJ for an FP32 multiply plus add vs. about 640 pJ per
+# │          32-bit DRAM read.
+# │ How:     Read the 45 nm energy hierarchy from Hardware.Tech (Horowitz 2014).
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import pJ, flop, BYTES_FP32
 from mlsysim.fmt import fmt_magnitude, check
 
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MAC ENERGY FOOTNOTE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: fn-mac-energy-cost, the first MAC definition in this chapter.
-# │
-# │ Goal: Give the arithmetic and DRAM energy of one MAC before DenseLayerEnergy.
-# │ Show: About 4.6 pJ for an FP32 multiply plus add vs. about 640 pJ per 32-bit DRAM read.
-# │ How: Read the 45 nm energy hierarchy from Hardware.Tech (Horowitz 2014).
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-# ┌── LEGO ───────────────────────────────────────────────
 class MacEnergyFootnote:
     """Arithmetic vs. off-chip access energy for one FP32 MAC operand."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     e_mul = Hardware.Tech.Op.FlopFp32.energy
     e_add = Hardware.Tech.Op.AddFp32.energy
     e_dram_byte = Hardware.Tech.Memory.DRAM.energy_per_byte
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     e_mac = ((e_mul + e_add) * flop).to(pJ)
     e_dram_word = (BYTES_FP32 * e_dram_byte).to(pJ)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(e_dram_word > 100 * e_mac, "A DRAM word should cost over 100x one FP32 MAC.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     e_mac_pj_str = fmt_magnitude(e_mac, unit=pJ, precision=1, commas=False)
     e_dram_word_pj_str = fmt_magnitude(e_dram_word, unit=pJ, precision=0, commas=False)
 ```
@@ -996,25 +964,24 @@ In the reference MNIST layer, computing `{python} MLPLayerStats.hidden_dim_str` 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 from mlsysim.physics import model_memory
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LargeMLP:
     """
     Namespace for Large MLP Memory Scaling.
     Scenario: The quadratic cost of dense layers (2048 -> 2048).
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.Dense2048Layer
     width = layer.in_features
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params = layer.weights
     mem = layer.weight_bytes
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params >= MILLION, f"{width}x{width} layer should be large (>1M params).")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dim_str = fmt(width, precision=0, commas=False)
     params_str = fmt_count(params, label="parameter", commas=True)
     mem_mb_str = fmt_memory(mem, unit=MB, precision=1, commas=False)
@@ -1048,24 +1015,23 @@ If these weights stream from off-chip memory, a machine whose off-chip ridge poi
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_magnitude, fmt_multiple, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class DenseLayerEnergy:
     """Energy of streaming dense-layer weights vs. computing with them."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     e_dram_byte = Hardware.Tech.Memory.DRAM.energy_per_byte
     e_mul = Hardware.Tech.Op.FlopFp32.energy
     e_add = Hardware.Tech.Op.AddFp32.energy
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     e_mac = ((e_mul + e_add) * flop).to(pJ)  # one multiply + one add
     e_weight_read = (BYTES_FP32 * e_dram_byte).to(pJ)  # one FP32 weight from DRAM per MAC at batch one
     move_vs_arith = (e_weight_read / e_mac).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(move_vs_arith > 10, f"Weight streaming should dominate energy at batch one, got {move_vs_arith:.1f}x")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     e_dram_pj_value_str = fmt_magnitude(e_dram_byte, unit=pJ / byte, precision=0, commas=False)
     e_mac_pj_value_str = fmt_magnitude(e_mac, unit=pJ, precision=1, commas=False)
     move_vs_arith_mult_str = fmt_multiple(round(move_vs_arith), precision=0, commas=False)
@@ -1121,20 +1087,20 @@ from mlsysim.fmt import fmt_multiple, check
 class CNNDefinitionSharing:
     """Dense-vs.-convolution weight ratio for the CNN definition callout."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.ImageNet64ChannelConv  # 3x3, 64 -> 64, 224x224 input
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     conv_weights = layer.weights  # 3 x 3 x 64 x 64
     dense_weights = layer.dense_weights  # 224^2 x 64 x 64
     sharing_ratio = layer.sharing_ratio
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(conv_weights - 37_000) < 500, f"Expected ~37,000 conv weights, got {conv_weights}.")
     check(abs(dense_weights - 205e6) < 1e6, f"Expected ~205 million dense weights, got {dense_weights}.")
     check(round(sharing_ratio) == 5_575, f"Expected a ~5,575x ratio, got {sharing_ratio:.1f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sharing_ratio_mult_str = fmt_multiple(round(sharing_ratio), precision=0, commas=True)
 ```
 
@@ -1498,7 +1464,7 @@ Re-indexing the convolution sum under a shift confirms that stride-1 convolution
 ```
 **Setup**: Consider a $7{\times}7$ image with a vertical edge at column 3:
 $$
-\LayerInputVector= \begin{bmatrix}
+\LayerInputMatrix = \begin{bmatrix}
 0 & 0 & 1 & 0 & 0 & 0 & 0 \\
 0 & 0 & 1 & 0 & 0 & 0 & 0 \\
 0 & 0 & 1 & 0 & 0 & 0 & 0 \\
@@ -1526,7 +1492,7 @@ $$
 
 Output feature map shows positive activation where the filter transitions from dark to bright (left side of edge) and negative activation where it transitions from bright to dark (right side):
 $$
-\LayerFunction(\LayerInputVector) = \begin{bmatrix}
+\LayerFunction(\LayerInputMatrix) = \begin{bmatrix}
 3 & 0 & -3 & 0 & 0 \\
 3 & 0 & -3 & 0 & 0 \\
 3 & 0 & -3 & 0 & 0 \\
@@ -1537,7 +1503,7 @@ $$
 
 **Shifted input** (edge moved to column 5):
 $$
-\SpatialTransformation_2 \LayerInputVector= \begin{bmatrix}
+\SpatialTransformation_2 \LayerInputMatrix = \begin{bmatrix}
 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
@@ -1550,13 +1516,13 @@ $$
 
 **Convolving shifted image**:
 $$
-\LayerFunction(\SpatialTransformation_2 \LayerInputVector) = \begin{bmatrix}
+\LayerFunction(\SpatialTransformation_2 \LayerInputMatrix) = \begin{bmatrix}
 0 & 0 & 3 & 0 & -3 \\
 0 & 0 & 3 & 0 & -3 \\
 0 & 0 & 3 & 0 & -3 \\
 0 & 0 & 3 & 0 & -3 \\
 0 & 0 & 3 & 0 & -3
-\end{bmatrix} = \SpatialTransformation_2(\LayerFunction(\LayerInputVector))
+\end{bmatrix} = \SpatialTransformation_2(\LayerFunction(\LayerInputMatrix))
 $$
 
 **Systems insight**: The feature activation shifts by the same amount as the input, demonstrating equivariance. The network knows the edge is at column 5 in the shifted image, not just that an edge exists somewhere.
@@ -1584,18 +1550,17 @@ $$
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class CNNSharing:
     """
     Namespace for CNN Parameter Sharing Comparison.
     Scenario: MLP vs CNN params for 224 × 224 × 3 input.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # ImageNet RGB input, one 3x3 filter against one dense unit
     layer = Scenarios.ImageNetRgbFilterVersusDense
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # MLP: fully connected to all pixels
     mlp_img_params = layer.dense_weights
 
@@ -1605,16 +1570,16 @@ class CNNSharing:
     # Parameter reduction
     reduction = layer.sharing_ratio
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(reduction) == 5575, f"Parameter reduction mismatch: {reduction}")
     check(reduction > 5000, f"Narrative claim: ~5000x parameter reduction, got {reduction:.1f}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    mlp_input_pixels_str = fmt_count(mlp_img_params, label="input pixel")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mlp_input_pixels_str = fmt_count(mlp_img_params, label="input channel value")
     cnn_filter_params_str = fmt_count(cnn_filter_params, label="parameter", commas=False)
 ```
 
-Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a $224{\times}224$ RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a $3{\times}3$ filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all $224{\times}224$ spatial positions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
+Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a $224{\times}224$ RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a $3{\times}3$ filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all $224{\times}224$ spatial positions with unit stride and padding that preserves the image dimensions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
 
 Equivariance also increases sample efficiency, reducing training pipeline overhead. When a network updates a filter to recognize a feature at one coordinate, parameter sharing ensures that the feature is recognized across all spatial coordinates simultaneously. The model does not require separate training examples to learn the same feature at different pixel offsets, functioning as structural data augmentation. This sample efficiency reduces the total training iterations, dataset storage, and host-to-device I/O bandwidth required to reach target accuracy.
 
@@ -1644,7 +1609,7 @@ def conv_layer_spatial(input, kernel, bias):
 
 To expose the mechanics that the framework abstraction conceals, @lst-conv_layer_compute details the canonical seven-deep loop nest required to evaluate a direct 2D convolution. These loops partition into three structural tiers: batch iteration across samples, spatial traversal over feature map coordinates $(\FeatureMapRowCoordinate, \FeatureMapColumnCoordinate)$, and channel accumulation over input and output dimensions $(\InputChannelCount, \OutputChannelCount)$ coupled with kernel offsets $(\KernelVerticalLoopOffset, \KernelHorizontalLoopOffset)$. Traversing spatial coordinates and output channels defines the grid of independent output activations. The listing uses unit stride and no padding, with channels stored contiguously at each spatial position (NHWC: batch, height, width, channels). Each output window stays within the input, so the output height and width are the corresponding input dimensions minus the kernel dimensions plus one.
 
-::: {#lst-conv_layer_compute lst-cap="**Logical Convolution Computation**: Seven nested loops expose $\mathcal{O}(\BatchSize \times \FeatureMapHeight \times \FeatureMapWidth \times \OutputChannelCount \times \KernelSize \times \KernelSize \times \InputChannelCount)$ complexity. The spatial dimensions here count output positions. The scalar order exposes overlapping input reads; tiled implementations exploit this reuse directly or through matrix multiplication."}
+::: {#lst-conv_layer_compute lst-cap="**Logical Convolution Computation**: Seven nested loops expose $\mathcal{O}(\BatchSize \times \OutputFeatureMapHeight \times \OutputFeatureMapWidth \times \OutputChannelCount \times \KernelSize \times \KernelSize \times \InputChannelCount)$ complexity. The spatial dimensions here count output positions. The scalar order exposes overlapping input reads; tiled implementations exploit this reuse directly or through matrix multiplication."}
 
 ```{.python}
 def conv_layer_compute(input, kernel, bias):
@@ -1820,18 +1785,17 @@ Weight sharing flips the hardware bottleneck of a neural network. On a single-ch
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_memory, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class CNNSysImpl:
     """
     Namespace for CNN System Implications calculations.
     Scenario: ImageNet (224×224) with 3×3 filters and 64 output channels.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     layer = Scenarios.ImageNet64ChannelConv  # 224x224x64 -> 64, 3x3, FP32
     c_in = layer.in_channels  # input channels of the full layer
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Weight parameters for single input channel: K × K × C_in × C_out
     weights_single_ch = layer.variant(in_channels=1).weights  # 576
 
@@ -1850,13 +1814,13 @@ class CNNSysImpl:
     weights_full_memory = layer.weight_bytes
     activation_memory = layer.activation_bytes
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(weights_single_ch == 576, f"Expected 576 weight params, got {weights_single_ch}")
     check(spatial_positions == 50_176, f"Expected 50,176 spatial positions, got {spatial_positions}")
     check(activations == 3_211_264, f"Expected 3,211,264 activations, got {activations}")
     check(layer_macs == spatial_positions * weights_single_ch * c_in, "Layer MACs must equal positions x per-channel weights x input channels.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_single_ch_str = fmt(weights_single_ch, precision=0, commas=True)
     layer_gmac_str = fmt(layer_gmac, precision=2, commas=False)
     weights_full_str = fmt_count(weights_full, precision=0, commas=True)
@@ -1878,7 +1842,7 @@ Accelerators exploit this footprint disparity by holding the compact filter weig
 
 #### Compute requirements {#sec-network-architectures-computation-needs-85cd}
 
-Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with $3{\times}3$ filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\FeatureMapHeight{\times}\FeatureMapWidth$ output positions performs $\FeatureMapHeight \FeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
+Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with $3{\times}3$ filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\OutputFeatureMapHeight{\times}\OutputFeatureMapWidth$ output positions performs $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
 
 This computational regularity provides rich opportunities for hardware parallelization. Because each spatial coordinate is independent, processors parallelize work along multiple axes simultaneously: across the batch dimension, across spatial coordinates $(\FeatureMapColumnCoordinate, \FeatureMapRowCoordinate)$, and across output channels. CPUs execute vectorized SIMD instructions[^fn-simd-vector-instructions] to evaluate multiple spatial outputs per clock cycle, while GPUs run thousands of concurrent execution lanes.
 
@@ -1924,16 +1888,16 @@ CNNs succeed because they match the structure of image data. Verify you understa
 
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, fmt, fmt_flops, fmt_params, check, fmt_percent
+from mlsysim.physics.layers import calc_resnet_bottleneck_macs
 
-# ┌── LEGO ───────────────────────────────────────────────
 class CNNLighthouseProfile:
     """Local quantitative recap for ResNet-50 and MobileNetV2 profile tables."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     resnet = Models.Vision.ResNet50
     mobilenet = Models.Vision.MobileNetV2
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_params_m = resnet.parameters.to(Mparam).magnitude
     resnet_gflops = resnet.inference_flops.to(GFLOPs)
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
@@ -1942,16 +1906,22 @@ class CNNLighthouseProfile:
     mobilenet_fp32 = mobilenet.size_in_bytes(BYTES_FP32)
     mobilenet_size_ratio = resnet.parameters.to(param).magnitude / mobilenet.parameters.to(param).magnitude
     mobilenet_flops_ratio = (resnet.inference_flops / mobilenet.inference_flops).to("").magnitude
-    resnet_3x3_share_pct = Scenarios.ResNet50ConvKernelShare.share * 100
+    # Match the registry's torchvision variant, which downsamples in the 3x3 convolution.
+    resnet_macs = calc_resnet_bottleneck_macs(stride_on_3x3=True)
+    resnet_1x1_share = resnet_macs["1x1"] / resnet_macs["total"]
+    resnet_3x3_share = resnet_macs["3x3"] / resnet_macs["total"]
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(resnet_gflops - 8.2 * GFLOPs) <= 0.1 * GFLOPs, f"Expected ResNet-50 around 8.2 GFLOPs, got {resnet_gflops.to(GFLOPs).magnitude:.1f}.")
     check(
         10 <= mobilenet_flops_ratio <= 20, f"Expected MobileNetV2 to use roughly an order of magnitude fewer FLOPs, got {mobilenet_flops_ratio:.1f}x."
     )
-    check(45 <= resnet_3x3_share_pct <= 50, f"Expected 3x3 convolutions to be about half of ResNet-50 MACs, got {resnet_3x3_share_pct:.1f}%.")
+    check(
+        abs(2 * resnet_macs["total"] * flop - resnet_gflops) < 0.05 * GFLOPs, "Kernel counts must reproduce the displayed FLOPs at two FLOPs per MAC."
+    )
+    check(resnet_1x1_share > 0.5 > resnet_3x3_share, "The 1x1 convolutions should account for most of the MACs.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(resnet_gflops, unit=GFLOPs, precision=1)
     resnet_fp32_mb_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=True)
@@ -1960,7 +1930,8 @@ class CNNLighthouseProfile:
     mobilenet_fp32_mb_str = fmt_memory(mobilenet_fp32, unit=MB, commas=True)
     mobilenet_size_ratio_mult_str = fmt_multiple(mobilenet_size_ratio, precision=1, commas=True)
     mobilenet_flops_ratio_mult_str = fmt_multiple(mobilenet_flops_ratio, precision=1, commas=True)
-    resnet_3x3_share_pct_str = fmt_percent(round(resnet_3x3_share_pct) / 100, precision=0, commas=False, style='symbol')
+    resnet_1x1_share_pct_str = fmt_percent(resnet_1x1_share, precision=1, commas=False, style='symbol')
+    resnet_3x3_share_pct_str = fmt_percent(resnet_3x3_share, precision=1, commas=False, style='symbol')
 ```
 
 These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016]\index{ResNet-50}, which anchors the chapter's compute-intensive vision lighthouse. The Residual Network (ResNet) addressed the degradation problem in deep plain networks, where adding layers could increase training error despite sufficient capacity. By introducing skip connections\index{Skip connection!gradient flow}, shortcut paths that add a block's input directly to its output and so give gradients a route around each block (developed in @sec-network-architectures-making-depth-trainable), it enabled networks of 50, 100, or even 1,000 layers. The ResNet architecture won the ImageNet 2015 competition (with 152-layer models), and ResNet-50 has become a widely used backbone and benchmark workload for computer vision.
@@ -1974,13 +1945,13 @@ These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016
 \renewcommand{\arraystretch}{1.2}
 ```
 
-| **Property**    | **Value**                                                           | **System Implication**                                                                                                                     |
-|:----------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|
-| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                 | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                     |
-| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` $(224{\times}224)$ | $3{\times}3$ convolutions are the largest single kernel class at roughly `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str` of MACs. |
-| **Constraint**  | Compute-heavy when batched                                          | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.           |
-| **Bottleneck**  | FP Throughput                                                       | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                           |
-| **Profile**     | High effective arithmetic intensity under reuse                     | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                        |
+| **Property**    | **Value**                                                           | **System Implication**                                                                                                                                                                                                                                 |
+|:----------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                 | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                                                                                                                                 |
+| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` $(224{\times}224)$ | With the downsampling stride on the $3{\times}3$ convolution, $1{\times}1$ kernels account for `{python} CNNLighthouseProfile.resnet_1x1_share_pct_str` of MACs and $3{\times}3$ kernels for `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str`. |
+| **Constraint**  | Compute-heavy when batched                                          | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.                                                                                                                       |
+| **Bottleneck**  | FP Throughput                                                       | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                                                                                                                                       |
+| **Profile**     | High effective arithmetic intensity under reuse                     | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                                                                                                                                    |
 
 : **ResNet-50 Systems Profile**: Quantitative properties of the vision lighthouse and their system consequences. Under batched convolutional reuse, ResNet-50 has high effective arithmetic intensity and is typically compute-bound, so peak FP throughput on Tensor Cores often sets the ceiling before memory bandwidth does. {#tbl-nn-architectures-resnet50-profile tbl-colwidths="[14,22,64]"}
 
@@ -1992,7 +1963,7 @@ These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016
 
 ### Depthwise separable convolutions {#sec-network-architectures-efficient-architectures-keyword-spotting-0625}
 
-ResNet-50's compute-bound profile assumes abundant hardware resources, yet most inference runs on devices with power budgets three orders of magnitude smaller than a data center accelerator. Standard convolutions scale as $\mathcal{O}(\SpatialPositionCount\times \KernelSize^2 \times \InputChannelCount\times \OutputChannelCount)$, a compute volume that exceeds the strict energy budgets of always-on edge devices. To bridge this gap, efficient architectures like **depthwise separable CNNs (DS-CNN)**\index{Depthwise separable convolution}\index{Convolution!depthwise separable} decompose the standard convolution into two distinct operations. This factorization, introduced by Sifre in the context of feature extraction [@sifre2014rigid] and popularized by MobileNet [@howard2017mobilenets], decouples spatial filtering from cross-channel combination. The depthwise convolution\index{Convolution!depthwise} applies filters to each input channel independently ($\KernelSize\times \KernelSize\times \InputChannelCount$ parameters), while the pointwise convolution\index{Convolution!pointwise} uses a $1{\times}1$ convolution to project channels to the output dimension ($1 \times 1 \times \InputChannelCount\times \OutputChannelCount$ parameters). Because a $1{\times}1$ filter sees a single position, the pointwise stage is an ordinary matrix multiplication across channels, applied at every position, and it runs on the same GEMM path as a dense layer.
+ResNet-50's compute-bound profile assumes abundant hardware resources, yet most inference runs on devices with power budgets three orders of magnitude smaller than a data center accelerator. Standard convolutions scale as $\mathcal{O}(\OutputFeatureMapHeight \times \OutputFeatureMapWidth \times \KernelSize^2 \times \InputChannelCount \times \OutputChannelCount)$, a compute volume that exceeds the strict energy budgets of always-on edge devices. To bridge this gap, efficient architectures like **depthwise separable CNNs (DS-CNN)**\index{Depthwise separable convolution}\index{Convolution!depthwise separable} decompose the standard convolution into two distinct operations. This factorization, introduced by Sifre in the context of feature extraction [@sifre2014rigid] and popularized by MobileNet [@howard2017mobilenets], decouples spatial filtering from cross-channel combination. The depthwise convolution\index{Convolution!depthwise} applies filters to each input channel independently ($\KernelSize\times \KernelSize\times \InputChannelCount$ parameters), while the pointwise convolution\index{Convolution!pointwise} uses a $1{\times}1$ convolution to project channels to the output dimension ($1 \times 1 \times \InputChannelCount\times \OutputChannelCount$ parameters). Because a $1{\times}1$ filter sees a single position, the pointwise stage is an ordinary matrix multiplication across channels, applied at every position, and it runs on the same GEMM path as a dense layer.
 
 Per output position, a standard layer performs $\KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, while the factorized pair performs $\KernelSize^2 \InputChannelCount+ \InputChannelCount \OutputChannelCount$. Dividing the two shows that the decomposition reduces parameter count and FLOPs to roughly $\frac{1}{\OutputChannelCount} + \frac{1}{\KernelSize^2}$ of standard convolution, a reduction factor approaching $\KernelSize^2$, or about 8--9$\times$ for $3{\times}3$ filters with large $\OutputChannelCount$. That reduction makes real-time execution feasible on resource-constrained microcontrollers.
 
@@ -2118,9 +2089,9 @@ The chain rule, whose layer-by-layer Jacobian form appears in @sec-neural-comput
 $$
 \frac{\partial \LossFunction}{\partial \WeightMatrix^{(1)}} = \frac{\partial \LossFunction}{\partial \ActivationVector^{(\LayerCount)}} \cdot \frac{\partial \ActivationVector^{(\LayerCount)}}{\partial \PreactivationVector^{(\LayerCount)}} \cdot \frac{\partial \PreactivationVector^{(\LayerCount)}}{\partial \ActivationVector^{(\LayerCount-1)}} \cdot \ldots \cdot \frac{\partial \PreactivationVector^{(2)}}{\partial \ActivationVector^{(1)}} \cdot \frac{\partial \ActivationVector^{(1)}}{\partial \PreactivationVector^{(1)}} \cdot \frac{\partial \PreactivationVector^{(1)}}{\partial \WeightMatrix^{(1)}}
 $$
-where $\PreactivationVector^{(\LayerIndex)}$ represents the preactivation and $\ActivationVector^{(\LayerIndex)} = \SigmoidFunction(\PreactivationVector^{(\LayerIndex)})$ the postactivation output of layer $\LayerIndex$, written here with the sigmoid activation $\SigmoidFunction$. Each layer contributes both a weight transformation and an activation derivative $\SigmoidFunction'(\PreactivationVector^{(\LayerIndex)})$. With sigmoid activations, whose derivative peaks at 0.25 (@sec-neural-computation-sigmoid-a98f), the activation-derivative factors alone contribute at most $(0.25)^{\LayerCount}$ along a path. The full gradient also depends on the intervening weight matrices; when their transformations do not offset this attenuation, early layers receive negligible updates. Exploding gradients\index{Exploding gradient problem} are the destabilizing counterpart, in which per-layer gains above one compound exponentially with depth and training diverges rather than stalls (@sec-neural-computation-parameter-initialization-5d1a).
+where $\PreactivationVector^{(\LayerIndex)}$ represents the preactivation and $\ActivationVector^{(\LayerIndex)} = \SigmoidFunction(\PreactivationVector^{(\LayerIndex)})$ the postactivation output of layer $\LayerIndex$, written here with the sigmoid activation $\SigmoidFunction$. Each layer contributes both a weight transformation and an activation derivative $\SigmoidFunction'(\PreactivationVector^{(\LayerIndex)})$. With sigmoid activations, whose derivative peaks at 0.25 (@eq-sigmoid), the activation-derivative factors alone contribute at most $(0.25)^{\LayerCount}$ along a path. The full gradient also depends on the intervening weight matrices; when their transformations do not offset this attenuation, early layers receive negligible updates. Exploding gradients\index{Exploding gradient problem} are the destabilizing counterpart, in which per-layer gains above one compound exponentially with depth and training diverges rather than stalls (@sec-neural-computation-parameter-initialization-5d1a).
 
-ReLU\index{ReLU} removes the activation's share of this decay, since its derivative is one on active paths (@sec-neural-computation-relu-7184), and that change made networks of 10–20 layers trainable. Even so, units can still die\index{Dead neuron}\index{ReLU!dead neuron}, the dying ReLU problem of that section, and ReLU does nothing to control how much each weight matrix shrinks or stretches the gradient vector passing through it, so the weights continue to attenuate or amplify gradients across depth. On CIFAR-10, the original ResNet study showed that a 56-layer plain network had higher training and test error than a 20-layer plain network throughout training [@he2016]. Because the deeper network was worse on the *training* set, the failure was an optimization barrier, not overfitting.
+ReLU\index{ReLU} removes the activation's share of this decay, since its derivative is one on active paths (@eq-relu), and that change made networks of 10–20 layers trainable. Even so, units can still die\index{Dead neuron}\index{ReLU!dead neuron}, the dying ReLU problem of that section, and ReLU does nothing to control how much each weight matrix shrinks or stretches the gradient vector passing through it, so the weights continue to attenuate or amplify gradients across depth. On CIFAR-10, the original ResNet study showed that a 56-layer plain network had higher training and test error than a 20-layer plain network throughout training [@he2016]. Because the deeper network was worse on the *training* set, the failure was an optimization barrier, not overfitting.
 
 A residual block\index{Residual learning} gives the gradient a direct path back through its input\index{Gradient!flow in residual networks}. @Eq-residual adds the identity path $\LayerInputVector$ to the residual mapping $\ResidualFunction(\LayerInputVector)$:
 $$
@@ -2202,31 +2173,35 @@ Each factor $(\ResidualFunction'_{\LayerIndex} + \IdentityMatrix)$ contains the 
 ```{python}
 #| echo: false
 #| label: residual-add-intensity
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RESIDUAL ADDITION INTENSITY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Hardware cost of skip connections.
-# │
-# │ Goal: One FP32 addition reads two operands and writes one result.
+# │ Context: @sec-network-architectures-evolution-dense-spatial-processing-2761
+# │          (hardware cost of skip connections).
+# │ Goal:    Show that an unfused residual addition sits far below one FLOP per
+# │          byte, since one FP32 addition reads two operands and writes one
+# │          result.
+# │ Show:    The bytes moved per addition and the resulting arithmetic
+# │          intensity.
+# │ How:     Read bytes per element and intensity from
+# │          Scenarios.ResidualAddFp32.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_arithmetic_intensity, fmt_memory, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ResidualAddIntensity:
     """Arithmetic intensity of an unfused elementwise residual addition."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     add = Scenarios.ResidualAddFp32  # two reads and one write per addition
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bytes_per_add = add.bytes_per_element.to(byte)
     intensity = add.intensity * flop / byte
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(intensity < 0.1 * flop / byte, "An unfused residual add should sit far below 1 FLOP/byte.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     intensity_str = fmt_arithmetic_intensity(intensity, unit=flop / byte, precision=2, commas=False)
     bytes_per_add_str = fmt_memory(bytes_per_add, unit=byte, precision=0, commas=False)
 ```
@@ -2347,7 +2322,7 @@ The fundamental state transition in @eq-rnn computes the current hidden state $\
 $$
 \RecurrentHiddenState_t = \LayerNonlinearity(\RecurrentStateWeights\RecurrentHiddenState_{t-1} + \RecurrentInputWeights\LayerInputVector_t + \RecurrentHiddenBias)
 $$ {#eq-rnn}
-where $\RecurrentHiddenState_t$ denotes the hidden state at time $\TimeStepIndex$, $\LayerInputVector_t$ denotes the input at time $\TimeStepIndex$, $\RecurrentStateWeights$ contains the recurrent weights, $\RecurrentInputWeights$ contains the input weights, $\RecurrentHiddenBias$ is the hidden-state bias vector, and $\LayerNonlinearity$ is the activation function. The equation uses column vectors; the later listings use row-major batched tensors, so their weight multiplications appear on the right. Unrolled across time (@fig-rnn, right), the loop becomes a chain of transitions $\RecurrentHiddenState_{t-1} \to \RecurrentHiddenState_t \to \RecurrentHiddenState_{t+1}$ in which every link reuses the same recurrent weight matrix $\RecurrentStateWeights$, so no step can begin until the one before it has finished.
+where $\RecurrentHiddenState_t$ denotes the hidden state at time $\TimeStepIndex$, $\LayerInputVector_t$ denotes the input at time $\TimeStepIndex$, $\RecurrentStateWeights$ contains the recurrent weights, $\RecurrentInputWeights$ contains the input weights, $\RecurrentHiddenBias$ is the hidden-state bias vector, and $\LayerNonlinearity$ is the activation function. The equation uses column vectors. The later listings store each example as a row, so they multiply on the right by the transposes of these weight matrices. Unrolled across time (@fig-rnn, right), the loop becomes a chain of transitions $\RecurrentHiddenState_{t-1} \to \RecurrentHiddenState_t \to \RecurrentHiddenState_{t+1}$ in which every link reuses the same recurrent weight matrix $\RecurrentStateWeights$, so no step can begin until the one before it has finished.
 
 ```{python}
 #| echo: false
@@ -2368,20 +2343,20 @@ from mlsysim.fmt import fmt, check
 class RNNUnfoldingStep:
     """Per-step MACs of the plain recurrent layer drawn in @fig-rnn."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     step = Scenarios.ElmanRnnStep  # 100 inputs, 128-wide state
     hidden_dim = step.hidden_dim
     input_dim = step.input_dim
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     recurrent_macs = step.recurrent_macs  # hidden x hidden
     input_macs = step.input_macs  # input x hidden
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(recurrent_macs == 16_384, f"Expected 128 x 128 = 16,384 recurrent MACs, got {recurrent_macs}.")
     check(input_macs == 12_800, f"Expected 100 x 128 = 12,800 input MACs, got {input_macs}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hidden_dim_str = fmt(hidden_dim, precision=0, commas=False)
     input_dim_str = fmt(input_dim, precision=0, commas=False)
     recurrent_macs_str = fmt(recurrent_macs, precision=0, commas=True)
@@ -2469,11 +2444,11 @@ node[fill=white,pos=0.50,inner sep=1pt]{$\mathbf{W}_{\text{hh}}$}++(180:2.5)|-(2
 
 Unfolding the recurrent loop across $\SequenceLength$ steps reveals the algorithmic properties of recurrence. Parameter count remains independent of sequence length $\SequenceLength$ because the weight matrices $\RecurrentStateWeights$ and $\RecurrentInputWeights$ are shared across all time steps. However, feeding each state into the next establishes a loop-carried dependency: step $\TimeStepIndex$ cannot evaluate $\RecurrentHiddenState_t$ until step $\TimeStepIndex-1$ finishes producing $\RecurrentHiddenState_{t-1}$. This dependency forms a critical path of length $\mathcal{O}(\SequenceLength)$ serial operations that prevents hardware accelerators from parallelizing across the sequence dimension.
 
-This sequential structure produces different memory characteristics in inference and in training. During streaming inference, an RNN evaluates one step at a time, discarding prior raw inputs and retaining only the current hidden state. State memory overhead remains strictly $\mathcal{O}(\HiddenDimension)$ in the hidden dimension $\HiddenDimension$, regardless of whether the sequence spans 10 or 10,000 steps. In contrast, training via backpropagation through time (BPTT)\index{Backpropagation!through time (BPTT)} [@werbos1990backpropagation] unrolls the graph across the entire sequence of length $\SequenceLength$. Computing gradients via the chain rule requires evaluating the Jacobian product across all intermediate transitions:
+This sequential structure produces different memory characteristics in inference and in training. During streaming inference, an RNN evaluates one step at a time, discarding prior raw inputs and retaining only the current hidden state. State memory overhead remains strictly $\mathcal{O}(\HiddenDimension)$ in the hidden dimension $\HiddenDimension$, regardless of whether the sequence spans 10 or 10,000 steps. In contrast, training via backpropagation through time (BPTT)\index{Backpropagation!through time (BPTT)} [@werbos1990backpropagation] unrolls the graph across the entire sequence of length $\SequenceLength$. For a loss that depends only on the final state, we write the loss derivatives as row vectors. The chain rule multiplies the Jacobians in reverse time order, with the last transition on the left and the first on the right.
 $$
 \frac{\partial \LossFunction}{\partial \RecurrentHiddenState_0} = \frac{\partial \LossFunction}{\partial \FinalRecurrentHiddenState} \prod_{t=1}^{\SequenceLength} \frac{\partial \RecurrentHiddenState_t}{\partial \RecurrentHiddenState_{t-1}}
 $$
-Ordinary BPTT retains the intermediate activations $\RecurrentHiddenState_1, \RecurrentHiddenState_2, \dots, \FinalRecurrentHiddenState$ for these Jacobian products. This retained-state scheme converts an $\mathcal{O}(\HiddenDimension)$ runtime state into an $\mathcal{O}(\SequenceLength \cdot \HiddenDimension)$ training footprint; recomputing saved intermediates trades additional work for memory. Because every factor in the product combines activation derivatives with $\RecurrentStateWeights$, the backpropagated signal attenuates or amplifies exponentially over long horizons, preventing a plain RNN from learning dependencies across more than a few dozen time steps unless the recurrence gives the state a selective bypass around $\RecurrentStateWeights$.
+Ordinary BPTT retains the intermediate activations $\RecurrentHiddenState_1, \RecurrentHiddenState_2, \dots, \FinalRecurrentHiddenState$ for these Jacobian products. This retained-state scheme converts an $\mathcal{O}(\HiddenDimension)$ runtime state into an $\mathcal{O}(\SequenceLength \cdot \HiddenDimension)$ training footprint; recomputing saved intermediates trades additional work for memory. Because every factor in the product combines activation derivatives with $\RecurrentStateWeights$, successive transitions can shrink or amplify the gradient, making long-range dependencies difficult to learn. A path that bypasses $\RecurrentStateWeights$ lets the gradient avoid these repeated multiplications.
 
 ### Gated recurrence {#sec-network-architectures-evolution-sequence-processing-d809}
 
@@ -2506,19 +2481,18 @@ In hardware, a recurrent step is two matrix products followed by an elementwise 
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class RNNCompute:
     """
     Namespace for RNN Computation Costs.
     Scenario: Per-step MACs for a standard RNN layer (100 input, 128 hidden).
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     step = Scenarios.ElmanRnnStep  # 100 inputs, 128-wide state
     hidden_dim = step.hidden_dim
     input_dim = step.input_dim
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Recurrent: h_prev x W_hh (H x H)
     macs_recurrent = step.recurrent_macs
 
@@ -2527,10 +2501,10 @@ class RNNCompute:
 
     macs_total = step.macs_per_step
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs_recurrent > macs_input, f"Recurrent cost ({macs_recurrent}) should dominate Input cost ({macs_input}) for large hidden states.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     recurrent_str = fmt(macs_recurrent, precision=0, commas=True)
     input_str = fmt(macs_input, precision=0, commas=True)
     total_str = fmt(macs_total, precision=0, commas=True)
@@ -2595,31 +2569,32 @@ The hard physical constraint that recurrent architectures impose is sequential d
 ```{python}
 #| echo: false
 #| label: recurrent-state-size
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RECURRENT STATE SIZE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: RNN system implications, inference memory.
-# │
-# │ Goal: Bytes held by a 512-dimensional FP32 hidden state.
+# │ Context: @sec-network-architectures-system-implications-18c3 (RNN system
+# │          implications, inference memory).
+# │ Goal:    Compute the bytes held by a 512-dimensional FP32 hidden state.
+# │ Show:    The hidden-state width and its memory footprint in kilobytes.
+# │ How:     Read the hidden dimension and state bytes from
+# │          Scenarios.RecurrentState512Fp32.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt_memory, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class RecurrentStateSize:
     """Fixed inference state of a recurrent network."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     state = Scenarios.RecurrentState512Fp32  # illustrative hidden-state width
     hidden_dim = state.hidden_dim
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     state_memory = state.state_bytes.to(KiB)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(state_memory < 1 * MiB, "A single recurrent state should be kilobytes.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hidden_dim_str = fmt_int(hidden_dim)
     state_kb_str = fmt_memory(round(state_memory.to(KB).magnitude) * KB, unit=KB, precision=0, commas=False)
 ```
@@ -2671,23 +2646,22 @@ Every form of attention makes the same comparison. A query vector describes what
 
 from mlsysim.fmt import fmt_int, fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AttentionDefinitionCosts:
     """Per-head attention-score memory for the definition callout."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     seq_len = 4096
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     score_count = seq_len * seq_len
     score_memory = score_count * BYTES_FP16
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         33 * MB <= score_memory <= 34 * MB, f"4096^2 FP16 attention scores should be about 34 MB per head, got {score_memory.to(MB).magnitude:.1f}."
     )
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=True)
     score_count_str = fmt_count(score_count, scale="M", precision=1, commas=False)
     score_mb_str = fmt_memory(score_memory, unit=MB, precision=1, commas=False)
@@ -2923,27 +2897,26 @@ While attention weights vary dynamically with the input tokens, generating the q
 
 from mlsysim.fmt import fmt_int, fmt, fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class QKVProjectionCosts:
     """MAC count for a 6-token GPT-2-style combined QKV projection."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     projection = Scenarios.Gpt2SmallSixTokenQkvProjection  # GPT-2 Small, six tokens
     tokens = projection.tokens
     d_model = projection.width
     qkv_dim = projection.packed_width
     heads = projection.workload.heads  # GPT-2 Small attention heads
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     qkv_macs = projection.macs
     qkv_macs_m = qkv_macs / MILLION
     head_dim = d_model // heads  # per-head width for @lst-self_attention_layer
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(qkv_macs == 10_616_832, f"QKV projection MAC count should be 10,616,832, got {qkv_macs}.")
     check(head_dim * heads == d_model and head_dim == 64, f"GPT-2 Small heads should be 64 wide, got {head_dim}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     qkv_macs_str = fmt_count(qkv_macs, scale="million", scale_style="word", precision=1, commas=False, label="MAC")
     d_model_str = fmt(d_model, precision=0, commas=False)
     heads_str = fmt(heads, precision=0, commas=False)
@@ -3135,17 +3108,17 @@ from mlsysim.fmt import fmt_int, fmt, check
 class AttentionComputeCosts:
     """Demonstrate quadratic compute cost of self-attention at sequence length 512."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     seq_len = 512  # sequence length
     head_dim = 64  # dimension per head
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     score_macs = seq_len * seq_len * head_dim
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(score_macs > MILLION, "Attention MACs should exceed 1M for seq_len=512.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attn_score_macs_m_str = fmt_count(score_macs, scale="M", precision=1, commas=False, label="MAC")  # e.g. "16.8M MACs"
 ```
 
@@ -3224,21 +3197,20 @@ Materializing an $\SequenceLength{\times}\SequenceLength$ attention-weight matri
 
 from mlsysim.fmt import fmt_int, fmt, check, fmt_sci
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AttentionMemory:
     """
     Namespace for Quadratic Attention Memory Calculation.
     Scenario: Naively materialized score memory at a 100K context window.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scores = Scenarios.TwelveHeadScoresAt100kTokens  # 12 heads, 32 layers, FP16
     seq_len = scores.seq_len
     bytes_per_element = scores.bytes_per_score.to(byte).magnitude
     num_layers = scores.layers
     num_heads = scores.heads
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: S^2 * heads
     elements = scores.scores_per_layer
 
@@ -3246,10 +3218,10 @@ class AttentionMemory:
     single_layer_memory = scores.layer_bytes
     total_memory = scores.total_bytes
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_memory >= 100 * GB, f"Materialized score memory ({total_memory.to(GB).magnitude:.1f} GB) is too small for a 'bottleneck'.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0)
     elements_str = fmt_sci(elements, precision=1)
     bytes_per_element_value_str = fmt(bytes_per_element, precision=0, commas=False)
@@ -3265,7 +3237,7 @@ class AttentionMemory:
 
 **Math**:
 
-1.  **Matrix size**: The attention score matrix $(\AttentionQueryMatrix\AttentionKeyMatrix^T)$ has dimensions $\SequenceLength{\times}\SequenceLength$ per head, across $\AttentionHeadCount$ heads (`{python} AttentionMemory.num_heads_str` heads in this example).
+1.  **Matrix size**: The unscaled attention score matrix $(\AttentionQueryMatrix\AttentionKeyMatrix^T)$ has dimensions $\SequenceLength{\times}\SequenceLength$ per head, across $\AttentionHeadCount$ heads (`{python} AttentionMemory.num_heads_str` heads in this example).
 2.  **Elements**: `{python} AttentionMemory.seq_len_str` $\times$ `{python} AttentionMemory.seq_len_str` $\times$ `{python} AttentionMemory.num_heads_str` heads = `{python} AttentionMemory.elements_str` elements.
 3.  **Memory**: At FP16 (`{python} AttentionMemory.bytes_per_element_value_str` bytes/element): `{python} AttentionMemory.elements_str` $\times$ `{python} AttentionMemory.bytes_per_element_value_str` bytes = `{python} AttentionMemory.single_layer_gb_str`.
 4.  **Retained layers**: `{python} AttentionMemory.single_layer_gb_str` per layer $\times$ `{python} AttentionMemory.num_layers_str` retained layers = `{python} AttentionMemory.total_gb_str`.
@@ -3299,13 +3271,12 @@ Refreshing those transient matrices on every sequence gives data movement in att
 
 from mlsysim.fmt import fmt, fmt_multiple, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TransformerComplexityAnchor:
     """
     Namespace for Transformer quadratic scaling anchor.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     doubled = Scenarios.BertWindowToOneK  # from BERT's 512 learned positions
     mid = Scenarios.BertWindowToTwoK
     long = Scenarios.BertWindowToFourK
@@ -3314,17 +3285,17 @@ class TransformerComplexityAnchor:
     mid_seq_len = mid.tokens
     long_seq_len = long.tokens
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     scaling_ratio = doubled.score_ratio
     mid_context_ratio = mid.score_ratio
     long_context_ratio = long.score_ratio
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(scaling_ratio == 4.0, f"Doubling context should cost 4x materialized score memory, got {scaling_ratio}.")
     check(mid_context_ratio == 16.0, f"2048 vs 512 context should cost 16x materialized score memory, got {mid_context_ratio}.")
     check(long_context_ratio == 64.0, f"4096 vs 512 context should cost 64x materialized score memory, got {long_context_ratio}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_seq_len_str = fmt(base_seq_len, precision=0, commas=True)
     long_seq_len_str = fmt(long_seq_len, precision=0, commas=True)
     long_context_ratio_mult_str = fmt_multiple(long_context_ratio, precision=0, commas=False)
@@ -3531,7 +3502,7 @@ The same mask is what lets training run in parallel. During next-token training 
 
 Generation splits into two phases with different machine profiles, drawn in @fig-prefill-decode. *Prefill*\index{Prefill} processes the whole prompt in one pass. Every prompt token is known, so the model evaluates them in parallel, as in training, and stores each token's keys and values. *Decode*\index{Decode} then produces the remaining tokens one per step. Each step feeds a single token through the model, so its projections shrink from matrix-matrix to matrix-vector products, and its attention reads the stored keys and values of every earlier token instead of recomputing them. That store is the key-value (KV) cache, and @sec-network-architectures-inference-memory-bandwidth-wall-98d1 shows why decode, not prefill, usually sets a language model's serving cost.
 
-::: {#fig-prefill-decode data-explore="original-prefill" data-explore-key="vol1:fig-prefill-decode" fig-env="figure" fig-pos="htb" fig-cap="**Prefill and Decode**: Prefill (left) runs the whole prompt through the model in one pass of matrix-matrix products, reusing every weight across all prompt tokens, and writes each prompt token's keys and values to the KV cache. Decode (right) then generates one token per step: each output becomes the next input, each step runs matrix-vector products that re-read every weight, and each step reads the whole cache and appends one entry. The first phase is usually compute-bound; the second is usually bandwidth-bound at small batch." fig-alt="Left panel labeled Prefill: four blue prompt tokens, The, cat, sat, on, feed one wide box labeled one pass over all prompt tokens (matrix-matrix products), which writes four orange KV cache cells. An arrow leads to the right panel labeled Decode: three narrow boxes labeled one token (matrix-vector), each taking a green token (the, mat, today) and producing the next (mat, today, end), with dashed arrows showing each output becoming the next input; each box reads the cache and adds one orange cell. Captions beneath read: weights reused across every prompt token, usually compute-bound; and every weight and the whole cache re-read for each new token, usually bandwidth-bound at small batch."}
+::: {#fig-prefill-decode data-explore="original-prefill" data-explore-key="vol1:fig-prefill-decode" fig-env="figure" fig-pos="htb" fig-cap="**Prefill and Decode**: Prefill (left) runs the whole prompt through the model in one pass of matrix-matrix products, reusing every weight across all prompt tokens, and writes each prompt token's keys and values to the KV cache. Decode (right) then generates one token per step: each output becomes the next input, each step runs matrix-vector products that re-read every weight, and each step reads the whole cache and appends one entry. A long prompt can reuse each weight enough to make prefill compute-bound. Decode is usually bandwidth-bound at small batch." fig-alt="Left panel labeled Prefill: four blue prompt tokens, The, cat, sat, on, feed one wide box labeled one pass over all prompt tokens (matrix-matrix products), which writes four orange KV cache cells. An arrow leads to the right panel labeled Decode: three narrow boxes labeled one token (matrix-vector), each taking a green token (the, mat, today) and producing the next (mat, today, end), with dashed arrows showing each output becoming the next input; each box reads the cache and adds one orange cell. Captions beneath read: weights reused across every prompt token, usually compute-bound; and every weight and the whole cache re-read for each new token, usually bandwidth-bound at small batch."}
 
 ```{.tikz}
 \scalebox{0.82}{
@@ -3580,6 +3551,59 @@ Generation splits into two phases with different machine profiles, drawn in @fig
 \node[Lab, text width=70mm] at (9.4, -1.75) {every weight and the whole cache re-read for each new token:\\usually bandwidth-bound at small batch};
 \end{tikzpicture}}
 ```
+
+:::
+
+```{python}
+#| echo: false
+#| label: token-vocabulary-cost
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOKEN VOCABULARY COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tokenization paragraph after the prefill and decode figure.
+# │
+# │ Goal: Show what the vocabulary size costs in weights.
+# │ Show: GPT-2's shared embedding/output matrix is about 5% of GPT-2 XL but
+# │       about 31% of GPT-2 Small, because the vocabulary is the same.
+# │ How: vocab_size x hidden_dim from Models.Language.GPT2 and GPT2_Small.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Models
+from mlsysim.fmt import fmt, fmt_percent, fmt_params, check
+
+class TokenVocabularyCost:
+    """Weights spent on the vocabulary matrix in GPT-2 XL and GPT-2 Small."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    xl = Models.Language.GPT2
+    small = Models.Language.GPT2_Small
+    vocab = xl.vocab_size
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    xl_vocab_params = vocab * xl.hidden_dim
+    small_vocab_params = small.vocab_size * small.hidden_dim
+    xl_share = xl_vocab_params / xl.parameters.to("param").magnitude
+    small_share = small_vocab_params / small.parameters.to("param").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(small.vocab_size == vocab, "Prose says both models share one vocabulary.")
+    check(xl_share < 0.1, "Prose says the vocabulary is a small share of GPT-2 XL.")
+    check(0.25 < small_share < 0.35, "Prose says nearly a third of GPT-2 Small.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    vocab_str = fmt(vocab, precision=0, commas=True)
+    xl_hidden_str = fmt(xl.hidden_dim, precision=0, commas=True)
+    small_hidden_str = fmt(small.hidden_dim, precision=0, commas=False)
+    xl_vocab_params_str = fmt_params(xl_vocab_params, scale="M", precision=1, commas=False, scale_style="word")
+    xl_share_pct_str = fmt_percent(round(xl_share, 2), precision=0, commas=False, style="prose")
+    small_share_pct_str = fmt_percent(round(small_share, 2), precision=0, commas=False, style="prose")
+```
+
+Before prefill or decode can run, a tokenizer has already decided what counts as one token\index{Tokenization!systems cost}. GPT-2 uses **byte-pair encoding (BPE)**\index{Byte pair encoding!definition}, which starts from single bytes and repeatedly merges the most frequent adjacent pair in a training corpus until the vocabulary reaches a chosen size, `{python} TokenVocabularyCost.vocab_str` entries for GPT-2 [@sennrich2016subword; @radford2019language]. Common words become single tokens while rare words and unfamiliar scripts split into several pieces (@fig-bpe-vocab-cost), so the tokenizer fixes how many positions a given text occupies, and with them the attention work, the KV-cache entries, and the decode steps that text will cost. The vocabulary size also sets the size of the matrix that turns token IDs into embedding vectors and, in GPT-2, the same matrix reused at the top to score every vocabulary entry for the next token. At GPT-2 XL's hidden width of `{python} TokenVocabularyCost.xl_hidden_str`, that matrix holds `{python} TokenVocabularyCost.xl_vocab_params_str` parameters, about `{python} TokenVocabularyCost.xl_share_pct_str` of the model. GPT-2 Small keeps the same vocabulary at a hidden width of `{python} TokenVocabularyCost.small_hidden_str`, and there the matrix is `{python} TokenVocabularyCost.small_share_pct_str` of all parameters. The smaller the model, the larger the share of its weights the vocabulary claims.
+
+::: {#fig-bpe-vocab-cost fig-env="figure" fig-pos="htb" fig-cap="**Tokenization Sets Sequence Length and Vocabulary Weights**: A. Each byte-pair merge fuses the most frequent adjacent pair into one vocabulary entry, so a frequent word such as *lowest* shrinks from six positions to two; the merges shown are illustrative. B. The embedding matrix, vocabulary size times hidden width, is drawn to scale against all parameters: about `{python} TokenVocabularyCost.small_share_pct_str` of GPT-2 Small but about `{python} TokenVocabularyCost.xl_share_pct_str` of GPT-2 XL, which shares the same vocabulary." fig-alt="Two panels. Panel A, byte-pair merges: five rows show the word lowest as monospace token chips. The start row has six chips l, o, w, e, s, t. Successive merges l plus o, lo plus w, e plus s, and es plus t reduce it to five, four, three, and finally two chips, low and est, with a token count beside each row. Panel B, embedding matrix share of weights: two horizontal bars of equal length represent all parameters of GPT-2 Small and GPT-2 XL; a shaded blue segment for the embedding matrix fills about a third of the Small bar and about a twentieth of the XL bar. A legend distinguishes embedding matrix from rest of the model."}
+![](images/svg/nn_architectures_bpe_vocab.svg)
 
 :::
 
@@ -3649,23 +3673,22 @@ During training and prompt prefill, all token positions are processed in paralle
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AttentionCrossover:
     """Sequence length where dense attention overtakes the block's dense products."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     block = Scenarios.Gpt2XlBlockFullWindow  # GPT-2 XL, feed-forward width 4d
     width = block.width
     ffn_multiple = block.ffn_multiple
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dense_coeff = block.block_coefficient  # projections (4) + FFN (2 x 4) => 12
     crossover = block.crossover  # 12*S*d^2 = 2*S^2*d  =>  S = 6d
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(crossover == 6 * width, "Crossover should be six times the model width.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     crossover_str = fmt(crossover, precision=0, commas=True)
 ```
 
@@ -3697,31 +3720,34 @@ $$\GemvArithmeticIntensity= \frac{2\text{ FLOPs}}{2\text{ bytes}} = 1.0\text{ FL
 ```{python}
 #| echo: false
 #| label: decode-weight-stream
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ DECODE WEIGHT STREAM
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Per-token decode steps list.
-# │
-# │ Goal: FP16 weight bytes a 70B decoder streams for every generated token.
+# │ Context: @sec-network-architectures-inference-memory-bandwidth-wall-98d1
+# │          (per-token decode steps list).
+# │ Goal:    Compute the FP16 weight bytes a 70B decoder streams for every
+# │          generated token.
+# │ Show:    The model's parameter count and the gigabytes of FP16 weights
+# │          streamed per token.
+# │ How:     Read the workload and decode result from
+# │          Scenarios.Llama2_70B_DecodeH100 (FP16 weights, batch one).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_memory, fmt_params, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class DecodeWeightStream:
     """Weight traffic per decoded token for a 70B-parameter model."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     stream = Scenarios.Llama2_70B_DecodeH100  # FP16 weights, batch one
     model = stream.workload
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weight_bytes = stream.result.weight_bytes
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(weight_bytes > 100 * GB, "A 70B model in FP16 should stream over 100 GB per token.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(model.parameters, scale="B", precision=0, commas=False)
     weight_gb_str = fmt_memory(weight_bytes, unit=GB, precision=0, commas=False)
 ```
@@ -3745,11 +3771,10 @@ Because modern accelerators require tens to hundreds of FLOPs per byte to reach 
 
 from mlsysim.fmt import fmt_int, fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class KVCacheSizing:
     """FP16 KV-cache memory for a 32-layer, 32-head transformer serving request."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     request = Scenarios.Llama2_7BKvAt2048Tokens  # Llama 2 7B, FP16, one request
     layers = request.workload.layers
     kv_tensors = 2  # keys and values
@@ -3758,20 +3783,20 @@ class KVCacheSizing:
     head_dim = request.workload.head_width
     bytes_per_elem = request.bytes_per_value.to(byte).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights = request.weights
     per_request_memory = request.total
     concurrent_2_memory = per_request_memory * 2
     concurrent_4_memory = per_request_memory * 4
     concurrent_8_memory = per_request_memory * 8
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs(per_request_memory.to(GB).magnitude - 1.07) < 0.01,
         f"Per-request KV cache should be about 1.07 GB, got {per_request_memory.to(GB).magnitude:.2f}.",
     )
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str = fmt(layers, precision=0, commas=False)
     kv_tensors_str = fmt(kv_tensors, precision=0, commas=False)
     bytes_per_elem_str = fmt(bytes_per_elem, precision=0, commas=False)
@@ -3807,27 +3832,26 @@ The KV cache\index{KV cache!linear growth}[^fn-kv-cache-depth] introduced with p
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_count, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class ContextMemoryCrossings:
     """Where the linear KV cache and the quadratic score matrix cross fixed budgets."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     memories = Scenarios.Gpt2XlContextMemoryOnH100  # GPT-2 XL, FP16, one H100
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     kv_crossing = memories.kv_crossing  # KV cache (keys + values, all layers) equals the weights
     score_crossing = memories.score_crossing  # one layer's scores (all heads) fill the device
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5_000 < kv_crossing < 20_000, f"KV cache should pass the weights near ten thousand tokens, got {kv_crossing:.0f}")
     check(score_crossing > 2 * kv_crossing, "Score memory should fill the device well after the KV crossing.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_crossing_tokens_str = fmt_count(round(kv_crossing, -3), precision=0, commas=True, label="token")
     score_crossing_tokens_str = fmt_count(round(score_crossing, -3), precision=0, commas=True, label="token")
 ```
 
-For one model shape, the three memory regimes diverge sharply as context grows (@fig-context-memory). The weights do not grow with context at all, the KV cache grows linearly with every token a request keeps, and materialized attention scores grow with the square of the context. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill an accelerator near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why serving systems size the cache per request and training kernels never materialize the scores.
+For one model shape, the three memory regimes diverge sharply as context grows (@fig-context-memory). The weights do not grow with context at all, the KV cache grows linearly with every token a request keeps, and materialized attention scores grow with the square of the context. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill an accelerator near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why serving systems size the cache per request. For long contexts, tiled attention kernels compute scores in blocks and avoid storing the full score matrix in device memory.
 
 ::: {#fig-context-memory fig-env="figure" fig-pos="htb" fig-cap="**Three Memory Regimes of a Long Context**: Memory against context length for a model with GPT-2 XL's shape (48 layers, width 1,600, 25 heads) in FP16, evaluated past its trained context to expose the scaling. The weights are fixed, the KV cache that serving keeps for one request grows linearly, and a single layer's materialized attention scores grow quadratically. The cache overtakes the weights near `{python} ContextMemoryCrossings.kv_crossing_tokens_str`, and one layer's scores alone would fill one accelerator's device memory near `{python} ContextMemoryCrossings.score_crossing_tokens_str`, which is why tiled attention avoids materializing them." fig-alt="Log-log plot of memory in gigabytes against context length from 512 to 128K tokens. A flat blue line marks FP16 weights near 3 GB. An orange line for one request's KV cache rises linearly and crosses the weights near 10K tokens. A dashed red line for one layer's materialized scores rises quadratically and crosses a dotted line for one accelerator's device memory near 41K tokens."}
 
@@ -3855,14 +3879,16 @@ COLORS = book_style.COLORS
 plt = book_style.plt
 fig, ax = plt.subplots(figsize=(6.2, 4.2))
 
-# ┌── 1. LOAD: GPT-2 XL shape, FP16 storage, one accelerator's memory ──────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+# GPT-2 XL shape, FP16 storage, one accelerator's memory
 gpt2 = Models.Language.GPT2
 n_layers, width, n_heads = gpt2.layers, gpt2.hidden_dim, gpt2.heads
 bytes_fp16 = BYTES_FP16.to(byte).magnitude
 weights_gb = gpt2.size_in_bytes(BYTES_FP16).to(GB).magnitude
 hbm_gb = Hardware.Cloud.H100.memory.capacity.to(GB).magnitude
 
-# ┌── 2. EXECUTE: memory against context length ──────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+# Memory against context length
 ctx = np.logspace(np.log10(512), np.log10(131072), 200)
 kv_gb = 2 * n_layers * ctx * width * bytes_fp16 / 1e9  # keys + values, all layers, one request
 scores_gb = n_heads * ctx**2 * bytes_fp16 / 1e9  # one layer's materialized score matrix
@@ -3929,14 +3955,13 @@ plt.close()
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_memory, fmt_params, fmt_flops, check, fmt_arithmetic_intensity
 
-# ┌── LEGO ───────────────────────────────────────────────
 class GPT2BandwidthProfile:
     """Local quantitative recap for GPT-2 autoregressive inference."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt2 = Models.Language.GPT2
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt2_params_b = gpt2.parameters.to(Bparam).magnitude
     gpt2_flops_per_token = gpt2.inference_flops
     gpt2_fp32 = gpt2.size_in_bytes(BYTES_FP32)
@@ -3946,11 +3971,11 @@ class GPT2BandwidthProfile:
     intensity_fp32 = flops_per_token / fp32_weight_bytes
     intensity_fp16 = flops_per_token / fp16_weight_bytes
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.4 <= intensity_fp32 <= 0.6, f"Expected about 0.5 FLOP/byte with FP32 weights, got {intensity_fp32:.2f}.")
     check(0.8 <= intensity_fp16 <= 1.2, f"Expected about 1 FLOP/byte with FP16 weights, got {intensity_fp16:.2f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_params_b_str = fmt_params(gpt2.parameters, scale="B", precision=1, commas=False)
     gpt2_fp32_gb_str = fmt_memory(gpt2_fp32, unit=GB, precision=0, commas=True)
     gpt2_gflop_per_token_str = fmt_flops(gpt2_flops_per_token, unit=GFLOPs, precision=0, per="token")
@@ -3972,22 +3997,21 @@ class GPT2BandwidthProfile:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_memory, fmt_time, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class GPT2ModernContext:
     """Where GPT-2 XL sits relative to current decoder-only serving."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     decode = Scenarios.Gpt2XlDecodeH100  # GPT-2 XL, FP16 weights, batch one, one H100
     cache = Scenarios.Gpt2XlKvFullWindow
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     kv_per_token = cache.per_token.to(KB)  # keys + values, every layer
     weight_read = decode.result.memory_time.to(millisecond)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.5 * millisecond < weight_read < 2 * millisecond, f"Expected about a millisecond per weight read, got {weight_read}")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_kb_per_token_str = fmt_memory(kv_per_token, unit=KB, precision=1, commas=False)
     weight_read_ms_str = fmt_time(weight_read, unit="millisecond", precision=1, commas=False)
 ```
@@ -4016,23 +4040,22 @@ The lighthouse below counts only weight traffic, and it assumes that each decodi
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_params, check, fmt_arithmetic_intensity
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AutoregressiveInferenceCost:
     """Bandwidth cost for GPT-2-style single-token autoregressive decoding."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.GPT2
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp16_weight = model.size_in_bytes(BYTES_FP16)
     flops_per_token = model.inference_flops.to(flop).magnitude
     fp16_weight_bytes = fp16_weight.to(byte).magnitude
     intensity_fp16 = flops_per_token / fp16_weight_bytes
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.8 <= intensity_fp16 <= 1.2, f"Expected about 1 FLOP/byte for FP16 autoregressive GPT-2, got {intensity_fp16:.2f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp16_weight_gb_str = fmt_memory(fp16_weight, unit=GB, precision=0, commas=False)
     intensity_fp16_str = fmt_arithmetic_intensity(intensity_fp16 * flop / byte, unit=flop / byte, precision=0, commas=False)
 ```
@@ -4062,13 +4085,91 @@ class AutoregressiveInferenceCost:
 ```
 :::
 
-Across training and inference, transformers expose different opportunities for reuse. Full-sequence processing parallelizes across token positions while dense attention adds pairwise score cost, whereas small-batch autoregressive decoding stresses memory bandwidth when weights stream from off-chip memory.
+#### Mixture of experts {#sec-network-architectures-mixture-of-experts}
+
+```{python}
+#| echo: false
+#| label: moe-total-vs-active
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MIXTURE OF EXPERTS: TOTAL VS. ACTIVE WEIGHTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Mixture-of-experts subsection after the GPT-2 XL lighthouse.
+# │
+# │ Goal: Separate the memory an MoE model must hold from the bytes one
+# │       batch-one decode step streams.
+# │ Show: Mixtral 8x7B holds 93.4 GB of BF16 weights (more than one H100) but
+# │       streams about 25.8 GB per token, the traffic of a 3.6x smaller dense
+# │       model; at batch 8 with uniform routing about 90% of experts are touched.
+# │ How: Models.Language.Mixtral_8x7B total/active parameters at 2 bytes;
+# │      untouched share of experts = (1 - k/E)^B under uniform, independent routing.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Hardware, Models
+from mlsysim.core.units import GB, byte
+from mlsysim.fmt import fmt, fmt_memory, fmt_multiple, fmt_params, fmt_percent, check
+
+class MoeTotalVsActive:
+    """Mixtral 8x7B: resident weights, streamed weights, and the batch union."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    m = Models.Language.Mixtral_8x7B
+    h100_mem = Hardware.Cloud.H100.memory.capacity
+    bytes_per_param = 2  # BF16 weights
+    batch = 8  # small decode batch for the union estimate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    total_p = m.parameters.to("param").magnitude
+    active_p = m.active_parameters.to("param").magnitude
+    total_bytes = (total_p * bytes_per_param * byte).to(GB)
+    active_bytes = (active_p * bytes_per_param * byte).to(GB)
+    traffic_ratio = total_p / active_p
+    untouched = (1 - m.active_experts_per_token / m.experts) ** batch
+    touched = 1 - untouched
+    tokens_per_expert = batch * m.active_experts_per_token / m.experts
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(total_bytes > h100_mem, "Prose says the BF16 weights exceed one H100's memory.")
+    check(3 < traffic_ratio < 4, "Prose says the streamed traffic is that of a model about 3.6x smaller.")
+    check(0.85 < touched < 0.95, "Prose says about 90 percent of experts are touched at batch 8.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    experts_str = fmt(m.experts, precision=0, commas=False)
+    k_str = fmt(m.active_experts_per_token, precision=0, commas=False)
+    total_params_str = fmt_params(m.parameters, scale="B", precision=1, commas=False)
+    active_params_str = fmt_params(m.active_parameters, scale="B", precision=1, commas=False)
+    total_gb_str = fmt_memory(total_bytes, precision=1)
+    active_gb_str = fmt_memory(active_bytes, precision=1)
+    h100_mem_str = fmt_memory(h100_mem, binary=True, precision=0)
+    traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=1, commas=False)
+    batch_str = fmt(batch, precision=0, commas=False)
+    touched_pct_str = fmt_percent(round(touched, 2), precision=0, commas=False, style="prose")
+    tokens_per_expert_str = fmt(tokens_per_expert, precision=0, commas=False)
+```
+
+Batch-one decoding streams every weight for every token, so a dense transformer's capacity and its per-token cost grow together. A **mixture-of-experts (MoE)**\index{MoE!definition}\index{Mixture of experts|see{MoE}} transformer separates them. It replaces the feed-forward network in each block with several parallel feed-forward networks, called experts, and adds a small router that sends each token to only a few of them [@shazeer2017outrageously]. Attention stays dense, and only the feed-forward work becomes conditional on the token.
+
+Mixtral 8x7B shows what the split buys and what it costs [@jiang2024mixtral]. Each block holds `{python} MoeTotalVsActive.experts_str` experts and routes every token to `{python} MoeTotalVsActive.k_str` of them. All `{python} MoeTotalVsActive.total_params_str` parameters must stay resident, `{python} MoeTotalVsActive.total_gb_str` in BF16, more than one H100's `{python} MoeTotalVsActive.h100_mem_str` of memory. A single token, however, touches only the `{python} MoeTotalVsActive.active_params_str` active parameters, so a batch-one decoding step streams about `{python} MoeTotalVsActive.active_gb_str` of weights, the traffic of a dense model `{python} MoeTotalVsActive.traffic_ratio_mult_str` smaller. Memory capacity follows the total parameter count, while per-token bandwidth and arithmetic follow the active count.
+
+Batching erodes that advantage in a way it does not for a dense model. Different tokens choose different experts, so a batch streams the union of the experts its tokens select (@fig-moe-batch-union). If routing were uniform and independent, a batch of `{python} MoeTotalVsActive.batch_str` tokens would touch about `{python} MoeTotalVsActive.touched_pct_str` of the experts in every block, and the weight traffic per step would approach the full footprint. Each expert would also receive only about `{python} MoeTotalVsActive.tokens_per_expert_str` of those tokens, so its matrix products keep the low arithmetic intensity of batch-one decoding. When the total weights exceed accelerator memory, inactive experts can live in host memory and be fetched as tokens select them, which trades capacity for transfers over a far slower link. An MoE model therefore suits a machine whose memory capacity is plentiful relative to its bandwidth, and its routing is a runtime decision that static shapes and schedules cannot anticipate.
+
+::: {.column-margin .margin-pointer}
+↪ Routing as conditional computation, including load imbalance among experts and the Switch Transformer's single-expert routing, is developed in @sec-model-compression-adaptive-computation-methods-d164.
+:::
+
+::: {#fig-moe-batch-union fig-env="figure" fig-pos="htb" fig-cap="**Expert Weights Streamed per Step**: One MoE block with eight experts and top-2 routing. Every expert stays resident in memory, but a single token reads only its two chosen experts (shaded). A batch of eight tokens reads the union of their choices, here seven of the eight experts, so the expert weights streamed per step approach the full footprint. The routing shown is one illustrative draw." fig-alt="Two panels side by side. Left, a batch of one token: one token chip feeds a router labeled top 2, which points into a memory container holding eight expert tiles E1 to E8; only E1 and E6 are shaded, and a bar beneath reads weights streamed this step, filled two eighths, labeled 2 of 8 experts. Right, a batch of eight tokens: eight token chips feed the same router; seven tiles are shaded and only E5 is unshaded, and the bar is filled seven eighths, labeled 7 of 8 experts."}
+![](images/svg/nn_architectures_moe_batch_union.svg)
+
+:::
+
+Across training and inference, transformers expose different opportunities for reuse. Full-sequence processing parallelizes across token positions while dense attention adds pairwise score cost, whereas small-batch autoregressive decoding stresses memory bandwidth when weights stream from off-chip memory, and mixture-of-experts routing lowers that per-token traffic at the cost of holding every expert in memory.
 
 ::: {#chk-nn-architectures-prefill-decode .callout-checkpoint title="Prefill and decode"}
 
-- [ ] **Two regimes**: why is the same transformer limited by arithmetic during prefill but by memory bandwidth during batch-one decoding?
+- [ ] **Two regimes**: how can a long prompt make prefill compute-bound while batch-one decoding remains bandwidth-bound?
 - [ ] **KV cache**: what does serving keep for every earlier token, why can it discard earlier queries, and how does the cache grow with context length and concurrency?
 - [ ] **Long context**: in the memory-against-context figure, which of the three curves sets the limit first, and what does tiled attention change?
+- [ ] **Mixture of experts**: why must memory hold every expert while a batch-one token streams only the active ones, and what does batching do to that advantage?
 
 :::
 
@@ -4095,34 +4196,33 @@ from mlsysim import Hardware
 import math
 from mlsysim.fmt import fmt_int, fmt, fmt_memory, fmt_memory_capacity, fmt_math, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class DLRMEmbedding:
     """
     Namespace for DLRM Embedding Table calculation.
     Scenario: 1 billion users x 128 dim x FP32 = Capacity Wall.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     table = Scenarios.BillionUserTable  # 128 FP32 values per row
     num_users = table.rows
     embed_dim = table.width
     bytes_per_param = table.bytes_per_value
     a100_capacity = table.hardware.memory.capacity
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     table_memory = table.table_bytes
     row_memory = table.row_bytes
     users_exponent = round(math.log10(num_users))  # rows as a power of ten for the inline product
     bytes_value_int = round(bytes_per_param.to(byte).magnitude)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         table_memory >= a100_capacity,
         f"DLRM table ({table_memory.to(GB).magnitude:.1f} GB) fits on an A100. It must be larger to illustrate the capacity wall.",
     )
     check(num_users == 10**users_exponent == 10**9, f"Prose says one billion users; got {num_users}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     embed_table_gb_str = fmt_memory(table_memory, unit=GB, precision=0, commas=False)
     embed_dim_str = fmt_int(embed_dim)
     row_bytes_str = fmt_memory(row_memory, unit=byte, precision=0, commas=False)
@@ -4235,26 +4335,25 @@ def embedding_bag_compute(sparse_ids, tables):
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, fmt, check, fmt_memory, fmt_params
 
-# ┌── LEGO ───────────────────────────────────────────────
 class DLRMLighthouseProfile:
     """Local quantitative recap for the DLRM capacity lighthouse."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     dlrm = Models.Recommendation.DLRM
     resnet = Models.Vision.ResNet50
     gpt3 = Models.Language.GPT3
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dlrm_model_size = dlrm.model_size
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
     gpt3_fp16 = gpt3.size_in_bytes(BYTES_FP16)
     bytes_fp32 = int(BYTES_FP32.to(byte).magnitude)
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dlrm_model_size > resnet_fp32, "DLRM profile should be larger than ResNet-50 weight memory.")
     check(gpt3_fp16 > 100 * GB, f"Expected GPT-3 FP16 weights to be larger than 100 GB, got {gpt3_fp16.to(GB).magnitude:.0f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp32_value_str = fmt(bytes_fp32, precision=0, commas=False)
     dlrm_entries_b_str = fmt_params(dlrm.embedding_entries, scale="B", precision=0, commas=False)
     dlrm_model_size_gb_str = fmt_memory(dlrm_model_size, unit=GB, precision=0, commas=True)
@@ -4280,12 +4379,12 @@ DLRM [@naumov2019deep]\index{DLRM}, which Meta open-sourced as a reference for t
 | **Property**             | **Value**                                                      | **System Implication**                                                                                       |
 |:-------------------------|:---------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------|
 | **Embedding Parameters** | `{python} DLRMLighthouseProfile.dlrm_entries_b_str`            | Parameters $\times$ `{python} DLRMLighthouseProfile.bytes_fp32_value_str` bytes; dominates total model size. |
-| **Model Size**           | `{python} DLRMLighthouseProfile.dlrm_model_size_gb_str` (FP32) | May exceed one device's fast memory.                                                                         |
-| **Constraint**           | Memory Capacity                                                | Model size $> \text{Single GPU Memory}$.                                                                     |
+| **Weight storage**       | `{python} DLRMLighthouseProfile.dlrm_model_size_gb_str` (FP32) | Embedding weights alone exceed the A100's memory.                                                            |
+| **Constraint**           | Memory Capacity                                                | Compare weight storage with the memory available on the chosen accelerator.                                  |
 | **Bottleneck**           | Irregular Data Movement                                        | Gather operations dominate sparse feature processing.                                                        |
 | **Profile**              | Mixed (Sparse/Dense)                                           | Combines memory-heavy lookups with compute-heavy MLPs.                                                       |
 
-: **DLRM Systems Profile**: Quantitative properties of the recommendation lighthouse and their system consequences. Embedding tables holding billions of values push the model past single-device memory, creating a capacity-bound regime that decides which bandwidth the iron law's data term must pay. {#tbl-nn-architectures-dlrm-profile tbl-colwidths="[18,24,58]"}
+: **DLRM Systems Profile**: Quantitative properties of the recommendation lighthouse and their system consequences. The reference embedding weights exceed the memory of an A100 but fit in an H200. Running the model also requires memory for activations and runtime buffers. {#tbl-nn-architectures-dlrm-profile tbl-colwidths="[18,24,58]"}
 
 ```{=latex}
 \endgroup
@@ -4295,7 +4394,7 @@ DLRM [@naumov2019deep]\index{DLRM}, which Meta open-sourced as a reference for t
 
 DLRM's cost signature is a table of weights that must stay resident and almost no multiply-accumulates per lookup, because each lookup is a copy. Once embedding tables exceed one device, capacity, not arithmetic, becomes the primary systems constraint. While a ResNet-50 (`{python} DLRMLighthouseProfile.resnet_fp32_mb_str`) fits on a single accelerator and a dense language model like GPT-3 [@brown2020language] (`{python} DLRMLighthouseProfile.gpt3_fp16_gb_str`) fits within a single multi-GPU node, production recommendation models reach terabytes of embedding parameters. In iron law terms, capacity acts as a feasibility constraint that comes before either execution term. It decides where the tables live, and therefore which bandwidth the data term $\DataVolume/\Bandwidth$ must use: HBM when the tables fit, and otherwise host DRAM over PCIe or a peer accelerator over NVLink, a direct accelerator-to-accelerator link, both far slower than HBM.
 
-The architecture therefore breaks the single-device assumption that holds for smaller dense models. Systems designers have three ways to resolve the capacity wall. They can **shrink the tables** through compression, hashing, or pruning, at the risk of losing information on long-tail users and items. They can **move the tables** to host DRAM or external key-value stores, at the cost of slower remote lookups over PCIe or Ethernet. They can **partition the tables** across multiple accelerators so that no single device stores the full model, trading local memory pressure for cross-device communication. Architecturally, DLRM turns recommendation into a capacity-management challenge before it becomes a compute-optimization task. Training-time model partitioning and hardware-accelerated interconnects address these distributed layouts, and the baseline sizing calculation begins with a single table.
+When the embedding tables outgrow the available device memory, systems designers have three ways to accommodate them. They can **shrink the tables** through compression, hashing, or pruning, at the risk of losing information on long-tail users and items. They can **move the tables** to host DRAM or external key-value stores, at the cost of slower remote lookups over PCIe or Ethernet. They can **partition the tables** across multiple accelerators so that no single device stores the full model, trading local memory pressure for cross-device communication. Architecturally, DLRM turns recommendation into a capacity-management challenge before it becomes a compute-optimization task. Training-time model partitioning and hardware-accelerated interconnects address these distributed layouts, and the baseline sizing calculation begins with a single table.
 
 ```{python}
 #| echo: false
@@ -4308,49 +4407,50 @@ The architecture therefore breaks the single-device assumption that holds for sm
 # │
 # │ Goal: Illustrate the "Capacity Wall" for large-scale recommendation.
 # │ Show: That one embedding table can consume about 60% of A100 memory.
-# │ How: Compare table size to GPU capacity in GB to motivate capacity planning.
+# │ How: Compare table and device bytes before rounding either for display.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim import Hardware
-from mlsysim.fmt import fmt_int, fmt, check, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_qty_int
 
-# ┌── LEGO ───────────────────────────────────────────────
 class CapacityWall:
     """
     Namespace for Capacity Wall Calculation.
     Scenario: 100M items x 128 dim embedding.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     table = Scenarios.HundredMillionItemTableOnA100  # 128 FP32 values per row
     num_items = table.rows
     embed_dim = table.width
     bytes_per_param = table.bytes_per_value
     a100_capacity = table.hardware.memory.capacity
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     table_memory = table.table_bytes
-    # The prose shows the reader `table size / nominal capacity = share`,
-    # dividing decimal GB by the vendor-labeled 80 GB capacity.
-    utilization_pct = table.labeled_share * 100
+    capacity_share = table.capacity_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
-    check(50 <= utilization_pct <= 70, f"Capacity-wall example should consume roughly 60% of an 80 GB A100, got {utilization_pct:.1f}%.")
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        table.tables == 1 and table_memory <= a100_capacity < 2 * table_memory, "One embedding table must fit while two exceed the device capacity."
+    )
+    check(0.59 < capacity_share < 0.60, f"Expected the item table to occupy just under 60% of modeled capacity, got {capacity_share:.1%}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cw_num_items_str = fmt_count(num_items, scale="M", commas=False)
     cw_embed_dim_str = fmt(embed_dim, precision=0, commas=False)
     cw_bytes_per_param_str = fmt_int(bytes_per_param.to(byte).magnitude)
     cw_table_gb_str = fmt_memory(table_memory, unit=GB, precision=1, commas=False)
-    cw_utilization_pct_str = fmt_percent(round(utilization_pct) / 100, precision=0, commas=False, style='prose')
+    cw_utilization_pct_str = fmt_percent(capacity_share, precision=1, commas=False, style="prose")
     a100_mem_gb_str = fmt_memory_capacity(a100_capacity, unit=GiB, precision=0, commas=False)
+    a100_capacity_bytes_str = fmt_qty_int(a100_capacity, byte)
+    a100_capacity_gb_str = fmt_memory(a100_capacity, unit=GB, precision=1, commas=False)
 
 # Note: Use CapacityWall.cw_num_items_str directly.
 ```
 
 ::: {.column-margin}
-![](images/svg/nn_architectures_capacity_wall.svg){width="100%" fig-alt="Two memory bars against a red 80 GB A100 capacity line: the 51.2 GB item table fits, the 102.4 GB item-plus-user pair crosses it."}
+![](images/svg/nn_architectures_capacity_wall.svg){width="100%" fig-alt="A red line marks the modeled capacity of 85.9 GB for the A100 labeled 80 GB. The 51.2 GB item bar stops short of the line, and the 102.4 GB item-plus-user bar extends past it."}
 
 *One embedding table fits an 80 GB A100; a second breaches the capacity wall.*
 :::
@@ -4365,7 +4465,7 @@ class CapacityWall:
 2.  **Vector size**: `{python} CapacityWall.cw_embed_dim_str` elements.
 3.  **Precision**: FP32 (`{python} CapacityWall.cw_bytes_per_param_str` bytes per element).
 4.  **Table size**: `{python} CapacityWall.cw_num_items_str` items $\times$ `{python} CapacityWall.cw_embed_dim_str` $\times$ `{python} CapacityWall.cw_bytes_per_param_str` bytes ≈ `{python} CapacityWall.cw_table_gb_str`.
-5.  **Capacity share**: `{python} CapacityWall.cw_table_gb_str` $\div$ `{python} CapacityWall.a100_mem_gb_str` = `{python} CapacityWall.cw_utilization_pct_str` of device capacity.
+5.  **Capacity share**: For the A100 labeled `{python} CapacityWall.a100_mem_gb_str`, the model uses `{python} CapacityWall.a100_capacity_bytes_str`, or about `{python} CapacityWall.a100_capacity_gb_str`. Dividing the table size by this capacity in the same units gives `{python} CapacityWall.cw_utilization_pct_str`.
 6.  **Two-table check**: Two tables at `{python} CapacityWall.cw_utilization_pct_str` each exceed 100 percent of device capacity.
 
 **Systems insight**: A single embedding table for one feature (items) already consumes `{python} CapacityWall.cw_utilization_pct_str` of an `{python} CapacityWall.a100_mem_gb_str` A100 GPU. Adding a user table of the same size means the embedding tables no longer fit on a single `{python} CapacityWall.a100_mem_gb_str` accelerator, motivating table compression, off-device memory, or partitioning across devices. Because DLRM is capacity bound, the primary systems question is where the embedding state can physically reside rather than how many FLOP/s the accelerator can deliver.
@@ -4405,15 +4505,15 @@ The silicon is identical in all three cases, but the demands differ. Convolution
 
 Each of those costs is part of a family's cost signature, and each comes from a counting rule derived in that family's section. @Tbl-nn-architectures-cost-formulas collects the rules in exact form, so that a new model can be estimated on paper in the same order: count the weights, count the multiply-accumulates, count the bytes that must move or stay resident, then compare those counts with the machine.
 
-| **Building block**                  | **Weights**                                                                 | **Multiply-accumulates per example**                                                                                                                       | **Bytes that move or stay resident**                                                                                                               |
-|:------------------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Dense layer**                     | $\LayerInputWidth \LayerOutputWidth$                                        | $\LayerInputWidth \LayerOutputWidth$                                                                                                                       | Every weight read once per batch, so weight-only intensity grows with batch size                                                                   |
-| **Convolution layer**               | $\KernelSize^2 \InputChannelCount \OutputChannelCount$                      | $\FeatureMapHeight \FeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$                                                                  | Output activations, $\FeatureMapHeight \FeatureMapWidth \OutputChannelCount$ values per example                                                    |
-| **Depthwise separable convolution** | $\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount$ | $\FeatureMapHeight \FeatureMapWidth (\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount)$                                           | Same output activations, plus an intermediate $\FeatureMapHeight \FeatureMapWidth \InputChannelCount$ feature map written and re-read unless fused |
-| **Recurrent step**                  | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$                    | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step, $\SequenceLength$ steps in order (four times for an LSTM)                               | State of $\HiddenDimension$ values at inference; $\SequenceLength \HiddenDimension$ kept for training                                              |
-| **Transformer block**               | $4\HiddenDimension^2 + 2\HiddenDimension \FeedForwardWidth$                 | $4\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension + 2\SequenceLength\HiddenDimension\FeedForwardWidth$ for $\SequenceLength$ tokens | $\SequenceLength^2$ scores per head if materialized                                                                                                |
-| **Decoding one token**              | All of the model's weights                                                  | About one per weight                                                                                                                                       | Every weight read per step, plus a KV cache of $2\LayerCount\HiddenDimension$ values per token                                                     |
-| **Embedding lookup**                | Rows $\times$ vector width                                                  | Almost none (rows are copied)                                                                                                                              | Whole table resident: rows $\times$ width $\times$ bytes per value                                                                                 |
+| **Building block**                  | **Weights**                                                                 | **Multiply-accumulates per example**                                                                                                                       | **Bytes that move or stay resident**                                                                                                                           |
+|:------------------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Dense layer**                     | $\LayerInputWidth \LayerOutputWidth$                                        | $\LayerInputWidth \LayerOutputWidth$                                                                                                                       | Every weight read once per batch, so weight-only intensity grows with batch size                                                                               |
+| **Convolution layer**               | $\KernelSize^2 \InputChannelCount \OutputChannelCount$                      | $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$                                                      | Output activations, $\OutputFeatureMapHeight \OutputFeatureMapWidth \OutputChannelCount$ values per example                                                    |
+| **Depthwise separable convolution** | $\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount$ | $\OutputFeatureMapHeight \OutputFeatureMapWidth (\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount)$                               | Same output activations, plus an intermediate $\OutputFeatureMapHeight \OutputFeatureMapWidth \InputChannelCount$ feature map written and re-read unless fused |
+| **Recurrent step**                  | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$                    | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step, $\SequenceLength$ steps in order (four times for an LSTM)                               | State of $\HiddenDimension$ values at inference; $\SequenceLength \HiddenDimension$ kept for training                                                          |
+| **Transformer block**               | $4\HiddenDimension^2 + 2\HiddenDimension \FeedForwardWidth$                 | $4\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension + 2\SequenceLength\HiddenDimension\FeedForwardWidth$ for $\SequenceLength$ tokens | $\SequenceLength^2$ scores per head if materialized                                                                                                            |
+| **Decoding one token**              | All of the model's weights                                                  | About one per weight                                                                                                                                       | Every weight read per step, plus a KV cache of $2\LayerCount\HiddenDimension$ values per token                                                                 |
+| **Embedding lookup**                | Rows $\times$ vector width                                                  | Almost none (rows are copied)                                                                                                                              | Whole table resident: rows $\times$ width $\times$ bytes per value                                                                                             |
 
 : **Cost Formulas by Building Block**: Counting rules for inference, one per building block, in the notation of the family sections. A FLOP count is twice the multiply-accumulate count; arithmetic intensity divides FLOPs by bytes moved; and a step can finish no faster than the larger of its FLOPs divided by the peak rate and its bytes divided by the bandwidth. For GPT-2 XL, the KV-cache rule gives `{python} GPT2ModernContext.kv_kb_per_token_str` per token in FP16, the figure quoted in the transformer section. {#tbl-nn-architectures-cost-formulas tbl-colwidths="[18,22,32,28]"}
 
@@ -4441,14 +4541,13 @@ Each family section measured reuse in its own terms: filters reused across a fea
 from mlsysim import Models
 from mlsysim.fmt import fmt_int, check, fmt_arithmetic_intensity
 
-# ┌── LEGO ───────────────────────────────────────────────
 class WorkloadSignatures:
     """
     Namespace for Workload Signature calculation.
     Scenario: Comparing Arithmetic Intensity across architectures (FP32).
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Values from the mlsysim model registry, using FP32 weight bytes.
     resnet = Models.Vision.ResNet50
     gpt2 = Models.Language.GPT2
@@ -4464,18 +4563,18 @@ class WorkloadSignatures:
     kws_flops = kws.inference_flops.to(flop).magnitude
     kws_bytes = kws.size_in_bytes(BYTES_FP32).to(byte).magnitude
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_i = resnet_flops / resnet_bytes
     gpt2_i = gpt2_flops_token / gpt2_bytes
     mobilenet_i = mobilenet_flops / mobilenet_bytes
     kws_i = kws_flops / kws_bytes
     resnet_to_gpt2_ratio = resnet_i / gpt2_i
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(resnet_i > gpt2_i * 50, f"ResNet intensity ({resnet_i:.1f}) should be >> GPT-2 ({gpt2_i:.1f}).")
     check(150 <= resnet_to_gpt2_ratio <= 170, f"Expected roughly 160x ResNet/GPT-2 intensity gap, got {resnet_to_gpt2_ratio:.1f}x.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_intensity_str = fmt_arithmetic_intensity(resnet_i * flop / byte, unit=flop / byte, commas=False)
     gpt2_intensity_str = fmt_arithmetic_intensity(gpt2_i * flop / byte, unit=flop / byte, precision=2, commas=False)
     mobilenet_intensity_str = fmt_arithmetic_intensity(mobilenet_i * flop / byte, unit=flop / byte, commas=False)
@@ -4497,7 +4596,7 @@ The intensity proxy is one input to architecture selection. Deployment constrain
 
 : **Lighthouse Model Comparison**: Quantitative characteristics and analytical roles of the five canonical workloads. Memory is FP32 weight storage, and FLOPs are per inference except for GPT-2 XL, which is quoted per generated token; the DLRM row reports embedding-table entries rather than dense parameters. Intensity is the weight-only FP32 proxy (FLOPs per weight byte), which omits activation and KV-cache traffic; it is not defined for DLRM's embedding lookups. The bottleneck column indicates the primary system constraint each model reveals: compute-bound models like ResNet stress arithmetic throughput, while bandwidth-bound models like GPT-2 stress memory transfer rates. {#tbl-lighthouse-comparison tbl-colwidths="[15,11,8,12,9,11,14,20]"}
 
-Architecture selection is ultimately an engineering trade-off between math $(\Operations)$ and memory movement $(\DataVolume)$\index{Architecture!compute vs. memory trade-off}. The mechanisms behind the intensities in @tbl-lighthouse-comparison explain why each lighthouse sits where it does on the intensity spectrum. ResNet-50\index{ResNet-50!arithmetic intensity} earns its high intensity because convolutional layers reuse each weight many times across the spatial dimensions of an image (individual deeper ResNet layers reach 100--200+ FLOP/byte). Arithmetic throughput becomes the limit when effective intensity exceeds the target machine's compute-to-bandwidth balance. GPT-2\index{GPT-2!arithmetic intensity} sits at the opposite extreme during batch-one decoding with streamed weights, because each projection loads weights for one token's matrix-vector product, making bandwidth a likely limit.
+Architecture selection is ultimately an engineering trade-off between math $(\Operations)$ and memory movement $(\DataVolume)$\index{Architecture!compute vs. memory trade-off}. The mechanisms behind the intensities in @tbl-lighthouse-comparison explain why each lighthouse sits where it does on the intensity spectrum. ResNet-50\index{ResNet-50!arithmetic intensity} earns its high intensity because convolutional layers reuse each weight many times across the spatial dimensions of an image (individual early ResNet layers, whose large feature maps reuse each filter thousands of times, reach 100--200+ FLOP/byte). Arithmetic throughput becomes the limit when effective intensity exceeds the target machine's compute-to-bandwidth balance. GPT-2\index{GPT-2!arithmetic intensity} sits at the opposite extreme during batch-one decoding with streamed weights, because each projection loads weights for one token's matrix-vector product, making bandwidth a likely limit.
 
 MobileNet lands between those two extremes at the whole-model level, with individual depthwise layers falling lower once activation traffic is included. The comparison table's compute entry describes that whole-model average; MobileNetV2's own profile (@tbl-nn-architectures-mobilenet-profile) names memory access and dispatch overhead instead, because single-image latency is paid layer by layer and its depthwise layers sit below the machine's balance. Depthwise separable convolutions reduce total $\Operations$ but move more data relative to that work, which fits mobile hardware well yet often leaves the matrix units of high-end GPUs idle.
 
@@ -4525,13 +4624,13 @@ An architecture's bottleneck depends on how a request exercises its state and pa
 | **Family**                | **Parameters**                                                                                           | **Activations**                                                                                                                    | **Intensity**                                               | **Parallel Axis**                                    | **Limiting Term**                                                                    | **Lighthouse**                 |
 |:--------------------------|:---------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------|:-----------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------|
 | **MLP**                   | $\mathcal{O}(\LayerInputWidth \LayerOutputWidth)$ per layer                                              | $\mathcal{O}(\BatchSize\, \LayerOutputWidth)$                                                                                      | Low at batch one (GEMV); high when batched (GEMM)           | Batch                                                | $\DataVolume/\Bandwidth$ at small batch                                              | None (DLRM's dense MLPs)       |
-| **CNN**                   | $\mathcal{O}(\KernelSize^2 \InputChannelCount \OutputChannelCount)$ per layer, independent of image size | $\mathcal{O}(\BatchSize\, \FeatureMapHeight \FeatureMapWidth \OutputChannelCount)$                                                 | High (filters reused across positions); lower for depthwise | Batch and spatial positions                          | $\Operations/(\PeakRate\,\EfficiencyHw)$                                             | ResNet-50; MobileNetV2 and KWS |
+| **CNN**                   | $\mathcal{O}(\KernelSize^2 \InputChannelCount \OutputChannelCount)$ per layer, independent of image size | $\mathcal{O}(\BatchSize\, \OutputFeatureMapHeight \OutputFeatureMapWidth \OutputChannelCount)$                                     | High (filters reused across positions); lower for depthwise | Batch and spatial positions                          | $\Operations/(\PeakRate\,\EfficiencyHw)$                                             | ResNet-50; MobileNetV2 and KWS |
 | **RNN**                   | $\mathcal{O}(\HiddenDimension^2 + \HiddenDimension \LayerInputWidth)$, shared across steps               | $\mathcal{O}(\BatchSize\, \HiddenDimension)$ state; $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$ in training         | Low at batch one; higher with batching                      | Batch and within-step work; recurrent time is serial | Serial step cost; dispatch adds $\Latency$ unless fused                              | None                           |
 | **Transformer (prefill)** | $\mathcal{O}(\HiddenDimension^2 + \HiddenDimension \FeedForwardWidth)$ per block                         | $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$; $\mathcal{O}(\BatchSize \SequenceLength^2)$ if scores are materialized | High (GEMM over all $\SequenceLength$ tokens)               | Batch and sequence positions                         | $\Operations/(\PeakRate\,\EfficiencyHw)$, with an $\SequenceLength^2$ attention term | GPT-2 (prompt)                 |
 | **Transformer (decode)**  | Same weights, reread for every token                                                                     | KV cache, $\mathcal{O}(\BatchSize \SequenceLength \HiddenDimension)$ per layer                                                     | Low (GEMV per token at small batch)                         | Batch only; tokens are serial                        | $\DataVolume/\Bandwidth$ (weights and KV cache)                                      | GPT-2 (generation)             |
 | **DLRM**                  | Embedding tables, one row per category, dominate; dense MLPs are small                                   | Pooled embedding vectors per feature                                                                                               | Very low (gathers with little arithmetic)                   | Batch; tables sharded across devices                 | Capacity first, then $\DataVolume/\Bandwidth$                                        | DLRM                           |
 
-: **Architecture Workload Profiles**: State, per-request activations, intensity regime, parallel axis, and limiting iron-law term for each family in its common execution regime. Symbols follow the family sections: $\BatchSize$ is batch size, $\SequenceLength$ sequence length, $\HiddenDimension$ the hidden dimension, $\LayerInputWidth$ and $\LayerOutputWidth$ a layer's input and output widths, $\FeedForwardWidth$ the feed-forward width, $\KernelSize$ kernel size, $\InputChannelCount$ and $\OutputChannelCount$ input and output channels, and $\FeatureMapHeight\times \FeatureMapWidth$ the feature-map size. Intensity regimes are qualitative; @tbl-lighthouse-comparison gives weight-only proxies for the lighthouses. The $\mathcal{O}(\BatchSize \SequenceLength^2)$ prefill term assumes materialized attention scores (@sec-network-architectures-memory-requirements-72c3). {#tbl-nn-architectures-machine-demands tbl-colwidths="[12,17,17,16,13,15,10]"}
+: **Architecture Workload Profiles**: State, per-request activations, intensity regime, parallel axis, and limiting iron-law term for each family in its common execution regime. Symbols follow the family sections: $\BatchSize$ is batch size, $\SequenceLength$ sequence length, $\HiddenDimension$ the hidden dimension, $\LayerInputWidth$ and $\LayerOutputWidth$ a layer's input and output widths, $\FeedForwardWidth$ the feed-forward width, $\KernelSize$ kernel size, $\InputChannelCount$ and $\OutputChannelCount$ input and output channels, and $\OutputFeatureMapHeight\times \OutputFeatureMapWidth$ the output feature-map size. Intensity regimes are qualitative; @tbl-lighthouse-comparison gives weight-only proxies for the lighthouses. The $\mathcal{O}(\BatchSize \SequenceLength^2)$ prefill term assumes materialized attention scores (@sec-network-architectures-memory-requirements-72c3). {#tbl-nn-architectures-machine-demands tbl-colwidths="[12,17,17,16,13,15,10]"}
 
 ```{python}
 #| echo: false
@@ -4549,11 +4648,10 @@ An architecture's bottleneck depends on how a request exercises its state and pa
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_memory, fmt_text, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class LighthouseMemory:
     """Weights, training parameter state, and single-device fit for the lighthouses."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     resnet = Models.Vision.ResNet50
     gpt2 = Models.Language.GPT2
     dlrm = Models.Recommendation.DLRM
@@ -4562,7 +4660,7 @@ class LighthouseMemory:
     device = Hardware.Cloud.H100.memory.capacity
     training_copies = Scenarios.Gpt2Fp32AdamOnH100.copies  # FP32 weights, gradients, and Adam's two moments
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
     resnet_int8 = (resnet_fp32 * BYTES_INT8 / BYTES_FP32).to(byte)
     resnet_train = (resnet_fp32 * training_copies).to(byte)
@@ -4580,11 +4678,11 @@ class LighthouseMemory:
     kws_train = (kws_fp32 * training_copies).to(byte)
     kv_per_token = (2 * gpt2.layers * gpt2.hidden_dim * BYTES_FP16).to(KB)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpt2_train <= device and dlrm_train > device, "GPT-2 XL training state should fit one accelerator; DLRM's should not.")
     check(resnet_train < 1 * GB, "ResNet-50 training state should be under a gigabyte.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_fp32_str = fmt_memory(resnet_fp32, commas=False)
     resnet_int8_str = fmt_memory(resnet_int8, commas=False)
     resnet_train_str = fmt_memory(resnet_train, commas=False)
@@ -4624,7 +4722,7 @@ The parameter and activation columns of @tbl-nn-architectures-machine-demands de
 
 Random access\index{Memory access!random}, the third pattern, characterizes the DLRM row. Sparse IDs index arbitrary rows across multi-gigabyte tables, so the next row cannot be predicted from the last, the memory system cannot fetch it early, and each lookup waits out the full memory latency unless many concurrent requests are in flight. Caching the popular rows is what reduces those off-chip waits. Attention is not random access despite its content-dependent weights, because its queries, keys, and values sit in contiguous tensors that tiled kernels stream through on-chip SRAM.
 
-Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the $784{\times}128$ reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Production-width layers of tens of megabytes do not, which is why unbatched MLP inference and transformer decode stream their weights from off-chip memory on every request. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
+Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the $784{\times}128$ reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
 
 ::: {.column-margin}
 ![](images/svg/vol1_nn_architectures_margin_004.svg){width="100%" fig-alt="Two horizontal log-scale energy bars labeled DRAM 640 pJ and FP32 multiply 3.7 pJ, with the DRAM bar much longer."}
@@ -4634,191 +4732,11 @@ Whether an access incurs DRAM traffic at all depends on the working set\index{Wo
 
 ::: {#psp-nn-architectures-energy-cost-data-movement .callout-perspective title="Reuse sets each family's energy cost"}
 
-Moving a 32-bit value from DRAM costs far more energy than one arithmetic operation on it (@tbl-energy-movement-cost in @sec-data-engineering-feeding-problem). Against the full multiply-accumulate that a dense layer performs, the gap is about `{python} DenseLayerEnergy.move_vs_arith_mult_str`, the basis used for the MLP above. How much of that cost each family pays depends on reuse, so low-intensity rows are energy-dominated by DRAM traffic. An unbatched MLP or a decode step loads each weight once per request and spends most of its energy moving it. A CNN amortizes each filter load over $\FeatureMapHeight\times \FeatureMapWidth$ applications, so the locality that makes it compute bound also makes it energy efficient, unless a fully materialized im2col buffer inflates temporary traffic by up to $\KernelSize^2$. An RNN keeps its compact state in SRAM but idles execution units across serial steps, which raises energy per token. Tiled attention keeps score blocks on chip, so its energy tracks matrix multiplication rather than DRAM round-trips.
+Moving a 32-bit value from DRAM costs far more energy than one arithmetic operation on it (principle \ref{pri-energy-movement}, developed in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5). Against the full multiply-accumulate that a dense layer performs, the gap is about `{python} DenseLayerEnergy.move_vs_arith_mult_str`, the basis used for the MLP above. How much of that cost each family pays depends on reuse, so low-intensity rows are energy-dominated by DRAM traffic. An unbatched MLP or a decode step loads each weight once per request and spends most of its energy moving it. A CNN amortizes each filter load over $\OutputFeatureMapHeight \times \OutputFeatureMapWidth$ applications, so the locality that makes it compute bound also makes it energy efficient, unless a fully materialized im2col buffer inflates temporary traffic by up to $\KernelSize^2$. An RNN keeps its compact state in SRAM but idles execution units across serial steps, which raises energy per token. Tiled attention keeps score blocks on chip, so its energy tracks matrix multiplication rather than DRAM round-trips.
 
 :::
 
-The parallel-axis column determines how data must move among processing elements once the work is spread out. Four data movement patterns (broadcast, scatter, gather, and reduction; @fig-collective-comm) govern how tensors travel among processing elements, whether those are units on one chip or several accelerators in one server. Batch parallelism in MLPs, CNNs, and prefill broadcasts\index{Data movement!broadcast} stationary weight tiles to many units, each working on a different example or position, and compilers tile loops\index{Matrix tiling} to reuse each broadcast value as often as possible. Spatial and model partitioning scatter\index{Data movement!scatter} a tensor across tiles or devices.
-
-Gathers and reductions collect what broadcast and scatter spread out. DLRM gathers\index{Data movement!gather} embedding rows from wherever the sharded tables live, and each attention query gathers keys and values from every position in its sequence. Reductions\index{Data movement!reduction} combine values through sums or maxima (softmax denominators, normalization statistics, and the summing of gradients across accelerators that each trained on a different slice of the batch). Tree-structured reduction hardware finishes a reduction over $\ReductionInputCount$ values in $\mathcal{O}(\log \ReductionInputCount)$ stages rather than $\mathcal{O}(\ReductionInputCount)$. The rows with a serial axis, RNNs and decode, are the rows these collectives cannot rescue, because no amount of broadcast or reduction bandwidth shortens a dependency chain.
-
-::: {#fig-collective-comm fig-env="figure" fig-pos="htb" fig-cap="**Data Movement Primitives**: Four fundamental patterns govern information flow in neural network computation. Broadcast (top-left) replicates a single value to all destinations, used when sharing weights across batch elements. Scatter (top-right) distributes distinct elements to different destinations, enabling work partitioning. Gather (bottom-left) collects distributed values to a single location, as in attention pooling. Reduction (bottom-right) combines multiple values through aggregation (sum, max), appearing in gradient synchronization and attention scoring. Because moving data costs more than computing on it, these patterns are primary optimization targets." fig-alt="Four diagrams with nodes and arrows. Broadcast: one red square to four nodes. Scatter: four colored squares to four nodes. Gather: four nodes with colored squares to one. Reduction: four nodes labeled 1, 3, 5, and 7 combine into one node labeled 16."}
-```{.tikz}
-\begin{tikzpicture}[line join=round,font=\sffamily,scale=0.8, every node/.append style={transform shape}]
-\definecolor{Ballcol}{RGB}{172,245,164}
-\colorlet{Ballcol}{gray!20}%brown!60!black!20}%magenta!20!magenta!20}%orange!30}%blue!30!cyan!80}
-\tikzset{%
-LineA/.style={line width=0.75pt,black,-latex},
-ALine/.style={line width=0.75pt,black,latex-}
-}
-
-\tikzset{
-  box/.pic={
-    \pgfkeys{/box/.cd, #1}
-\foreach \x in {1,...,\columns}{
-    \foreach \y in {1,...,\rows}{
-        %
-        \node[draw=none, fill=\ffill, minimum width=\cellsize, inner sep=0pt,
-                    minimum height=\cellheight, line width=\llinewidth] (cell-\x-\y\br) at (\x*\cellsize,-\y*\cellheight) {};
-      }
-     }
-   }
- }
-
-\pgfkeys{
-  /box/.cd,
-  cellsize/.store in=\cellsize,
-  llinewidth/.store in=\llinewidth,
-  cellheight/.store in=\cellheight,
-  columns/.store in=\columns,
-  br/.store in=\br,
-  ffill/.store in=\ffill,
-  rows/.store in=\rows,
-  columns=1,
-  rows=3,
-  br=A,
-  ffill=red,
-  cellsize=2mm,
-  cellheight=5mm,
-  llinewidth=0pt
-}
-\def\radius{6mm}
-
-\begin{scope}[scale=1, every node/.append style={transform shape},
-local bounding box=B1,shift={($(0,0)+(0,0)$)}]
-\foreach \x in {1,2,3,4}{
-\pgfmathsetmacro{\xcord}{1.6*\x}
-\coordinate (1B-\x) at (\xcord,0);
-\filldraw[fill=Ballcol] (\xcord,0) circle (\radius);
-\pic[shift={(-0.20,0.5)}] at (1B-\x) {box={columns=1,rows=1,br=A,ffill=red}};
-}
-\pgfmathsetmacro{\xcenter}{(1.6*1 + 1.6*4)/2} %
-\coordinate (1CB) at (\xcenter,-2.5);
-\filldraw[fill=Ballcol]  (1CB) circle (\radius);
-\pic[shift={({-0.20,0.5})}] at (1CB) {box={columns=1,rows=1,br=A,ffill=red}};
-
-\foreach \x in {1}{
-  \foreach \y in {1,2,3,4}{
-    \edef\from{\x CB}
-    \edef\to{1B-\y}
-\path let
-    \p1 = (\from),
-    \p2 = (\to),
-    \n1 = {atan2(\y2-\y1,\x2-\x1)}
-  in
-    coordinate (from) at ($ (\from) + (\n1:\radius) $)
-    coordinate (to) at ($ (\to) + (\n1+180:\radius) $);
-  \draw[LineA] (from) -- node[inner sep=0pt](L\x){}(to);
-  }
-}
-\node[below=7mm of 1CB]{Broadcast};
-\end{scope}
-
-\begin{scope}[scale=1, every node/.append style={transform shape},
-local bounding box=B2,shift={($(0,0)+(11,0)$)}]
-
-\foreach \x/\col in {1/red,2/yellow,3/green,4/myblue}{
-\pgfmathsetmacro{\xcord}{1.6*\x}
-\coordinate (2B-\x) at (\xcord,0);
-\filldraw[fill=Ballcol]  (\xcord,0) circle (\radius);
-\pic[shift={(-0.20,0.5)}] at (2B-\x) {box={columns=1,rows=1,br=A,ffill=\col}};
-}
-\pgfmathsetmacro{\xcenter}{(1.6*1 + 1.6*4)/2} % Sredina između prve i četvrte lopte
-\coordinate (2CB) at (\xcenter,-2.5);
-\filldraw[fill=Ballcol]  (2CB) circle (\radius);
-
-\foreach \x/\col in {1/red,2/yellow,3/green,4/myblue}{
-\pgfmathsetmacro{\xcord}{0.2*\x}
-\pic[shift={({-0.70,0.5})}] at ($(2CB)+(\xcord,0)$) {box={columns=1,rows=1,br=A,ffill=\col}};
-}
-
-\foreach \x in {2}{
-  \foreach \y in {1,2,3,4}{
-    \edef\from{\x CB}
-    \edef\to{2B-\y}
-\path let
-    \p1 = (\from),
-    \p2 = (\to),
-    \n1 = {atan2(\y2-\y1,\x2-\x1)}
-  in
-    coordinate (from) at ($ (\from) + (\n1:\radius) $)
-    coordinate (to) at ($ (\to) + (\n1+180:\radius) $);
-  \draw[LineA] (from) -- node[inner sep=0pt](L\x){}(to);
-  }
-}
-\node[below=7mm of 2CB]{Scatter};
-\end{scope}
-%%%%%
-\begin{scope}[scale=1, every node/.append style={transform shape},
-local bounding box=B3,shift={($(0,0)+(0,-4.75)$)}]
-
-\foreach \x/\col in {1/red,2/yellow,3/green,4/myblue}{
-\pgfmathsetmacro{\xcord}{1.6*\x}
-\coordinate (3B-\x) at (\xcord,0);
-\filldraw[fill=Ballcol]  (\xcord,0) circle (\radius);
-\pic[shift={(-0.20,0.5)}] at (3B-\x) {box={columns=1,rows=1,br=A,ffill=\col}};
-}
-\pgfmathsetmacro{\xcenter}{(1.6*1 + 1.6*4)/2} % Sredina između prve i četvrte lopte
-\coordinate (3CB) at (\xcenter,-2.5);
-\filldraw[fill=Ballcol]  (3CB) circle (\radius);
-
-\foreach \x/\col in {1/myred,2/yellow,3/green,4/myblue}{
-\pgfmathsetmacro{\xcord}{0.2*\x}
-\pic[shift={({-0.70,0.5})}] at ($(3CB)+(\xcord,0)$) {box={columns=1,rows=1,br=A,ffill=\col}};
-}
-
-\foreach \x in {3}{
-  \foreach \y in {1,2,3,4}{
-    \edef\from{\x CB}
-    \edef\to{3B-\y}
-\path let
-    \p1 = (\from),
-    \p2 = (\to),
-    \n1 = {atan2(\y2-\y1,\x2-\x1)}
-  in
-    coordinate (from) at ($ (\from) + (\n1:\radius) $)
-    coordinate (to) at ($ (\to) + (\n1+180:\radius) $);
-  \draw[ALine] (from) -- node[inner sep=0pt](L\x){}(to);
-  }
-}
-\node[below=7mm of 3CB]{Gather};
-\end{scope}
-%%%%%%%
-\begin{scope}[scale=1, every node/.append style={transform shape},
-local bounding box=B4,shift={($(0,0)+(11,-4.75)$)}]
-
-\foreach \x/\col in {1/1,2/3,3/5,4/7}{
-\pgfmathsetmacro{\xcord}{1.6*\x}
-\coordinate (4B-\x) at (\xcord,0);
-\filldraw[fill=Ballcol]  (\xcord,0) circle (\radius);
-%\pic[shift={(-0.20,0.5)}] at (4B-\x) {box={columns=1,rows=1,br=A,ffill=\col}};
-\node[]at(4B-\x){\large\col};
-}
-\pgfmathsetmacro{\xcenter}{(1.6*1 + 1.6*4)/2}
-\coordinate (4CB) at (\xcenter,-2.5);
-\filldraw[fill=Ballcol]  (4CB) circle (\radius);
-\node[]at(4CB){\large 16};
-
-\foreach \x in {4}{
-  \foreach \y in {1,2,3,4}{
-    \edef\from{\x CB}
-    \edef\to{4B-\y}
-\path let
-    \p1 = (\from),
-    \p2 = (\to),
-    \n1 = {atan2(\y2-\y1,\x2-\x1)}
-  in
-    coordinate (from) at ($ (\from) + (\n1:\radius) $)
-    coordinate (to) at ($ (\to) + (\n1+180:\radius) $);
-  \draw[ALine] (from) -- node[inner sep=0pt](L\x){}(to);
-  }
-}
-\node[below=7mm of 4CB]{Reduction};
-\end{scope}
-\end{tikzpicture}
-```
-
-:::
+The parallel-axis column determines which collective movement patterns—broadcasting shared weights, gathering distributed embeddings or attention keys, and reducing gradients or softmax sums—can spread work across processing units or accelerators. By contrast, rows with a serial dependency axis, notably RNNs and autoregressive decoding, cannot hide that dependency behind wider broadcasts or reductions; @sec-model-training-data-parallelism-ad1c and @sec-hardware-acceleration develop how multi-accelerator collectives and on-chip tiling exploit these parallel axes.
 
 The last column applies the iron law under each row's execution assumptions. When effective intensity exceeds the machine's balance and parallel work is sufficient (batched CNNs, prefill), the compute term $\Operations/(\PeakRate\,\EfficiencyHw)$ dominates. Below that balance (streamed small-batch MLPs, decode), the data term $\DataVolume/\Bandwidth$ dominates, favoring fewer transferred bytes, more reuse, or higher bandwidth. RNNs add a serial chain of state updates in which faster arithmetic, faster memory, and reduced launch overhead $(\Latency)$ can shorten each step but cannot remove the dependency. DLRM adds a constraint ahead of the equation, because capacity decides where the tables live and thus which bandwidth the data term pays.
 
@@ -4859,7 +4777,7 @@ Dense connectivity supplies a common cost baseline, but each family changes a di
 
 #### Gating, routing, and the transformer block {#sec-network-architectures-routing-transformer-block}
 
-Alongside those static projections, gating generalizes beyond recurrence as the basic mechanism for data-dependent routing. Highway Networks [@srivastava2015highway] used gates to choose how much of each input passes through a transformation and how much bypasses it, an early form of the residual shortcut. Encoder-decoder\index{Encoder-decoder!attention as routing} attention\index{Architecture!encoder-decoder} [@bahdanau2015neural] computes a dynamic routing distribution over input representations, and in transformers the softmax attention weights act as data-dependent routing coefficients that decide how features aggregate across tokens. Mixture-of-experts architectures extend the idea by sending each token to a few of many feedforward subnetworks, called experts [@jacobs1991adaptive; @shazeer2017outrageously]. The hardware cost of gating is irregularity. Dense attention keeps static tensor shapes even though its weights vary per token, but sparse attention, expert routing, and dynamic graph execution\index{Dynamic computation} introduce data-dependent control flow and runtime tensor sizes that defeat static memory allocation and balanced work dispatch.
+Alongside those static projections, gating generalizes beyond recurrence as the basic mechanism for data-dependent routing. Highway Networks [@srivastava2015highway] used gates to choose how much of each input passes through a transformation and how much bypasses it, an early form of the residual shortcut. Encoder-decoder\index{Encoder-decoder!attention as routing} attention\index{Architecture!encoder-decoder} [@bahdanau2015neural] computes a dynamic routing distribution over input representations, and in transformers the softmax attention weights act as data-dependent routing coefficients that decide how features aggregate across tokens. Mixture-of-experts architectures (@sec-network-architectures-mixture-of-experts) extend the idea by sending each token to a few of many feedforward experts [@jacobs1991adaptive; @shazeer2017outrageously]. The hardware cost of gating is irregularity. Dense attention keeps static tensor shapes even though its weights vary per token, but sparse attention, expert routing, and dynamic graph execution\index{Dynamic computation} introduce data-dependent control flow and runtime tensor sizes that defeat static memory allocation and balanced work dispatch.
 
 ::: {.column-margin .margin-pointer}
 ↪ The irregular memory access that unstructured sparsity, embedding lookups, and dynamic routing impose on hardware is developed in @sec-hardware-acceleration-irregular-memory-access-c6ec.
@@ -5003,13 +4921,13 @@ from mlsysim.fmt import fmt, fmt_flop_rate, fmt_flops, fmt_multiple, fmt_fps, fm
 class ThroughputCeilingCalc:
     """Evaluate real-time vision feasibility: ResNet-50 at 30 FPS leaves ample headroom."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     stream = Scenarios.ResNet50ThirtyFpsStream
     fps = round(stream.frame_rate.to("Hz").magnitude)  # target frame rate
     midrange_gpu_throughput = stream.peak_rate  # reference mid-range GPU
     util_low, util_high = stream.utilization_low, stream.utilization_high  # planning utilization range
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_flops = stream.flops_per_frame.to(GFLOPs)
     objdet_flops = stream.alternative_flops.to(GFLOPs)
     sustained_throughput = stream.required_rate.to(GFLOPs / second)
@@ -5020,10 +4938,10 @@ class ThroughputCeilingCalc:
     objdet_sustained_throughput = stream.alternative_required_rate.to(GFLOPs / second)
     objdet_headroom = stream.alternative_headroom
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(headroom > 1, "ResNet-50 at 30 FPS must leave compute headroom on a mid-range GPU.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tc_fps_str = fmt_fps(fps)
     tc_util_range_str = fmt_percent_range(util_low, util_high, precision=0)
     tc_resnet_gflop_str = fmt_flops(resnet_flops, unit=GFLOPs, precision=1, commas=False)  # e.g. "8.2 GFLOP"
@@ -5090,11 +5008,10 @@ from mlsysim.fmt import (
     fmt_time,
 )
 
-# ┌── LEGO ───────────────────────────────────────────────
 class WildlifeModelSizing:
     """Candidate sizing for the edge wildlife monitoring case study."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     resnet = Models.Vision.ResNet50
     mnv1 = Models.Vision.MobileNetV1
     mnv2 = Models.Vision.MobileNetV2_Alpha0_75
@@ -5116,12 +5033,13 @@ class WildlifeModelSizing:
     accuracy_target = 0.90
     species_count = 50
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
     resnet_int8 = resnet.size_in_bytes(BYTES_INT8)
     resnet_latency = (resnet.inference_flops / edge_int8_rate).to(second)
     mnv1_fp32 = mnv1.size_in_bytes(BYTES_FP32)
     mnv1_int8 = mnv1.size_in_bytes(BYTES_INT8)
+    mnv1_latency = (mnv1.inference_flops / edge_int8_rate).to(millisecond)
     mnv2_fp32 = mnv2.size_in_bytes(BYTES_FP32)
     mnv2_int8 = mnv2.size_in_bytes(BYTES_INT8)
     single_feature_map_memory = (act_dim * act_dim * activation_channels * BYTES_INT8).to(byte)
@@ -5130,13 +5048,14 @@ class WildlifeModelSizing:
     energy_per_inf = (inference_power * compute_latency).to(mJ)
     energy_per_day = (inferences_per_day * energy_per_inf).to(J)
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(compute_latency < target_latency, "MobileNetV2 estimated latency must meet the 500 ms target.")
+    check(mnv1_int8 < model_budget and mnv1_latency > target_latency, "MobileNetV1 must fit the weight budget but miss the deadline.")
     check(resnet_latency > target_latency, "ResNet-50 should miss the latency target on this SoC.")
     check(mnv2_int8 < model_budget, "MobileNetV2 INT8 weights must fit the weight budget.")
     check(memory_screen_subtotal < edge_ram, "Single-tensor memory screen must fit in RAM.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
     resnet_fp32_mb_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=False)
@@ -5146,6 +5065,7 @@ class WildlifeModelSizing:
     mnv1_mflop_str = fmt_flops(mnv1.inference_flops, unit=MFLOPs, precision=0, commas=False)
     mnv1_fp32_mb_str = fmt_memory(mnv1_fp32, unit=MB, precision=1, commas=False)
     mnv1_int8_mb_str = fmt_memory(mnv1_int8, unit=MB, precision=1, commas=False)
+    mnv1_latency_ms_str = fmt_time(mnv1_latency, unit=millisecond, precision=0, commas=False)
     mnv2_params_str = fmt_params(mnv2.parameters, scale="M", precision=1, commas=False)
     mnv2_mflop_str = fmt_flops(mnv2.inference_flops, unit=MFLOPs, precision=0, commas=False)
     mnv2_mflop_value_str = fmt_magnitude(mnv2.inference_flops, unit=MFLOPs, precision=0, commas=False)
@@ -5188,13 +5108,13 @@ The second step, constraint profiling, translates the deployment environment int
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Constraint**   | **Requirement**                | **Implication**                                          |
-|:-----------------|:-------------------------------|:---------------------------------------------------------|
-| **Connectivity** | None (offline)                 | All inference must run on-device                         |
-| **Power**        | ~2 W average (solar + battery) | Rules out GPUs; needs a low-power SoC or edge NPU        |
-| **Latency**      | <500 ms per detection          | Allows batch size 1, no real-time streaming              |
-| **Memory**       | 512 MB RAM, 2 GB storage       | Model, activations, and runtime buffers must fit locally |
-| **Accuracy**     | 90%+ on 50 species             | Requires sufficient model capacity                       |
+| **Constraint**   | **Requirement**                | **Implication**                                            |
+|:-----------------|:-------------------------------|:-----------------------------------------------------------|
+| **Connectivity** | None (offline)                 | All inference must run on-device                           |
+| **Power**        | ~2 W average (solar + battery) | Average active and idle power over the camera’s duty cycle |
+| **Latency**      | <500 ms per detection          | Allows batch size 1, no real-time streaming                |
+| **Memory**       | 512 MB RAM, 2 GB storage       | Model, activations, and runtime buffers must fit locally   |
+| **Accuracy**     | 90%+ on 50 species             | Requires sufficient model capacity                         |
 
 : **Wildlife Monitoring Constraints**: Five deployment constraints and their implications for the camera-trap scenario. No connectivity rules out cloud-only inference, while the power, latency, memory, and accuracy requirements must be validated on the target device. {#tbl-nn-architectures-wildlife-constraints tbl-colwidths="[16,33,51]"}
 
@@ -5205,10 +5125,10 @@ The second step, constraint profiling, translates the deployment environment int
 With physical constraints established, the third step evaluates candidate architectures against reference model baselines. The planning scenario reserves `{python} WildlifeModelSizing.model_budget_mb_str` of the available RAM for model weights, leaving the rest for activations, system software, and runtime buffers:
 
 - **ResNet-50** (`{python} WildlifeModelSizing.resnet_params_str` parameters, `{python} WildlifeModelSizing.resnet_gflop_str`): A costly starting point for the 2 W envelope. Its weights fit once quantized (`{python} WildlifeModelSizing.resnet_int8_mb_str` in INT8 against `{python} WildlifeModelSizing.resnet_fp32_mb_str` in FP32), but its arithmetic does not: at the platform's `{python} WildlifeModelSizing.edge_int8_gops_str` of sustained INT8 throughput assumed below, one frame takes about `{python} WildlifeModelSizing.resnet_latency_s_str` against a `{python} WildlifeModelSizing.target_latency_ms_str` target.
-- **MobileNetV1** (`{python} WildlifeModelSizing.mnv1_params_str` parameters, `{python} WildlifeModelSizing.mnv1_mflop_str`): The original MobileNet, built from depthwise separable layers, with a viable footprint and operation count. Its low arithmetic intensity, which can leave a data center GPU's matrix units idle, costs far less on a batch-one edge CPU whose much smaller compute peak is easier to keep busy. Storing weights in INT8 reduces model footprint to `{python} WildlifeModelSizing.mnv1_int8_mb_str` (`{python} WildlifeModelSizing.mnv1_fp32_mb_str` in FP32), and factorized depthwise separable convolutions reduce arithmetic operations.
+- **MobileNetV1** (`{python} WildlifeModelSizing.mnv1_params_str` parameters, `{python} WildlifeModelSizing.mnv1_mflop_str`): The weights fit in `{python} WildlifeModelSizing.mnv1_int8_mb_str` at INT8 (`{python} WildlifeModelSizing.mnv1_fp32_mb_str` at FP32). Depthwise separable convolutions reduce the arithmetic, but at the same sustained rate the arithmetic alone takes `{python} WildlifeModelSizing.mnv1_latency_ms_str` per frame, exceeding the `{python} WildlifeModelSizing.target_latency_ms_str` target.
 - **KWS DS-CNN** (`{python} WildlifeModelSizing.kws_example_params_str` parameters, `{python} WildlifeModelSizing.kws_example_mflop_str`): An unmatched baseline. This model targets audio keyword spotting, so its reported size and task results do not establish accuracy on visual species classification. An adapted compact vision model would require training and evaluation on the camera-trap task.
 
-While MobileNetV1 demonstrates the viability of depthwise separable convolutions, MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at $224{\times}224$ input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
+MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at $224{\times}224$ input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
 
 The fourth step, hardware sizing, checks the candidate against physical platform budgets. INT8 weights occupy `{python} WildlifeModelSizing.mnv2_int8_mb_str`, the network's largest activation tensor, a $112{\times}112{\times}72$ expansion inside its second bottleneck block, occupies `{python} WildlifeModelSizing.single_feature_map_mb_str` in INT8, and the scenario reserves `{python} WildlifeModelSizing.os_buffers_mb_str` for OS and runtime buffers. Their `{python} WildlifeModelSizing.memory_screen_subtotal_mb_str` subtotal is only a single-tensor screen. Peak memory must instead include the weights, the maximum sum of simultaneously live tensor bytes, kernel workspace, and OS and runtime buffers. Inputs and outputs can coexist, and a residual path retains its input while the branch executes. The scenario has not yet established that live-tensor peak or the required workspace, so the small subtotal supports candidacy without confirming a fit in `{python} WildlifeModelSizing.edge_ram_mb_str` of RAM.
 
@@ -5267,21 +5187,20 @@ Engineers often assume that transformers outperform simpler architectures on all
 
 from mlsysim.fmt import fmt_int, fmt, check
 
-# ┌── LEGO ───────────────────────────────────────────────
 class TransformerComplexityPitfall:
     """Local recap of quadratic attention-memory scaling for pitfalls prose."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     base_seq_len = 512
     mid_seq_len = 2048
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mid_context_ratio = (mid_seq_len / base_seq_len) ** 2
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mid_context_ratio == 16.0, f"Expected 2048 vs 512 attention memory to scale by 16x, got {mid_context_ratio:.0f}x.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_seq_len_str = fmt(base_seq_len, precision=0, commas=True)
     mid_seq_len_str = fmt(mid_seq_len, precision=0, commas=True)
     mid_context_ratio_mult_str = fmt_multiple(round(mid_context_ratio), precision=0, commas=False)
@@ -5334,27 +5253,26 @@ from mlsysim.core.units import GB
 class A100ClusterMemory:
     """Contrast datacenter and edge memory: 8-GPU A100 node vs Jetson Orin NX."""
 
-    # ┌── 1. LOAD (Registry) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     a100 = Hardware.Cloud.A100
     edge_device = Hardware.Edge.JetsonOrinNX
     n_gpus = 8  # scenario assumption: one 8-GPU node
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a100_8x_mem = a100.memory.capacity * n_gpus
     edge_mem = edge_device.memory.capacity
     memory_reduction = (a100_8x_mem / edge_mem).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         memory_reduction >= 40,
         f"8x A100 node memory should exceed Jetson Orin NX by at least 40x, got {memory_reduction:.1f}x.",
     )
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_8x_mem_gb_str = fmt_memory_capacity(a100_8x_mem, unit=GiB, precision=0, commas=False)
     edge_device_name_str = MarkdownStr(edge_device.name)
     edge_mem_gb_str = fmt_memory_capacity(edge_mem, unit=GiB, precision=0, commas=False)
-    memory_reduction_mult_str = fmt_multiple(round(memory_reduction), precision=0, commas=False)
     n_gpus_mult_str = fmt_multiple(n_gpus, precision=0, commas=False)
 ```
 
@@ -5385,11 +5303,10 @@ from mlsysim import Hardware
 from mlsysim.fmt import fmt_int, fmt, fmt_memory_capacity, fmt_qty_int, fmt_range, check
 from mlsysim.core.units import GB, BYTES_FP16, byte
 
-# ┌── LEGO ───────────────────────────────────────────────
 class KVCacheServingPitfall:
     """Local recap of KV-cache serving memory for final pitfalls prose."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     device_memory = Hardware.Cloud.A100.memory.capacity
     request = Scenarios.Llama2_7BKvAt2048Tokens  # Llama 2 7B, FP16, one request
     layers = request.workload.layers
@@ -5400,18 +5317,18 @@ class KVCacheServingPitfall:
     bytes_per_elem = request.bytes_per_value.to(byte).magnitude
     users_low, users_high = 2, 4  # scenario assumption: concurrent users
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     per_request_memory = request.total
     concurrent_2_memory = per_request_memory * users_low
     concurrent_4_memory = per_request_memory * users_high
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         abs(per_request_memory.to(GB).magnitude - 1.07) < 0.01,
         f"Expected per-request KV cache to be about 1.07 GB, got {per_request_memory.to(GB).magnitude:.2f}.",
     )
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str = fmt(layers, precision=0, commas=False)
     heads_str = fmt(heads, precision=0, commas=False)
     seq_len_str = fmt(seq_len, precision=0, commas=True)

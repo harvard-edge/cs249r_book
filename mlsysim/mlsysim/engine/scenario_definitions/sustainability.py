@@ -279,6 +279,11 @@ class ThermalCeilingScenario(BaseScenario):
         return (self.sustained_limit - self.reduced_power).to("watt")
 
 
+def _energy_per_inference(run: SingleNodeInferenceScenario) -> Quantity:
+    """Share the device's batch energy equally among the inferences in that batch."""
+    return run.result.energy.to("joule") / run.batch_size
+
+
 class EnergyPerInferenceScenario(BaseScenario):
     """Energy per inference across tiers: solver-derived device energies plus stated anchors.
 
@@ -315,11 +320,11 @@ class EnergyPerInferenceScenario(BaseScenario):
     @property
     def energies(self) -> Dict[str, Quantity]:
         """Named per-inference energies combining supplied anchors and modeled runs. Equation: copy
-        ``anchors`` then replace matching keys with ``run.result.energy``. Units: joules for
+        ``anchors`` then replace matching keys with ``run.result.energy / run.batch_size``. Units: joules for
         modeled runs; anchors retain their supplied units and provenance.
         """
         out = dict(self.anchors)  # stated units kept, so ratios stay exact
-        out.update({k: s.result.energy.to("joule") for k, s in self.runs.items()})
+        out.update({k: _energy_per_inference(s) for k, s in self.runs.items()})
         return out
 
     def span(self, low: str, high: str) -> float:
@@ -382,10 +387,10 @@ class OffloadEnergyScenario(BaseScenario):
 
     @property
     def device_energy(self) -> Quantity:
-        """Energy from the local inference solver profile. Equation: ``local_run.result.energy``.
+        """Device energy per inference. Equation: ``local_run.result.energy / local_run.batch_size``.
         Units: joules; it inherits the solver's power and duration assumptions.
         """
-        return self.local_run.result.energy.to("joule")
+        return _energy_per_inference(self.local_run)
 
     @property
     def ratio_accelerator(self) -> float:

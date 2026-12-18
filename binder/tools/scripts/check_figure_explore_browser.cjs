@@ -99,7 +99,9 @@ async function inspectFigure(page,entry){
   if(opts['integrity-only']){result.status='integrity-passed';return result;}
   const exploreTab=figure.getByRole('tab',{name:'Explore',exact:true}), diagramTab=figure.getByRole('tab',{name:'Diagram',exact:true});
   await exploreTab.click();const panel=figure.locator('.mlsys-explore-panel');
-  const menus=panel.locator('select');const menu=menus.first();if(!await menu.count())throw Error('No step sequence menu in Explore.');
+  // A lesson may offer camera and row selectors before its actual step menu.
+  const shared=await panel.locator('.mlsys-original-controls').count()===1;
+  const menu=shared?panel.getByRole('combobox',{name:'Sequence',exact:true}):panel.locator('select').first();if(!await menu.count())throw Error('No step sequence menu in Explore.');
   const values=await menu.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));if(!values.length)throw Error('Empty step menu.');
   if(!opts['capture-only']){
   for(const value of values){
@@ -117,24 +119,41 @@ async function inspectFigure(page,entry){
    const stageGeometry=await panel.evaluate(root=>({scroll:root.scrollWidth,client:root.clientWidth,empty:!root.textContent.trim()}));
    if(stageGeometry.empty||stageGeometry.scroll>stageGeometry.client+2)throw Error('Invalid/overflowing stage '+value+': '+JSON.stringify(stageGeometry));
   }
-  const terminalNext=panel.getByRole('button',{name:/^(Next|Next →)$/});
-  if(await terminalNext.count()&&!await terminalNext.isDisabled())throw Error('Next should be disabled at last stage');
-  const restart=panel.getByRole('button',{name:'Restart',exact:true});await restart.click();if(await menu.inputValue()!==values[0])throw Error('Restart did not restore first stage');
-  await menu.selectOption(values[0]);const back=panel.getByRole('button',{name:/^(Back|← Back)$/}),next=panel.getByRole('button',{name:/^(Next|Next →)$/});
-  if(await back.count()&&!await back.isDisabled())throw Error('Back should be disabled at first stage');
-  if(values.length>1&&await next.count()){await next.click();if(await menu.inputValue()!==values[1])throw Error('Next did not advance one stage');await back.click();if(await menu.inputValue()!==values[0])throw Error('Back did not restore first stage');}
-  const play=panel.getByRole('button',{name:/^(Play|Play sequence|▶ Play|▶ Play sequence|Replay|Replay sequence|↻ Replay)$/}).first();
-  if(!await play.count())throw Error('No Play/Replay control found');await play.click();
-  const pause=panel.getByRole('button',{name:/^(Pause|Pause sequence|Ⅱ Pause)$/}).first();if(!await pause.count())throw Error('Play did not expose Pause');
-  // Advance due timers without waiting minutes per figure. fastForward fires each
-  // existing timer at most once; a newly scheduled next stage remains future work.
-  if(values.length>1){await page.clock.fastForward(60000);if(await menu.inputValue()===values[0])throw Error('Play timer did not advance the sequence');}
-  if(await pause.count())await pause.click();
-  const pausedStage=await menu.inputValue();await page.clock.fastForward(60000);if(await menu.inputValue()!==pausedStage)throw Error('Paused sequence advanced');
+  const next=panel.getByRole('button',{name:/^(Next step|Next|Next →)$/});
+  const back=panel.getByRole('button',{name:/^(Previous|Back|← Back)$/});
+  const options=panel.getByRole('button',{name:'Options',exact:true});
+  async function command(name){
+   const control=panel.getByRole('button',{name});
+   if(shared&&!await control.isVisible())await options.click();
+   await control.click();
+  }
+  if(!await next.isDisabled())throw Error('Next should be disabled at the last stage');
+  await command('Restart');
+  if(await menu.inputValue()!==values[0]||!await back.isDisabled())throw Error('Restart did not restore the first stage');
   if(values.length>1){
-   await menu.selectOption(values[values.length-2]);await play.click();await page.clock.fastForward(60000);await page.clock.fastForward(60000);
-   if(await menu.inputValue()!==values[values.length-1]||await pause.count())throw Error('Playback did not finish once at the final state');
-   await play.click();if(await menu.inputValue()!==values[0])throw Error('Replay did not reset the sequence');if(await pause.count())await pause.click();
+   await next.click();if(await menu.inputValue()!==values[1])throw Error('Next did not advance one stage');
+   await back.click();if(await menu.inputValue()!==values[0])throw Error('Previous did not restore the first stage');
+   if(shared){
+    await exploreTab.focus();await page.keyboard.press('n');if(await menu.inputValue()!==values[1])throw Error('N from the Explore tab did not advance');
+    await page.keyboard.press('p');if(await menu.inputValue()!==values[0])throw Error('P from the Explore tab did not go back');
+   }
+  }
+  const play=/^(Play|Play sequence|▶ Play|▶ Play sequence|Replay|Replay sequence|↻ Replay)$/;
+  const pause=panel.getByRole('button',{name:/^(Pause|Ⅱ Pause|Pause sequence)$/}).first();
+  if(values.length>1){
+   await command(play);
+   if(await menu.inputValue()===values[0])await page.clock.fastForward(60000);
+   if(await menu.inputValue()===values[0])throw Error('Playback did not advance');
+   if(await menu.inputValue()!==values.at(-1)||await pause.isVisible())await pause.click();
+   const pausedStage=await menu.inputValue();await page.clock.fastForward(60000);
+   if(await menu.inputValue()!==pausedStage)throw Error('Paused sequence advanced');
+   await menu.selectOption(values.at(-2));await command(play);
+   await page.clock.fastForward(60000);await page.clock.fastForward(60000);
+   if(await menu.inputValue()!==values.at(-1)||await pause.isVisible())throw Error('Playback did not finish once at the final state');
+   await command(play);
+   // Shared reduced-motion players commit the first movement on Replay immediately.
+   if(await menu.inputValue()!==(shared?values[1]:values[0]))throw Error('Replay did not restart the sequence');
+   if(await pause.isVisible())await pause.click();
   }
   const preserved=await menu.inputValue();await diagramTab.click();await exploreTab.click();if(await menu.inputValue()!==preserved)throw Error('Tab switch reset current stage');
   await exploreTab.focus();await page.keyboard.press('Home');if(await diagramTab.getAttribute('aria-selected')!=='true')throw Error('Home did not activate Diagram tab');
@@ -142,7 +161,10 @@ async function inspectFigure(page,entry){
   await page.keyboard.press('ArrowLeft');if(await diagramTab.getAttribute('aria-selected')!=='true')throw Error('Left arrow did not activate Diagram tab');
   await page.keyboard.press('ArrowRight');if(await exploreTab.getAttribute('aria-selected')!=='true')throw Error('Right arrow did not activate Explore tab');
   // Confirm an active player is paused on tab switch, not simply a manually paused one.
-  await play.click();await diagramTab.click();await exploreTab.click();if(await panel.getByRole('button',{name:/^(Pause|Pause sequence|Ⅱ Pause)$/}).count())throw Error('Playback still running after hiding Explore');
+  if(values.length>1){
+   await menu.selectOption(values[0]);await command(play);await diagramTab.click();await exploreTab.click();
+   if(await pause.isVisible())throw Error('Playback still running after hiding Explore');
+  }
   }
   await menu.selectOption(values[Math.floor(values.length/2)]);
   for(const profile of profiles){

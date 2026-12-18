@@ -11,11 +11,24 @@ for(let r=1;r<=4;r++){
  if(r<4)add(`GPU consumes ready R${r+1}`,`Request R${r+1} enters the 1 GPU immediately after its own CPU preprocessing finished${r+1<4?`, while the CPU concurrently preprocesses R${r+2}`:', keeping the GPU continuously busy across all 4 requests'}.`,r+1,[],r+1,done,'consume',r+1);
 }
 const x=t=>.016+.193*t,rows={serial:.129,cpu:.575,gpu:.765};
-const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. Equal source bar widths are illustrative slots, not measured request latencies. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>index===0?[0,0,1,1]:[Math.max(0,Math.min(.60,x(s.time)-.30)),.56,.40,.44],paint:(s,a)=>{
+const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. Equal source bar widths are illustrative slots, not measured request latencies. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>index===0?[0,0,1,1]:[Math.max(0,Math.min(.56,x(s.time)-.22)),.56,.44,.44],paint:(s,a)=>{
  const serial=[['R1 Pre',0,1],['R1 GPU',1,2],['Idle',2,3],['R2 Pre',3,4],['R2 GPU',4,5]];
  serial.forEach(([label,start,end])=>{const fill=label.includes('Pre')?'#d1f2ff':label==='Idle'?'#eeeeee':'#c7f2c7';a.box([x(start),rows.serial,.193,.19],s.time>=end?fill:'#f7f7f7','#17242b');if(s.time>start&&s.time<end)a.box([x(start),rows.serial,.193*(s.time-start),.19],fill);a.text(x(start)+.0965,rows.serial+.095,label,.025);});
  a.box([0,.43,1,.145],'white');a.text(.50,.495,'B. Pipelined execution — one GPU',.028).setAttribute('font-weight','600');
- for(let r=1;r<=4;r++)for(const type of ['cpu','gpu']){const start=type==='cpu'?r-1:r,end=start+1,y=rows[type],done=type==='cpu'?s.time>=end:s.done.includes(r),active=type==='cpu'?s.time>=start&&s.time<end:s.active===r,fill=type==='cpu'?'#d1f2ff':'#c7f2c7',status=type==='cpu'?(s.ready.includes(r)?'ready':done?'prepared':active?'preparing':'pending'):s.done.includes(r)?'done':active?'active':'pending',isHot=active||(type==='cpu'&&s.ready.includes(r));a.box([x(start),y,.193,.19],done?fill:active&&s.time===start?'#fff4df':'#f7f7f7',isHot?'#b45100':'#17242b');if(active&&s.time>start)a.box([x(start),y,.193*Math.max(0,Math.min(1,s.time-start)),.19],fill);if(isHot)a.box([x(start),y,.193,.19],'none','#b45100').setAttribute('stroke-width','1.8');a.text(x(start)+.0965,y+.066,`R${r} ${type==='cpu'?'Pre':'GPU'}`,.025);a.text(x(start)+.0965,y+.143,status,.020,isHot?'#b45100':type==='gpu'?'#005e30':'#005f8e').setAttribute('font-weight',isHot?'700':'400');}
+ for(let r=1;r<=4;r++)for(const type of ['cpu','gpu']){
+  const cpu=type==='cpu',start=cpu?r-1:r,end=start+1,y=rows[type];
+  const done=cpu?s.time>=end:s.done.includes(r);
+  // Two endpoints share a slot boundary. CPU preparation starts at GPU handoff.
+  const startsNow=s.time===start&&(r===1||s.active===r-1);
+  const active=cpu?(s.time<end&&(s.time>start||startsNow)):s.active===r;
+  const ready=cpu&&s.ready.includes(r),isHot=active||ready,fill=cpu?'#d1f2ff':'#c7f2c7';
+  const status=ready?'ready':done?(cpu?'prepared':'done'):active?(cpu?'preparing':'active'):'pending';
+  a.box([x(start),y,.193,.19],done?fill:active&&s.time===start?'#fff4df':'#f7f7f7',isHot?'#b45100':'#17242b');
+  if(active&&s.time>start)a.box([x(start),y,.193*Math.max(0,Math.min(1,s.time-start)),.19],fill);
+  if(isHot)a.box([x(start),y,.193,.19],'none','#b45100').setAttribute('stroke-width','1.8');
+  a.text(x(start)+.0965,y+.066,`R${r} ${cpu?'Pre':'GPU'}`,.025);
+  a.text(x(start)+.0965,y+.143,status,.020,isHot?'#b45100':cpu?'#005f8e':'#005e30').setAttribute('font-weight',isHot?'700':'400');
+ }
  a.line([[x(s.time),.10],[x(s.time),.96]],'#b45100',.0015,'2 2');
  },frame:(from,to,t,a)=>spec.paint({...from,time:from.time+(to.time-from.time)*t},a),tracks:s=>s.kind==='consume'?[{from:[x(s.request-1)+.0965,rows.cpu+.10],to:[x(s.request)+.0965,rows.gpu+.10],value:'R'+s.request}]:s.kind==='ready'?[{from:[x(0),rows.cpu+.10],to:[x(1)-.03,rows.cpu+.10],value:'R1'}]:[]};
 

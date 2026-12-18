@@ -10,6 +10,8 @@ them into PDF. A plot revealed in steps is written as name_step1.svg ...
 name_stepN.svg, every step with the same axes so nothing moves.
 """
 
+from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -33,7 +35,7 @@ plt.rcParams.update({
     "axes.spines.top": False, "axes.spines.right": False,
     "axes.edgecolor": "#888888", "axes.labelcolor": C["text"],
     "xtick.color": C["text"], "ytick.color": C["text"],
-    "svg.fonttype": "none",
+    "svg.fonttype": "none", "svg.hashsalt": "mlsysbook-slide-figures",
 })
 
 # Drawn at the size it is shown, so type stays legible: the slide body is
@@ -45,7 +47,11 @@ SHORT = (5.8, 1.7)
 
 def save(fig, path):
     fig.savefig(path, format="svg", bbox_inches="tight", pad_inches=0.15,
-                transparent=False, facecolor="white")
+                transparent=False, facecolor="white", metadata={"Date": None})
+    # Matplotlib leaves trailing spaces in multiline SVG path data.
+    path = Path(path)
+    svg = path.read_text(encoding="utf-8")
+    path.write_text("\n".join(line.rstrip() for line in svg.splitlines()) + "\n", encoding="utf-8")
     plt.close(fig)
 
 

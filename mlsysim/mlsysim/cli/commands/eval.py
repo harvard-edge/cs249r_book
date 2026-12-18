@@ -72,7 +72,8 @@ def evaluate_main(
                 efficiency=schema.hardware.efficiency,
                 fleet_obj=schema.fleet_obj,
                 nodes=schema.total_accelerators,
-                duration_days=schema.ops.duration_days if schema.ops else None
+                duration_days=schema.ops.duration_days if schema.ops else None,
+                seq_len=schema.workload.seq_len
             )
             
             # Check Assertions (Gate 5)
@@ -88,26 +89,11 @@ def evaluate_main(
                 for k, v in eval_obj.macro.metrics.items():
                     all_metrics[f"macro.{k}"] = v
                     
-                def _parse_val(val):
-                    """Parses a command-line value into a typed physical Quantity or standard scalar."""
-                    if isinstance(val, (float, int)):
-                        return float(val)
-                    if hasattr(val, "magnitude"):
-                        return float(val.magnitude)
-                    if isinstance(val, str):
-                        import re
-                        cleaned = val.replace(",", "")
-                        m = re.search(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", cleaned)
-                        if m:
-                            return float(m.group(0))
-                    return 0.0
-                    
                 for assertion in schema.constraints.asserts:
-                    metric_val_str = all_metrics.get(assertion.metric)
-                    if metric_val_str is None:
+                    metric_val = all_metrics.get(assertion.metric)
+                    if metric_val is None:
                         assertion_failures.append(f"{assertion.metric} is not available in evaluation metrics")
                         continue
-                    metric_val = _parse_val(metric_val_str)
                     if assertion.max is not None and metric_val > assertion.max:
                         assertion_failures.append(f"{assertion.metric} ({metric_val}) exceeds max ({assertion.max})")
                     if assertion.min is not None and metric_val < assertion.min:

@@ -21,7 +21,11 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 28, y: 24, width: 656, height: 314, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
-  art.append(overlay, moving, focusGuard);
+  // Align the active request with its tick in the diagram's local coordinates.
+  const lanes = art.querySelector('g[transform="translate(6,6)"]');
+  if (!lanes) throw Error('Request lane geometry changed; review required');
+  lanes.append(overlay, moving);
+  art.append(focusGuard);
 
   const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#7c2d12', attrs = {}) => {
     const g = el('g', { 'data-object': label, ...attrs });
@@ -40,7 +44,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
-  note.textContent = 'Request R19 is highlighted in amber on the verified chapter diagram. Shadow mode mirrors all 20 requests (40 executions, 0 candidate user responses); Canary mode assigns each request once (19 production, 1 candidate at the 5% stage).';
+  note.textContent = 'After the proxy makes its copy, the last tick in each shadow lane marks R19 in amber. Shadow mode mirrors all 20 requests (40 executions, 0 candidate user responses); Canary mode assigns each request once (19 production, 1 candidate at the 5% stage).';
   let mounted = false, stageNode = null;
   function camera(x) {
     if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
@@ -54,13 +58,13 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   const percent = (candidate.length / ids.length) * 100;
 
   const steps = [
-    { label: 'Shadow · requests arrive', description: 'In Panel A, a batch of 20 live requests (R0–R19, with R19 highlighted in amber) arrives at the Traffic proxy (0 model executions scheduled yet; Production v1 remains the sole authority for user responses).' },
+    { label: 'Shadow · requests arrive', description: 'In Panel A, a batch of 20 live requests (R0–R19) arrives at the Traffic proxy (0 model executions scheduled yet; Production v1 remains the sole authority for user responses).' },
     { label: 'Shadow · copy every request', description: 'The proxy routes all 20 requests to Production v1 and mirrors a dashed copy of all 20 requests to isolated Candidate v2, scheduling 40 model executions in total (2× inference load).' },
     { label: 'Shadow · production answers', description: 'Production v1 returns all 20 user responses while Candidate v2 writes its 20 shadow predictions only to the log (0 candidate user responses reach live users).' },
-    { label: 'Shadow · compare offline', description: 'Both sets of 20 outputs and latency traces meet in the violet Offline diff box. Shadow mode catches infrastructure and output regressions across 40 executions with 0 user blast radius, but cannot measure user reaction to Candidate v2.' },
+    { label: 'Shadow · compare offline', description: 'Both sets of 20 outputs and latency traces meet in the violet Offline diff box. The 40 executions can reveal regressions. Users see only v1 responses. Shared resources and external side effects still require isolation.' },
     { label: 'Canary · separate batch', description: 'In Panel B, a separate batch of 20 live requests (R0–R19) arrives at the weighted Traffic splitter, which assigns each request to 1 model rather than mirroring.' },
     { label: 'Canary · weighted split', description: 'At the 5% canary stage, the splitter routes 19 of 20 requests (R0–R18, 95%) to Production v1 and routes 1 request (amber R19, 5%) to Candidate v2, keeping total inference load at 20 executions.' },
-    { label: 'Canary · both may answer', description: 'Production v1 answers its 19 requests and Candidate v2 returns live response R19′ to the user (1 candidate user response), providing online user-outcome evidence within a bounded 5% blast radius.' },
+    { label: 'Canary · both may answer', description: 'Production v1 answers its 19 requests and Candidate v2 returns live response R19′ to the user (1 candidate user response), exposing this request to the candidate. The service can now observe how a user responds to its output.' },
     { label: 'Evidence gate', description: 'The deployment holds at the 5% stage along the 1%, 5%, 25%, 50%, and 100% progression until online metrics pass the release gate, or triggers an immediate rollback if latency SLO or error metrics drift.' }
   ];
 
@@ -69,8 +73,8 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
     outer: context.outer,
     layout: 'compact',
     title: 'When can a candidate response reach a user?',
-    intro: 'Compare shadow mirroring at 40 model executions and 0 candidate user responses against a 5% canary split across 20 requests.',
-    scope: 'Two-panel deployment comparison on a 20-request batch (R0–R19, with R19 highlighted in amber). Panel A (Shadow deployment) mirrors all 20 inputs across both models (40 executions, 0 candidate user responses); Panel B (Canary deployment) splits 19 requests (95%) to Production v1 and 1 request (5%) to Candidate v2.',
+    intro: 'Follow request R19 through shadow and canary deployment to predict which model answers the user and how many times the service runs inference.',
+    scope: 'Two-panel deployment comparison on a 20-request batch (R0–R19). Panel A (Shadow deployment) mirrors all 20 inputs across both models (40 executions, 0 candidate user responses); Panel B (Canary deployment) splits 19 requests (95%) to Production v1 and 1 request (5%) to Candidate v2.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {
@@ -98,6 +102,12 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
         overlay.append(el('rect', { x: 8, y: 8, width: 696, height: 166, rx: 4, fill: '#ffffff', 'fill-opacity': 0.56 }));
       }
 
+      if (index >= 1 && index < 4) {
+        overlay.append(
+          el('rect', { x: 307, y: 49, width: 4, height: 14, fill: '#d97706', 'data-request': 'R19', 'data-owner': 'shadow-production' }),
+          el('rect', { x: 307, y: 113, width: 4, height: 14, fill: '#fef3c7', stroke: '#d97706', 'data-request': 'R19', 'data-owner': 'shadow-candidate' })
+        );
+      }
       if (index === 0) {
         overlay.append(hi(16, 70, 72, 36, '#0284c7'), hi(102, 62, 90, 52, '#d97706'), chip(52, 54, '20 reqs (R19)', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'shadow-input' }));
       } else if (index === 1) {
@@ -105,8 +115,6 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
           hi(102, 62, 90, 52, '#d97706'),
           hi(210, 48, 102, 16, '#0284c7', 1.8),
           hi(210, 112, 102, 16, '#7c3aed', 1.8, '3 2'),
-          el('rect', { x: 307, y: 49, width: 4, height: 14, fill: '#d97706', 'data-request': 'R19', 'data-owner': 'shadow-production' }),
-          el('rect', { x: 307, y: 113, width: 4, height: 14, fill: '#fef3c7', stroke: '#d97706', 'data-request': 'R19', 'data-owner': 'shadow-candidate' }),
           hi(328, 38, 120, 36, '#0284c7'),
           hi(328, 100, 120, 40, '#7c3aed', 2.2, '4 2')
         );
@@ -121,7 +129,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
       } else if (index === 3) {
         overlay.append(
           hi(584, 62, 92, 52, '#7c3aed', 2.8),
-          chip(630, 46, '40 execs · 0 risk', '#f3e8ff', '#7c3aed', '#4c1d95', { 'data-batch': 'shadow-log-candidate' })
+          chip(630, 46, '0 v2 replies to users', '#f3e8ff', '#7c3aed', '#4c1d95', { 'data-batch': 'shadow-log-candidate' })
         );
       } else if (index === 4) {
         overlay.append(hi(16, 238, 72, 36, '#0284c7'), hi(102, 230, 90, 52, '#d97706'), chip(52, 222, '20 reqs (R19)', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'canary-input' }));

@@ -114,7 +114,7 @@ Keep the toolchain from colliding with that:
 
 ### Book Structure
 
-This textbook is organized into **two volumes** following the Hennessy & Patterson pedagogical model:
+The four volumes study progressively larger units of analysis, from one model to an action in the physical world.
 
 <table width="100%" style="width:100%">
   <thead>
@@ -134,6 +134,16 @@ This textbook is organized into **two volumes** following the Hennessy & Patters
       <td><b>Volume II</b></td>
       <td>Scale, Distribute, Govern</td>
       <td>Distributed systems at production scale</td>
+    </tr>
+    <tr>
+      <td><b>Volume III</b></td>
+      <td>Agentic ML Systems</td>
+      <td>Agent trajectories, tools, evaluation, and cost</td>
+    </tr>
+    <tr>
+      <td><b>Volume IV</b></td>
+      <td>Physical AI</td>
+      <td>Perception, control, and physical constraints</td>
     </tr>
   </tbody>
 </table>
@@ -235,16 +245,19 @@ curl -O https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.epub
 
 ### For Contributors
 
-```bash
-cd book
+Run Binder from the repository root. A whole-book build with no selector
+defaults to Volume I. Choose one volume with `--vol1` through `--vol4`, or use
+`--all` for the series. A successful whole-volume build requires a nonempty
+output file even when you pass `--skip-validate`.
 
+```bash
 # First time setup
 ./binder/binder setup
 ./binder/binder doctor
 
 # Daily workflow
 ./binder/binder clean              # Clean build artifacts
-./binder/binder build              # Build HTML book
+./binder/binder build              # Build Volume I in HTML
 ./binder/binder preview intro      # Preview chapter with live reload
 
 # Build all formats
@@ -257,6 +270,57 @@ cd book
 ./binder/binder check all          # Run curated validation checks (same family as pre-commit)
 ./binder/binder fix repo-health    # Repo diagnostics
 ```
+
+### Check a calculation
+
+Start with the smallest input that reproduces the issue. The execution
+check runs a chapter in source order. The unit and structure checks inspect
+its source. A rendered-output check also needs HTML from the same revision.
+
+```bash
+./binder/binder check code --scope exec --path books/vol3/10_agent_harness/10_agent_harness.qmd
+./binder/binder check code --scope lego-dead-code --vol2
+./binder/binder check json books/vol1/01_introduction/introduction_quizzes.json --json
+./binder/binder check code --all-scopes
+```
+
+For code and JSON checks, choose positional files, a single `--path`, or a
+volume. A group with only opt-in checks needs `--scope NAME` or `--all-scopes`.
+Empty selections, missing files and unknown scopes return an error. Use
+`./binder/binder check GROUP help` to see the available checks.
+
+Use `./binder/binder format TARGET --check PATH` to preview formatting without
+writing to the manuscript. Use `format TARGET --help` to see available options.
+With no paths, formatters cover the book. A misspelled option or missing file
+stops the command before it edits any files. The Python formatter leaves
+displayed examples alone unless you supply `--include-display`.
+
+The notation checks validate registered names in chapter math and quizzes.
+Only chapter sources use the per-chapter `notation-local` list. Define any
+quiz-specific symbols in the question so students can solve it on its own.
+
+Run `./binder/binder check figures --scope explore-bindings` after changing
+an interactive chapter or player. A chapter edit invalidates the review
+digest of each enrolled figure in that chapter. Compare the rendered art
+and playback with the revised example before refreshing the registry.
+This check reads source and player files. Inspect the generated figures in
+the HTML build to confirm that the Explore controls still work.
+
+### Where to change Binder
+
+| Responsibility | Location |
+| --- | --- |
+| Launch and TeX search path | `binder/binder` |
+| Command selection and build arguments | `binder/cli/main.py` |
+| Configuration, chapter discovery and process control | `binder/cli/core/` |
+| Rendering and output checks | `binder/cli/commands/build.py` |
+| Check groups and reporting | `binder/cli/commands/validate.py` |
+| Check targets and volume selection | `binder/cli/commands/_validation_targets.py` |
+| Individual source checks and rendered-text comparisons | `binder/cli/checks/` and `binder/tools/audit/fmt/` |
+| Regression tests and sample inputs | `binder/tests/` |
+
+Keep new checks in focused modules. Register their scopes in the command
+layer. Include a failing example and a passing control in the tests.
 
 ### Iterate on one chapter
 
@@ -579,6 +643,7 @@ Thanks to these wonderful people who helped improve the book!
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/bl00dny"><img src="https://avatars.githubusercontent.com/u/106136390?v=4?v=4?s=80" width="80px;" alt="STG"/><br /><sub><b>STG</b></sub></a><br />🪲</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/xizhuomengcontin"><img src="https://avatars.githubusercontent.com/u/319346922?v=4?v=4?s=80" width="80px;" alt="Xizhuo"/><br /><sub><b>Xizhuo</b></sub></a><br />🧠</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Ben-Home"><img src="https://avatars.githubusercontent.com/u/238533482?v=4?v=4?s=80" width="80px;" alt="CorpusIQ"/><br /><sub><b>CorpusIQ</b></sub></a><br />🧠</td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/vivaan1304"><img src="https://avatars.githubusercontent.com/u/25113132?v=4?v=4?s=80" width="80px;" alt="Vivaan Gupta"/><br /><sub><b>Vivaan Gupta</b></sub></a><br />🧑‍💻</td>
     </tr>
   </tbody>
 </table>

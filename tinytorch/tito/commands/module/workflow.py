@@ -7,35 +7,43 @@ Implements the natural workflow:
 3. tito module complete 01 → Tests, exports, updates progress
 """
 
+import ast
 import re
 import os
 import subprocess
+from ...core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
-from rich.progress import Progress, SpinnerColumn, TextColumn
-from rich.prompt import Confirm
 
 from ..base import BaseCommand
 from .reset import ModuleResetCommand
 from .test import ModuleTestCommand
-from ...core.exceptions import ModuleNotFoundError
-from ...core import auth
-from ...core.submission import SubmissionHandler, auto_sync_after_completion
+from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
+from ...core import notebook_runner
+from ...core.notebook_runner import cell_as_python, cell_source, notebook_code
+from ...core.notebook_snapshot import (
+    NotebookSnapshot, notebook_code_fingerprint, notebook_export_fingerprint,
+)
+from ...core.progress import (
+    first_open_module, missing_prerequisites, next_step, read_progress, save_progress,
+)
 from ...core.modules import (
-    get_module_mapping,
-    get_module_name,
-    get_module_display_name,
-    get_next_module,
-    normalize_module_number,
-    get_total_modules,
-    module_exists,
+    back_up_student_notebook,
+    curriculum_mapping,
     get_all_module_metadata,
+    get_module_display_name,
+    get_module_mapping,
+    missing_module_sources,
+    normalize_module_number,
+    restore_sources_hint,
+    student_notebook_path,
 )
 
 
@@ -51,55 +59,7 @@ from ...core.modules import (
 # ---------------------------------------------------------------------------
 
 EXPORT_RECORD_FILE = "exports.json"
-_EXPORT_DIRECTIVES = ("default_exp", "export", "exporti", "exports")
-
-
-def _cell_source(cell: dict) -> str:
-    source = cell.get("source", "")
-    return "".join(source) if isinstance(source, list) else str(source)
-
-
-def _is_export_cell(source: str) -> bool:
-    """True if the cell's leading #| directives include an nbdev export."""
-    import re
-    for line in source.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if not stripped.startswith("#"):
-            return False
-        match = re.match(r"#\s*\|\s*(\w+)", stripped)
-        if match and match.group(1) in _EXPORT_DIRECTIVES:
-            return True
-    return False
-
-
-def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
-    """SHA-256 over the source of the notebook's exported code cells.
-
-    Returns None if the notebook is missing or unreadable.
-    """
-    import hashlib
-    import json
-    try:
-        nb = json.loads(Path(notebook_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    digest = hashlib.sha256()
-    for cell in nb.get("cells", []):
-        if cell.get("cell_type") != "code":
-            continue
-        source = _cell_source(cell)
-        if _is_export_cell(source):
-            # Normalize line endings so a Windows re-save is not an edit.
-            digest.update(source.replace("\r\n", "\n").encode("utf-8"))
-            digest.update(b"\n\x00cell\x00\n")
-    return digest.hexdigest()
-
-
-def student_notebook_path(project_root: Path, module_name: str) -> Path:
-    short_name = module_name.split("_", 1)[-1]
-    return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+# The fingerprints themselves live in tito.core.notebook_snapshot (imported above).
 
 
 def _export_record_path(project_root: Path) -> Path:
@@ -107,36 +67,53 @@ def _export_record_path(project_root: Path) -> Path:
 
 
 def load_export_records(project_root: Path) -> dict:
-    import json
-    try:
-        data = json.loads(_export_record_path(project_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    from ...core.safe_io import read_json, warn_once
+    path = _export_record_path(project_root)
+    data, problem = read_json(path)
+    if problem:
+        warn_once(
+            f"exports:{path}",
+            f"{problem}, so every module will look un-exported until you run "
+            "`tito module complete` again. A copy of the damaged file is kept on the next save.")
         return {}
     modules = data.get("modules") if isinstance(data, dict) else None
     return modules if isinstance(modules, dict) else {}
 
 
-def record_module_export(project_root: Path, module_name: str) -> None:
-    """Remember the fingerprint of the notebook that was just exported."""
+def record_module_export(project_root: Path, module_name: str,
+                         fingerprint: Optional[str] = None) -> None:
+    """Remember the fingerprint of the notebook that was just exported.
+
+    Pass the fingerprint of the snapshot that was exported: reading the file
+    again here could record a save made after the export.
+    """
     import json
     from datetime import datetime
+    from ...core.safe_io import atomic_write_json, locked, set_aside_unreadable
     number = module_name.split("_", 1)[0]
     notebook = student_notebook_path(project_root, module_name)
-    fingerprint = notebook_export_fingerprint(notebook)
+    if fingerprint is None:
+        fingerprint = notebook_export_fingerprint(notebook)
     if fingerprint is None:
         return
-    records = load_export_records(project_root)
-    records[number] = {
-        "module": module_name,
-        # POSIX form, so the record reads the same on every OS (Windows CI
-        # caught backslashes, 2026-09-30).
-        "notebook": notebook.relative_to(project_root).as_posix(),
-        "sha256": fingerprint,
-        "exported_at": datetime.now().isoformat(),
-    }
     path = _export_record_path(project_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"modules": records}, indent=2), encoding="utf-8")
+    try:
+        # Lock the read-modify-write so two tito processes exporting at once
+        # cannot each write back a record that lacks the other's module.
+        with locked(path):
+            records = load_export_records(project_root)
+            records[number] = {
+                "module": module_name,
+                # POSIX form, so the record reads the same on every OS (Windows CI
+                # caught backslashes, 2026-09-30).
+                "notebook": notebook.relative_to(project_root).as_posix(),
+                "sha256": fingerprint,
+                "exported_at": datetime.now().isoformat(),
+            }
+            set_aside_unreadable(path)  # keep a damaged record; raises if it can't
+            atomic_write_json(path, {"modules": records})
+    except OSError as e:
+        print(f"tito: could not save the export record: {e}", file=sys.stderr)
 
 
 def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[str]]:
@@ -149,7 +126,7 @@ def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[st
     A module with no student notebook (fresh checkout, package built from
     src/) is neither: there is no student edit that could be missing.
     """
-    mapping = get_module_mapping()
+    mapping = curriculum_mapping()  # notebooks are checked whether or not src/ is there
     records = load_export_records(project_root)
     report: Dict[str, List[str]] = {"stale": [], "unrecorded": []}
     for num in module_numbers:
@@ -265,12 +242,12 @@ class ModuleWorkflowCommand(BaseCommand):
         complete_parser.add_argument(
             '--skip-tests',
             action='store_true',
-            help='Skip integration tests'
+            help="Skip the notebook's unit tests and the integration tests"
         )
         complete_parser.add_argument(
             '--skip-export',
             action='store_true',
-            help='Skip automatic export'
+            help='Skip the export and use the module\'s existing export (instructor use)'
         )
         complete_parser.add_argument(
             '--all',
@@ -319,28 +296,7 @@ class ModuleWorkflowCommand(BaseCommand):
             'reset',
             help='Reset module to clean state'
         )
-        reset_parser.add_argument(
-            'module_number',
-            nargs='?',
-            default=None,
-            help='Module number to reset (01, 02, etc.)'
-        )
-        reset_parser.add_argument(
-            '--all',
-            action='store_true',
-            help='Reset ALL modules to pristine state'
-        )
-        reset_parser.add_argument(
-            '--force',
-            action='store_true',
-            help='Skip confirmation prompts'
-        )
-        reset_parser.add_argument(
-            '--exercise', '--assignment',
-            action='store_true',
-            dest='exercise',
-            help='Reset to student exercise notebook with implementation stubs',
-        )
+        ModuleResetCommand(self.config).add_arguments(reset_parser)  # one definition of its flags
 
         # STATUS command - show progress
         status_parser = subparsers.add_parser(
@@ -418,7 +374,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # dead-end the student on "already started"; fall through to the
         # recreate-from-src/ logic below instead.
         if self.is_module_started(normalized):
-            if (self.config.project_root / "modules" / module_name).exists():
+            if student_notebook_path(self.config.project_root, module_name).exists():
                 if not exercise:
                     self.console.print(f"[yellow]⚠️  Module {normalized} already started[/yellow]")
                     self.console.print(f"💡 Did you mean: [bold cyan]tito module resume {normalized}[/bold cyan]")
@@ -428,46 +384,35 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[yellow]⚠️  Module {normalized} was started before, but its notebook is missing[/yellow]")
                 self.console.print(f"[cyan]🔁 Recreating it from source...[/cyan]")
 
-        # Check prerequisites - all previous modules must be completed
-        progress = self.get_progress_data()
-        completed = progress.get('completed_modules', [])
+        # Every earlier module must be complete (Module 01 has none).
+        completed = self.get_progress_data()['completed_modules']
+        missing = missing_prerequisites(normalized, completed)
+        if missing:
+            # Show locked module panel
+            self.console.print(Panel(
+                f"[yellow]Module {normalized}: {module_name} is locked[/yellow]\n\n"
+                f"Complete the prerequisites first to unlock this module.",
+                title="🔒 Module Locked",
+                border_style="yellow",
+                box=box.ROUNDED
+            ))
+            self.console.print()
 
-        # Module 01 has no prerequisites
-        if module_num > 1:
-            missing_prereqs = []
-            for i in range(1, module_num):
-                prereq_num = f"{i:02d}"
-                if prereq_num not in completed:
-                    missing_prereqs.append((prereq_num, module_mapping.get(prereq_num, "Unknown")))
+            # Show missing prerequisites table
+            table = Table(title="Missing Prerequisites", box=box.SIMPLE)
+            table.add_column("Module", style="cyan")
+            table.add_column("Name", style="white")
 
-            if missing_prereqs:
-                # Show locked module panel
-                self.console.print(Panel(
-                    f"[yellow]Module {normalized}: {module_name} is locked[/yellow]\n\n"
-                    f"Complete the prerequisites first to unlock this module.",
-                    title="🔒 Module Locked",
-                    border_style="yellow",
-                    box=box.ROUNDED
-                ))
-                self.console.print()
+            for prereq_num in missing:
+                table.add_row(prereq_num, module_mapping.get(prereq_num, "(source folder missing)"))
 
-                # Show missing prerequisites table
-                table = Table(title="Missing Prerequisites", box=box.SIMPLE)
-                table.add_column("Module", style="cyan")
-                table.add_column("Name", style="white")
-
-                for prereq_num, prereq_name in missing_prereqs:
-                    table.add_row(prereq_num, prereq_name)
-
-                self.console.print(table)
-                self.console.print()
-                self.console.print("💡 [bold]Next step:[/bold] Run [cyan]tito module status[/cyan] to see your progress")
-                return 1
+            self.console.print(table)
+            self.console.print()
+            self.console.print("💡 [bold]Next step:[/bold] Run [cyan]tito module status[/cyan] to see your progress")
+            return 1
 
         # Check if module notebook exists, create if not (or recreate if --exercise requested)
-        module_dir = self.config.project_root / "modules" / module_name
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_file = module_dir / f"{short_name}.ipynb"
+        notebook_file = student_notebook_path(self.config.project_root, module_name)
         if not notebook_file.exists() or exercise:
             # Create module from src/ using export
             src_dir = self.config.project_root / "src" / module_name
@@ -475,9 +420,15 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[red]❌ Source not found: src/{module_name}[/red]")
                 return 1
 
+            # --exercise rebuilds a notebook that may hold the student's work:
+            # keep a copy first, the same way `tito module reset` does.
+            backed_up, backup = back_up_student_notebook(self.config.project_root, module_name, self.console,
+                                                         unchanged="the notebook was not recreated")
+            if not backed_up:
+                return 1
             self.console.print(f"[cyan]📝 Creating module from source...[/cyan]")
             tier = "student" if exercise else None
-            if not self._create_module_from_src(module_name, release_tier=tier):
+            if not self._create_module_from_src(module_name, release_tier=tier, caller_backup=backup):
                 self.console.print(f"[red]❌ Failed to create module {module_name}[/red]")
                 return 1
             self.console.print(f"[green]✅ Module {normalized} ready![/green]")
@@ -524,11 +475,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # Check for milestone unlocks
         milestones = self._get_milestones_for_module(module_num)
         if milestones:
-            completed_nums = {
-                int(str(module).split("_", 1)[0])
-                for module in completed
-                if str(module).split("_", 1)[0].isdigit()
-            }
+            completed_nums = {int(mid) for mid in completed}
             for mid, mname, required in milestones:
                 if module_num in required:
                     modules_left = len([r for r in required if r not in completed_nums and r >= module_num])
@@ -540,8 +487,11 @@ class ModuleWorkflowCommand(BaseCommand):
         self.console.print(info_table)
         self.console.print()
 
-        # Mark as started
-        self.mark_module_started(normalized)
+        # Mark as started. The notebook is ready either way, but say so and
+        # fail if the record couldn't be saved, rather than report success.
+        if not self.mark_module_started(normalized):
+            self.console.print("💡 Check that you can write to the .tito/ folder, then run this again.")
+            return 1
 
         if no_jupyter:
             # CI/testing mode - just create notebook, don't open Jupyter
@@ -572,9 +522,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # Check for the notebook file itself, not just the directory: see the
         # matching comment in start_module for why directory-existence alone is
         # not a reliable signal that a notebook actually exists.
-        module_dir = self.config.project_root / "modules" / module_name
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_file = module_dir / f"{short_name}.ipynb"
+        notebook_file = student_notebook_path(self.config.project_root, module_name)
 
         if not notebook_file.exists():
             self.console.print(f"[yellow]⚠️  Module {normalized} not started yet[/yellow]")
@@ -583,7 +531,8 @@ class ModuleWorkflowCommand(BaseCommand):
 
         return self._open_jupyter(module_name)
 
-    def _create_module_from_src(self, module_name: str, release_tier: Optional[str] = None) -> bool:
+    def _create_module_from_src(self, module_name: str, release_tier: Optional[str] = None,
+                                caller_backup: Optional[Path] = None) -> bool:
         """Create the module notebook in modules/ from src/.
 
         Default (release_tier=None) provides the full working reference notebook
@@ -593,6 +542,9 @@ class ModuleWorkflowCommand(BaseCommand):
         'student' (via --exercise) clears student-core solution regions to
         nbgrader stubs with clear # BEGIN / # END delimiters, while keeping
         scaffold clean of stale TODO/HINTS comments.
+
+        ``caller_backup`` is the caller's own copy of the notebook, if it took one
+        (see convert_py_to_notebook).
         """
         from ..export_utils import convert_py_to_notebook
 
@@ -606,6 +558,7 @@ class ModuleWorkflowCommand(BaseCommand):
             self.console,
             release_tier=release_tier,
             project_root=self.config.project_root,
+            caller_backup=caller_backup,
         )
 
     def _get_milestones_for_module(self, module_num: int) -> List[tuple]:
@@ -620,22 +573,69 @@ class ModuleWorkflowCommand(BaseCommand):
 
         return matching
 
-    def _get_milestone_for_module(self, module_num: int) -> Optional[tuple]:
-        """Get the primary milestone this module contributes to."""
-        milestones = self._get_milestones_for_module(module_num)
-        return milestones[0] if milestones else None
-
     def _get_export_path_for_module(self, module_name: str) -> str:
         """Return the generated package path for a module based on default_exp."""
-        from ..export_utils import get_export_target
+        from ..export_utils import export_file_path, get_export_target, module_export_file
 
-        module_path = Path("modules") / module_name
-        export_target = get_export_target(module_path)
+        # Read src/ from the project root, not the cwd, so this is right from
+        # any folder (students also run tito inside modules/NN_name/).
+        export_target = get_export_target(self.config.project_root / "src" / module_name)
         if export_target != "unknown":
-            return f"tinytorch/{export_target.replace('.', '/')}.py"
+            return export_file_path(export_target).as_posix()
 
+        # No src/ to read: use the fixed export list (09 is core.spatial, 14+ aren't core.*).
+        known = module_export_file(module_name)
+        if known:
+            return known.as_posix()
         short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
         return f"tinytorch/core/{short_name}.py"
+
+    def _skipped_export_problem(self, module_name: str) -> Optional[str]:
+        """Why a module can't be recorded under --skip-export, or None if it can.
+
+        With --skip-export nothing is built in this run, so the module is only
+        recorded when an earlier run left an export that compiles and defines
+        classes or functions (whether it is current is not checked:
+        --skip-export is an instructor flag and trusts the caller). Otherwise the
+        progress record would claim work the package doesn't contain (#2229
+        follow-up). Shared by single and --all completion.
+        """
+
+        export_path = self._get_export_path_for_module(module_name)
+        export_file = self.config.project_root / export_path
+        if not export_file.is_file():
+            return f"--skip-export was given and {export_path} does not exist yet."
+        try:
+            source = export_file.read_text(encoding="utf-8")
+            compile(source, export_path, "exec")  # also catches e.g. `return` outside a function
+        except (OSError, ValueError, SyntaxError) as e:
+            return f"--skip-export was given and {export_path} is not valid Python ({type(e).__name__})."
+        # A real export defines the module's classes and functions.
+        if not any(isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                   for node in ast.parse(source).body):
+            return f"--skip-export was given and {export_path} defines no classes or functions."
+        return None
+
+    def _import_hint(self, module_name: str) -> Optional[str]:
+        """A line the student can paste to use what they just exported, or None.
+
+        The primary class when the export defines it (from tinytorch.core.tensor
+        import Tensor); otherwise the exported module itself, which always imports.
+        """
+        from ..export_utils import export_file_path, get_export_target
+
+        target = get_export_target(self.config.project_root / "src" / module_name)
+        if target == "unknown":
+            return None
+        label = self._get_primary_export_label(module_name)
+        try:
+            source = export_file_path(target, self.config.project_root / "tinytorch").read_text(encoding="utf-8")
+            classes = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
+        except (OSError, ValueError, SyntaxError):
+            classes = set()
+        if label in classes:
+            return f"from tinytorch.{target} import {label}"
+        return f"import tinytorch.{target} as {target.rsplit('.', 1)[-1]}"
 
     def _get_primary_export_label(self, module_name: str) -> str:
         """Return a concise user-facing label for the module's exported API."""
@@ -646,12 +646,12 @@ class ModuleWorkflowCommand(BaseCommand):
         """Resume working on a module (continue previous work)."""
         module_mapping = get_module_mapping()
 
-        # If no module specified, resume last worked
+        # If no module specified, resume last worked (if it is still in progress)
         if not module_number:
             last_worked = self.get_last_worked_module()
-            if not last_worked:
+            if not last_worked or not self.is_module_started(last_worked):
                 self.console.print("[yellow]⚠️  No module to resume[/yellow]")
-                self.console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+                self._print_next_step()
                 return 1
             module_number = last_worked
 
@@ -667,6 +667,10 @@ class ModuleWorkflowCommand(BaseCommand):
 
         # Check if module was started
         if not self.is_module_started(normalized):
+            if normalized in self.get_progress_data()['completed_modules']:
+                self.console.print(f"[green]✅ Module {normalized} is already complete[/green]")
+                self._print_next_step()
+                return 0
             self.console.print(f"[yellow]⚠️  Module {normalized} not started yet[/yellow]")
             self.console.print(f"💡 Start with: [bold cyan]tito module start {normalized}[/bold cyan]")
             return 1
@@ -676,8 +680,7 @@ class ModuleWorkflowCommand(BaseCommand):
         # intentionally preserving started_modules/completed_modules.
         # Recreate it from src/ instead of dead-ending inside _open_jupyter
         # with "directory not found" and no way forward.
-        module_dir = self.config.project_root / "modules" / module_name
-        if not module_dir.exists():
+        if not student_notebook_path(self.config.project_root, module_name).exists():
             self.console.print(f"[yellow]⚠️  Module {normalized} was started before, but its notebook is missing[/yellow]")
             self.console.print(f"[cyan]🔁 Recreating it from source...[/cyan]")
             if not self._create_module_from_src(module_name):
@@ -869,8 +872,7 @@ class ModuleWorkflowCommand(BaseCommand):
 
             # Find the notebook file to open directly
             # Notebook uses short name (e.g., "tensor.ipynb" not "01_tensor.ipynb")
-            short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-            notebook_path = module_dir / f"{short_name}.ipynb"
+            notebook_path = student_notebook_path(self.config.project_root, module_name)
             if not notebook_path.exists():
                 # Fallback: look for any .ipynb file
                 notebooks = list(module_dir.glob("*.ipynb"))
@@ -949,16 +951,15 @@ class ModuleWorkflowCommand(BaseCommand):
     def complete_module(self, module_number: Optional[str] = None, skip_tests: bool = False, skip_export: bool = False) -> int:
         """Complete a module with enhanced visual feedback and celebration."""
         from rich import box
-        from rich.table import Table
 
         module_mapping = get_module_mapping()
 
         # If no module specified, complete current/last worked
         if not module_number:
             last_worked = self.get_last_worked_module()
-            if not last_worked:
+            if not last_worked or not self.is_module_started(last_worked):
                 self.console.print("[yellow]⚠️  No module to complete[/yellow]")
-                self.console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+                self._print_next_step()
                 return 1
             module_number = last_worked
 
@@ -970,18 +971,13 @@ class ModuleWorkflowCommand(BaseCommand):
 
         module_name = module_mapping[normalized]
 
-        # Validate sequential completion: all previous modules must be completed
-        module_num = int(normalized)
-        if module_num > 1:
-            progress = self.get_progress_data()
-            completed = progress.get('completed_modules', [])
-            prev_num = f"{module_num - 1:02d}"
-
-            if prev_num not in completed:
-                self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
-                self.console.print(f"[yellow]⚠️  You must complete module {prev_num} first[/yellow]")
-                self.console.print(f"💡 Run: [bold cyan]tito module complete {prev_num}[/bold cyan]")
-                return 1
+        # Every earlier module must be complete (the same rule as `module start`).
+        missing = missing_prerequisites(normalized, self.get_progress_data()['completed_modules'])
+        if missing:
+            self.console.print(f"[red]❌ Cannot complete module {normalized}[/red]")
+            self.console.print(f"[yellow]⚠️  You must complete module {missing[0]} first[/yellow]")
+            self.console.print(f"💡 Run: [bold cyan]tito module complete {missing[0]}[/bold cyan]")
+            return 1
 
         # Header
         self.console.print(Panel(
@@ -992,81 +988,8 @@ class ModuleWorkflowCommand(BaseCommand):
         ))
         self.console.print()
 
-        success = True
-        unit_test_count = 0
-        integration_test_count = 0
-
-        # Step 1: Run the inline unit tests in the student's own notebook
-        if not skip_tests:
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 1/4: Running Unit Tests[/bold cyan]")
-            self.console.print()
-
-            unit_result = self._run_inline_unit_tests(module_name, verbose=True)
-            unit_test_count = unit_result['passed']
-
-            if unit_result['failed'] > 0:
-                self.console.print()
-                self.console.print(f"[red]   ❌ Unit tests failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-
-            self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
-
-        # Step 1.5: Catch notebook syntax errors before export. Export runs
-        # nbdev without executing the notebook, so with --skip-tests a
-        # SyntaxError would otherwise slip through to a silent, broken export.
-        if not skip_export:
-            syntax_check = self._check_notebook_syntax(module_name)
-            if not syntax_check['ok']:
-                self.console.print()
-                self.console.print(f"[red]   ❌ {syntax_check['error']}[/red]")
-                self.console.print("   💡 Fix the syntax error in your notebook and try again")
-                return 1
-
-        # Step 2: Export to package (BEFORE integration tests, since they need the export)
-        if not skip_export:
-            self.console.print()
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 2/4: Exporting to TinyTorch Package[/bold cyan]")
-            self.console.print()
-
-            export_result = self.export_module(module_name)
-            if export_result != 0:
-                self.console.print(f"[red]   ❌ Export failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-            else:
-                export_path = self._get_export_path_for_module(module_name)
-                export_label = self._get_primary_export_label(module_name)
-                self.console.print(f"   ✅ Exported: {export_path}")
-                self.console.print(f"   ✅ Updated: tinytorch/__init__.py")
-                self.console.print()
-                self.console.print(f"   [dim]Your {export_label} implementation is now part of the framework![/dim]")
-
-        # Step 3: Run INTEGRATION tests (AFTER export, since they import from tinytorch.core.*)
-        if not skip_tests and success:
-            self.console.print()
-            self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
-            self.console.print()
-            self.console.print("[bold cyan] Step 3/4: Running Integration Tests[/bold cyan]")
-            self.console.print()
-
-            integration_result = self._run_integration_tests(module_name, verbose=True)
-            integration_test_count = integration_result['passed']
-
-            if integration_result['failed'] > 0:
-                self.console.print()
-                self.console.print(f"[red]   ❌ Integration tests failed for {module_name}[/red]")
-                self.console.print("   💡 Fix the issues and try again")
-                return 1
-
-            if integration_result['passed'] > 0:
-                self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
-            else:
-                self.console.print(f"   [dim]No integration tests for this module[/dim]")
+        if self._run_completion_gates(module_name, normalized, skip_tests, skip_export, verbose=True) != 0:
+            return 1
 
         # Step 4: Update progress tracking
         self.console.print()
@@ -1075,8 +998,10 @@ class ModuleWorkflowCommand(BaseCommand):
         self.console.print("[bold cyan] Step 4/4: Tracking Progress[/bold cyan]")
         self.console.print()
 
-        progress = self.get_progress_data()
-        self.update_progress(normalized, module_name)
+        if not self.update_progress(normalized, module_name):
+            self.console.print(f"[red]   ❌ Module {normalized} passed but could not be recorded (see above).[/red]")
+            self.console.print("   💡 Check that you can write to the .tito/ folder, then run this again.")
+            return 1
 
         new_progress = self.get_progress_data()
         completed_count = len(new_progress.get('completed_modules', []))
@@ -1090,40 +1015,39 @@ class ModuleWorkflowCommand(BaseCommand):
         self.console.print("[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]")
         self.console.print()
 
-        # Step 4: Celebration panel
-        if success:
-            component_name = module_name.split('_', 1)[1].title()
+        # Celebration panel
+        component_name = module_name.split('_', 1)[1].title()
 
-            celebration_text = Text()
-            celebration_text.append(f"You didn't import {component_name}. You BUILT it.\n\n", style="bold green")
-            celebration_text.append("What you can do now:\n", style="bold")
-            celebration_text.append(f"  >>> from tinytorch import {component_name}\n", style="cyan")
-            celebration_text.append(f"  >>> # Use your {component_name} implementation!\n\n", style="dim cyan")
+        celebration_text = Text()
+        celebration_text.append(f"You didn't import {component_name}. You BUILT it.\n\n", style="bold green")
+        import_hint = self._import_hint(module_name)
+        if import_hint:
+            celebration_text.append("Use it from Python:\n", style="bold")
+            celebration_text.append(f"  >>> {import_hint}\n\n", style="cyan")
 
-            # Next module suggestion
-            next_num = f"{int(normalized) + 1:02d}"
-            if next_num in module_mapping:
-                next_module = module_mapping[next_num]
-                next_name = next_module.split('_', 1)[1].title()
-                celebration_text.append("💡 Next: ", style="")
-                celebration_text.append(f"tito module start {next_num}", style="bold cyan")
-                celebration_text.append("\n", style="")
-                celebration_text.append(f"         Build {next_name}", style="dim")
+        # What to do next: the first module not complete (after revisiting an
+        # earlier module, the one after it may already be done).
+        record = self.get_progress_data()
+        step = next_step(self.config.project_root, record)
+        if step:
+            next_name = curriculum_mapping()[first_open_module(record)].split('_', 1)[-1].title()
+            celebration_text.append("💡 Next: ", style="")
+            celebration_text.append(step, style="bold cyan")
+            celebration_text.append(f"\n         Build {next_name}", style="dim")
 
-            self.console.print(Panel(
-                celebration_text,
-                title="🎉 Module Complete!",
-                border_style="bright_green",
-                box=box.ROUNDED
-            ))
+        self.console.print(Panel(
+            celebration_text,
+            title="🎉 Module Complete!",
+            border_style="bright_green",
+            box=box.ROUNDED
+        ))
 
-        # Step 5: Check for milestone unlocks
-        if success:
-            self._check_milestone_unlocks(module_name)
-            self._trigger_submission()
-            self._stop_jupyter()
+        # Milestone unlocks, community sync, and stopping Jupyter
+        self._check_milestone_unlocks(module_name)
+        self._trigger_submission()
+        self._stop_jupyter()
 
-        return 0 if success else 1
+        return 0
 
     def complete_all_modules(self, skip_tests: bool = False, skip_export: bool = False) -> int:
         """Complete all modules in sequence.
@@ -1161,18 +1085,22 @@ class ModuleWorkflowCommand(BaseCommand):
             module_name = module_mapping[module_num]
 
             # Check if notebook exists
-            short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-            notebook_path = self.config.project_root / "modules" / module_name / f"{short_name}.ipynb"
+            notebook_path = student_notebook_path(self.config.project_root, module_name)
 
             if not notebook_path.exists():
                 console.print(f"  [dim]⏭️  Module {module_num}: {module_name} (no notebook)[/dim]")
                 skipped += 1
                 continue
 
-            console.print(f"  [cyan]▶[/cyan] Module {module_num}: {module_name}...", end=" ")
+            # Same order rule as `module complete NN`: every earlier module first.
+            missing = missing_prerequisites(module_num, self.get_progress_data()['completed_modules'])
+            if missing:
+                failed += 1
+                console.print(f"  [red]✗ Module {module_num}: complete Module {missing[0]} first "
+                              f"(tito module start {missing[0]})[/red]")
+                break
 
-            # Temporarily suppress the elaborate complete_module output
-            # by calling the core logic directly
+            console.print(f"  [cyan]▶[/cyan] Module {module_num}: {module_name}...", end=" ")
             result = self._complete_module_quiet(module_num, module_name, skip_tests, skip_export)
 
             if result == 0:
@@ -1187,9 +1115,13 @@ class ModuleWorkflowCommand(BaseCommand):
 
         console.print()
 
+        if failed == 0 and passed == 0:
+            console.print("[yellow]⚠️  No module notebooks to complete.[/yellow]")
+            console.print("💡 Start with: [bold cyan]tito module start 01[/bold cyan]")
+            return 1
         if failed == 0:
             console.print(Panel(
-                f"[bold green]✅ All modules completed![/bold green]\n\n"
+                f"[bold green]✅ Completed every module with a notebook[/bold green]\n\n"
                 f"Passed: {passed}  Skipped: {skipped}",
                 title="🎉 Success",
                 border_style="green",
@@ -1206,43 +1138,129 @@ class ModuleWorkflowCommand(BaseCommand):
             ))
             return 1
 
+    def _run_completion_gates(self, module_name: str, normalized: str,
+                              skip_tests: bool, skip_export: bool, verbose: bool) -> int:
+        """Everything that must pass before a module is recorded complete.
+
+        The one sequence for `module complete NN` (verbose) and `--all` (quiet):
+        a usable earlier export when --skip-export is given → a readable
+        notebook → unit tests in it → syntax check → export → integration tests,
+        with the notebook's code unchanged after every gate. Returns 0 when
+        every gate passed, 1 at the first failure (after saying why).
+        """
+        rule = "[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]"
+
+        def step(title: str) -> None:
+            if verbose:
+                self.console.print()
+                self.console.print(rule)
+                self.console.print()
+                self.console.print(f"[bold cyan] {title}[/bold cyan]")
+                self.console.print()
+
+        def fail(message: str, hint: str = "Fix the issues and try again", tests=None) -> int:
+            if tests and not verbose:  # verbose runs already listed every test
+                self._print_test_results([t for t in tests if not t['passed']])
+            self.console.print()
+            self.console.print(f"[red]   ❌ {escape(message)}[/red]")
+            if verbose:
+                self.console.print(f"   💡 {hint}")
+            return 1
+
+        # --skip-export trusts an earlier export: check it before running anything.
+        if skip_export:
+            problem = self._skipped_export_problem(module_name)
+            if problem:
+                return fail(f"Not recording Module {normalized}: {problem}",
+                            f"Run: tito module complete {normalized}")
+
+        # Jupyter may save the notebook at any moment while the gates run. So
+        # the notebook is read once: the unit tests run this snapshot's code,
+        # and the syntax check and export read it too, so they all certify one
+        # version. After every gate the file must still hold the snapshot's
+        # code; otherwise the student's notebook is no longer what was checked,
+        # and nothing is recorded. What is left: a save after the last check
+        # and before the progress record is written. The record then certifies
+        # the snapshot (what was tested and exported), and the stale-export
+        # warning flags the newer notebook, since the export record holds the
+        # snapshot's fingerprint too.
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        snapshot = NotebookSnapshot.read(notebook_path)
+        if snapshot is None:  # nothing to certify, even with both skip flags
+            return fail(f"Not recording Module {normalized}: "
+                        f"{self._unreadable_notebook_error(module_name)}")
+        if not snapshot.has_code:  # an emptied notebook proves nothing, skip flags or not
+            relative = notebook_path.relative_to(self.config.project_root).as_posix()
+            return fail(f"Not recording Module {normalized}: {relative} has no code in it "
+                        f"(run: tito module reset {normalized} to rebuild it; your current file "
+                        "is kept as a backup)")
+
+        def notebook_changed() -> int:
+            """After a gate: 1 (after saying why) if the file's code is no longer the snapshot's."""
+            if notebook_code_fingerprint(notebook_path) == snapshot.code_fingerprint:
+                return 0
+            return fail(f"Your notebook changed while it was being checked, so Module {normalized} "
+                        "was not recorded complete",
+                        f"Save your notebook, then run: tito module complete {normalized}")
+
+        # Step 1: the inline unit tests in the student's own notebook
+        if not skip_tests:
+            step("Step 1/4: Running Unit Tests")
+            unit_result = self._run_inline_unit_tests(module_name, verbose=verbose, snapshot=snapshot)
+            if unit_result['failed'] > 0:  # a non-zero runner exit always parses as a failure
+                return fail(f"Unit tests failed for {module_name}", tests=unit_result.get('tests'))
+            if verbose:
+                self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
+            if notebook_changed():
+                return 1
+
+        if not skip_export:
+            # Export runs nbdev without executing the notebook, so with
+            # --skip-tests a SyntaxError would otherwise slip into the package.
+            syntax_check = self._check_notebook_syntax(module_name, snapshot)
+            if not syntax_check['ok']:
+                return fail(syntax_check['error'], "Fix the syntax error in your notebook and try again")
+            if notebook_changed():
+                return 1
+
+            # Step 2: export (before integration tests, which import the package)
+            step("Step 2/4: Exporting to TinyTorch Package")
+            if self.export_module(module_name, snapshot) != 0:
+                return fail(f"Export failed for {module_name}")
+            if notebook_changed():
+                return 1
+            if verbose:
+                export_label = self._get_primary_export_label(module_name)
+                self.console.print(f"   ✅ Exported: {self._get_export_path_for_module(module_name)}")
+                self.console.print()
+                self.console.print(f"   [dim]Your {export_label} implementation is now part of the framework![/dim]")
+
+        # Step 3: integration tests, against the exported package
+        if not skip_tests:
+            step("Step 3/4: Running Integration Tests")
+            integration_result = self._run_integration_tests(module_name, verbose=verbose)
+            if integration_result['failed'] > 0:
+                return fail(f"Integration tests failed for {module_name}", tests=integration_result.get('tests'))
+            if verbose and integration_result['passed'] > 0:
+                self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
+            elif verbose:
+                self.console.print("   [dim]No integration tests for this module[/dim]")
+            if notebook_changed():
+                return 1
+        return 0
+
     def _complete_module_quiet(self, module_num: str, module_name: str,
                                 skip_tests: bool, skip_export: bool) -> int:
         """Complete a single module without verbose output.
 
-        Core logic extracted from complete_module for use in batch operations.
+        Same gates as complete_module, for batch operations.
         Returns 0 on success, 1 on failure.
         """
-        # Run unit tests
-        if not skip_tests:
-            unit_result = self._run_inline_unit_tests(module_name, verbose=False)
-            if unit_result['failed'] > 0:
-                return 1
-
-        # Catch notebook syntax errors before export (see complete_module Step 1.5)
-        if not skip_export:
-            syntax_check = self._check_notebook_syntax(module_name)
-            if not syntax_check['ok']:
-                self.console.print(f"[red]❌ {syntax_check['error']}[/red]")
-                return 1
-
-        # Export to package
-        if not skip_export:
-            export_result = self.export_module(module_name)
-            if export_result != 0:
-                return 1
-
-        # Run integration tests (after export)
-        if not skip_tests:
-            integration_result = self._run_integration_tests(module_name, verbose=False)
-            if integration_result['failed'] > 0:
-                return 1
+        if self._run_completion_gates(module_name, module_num, skip_tests, skip_export, verbose=False) != 0:
+            return 1
 
         # Update progress
-        progress = self.get_progress_data()
-        self.update_progress(module_num, module_name)
-
-        return 0
+        return 0 if self.update_progress(module_num, module_name) else 1
 
     def _trigger_submission(self):
         """Offer to sync progress after a module completes.
@@ -1261,86 +1279,21 @@ class ModuleWorkflowCommand(BaseCommand):
         )
 
 
-    def run_module_tests(self, module_name: str, verbose: bool = True) -> int:
-        """
-        Run comprehensive tests for a module:
-        1. Inline unit tests (from the student's notebook in modules/XX_modulename/)
-        2. Progressive integration tests (from tests/XX_modulename/test_XX_modulename_progressive.py)
-        """
-        from rich.table import Table
-        from rich import box
-
-        project_root = Path.cwd()
-        total_passed = 0
-        total_failed = 0
-
-        # Phase 1: Run inline unit tests
-        if verbose:
-            self.console.print("[bold cyan]Phase 1: Unit Tests[/bold cyan] [dim](inline tests from module)[/dim]")
-            self.console.print()
-
-        unit_result = self._run_inline_unit_tests(module_name, verbose)
-        total_passed += unit_result['passed']
-        total_failed += unit_result['failed']
-
-        if unit_result['failed'] > 0:
-            self.console.print(f"\n[red]❌ Unit tests failed ({unit_result['failed']} failures)[/red]")
-            self.console.print()
-            return 1
-
-        if verbose and unit_result['passed'] > 0:
-            self.console.print(f"[green]✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed[/green]")
-            self.console.print()
-
-        # Phase 2: Run integration tests
-        if verbose:
-            self.console.print("[bold cyan]Phase 2: Integration Tests[/bold cyan] [dim](progressive integration)[/dim]")
-            self.console.print()
-
-        integration_result = self._run_integration_tests(module_name, verbose)
-        total_passed += integration_result['passed']
-        total_failed += integration_result['failed']
-
-        if integration_result['failed'] > 0:
-            self.console.print(f"\n[red]❌ Integration tests failed ({integration_result['failed']} failures)[/red]")
-            self.console.print()
-            return 1
-
-        if verbose and integration_result['passed'] > 0:
-            self.console.print(f"[green]✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed[/green]")
-            self.console.print()
-
-        # Summary panel
-        if verbose and total_passed > 0:
-            self.console.print(Panel(
-                f"[bold green]✅ All tests passed ({total_passed}/{total_passed})[/bold green]\n\n"
-                f"Unit tests: {unit_result['passed']}  •  Integration tests: {integration_result['passed']}",
-                title="Test Results",
-                border_style="green",
-                box=box.ROUNDED
-            ))
-            self.console.print()
-
-        return 0
-
-    def _run_inline_unit_tests(self, module_name: str, verbose: bool) -> Dict[str, int]:
+    def _run_inline_unit_tests(self, module_name: str, verbose: bool,
+                               snapshot: Optional[NotebookSnapshot] = None) -> Dict[str, Any]:
         """Run the inline unit tests in the student's notebook and parse the output.
 
         Only the working notebook in modules/ is certified (#2117). There is
         deliberately no fallback to the reference in src/: with the notebook
         missing, a fallback would pass on the instructor's code and mark the
-        module complete for work the student never did.
+        module complete for work the student never did. Given a snapshot, its
+        code is what runs; otherwise the notebook is read from disk.
         """
         project_root = self.config.project_root
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_path = project_root / "modules" / module_name / f"{short_name}.ipynb"
+        notebook_path = student_notebook_path(project_root, module_name)
 
-        if not notebook_path.exists():
-            module_num = module_name.split("_", 1)[0]
-            error = (
-                f"Notebook not found: modules/{module_name}/{short_name}.ipynb "
-                f"(run: tito module start {module_num})"
-            )
+        if snapshot is None and not notebook_path.exists():
+            error = self._unreadable_notebook_error(module_name)
             if verbose:
                 self.console.print(f"   [red]❌ {error}[/red]")
             return {
@@ -1350,10 +1303,10 @@ class ModuleWorkflowCommand(BaseCommand):
                 'returncode': 1,
             }
 
-        contract = self._notebook_contract(module_name)
+        contract = self._notebook_contract(module_name, snapshot)
         if not contract["ok"]:
             if verbose:
-                self.console.print(f"[red]❌ {contract['error']}[/red]")
+                self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
             return {'passed': 0, 'failed': 1,
                     'tests': [{'name': 'notebook_contract', 'passed': False, 'error': contract['error']}],
                     'returncode': 1}
@@ -1366,64 +1319,47 @@ class ModuleWorkflowCommand(BaseCommand):
             env['PYTHONPATH'] = f"{project_root}{os.pathsep}{pythonpath}"
         else:
             env['PYTHONPATH'] = str(project_root)
+        # The parent decodes the runner's output as UTF-8 (✅/❌ markers, student text).
+        env['PYTHONIOENCODING'] = 'utf-8'
 
-        runner = """
-import json, sys
-from pathlib import Path
-p = Path(sys.argv[1])
-expected = set(json.loads(sys.argv[2]))
-seen = set()
-nb = json.loads(p.read_text(encoding='utf-8'))
-code = '\\n'.join(''.join(c['source']) for c in nb['cells'] if c['cell_type'] == 'code')
-def record_test(frame, event, arg):
-    if event == 'call' and frame.f_code.co_filename == str(p):
-        seen.add(frame.f_code.co_name)
-sys.setprofile(record_test)
-try:
-    exec(compile(code, str(p), 'exec'), {'__name__': '__main__'})
-finally:
-    sys.setprofile(None)
-missing = expected - seen
-if missing:
-    raise RuntimeError('Required inline tests did not run: ' + ', '.join(sorted(missing)))
-"""
         import json
-        cmd = [sys.executable, "-c", runner, str(notebook_path.absolute()), json.dumps(contract["tests"])]
-
-        # Bound notebook execution just as the standalone module-test command did.
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                cwd=project_root,
-                env=env,
-                timeout=300,
-            )
-        except subprocess.TimeoutExpired:
-            error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
-            if verbose:
-                self.console.print(f"[red]❌ {error}[/red]")
-            return {'passed': 0, 'failed': 1,
-                    'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
-                    'returncode': 1}
-
-        # Parse output to extract individual test results
-        tests_run = self._parse_test_output(result.stdout, result.stderr, result.returncode)
+        import tempfile
+        # The runner (tito/core/notebook_runner.py) runs the notebook's code, sent
+        # on stdin, and writes its verdict to a file of its own (see its docstring).
+        with tempfile.TemporaryDirectory(prefix="tito-verdict-") as verdict_dir:
+            verdict_file = Path(verdict_dir) / "verdict.json"
+            cmd = [sys.executable, notebook_runner.__file__,
+                   str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
+            # Student code can loop forever, so this is bounded by the same
+            # configurable TEST budget as the integration tests below.
+            try:
+                result = subprocess.run(
+                    cmd,
+                    input=contract["code"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=project_root,
+                    env=env,
+                    timeout=timeouts.TEST,
+                )
+            except subprocess.TimeoutExpired:
+                error = (f"Notebook tests did not finish within {timeouts.TEST}s and were stopped. "
+                         "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
+                if verbose:
+                    self.console.print(f"[red]❌ {error}[/red]")
+                return {'passed': 0, 'failed': 1,
+                        'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
+                        'returncode': 1}
+            try:
+                verdict = json.loads(verdict_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                verdict = None  # the process died before writing one (os._exit, a crash)
+        tests_run = self._inline_test_results(result, verdict)
 
         if verbose:
-            for test in tests_run:
-                icon = "✅" if test['passed'] else "❌"
-                color = "green" if test['passed'] else "red"
-                self.console.print(f"   [{color}]{icon} {test['name']}[/{color}]")
-                if not test['passed'] and test.get('error'):
-                    # Show error on next line with indentation
-                    error_lines = test['error'].split('\n')
-                    for error_line in error_lines[:3]:  # Show first 3 lines of error
-                        if error_line.strip():
-                            self.console.print(f"      [dim red]{error_line.strip()}[/dim red]")
+            self._print_test_results(tests_run)
 
         passed = sum(1 for t in tests_run if t['passed'])
         failed = sum(1 for t in tests_run if not t['passed'])
@@ -1432,10 +1368,10 @@ if missing:
             'passed': passed,
             'failed': failed,
             'tests': tests_run,
-            'returncode': result.returncode
+            'returncode': 0 if failed == 0 else (result.returncode or 1),  # os._exit(0) is still a failure
         }
 
-    def _run_integration_tests(self, module_name: str, verbose: bool) -> Dict[str, int]:
+    def _run_integration_tests(self, module_name: str, verbose: bool) -> Dict[str, Any]:
         """Run progressive integration tests using pytest."""
         project_root = self.config.project_root
 
@@ -1472,25 +1408,33 @@ if missing:
         if module_num.isdigit():
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_num))
 
-        # Run pytest with verbose output
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                *[str(f) for f in integration_test_targets],
-                "-v",
-                "--tb=short",
-                "-o",
-                "addopts=",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=project_root,
-            env=env,
-        )
+        # Run pytest with verbose output. A student's own code can loop forever,
+        # so this is bounded instead of freezing `tito module complete`.
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    *[str(f) for f in integration_test_targets],
+                    "-v",
+                    "--tb=short",
+                    "-o",
+                    "addopts=",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=project_root,
+                env=env,
+                timeout=timeouts.TEST,
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(
+                [], 124, "",
+                f"Tests did not finish within {timeouts.TEST}s and were stopped. "
+                "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
 
         # Parse pytest output
         tests_run = self._parse_pytest_output(result.stdout, result.stderr)
@@ -1512,16 +1456,7 @@ if missing:
             })
 
         if verbose:
-            for test in tests_run:
-                icon = "✅" if test['passed'] else "❌"
-                color = "green" if test['passed'] else "red"
-                self.console.print(f"   [{color}]{icon} {test['name']}[/{color}]")
-                if not test['passed'] and test.get('error'):
-                    # Show error on next line with indentation
-                    error_lines = test['error'].split('\n')
-                    for error_line in error_lines[:3]:  # Show first 3 lines of error
-                        if error_line.strip():
-                            self.console.print(f"      [dim red]{error_line.strip()}[/dim red]")
+            self._print_test_results(tests_run)
 
         passed = sum(1 for t in tests_run if t['passed'])
         failed = sum(1 for t in tests_run if not t['passed'])
@@ -1533,69 +1468,46 @@ if missing:
             'returncode': result.returncode
         }
 
-    def _parse_test_output(self, stdout: str, stderr: str, returncode: int) -> list:
+    def _print_test_results(self, tests: list) -> None:
+        """One line per test; a failure's first three error lines go underneath.
+
+        Test names and errors come from the student's code, so they are escaped:
+        Rich would otherwise eat text such as `x[index]` as markup.
         """
-        Parse inline test output to extract individual test results.
-        Looks for patterns like:
-        - ✅ test_function_name
-        - ❌ test_function_name: AssertionError
+        for test in tests:
+            icon, color = ("✅", "green") if test['passed'] else ("❌", "red")
+            self.console.print(f"   [{color}]{icon} {escape(test['name'])}[/{color}]")
+            if not test['passed'] and test.get('error'):
+                for error_line in test['error'].split('\n')[:3]:
+                    if error_line.strip():
+                        self.console.print(f"      [dim red]{escape(error_line.strip())}[/dim red]")
+
+    def _inline_test_results(self, result, verdict: Optional[dict]) -> list:
+        """The notebook's test results, for counting and display.
+
+        Only the runner's verdict file certifies the module. The ✅ lines the
+        tests print on stdout are listed as passed, for display; stdout is never
+        read for failures, because the notebook can print anything there (even
+        TinyTorch's own "❌ ..." error messages in a handled exception).
         """
+        if not isinstance(verdict, dict):
+            verdict = None  # not something the runner writes
         tests = []
-        lines = stdout.split('\n')
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if line.startswith('✅'):
+                tests.append({'name': line[1:].split(':', 1)[0].strip(), 'passed': True, 'error': None})
 
-        for line in lines:
-            line_stripped = line.strip()
-            # Look for test result markers
-            if line_stripped.startswith('✅') or line_stripped.startswith('❌'):
-                passed = line_stripped.startswith('✅')
-                # Extract test name and error
-                if ':' in line_stripped:
-                    parts = line_stripped.split(':', 1)
-                    name = parts[0][2:].strip()  # Remove emoji
-                    error = parts[1].strip() if len(parts) > 1 else None
-                else:
-                    name = line_stripped[2:].strip()  # Remove emoji
-                    error = None
-
-                tests.append({
-                    'name': name,
-                    'passed': passed,
-                    'error': error
-                })
-
-        # A crash after some tests printed ✅ still fails the run.
-        if tests and returncode != 0:
-            error_msg = stderr.strip() if stderr.strip() else stdout.strip()
-            tests.append({
-                'name': 'module_execution',
-                'passed': False,
-                'error': '\n'.join(error_msg.split('\n')[-3:]) if error_msg else "Test execution failed",
-            })
-
-        # If no explicit test markers found, infer from return code
-        if not tests:
-            if returncode == 0:
-                # Tests passed (or no tests)
-                if stdout.strip() or stderr.strip():
-                    tests.append({
-                        'name': 'module_execution',
-                        'passed': True,
-                        'error': None
-                    })
-            else:
-                # Tests failed
-                # Try to extract error from stderr or stdout
-                error_msg = stderr.strip() if stderr.strip() else stdout.strip()
-                # Get just the first few lines of error
-                error_lines = error_msg.split('\n')
-                concise_error = '\n'.join(error_lines[:5]) if error_lines else "Test execution failed"
-
-                tests.append({
-                    'name': 'module_execution',
-                    'passed': False,
-                    'error': concise_error
-                })
-
+        if result.returncode == 0 and verdict is not None and verdict.get("ok") is True:
+            return tests or [{'name': 'notebook', 'passed': True, 'error': None}]
+        if verdict and not verdict.get("ok"):
+            tests.append({'name': verdict.get("test") or "notebook code", 'passed': False,
+                          'error': verdict.get("error") or "failed"})
+        else:  # no verdict: the process ended before the runner could check the tests
+            last_lines = "\n".join(result.stderr.strip().splitlines()[-3:])
+            tests.append({'name': 'notebook code', 'passed': False,
+                          'error': f"the notebook stopped before its tests were checked "
+                                   f"(exit code {result.returncode})" + (f"\n{last_lines}" if last_lines else "")})
         return tests
 
     def _parse_pytest_output(self, stdout: str, stderr: str) -> list:
@@ -1664,38 +1576,34 @@ if missing:
 
         return "Test failed (see output for details)"
 
-    def _check_notebook_syntax(self, module_name: str) -> dict:
+    def _check_notebook_syntax(self, module_name: str,
+                               snapshot: Optional[NotebookSnapshot] = None) -> dict:
         """Compile each code cell of the student notebook to catch syntax errors
         before export. Export runs nbdev on the notebook without executing it,
         so when unit tests are skipped a SyntaxError in the notebook would
         otherwise slip silently into a broken package.
 
         Returns ``{'ok': bool, 'error': Optional[str]}``. A missing notebook is
-        not an error; some flows have nothing to check yet.
+        not an error; some flows have nothing to check yet. Given a snapshot,
+        its cells are checked instead of the file on disk.
         """
         import json
 
-        short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
-        notebook_path = self.config.project_root / "modules" / module_name / f"{short_name}.ipynb"
-        if not notebook_path.exists():
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        if snapshot is not None:
+            nb = snapshot.notebook
+        elif not notebook_path.exists():
             return {'ok': True, 'error': None}
-        try:
-            nb = json.loads(notebook_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as e:
-            return {'ok': False, 'error': f"Could not read {notebook_path.name}: {e}"}
+        else:
+            try:
+                nb = json.loads(notebook_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError) as e:
+                return {'ok': False, 'error': f"Could not read {notebook_path.name}: {e}"}
 
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
                 continue
-            source = cell.get("source", "")
-            if isinstance(source, list):
-                source = "".join(source)
-            # Drop IPython magics and shell escapes, which are not valid Python
-            # and would otherwise raise a spurious SyntaxError.
-            code = "\n".join(
-                ln for ln in source.splitlines()
-                if not ln.lstrip().startswith(("%", "!"))
-            )
+            code = cell_as_python(cell_source(cell))
             if not code.strip():
                 continue
             try:
@@ -1710,26 +1618,23 @@ if missing:
                 }
         return {'ok': True, 'error': None}
 
-    def _notebook_contract(self, module_name: str) -> dict:
+    def _notebook_contract(self, module_name: str,
+                           snapshot: Optional[NotebookSnapshot] = None) -> dict:
         """Check identity and required tests against the canonical module source.
 
         Reject missing tests and mismatched exports before executing student code.
+        Given a snapshot, its cells are checked instead of the file on disk.
         """
-        import ast
         import json
         import re
 
         root = self.config.project_root
-        short_name = module_name.split("_", 1)[-1]
-        notebook_path = root / "modules" / module_name / f"{short_name}.ipynb"
+        notebook_path = student_notebook_path(root, module_name)
         source_path = root / "src" / module_name / f"{module_name}.py"
         try:
             reference = source_path.read_text(encoding="utf-8")
-            notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
-            code = "\n".join(
-                "".join(cell["source"]) for cell in notebook["cells"]
-                if cell["cell_type"] == "code"
-            )
+            notebook = snapshot.notebook if snapshot else json.loads(notebook_path.read_text(encoding="utf-8"))
+            code = notebook_code(notebook)
             directive = r"^#\|\s*default_exp\s+([\w.]+)\s*$"
             targets = re.findall(directive, reference, re.M)
             if len(targets) != 1 or not all(part.isidentifier() for part in targets[0].split(".")):
@@ -1741,12 +1646,14 @@ if missing:
                 if explicit_target != target:
                     raise ValueError(f"Notebook export target must be {target}, not {explicit_target}")
             expected_tests = {
-                node.name for node in ast.parse(reference).body
+                node.name for node in ast.parse(reference, filename=str(source_path)).body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and (node.name.startswith("test_unit_") or node.name == "test_module")
             }
             definitions = {
-                node.name for node in ast.parse(code).body
+                # A label, not the real path: given a file that exists, CPython
+                # quotes the "offending line" from disk, i.e. raw notebook JSON.
+                node.name for node in ast.parse(code, filename=f"<{notebook_path.name}>").body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             }
             if not expected_tests or "test_module" not in expected_tests:
@@ -1754,25 +1661,60 @@ if missing:
             missing = expected_tests - definitions
             if missing:
                 raise ValueError("Notebook is missing required tests: " + ", ".join(sorted(missing)))
-            return {"ok": True, "target": target, "tests": sorted(expected_tests), "error": None}
-        except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
+            return {"ok": True, "target": target, "tests": sorted(expected_tests),
+                    "code": code, "error": None}
+        except SyntaxError as error:
+            bad_line = (error.text or "").strip()
+            where = f" ({error.msg})" + (f" at `{bad_line}`" if bad_line else "")
+            if error.filename == str(source_path):
+                # The course's own source is broken: not the student's mistake.
+                return {"ok": False, "error": (
+                    f"The course source src/{module_name}/{source_path.name} has a syntax error{where}. "
+                    "This is a TinyTorch problem, not your code; please report it."
+                )}
+            # The student's code doesn't parse; the locked cells are probably fine.
+            return {"ok": False, "error": (
+                f"Your notebook {notebook_path.name} has a Python syntax error{where}. "
+                "Fix it and run the command again."
+            )}
+        except (OSError, ValueError, KeyError, TypeError) as error:
             return {"ok": False, "error": f"Cannot certify {notebook_path.name}: {error}. Restore the module's header and locked test cells."}
 
-    def export_module(self, module_name: str) -> int:
-        """Validate a fresh export before replacing the student's package file."""
-        import ast
+    def _unreadable_notebook_error(self, module_name: str) -> str:
+        """Why a module's notebook can't be checked: it is missing, or not a notebook tito can read."""
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        module_num = module_name.split("_", 1)[0]
+        if notebook_path.exists():
+            return (f"Cannot read modules/{module_name}/{notebook_path.name}: it is not a valid "
+                    f"notebook file (run: tito module reset {module_num} to rebuild it; "
+                    "your current file is kept as a backup)")
+        return (f"Notebook not found: modules/{module_name}/{notebook_path.name} "
+                f"(run: tito module start {module_num})")
+
+    def export_module(self, module_name: str, snapshot: Optional[NotebookSnapshot] = None) -> int:
+        """Validate a fresh export before replacing the student's package file.
+
+        What is exported is one snapshot of the notebook (read here unless the
+        caller passes the one it already tested), never the file Jupyter may be
+        saving meanwhile; the export record gets that snapshot's fingerprint.
+        """
         import tempfile
         from pathlib import Path
 
-        contract = self._notebook_contract(module_name)
+        root = self.config.project_root
+        notebook_path = student_notebook_path(root, module_name)
+        if snapshot is None:
+            snapshot = NotebookSnapshot.read(notebook_path)
+        if snapshot is None:
+            self.console.print(f"[red]❌ {escape(self._unreadable_notebook_error(module_name))}[/red]")
+            return 1
+        contract = self._notebook_contract(module_name, snapshot)
         if not contract["ok"]:
-            self.console.print(f"[red]❌ {contract['error']}[/red]")
+            self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
             return 1
         target = contract["target"]
-        root = self.config.project_root
-        short_name = module_name.split("_", 1)[-1]
-        notebook_path = root / "modules" / module_name / f"{short_name}.ipynb"
-        relative_target = Path(*target.split(".")).with_suffix(".py")
+        from ..export_utils import export_file_path
+        relative_target = export_file_path(target, Path())
         destination = root / "tinytorch" / relative_target
         try:
             from nbdev.export import nb_export
@@ -1782,8 +1724,19 @@ if missing:
             # prevents a previous export from masquerading as this notebook's work.
             # Use dir=root to prevent cross-drive ValueError on Windows CI (D: vs C:).
             with tempfile.TemporaryDirectory(dir=root, prefix="tinytorch-export-") as staging:
-                nb_export(notebook_path, lib_path=Path(staging))
-                produced = Path(staging) / relative_target
+                # nbdev reads the snapshot's bytes from a copy in the staging
+                # folder, never the live notebook. The staging folder mirrors
+                # the project (modules/<name>/ beside tinytorch/), so nbdev
+                # writes exactly what it would export directly: the same
+                # "File to edit" line naming the real notebook, and the same
+                # tinytorch.* imports turned relative. Nothing is written
+                # under the project's modules/.
+                staged_notebook = Path(staging) / notebook_path.relative_to(root)
+                staged_notebook.parent.mkdir(parents=True)
+                staged_notebook.write_bytes(snapshot.data)
+                staged_package = Path(staging) / "tinytorch"
+                nb_export(staged_notebook, lib_path=staged_package)
+                produced = staged_package / relative_target
                 if not produced.is_file():
                     raise ValueError(f"No fresh {relative_target} was produced; restore the notebook's #| export cells")
                 content = produced.read_text(encoding="utf-8")
@@ -1797,16 +1750,18 @@ if missing:
                     raise ValueError(f"Fresh export {relative_target} contains no implementation")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 # Stage beside the target for atomic replacement on the same filesystem.
-                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
-                                                 suffix=".py", delete=False) as replacement:
-                    replacement.write(content)
-                    replacement_path = Path(replacement.name)
+                # The path is known before anything is written, so a failed write
+                # or close leaves no partial .py behind.
+                fd, replacement_name = tempfile.mkstemp(dir=destination.parent, suffix=".py")
+                replacement_path = Path(replacement_name)
                 try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as replacement:
+                        replacement.write(content)
                     os.replace(replacement_path, destination)
                 finally:
                     replacement_path.unlink(missing_ok=True)
             try:
-                record_module_export(root, module_name)
+                record_module_export(root, module_name, snapshot.export_fingerprint)
             except OSError as record_error:
                 self.console.print(f"[yellow]⚠️  Could not record export fingerprint: {record_error}[/yellow]")
             self.console.print("[dim]✅ Your code is now part of the tinytorch package![/dim]")
@@ -1819,55 +1774,22 @@ if missing:
             self.console.print(f"[red]❌ Export failed: {error}[/red]")
             return 1
 
+    # Progress: the record itself lives in tito.core.progress, shared by every command.
     def get_progress_data(self) -> dict:
-        """Get current progress data from .tito/progress.json."""
-        tito_dir = self.config.project_root / ".tito"
-        progress_file = tito_dir / "progress.json"
+        """The clean progress record (empty when .tito/progress.json is absent or unusable)."""
+        return read_progress(self.config.project_root)[0]
 
-        try:
-            import json
-            if progress_file.exists():
-                with open(progress_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception:
-            pass
-
-        return {
-            'started_modules': [],
-            'completed_modules': [],
-            'last_worked': None,
-            'last_completed': None,
-            'last_updated': None
-        }
-
-    def save_progress_data(self, progress: dict) -> None:
-        """Save progress data to .tito/progress.json."""
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-        progress_file = tito_dir / "progress.json"
-
-        try:
-            import json
-            from datetime import datetime
-            progress['last_updated'] = datetime.now().isoformat()
-
-            with open(progress_file, 'w', encoding='utf-8') as f:
-                json.dump(progress, f, indent=2)
-        except Exception as e:
-            self.console.print(f"[yellow]⚠️  Could not save progress: {e}[/yellow]")
+    def save_progress_data(self, progress: dict) -> bool:
+        """Save the progress record. Returns False (after saying why) if it couldn't."""
+        return save_progress(self.config.project_root, progress, self.console)
 
     def is_module_started(self, module_number: str) -> bool:
         """Check if a module has been started."""
         progress = self.get_progress_data()
         return module_number in progress.get('started_modules', [])
 
-    def is_module_completed(self, module_number: str) -> bool:
-        """Check if a module has been completed."""
-        progress = self.get_progress_data()
-        return module_number in progress.get('completed_modules', [])
-
-    def mark_module_started(self, module_number: str) -> None:
-        """Mark a module as started."""
+    def mark_module_started(self, module_number: str) -> bool:
+        """Mark a module as started. Returns False if the record couldn't be saved."""
         progress = self.get_progress_data()
 
         if 'started_modules' not in progress:
@@ -1877,7 +1799,7 @@ if missing:
             progress['started_modules'].append(module_number)
 
         progress['last_worked'] = module_number
-        self.save_progress_data(progress)
+        return self.save_progress_data(progress)
 
     def update_last_worked(self, module_number: str) -> None:
         """Update the last worked module."""
@@ -1885,13 +1807,18 @@ if missing:
         progress['last_worked'] = module_number
         self.save_progress_data(progress)
 
+    def _print_next_step(self) -> None:
+        """The shared 'what to do now' hint (status and health give the same one)."""
+        step = next_step(self.config.project_root, self.get_progress_data())
+        self.console.print(f"💡 Next: [bold cyan]{step or 'tito module status'}[/bold cyan]")
+
     def get_last_worked_module(self) -> Optional[str]:
         """Get the last worked module."""
         progress = self.get_progress_data()
         return progress.get('last_worked')
 
-    def update_progress(self, module_number: str, module_name: str) -> None:
-        """Update user progress tracking."""
+    def update_progress(self, module_number: str, module_name: str) -> bool:
+        """Record a module as complete. Returns False if the record couldn't be saved."""
         progress = self.get_progress_data()
 
         # Update completed modules
@@ -1906,9 +1833,11 @@ if missing:
             progress['started_modules'].remove(module_number)
 
         progress['last_completed'] = module_number
-        self.save_progress_data(progress)
+        if not self.save_progress_data(progress):
+            return False
 
         self.console.print(f"📈 Progress updated: {len(progress['completed_modules'])} modules completed")
+        return True
 
     def show_next_steps(self, completed_module: str) -> None:
         """Show next steps after completing a module."""
@@ -2018,8 +1947,7 @@ if missing:
         project_root = self.config.project_root
 
         if notebook:
-            slug = folder.split("_", 1)[1] if "_" in folder else folder
-            target = project_root / "modules" / folder / f"{slug}.ipynb"
+            target = student_notebook_path(project_root, folder)
         elif source:
             target = project_root / "src" / folder / f"{folder}.py"
         elif guide:
@@ -2059,6 +1987,7 @@ if missing:
                 title="📋 Module Status", border_style="yellow"
             ))
             return 1
+        total_modules = len(curriculum_mapping())  # the whole course, even if a src/ folder is missing
         completed_count = len(completed)
         progress_percent = int((completed_count / total_modules) * 100)
 
@@ -2111,35 +2040,38 @@ if missing:
         status_table.add_column("Status", width=12, justify="center")
         status_table.add_column("Next Action", style="dim", width=30)
 
-        # Add rows for each module (show all modules - no collapsing)
-        for num, name in sorted(module_mapping.items()):
-            module_num = int(num)
-
-            # Determine status
-            if num in completed:
+        # One row per curriculum module, even one whose src/ folder is missing.
+        for num, name in sorted(curriculum_mapping().items()):
+            # Determine status. A gap before a module locks it even if it was
+            # started: complete would refuse it (see missing_prerequisites).
+            missing = missing_prerequisites(num, completed)
+            if num not in module_mapping:  # src/ folder gone: the footer says how to restore it
+                status = "❌ No source"
+                status_style = "red"
+                next_action = f"restore src/{name}"
+            elif num in completed:
                 status = "✅ Done"
                 status_style = "green"
                 next_action = "─"
+            elif missing:
+                status = "🔒 Locked"
+                status_style = "dim"
+                next_action = f"Complete module {missing[0]} first"
             elif num in started:
                 if num == last_worked:
                     status = "🚀 Working"
                     status_style = "yellow bold"
-                    next_action = f"tito module complete {num}"
+                    # The first step only (the column is narrow): start recreates a lost notebook.
+                    notebook = student_notebook_path(self.config.project_root, name)
+                    next_action = f"tito module {'complete' if notebook.exists() else 'start'} {num}"
                 else:
                     status = "💻 Started"
                     status_style = "cyan"
                     next_action = f"tito module resume {num}"
             else:
-                # Check if previous module is completed
-                prev_num = f"{int(num) - 1:02d}"
-                if prev_num in completed or int(num) == 1:
-                    status = "⏳ Ready"
-                    status_style = "dim"
-                    next_action = f"tito module start {num}"
-                else:
-                    status = "🔒 Locked"
-                    status_style = "dim"
-                    next_action = f"Complete module {prev_num} first"
+                status = "⏳ Ready"
+                status_style = "dim"
+                next_action = f"tito module start {num}"
 
             status_table.add_row(
                 num,
@@ -2166,16 +2098,10 @@ if missing:
                         self.console.print(f"  [yellow]🎯 {milestone_id} - {milestone_name} [Ready to run][/yellow]")
                 self.console.print()
 
-        # Next steps
-        if last_worked:
-            if last_worked not in completed:
-                self.console.print(f"💡 Next: [bold cyan]tito module complete {last_worked}[/bold cyan]")
-            else:
-                next_num = f"{int(last_worked) + 1:02d}"
-                if next_num in module_mapping:
-                    self.console.print(f"💡 Next: [bold cyan]tito module start {next_num}[/bold cyan]")
-        else:
-            self.console.print("💡 Next: [bold cyan]tito module start 01[/bold cyan]")
+        if missing_sources := missing_module_sources(self.config.project_root):  # nothing works until they're back
+            self.console.print(f"💡 Next: restore the missing source folders: {restore_sources_hint(missing_sources)}")
+        elif step := next_step(self.config.project_root, self.get_progress_data()):
+            self.console.print(f"💡 Next: [bold cyan]{step}[/bold cyan]")
 
         return 0
 
@@ -2187,7 +2113,7 @@ if missing:
         prerequisites.
         """
         import json
-        from ..milestone import MILESTONE_SCRIPTS, _module_progress_to_int, _required_modules_for
+        from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
         # Check which milestones have been run successfully.
         milestones_file = self.config.project_root / ".tito" / "milestones.json"
@@ -2200,11 +2126,7 @@ if missing:
             except Exception:
                 pass
 
-        completed_set = {
-            module_num
-            for module_num in (_module_progress_to_int(m) for m in completed_modules)
-            if module_num is not None
-        }
+        completed_set = {int(mid) for mid in completed_modules}  # ids from the clean record
 
         result = []
         for mid, milestone in sorted(MILESTONE_SCRIPTS.items()):
@@ -2225,6 +2147,15 @@ if missing:
         """Execute the module workflow command."""
         # Handle subcommands
         if hasattr(args, 'module_command') and args.module_command:
+            # These build from src/; with a module's source gone they would skip it
+            # or report success for it, so stop and say what is missing.
+            if args.module_command in ('start', 'resume', 'complete', 'test'):
+                missing = missing_module_sources(self.config.project_root)
+                if missing:
+                    self.console.print("[red]❌ Module source folder(s) missing: "
+                                       f"{', '.join('src/' + m for m in missing)}[/red]")
+                    self.console.print(f"💡 Restore them: {restore_sources_hint(missing)}, then run this again.")
+                    return 1
             if args.module_command == 'start':
                 return self.start_module(
                     args.module_number,
@@ -2275,7 +2206,7 @@ if missing:
             "  [bold green]tito module view 01[/bold green]      - Open Module 01 notebook\n"
             "  [bold green]tito module resume 01[/bold green]    - Resume working on Module 01 (continue)\n"
             "  [bold green]tito module complete 01[/bold green]  - Complete Module 01 (test + export)\n"
-            "  [bold yellow]tito module reset 01[/bold yellow]    - Reset Module 01 to clean state (with backup)\n\n"
+            "  [bold yellow]tito module reset 01[/bold yellow]    - Reset Module 01 to clean state (keeps a backup copy)\n\n"
             "[bold]Smart Defaults:[/bold]\n"
             "  [bold]tito module resume[/bold]        - Resume last worked module\n"
             "  [bold]tito module complete[/bold]      - Complete current module\n"
@@ -2301,56 +2232,27 @@ if missing:
     def _check_milestone_unlocks(self, module_name: str) -> None:
         """Show newly runnable milestones after completing a module."""
         try:
-            import json
-            from datetime import datetime
             from rich import box
-            from ..milestone import MILESTONE_SCRIPTS, _module_progress_to_int, _required_modules_for
+            from ...core import milestone_tracker
+            from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
-            progress = self.get_progress_data()
-            completed = {
-                module_num
-                for module_num in (_module_progress_to_int(m) for m in progress.get("completed_modules", []))
-                if module_num is not None
-            }
-
-            milestones_file = self.config.project_root / ".tito" / "milestones.json"
-            milestones_file.parent.mkdir(parents=True, exist_ok=True)
-            if milestones_file.exists():
-                try:
-                    with open(milestones_file, 'r', encoding='utf-8') as f:
-                        milestone_progress = json.load(f)
-                except Exception:
-                    milestone_progress = {}
-            else:
-                milestone_progress = {}
-
-            unlocked = set(milestone_progress.get("unlocked_milestones", []))
-            completed_milestones = set(milestone_progress.get("completed_milestones", []))
-            newly_unlocked = []
-
-            for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items()):
-                if milestone_id in unlocked or milestone_id in completed_milestones:
-                    continue
-                required = set(_required_modules_for(milestone))
-                if required.issubset(completed):
-                    unlocked.add(milestone_id)
-                    newly_unlocked.append((milestone_id, milestone))
-
-            if not newly_unlocked:
+            completed = {int(mid) for mid in self.get_progress_data()["completed_modules"]}
+            runnable = [
+                milestone_id for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items())
+                if set(_required_modules_for(milestone)).issubset(completed)
+            ]
+            # Locked, atomic, and keeps a damaged ledger aside (milestone_tracker).
+            result = milestone_tracker.record_unlocks(self.config.project_root / ".tito", runnable)
+            if not result["saved"]:
+                self.console.print()
+                self.console.print(
+                    "[yellow]Note: tito could not update .tito/milestones.json (see the message "
+                    "above), so newly unlocked milestones were not recorded. Your module "
+                    "completion is saved.[/yellow]")
                 return
 
-            milestone_progress["unlocked_milestones"] = sorted(unlocked)
-            milestone_progress["completed_milestones"] = sorted(completed_milestones)
-            milestone_progress.setdefault("unlock_dates", {})
-            for milestone_id, _ in newly_unlocked:
-                milestone_progress["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_progress["total_unlocked"] = len(unlocked)
-            milestone_progress.setdefault("achievements", [])
-
-            with open(milestones_file, 'w', encoding='utf-8') as f:
-                json.dump(milestone_progress, f, indent=2)
-
-            for milestone_id, milestone in newly_unlocked:
+            for milestone_id in result["newly_unlocked"]:
+                milestone = MILESTONE_SCRIPTS[milestone_id]
                 self.console.print()
                 self.console.print(Panel.fit(
                     f"[bold green]Milestone ready to run[/bold green]\n\n"

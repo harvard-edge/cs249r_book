@@ -1241,7 +1241,7 @@ def test_unnumbered_chapter_preserves_objects_and_numbered_chapter_resets_them(t
         r"\documentclass{scrbook}" "\n"
         r"\usepackage{longtable}" "\n"
         r"\newcounter{algorithm}[chapter]\newcounter{codelisting}[chapter]" "\n"
-        + r"\input{" + str(helper) + "}\n"
+        + r"\input{" + helper.as_posix() + "}\n"
         + r"\begin{document}\chapter{First}" "\n"
     )
     for counter, value in counts.items():

@@ -43,7 +43,14 @@ __all__ = [
 
 
 class DistributedResult(SolverResult):
-    """Result from DistributedModel: fleet-wide training performance."""
+    """Training time and useful throughput for the submitted global batch.
+
+    ``node_profile`` describes one model-parallel replica running the largest
+    local batch. ``effective_throughput`` is global samples per elapsed second.
+    ``scaling_efficiency`` divides it by the aggregate rate all DP replicas
+    would sustain at that local rate. Multiplying it by ``node_profile.mfu``
+    gives fleet-wide useful FLOPs utilization.
+    """
 
     __module__ = "mlsysim.engine.results"
 
@@ -61,15 +68,20 @@ class DistributedResult(SolverResult):
 
 
 class CheckpointResult(SolverResult):
-    """Result from CheckpointModel: IOPS and MFU penalty modeling."""
+    """Storage and synchronous stall cost for one checkpoint from CheckpointModel."""
 
     __module__ = "mlsysim.engine.results"
 
     checkpoint_size: Quantity
+    """GB of persistent model and optimizer state in one checkpoint across all writers."""
     write_time_seconds: Quantity
+    """Seconds spent synchronously writing one checkpoint at the effective aggregate bandwidth."""
     max_bandwidth_required: Quantity
+    """Per-writer storage bandwidth in GB/s before applying the aggregate filesystem limit."""
     storage_bottleneck: bool
+    """True when one synchronous write lasts more than one minute."""
     mfu_penalty_pct: float
+    """Fraction of one checkpoint interval spent writing. Can exceed one when a write overruns the interval. A nonpositive interval yields one."""
 
     @property
     def write_time(self) -> Quantity:
@@ -82,18 +94,13 @@ class CheckpointResult(SolverResult):
 
         Notes
         -----
-        Equation: write_time = write_time_seconds, with no arithmetic or unit conversion.
-
-        Assumptions: The producing solver supplied write_time_seconds as a time, energy, or
-        memory quantity appropriate to this result.
-
-        Excludes: Re-evaluation of the model and any new feasibility or unit-dimension
-        check. The original quantity and its unit are returned unchanged.
+        Equation: ``write_time = write_time_seconds``.
+        Assumptions: CheckpointModel records the duration of one synchronous write.
+        Excludes: restore time and time between checkpoints.
 
         References
         ----------
-        Derivation: This compatibility property returns the existing write_time_seconds
-        field directly; its value is defined by that field rather than a separate formula.
+        Implementation reference: ``mlsysim.engine.solvers.training.CheckpointModel.solve``
 
         Examples
         --------

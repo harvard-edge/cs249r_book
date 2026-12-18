@@ -4,10 +4,10 @@ from pathlib import Path
 import json
 
 def calculate():
-    x = [Decimal('0.31'), Decimal('-0.52')]
-    w = [Decimal('0.42'), Decimal('0.24')]
+    x = [Decimal('1.51'), Decimal('-0.52')]
+    w = [Decimal('1.02'), Decimal('0.24')]
     sx = sw = Decimal('0.1')
-    sy = Decimal('0.01')
+    sy = Decimal('0.03')
     quantize = lambda a, s: [int((v/s).quantize(Decimal(1), rounding=ROUND_HALF_UP)) for v in a]
     qx, qw = quantize(x, sx), quantize(w, sw)
     products = [a*b for a,b in zip(qx,qw)]

@@ -248,9 +248,9 @@ uv build
 - [x] All MLPerf EDU GitHub workflows contain no retired workload assertions.
 - [x] Wheel includes registry, dataset, and twelve-case draft evidence resources.
 - [x] Wheel installs and runs outside the checkout with unlocked dependencies
-  under every declared Python version: 3.10, 3.11, and 3.12.
+  under every declared Python version: 3.11 and 3.12.
 - [x] CI repeats the clean-wheel list, evidence-audit, stable-cache, and CPU
-  workload checks across Python 3.10, 3.11, and 3.12.
+  workload checks across Python 3.11 and 3.12.
 - [x] Installed CLI can list, audit, run a smoke path, report, and verify a package.
 - [x] Quarto site renders and internal links pass.
 - [x] Paper builds without missing references, placeholders, or layout overflows.

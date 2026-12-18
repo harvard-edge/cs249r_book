@@ -130,3 +130,24 @@ def test_bundled_version_formula_is_unchanged(tmp_path):
     write_registry(ext, entry)
     html, _ = render(source)
     assert '0.3.0-' + entry['runtime_sha1'][:12] + '-' + entry['bundle_sha1'][:12] in module_url(html)
+
+
+@pytest.mark.parametrize("stale", ["fig-cache", "fig-next"])
+def test_chapter_cache_checks_each_lesson_digest(tmp_path, stale):
+    ext, source, entry = fixture(tmp_path)
+    body = source.read_text()
+    second = body[body.index(":::"):].replace("fig-cache", "fig-next")
+    source.write_text(body + "\n" + second)
+    normalized = re.sub(r'\s+data-explore(?:-key)?="[^"]*"', '', source.read_text())
+    digest = sha1(normalized.encode()).hexdigest()
+    registry = {
+        f"vol1:{fig}": dict(entry, figure_id=fig, runtime_sha1=runtime_hash(ext),
+                            source_sha1="0" * 40 if fig == stale else digest)
+        for fig in ("fig-cache", "fig-next")
+    }
+    (ext / "figure-registry.json").write_text(json.dumps(registry))
+    html, warnings = render(source)
+    assert f"stale source mapping for vol1:{stale}" in warnings
+    assert re.findall(r'data-mlsys-explore-key="([^"]+)"', html) == [
+        key for key in registry if key != f"vol1:{stale}"
+    ]

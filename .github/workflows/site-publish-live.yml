@@ -18,7 +18,7 @@ name: '🌐 Landing Site · 🚀 Publish (Live)'
 #   - Manual: workflow_dispatch
 #   - Called by: publish-all-live.yml (orchestrator)
 #
-# Deploys to: gh-pages → mlsysbook.ai/{about,community,newsletter,courses,taxonomy}/
+# Deploys to: gh-pages → mlsysbook.ai/{about,community,newsletter,courses}/
 # Secrets:    BUTTONDOWN_API_KEY, GITHUB_TOKEN
 #
 # Related:
@@ -53,6 +53,7 @@ jobs:
     name: '🌐 Deploy Landing Site'
     needs: [guard]
     runs-on: ubuntu-latest
+    timeout-minutes: 70  # longest successful run 32.9 min over 34 runs (measured 2026-12-05)
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -82,6 +83,8 @@ jobs:
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release  # latest stable Quarto, resolved when the job runs
 
       - name: 📊 Install stats dependencies
         run: pip install -r site/scripts/requirements.txt
@@ -133,10 +136,10 @@ jobs:
 
           BUILD_DIR="${{ github.workspace }}/site/_build"
 
-          # Deploy subsites to their directories
-          for subsite in about community newsletter courses taxonomy; do
+          # The unified build checks taxonomy, but taxonomy-publish-live owns its deployment.
+          for subsite in about community newsletter courses; do
             rm -rf "$subsite"
-            cp -r "$BUILD_DIR/$subsite" .
+            cp -R "$BUILD_DIR/$subsite" .
           done
 
           # Deploy landing page to root (preserve directories managed by other workflows).
@@ -150,8 +153,15 @@ jobs:
             if [[ "$basename" =~ ^(book|vol[1-4]|kits|tinytorch|labs|mlsysim|slides|instructors|interviews|staffml|about|community|newsletter|courses|taxonomy|status)$ ]]; then
               continue
             fi
+            # Old taxonomy pages reference sibling assets. Keep their hash-named
+            # files available until the first isolated taxonomy release.
+            if [[ "$basename" =~ ^(site_libs|assets)$ && -d taxonomy && ! -d taxonomy/site_libs ]]; then
+              mkdir -p "$basename"
+              cp -a "$item/." "$basename/"
+              continue
+            fi
             rm -rf "./$basename"
-            cp -r "$item" .
+            cp -R "$item" .
           done
           touch .nojekyll
 
@@ -179,13 +189,14 @@ jobs:
 
       - name: 📊 Summary
         run: |
-          echo "## 🌐 Landing Site Publish Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Page | URL |" >> $GITHUB_STEP_SUMMARY
-          echo "|------|-----|" >> $GITHUB_STEP_SUMMARY
-          echo "| 🏠 Landing | https://mlsysbook.ai/ |" >> $GITHUB_STEP_SUMMARY
-          echo "| 📋 About | https://mlsysbook.ai/about/ |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🌍 Community | https://mlsysbook.ai/community/ |" >> $GITHUB_STEP_SUMMARY
-          echo "| 📬 Newsletter | https://mlsysbook.ai/newsletter/ |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🎓 Courses | https://mlsysbook.ai/courses/ |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🧭 Taxonomy | https://mlsysbook.ai/taxonomy/ |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🌐 Landing Site Publish Complete"
+            echo ""
+            echo "| Page | URL |"
+            echo "|------|-----|"
+            echo "| 🏠 Landing | https://mlsysbook.ai/ |"
+            echo "| 📋 About | https://mlsysbook.ai/about/ |"
+            echo "| 🌍 Community | https://mlsysbook.ai/community/ |"
+            echo "| 📬 Newsletter | https://mlsysbook.ai/newsletter/ |"
+            echo "| 🎓 Courses | https://mlsysbook.ai/courses/ |"
+          } >> "$GITHUB_STEP_SUMMARY"

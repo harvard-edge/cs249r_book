@@ -1,4 +1,6 @@
-# Tutorial Template — MLSys·im
+---
+title: "Tutorial Template — MLSys·im"
+---
 
 This document defines the canonical structure for all MLSys·im tutorials.
 Every tutorial follows this template exactly. Consistency is pedagogical.

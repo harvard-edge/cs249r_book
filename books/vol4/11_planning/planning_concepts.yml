@@ -17,44 +17,50 @@ concept_map:
     - Time parameterization
     - Nonholonomic base planning
     - Configuration space
+    - Manipulator equation and inverse dynamics
+    - Contracted sampled limits
   claims:
     Trajectory record: The planner hands over an immutable record naming frame, evidence epoch, seam state, parent
       intent-lease digest, and four MCU-clock deadlines in two tiers (high-rate chunk lease, hardware commitment
       cutoff) together with its latched stop.
-    Replacement latency and handoff tail: Replacement latency runs from capture to MCU admission (about 115 ms against
-      a 50 ms renewal and a 60 ms lease), so renewal is sustainable only by overlapping requests and every record
-      must carry its own handoff tail.
+    Replacement latency and handoff tail: Replacement latency runs from capture to admission, while the lease limits the gap
+      between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
     Manipulator Jacobian: Clearance and tool limits live in tool space but drives enforce joint limits, so tool-space
       quantities pass through the configuration-dependent Jacobian, whose weak direction near a singularity demands
       unbounded joint rates unless damped least squares trades accuracy for bounded rates.
-    Kinodynamic feasibility: A collision-free path is executable only if every joint's position, velocity, acceleration,
-      jerk, torque, and current stay within limits along the continuous interpolant, its seams, and its stop, which
-      time parameterization must check.
+    Kinodynamic feasibility: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
+      jerk, torque, and current limits throughout the continuous trajectory, including seams and the terminal
+      stop.
     C2 seam: Splicing chunks that match only position or velocity leaves an acceleration step that reflected inertia
       turns into a torque step, so seams must be C2 and the replacement is planned from the projected seam state.
     Jerk-limited stopping suffix: A stop that keeps acceleration continuous must ramp deceleration up and down,
       so constant-deceleration braking is unexecutable and understates distance, and every admitted trajectory carries
       a jerk-limited S-curve stop.
-    Inevitable collision states: A moving mass enters a state from which every admissible control collides long
-      before contact, so every record names a commitment instant at which its latched stop must begin, and admission
-      closes earlier by the decision-to-onset delay.
+    Inevitable collision states: A moving machine can reach a state where every admissible maneuver leads to collision, so its latched
+      stop must begin by the commitment deadline unless the controller admits a successor before the earlier
+      cutoff for dispatch and actuator response.
     Generators are proposers: Sampling planners, trajectory optimization and MPC, and learned chunks differ in the
       work they do, not in what they must prove, and a solver's deadline, not its convergence, decides admission.
     Future-state conditioning: Because the arm keeps moving during inference, a replacement is planned from the
       state projected to the seam and admitted against the measured state.
-    Model predictive control: Receding-horizon MPC handles constraints explicitly and gains recursive feasibility
-      only through a terminal invariant set, and its solve time against the period decides whether its output can
-      be admitted.
+    Model predictive control: The constrained MPC formulation uses an accurate dynamics model and a terminal invariant set to
+      establish recursive feasibility, and admission also requires the solver to meet its deadline.
     Time parameterization: Phase-plane time parameterization finds the fastest timing of a fixed path under velocity,
       acceleration, and torque bounds, and online generators compute jerk-limited profiles from arbitrary states.
     Nonholonomic base planning: A differential-drive base reaches the same configurations as a holonomic one but
       through a restricted velocity space, so it plans over controls.
     Configuration space: Planning searches the configuration space and its collision-free subset, and collision
       queries dominate a sampling planner's run time.
+    Manipulator equation and inverse dynamics: Joint torques couple through configuration-dependent inertia,
+      Coriolis and centrifugal, gravity, and external-wrench terms, and inverse dynamics evaluates them in O(n)
+      work per sample, so an admission scan of an N-sample candidate costs O(Nn) operations that must fit its
+      latency allowance.
+    Contracted sampled limits: An interpolant that may accelerate within a sample period can exceed the velocity
+      ceiling between two samples that each sit below it, so discrete admission checks test samples against a
+      ceiling contracted by half the acceleration bound times the period, or compute a polynomial's exact
+      interior extrema.
   previews:
     - concept: Stopping envelope
-      owner: 12_enforcement
-    - concept: Kinetic barrier
       owner: 12_enforcement
     - concept: State-matched fallback ladder
       owner: 12_enforcement
@@ -136,14 +142,13 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Replacement latency and handoff tail
-        quote: Replacement latency runs from capture to MCU admission (about 115 ms against a 50 ms renewal and
-          a 60 ms lease), so renewal is sustainable only by overlapping requests and every record must carry
-          its own handoff tail.
+        quote: Replacement latency runs from capture to admission, while the lease limits the gap
+          between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
       - chapter: 01_boundary
         concept: Elementary stopping budget
-        quote: Stopping distance v*tau_delay + v^2/(2*a_brake) must fit the clear distance, where the delay sums
-          observation age, the unexpired chunk lease, a permission tick, a bus cycle, and brake onset, so every
-          millisecond of latency is travel (1.5 mm per ms at the running machine's 1.5 m/s).
+        quote: The elementary stop charges capture-to-dispatch age, the lease from admission, a permission
+          tick, a bus cycle, brake onset, and braking distance. The remaining clearance must cover
+          dispatch-to-admission travel and the other physical allowances.
     - source: Manipulator Jacobian
       predicate: maps tool constraints into joints for
       target:
@@ -160,9 +165,9 @@ concept_map:
           unbounded joint rates unless damped least squares trades accuracy for bounded rates.
       - chapter: 11_planning
         concept: Kinodynamic feasibility
-        quote: A collision-free path is executable only if every joint's position, velocity, acceleration, jerk,
-          torque, and current stay within limits along the continuous interpolant, its seams, and its stop, which
-          time parameterization must check.
+        quote: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
+          jerk, torque, and current limits throughout the continuous trajectory, including seams and the
+          terminal stop.
     - source: Kinodynamic feasibility
       predicate: must respect
       target:
@@ -174,9 +179,9 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Kinodynamic feasibility
-        quote: A collision-free path is executable only if every joint's position, velocity, acceleration, jerk,
-          torque, and current stay within limits along the continuous interpolant, its seams, and its stop, which
-          time parameterization must check.
+        quote: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
+          jerk, torque, and current limits throughout the continuous trajectory, including seams and the
+          terminal stop.
       - chapter: 02_body
         concept: Delivered torque ceiling
         quote: A torque command is a current that winding inductance and voltage headroom pace and the inverter
@@ -203,6 +208,13 @@ concept_map:
           seven priced rows run as a per-tick speed governor.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why might the planner reject an obstacle-free path to the moving mug?'
+      links:
+        - relationship: rel.dynamics.trajectory-feasibility
+          section: sec-planning-kinodynamic-feasibility
+          quote: 'if it asks a joint for more speed, torque, or current slew than the drive can supply.'
+          context: 'Reaching the mug on time may require more joint torque than the drive can deliver.'
     concepts:
     - id: vol4.motion.trajectory
       label: Trajectory
@@ -296,16 +308,15 @@ concept_map:
       source: vol4.proposal.chunk
       predicate: trades renewal slack against
       target: vol4.proposal.horizon
-      explanation: Longer proposed horizons provide more replacement time while letting the supporting scene
-        evidence age.
+      explanation: A longer predicted path can supply future seam states for an in-flight replacement.
+        The active lease and the age of the supporting evidence still limit execution.
       conditions: The usable horizon is limited jointly by renewal, evidence validity, and stopping clearance;
         more predicted waypoints create no fresh observations.
       status: draft
       evidence:
         section: sec-planning-horizon-tradeoff
-        quote: If a replacement chunk takes longer from camera capture to MCU admission than the active
-          chunk's lease allows, the arm drops into its stopping fallback before the new plan arrives. If
-          the executed prefix is stretched to hide that latency, the arm reacts too slowly when the mug
-          or an obstacle shifts. Sizing the prediction horizon $\ActionChunkHorizon$ therefore starts from
-          an end-to-end latency budget for replacement, one that spans host accelerator memory, the inter-processor
-          link, and real-time microcontroller firmware.
+        quote: Suppose the camera captures the next frame when the active chunk is admitted and no other
+          replacement is in flight. A replacement based on that frame has one lease to reach admission.
+          A longer delay triggers the stopping fallback. With overlapping requests, the lease runs from
+          the last successful admission. An earlier request already in flight can renew it if its evidence
+          and planned motion are still valid at handoff.

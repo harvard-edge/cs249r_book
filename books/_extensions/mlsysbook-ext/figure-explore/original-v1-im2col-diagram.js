@@ -45,12 +45,18 @@
         evidence: { rows: 0, copies: 0, outputs: 0 }
       }
     ];
+    const unfoldDescriptions = [
+      'Read the upper-left patch of each input in row order. The blue values fill the first half of row 0, and the orange values fill the second half.',
+      'Move both windows one column right. The blue window still contains 2 and 5. Their copies in row 0 stay in place as row 1 receives another copy of each.',
+      'Start the next scan line at the lower left. The blue values 4 and 5 also appeared in the first window. Here they occupy the first two slots in row 2.',
+      'The lower-right patches fill the last row. Find the blue center value 5 and the orange center value 14 in every row. Overlap makes these 18 inputs occupy 32 buffer slots.'
+    ];
     for (let r = 0; r < 4; r += 1) {
       const py = Math.floor(r / 2);
       const px = r % 2;
       steps.push({
         label: `Unfold patch (${py}, ${px}) into row ${r}`,
-        description: `Copy the 2 × 2 window at (${py}, ${px}) from channel 0 ([${rows[r].slice(0, 4).join(', ')}]) and channel 1 ([${rows[r].slice(4, 8).join(', ')}]) into row ${r}: [${rows[r].join(', ')}] (${(r + 1) * 8} of 32 slots materialized).`,
+        description: unfoldDescriptions[r],
         evidence: { rows: r + 1, copies: (r + 1) * 8, outputs: 0 }
       });
     }
@@ -82,6 +88,12 @@
     svg.setAttribute('aria-label', 'im2col patch unfolding into a 4 by 8 GEMM matrix');
     svg.prepend(svgNode('rect', { x: -14, y: -12, width: 510, height: 226, fill: '#ffffff' }));
 
+    // The printed examples point to fixed patches and rows. The moving outlines
+    // take over that role in Explore while the original remains intact in Diagram.
+    const referenceMarks = svg.querySelectorAll(
+      'path[stroke="rgb(100%, 0%, 0%)"], path[stroke="rgb(49.412537%, 19.216919%, 48.234558%)"], path[fill="rgb(49.412537%, 19.216919%, 48.234558%)"]'
+    );
+    referenceMarks.forEach(mark => mark.setAttribute('visibility', 'hidden'));
     const overlay = svgNode('g', { class: 'im2col-overlay' });
     // Mask uninitialized rows of the 4x8 matrix cleanly until unfolded
     const rowMasks = [0, 1, 2, 3].map(r => svgNode('rect', {
@@ -166,7 +178,7 @@
         focusBox.setAttribute('height', '184');
       }
 
-      status.textContent = `Input: 18 scalars · Unfolded buffer: ${ev.copies}/32 slots (${(ev.copies / 18).toFixed(2)}× input size) · Completed outputs: ${ev.outputs}/4.`;
+      status.textContent = `Input: 18 scalars · Reserved buffer: 32 slots (${(32 / 18).toFixed(2)}× input size) · Filled: ${ev.copies}/32 · Completed outputs: ${ev.outputs}/4.`;
       eq.textContent = i >= 5
         ? `Dot product (row ${i - 5}): ` + rows[i - 5].map((v, k) => `${v}×${k + 1}`).join(' + ') + ` = ${outputs[i - 5]}`
         : i >= 1

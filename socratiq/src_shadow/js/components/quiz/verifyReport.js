@@ -1,4 +1,4 @@
-import { generateContentHash } from '../../libs/utils/hashUtils.js';
+import { acceptedContentHashes } from '../../libs/utils/hashUtils.js';
 
 function decodePdfLiteral(value) {
     return value.replace(/\\(?:([0-7]{1,3})|\r\n|[\s\S])/g, escape => {
@@ -84,15 +84,17 @@ export async function verifyPDFReport(file) {
                 // Compare with last generated content
                 // compareWithLastGenerated(contentToHash, timestamp);
                 
-                // Generate hash using same method
-                const computedHash = generateContentHash(contentToHash, timestamp);
-                
-                const isValid = extractedHash === computedHash;
+                // Recompute with the current salt and, for older reports, the legacy salt.
+                const accepted = acceptedContentHashes(contentToHash, timestamp);
+                const computedHash = accepted[0];
+                const isValid = accepted.includes(extractedHash);
                 
                 resolve({
                     isValid,
+                    // The salt is public: a match shows the metadata was not accidentally
+                    // changed, not that the report is authentic.
                     reason: isValid ? 
-                        'The embedded report metadata matches its checksum.' :
+                        'The embedded report metadata matches its checksum. This detects accidental edits; it does not prove who created the report.' :
                         'The embedded report metadata does not match its checksum.',
                     details: isValid ?
                         `Hash verification passed: ${extractedHash.substring(0, 8)}...` :

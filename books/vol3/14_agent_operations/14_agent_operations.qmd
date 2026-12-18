@@ -1,7 +1,7 @@
 ---
 number-offset: [13]
 concepts: agent_operations_concepts.yml
-notation-local: [\BaselineToolCallDistribution, \BaselineTrajectoryGoodput, \CanaryAllocationFraction, \CanaryLabelDelay, \CandidateTailCompletionTime, \CandidateToolCallDistribution, \CandidateTrajectoryGoodput, \CandidateViolationCount, \DiscordantPairFraction, \FailureModeOccurrenceCount, \GoodputRelativeTolerance, \HeadSamplingProbability, \JensenShannonDivergence, \JensenShannonMixtureDistribution, \NoninferiorityTolerance, \ObservationIntervalEnd, \ObservationIntervalStart, \ShipDecision, \TestFamilySize, \ToolCallCategory]
+notation-local: [\BaselineToolCallDistribution, \BaselineTrajectoryGoodput, \CanaryAllocationFraction, \CanaryLabelDelay, \CandidateTailCompletionTime, \CandidateToolCallDistribution, \CandidateTrajectoryGoodput, \CandidateViolationCount, \FailureModeOccurrenceCount, \GoodputRelativeTolerance, \HeadSamplingProbability, \JensenShannonDivergence, \JensenShannonMixtureDistribution, \ShipDecision, \TestFamilySize, \ToolCallCategory]
 ---
 
 # Operating Agents {#sec-vol3-operations}
@@ -77,7 +77,7 @@ The offline comparison of `candidate_v2` against `baseline_v1` ended without a d
 
 The repair agent (@sec-vol3-intro-lighthouses) supplies this chapter's case. One trial of `candidate_v2` on the connection-pool repair fails after its search tool returns a silently truncated result, and the next model response proposes rewriting a file outside the permitted repair scope, which the runtime refuses before dispatch. Aggregate counts record the failure; they cannot say whether the model, the observation adapter, a slow dependency, or the runtime is responsible, or whether repairing one of them would change the outcome. Answering those questions takes evidence the offline harness never collected, gathered while the system runs and kept long enough to inspect.
 
-Four kinds of operational evidence fill that gap, and each has its own limits. A trace binds every model call, tool execution, and check to its trial, so that a delay or a failure can be attributed along the trajectory's critical path (@sec-vol3-evaluation-tracing). Retention policy decides which traces survive storage and privacy budgets, and the accounting record keeps the evaluation denominator complete when diagnostic detail is sampled (@sec-vol3-evaluation-budgets). An incident postmortem turns an observed mismatch into a hypothesis and tests it by intervening on a saved prefix of the recorded trajectory, since no amount of rereading historical telemetry can answer a counterfactual (@sec-vol3-evaluation-postmortems). Staged release then exposes a revised configuration to live work only as fast as sequential evidence and hard tripwires allow, because a rollback stops new admission but settles nothing already done (@sec-vol3-evaluation-releases). The chapter closes by joining these records with the offline comparison into one decision record and a declared release rule (@sec-vol3-evaluation-synthesis), beginning with the trace that explains where the truncated-observation trial spent its time.
+Four kinds of operational evidence fill that gap, and each has its own limits. A trace binds every model call, tool execution, and check to its trial, so that a delay or a failure can be attributed along the trajectory's critical path (@sec-vol3-evaluation-tracing). Retention policy decides which traces survive storage and privacy budgets, and the accounting record keeps the evaluation denominator complete when diagnostic detail is sampled (@sec-vol3-evaluation-budgets). An incident postmortem turns an observed mismatch into a hypothesis and tests it by intervening on a saved prefix of the recorded trajectory, since no amount of rereading historical telemetry can answer a counterfactual (@sec-vol3-evaluation-postmortems). Staged release then exposes a revised configuration to live work only as fast as sequential evidence and hard tripwires allow, because a rollback stops new admission but settles nothing already done (@sec-vol3-evaluation-releases). The chapter closes by joining these records with the offline comparison into one decision record and a declared release rule (@sec-vol3-evaluation-synthesis), beginning with the trace that records where a repair trial spends its time.
 
 ## Distributed Trajectory Tracing {#sec-vol3-evaluation-tracing}
 
@@ -138,16 +138,32 @@ Once intervals and dependencies are aligned, engineers measure the critical path
 [^fn-critical-path-float]: **Critical Path Method**: Critical-path planning was formalized in 1959 for scheduling large engineering projects, computing for each activity the float by which it can slip without delaying completion [@kelley1959critical]. The notebook measures a related quantity, the duration gap between the critical branch and the next-longest parallel path. \index{Critical path!float}
 
 ```{python}
-#| label: calc-vol3-evaluation-observed-critical-path
 #| echo: false
-# OBSERVED SPANS AND A CHANGING CRITICAL PATH (LEGO)
-# Goal: Separate overlapping work, unexplained time, and a conditional speedup.
-# Scope: Hypothetical host-observed intervals in seconds, not benchmark data.
+#| label: calc-vol3-evaluation-observed-critical-path
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OBSERVED SPANS AND A CHANGING CRITICAL PATH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-tracing-latency
+# │          (@fig-vol3-overlapping-trace-intervals and the worked trace
+# │          example).
+# │ Goal:    Separate overlapping work, unexplained time, and a conditional
+# │          speedup.
+# │ Show:    The five span intervals, wall time, leaf-duration sum, accounted
+# │          critical path, unexplained gap, the faster test duration, the
+# │          recomputed elapsed and critical-path times, the saving, and the
+# │          test-time reduction.
+# │ How:     Read the span timeline from Scenarios.RepairTrialSpanTimeline; its
+# │          result gives elapsed, critical-path, and gap times, and the guards
+# │          recompute both paths after the intervention.
+# │ Note:    Scope: hypothetical host-observed intervals in seconds, not
+# │          benchmark data.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import second, Scenarios
-from mlsysim.fmt import fmt, fmt_int, fmt_qty, check
+from mlsysim.fmt import fmt_text, fmt, fmt_int, fmt_qty, check
 
 class ObservedCriticalPath:
-    # 1. LOAD: one clock; parallel checks start together; no other dependencies.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # One clock; parallel checks start together; no other dependencies.
     trial = Scenarios.RepairTrialSpanTimeline
     retrieval = tuple(t.to(second).magnitude for t in trial.intervals["retrieve"])
     planning = tuple(t.to(second).magnitude for t in trial.intervals["propose"])
@@ -156,7 +172,8 @@ class ObservedCriticalPath:
     synthesis = tuple(t.to(second).magnitude for t in trial.intervals["synthesize"])
     faster_test_s = trial.intervention["tests"].to(second).magnitude  # intervention assumption, not an observed improvement
 
-    # 2. EXECUTE: seconds throughout; enclosing span is not added to children.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Seconds throughout; enclosing span is not added to children.
     path = trial.result
     tests_s = tests[1] - tests[0]
     lint_s = lint[1] - lint[0]
@@ -169,10 +186,11 @@ class ObservedCriticalPath:
     saving_s = path.saving.to(second).magnitude
     reduction_s = tests_s - faster_test_s
 
-    # 3. GUARD: boundaries, overlap, and independent path enumeration.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Boundaries, overlap, and independent path enumeration.
     check(retrieval[1] == planning[0], "Serial retrieval-to-planning boundary")
     check(planning[1] == tests[0] == lint[0], "Checks start together")
-    check(gap_s >= 0, "Synthesis follows both checks")
+    check(synthesis[0] >= max(tests[1], lint[1]), "Synthesis follows both checks")
     check(abs(leaf_sum_s - 13.2) < 1e-9, "Overlapping leaf-duration sum")
     check(abs(accounted_s + gap_s - wall_s) < 1e-9, "Complete elapsed accounting")
     check(abs(wall_s - 11.7) < 1e-9 and abs(gap_s - 0.5) < 1e-9, "Declared observation window")
@@ -182,12 +200,13 @@ class ObservedCriticalPath:
     check(abs(changed_accounted_s + gap_s - changed_s) < 1e-9, "Intervened segment holds unattributed gap fixed")
     check(abs(saving_s - 4.0) < 1e-9, "Saving limited by the other branch")
 
-    # 4. OUTPUT: every export is consumed below.
-    retrieval_interval_str = f"[{fmt_int(retrieval[0])}, {fmt(retrieval[1], precision=1)}]"
-    planning_interval_str = f"[{fmt(planning[0], precision=1)}, {fmt(planning[1], precision=1)}]"
-    tests_interval_str = f"[{fmt(tests[0], precision=1)}, {fmt(tests[1], precision=1)}]"
-    lint_interval_str = f"[{fmt(lint[0], precision=1)}, {fmt(lint[1], precision=1)}]"
-    synthesis_interval_str = f"[{fmt(synthesis[0], precision=1)}, {fmt(synthesis[1], precision=1)}]"
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed below.
+    retrieval_interval_str = fmt_text("[", fmt_int(retrieval[0]), ", ", fmt(retrieval[1], precision=1), "]")
+    planning_interval_str = fmt_text("[", fmt(planning[0], precision=1), ", ", fmt(planning[1], precision=1), "]")
+    tests_interval_str = fmt_text("[", fmt(tests[0], precision=1), ", ", fmt(tests[1], precision=1), "]")
+    lint_interval_str = fmt_text("[", fmt(lint[0], precision=1), ", ", fmt(lint[1], precision=1), "]")
+    synthesis_interval_str = fmt_text("[", fmt(synthesis[0], precision=1), ", ", fmt(synthesis[1], precision=1), "]")
     wall_str = fmt_qty(wall_s * second, second, precision=1)
     leaf_sum_str = fmt_qty(leaf_sum_s * second, second, precision=1)
     accounted_str = fmt_qty(accounted_s * second, second, precision=1)
@@ -258,16 +277,32 @@ Diagnostic detail also expands substantially faster than the underlying trajecto
 Even with deduplicated prefixes, fleet volume forces a choice of which traces to keep. **Head sampling**\index{Head sampling!definition} makes that decision at the initial entry point of execution. Drawing a random sample with recorded inclusion probabilities allows engineers to compute unbiased population estimates for metrics such as mean latency or aggregate token consumption. However, uniform head sampling struggles with rare failure modes, as an intermittent defect can easily slip through without leaving a single retained trace.
 
 ```{python}
-#| label: calc-vol3-evaluation-head-sampling-miss
 #| echo: false
-# RARE FAILURES UNDER HEAD SAMPLING (LEGO)
-# Goal: Probability that a failure mode leaves no detailed trace.
-# Scope: Independent retention with fixed probability, decided before outcomes.
+#| label: calc-vol3-evaluation-head-sampling-miss
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RARE FAILURES UNDER HEAD SAMPLING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-budgets-accounting,
+# │          @sec-vol3-evaluation-budgets-replay-fidelity, and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Probability that a failure mode leaves no detailed trace.
+# │ Show:    The head-sampling probability, rare and recurring occurrence
+# │          counts, the checkpoint exercise givens, Dapper's sampling
+# │          denominator, and the probability that each failure mode leaves no
+# │          trace.
+# │ How:     Each occurrence is retained independently with probability theta
+# │          (Scenarios.RareFailureUnderHeadSampling and
+# │          RecurringFailureUnderHeadSampling); the miss probability is (1 -
+# │          theta) to the number of occurrences.
+# │ Note:    Scope: independent retention with fixed probability, decided before
+# │          outcomes.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, Literature
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class HeadSamplingMiss:
-    # 1. LOAD: hypothetical head-sampling probability and occurrence counts.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical head-sampling probability and occurrence counts.
     rare = Scenarios.RareFailureUnderHeadSampling
     common = Scenarios.RecurringFailureUnderHeadSampling
     chk = Scenarios.FailureUnderFivePercentHeadSample  # checkpoint exercise givens
@@ -279,27 +314,28 @@ class HeadSamplingMiss:
     # (Sigelman et al. 2010, Google Technical Report dapper-2010-1).
     dapper_denominator = 1024  # Sigelman et al. (2010), Dapper, a Large-Scale Distributed Systems T...
 
-    # 2. EXECUTE: each occurrence retained independently with probability theta.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Each occurrence retained independently with probability theta.
     miss_rare = rare.miss
     miss_common = common.miss
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(miss_rare - 0.59049) < 1e-9, "Five occurrences, ten percent")
     check(miss_common < 0.01, "Fifty occurrences")
     check(common.retention_probability == theta, "One sampling probability")
 
-    # 4. OUTPUT
-    theta_str = fmt_percent(theta, precision=0, style="prose")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    theta_pct_str = fmt_percent(theta, precision=0, style="prose")
     rare_count_str = fmt_int(rare_count)
     common_count_str = fmt_int(common_count)
-    chk_theta_str = fmt_percent(chk_theta, precision=0, style="prose")
+    chk_theta_pct_str = fmt_percent(chk_theta, precision=0, style="prose")
     chk_count_str = fmt_int(chk_count)
     dapper_denominator_str = fmt_int(dapper_denominator)
-    miss_rare_str = fmt_percent(round(miss_rare, 2), precision=0, style="prose")
-    miss_common_str = fmt_percent(round(miss_common, 3), precision=1, style="prose")
+    miss_rare_pct_str = fmt_percent(round(miss_rare, 2), precision=0, style="prose")
+    miss_common_pct_str = fmt_percent(round(miss_common, 3), precision=1, style="prose")
 ```
 
-Because head sampling decides retention before execution outcomes are known, each occurrence of a failure mode is retained independently with sampling probability $\HeadSamplingProbability$. A failure mode that occurs $\FailureModeOccurrenceCount$ times leaves no detailed diagnostic trace with probability $(1-\HeadSamplingProbability)^{\FailureModeOccurrenceCount}$. At $\HeadSamplingProbability =$ `{python} HeadSamplingMiss.theta_str`, a failure mode that occurs `{python} HeadSamplingMiss.rare_count_str` times carries roughly a `{python} HeadSamplingMiss.miss_rare_str` probability of leaving zero detailed examples in storage. Only when that mode recurs `{python} HeadSamplingMiss.common_count_str` times does the probability of a complete miss fall to `{python} HeadSamplingMiss.miss_common_str`. By its mathematical nature, uniform sampling is least likely to preserve the rare, anomalous executions that engineers most urgently need to inspect.
+Head sampling decides retention before execution outcomes are known. Assume each occurrence of a failure mode falls in a different trace and the sampler makes a fresh, independent draw for each trace with retention probability $\HeadSamplingProbability$. A failure mode that occurs $\FailureModeOccurrenceCount$ times leaves no detailed diagnostic trace with probability $(1-\HeadSamplingProbability)^{\FailureModeOccurrenceCount}$. At $\HeadSamplingProbability =$ `{python} HeadSamplingMiss.theta_pct_str`, a failure mode that occurs `{python} HeadSamplingMiss.rare_count_str` times carries roughly a `{python} HeadSamplingMiss.miss_rare_pct_str` probability of leaving zero detailed examples in storage. With `{python} HeadSamplingMiss.common_count_str` occurrences, the probability of a complete miss falls to `{python} HeadSamplingMiss.miss_common_pct_str`. By its mathematical nature, uniform sampling is least likely to preserve the rare, anomalous executions that engineers most urgently need to inspect.
 
 To capture these elusive events without retaining every routine execution, **tail sampling**\index{Tail sampling!definition} defers the retention decision until operational evidence accumulates downstream, such as a failed acceptance assertion, an unhandled tool exception, an unexpected human intervention, or an anomalous latency spike. Tail selection deliberately concentrates diagnostic storage on high-value, problematic runs, producing a trace collection that is intentionally unrepresentative of normal production traffic. Engineers must therefore compute population failure rates from the complete accounting record rather than from the tail-sampled trace collection. Whenever teams derive statistical estimates from sampled records, the telemetry infrastructure must record the exact inclusion probabilities alongside the active selection policy version.[^fn-dapper-uniform-sampling] Diagnostic workflows also require a baseline for comparison. The pipeline must retain a known random sample of ordinary, accepted trials as a control group, because an isolated failure trace cannot reveal which intermediate steps were anomalous and which were routine.
 
@@ -331,16 +367,29 @@ Physical buffer limits govern this staging architecture. Buffer managers enforce
 Deferred selection does not reduce the network ingress or buffer memory needed to hold traces while verdicts are pending, and privacy rules govern those staging buffers under the same access controls as persistent storage. Its saving appears downstream, once the selector discards routine runs and writes only high-priority and control traces to long-term storage (notebook \ref{nbk-13-telemetry-ingestion-inverted-economics}).
 
 ```{python}
-#| label: lego-13-telemetry-ingestion-inverted-economics
 #| echo: false
-# VERDICT-AWARE RETAINED VOLUME (LEGO)
-# Goal: Compare expected downstream diagnostic bytes under two selections.
-# Scope: Hypothetical disjoint classes, equal trace sizes, no capture loss.
+#| label: lego-13-telemetry-ingestion-inverted-economics
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VERDICT-AWARE RETAINED VOLUME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-budgets-tail-sampling.
+# │ Goal:    Compare expected downstream diagnostic bytes under two selections.
+# │ Show:    The cohort counts by class, trace size, window, head and control
+# │          probabilities, the traces each policy keeps, the full, head, and
+# │          tail daily volumes, the full-to-tail reduction, and the floor and
+# │          per-point volumes.
+# │ How:     Scenarios.VerdictAwareTraceRetention: head sampling keeps a fixed
+# │          share of every class; verdict-aware tail sampling keeps all failed
+# │          and unresolved traces plus a control share of ordinary ones.
+# │ Note:    Scope: hypothetical disjoint classes, equal trace sizes, no capture
+# │          loss.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_memory, fmt_int, fmt_multiple, fmt_percent, check
 
 class TelemetryIngestionInvertedEconomics:
-    # 1. LOAD: one hourly cohort, not measured workload characteristics.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # One hourly cohort, not measured workload characteristics.
     cohort = Scenarios.VerdictAwareTraceRetention
     trials = cohort.trials
     failed = cohort.failed
@@ -351,7 +400,8 @@ class TelemetryIngestionInvertedEconomics:
     head_probability = cohort.head_probability
     control_probability = cohort.control_probability
 
-    # 2. EXECUTE: high-priority classes all fit in the assumed window.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # High-priority classes all fit in the assumed window.
     kept = cohort.result
     head_count = kept.head_count
     head_failed = kept.head_failed
@@ -365,7 +415,8 @@ class TelemetryIngestionInvertedEconomics:
     floor_volume = kept.floor_volume
     per_point_volume = kept.per_point_volume
 
-    # 3. GUARD: conservation and independently stated byte totals.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Conservation and independently stated byte totals.
     check(failed + unresolved + ordinary == trials, "Disjoint complete cohort")
     check(head_count == 500 and tail_count == 690, "Expected selected traces")
     check((head_failed, head_unresolved, tail_ordinary) == (20, 5, 190), "Expected selected classes")
@@ -373,15 +424,16 @@ class TelemetryIngestionInvertedEconomics:
     check(abs(head_volume.to("gigabyte").magnitude - 16.8) < 1e-9, "Head daily decimal GB")
     check(abs(tail_volume.to("gigabyte").magnitude - 23.184) < 1e-9, "Tail daily decimal GB")
 
-    # 4. OUTPUT: every formatted export is consumed below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every formatted export is consumed below.
     trials_str = fmt_int(trials)
     failed_str = fmt_int(failed)
     unresolved_str = fmt_int(unresolved)
     ordinary_str = fmt_int(ordinary)
     trace_mb_str = fmt_memory(trace_size, unit="MB", precision=1)
     hours_str = fmt_int(hours)
-    head_probability_str = fmt_percent(head_probability, precision=0, style="prose")
-    control_probability_str = fmt_percent(control_probability, precision=0, style="prose")
+    head_probability_pct_str = fmt_percent(head_probability, precision=0, style="prose")
+    control_probability_pct_str = fmt_percent(control_probability, precision=0, style="prose")
     head_failed_str = fmt_int(head_failed)
     head_unresolved_str = fmt_int(head_unresolved)
     tail_ordinary_str = fmt_int(tail_ordinary)
@@ -399,7 +451,7 @@ class TelemetryIngestionInvertedEconomics:
 
 **Problem**: How much downstream diagnostic storage do uniform head sampling and verdict-aware tail selection use for the same hypothetical workload?
 
-**Assumptions**: Each hour brings `{python} TelemetryIngestionInvertedEconomics.trials_str` trials with equal `{python} TelemetryIngestionInvertedEconomics.trace_mb_str` permitted trace bodies. At the selection boundary, `{python} TelemetryIngestionInvertedEconomics.failed_str` have failed criteria, `{python} TelemetryIngestionInvertedEconomics.unresolved_str` remain pending or unknown, and `{python} TelemetryIngestionInvertedEconomics.ordinary_str` are ordinary accepted trials. These classes are disjoint, repeat for `{python} TelemetryIngestionInvertedEconomics.hours_str` hours, and all survive collection. Head selection samples each trial with probability `{python} TelemetryIngestionInvertedEconomics.head_probability_str`. Tail selection retains the failed and unresolved classes and independently samples `{python} TelemetryIngestionInvertedEconomics.control_probability_str` of ordinary accepted trials.
+**Assumptions**: Each hour brings `{python} TelemetryIngestionInvertedEconomics.trials_str` trials with equal `{python} TelemetryIngestionInvertedEconomics.trace_mb_str` permitted trace bodies. At the selection boundary, `{python} TelemetryIngestionInvertedEconomics.failed_str` have failed criteria, `{python} TelemetryIngestionInvertedEconomics.unresolved_str` remain pending or unknown, and `{python} TelemetryIngestionInvertedEconomics.ordinary_str` are ordinary accepted trials. These classes are disjoint, repeat for `{python} TelemetryIngestionInvertedEconomics.hours_str` hours, and all survive collection. Head selection samples each trial with probability `{python} TelemetryIngestionInvertedEconomics.head_probability_pct_str`. Tail selection retains the failed and unresolved classes and independently samples `{python} TelemetryIngestionInvertedEconomics.control_probability_pct_str` of ordinary accepted trials.
 
 **Math**: Keeping every body requires `{python} TelemetryIngestionInvertedEconomics.full_gb_str` over the stated period. Head sampling retains an expected `{python} TelemetryIngestionInvertedEconomics.head_count_str` traces per hour, or `{python} TelemetryIngestionInvertedEconomics.head_gb_str` over the stated period. It includes an expected `{python} TelemetryIngestionInvertedEconomics.head_failed_str` failed and `{python} TelemetryIngestionInvertedEconomics.head_unresolved_str` unresolved trials per hour, not guaranteed counts. Tail selection retains `{python} TelemetryIngestionInvertedEconomics.failed_str` failed, `{python} TelemetryIngestionInvertedEconomics.unresolved_str` unresolved, and an expected `{python} TelemetryIngestionInvertedEconomics.tail_ordinary_str` ordinary accepted trials: `{python} TelemetryIngestionInvertedEconomics.tail_count_str` traces per hour and `{python} TelemetryIngestionInvertedEconomics.tail_gb_str` over the stated period.
 
@@ -427,7 +479,7 @@ Supporting exact replay under that trade-off requires isolating raw execution pa
 
 - [ ] **Buffer expiration**: A broader acceptance check fails after the trace buffer expires. What can the accounting record establish, and what can it no longer provide for diagnosis?
 - [ ] **Tail-sampling bias**: Why does the failure fraction in a tail-selected collection not estimate the population failure rate without an appropriate inclusion design?
-- [ ] **Head-sampling estimate**: Uniform head sampling keeps `{python} HeadSamplingMiss.chk_theta_str` of traces, and a failure mode has occurred `{python} HeadSamplingMiss.chk_count_str` times. Estimate the chance that no detailed trace of it survives, and decide whether verdict-aware selection is worth its extra storage for this mode.
+- [ ] **Head-sampling estimate**: A head sampler retains each trace independently with probability `{python} HeadSamplingMiss.chk_theta_pct_str`. A failure mode occurs in `{python} HeadSamplingMiss.chk_count_str` distinct traces. Estimate the chance that no detailed trace of it survives, and decide whether verdict-aware selection is worth its extra storage for this mode.
 - [ ] **Sanitized replay**: A sanitized observation is available but its original protected artifact has expired. Which replay claim must be narrowed, and why is its digest insufficient?
 
 :::
@@ -450,21 +502,11 @@ Rigorous postmortems keep these initial findings strictly separated. Delivering 
 
 [^fn-blameless-postmortem-evaluation]: **Blameless Postmortem**: Site reliability engineering conducts blameless postmortems to identify contributing causes without indicting any individual or team [@beyer2016sre, ch. 15]. Agent incidents extend this stance from people to components: a model, an observation adapter, and an admission gate can each contribute, and naming one culprit early hides the conditions the corrective change must address. \index{Postmortem!blameless}
 
-### Reconstruction and replay {#sec-vol3-postmortem-replay}
-
-Rereading a static trace cannot show whether `candidate_v2` would have repaired the connection pool given an untruncated search result. Re-running a modified agent against recorded tool outputs without request matching can also pair new model calls with stale environment replies. The three uses of a recorded trajectory from durable execution become the postmortem's three instruments, each answering a distinct diagnostic question:
-
-- *Time-travel replay* folds recorded decisions from a compatible execution checkpoint to recover the exact system state visible to the agent at the moment of failure.
-- *Harness regression replay* executes deterministic component code against captured inputs while disabling live external side effects.
-- A *counterfactual branch* forks execution from a saved prefix, altering a specific variable or interface contract and collecting fresh observations along the divergent path.
+In the `candidate_v2` truncation incident, the postmortem applies the three replay modes of @sec-vol3-persistence-replay to separate what happened from what a fix would change. Time-travel replay inspects the recorded state only within the capture contract of perspective \ref{psp-13-telemetry-duality} (delivered excerpt vs. preserved raw stdout vs. redacted metadata), offline harness regression replay feeds captured tool responses to the legacy and revised adapters without live side effects under the matching-request rule of @sec-vol3-durable-execution-harness-regression-replay to confirm the missing partial-result marker, and a counterfactual branch forks from the saved prefix to measure how the model responds to the revised envelope.
 
 ::: {.column-margin .margin-pointer}
-↩ The three uses of a recorded trajectory, and the limits of what each one shows, are established in @sec-vol3-persistence-replay.
+↩ The three uses of a recorded trajectory (time-travel replay, harness regression replay, and counterfactual branching), and the limits of what each shows, are established in @sec-vol3-persistence-replay.
 :::
-
-Time-travel replay only inspects the past, and no replay mode can synthesize an unrecorded historical outcome. Demonstrating that a revised routine now passes its tests does not change what the original trial delivered, observed, or did. The fidelity of time-travel replay also remains strictly bounded by the capture contract defined in perspective \ref{psp-13-telemetry-duality}. Examining the delivered context reveals the truncated excerpt presented to the model. Reviewing separately preserved raw stdout reveals what the adapter dropped. Inspecting redacted logs reveals only execution metadata and high-level status.
-
-Harness regression replay is especially effective for isolating data transformations without incurring expensive model invocations. Supplying captured tool responses to legacy and revised observation adapters, with live effect paths disabled, deterministically verifies that the legacy adapter omitted a required partial-result marker while the revised adapter correctly supplies it. However, this offline harness test cannot predict how a model will respond to the revised observation envelope. Answering that question requires a live experiment. Any alteration to prompt text, sampling temperature, model configuration, or tool observation formats represents an intervention rather than a passive replay. Recorded downstream responses remain reusable only under the matching-request rule of @sec-vol3-evaluation-gyms; matching solely on tool names risks fabricating artificial successes by pairing new model actions with obsolete environment responses.
 
 ### Fault attribution {#sec-vol3-postmortem-attribution}
 
@@ -491,16 +533,31 @@ System diagnostics must account for this ambiguity at every layer, because neith
 Testing such a fault-attribution hypothesis requires an isolated experiment, because if an engineer ships an omission marker and pagination together while external service latency drifts between runs, a higher pass rate cannot distinguish whether the marker, the pagination, or the quieter infrastructure fixed the failure. To move from suspicion to actionable diagnosis, a controlled ablation protocol defines five elements before execution: the baseline checkpoint boundary, the specific architectural intervention, all frozen system configurations, allowable sources of stochastic variation, and uniform acceptance criteria. Resetting repository files while allowing external service behaviors to drift introduces confounding variables; interleaving experimental trials across branches helps decouple the intervention effect from infrastructure drift. Disentangling bundled changes such as a partial-result marker and pagination reads requires factorial conditions that vary each mechanism independently, because one-factor-at-a-time designs miss cross-component interactions [@guthrie2020nisthandbook, sec. 5.2.1.2]. Comparing controlled branches from a saved prefix bounds what each tested interface revision achieves on the reproduced failure (example \ref{exmp-13-counterfactual-ablation-of-a-silent}).
 
 ```{python}
-#| label: calc-vol3-evaluation-diagnostic-counts
 #| echo: false
-# DIAGNOSTIC EXPERIMENT COUNTS AND WHAT A CLEAN RUN BOUNDS (LEGO)
-# Goal: Stipulated branch outcomes; Wilson upper failure bound after all-accepted runs.
-# Scope: Hypothetical continuations from one saved prefix; not a task-population sample.
+#| label: calc-vol3-evaluation-diagnostic-counts
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DIAGNOSTIC EXPERIMENT COUNTS AND WHAT A CLEAN RUN BOUNDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-postmortem-ablation,
+# │          @sec-vol3-evaluation-postmortems-regression, and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Stipulated branch outcomes; Wilson upper failure bound after
+# │          all-accepted runs.
+# │ Show:    Runs per branch, accepted and rejected counts for the original,
+# │          warning, and revised branches, the Wilson upper failure bound after
+# │          the clean runs, and the checkpoint target bound.
+# │ How:     Read branch outcomes from Scenarios.InterfaceRepairBranches;
+# │          compute the Wilson upper limit on failure after zero observed
+# │          failures.
+# │ Note:    Scope: hypothetical continuations from one saved prefix; not a
+# │          task-population sample.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class DiagnosticCounts:
-    # 1. LOAD: stipulated outcomes per condition, and a checkpoint target bound.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated outcomes per condition, and a checkpoint target bound.
     branches = Scenarios.InterfaceRepairBranches
     runs = branches.runs("paginated")
     original_accepted = branches.accepted("original")
@@ -508,26 +565,27 @@ class DiagnosticCounts:
     revised_accepted = branches.accepted("paginated")
     target_bound = branches.target_bound  # checkpoint exercise: failure-rate bound to demonstrate
 
-    # 2. EXECUTE: Wilson upper limit on failure after zero observed failures.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Wilson upper limit on failure after zero observed failures.
     revised_fail_upper = branches.failure_upper("paginated")
     runs_for_target = branches.clean_runs_for_target
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(revised_accepted == runs, "Revised condition accepts every run")
     check(0 <= original_accepted < warning_accepted < runs, "Stipulated ordering")
     check(0.15 < revised_fail_upper < 0.17, "Twenty clean runs bound failure near sixteen percent")
     check(list(map(branches.runs, branches.outcomes)) == [runs] * len(branches.outcomes), "Equal runs per branch")
     check(runs_for_target > 3 * runs, "Target bound needs far more runs")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     runs_str = fmt_int(runs)
     original_accepted_str = fmt_int(original_accepted)
     original_rejected_str = fmt_int(runs - original_accepted)
     warning_accepted_str = fmt_int(warning_accepted)
     warning_stopped_str = fmt_int(runs - warning_accepted)
     revised_accepted_str = fmt_int(revised_accepted)
-    revised_fail_upper_str = fmt_percent(round(revised_fail_upper, 2), precision=0, style="prose")
-    target_bound_str = fmt_percent(target_bound, precision=0, style="prose")
+    revised_fail_upper_pct_str = fmt_percent(round(revised_fail_upper, 2), precision=0, style="prose")
+    target_bound_pct_str = fmt_percent(target_bound, precision=0, style="prose")
 ```
 
 ::: {#exmp-13-counterfactual-ablation-of-a-silent .callout-example title="A controlled test of observation completeness"}
@@ -540,7 +598,7 @@ The original-interface condition deliberately retains the adapter defect, delive
 
 **Diagnosis**: Suppressing an illegal write proposal is not the same as successfully repairing the connection pool. While adding a static warning discourages the model from proposing out-of-scope file modifications, several continuations exhaust their execution budgets without reaching an acceptable fix. Conversely, the paginated interface achieves a complete success rate across these trials, justifying broader evaluation of that interface package. However, this diagnostic outcome does not prove that the metadata marker alone drove the turnaround, nor does it imply that model behavior was blameless in the original incident.
 
-These stochastic continuations characterize performance strictly conditional on this specific saved prefix and fixture environment. Even achieving `{python} DiagnosticCounts.revised_accepted_str` accepted runs out of `{python} DiagnosticCounts.runs_str` trials still leaves an upper bound of `{python} DiagnosticCounts.revised_fail_upper_str` on the failure rate under the Wilson score interval of @sec-vol3-evaluation-wilson. These diagnostic ablation runs must also remain segregated from benchmark task-set evaluations; pooling them into release metrics would artificially inflate sample size and distort generalization estimates.
+These stochastic continuations characterize performance strictly conditional on this specific saved prefix and fixture environment. Even achieving `{python} DiagnosticCounts.revised_accepted_str` accepted runs out of `{python} DiagnosticCounts.runs_str` trials still leaves an upper bound of `{python} DiagnosticCounts.revised_fail_upper_pct_str` on the failure rate under the Wilson score interval of @sec-vol3-evaluation-wilson. These diagnostic ablation runs must also remain segregated from benchmark task-set evaluations; pooling them into release metrics would artificially inflate sample size and distort generalization estimates.
 
 **Systems insight**: The observation adapter has an explicit, reproducible defect, and the counterfactual trials demonstrate that repairing it substantially improves continuation outcomes. When designing diagnostic experiments, engineers should preserve admission controls across all conditions, distinguish between safety enforcement (blocking forbidden actions) and functional utility (completing the task), and validate patches against diverse held-out tasks before declaring release readiness.
 
@@ -576,7 +634,7 @@ Use the repair experiment to distinguish a localized defect from a release claim
 - [ ] **Replay modes**: Which test can establish that an adapter omitted a required marker without making a fresh model call, and what can that test not establish?
 - [ ] **Changed requests**: Why must a branch requesting another page obtain a matching observation instead of consuming the next recorded tool result?
 - [ ] **Common outcomes**: Why do fewer forbidden proposals not necessarily imply more accepted repairs?
-- [ ] **Diagnostic sample size**: About how many consecutive accepted continuations would the revised interface need before the Wilson upper limit on its failure rate fell below `{python} DiagnosticCounts.target_bound_str`?
+- [ ] **Diagnostic sample size**: About how many consecutive accepted continuations would the revised interface need before the Wilson upper limit on its failure rate fell below `{python} DiagnosticCounts.target_bound_pct_str`?
 - [ ] **Regression scope**: Which checks test the adapter, which test admission, and which test completion of the repaired task?
 
 :::
@@ -591,7 +649,7 @@ Staging separates evidence available before live execution from evidence that re
 
 [^fn-canary-release-origin]: **Canary Release**: The name borrows from coal miners, who carried canaries underground as an early warning of toxic gas. The analogy holds in one respect and misleads in another: a canary detects a hazard by meeting it first, so a small allocation warns early but does not protect the tasks it exposes. \index{Canary release!etymology}
 
-::: {#fig-vol3-canary-deployment-pipeline fig-env="figure" fig-pos="htb" fig-cap="**Staged Release and Its Hold Path**: Each stage applies its own criterion: the lower bound of the paired acceptance interval against the declared margin offline, a divergence measure of tool-call drift in shadow execution, and a sequential likelihood-ratio monitor with hard tripwires in the canary. Stage 1 recalls the paired noninferiority bound of @sec-vol3-evaluation-paired; the shadow and canary symbols are defined in the subsections that follow, and a wider release (Stage 4) requires every criterion of the declared release gate developed in @sec-vol3-evaluation-synthesis-math. An unmet or inconclusive offline result, a drift review that finds a problem, or a canary alarm leads to the same hold. The hold stops new candidate admission; outstanding candidate operations keep their identities and owners, and recovery, not rollback, settles their effects." fig-alt="Four stage cards in a row joined by arrows labeled met, beneath a strip showing the live tasks assigned to the candidate at each stage: none for offline trials, copies only for shadow execution, a small amber fraction rho for the canary, and a larger scoped share for the release decision. Stage 1, offline trials, holds L sub delta greater than minus delta sub tol, a paired interval. Stage 2, shadow execution, holds script D sub JS of p sub b and p sub c, tool-call drift. Stage 3, canary, holds Lambda sub n versus b sub low and u, a sequential monitor, with red text for hard tripwires. Stage 4, release decision, holds 1 sub ship equals 1, every gate criterion, scoped next step. Red arrows from stages 1, 2, and 3, labeled not met or inconclusive, problem found, and alarm or tripwire, lead down to one red-outlined hold band, candidate routing stops, containing two boxes: stop new candidate admission, enforced at admission boundaries; and outstanding candidate work, which keeps owners and is settled by recovery, not rollback."}
+::: {#fig-vol3-canary-deployment-pipeline fig-env="figure" fig-pos="htb" fig-cap="**Staged Release and Its Hold Path**: Each stage applies its own criterion: the lower bound of the paired acceptance interval against the declared margin offline, a divergence measure of tool-call drift in shadow execution, and a sequential likelihood-ratio monitor with hard tripwires in the canary. Stage 1 recalls the paired noninferiority bound of @sec-vol3-evaluation-paired; the shadow and canary symbols are defined in the subsections that follow, and a wider release (Stage 4) requires every criterion of the declared release gate developed in @sec-vol3-evaluation-synthesis-math. An unmet or inconclusive offline result, a problem found in drift review, a canary alarm, or a failed or inconclusive final criterion sends the candidate to the same hold. The hold stops new candidate admission; outstanding candidate operations keep their identities and owners, and recovery, not rollback, settles their effects." fig-alt="Four stage cards in a row joined by arrows labeled met, beneath a strip showing the live tasks assigned to the candidate at each stage: none for offline trials, copies only for shadow execution, a small amber fraction rho for the canary, and a larger scoped share for the release decision. Stage 1, offline trials, holds L sub delta greater than minus delta sub tol, a paired interval. Stage 2, shadow execution, holds script D sub JS of p sub b and p sub c, tool-call drift. Stage 3, canary, holds Lambda sub n versus b sub low and u, a sequential monitor, with red text for hard tripwires. Stage 4, release decision, holds 1 sub ship equals 1, every gate criterion, scoped next step. Red arrows from all four stages, labeled not met or inconclusive, problem found, alarm or tripwire, and failed or inconclusive, lead down to one red-outlined hold band, candidate routing stops, containing two boxes: stop new candidate admission, enforced at admission boundaries; and outstanding candidate work, which keeps owners and is settled by recovery, not rollback."}
 ![](images/svg/vol3-canary-deployment-pipeline.svg)
 :::
 
@@ -618,39 +676,52 @@ Once those shadow boundaries are in place, comparing tool selection, token use, 
 $$\JensenShannonDivergence(\BaselineToolCallDistribution\,\|\,\CandidateToolCallDistribution)=\tfrac12 \KlDivergence(\BaselineToolCallDistribution\,\|\,\JensenShannonMixtureDistribution)+\tfrac12 \KlDivergence(\CandidateToolCallDistribution\,\|\,\JensenShannonMixtureDistribution),\qquad \JensenShannonMixtureDistribution=\tfrac12(\BaselineToolCallDistribution+\CandidateToolCallDistribution).$$ {#eq-vol3-eval-tool-drift}
 
 ```{python}
-#| label: calc-vol3-evaluation-tool-drift-scale
 #| echo: false
-# THE SCALE OF TOOL-CALL DRIFT (LEGO)
-# Goal: Give the Jensen-Shannon divergence a worked magnitude for a visible shift.
-# Scope: Hypothetical two-tool call distributions; natural logarithms.
+#| label: calc-vol3-evaluation-tool-drift-scale
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE SCALE OF TOOL-CALL DRIFT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-releases-shadow.
+# │ Goal:    Give the Jensen-Shannon divergence a worked magnitude for a visible
+# │          shift.
+# │ Show:    The baseline test-call share, the divergence, its maximum, and the
+# │          divergence as a share of the maximum.
+# │ How:     Scenarios.TestLintToolDrift computes the divergence through the
+# │          mixture distribution m.
+# │ Note:    Scope: hypothetical two-tool call distributions; natural
+# │          logarithms.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_percent, check
 
 class ToolDriftScale:
-    # 1. LOAD: hypothetical share of tool calls that run tests (the rest run lint).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical share of tool calls that run tests (the rest run lint).
     drift = Scenarios.TestLintToolDrift
     base_test_share = drift.baseline["tests"]
     cand_test_share = drift.candidate["tests"]
 
-    # 2. EXECUTE: divergence through the mixture distribution m.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Divergence through the mixture distribution m.
     js = drift.divergence
     js_max = drift.maximum
     js_share = drift.share_of_maximum
 
-    # 3. GUARD: inside the range and matching hand arithmetic.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Inside the range and matching hand arithmetic.
     check(0 < js < js_max, "Divergence inside its range")
     check(abs(js - 0.0210) < 0.0005, "Worked two-tool divergence")
     check(0.02 < js_share < 0.04, "A visible shift is a few percent of the maximum")
     check(abs(sum(drift.baseline.values()) - 1) < 1e-12 and set(drift.baseline) == set(drift.candidate), "Two tools, complete distributions")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_test_pct_str = fmt_percent(base_test_share, precision=0, style="prose")
     js_str = fmt(js, precision=3)
     js_max_str = fmt(js_max, precision=3)
-    js_share_str = fmt_percent(round(js_share, 2), precision=0, style="prose")
+    js_share_pct_str = fmt_percent(round(js_share, 2), precision=0, style="prose")
 ```
 
-Unlike $\KlDivergence(\BaselineToolCallDistribution\,\Vert\,\CandidateToolCallDistribution)$, which is asymmetric and divides by zero when the baseline calls a tool the candidate omits (while the reverse direction $\KlDivergence(\CandidateToolCallDistribution\,\Vert\,\BaselineToolCallDistribution)$ diverges when the candidate introduces a tool absent from the baseline), $\JensenShannonDivergence$ averages both directions against their symmetric mixture $\JensenShannonMixtureDistribution$. Every tool used by either configuration has a mixture probability of at least half its single-configuration share, so the probability ratio against $\JensenShannonMixtureDistribution(\ToolCallCategory)$ never exceeds $2$ and its natural logarithm never exceeds $\ln 2$. Averaging both directions against $\JensenShannonMixtureDistribution$ makes $\JensenShannonDivergence$ symmetric, while that ratio bound confines it to $0\le \JensenShannonDivergence\le\ln 2$, giving a fixed scale across releases. For a sense of that scale, suppose the baseline sends `{python} ToolDriftScale.base_test_pct_str` of its tool calls to tests and the rest to lint, while the candidate splits them evenly. That plainly visible shift gives $\JensenShannonDivergence$ of about `{python} ToolDriftScale.js_str`, roughly `{python} ToolDriftScale.js_share_str` of the `{python} ToolDriftScale.js_max_str` maximum that two configurations with no tool in common would reach.
+Unlike $\KlDivergence(\BaselineToolCallDistribution\,\Vert\,\CandidateToolCallDistribution)$, which is asymmetric and divides by zero when the baseline calls a tool the candidate omits (while the reverse direction $\KlDivergence(\CandidateToolCallDistribution\,\Vert\,\BaselineToolCallDistribution)$ diverges when the candidate introduces a tool absent from the baseline), $\JensenShannonDivergence$ averages both directions against their symmetric mixture $\JensenShannonMixtureDistribution$. Every tool used by either configuration has a mixture probability of at least half its single-configuration share, so the probability ratio against $\JensenShannonMixtureDistribution(\ToolCallCategory)$ never exceeds $2$ and its natural logarithm never exceeds $\ln 2$. Averaging both directions against $\JensenShannonMixtureDistribution$ makes $\JensenShannonDivergence$ symmetric, while that ratio bound confines it to $0\le \JensenShannonDivergence\le\ln 2$, giving a fixed scale across releases. For a sense of that scale, suppose the baseline sends `{python} ToolDriftScale.base_test_pct_str` of its tool calls to tests and the rest to lint, while the candidate splits them evenly. That plainly visible shift gives $\JensenShannonDivergence$ of about `{python} ToolDriftScale.js_str`, roughly `{python} ToolDriftScale.js_share_pct_str` of the `{python} ToolDriftScale.js_max_str` maximum that two configurations with no tool in common would reach.
 
 Because even a clear shift uses only a few percent of that range, a useful alert threshold is a small number, calibrated against the divergence between two baseline samples of the same size to show how far the distribution moves by chance. Both distributions must come from comparable inputs under one declared action-counting policy, and nonzero drift alone is not a regression because an intended repair may remove redundant calls. A shadow result can therefore justify engineering review, another offline check, or an admission hold, whereas it cannot supply evidence for production effects that the shadow deliberately prevented.
 
@@ -676,41 +747,41 @@ Outcome delay matters even when assignment is correct. Under the four-verdict ru
 
 As those mature canary verdicts arrive one by one, repeatedly applying a fixed-sample test after each new canary outcome inflates its false-positive rate well above the nominal level [@johari2017peeking]. A sequential design instead declares in advance how accumulating evidence will be used. The **sequential probability ratio test** (SPRT)\index{Sequential probability ratio test!definition}[^fn-wald-sprt-origin] [@wald1945sequential] is the compact example for two specified distributions, and it is a different procedure from the paired offline noninferiority test.
 
-[^fn-wald-sprt-origin]: **Sequential Probability Ratio Test**: This is the sequential stopping rule of @sec-vol3-test-time-compute-early-exit applied to release rather than to search. Because sampling stops as soon as the evidence is decisive, the test typically reaches a decision with substantially fewer observations than a fixed-sample test with the same error targets, which for a canary means fewer candidate tasks exposed before the decision. \index{Sequential probability ratio test!history}
+[^fn-wald-sprt-origin]: **Sequential Probability Ratio Test**: The marginal stopping rule of @sec-vol3-test-time-compute-early-exit borrows this test's structure with an economic threshold. Release monitoring uses the test itself, with thresholds set by error targets. Because sampling stops as soon as the evidence is decisive, the test typically reaches a decision with substantially fewer observations than a fixed-sample test with the same error targets, which for a canary means fewer candidate tasks exposed before the decision. \index{Sequential probability ratio test!history}
 
-Let independent task labels $\SequentialTestObservation_i$ be Bernoulli with a stationary acceptance probability, and let the simple hypotheses be $\AcceptanceProbability=\HypothesizedAcceptanceProbability_0$ and $\AcceptanceProbability=\HypothesizedAcceptanceProbability_1$, with $0<\HypothesizedAcceptanceProbability_1<\HypothesizedAcceptanceProbability_0<1$ and the lower value a particular degradation. Both values are design inputs, not estimates. With $\AcceptedLabelCount_n=\sum_{i=1}^{\ObservedLabelCount} \SequentialTestObservation_i$, the log-likelihood ratio favoring the degraded hypothesis is
+Let independent task labels $\TaskAcceptanceLabel_i$ be Bernoulli with a stationary acceptance probability. Under the baseline hypothesis this probability is $\StreamAcceptanceProbability_0$, and under the specified degradation it is $\StreamAcceptanceProbability_1$, with $0<\StreamAcceptanceProbability_1<\StreamAcceptanceProbability_0<1$. Both values are design inputs, not estimates. With $\AcceptedLabelCount_n=\sum_{i=1}^{\ObservedLabelCount} \TaskAcceptanceLabel_i$, the log-likelihood ratio favoring the degraded hypothesis is
 
-$$\CumulativeLogLikelihoodRatio_n = \AcceptedLabelCount_n \ln\left(\frac{\HypothesizedAcceptanceProbability_1}{\HypothesizedAcceptanceProbability_0}\right) + (\ObservedLabelCount-\AcceptedLabelCount_n)\ln\left(\frac{1-\HypothesizedAcceptanceProbability_1}{1-\HypothesizedAcceptanceProbability_0}\right).$$ {#eq-vol3-release-sprt}
+$$\CumulativeLogLikelihoodRatio_n = \AcceptedLabelCount_n \ln\left(\frac{\StreamAcceptanceProbability_1}{\StreamAcceptanceProbability_0}\right) + (\ObservedLabelCount-\AcceptedLabelCount_n)\ln\left(\frac{1-\StreamAcceptanceProbability_1}{1-\StreamAcceptanceProbability_0}\right).$$ {#eq-vol3-release-sprt}
 
-Success moves the statistic in @eq-vol3-release-sprt downward; failure moves it upward. Let $\StatisticalSignificanceLevel$ target the probability of choosing degradation under $\HypothesizedAcceptanceProbability_0$, and $\HypothesisTestFalseNegativeRate$ the probability of choosing $\HypothesizedAcceptanceProbability_0$ under $\HypothesizedAcceptanceProbability_1$. For $0<\StatisticalSignificanceLevel,\HypothesisTestFalseNegativeRate<1$ and $\StatisticalSignificanceLevel+\HypothesisTestFalseNegativeRate<1$, Wald's commonly used approximate log boundaries are
+Success moves the statistic in @eq-vol3-release-sprt downward; failure moves it upward. Let $\StatisticalSignificanceLevel$ target the probability of choosing degradation under $\StreamAcceptanceProbability_0$, and $\StatisticalFalseNegativeRate$ the probability of choosing $\StreamAcceptanceProbability_0$ under $\StreamAcceptanceProbability_1$. For $0<\StatisticalSignificanceLevel,\StatisticalFalseNegativeRate<1$ and $\StatisticalSignificanceLevel+\StatisticalFalseNegativeRate<1$, Wald's commonly used approximate log boundaries are
 
-$$\SprtUpperLogBoundary = \ln\left(\frac{1-\HypothesisTestFalseNegativeRate}{\StatisticalSignificanceLevel}\right), \qquad \SprtLowerLogBoundary = \ln\left(\frac{\HypothesisTestFalseNegativeRate}{1-\StatisticalSignificanceLevel}\right).$$ {#eq-vol3-release-sprt-boundaries}
+$$\SprtUpperLogBoundary = \ln\left(\frac{1-\StatisticalFalseNegativeRate}{\StatisticalSignificanceLevel}\right), \qquad \SprtLowerLogBoundary = \ln\left(\frac{\StatisticalFalseNegativeRate}{1-\StatisticalSignificanceLevel}\right).$$ {#eq-vol3-release-sprt-boundaries}
 
 Discrete observations can overshoot these approximate thresholds because a single task label jumps across the boundary in a finite step rather than stopping on it exactly. Calibrating the realized error probabilities therefore requires evaluating the discrete walk under the actual model [@fischer2026improving].
 
 ::: {.column-margin}
 ![](images/svg/vol3_eval_margin_sprt_corridor.svg){width="100%" fig-alt="A shaded corridor between a red upper line labeled hold and a green lower line labeled select p sub 0. From a common start on a dotted center line, a red dashed line rises to the upper boundary and a green dashed line falls to the lower one. The middle of the corridor is labeled keep sampling."}
 
-*Evidence drifts toward hold under degradation and toward selecting $\HypothesizedAcceptanceProbability_0$ otherwise; between the boundaries, keep sampling.*
+*Evidence drifts toward hold under degradation and toward selecting $\StreamAcceptanceProbability_0$ otherwise; between the boundaries, keep sampling.*
 :::
 
 ::: {#psp-13-sprt-reading .callout-perspective title="Reading a sequential decision"}
 
-At $\CumulativeLogLikelihoodRatio_n\ge \SprtUpperLogBoundary$, the test selects the specified degraded hypothesis and the release policy can stop new candidate admission. At $\CumulativeLogLikelihoodRatio_n\le \SprtLowerLogBoundary$, it selects $\HypothesizedAcceptanceProbability_0$ against that particular alternative. Between the boundaries, evidence remains inconclusive. Selecting $\HypothesizedAcceptanceProbability_0$ rejects one specified degradation; general noninferiority, broader traffic, and safety each need their own evidence. A deadline or sample cap that ends collection between the boundaries leaves the decision inconclusive.
+At $\CumulativeLogLikelihoodRatio_n\ge \SprtUpperLogBoundary$, the test selects the specified degraded hypothesis and the release policy can stop new candidate admission. At $\CumulativeLogLikelihoodRatio_n\le \SprtLowerLogBoundary$, it selects $\StreamAcceptanceProbability_0$ against that particular alternative. Between the boundaries, evidence remains inconclusive. Selecting $\StreamAcceptanceProbability_0$ rejects one specified degradation; general noninferiority, broader traffic, and safety each need their own evidence. A deadline or sample cap that ends collection between the boundaries leaves the decision inconclusive.
 
 :::
 
 Even when each terminal or stopped outcome is read within that scope (perspective \ref{psp-13-sprt-reading}), a production stream can violate the stationary Bernoulli model through changing task mix, shared outages, correlated tasks, or delayed labels. Processing results in completion order creates selection bias when duration depends on outcome, which a declared admission-order analysis avoids at the cost of waiting behind unresolved tasks. Testing several metrics or restarting after an unfavorable path needs error control beyond these two boundaries.
 
-The same simplified model gives a planning approximation for the expected stopping sample count. Under $\HypothesizedAcceptanceProbability_1$, each labeled task moves the log-likelihood ratio by an expected step of $\SprtExpectedLogIncrement_1=\HypothesizedAcceptanceProbability_1\ln(\HypothesizedAcceptanceProbability_1/\HypothesizedAcceptanceProbability_0)+(1-\HypothesizedAcceptanceProbability_1)\ln((1-\HypothesizedAcceptanceProbability_1)/(1-\HypothesizedAcceptanceProbability_0))$. Neglecting boundary overshoot, the walk ends at the upper boundary $\SprtUpperLogBoundary$ with probability $1-\HypothesisTestFalseNegativeRate$ and at the lower boundary $\SprtLowerLogBoundary$ with probability $\HypothesisTestFalseNegativeRate$. Dividing that expected terminal position by the expected step per task gives the expected stopping sample count:
+The same simplified model gives a planning approximation for the expected stopping sample count. Under $\StreamAcceptanceProbability_1$, each labeled task moves the log-likelihood ratio by an expected step of $\SprtExpectedLogIncrement_1=\StreamAcceptanceProbability_1\ln(\StreamAcceptanceProbability_1/\StreamAcceptanceProbability_0)+(1-\StreamAcceptanceProbability_1)\ln((1-\StreamAcceptanceProbability_1)/(1-\StreamAcceptanceProbability_0))$. Neglecting boundary overshoot, the walk ends at the upper boundary $\SprtUpperLogBoundary$ with probability $1-\StatisticalFalseNegativeRate$ and at the lower boundary $\SprtLowerLogBoundary$ with probability $\StatisticalFalseNegativeRate$. Dividing that expected terminal position by the expected step per task gives the expected stopping sample count:
 
-$$\mathbb{E}_1[\SprtStoppingSampleCount]\approx\frac{(1-\HypothesisTestFalseNegativeRate)\SprtUpperLogBoundary+\HypothesisTestFalseNegativeRate \SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}.$$ {#eq-vol3-release-sprt-samples}
+$$\mathbb{E}_1[\SprtStoppingSampleCount]\approx\frac{(1-\StatisticalFalseNegativeRate)\SprtUpperLogBoundary+\StatisticalFalseNegativeRate \SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}.$$ {#eq-vol3-release-sprt-samples}
 
 The numerator in @eq-vol3-release-sprt-samples averages both terminal decisions, as in the classical average-sample-number approximation [@wald1945sequential; @hory2004sequential, eq. 24]. @Sec-vol3-appendix-math-sprt derives the approximate decision boundaries and stopping-sample expression while distinguishing target errors from realized errors. Dividing that sample count by the candidate's arrival rate and adding label latency translates the statistical test into calendar time (notebook \ref{nbk-13-sizing-canary-traffic-and-circuit}).
 
 ```{python}
-#| label: lego-13-sizing-canary-traffic-and-circuit
 #| echo: false
+#| label: lego-13-sizing-canary-traffic-and-circuit
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SEQUENTIAL STOPPING SCALE, NOT A HARM BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -723,7 +794,8 @@ The numerator in @eq-vol3-release-sprt-samples averages both terminal decisions,
 from mlsysim import *
 
 class SizingCanaryTrafficCircuitBreaker:
-    # 1. LOAD: hypothetical monitor inputs, not production measurements.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical monitor inputs, not production measurements.
     monitor = Scenarios.AcceptanceCanaryMonitor
     p0, p1 = monitor.p_base, monitor.p_degraded
     alpha, beta = monitor.alpha, monitor.beta
@@ -731,7 +803,8 @@ class SizingCanaryTrafficCircuitBreaker:
     fraction = monitor.fraction
     label_delay = monitor.label_delay
 
-    # 2. EXECUTE: approximate boundary mixture includes BOTH decisions.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Approximate boundary mixture includes BOTH decisions.
     sprt = monitor.result
     upper = sprt.upper
     lower = sprt.lower
@@ -744,7 +817,8 @@ class SizingCanaryTrafficCircuitBreaker:
     doubled = Scenarios.AcceptanceCanaryMonitorDoubled
     doubled_time = doubled.result.decision_time
 
-    # 3. GUARD: numerical scale and distinction between samples and time.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Numerical scale and distinction between samples and time.
     check(0 < p1 < p0 < 1, "Specified degraded Bernoulli alternative")
     check(abs(upper - 4.5538768916) < 1e-9, "Upper approximate log boundary")
     check(abs(lower + 2.9856819377) < 1e-9, "Lower approximate log boundary")
@@ -754,7 +828,8 @@ class SizingCanaryTrafficCircuitBreaker:
     check(label_time > sampling_time, "Labels arrive after admission")
     check(abs(doubled.fraction - 2 * fraction) < 1e-12 and doubled.p_degraded == p1, "Doubled allocation, same monitor")
 
-    # 4. OUTPUT: every export is consumed in the notebook below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed in the notebook below.
     p0_str, p1_str = fmt(p0, precision=2), fmt(p1, precision=2)
     alpha_str, beta_str = fmt(alpha, precision=2), fmt(beta, precision=2)
     arrivals_str = fmt_int(arrival_per_hr)
@@ -767,59 +842,74 @@ class SizingCanaryTrafficCircuitBreaker:
     canary_arrivals_str = fmt_int(canary_per_hr)
     sampling_time_str = fmt_qty(sampling_time, hour, precision=2)
     label_time_str = fmt_qty(label_time, hour, precision=2)
-    doubled_fraction_str = fmt_percent(doubled.fraction, precision=0, style="prose")
+    doubled_fraction_pct_str = fmt_percent(doubled.fraction, precision=0, style="prose")
     doubled_time_str = fmt_qty(doubled_time, hour, precision=1)
 ```
 
 ::: {#nbk-13-sizing-canary-traffic-and-circuit .callout-notebook title="Sequential evidence takes calendar time"}
 
-**Problem**: Consider a separate, hypothetical later configuration that has met its offline and shadow prerequisites. Its monitor compares $\HypothesizedAcceptanceProbability_0$ equal to `{python} SizingCanaryTrafficCircuitBreaker.p0_str` with $\HypothesizedAcceptanceProbability_1$ equal to `{python} SizingCanaryTrafficCircuitBreaker.p1_str`, using design targets $\StatisticalSignificanceLevel$ equal to `{python} SizingCanaryTrafficCircuitBreaker.alpha_str` and $\HypothesisTestFalseNegativeRate$ equal to `{python} SizingCanaryTrafficCircuitBreaker.beta_str`. At `{python} SizingCanaryTrafficCircuitBreaker.arrivals_str` eligible tasks/hour and a `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` candidate allocation, what stopping-sample and calendar-time scale does the no-overshoot approximation predict under $\HypothesizedAcceptanceProbability_1$?
+**Problem**: Consider a separate, hypothetical later configuration that has met its offline and shadow prerequisites. Its monitor compares $\StreamAcceptanceProbability_0$ equal to `{python} SizingCanaryTrafficCircuitBreaker.p0_str` with $\StreamAcceptanceProbability_1$ equal to `{python} SizingCanaryTrafficCircuitBreaker.p1_str`, using design targets $\StatisticalSignificanceLevel$ equal to `{python} SizingCanaryTrafficCircuitBreaker.alpha_str` and $\StatisticalFalseNegativeRate$ equal to `{python} SizingCanaryTrafficCircuitBreaker.beta_str`. Eligible tasks arrive at `{python} SizingCanaryTrafficCircuitBreaker.arrivals_str` tasks/hour, with `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` allocated to the candidate. Under $\StreamAcceptanceProbability_1$, how many labels and how much time should we expect if we neglect overshoot?
 
 **Assumptions**: Outcomes are independent with constant probability, admissions arrive at regular intervals, and each label arrives exactly `{python} SizingCanaryTrafficCircuitBreaker.delay_str` after admission with none lost. The test is untruncated, with no operational tripwire.
 
-**Math**: The approximate boundaries are `{python} SizingCanaryTrafficCircuitBreaker.upper_str` and `{python} SizingCanaryTrafficCircuitBreaker.lower_str`. Under $\HypothesizedAcceptanceProbability_1$, the expected increment is `{python} SizingCanaryTrafficCircuitBreaker.drift_str`. Neglecting overshoot and substituting the target decision probabilities gives expected terminal log-likelihood `{python} SizingCanaryTrafficCircuitBreaker.terminal_str`. Dividing that quantity by the expected increment gives approximately `{python} SizingCanaryTrafficCircuitBreaker.samples_str` labeled tasks. The average includes both possible decisions, including mistaken selection of $\HypothesizedAcceptanceProbability_0$; it is not the expected number until an alarm.
+**Math**: The approximate boundaries are `{python} SizingCanaryTrafficCircuitBreaker.upper_str` and `{python} SizingCanaryTrafficCircuitBreaker.lower_str`. Under $\StreamAcceptanceProbability_1$, the expected increment is `{python} SizingCanaryTrafficCircuitBreaker.drift_str`. Neglecting overshoot and substituting the target decision probabilities gives expected terminal log-likelihood `{python} SizingCanaryTrafficCircuitBreaker.terminal_str`. Dividing that quantity by the expected increment gives approximately `{python} SizingCanaryTrafficCircuitBreaker.samples_str` labeled tasks. The average includes both possible decisions, including mistaken selection of $\StreamAcceptanceProbability_0$; it is not the expected number until an alarm.
 
 Candidate admissions occur at `{python} SizingCanaryTrafficCircuitBreaker.canary_arrivals_str` tasks/hour. The corresponding admission-time scale is `{python} SizingCanaryTrafficCircuitBreaker.sampling_time_str`; adding the fixed label delay gives approximately `{python} SizingCanaryTrafficCircuitBreaker.label_time_str` until a decision. Tasks admitted while labels are pending can still be executing when the test stops.
 
-**Systems insight**: The sample count is fixed by the hypotheses and error targets, so calendar time to a decision scales as $1/\CanaryAllocationFraction$. Doubling the allocation to `{python} SizingCanaryTrafficCircuitBreaker.doubled_fraction_str` cuts the time to about `{python} SizingCanaryTrafficCircuitBreaker.doubled_time_str`. Choose $\CanaryAllocationFraction$ from the decision deadline and from the exposure the release can tolerate to harms the monitor does not measure, and keep independent admission and effect limits, because an expected sample count is not a maximum.
+**Systems insight**: Under $\StreamAcceptanceProbability_1$, changing the allocation leaves the expected number of labeled tasks unchanged. The expected time to admit those tasks therefore scales as $1/\CanaryAllocationFraction$ while the fixed label delay does not shrink. Doubling the allocation to `{python} SizingCanaryTrafficCircuitBreaker.doubled_fraction_pct_str` cuts the estimated mean time to a decision to about `{python} SizingCanaryTrafficCircuitBreaker.doubled_time_str`. Choose $\CanaryAllocationFraction$ from the decision deadline and from the exposure the release can tolerate to harms the monitor does not measure, and keep independent admission and effect limits, because an expected sample count is not a maximum.
 
 :::
 
 ```{python}
-#| label: calc-vol3-evaluation-canary-excess-failures
 #| echo: false
-# WHICH HARM THE CANARY FRACTION CONTROLS (LEGO)
-# Goal: Separate excess failures from a measured regression from exposure rate.
-# Scope: Same hypothetical monitor as the sequential-evidence notebook, under p1.
+#| label: calc-vol3-evaluation-canary-excess-failures
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WHICH HARM THE CANARY FRACTION CONTROLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-releases-sequential and
+# │          @sec-vol3-operations-fallacies.
+# │ Goal:    Separate excess failures from a measured regression from exposure
+# │          rate.
+# │ Show:    The excess failures at the canary fraction and at full allocation.
+# │ How:     Reuse the monitor's design inputs from
+# │          SizingCanaryTrafficCircuitBreaker; excess failures equal labeled
+# │          plus pending tasks times the failure-rate gap.
+# │ Note:    Scope: same hypothetical monitor as the sequential-evidence
+# │          notebook, under p1. Reads SizingCanaryTrafficCircuitBreaker from an
+# │          earlier cell of this chapter.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, check
 
 class CanaryExcessFailures:
-    # 1. LOAD: reuse the monitor's design inputs; compare with full allocation.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Reuse the monitor's design inputs; compare with full allocation.
     m = SizingCanaryTrafficCircuitBreaker
     full_fraction = 1.0
 
-    # 2. EXECUTE: tasks admitted by the decision = labeled samples + admitted during label delay.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Tasks admitted by the decision = labeled samples + admitted during label delay.
     pending_canary = m.sprt.pending
     pending_full = m.sprt.full_pending
     excess_canary = m.sprt.excess_failures
     excess_full = m.sprt.full_excess_failures
     exposure_ratio = full_fraction / m.sprt.exposure_share
 
-    # 3. GUARD: the fraction enters only through the label delay.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The fraction enters only through the label delay.
     check(abs(pending_canary - 1.5) < 1e-9 and abs(pending_full - 30) < 1e-9, "Tasks admitted while labels pend")
     check(6.9 < excess_canary < 7.1, "Excess failures at the canary fraction")
     check(11.2 < excess_full < 11.4, "Excess failures at full allocation")
     check(abs(exposure_ratio - 20) < 1e-9, "Admission-rate ratio")
     check(abs(excess_canary - (m.expected_samples + pending_canary) * (m.p0 - m.p1)) < 1e-9, "Labeled plus pending tasks")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     excess_canary_str = fmt_int(round(excess_canary))
     excess_full_str = fmt_int(round(excess_full))
 ```
 
-The sample count and the canary fraction control different harms. Under $\HypothesizedAcceptanceProbability_1$, each candidate task fails about $\HypothesizedAcceptanceProbability_0-\HypothesizedAcceptanceProbability_1$ more often than it would under the baseline. With allocation fraction $\CanaryAllocationFraction$ of eligible arrivals at rate $\ArrivalRate$ and label delay $\CanaryLabelDelay$, the monitor decides after roughly $\mathbb{E}_1[\SprtStoppingSampleCount]$ labeled tasks plus the $\CanaryAllocationFraction\ArrivalRate \CanaryLabelDelay$ tasks admitted while their labels are pending, so the measured regression costs about $(\mathbb{E}_1[\SprtStoppingSampleCount]+\CanaryAllocationFraction\ArrivalRate \CanaryLabelDelay)(\HypothesizedAcceptanceProbability_0-\HypothesizedAcceptanceProbability_1)$ excess failures. In the notebook's scenario that is about `{python} CanaryExcessFailures.excess_canary_str` at the canary fraction and about `{python} CanaryExcessFailures.excess_full_str` at full allocation. The fraction enters only through the label delay; its main effect on a measured regression is the calendar time needed to collect the samples.
+The sample count and the canary fraction control different harms. Under $\StreamAcceptanceProbability_1$, each candidate task fails about $\StreamAcceptanceProbability_0-\StreamAcceptanceProbability_1$ more often than it would under the baseline. With allocation fraction $\CanaryAllocationFraction$ of eligible arrivals at rate $\ArrivalRate$ and label delay $\CanaryLabelDelay$, the monitor decides after roughly $\mathbb{E}_1[\SprtStoppingSampleCount]$ labeled tasks plus the $\CanaryAllocationFraction\ArrivalRate \CanaryLabelDelay$ tasks admitted while their labels are pending, so the measured regression costs about $(\mathbb{E}_1[\SprtStoppingSampleCount]+\CanaryAllocationFraction\ArrivalRate \CanaryLabelDelay)(\StreamAcceptanceProbability_0-\StreamAcceptanceProbability_1)$ excess failures. In the notebook's scenario that is about `{python} CanaryExcessFailures.excess_canary_str` at the canary fraction and about `{python} CanaryExcessFailures.excess_full_str` at full allocation. The fraction enters only through the label delay; its main effect on a measured regression is the calendar time needed to collect the samples.
 
-Harms the monitor does not measure behave differently. They accrue for every admitted candidate task until some other mechanism detects them, so their rate scales with $\CanaryAllocationFraction$, and this canary exposes candidate tasks at `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` of the full-allocation rate. The test's sample size fixes the harm from a measured regression, whereas the canary's size limits harms the test does not measure; without a criterion watching for them, those unmeasured harms reach full traffic even after offline benchmarks and A/B tests pass (war story \ref{ws-vol3-evaluation-gpt4o-sycophancy-2025}).
+Harms the monitor does not measure behave differently. They accrue for every admitted candidate task until some other mechanism detects them, so their rate scales with $\CanaryAllocationFraction$, and this canary exposes candidate tasks at `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` of the full-allocation rate. A smaller canary slows the accumulation of unmeasured harms, but without a criterion watching for them, those harms can reach full traffic even after offline benchmarks and A/B tests pass (war story \ref{ws-vol3-evaluation-gpt4o-sycophancy-2025}).
 
 ::: {#ws-vol3-evaluation-gpt4o-sycophancy-2025 .callout-war-story title="The GPT-4o sycophancy rollback (2025)"}
 
@@ -861,11 +951,7 @@ Reporting only the pass rate of completed canary tasks, or comparing the through
 
 For a declared admitted cohort of size $\InitiatedTasks$, let $\AcceptedTasks$ count tasks meeting the complete acceptance contract by the observation cutoff, so $\AcceptanceFraction=\AcceptedTasks/\InitiatedTasks$. Pending and unknown cases sit in $\InitiatedTasks$ as not accepted under the default of the four-verdict rule, and the report lists them separately from established failures.
 
-For an observation interval $[\ObservationIntervalStart,\ObservationIntervalEnd)$, let $\AcceptedTasks[\ObservationIntervalStart,\ObservationIntervalEnd)$ count acceptance events in that interval under the declared measurement policy. Over that interval, trajectory goodput\index{Trajectory goodput!release measurement} is measured as
-
-$$\TrajectoryGoodput = \frac{\AcceptedTasks[\ObservationIntervalStart,\ObservationIntervalEnd)}{\ObservationIntervalLength}, \qquad \ObservationIntervalLength=\ObservationIntervalEnd-\ObservationIntervalStart.$$
-
-The denominator is elapsed observation time, not the sum of overlapping task durations, and the report states startup and drain treatment, concurrency, and arrival policy. A small canary can be arrival-limited, so its measured goodput is not comparable with a fully loaded baseline's capacity. @Tbl-vol3-sre-metrics keeps companion measurements tied to their denominators.
+Over an elapsed observation interval of length $\ObservationIntervalLength$, release reporting tracks trajectory goodput\index{Trajectory goodput!release measurement} $\TrajectoryGoodput = \AcceptedTasks/\ObservationIntervalLength$ (accepted tasks per unit of elapsed observation time, not per summed task duration), stating startup and drain treatment, concurrency, and arrival policy. Because a small canary can be arrival-limited, its measured goodput is not comparable with a fully loaded baseline's capacity; @tbl-vol3-sre-metrics keeps companion measurements tied to their denominators.
 
 | Measurement                | Denominator or boundary                                                                                            | Interpretation to preserve                                                                    |
 |:---------------------------|:-------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
@@ -883,25 +969,40 @@ The paired comparison, diagnostic experiment, and sequential monitor answer diff
 ## The Release Decision {#sec-vol3-evaluation-synthesis}
 
 ```{python}
-#| label: calc-vol3-operations-paired-comparison
 #| echo: false
-# PAIRED ACCEPTANCE DIFFERENCE, REDECLARED (LEGO)
-# The Agent Evaluation chapter owns this computation; both chapters read the
-# same MLSysIM scenario, since each chapter runs in its own kernel.
-# Goal: Estimate one rate and compare paired configurations at a fixed endpoint.
-# Scope: Illustrative independent task pairs, complete verdicts, fixed protocol.
+#| label: calc-vol3-operations-paired-comparison
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PAIRED ACCEPTANCE DIFFERENCE, REDECLARED
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-synthesis,
+# │          @sec-vol3-evaluation-synthesis-architecture, and
+# │          @sec-vol3-evaluation-synthesis-math.
+# │ Goal:    Estimate one rate and compare paired configurations at a fixed
+# │          endpoint.
+# │ Show:    The number of task pairs and the pairs needed if the observed gain
+# │          holds.
+# │ How:     Scenarios.RepairCandidatePairedComparison: Newcombe
+# │          paired-difference interval and exact conditional test, checked
+# │          against published method-10 examples.
+# │ Note:    The Agent Evaluation chapter owns this computation; both chapters
+# │          read the same MLSysIM scenario, since each chapter runs in its own
+# │          kernel. Scope: illustrative independent task pairs, complete
+# │          verdicts, fixed protocol.
+# └─────────────────────────────────────────────────────────────────────────────
 from statistics import NormalDist
 from mlsysim import Scenarios
 from mlsysim.physics.statistics import calc_newcombe_paired_difference
 from mlsysim.fmt import fmt_int, check
 
 class PairedAcceptance:
-    # 1. LOAD: prespecified illustrative counts, nominal level, and tolerance.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Prespecified illustrative counts, nominal level, and tolerance.
     pair = Scenarios.RepairCandidatePairedComparison
     n11, b, c, n00 = pair.both, pair.baseline_only, pair.candidate_only, pair.neither
     tolerance = pair.tolerance  # acceptable loss chosen before seeing outcomes
 
-    # 2. EXECUTE: two-sided interval and exact conditional equality test.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Two-sided interval and exact conditional equality test.
     paired = pair.result
     z = NormalDist().inv_cdf(0.5 + pair.confidence / 2)
     n = paired.pairs
@@ -913,7 +1014,8 @@ class PairedAcceptance:
     n_if_gain_holds = paired.pairs_if_gain_holds
     n_if_no_gain = paired.pairs_if_no_gain
 
-    # 3. GUARD: arithmetic plus independent published method-10 examples.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Arithmetic plus independent published method-10 examples.
     check(n == 150 and n11 + b == 82 and n11 + c == 88, "Paired totals")
     check(abs(delta - 0.04) < 1e-12, "Candidate-minus-baseline direction")
     check(abs(lower - (-0.032062854)) < 1e-8 and abs(upper - 0.111211210) < 1e-8, "Worksheet interval")
@@ -924,7 +1026,8 @@ class PairedAcceptance:
         _, lo, hi = calc_newcombe_paired_difference(n11_t, c_t, b_t, n00_t, z)
         check(abs(lo - expected[0]) < 0.00005 and abs(hi - expected[1]) < 0.00005, "Newcombe Table III")
 
-    # 4. OUTPUT: only the exports the decision record cites.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Only the exports the decision record cites.
     n_str = fmt_int(n)
     n_if_gain_holds_str = fmt_int(n_if_gain_holds)
 ```
@@ -933,7 +1036,11 @@ In a paired evaluation cohort, `candidate_v2` accepted more tasks than `baseline
 
 ### The decision record {#sec-vol3-evaluation-synthesis-architecture}
 
-When an individual trial verdict, a paired cohort comparison, and a diagnostic probe sit in separate reports without their provenance, scope, and operational boundaries attached, a positive result on the localized probe can easily be mistaken for missing regression checks or fleet-wide superiority evidence. A structured decision record prevents those disparate experimental results from being conflated by bringing the worked individual trial, the paired cohort comparison, and the diagnostic interface experiment together in one place (@tbl-vol3-controlplane-layers). Rather than duplicating bulky workspace snapshots, the record links directly to immutable, content-addressed artifacts and explicitly logs when trace payloads, token charges, or downstream verdicts remain unavailable. Together with the runtime controls and sampling conditions it cites, the decision record anchors an **empirical safety case**\index{Safety case!empirical}: a scoped, inspectable argument connecting a specific operational *claim* to the architectural *argument* and empirical *evidence* that support it, while recording the *assumptions* and *residual uncertainty* that remain open. Evidence that establishes one scoped claim in that case never automatically establishes the others.
+When an individual trial verdict, a paired cohort comparison, and a diagnostic probe sit in separate reports without their provenance, scope, and operational boundaries attached, a positive result on the localized probe can easily be mistaken for missing regression checks or fleet-wide superiority evidence. A structured decision record prevents those disparate experimental results from being conflated by bringing the worked individual trial, the paired cohort comparison, and the diagnostic interface experiment together in one place (@tbl-vol3-controlplane-layers). Rather than duplicating bulky workspace snapshots, the record links directly to immutable, content-addressed artifacts and explicitly logs when trace payloads, token charges, or downstream verdicts remain unavailable. Together with the runtime controls and sampling conditions it cites, the decision record anchors an **empirical safety case**\index{Safety case!empirical}: a scoped, inspectable argument connecting a specific operational *claim* to the architectural *argument* and empirical *evidence* that support it, while recording the *assumptions* and *residual uncertainty* that remain open.[^fn-goal-structuring-notation] Evidence that establishes one scoped claim in that case never automatically establishes the others.
+
+[^fn-goal-structuring-notation]: **Goal Structuring Notation (GSN)**: @kelly2004goal presented a graphical notation for safety arguments that represents the claims being asserted, the strategies that decompose them, the operational context and assumptions under which they hold, and the empirical evidence that supports them. Structuring an argument explicitly uncovers claims lacking supporting evidence or unverified operational assumptions, which are the gaps that @tbl-vol3-controlplane-layers is designed to expose. \index{Goal Structuring Notation!safety case}
+
+Each case ties a claim about a specific operational property, such as authorization validity or idempotency, to the argument that the architecture and runtime mechanisms enforce that property, to the evidence that backs the argument with audit logs, telemetry windows, regression suites, and operator review traces, and to the assumptions and residual uncertainty that bound it. As assurance-case methodology emphasizes [@lipson2013assurance], citing a governance tool or testing practice is not enough. The case must show enforcement, coverage, and relevance to the artifact actually deployed, while recording counterexamples so that reviewers can see where the argument stops.
 
 | Evidence record field           | Entry or required reference                                                                                                                   | Decision consequence                                                                                                                                                                           |
 |:--------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1010,19 +1117,19 @@ Span status records how one operation ended, not whether the task met its contra
 ::: {.fallacy-pitfall}
 **Pitfall**: *Relying on uniform head sampling to keep examples of rare failures.*
 
-Head sampling makes a retention decision at request ingestion, long before the agent's final execution outcome is known (@sec-vol3-evaluation-budgets). Because severe regressions and edge-case agent failures are inherently rare, uniform head sampling discards the vast majority of critical failure traces. At a `{python} HeadSamplingMiss.theta_str` sampling rate, an intermittent failure mode that occurs `{python} HeadSamplingMiss.rare_count_str` times across an evaluation run leaves no detailed trace `{python} HeadSamplingMiss.miss_rare_str` of the time, blinding engineers during root-cause debugging. Systems should instead employ tail sampling keyed to task outcomes and anomalous step traces. Engineers should retain a small, fixed uniform control sample to validate aggregate rates, while computing production failure rates from complete, lightweight accounting telemetry rather than sampled execution traces.
+Head sampling makes a retention decision at request ingestion, long before the agent's final execution outcome is known (@sec-vol3-evaluation-budgets). A rare failure mode offers few chances to retain a useful trace. If each trace is sampled independently at a `{python} HeadSamplingMiss.theta_pct_str` rate, a failure mode seen in `{python} HeadSamplingMiss.rare_count_str` distinct traces leaves no detailed example `{python} HeadSamplingMiss.miss_rare_pct_str` of the time. Systems should instead employ tail sampling keyed to task outcomes and anomalous step traces. Engineers should retain a small, fixed uniform control sample to validate aggregate rates, while computing production failure rates from complete, lightweight accounting telemetry rather than sampled execution traces.
 :::
 
 ::: {.fallacy-pitfall}
 **Fallacy**: *A small canary fraction limits the damage a regression can do.*
 
-For regressions that automated monitors track, the total blast radius depends on the sample count required to achieve statistical confidence rather than the traffic split percentage (@sec-vol3-evaluation-releases). In the reference monitor, a decision needs the same expected number of labeled tasks at any allocation (notebook \ref{nbk-13-sizing-canary-traffic-and-circuit}), so the measured regression costs about `{python} CanaryExcessFailures.excess_canary_str` excess failures at a `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` allocation and about `{python} CanaryExcessFailures.excess_full_str` at full allocation. A small fraction trims only the failures among tasks admitted while labels are pending, and it stretches the time to a decision to `{python} SizingCanaryTrafficCircuitBreaker.label_time_str`. A small traffic fraction limits damage only for unmonitored hazards or qualitative failures that human operators spot manually. Automated deployment systems must therefore enforce hard circuit-breaker limits and absolute failure thresholds that operate independently of the canary traffic fraction.
+For a monitored regression, reducing the traffic fraction leaves the expected sample count needed for a decision unchanged (@sec-vol3-evaluation-releases). In the reference monitor (notebook \ref{nbk-13-sizing-canary-traffic-and-circuit}), the measured regression costs about `{python} CanaryExcessFailures.excess_canary_str` excess failures at a `{python} SizingCanaryTrafficCircuitBreaker.fraction_pct_str` allocation and about `{python} CanaryExcessFailures.excess_full_str` at full allocation. A small fraction trims only the failures among tasks admitted while labels are pending, and it stretches the time to a decision to `{python} SizingCanaryTrafficCircuitBreaker.label_time_str`. A smaller fraction also slows the accumulation of harms that the monitor cannot detect. Automated deployment systems must therefore enforce hard circuit-breaker limits and absolute failure thresholds that operate independently of the canary traffic fraction.
 :::
 
 ::: {.fallacy-pitfall}
 **Pitfall**: *Treating a clean diagnostic run or a rollback as closing the incident.*
 
-A successful diagnostic run demonstrates stability only within the narrow confines of its specific test fixture (@sec-vol3-postmortem-ablation). Statistically, observing `{python} DiagnosticCounts.revised_accepted_str` accepted runs out of `{python} DiagnosticCounts.runs_str` diagnostic executions still leaves the true failure rate as high as `{python} DiagnosticCounts.revised_fail_upper_str` at 95 percent confidence. Rolling back candidate code or throttling traffic also prevents only new failures; it cannot retract state mutations, external tool invocations, or corrupted database records that the agent already generated. Teams must maintain regression monitoring, enforce bounded exposure limits, and retain designated recovery owners until all asynchronous downstream effects have fully settled.
+A successful diagnostic run demonstrates stability only within the narrow confines of its specific test fixture (@sec-vol3-postmortem-ablation). Statistically, observing `{python} DiagnosticCounts.revised_accepted_str` accepted runs out of `{python} DiagnosticCounts.runs_str` diagnostic executions still leaves the true failure rate as high as `{python} DiagnosticCounts.revised_fail_upper_pct_str` at 95 percent confidence. Rolling back candidate code or throttling traffic also prevents only new failures; it cannot retract state mutations, external tool invocations, or corrupted database records that the agent already generated. Teams must maintain regression monitoring, enforce bounded exposure limits, and retain designated recovery owners until all asynchronous downstream effects have fully settled.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1037,13 +1144,12 @@ An agent configuration that acts on live work produces evidence that no offline 
 
 The quantitative decisions developed across this chapter rely on the mathematical relationships summarized in @tbl-vol3-14_agent_operations-key-equations. Each formulation either sizes the operational evidence required to support a claim or translates that evidence into a scoped promotion decision.
 
-| Equation                                                                                                                                                                                                                                                                                                                                                                                                                                                   | What it bounds or decides                                                                                                                                    | Where derived                                        |
-|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------|
-| $\JensenShannonDivergence(\BaselineToolCallDistribution\,\Vert\,\CandidateToolCallDistribution)=\tfrac12\KlDivergence(\BaselineToolCallDistribution\,\Vert\,\JensenShannonMixtureDistribution)+\tfrac12\KlDivergence(\CandidateToolCallDistribution\,\Vert\,\JensenShannonMixtureDistribution)$                                                                                                                                                            | A symmetric, bounded measure of tool-call drift between two configurations, read against the divergence between two baseline samples                         | @eq-vol3-eval-tool-drift                             |
-| $\TrajectoryGoodput=\AcceptedTasks[\ObservationIntervalStart,\ObservationIntervalEnd)/\ObservationIntervalLength$                                                                                                                                                                                                                                                                                                                                          | Accepted tasks per unit of elapsed observation time, comparable only across matched workload and capacity                                                    | @sec-vol3-evaluation-releases-measurements           |
-| $(1-\HeadSamplingProbability)^{\FailureModeOccurrenceCount}$                                                                                                                                                                                                                                                                                                                                                                                               | The probability that a failure mode seen $\FailureModeOccurrenceCount$ times leaves no detailed trace under head sampling at rate $\HeadSamplingProbability$ | @sec-vol3-evaluation-budgets                         |
-| $\CumulativeLogLikelihoodRatio_n$ against $\SprtUpperLogBoundary=\ln\frac{1-\HypothesisTestFalseNegativeRate}{\StatisticalSignificanceLevel}$ and $\SprtLowerLogBoundary=\ln\frac{\HypothesisTestFalseNegativeRate}{1-\StatisticalSignificanceLevel}$; $\mathbb{E}_1[\SprtStoppingSampleCount]\approx\frac{(1-\HypothesisTestFalseNegativeRate)\SprtUpperLogBoundary+\HypothesisTestFalseNegativeRate \SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}$ | When a canary monitor selects the degraded or the baseline hypothesis, and the labeled tasks that decision takes                                             | @eq-vol3-release-sprt; @eq-vol3-release-sprt-samples |
-| $\ShipDecision=\IndicatorFunction[\PairedDifferenceLowerLimit>-\NoninferiorityTolerance]\wedge\IndicatorFunction[\CandidateTrajectoryGoodput\ge(1-\GoodputRelativeTolerance)\BaselineTrajectoryGoodput]\wedge\IndicatorFunction[\CandidateTailCompletionTime\le \CompletionDeadline]\wedge\IndicatorFunction[\CandidateViolationCount=0]$                                                                                                                  | Promotion: every declared criterion must hold, and nothing outside the four terms is checked                                                                 | @eq-vol3-eval-release-gate                           |
+| Equation                                                                                                                                                                                                                                                                                                                                                                                                                                       | What it bounds or decides                                                                                                                               | Where derived                                        |
+|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------|
+| $\JensenShannonDivergence(\BaselineToolCallDistribution\,\Vert\,\CandidateToolCallDistribution)=\tfrac12\KlDivergence(\BaselineToolCallDistribution\,\Vert\,\JensenShannonMixtureDistribution)+\tfrac12\KlDivergence(\CandidateToolCallDistribution\,\Vert\,\JensenShannonMixtureDistribution)$                                                                                                                                                | A symmetric, bounded measure of tool-call drift between two configurations, read against the divergence between two baseline samples                    | @eq-vol3-eval-tool-drift                             |
+| $(1-\HeadSamplingProbability)^{\FailureModeOccurrenceCount}$                                                                                                                                                                                                                                                                                                                                                                                   | Probability of missing all $\FailureModeOccurrenceCount$ traces of a failure mode when each is sampled independently at rate $\HeadSamplingProbability$ | @sec-vol3-evaluation-budgets                         |
+| $\CumulativeLogLikelihoodRatio_n$ against $\SprtUpperLogBoundary=\ln\frac{1-\StatisticalFalseNegativeRate}{\StatisticalSignificanceLevel}$ and $\SprtLowerLogBoundary=\ln\frac{\StatisticalFalseNegativeRate}{1-\StatisticalSignificanceLevel}$; $\mathbb{E}_1[\SprtStoppingSampleCount]\approx\frac{(1-\StatisticalFalseNegativeRate)\SprtUpperLogBoundary+\StatisticalFalseNegativeRate \SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}$ | When a canary monitor selects the degraded or the baseline hypothesis, and the labeled tasks that decision takes                                        | @eq-vol3-release-sprt; @eq-vol3-release-sprt-samples |
+| $\ShipDecision=\IndicatorFunction[\PairedDifferenceLowerLimit>-\NoninferiorityTolerance]\wedge\IndicatorFunction[\CandidateTrajectoryGoodput\ge(1-\GoodputRelativeTolerance)\BaselineTrajectoryGoodput]\wedge\IndicatorFunction[\CandidateTailCompletionTime\le \CompletionDeadline]\wedge\IndicatorFunction[\CandidateViolationCount=0]$                                                                                                      | Promotion: every declared criterion must hold, and nothing outside the four terms is checked                                                            | @eq-vol3-eval-release-gate                           |
 
 : **Key equations of agent operations**: Each relation holds under the sampling, independence, and labeling assumptions stated where it is derived; none replaces the acceptance contract, the four-verdict rule, or the accounting record. {#tbl-vol3-14_agent_operations-key-equations}
 
@@ -1052,7 +1158,7 @@ The quantitative decisions developed across this chapter rely on the mathematica
 * **A trace correlates; it does not authorize or accept**: Spans bind model calls, tool executions, and checks to their trial and artifact, and the critical path through their dependencies, not the sum of their durations, explains elapsed time. A diagnostic trace may be sampled or truncated, so it never replaces the durable recovery log or the task verdict.
 * **Retention decides what diagnosis can see**: Uniform head sampling before a run completes systematically misses rare failure modes. Conversely, verdict-aware retention prioritizes intermittent bugs but skews raw telemetry distributions. Population failure rates come from complete accounting records; estimates from diagnostic samples require appropriate inclusion probabilities and reweighting.
 * **A postmortem tests an explanation by intervening**: Findings stay separated by boundary (interface defect, model response, runtime refusal), and a hypothesis is tested by a controlled branch from a saved prefix, not by rereading telemetry. Its conclusion holds for that fixture; broader claims need the evaluation of a revised configuration.
-* **Canary allocation and monitoring control different harms**: Sequential hypothesis testing, such as Wald's SPRT, sets the expected sample count needed to reach a decision on a measured regression. Reducing the canary allocation primarily extends the time needed to collect that evidence while lowering the exposure rate to unmonitored harms. Unmonitored failure modes bypass statistical canary monitors entirely and require hard operational tripwires. Rolling back routing likewise terminates only incoming traffic; repairing external mutations and state corruption requires explicit recovery mechanisms.
+* **Canary allocation and monitoring control different harms**: Sequential hypothesis testing, such as Wald's SPRT, sets the expected sample count needed to reach a decision on a measured regression. Reducing the canary allocation primarily extends the time needed to collect that evidence while lowering the exposure rate to unmonitored harms. Unmonitored failure modes bypass statistical canary monitors entirely and keep accruing until a new criterion watches them, while hard operational tripwires stop declared deterministic breaches without waiting for statistical evidence. Rolling back routing likewise terminates only incoming traffic; repairing external mutations and state corruption requires explicit recovery mechanisms.
 * **A release is a decision record, not a scorecard**: A production release gate mandates satisfying every declared acceptance criterion simultaneously, and its decision record anchors an empirical safety case that separates each scoped claim's argument, evidence, assumptions, and residual uncertainty. Superior performance on task accuracy cannot compensate for regressions in tail latency, budget breaches, or safety violations. Inconclusive trials must never be converted into default approvals, and rigorous experimental protocols require fixing hypotheses, sample sizes, and decision thresholds before collecting evaluation data.
 
 :::
@@ -1078,19 +1184,19 @@ Each problem states its constraints and ends in a decision about what the eviden
 
 **1. Where the time went (Basic).** A repair-agent timing trial records these spans on one host clock, in seconds after segment start. Retrieval runs 0.0 to 1.2, a model call proposing checks 1.2 to 4.0, targeted tests 4.0 to 13.0, a static lint check 4.0 to 7.5, a dependency audit 4.0 to 10.0, and a model call synthesizing the report 14.0 to 17.0. The three checks are independent of one another, synthesis waits for all three, and the enclosing segment ends at 17.5. (a) Compute the sum of the leaf span durations and the critical-path duration, and find how much of the 17.5 s segment the spans leave unattributed. (b) A cache cuts the targeted tests to 5.0 s with everything else unchanged. Compute the new critical path and the saving, and name the span that now limits the check phase. (c) A routing change instead halves both model calls. Compute its saving, compare it with part (b), and state which assumption about the unattributed intervals both estimates share. (d) Decide which change to fund first if each costs the same to build, and name the controlled measurement that must confirm the saving before it is claimed.
 
-**2. A retention budget for rare failures (Intermediate).** A repair fleet runs 20,000 evaluation trials per day, each with a 2 MB (decimal) permitted trace body. At the selection boundary, 3 percent of trials have failed a criterion, 1 percent remain pending or unknown, and the rest are ordinary accepted trials. One failure mode occurs 8 times per week, and downstream diagnostic storage is capped at 1.5 GB per day. (a) Compute the daily volume of full retention and of uniform head sampling at $\HeadSamplingProbability=2$ percent, and the probability that head sampling keeps no detailed trace of the rare mode in a week. (b) Compute the daily volume of tail selection that keeps every failed and unresolved trial plus a 1 percent random control sample of ordinary trials, and check it against the cap. (c) Design a selection policy within the cap that keeps every failed trial. State the sampling rates for unresolved and ordinary trials, the inclusion probabilities the record must keep, and one change to the trace body that would relax the cap. (d) An analyst reports the fraction of retained traces under the policy of part (b) that failed as the fleet's failure rate. Compute the reported value, and name the record the failure rate must come from.
+**2. A retention budget for rare failures (Intermediate).** A repair fleet runs 20,000 evaluation trials per day, each with a 2 MB (decimal) permitted trace body. At the selection boundary, 3 percent of trials have failed a criterion, 1 percent remain pending or unknown, and the rest are ordinary accepted trials. One failure mode occurs in 8 distinct trials per week, and downstream diagnostic storage is capped at 1.5 GB per day. Assume independent head-sampling decisions across trials. (a) Compute the daily volume of full retention and the expected daily volume of uniform head sampling at $\HeadSamplingProbability=2$ percent, and the probability that head sampling keeps no detailed trace of the rare mode in a week. (b) Compute the daily volume of tail selection that keeps every failed and unresolved trial plus a 1 percent random control sample of ordinary trials, and check it against the cap. (c) Design a selection policy within the cap that keeps every failed trial. State the sampling rates for unresolved and ordinary trials, the inclusion probabilities the record must keep, and one change to the trace body that would relax the cap. (d) An analyst reports the fraction of retained traces under the policy of part (b) that failed as the fleet's failure rate. Compute the reported value, and name the record the failure rate must come from.
 
 **3. Drift in shadow execution (Intermediate).** A shadow run of the revised repair configuration records its tool calls over four categories, read, test, lint, and edit. The baseline distributes its calls as 0.40, 0.30, 0.10, and 0.20, and the candidate as 0.30, 0.45, 0.05, and 0.20. Two independent baseline samples of the same size differ by a Jensen–Shannon divergence of 0.004 nats. (a) Compute $\JensenShannonDivergence$ between baseline and candidate with @eq-vol3-eval-tool-drift, in nats, and express it as a fraction of its maximum, $\ln 2$. (b) Release policy routes a candidate to engineering review when its divergence exceeds three times the baseline-versus-baseline value. Decide whether this candidate is routed, and whether the decision would change under a five-times rule. (c) The candidate is the paginated observation interface, which retrieves remaining results instead of guessing. Explain why more test calls and fewer reads may be the intended change, and state which measurement, not the divergence, decides whether the shift is an improvement. (d) The shadow copies also read from a production ticketing service. Name three effects such reads can have and the declarations the shadow design must make before it mirrors any input.
 
 **4. Postmortem of a wrong refund answer (Advanced).** The support agent tells a customer that a purchase is refundable within 60 days, while the current policy allows 30. The retained trace holds three records. The raw retrieval result contains two policy passages, the current version and a superseded one, each with an effective date; the delivered context contains both passages with the effective dates removed by the observation adapter; and the answer quotes the superseded passage. The team restores a compatible saved prefix ending just before the retrieval call and runs 40 fresh continuations in each of three branches, holding the model configuration, sampling settings, prompt, and a policy-grounded reference check fixed; every run reaches a known verdict. Branch A keeps the original adapter and yields 18 wrong answers. Branch B delivers the effective dates and yields 3 wrong answers. Branch C removes the superseded passage from the index, so only the current version is retrieved, and yields none. Release policy requires the Wilson upper limit on the support agent's per-session wrong-answer rate to be at most 2 percent. (a) For each claim, state whether the retained record alone, a regression replay of the captured result without a model call, or only the intervention can establish it: the adapter removes effective dates; the model received both passages; the missing dates contributed to the wrong answer. (b) Compute each branch's wrong-answer rate with its Wilson interval. Decide whether the data support the claim that delivering effective dates reduces wrong answers from this prefix, and whether 40 runs per branch distinguish branch B from branch C. (c) Compute how many consecutive correct continuations a fix would need before its Wilson upper limit met the release policy, and the corresponding lower confidence bound on five-session consistency from branch C's upper limit at 40 runs, assuming independent recurrences from this same saved prefix. (d) A teammate reports a fourth branch that delivers the dates and also lowers the sampling temperature to zero, with 40 of 40 correct, and proposes shipping it as the fix. Critique the proposal, choose a corrective change, and write the postmortem record's lines for established findings, tested change, and remaining questions.
 
-**5. Size a canary against a deadline (Advanced).** A repair-agent canary monitors acceptance with the SPRT of @eq-vol3-release-sprt, comparing $\HypothesizedAcceptanceProbability_0=0.80$ with $\HypothesizedAcceptanceProbability_1=0.70$ at design targets $\StatisticalSignificanceLevel=0.05$ and $\HypothesisTestFalseNegativeRate=0.10$. Eligible tasks arrive regularly at 40 per hour, each label arrives 2 hours after admission when the regression suite finishes, and under $\HypothesizedAcceptanceProbability_1$ the planning target is an approximate expected decision time of at most 24 hours from the first admission. Separately, a harm the monitor does not measure occurs in 0.5 percent of candidate tasks, and release policy requires the candidate to run for 7 days at its allocation before any wider release. (a) Compute $\SprtUpperLogBoundary$, $\SprtLowerLogBoundary$, $\SprtExpectedLogIncrement_1$, and the no-overshoot $\mathbb{E}_1[\SprtStoppingSampleCount]$. (b) Find the smallest allocation $\CanaryAllocationFraction$ that meets that expected-time target. (c) Compute the expected excess failures from the measured regression at that $\CanaryAllocationFraction$ and at $\CanaryAllocationFraction=25$ percent. (d) If the allocation continues for all seven days, compute the expected count of unmeasured harms over the 7-day period at both allocations. Choose $\CanaryAllocationFraction$ and justify it from parts (b) through (d). Explain why this exposure calculation is not an instruction to keep admitting the candidate after a degradation alarm. (e) A teammate proposes replacing the SPRT with a fixed-sample test rerun after every new label, stopping at the first value below 0.05. Critique the proposal.
+**5. Size a canary against a deadline (Advanced).** A repair-agent canary monitors acceptance with the SPRT of @eq-vol3-release-sprt, comparing $\StreamAcceptanceProbability_0=0.80$ with $\StreamAcceptanceProbability_1=0.70$ at design targets $\StatisticalSignificanceLevel=0.05$ and $\StatisticalFalseNegativeRate=0.10$. Eligible tasks arrive regularly at 40 per hour, each label arrives 2 hours after admission when the regression suite finishes, and under $\StreamAcceptanceProbability_1$ the planning target is an approximate expected decision time of at most 24 hours from the first admission. Separately, a harm the monitor does not measure occurs in 0.5 percent of candidate tasks, and release policy requires the candidate to run for 7 days at its allocation before any wider release. (a) Compute $\SprtUpperLogBoundary$, $\SprtLowerLogBoundary$, $\SprtExpectedLogIncrement_1$, and the no-overshoot $\mathbb{E}_1[\SprtStoppingSampleCount]$. (b) Find the smallest allocation $\CanaryAllocationFraction$ that meets that expected-time target. (c) Compute the expected excess failures from the measured regression at that $\CanaryAllocationFraction$ and at $\CanaryAllocationFraction=25$ percent. (d) If the allocation continues for all seven days, compute the expected count of unmeasured harms over the 7-day period at both allocations. Choose $\CanaryAllocationFraction$ and justify it from parts (b) through (d). Explain why this exposure calculation is not an instruction to keep admitting the candidate after a degradation alarm. (e) A teammate proposes replacing the SPRT with a fixed-sample test rerun after every new label, stopping at the first value below 0.05. Critique the proposal.
 
-**6. Critique a release report (Advanced).** A team asks to promote a repair-agent candidate with the following evidence. The candidate accepted 78 percent of tasks and the baseline 72 percent, reported as a 6-point gain. The baseline ran on 100 tasks sampled last month, and the candidate on 100 newly sampled tasks. The team dropped 12 candidate trials whose regression suites had not finished, so the candidate accepted 69 of the remaining 88. Report quality counted as accepted when an LLM judge scored it at least 4 of 5, justified by 90 percent raw agreement with a second judge. The failure rate in the release notes was computed from tail-sampled traces. (a) Under the four-verdict rule, bound the candidate's accepted fraction of its admitted cohort, and state what the 6-point claim becomes. (b) Using @eq-vol3-eval-planning-power with $\PooledAcceptanceProbability=0.75$, a 5 percent two-sided significance target, and 80 percent power, compute the tasks per independent arm needed to detect a 6-point difference. (c) Redesign the comparison as paired. Assuming a discordant fraction $\DiscordantPairFraction=0.15$, an anticipated gain of 3 points, and $\NoninferiorityTolerance=2$ points, find the number of task pairs at which the normal-approximation lower limit $\EstimatedPairedAcceptanceDifference-\IntervalNormalQuantile\sqrt{(\DiscordantPairFraction-\EstimatedPairedAcceptanceDifference^2)/\EvaluationSampleCount}$ clears $-\NoninferiorityTolerance$ if the gain holds. Contrast this expected-limit-centering count with the fixed-variance normal planning count at 80 percent power, using power quantile 0.84. Both calculations assume the stated gain and discordance; the powered count approximates a normal gate rather than calibrating the exact paired-score interval. (d) Identify the remaining defects in the report and write a defensible protocol: which criteria the automated gate enforces, which measurements the judge must carry, and which conditions the team must declare before collecting data.
+**6. Critique a release report and build its safety case (Advanced).** A team asks to promote a repair-agent candidate with the following evidence. On 100 newly sampled tasks (with 12 pending regression suites dropped from the denominator), the candidate accepted 69 of 88 finished trials (reported as 78 percent) vs. 72 percent for a baseline run last month; report quality was scored by an uncalibrated LLM judge; and the release-note failure rate was computed from tail-sampled traces. The team also proposes evaluating $\TestFamilySize = 4$ release metrics simultaneously and running $\TestFamilySize = 4$ disjunctive canary alarms, each at $\StatisticalSignificanceLevel = 0.05$, while checking @eq-vol3-eval-release-gate with $\NoninferiorityTolerance = 0.02$, $\GoodputRelativeTolerance = 0.05$, and $\CompletionDeadline = 120$ s. (a) Under the four-verdict rule and the accounting-record separation of @sec-vol3-evaluation-budgets, bound the candidate's true accepted fraction on its 100-task cohort, identify why the tail-sampled failure rate is invalid, and explain why @eq-vol3-eval-release-gate returns $\ShipDecision = 0$ even if the candidate's goodput and latency look strong. (b) Under additive family-wise error accounting (@sec-vol3-evaluation-synthesis-math), bound the probability that at least one of the $\TestFamilySize = 4$ disjunctive canary alarms fires falsely at $\StatisticalSignificanceLevel = 0.05$ per alarm, and compute the per-alarm threshold $\StatisticalSignificanceLevel/\TestFamilySize$ required to keep the combined false-alarm probability at most 0.05. Contrast that with the conjunctive promotion rule of @eq-vol3-eval-release-gate: explain why applying $\StatisticalSignificanceLevel/\TestFamilySize$ to every conjunctive predicate increases false-hold risk rather than lowering false-promotion probability, and why peeking repeatedly across sequential checkpoints invalidates a fixed-sample threshold. (c) Draft two rows of an empirical safety case (@sec-vol3-evaluation-synthesis-architecture) for this candidate—one scoped to pre-dispatch scope enforcement and one scoped to fleet-wide release noninferiority—specifying for each row its scoped claim, architectural or experimental argument, required empirical evidence, explicit assumptions, and residual uncertainty. (d) State the release disposition now and specify the three operational obligations the team must close before re-evaluating @eq-vol3-eval-release-gate.
 
-::: {.callout-chapter-connection title="From operational evidence to curated trajectories"}
+::: {.callout-chapter-connection title="From operational evidence to trajectory learning"}
 
-Operation leaves a qualified record: verdicts held in the accounting record, traces retained with their inclusion probabilities, and a postmortem that separated an interface defect from a model behavior and a runtime refusal. @Sec-vol3-trajectory-curation uses that record to guide diagnosis, admission, and corpus design, and its first decision is triage. The truncated-observation failure that the postmortem traced largely to the observation adapter belongs in an interface fix, not in a corpus. A logged success is not automatically a useful demonstration, and a failure is not automatically a policy defect. Preserve criterion and configuration provenance, unresolved evidence, and the separation between development data and held-out evaluation. Curation turns that qualified record into a learning-data decision.
+Live operation closes Part IV with a qualified record: verdicts held in the accounting record, traces retained with their inclusion probabilities, and a postmortem that separated an observation-adapter defect from a model behavior and a runtime refusal. Because a logged success is not automatically a useful demonstration and a failure is not automatically a policy defect, those records support weight updates only when criterion provenance, configuration lineage, unresolved evidence, and the separation between development data and held-out evaluation stay intact. Part V, *Learning from Trajectories*, turns that operational evidence into optional policy adaptation without relaxing any runtime boundary, beginning in @sec-vol3-trajectory-curation with triage, admission, and corpus design.
 
 :::
 

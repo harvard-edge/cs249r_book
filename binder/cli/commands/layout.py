@@ -1087,14 +1087,14 @@ class LayoutCommand:
         return entries
 
     def _source_rel(self, qmd_path: Path) -> str:
-        """Return a path relative to the book directory, else the repo root, else unchanged."""
+        """Return a forward-slash path relative to the book directory, else the repo root, else as given."""
         try:
-            return str(qmd_path.relative_to(self.config_manager.book_dir))
+            return qmd_path.relative_to(self.config_manager.book_dir).as_posix()
         except ValueError:
             try:
-                return str(qmd_path.relative_to(self._repo_root()))
+                return qmd_path.relative_to(self._repo_root()).as_posix()
             except ValueError:
-                return str(qmd_path)
+                return qmd_path.as_posix()
 
     @classmethod
     def _is_pipe_table_start(cls, lines: List[str], idx: int) -> bool:

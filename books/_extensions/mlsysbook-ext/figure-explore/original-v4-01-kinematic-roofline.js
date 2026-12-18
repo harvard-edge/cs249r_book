@@ -18,11 +18,16 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Dominate with delay at 0.30 m/s", "description": "At low speed v = 0.30 m/s, linear travel during the 133.6 ms pre-brake delay is 40.1 mm while quadratic braking at 2.0 m/s² is only 22.5 mm (62.6 mm total stop)."}, {"label": "Cross equal terms at v* = 0.53 m/s", "description": "At the crossover speed v* = 2 a_brake τ_delay = 0.53 m/s (0.5344 m/s), delay travel (71.4 mm) and braking travel (71.4 mm) contribute equally for a 142.8 mm total stop."}, {"label": "Inspect half-speed scaling at 0.75 m/s", "description": "At half the drive limit (v = 0.75 m/s), delay travel reaches 100.2 mm while braking grows quadratically to 140.6 mm, yielding a 240.8 mm elementary stop."}, {"label": "Evaluate the 1.5 m/s drive limit", "description": "Doubling speed from 0.75 to the 1.5 m/s drive limit doubles delay travel to 200.4 mm (including 33.0 mm for the 22.0 ms backbone) but quadruples braking to 562.5 mm—totaling 762.9 mm with 337.1 mm unallocated spare below 1.10 m."}, {"label": "Reach the 1.10 m elementary ceiling", "description": "At v = 1.85 m/s (1.847 m/s), delay travel (246.8 mm) plus braking travel (853.2 mm) hits the 1,100.0 mm (1.10 m) clear distance—before localization, margin, and jerk allowances are even charged."}];
+ const tau=0.1336, a=2.0, clearMm=1100;
+ const crossover=2*a*tau;
+ const ceiling=Math.sqrt((a*tau)**2+2*a*clearMm/1000)-a*tau;
+ const speeds=[0.30,crossover,0.75,1.50,ceiling];
+ const delayMm=v=>v*tau*1000;
+ const brakingMm=v=>v*v/(2*a)*1000;
+ const steps=[{"label": "Dominate with delay at 0.30 m/s", "description": "At low speed v = 0.30 m/s, linear travel during the 133.6 ms pre-brake subtotal is 40.1 mm while quadratic braking at 2.0 m/s² is only 22.5 mm (62.6 mm elementary stop)."}, {"label": "Cross equal terms at v* = 0.53 m/s", "description": "At the crossover speed v* = 2 a_brake τ_delay = 0.53 m/s (0.5344 m/s), delay travel (71.4 mm) and braking travel (71.4 mm) contribute equally for a 142.8 mm elementary stop."}, {"label": "Inspect half-speed scaling at 0.75 m/s", "description": "At half the drive limit (v = 0.75 m/s), delay travel reaches 100.2 mm while braking grows quadratically to 140.6 mm, yielding a 240.8 mm elementary stop."}, {"label": "Evaluate the 1.5 m/s drive limit", "description": "Doubling speed from 0.75 to the 1.5 m/s drive limit doubles delay travel to 200.4 mm (including 33.0 mm for the 22.0 ms backbone) but quadruples braking to 562.5 mm—totaling 762.9 mm with 337.1 mm unallocated spare below 1.10 m."}, {"label": "Reach the 1.10 m elementary ceiling", "description": `At v = ${ceiling.toFixed(3)} m/s, delay travel (${delayMm(ceiling).toFixed(1)} mm) plus braking travel (${brakingMm(ceiling).toFixed(1)} mm) reaches the ${clearMm.toLocaleString("en-US")} mm clear distance before dispatch-to-admission travel, localization uncertainty, the protective margin, or jerk-limited braking.`}];
 
  // Verified PNG axes (3659 x 2460): x in [0, 2.0] -> [427, 3519], y in [0, 1600] -> [2133, 93]
  const X=v=>427+(3519-427)*(v/2.0),Y=mm=>2133-(2133-93)*(mm/1600.0);
- const tau=0.1336,a=2.0,speeds=[0.30,0.5344,0.75,1.50,1.8471];
  const vLine=add('line',{y1:93,y2:2133,stroke:'#007A87','stroke-width':10,'stroke-dasharray':'24 16','data-motion-object':'true'});
  const delayBar=add('line',{stroke:'#B87333','stroke-width':24,'stroke-linecap':'butt'});
  const brakeBar=add('line',{stroke:'#007A87','stroke-width':24,'stroke-linecap':'butt'});
@@ -32,7 +37,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
  const callout=add('text',{y:220,'text-anchor':'middle','font-size':68,'font-weight':'700',fill:'#1A4D3E',stroke:'#fff','stroke-width':18,'paint-order':'stroke'},'');
  function paint(from,to,p){
   const v=lerp(speeds[from],speeds[to],p),idx=p<1?from:to;
-  const dDelay=v*tau*1000,dBrake=(v*v)/(2*a)*1000,dTot=dDelay+dBrake,spare=1100-dTot;
+  const dDelay=delayMm(v),dBrake=brakingMm(v),dTot=dDelay+dBrake,spare=clearMm-dTot;
   const x=X(v);
   vLine.setAttribute('x1',x);vLine.setAttribute('x2',x);
   delayBar.setAttribute('x1',x+26);delayBar.setAttribute('x2',x+26);delayBar.setAttribute('y1',Y(0));delayBar.setAttribute('y2',Y(dDelay));
@@ -40,10 +45,11 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
   dotDelay.setAttribute('cx',x);dotDelay.setAttribute('cy',Y(dDelay));
   dotBrake.setAttribute('cx',x);dotBrake.setAttribute('cy',Y(dBrake));
   dotTotal.setAttribute('cx',x);dotTotal.setAttribute('cy',Y(dTot));
-  dotTotal.setAttribute('fill',spare<=2?'#A51C30':'#1A4D3E');
-  callout.setAttribute('x',Math.min(2850,Math.max(1150,x)));
-  callout.setAttribute('fill',spare<=2?'#A51C30':'#1A4D3E');
-  callout.textContent=`v = ${v.toFixed(2)} m/s · stop ${dTot.toFixed(1)} mm (${spare>=0?spare.toFixed(1)+' mm spare':'at 1.10 m limit'})`;
+  dotTotal.setAttribute('fill',spare<=0.05?'#A51C30':'#1A4D3E');
+  callout.style.setProperty('fill',spare<=0.05?'#A51C30':'#1A4D3E','important');
+  callout.textContent=`v = ${v.toFixed(2)} m/s · elementary stop ${dTot.toFixed(1)} mm (${spare>0.05?spare.toFixed(1)+' mm unallocated':'at elementary limit'})`;
+  const labelInset = callout.getComputedTextLength() / 2 + 24;
+  callout.setAttribute('x', Math.min(W - labelInset, Math.max(labelInset, x)));
   readout.textContent=`Speed v = ${v.toFixed(2)} m/s · delay travel v·τ = ${dDelay.toFixed(1)} mm + braking v²/(2a) = ${dBrake.toFixed(1)} mm = ${dTot.toFixed(1)} mm vs. 1,100.0 mm (1.10 m) clear distance`;
   invariant.textContent='Elementary roofline: d_stop(v) = v·(0.1336 s) + v²/(4.0 m/s²) · crossover v* = 0.53 m/s · 1 ms extra delay at 1.5 m/s costs 1.5 mm.';
   root.dataset.values=JSON.stringify({step:idx,speed_mps:+v.toFixed(4),delay_mm:+dDelay.toFixed(1),brake_mm:+dBrake.toFixed(1),total_mm:+dTot.toFixed(1)});
@@ -52,8 +58,8 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why does braking overtake delay travel above the 0.53 m/s crossover speed?",
-  intro:"Sweep speed from 0.30 m/s past the 0.53 m/s crossover and 1.5 m/s drive limit to see where total stop meets the 1.10 m clear distance.",
-  scope:"mlsysim Scenarios.WarehouseAisleStopAtDriveLimit (new-explore-batch.calc.py): pre-brake delay \u03c4_delay = 133.6 ms, deceleration a_brake = 2.0 m/s\u00b2, clear distance D_clear = 1.10 m (1,100 mm), crossover v* = 0.53 m/s (0.5344 m/s), drive limit 1.5 m/s (762.9 mm), and elementary ceiling 1.85 m/s.",
+  intro:"Sweep speed past the 0.53 m/s crossover and the 1.5 m/s drive limit to see when the elementary stopping distance reaches the 1.10 m clearance.",
+  scope:"mlsysim Scenarios.WarehouseAisleStopAtDriveLimit (new-explore-batch.calc.py): pre-brake subtotal \u03c4_delay = 133.6 ms, with dispatch-to-admission charged separately, deceleration a_brake = 2.0 m/s\u00b2, clear distance D_clear = 1.10 m (1,100 mm), crossover v* = 0.53 m/s (0.5344 m/s), drive limit 1.5 m/s (762.9 mm), and elementary ceiling 1.85 m/s.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}

@@ -45,3 +45,17 @@ def test_flags_unused_output_variable(tmp_path):
     assert violations[0].message == (
         "Exported LEGO variable `Example.value_str` is never used in prose."
     )
+
+
+def test_numbered_stage_headers_do_not_require_a_lego_banner(tmp_path):
+    chapter = tmp_path / "chapter.qmd"
+    chapter.write_text(
+        "```{python}\n# │ Goal: explain storage\nclass Capacity:\n"
+        "    # ┌── 1. LOAD (Constants)\n    available = 4\n"
+        "    # ┌── 2. EXECUTE\n    used = available / 2\n"
+        "    # ┌── 3. GUARD\n    check(used == 2)\n"
+        "    # ┌── 4. OUTPUT\n    used_str = fmt(used)\n```\n"
+    )
+    assert [issue.code for issue in audit_file(chapter)] == ["lego_dead_code"]
+    chapter.write_text(chapter.read_text() + "Storage used: `{python} Capacity.used_str`.\n")
+    assert audit_file(chapter) == []

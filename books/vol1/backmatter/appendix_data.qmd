@@ -23,26 +23,26 @@ This appendix is a reference organized by symptom. Each section states its tool 
 | **An average that looks fine while users complain**        | Session-level tail probability                 | @sec-appdx-data-foundations-distributions-long-tail-901f          |
 | **Deciding whether a measured rate or difference is real** | Confidence interval, sample size, McNemar, A/B | @sec-appdx-data-foundations-sampling-estimation-5b1e              |
 | **Accuracy drifting silently in production**               | KL divergence, PSI, KS statistic               | @sec-appdx-data-foundations-measuring-drift-divergence-a6dd       |
-| **More data that no longer improves the model**            | Entropy and signal per byte                    | @sec-appdx-data-foundations-information-theory-systems-c033       |
+| **More data that no longer improves the model**            | Entropy versus task-relevant signal            | @sec-appdx-data-foundations-information-theory-systems-c033       |
 
 : **Symptom-to-Section Lookup**: Each row pairs a symptom a chapter may name with the tool in this appendix that turns it into a measurement. {#tbl-appdx-data-lookup tbl-colwidths="[38,30,32]"}
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ DATA GRAVITY TRANSFER TIMES
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-data-gravity—why we ship compute to data
-# │
-# │ Goal:    Compute transfer times for 1 TB/100 TB/1 PB at three bandwidths
-# │          and an illustrative truck-transfer elapsed time.
-# │ Show:    Human-readable durations (Seconds, Minutes, Hours, Days, Months).
-# │ How:     T = Volume/Bandwidth, formatted via helper.
-# │
+# │ Context: @tbl-data-gravity and the surrounding prose in
+# │          @sec-appdx-data-foundations-napkin-math-physics-data-gravity-9ae0
+# │          (why we ship compute to data).
+# │ Goal:    Compute transfer times for 1 TB/100 TB/1 PB at three bandwidths and
+# │          an illustrative truck-transfer elapsed time.
+# │ Show:    Human-readable durations (seconds, minutes, hours, days, months).
+# │ How:     T = Volume/Bandwidth with Ethernet fabric bandwidths from
+# │          Systems.Fabrics, formatted via fmt_time.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
 from mlsysim.core.units import (
     TB,
     PB,
@@ -57,7 +57,7 @@ from mlsysim.fmt import check, fmt_count, fmt_time
 from mlsysim import Systems  # Ethernet fabric bandwidths
 
 class DataGravity:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     vol_1tb = 1 * TB  # scenario assumption: 1 TB dataset
     vol_100tb = 100 * TB  # scenario assumption: 100 TB dataset
     vol_1pb = 1 * PB  # scenario assumption: 1 PB dataset
@@ -68,7 +68,7 @@ class DataGravity:
     truck_transit_time = 32 * hour  # scenario assumption: truck transit time
     truck_unload_time = 8 * hour  # scenario assumption: truck unload time
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_1tb_1g = vol_1tb / bw_1g
     t_1tb_10g = vol_1tb / bw_10g
     t_1tb_100g = vol_1tb / bw_100g
@@ -80,11 +80,11 @@ class DataGravity:
     t_1pb_100g = vol_1pb / bw_100g
     truck_total_time = truck_load_time + truck_transit_time + truck_unload_time
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_1tb_1g.to(second).magnitude - 8_000.0) < 1e-6, "1 TB at 1 Gbps should take 8,000 seconds")
     check(truck_total_time == 48 * hour, "Truck transfer example should total two days")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_1tb_1g_str = fmt_time(t_1tb_1g, hour, precision=1, commas=False, style="word")
     t_1tb_10g_str = fmt_time(t_1tb_10g, minute, precision=1, commas=False, style="word")
     t_1tb_100g_str = fmt_time(round(t_1tb_100g.to(second)), second, precision=0, commas=False, style="word")
@@ -100,7 +100,7 @@ class DataGravity:
     truck_unload_str = fmt_time(truck_unload_time, hour, precision=0, commas=False, style="word")
 ```
 
-The first half of the appendix, Moving and Storing Data, serves the data pipelines in @sec-data-engineering-data-pipeline-architecture-b527. The second half, Probability and Statistics, provides the tests that decide whether a measured number can be trusted for the evaluations in @sec-benchmarking-statistical-methodological-issues-7aa5 and the operational monitoring in @sec-ml-operations-model-infrastructure-monitoring-3988.
+The first half of the appendix, Moving and Storing Data, serves the physics of data and the storage and delivery path in @sec-data-engineering-physics-data-cdcb and @sec-data-engineering-strategic-storage-architecture-1a6b. The second half, Probability and Statistics, provides the tests that decide whether a measured number can be trusted for the evaluations in @sec-benchmarking-statistical-methodological-issues-7aa5 and the operational monitoring in @sec-ml-operations-model-infrastructure-monitoring-3988.
 
 ## Moving and Storing Data {#sec-appdx-data-foundations-data-engineering-foundations-0c20}
 
@@ -108,7 +108,7 @@ Before a model can learn from a record, the record must leave storage, cross a n
 
 ### Data gravity {#sec-appdx-data-foundations-napkin-math-physics-data-gravity-9ae0}
 
-Copying a petabyte of training data across a 1 Gbps wide-area link takes months, whereas shipping the job to the cluster that already holds the data takes minutes. Data gravity[^fn-data-gravity-anchor] names this constraint, which transfer-time arithmetic makes precise, and @sec-data-engineering-data-gravity-adcb applies it to petabyte-scale training data. Network bandwidth is finite and does not grow with compute, so moving a large dataset can cost more time and energy than moving computation to where the data already lives.
+Copying a petabyte of training data across a 1 Gbps wide-area link takes months, whereas shipping the job to the cluster that already holds the data takes minutes. Data gravity[^fn-data-gravity-anchor] names this constraint, which transfer-time arithmetic makes precise, and @sec-ml-systems-cloud-infrastructure-scale-f0b1 establishes the data-gravity principle for large-scale training data. Network bandwidth is finite and does not grow with compute, so moving a large dataset can cost more time and energy than moving computation to where the data already lives.
 
 [^fn-data-gravity-anchor]: **Data gravity**\index{Data gravity!appendix refresher}: Coined by Dave McCrory\index{McCrory, Dave|seealso{Data gravity}} in 2010 to describe how large datasets attract services and applications toward them, much as massive bodies attract smaller ones in physics [@mccrory2010datagravity].
 
@@ -141,7 +141,7 @@ from mlsysim.core.units import MB, second
 from mlsysim.fmt import MarkdownStr, check, fmt_bandwidth
 
 class SerializationCost:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     csv_speed = 100 * (MB / second)
     parquet_speed = 1000 * (MB / second)
     csv_cycles = 100
@@ -149,13 +149,13 @@ class SerializationCost:
     proto_speed = 300 * (MB / second)
     proto_cycles = 50
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     speedup = (parquet_speed / csv_speed).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup == 10.0, f"Expected 10x speedup for Parquet over CSV, got {speedup}")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Categorical labels are non-numeric table values.
     csv_speed_mb_per_s_str = fmt_bandwidth(csv_speed, unit=MB / second, precision=0, commas=False, approx=True)
     parquet_speed_mb_per_s_str = fmt_bandwidth(parquet_speed, unit=MB / second, precision=0, commas=True, approx=True)
@@ -303,19 +303,19 @@ from mlsysim.core.units import KB, TB, byte, BYTES_INT32
 from mlsysim.fmt import fmt, check, fmt_percent, MarkdownStr, fmt_memory
 
 class DataAlgebra:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     row_size_q = 1 * KB  # scenario assumption
     int_size_bytes = BYTES_INT32.to(byte).magnitude
     join_table_q = 1 * TB  # scenario assumption
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     waste_pct = (1 - (BYTES_INT32 / row_size_q).to("").magnitude) * 100
     join_network_q = 2 * join_table_q
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(waste_pct > 99, "Row-format waste should be >99%")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     row_size_kb_str = fmt_memory(row_size_q, unit=KB, precision=0, commas=False)
     int_size_bytes_value_str = fmt(int_size_bytes, precision=0, commas=False)
     waste_pct_str = fmt_percent(waste_pct / 100, precision=1, commas=False, style='prose')
@@ -337,7 +337,7 @@ Layout fixes what a scan can skip, while the operations a feature pipeline appli
     *   **Broadcast Join**: One small table is sent to all workers.
         *   **Cost**: $\BroadcastTableSize(\WorkerCount-1)$ bytes; the $\BroadcastTableSize$-byte table must fit on each of $\WorkerCount$ workers.
 
-@Sec-data-engineering-scaling-distributed-processing-cb9b shows when these costs push feature processing beyond one machine. Formats, serialization, and algebraic primitives determine how efficiently data moves, yet they say nothing about whether the numbers computed from that data can be trusted, or whether the data has changed character since training. Answering those questions requires probability and statistics.
+@Sec-data-engineering-building-idempotent-data-transformations-7961 notes when these costs push feature processing beyond one machine. Formats, serialization, and algebraic primitives determine how efficiently data moves, yet they say nothing about whether the numbers computed from that data can be trusted, or whether the data has changed character since training. Answering those questions requires probability and statistics.
 
 ## Probability and Statistics {#sec-appdx-data-foundations-probability-statistics-3934}
 
@@ -359,17 +359,17 @@ Once records arrive at the model, summary averages alone often hide the failure 
 from mlsysim.fmt import fmt_count, fmt_percent, check
 
 class LongTailScale:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_users = MILLION
     p99_ratio = 0.01
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_unhappy = n_users * p99_ratio
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_unhappy == 10_000, f"Expected 10,000 affected users, got {n_unhappy}")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_users_str = fmt_count(n_users, scale="M", commas=False)
     n_unhappy_str = fmt_count(n_unhappy, label="user")
     p99_ratio_pct_str = fmt_percent(p99_ratio, precision=0, commas=False, style="prose")
@@ -395,22 +395,21 @@ A service whose "p99" (99th percentile) latency is 500 ms leaves at most 1 perce
 from mlsysim.fmt import check, fmt, fmt_math, fmt_percent
 
 class TailLatency:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     p_fast = 0.99
     n_requests = 100
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     p_slow_each = 1 - p_fast
     p_all_fast = p_fast**n_requests
     p_slow = 1 - p_all_fast
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(p_slow * 100, 1) == 63.4, f"Expected ~63.4% slow probability, got {p_slow * 100:.2f}%")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_requests_str = fmt(n_requests, precision=0, commas=False)
     p_slow_each_str = fmt(p_slow_each, precision=2, commas=False)
     p_all_fast_str = fmt(p_all_fast, precision=3, commas=False)
-    p_slow_pct_str = fmt_percent(p_slow, precision=1, commas=False, style='prose')
     p_slow_pct_value_str = fmt_percent(p_slow, precision=1, commas=False, style='number')
     p_slow_math = fmt_math(f"\\Pr(\\text{{Slow}}) = 1 - ({p_fast})^{{{n_requests}}} " f"\\approx 1 - {p_all_fast_str} = {p_slow_pct_value_str}\\%")
 ```
@@ -423,7 +422,7 @@ For $\SessionRequestCount=$ `{python} TailLatency.n_requests_str` independent re
 
 :::
 
-@Sec-model-serving-tail-latency-5376 develops tail latency for a serving system, where queuing produces the tail and request fan-out amplifies it. Tail probabilities describe one measured distribution. Deciding whether a measured rate is itself trustworthy is a sampling question.
+@Sec-model-serving-tail-latency-5376 develops tail latency for a serving system, where queueing produces the tail. Tail probabilities describe one measured distribution. Deciding whether a measured rate is itself trustworthy is a sampling question.
 
 ### Sampling and estimation {#sec-appdx-data-foundations-sampling-estimation-5b1e}
 
@@ -453,7 +452,7 @@ from mlsysim.physics import calc_two_proportion_sample_size
 from mlsysim.fmt import check, fmt, fmt_count, fmt_percent, fmt_pp, fmt_time
 
 class SamplingEstimation:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     confidence = 0.95
     power = 0.80
     n_val = int(Datasets.ImageNet.validation_examples.magnitude)
@@ -467,7 +466,7 @@ class SamplingEstimation:
     ab_rel_lift = 0.02  # scenario assumption: relative lift to detect
     ab_users_per_arm_per_day = 100_000  # scenario assumption: daily users routed to each arm
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     z = NormalDist().inv_cdf(1 - (1 - confidence) / 2)
     z_beta = NormalDist().inv_cdf(power)
     ci_half_pp = z * sqrt(resnet_top1 * (1 - resnet_top1) / n_val) * 100
@@ -483,14 +482,14 @@ class SamplingEstimation:
     ab_n = ceil(calc_two_proportion_sample_size(ab_baseline, ab_baseline * ab_rel_lift, z_alpha=z, z_beta=z_beta))
     ab_days = ab_n / ab_users_per_arm_per_day
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.3 < ci_half_pp < 0.45, f"ImageNet half-width drifted: {ci_half_pp:.3f} pp")
     check(net_drop_pp < diff_half_pp, "The paired example must sit inside the unpaired interval")
     check(chi2 > chi2_crit, "The paired example must resolve the drop")
     check(kws_n_half == 4 * kws_n or abs(kws_n_half - 4 * kws_n) <= 3, "Halving the width must quadruple the sample")
     check(740_000 <= ab_n <= 750_000, f"A/B sample size must match the ML operations scenario, got {ab_n:,}")
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
     confidence_pct_str = fmt_percent(confidence, precision=0, commas=False, style="prose")
     power_pct_str = fmt_percent(power, precision=0, commas=False, style="prose")
@@ -524,7 +523,7 @@ $$ \EstimatedAccuracy \pm \ConfidenceCriticalQuantile \sqrt{\frac{\EstimatedAccu
 
 at the confidence level $\ConfidenceCriticalQuantile$ encodes (`{python} SamplingEstimation.z_str` for `{python} SamplingEstimation.confidence_pct_str`). ResNet-50 at `{python} SamplingEstimation.resnet_top1_pct_str` top-1 on the `{python} SamplingEstimation.n_val_str`-image ImageNet validation set is therefore known only to within about `{python} SamplingEstimation.ci_half_pp_str`. Two models scored on independent samples of that size have a difference interval about $\sqrt{2}$ times wider, because the variances of the two estimates add, roughly `{python} SamplingEstimation.diff_half_pp_str`. A smaller accuracy gap between them cannot be resolved that way. @Sec-benchmarking-statistical-methodological-issues-7aa5 applies the interval to benchmark reports and shows why a single accuracy number without one is not a result.
 
-When the evaluation set has not yet been collected, solving @eq-appdx-data-rate-interval for $\EvaluationSampleCount$ gives the required **sample size for a rate**\index{Sample size!rate estimation}: the critical value squared, times $\EstimatedAccuracy(1-\EstimatedAccuracy)$, divided by the square of the target half-width. Because the half-width falls only as the square root of the count, halving it quadruples the labeling cost. A keyword spotter expected to detect `{python} SamplingEstimation.kws_detect_pct_str` of wake words needs `{python} SamplingEstimation.kws_n_str` labeled one-second clips to pin that rate within `{python} SamplingEstimation.kws_half_pp_str` (about `{python} SamplingEstimation.kws_audio_min_str` of audio). Reaching `{python} SamplingEstimation.kws_half_half_pp_str` takes `{python} SamplingEstimation.kws_n_half_str` clips (`{python} SamplingEstimation.kws_audio_half_h_str`). The count applies to every slice that must be certified separately. @Sec-responsible-engineering-predeployment-assessment-2324 multiplies it across demographic subgroups, where a rare group must be oversampled to reach the count at all. @Sec-data-selection-validating-reduced-dataset needs it to confirm that a curated subset still reaches the target accuracy.
+When the evaluation set has not yet been collected, solving @eq-appdx-data-rate-interval for $\EvaluationSampleCount$ gives the required **sample size for a rate**\index{Sample size!rate estimation}: the critical value squared, times $\EstimatedAccuracy(1-\EstimatedAccuracy)$, divided by the square of the target half-width. Because the half-width falls only as the square root of the count, halving it quadruples the labeling cost. A keyword spotter expected to detect `{python} SamplingEstimation.kws_detect_pct_str` of wake words needs `{python} SamplingEstimation.kws_n_str` labeled one-second clips to pin that rate within `{python} SamplingEstimation.kws_half_pp_str` (about `{python} SamplingEstimation.kws_audio_min_str` of audio). Reaching `{python} SamplingEstimation.kws_half_half_pp_str` takes `{python} SamplingEstimation.kws_n_half_str` clips (`{python} SamplingEstimation.kws_audio_half_h_str`). The count applies to every slice that must be certified separately. @Sec-responsible-engineering-predeployment-assessment-2324 multiplies it across demographic subgroups, where a rare group must be oversampled to reach the count at all. @Sec-data-selection-validating-reduced-dataset needs it per class, to confirm that a curated subset has not quietly lost accuracy on a rare class while holding aggregate accuracy. The interval and the sample-size formula both rest on the normal approximation, which holds only when a slice contains a reasonable number of both correct and incorrect examples. For a rate near 0 or 1 or a small slice, an exact binomial or Wilson interval is the safer report, and a slice with no observed failures calls for the zero-event bound used for false wakes in @sec-data-engineering-accepting-the-kws-pipeline.
 
 When a baseline and a compressed model are scored on the same validation set, **McNemar's test**\index{McNemar's test!appendix refresher} sharpens the comparison because the examples both models get right or both get wrong cancel out. Only the discordant counts matter: $\BaselineOnlyCorrectCount$ examples that only the baseline gets right and $\CompressedOnlyCorrectCount$ that only the compressed model gets right. The test statistic is
 
@@ -565,11 +564,11 @@ import math
 from mlsysim.fmt import fmt, check, fmt_math, MarkdownStr, fmt_percent
 
 class KLDrift:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     P0 = [0.60, 0.30, 0.10]  # scenario assumption: KWS training windows by SNR bin (high, medium, low)
     Pt = [0.45, 0.40, 0.15]  # scenario assumption: fleet windows after the microphone change
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     lr = [math.log(p0 / pt) for p0, pt in zip(P0, Pt)]
 
     kl_pq_t = [p0 * l for p0, l in zip(P0, lr)]
@@ -582,12 +581,12 @@ class KLDrift:
     psi_t = [d * l for d, l in zip(diffs, lr)]
     psi = sum(psi_t)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(kl_pq - 0.0458) < 0.001, f"KL(P_0 lVert P_t) drifted: {kl_pq:.4f}")
     check(abs(kl_qp - 0.0464) < 0.001, f"KL(P_t lVert P_0) drifted: {kl_qp:.4f}")
     check(abs(psi - 0.0922) < 0.001, f"PSI drifted: {psi:.4f}")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Internal interpolation helpers (no _str suffix — not exported to prose).
     _P0_fmt = [f"{p0:.2f}" for p0 in P0]
     _Pt_fmt = [f"{pt:.2f}" for pt in Pt]
@@ -616,7 +615,7 @@ class KLDrift:
     # Renamed from kl_pq_formula → kl_pq_eq (canonical _eq suffix for fmt_math expression)
     kl_pq_eq = MarkdownStr(
         "\\begin{gather*}\n"
-        f"\\mathcal{{D}}_{{\\text{{KL}}}}(P_0 \\lVert P_t) = {_P0_fmt[0]} \\log\\frac{{{_P0_fmt[0]}}}{{{_Pt_fmt[0]}}} "
+        f"\\KlDivergence(\\TrainingDistribution \\lVert \\CurrentDistribution) = {_P0_fmt[0]} \\log\\frac{{{_P0_fmt[0]}}}{{{_Pt_fmt[0]}}} "
         f"+ {_P0_fmt[1]} \\log\\frac{{{_P0_fmt[1]}}}{{{_Pt_fmt[1]}}} "
         f"+ {_P0_fmt[2]} \\log\\frac{{{_P0_fmt[2]}}}{{{_Pt_fmt[2]}}}"
         "\\end{gather*}"
@@ -624,18 +623,18 @@ class KLDrift:
     # Renamed from kl_pq_calc → kl_pq_calc_eq
     kl_pq_calc_eq = MarkdownStr(
         "\\begin{gather*}\n"
-        f"= {_P0_fmt[0]} \\times {_lr_fmt[0]} "
+        f"\\approx {_P0_fmt[0]} \\times {_lr_fmt[0]} "
         f"+ {_P0_fmt[1]} \\times ({_lr_fmt[1]}) "
         f"+ {_P0_fmt[2]} \\times ({_lr_fmt[2]}) "
         "\\\\[-1pt]\n"
-        f"= {_kl_pq_t_fmt[0]} + ({_kl_pq_t_fmt[1]}) + ({_kl_pq_t_fmt[2]}) "
-        f"= {kl_pq_str}\\text{{ nats}}"
+        f"\\approx {_kl_pq_t_fmt[0]} + ({_kl_pq_t_fmt[1]}) + ({_kl_pq_t_fmt[2]}) "
+        f"\\approx {kl_pq_str}\\text{{ nats}}"
         "\\end{gather*}"
     )
     # Renamed from kl_qp_formula → kl_qp_eq
     kl_qp_eq = MarkdownStr(
         "\\begin{gather*}\n"
-        f"\\mathcal{{D}}_{{\\text{{KL}}}}(P_t \\lVert P_0) = {_Pt_fmt[0]} \\log\\frac{{{_Pt_fmt[0]}}}{{{_P0_fmt[0]}}} "
+        f"\\KlDivergence(\\CurrentDistribution \\lVert \\TrainingDistribution) = {_Pt_fmt[0]} \\log\\frac{{{_Pt_fmt[0]}}}{{{_P0_fmt[0]}}} "
         f"+ {_Pt_fmt[1]} \\log\\frac{{{_Pt_fmt[1]}}}{{{_P0_fmt[1]}}} "
         f"+ {_Pt_fmt[2]} \\log\\frac{{{_Pt_fmt[2]}}}{{{_P0_fmt[2]}}}"
         "\\end{gather*}"
@@ -643,24 +642,24 @@ class KLDrift:
     # Renamed from kl_qp_calc → kl_qp_calc_eq
     kl_qp_calc_eq = MarkdownStr(
         "\\begin{gather*}\n"
-        f"= {_Pt_fmt[0]} \\times ({-lr[0]:.4f}) "
+        f"\\approx {_Pt_fmt[0]} \\times ({-lr[0]:.4f}) "
         f"+ {_Pt_fmt[1]} \\times ({-lr[1]:.4f}) "
         f"+ {_Pt_fmt[2]} \\times ({-lr[2]:.4f}) "
         "\\\\[-1pt]\n"
-        f"= {_kl_qp_t_fmt[0]} + {_kl_qp_t_fmt[1]} + {_kl_qp_t_fmt[2]} "
-        f"= {kl_qp_str}\\text{{ nats}}"
+        f"\\approx {_kl_qp_t_fmt[0]} + {_kl_qp_t_fmt[1]} + {_kl_qp_t_fmt[2]} "
+        f"\\approx {kl_qp_str}\\text{{ nats}}"
         "\\end{gather*}"
     )
     psi_eq = MarkdownStr(
         "\\begin{gather*}\n"
-        f"\\text{{PSI}} = \\sum (P_{{0,i}} - P_{{t,i}}) "
-        f"\\log\\frac{{P_{{0,i}}}}{{P_{{t,i}}}} "
-        f"= ({_diff_fmt[0]})({_lr_fmt[0]}) "
+        r"\PopulationStabilityScore = \sum_{\DiscreteOutcome} (\TrainingDistribution(\DiscreteOutcome) - \CurrentDistribution(\DiscreteOutcome)) "
+        r"\log\frac{\TrainingDistribution(\DiscreteOutcome)}{\CurrentDistribution(\DiscreteOutcome)} "
+        f"\\approx ({_diff_fmt[0]})({_lr_fmt[0]}) "
         f"+ ({_diff_fmt[1]})({_lr_fmt[1]}) "
         f"+ ({_diff_fmt[2]})({_lr_fmt[2]}) "
         "\\\\[-1pt]\n"
-        f"= {_psi_t_fmt[0]} + {_psi_t_fmt[1]} + {_psi_t_fmt[2]} "
-        f"= {psi_str}\n"
+        f"\\approx {_psi_t_fmt[0]} + {_psi_t_fmt[1]} + {_psi_t_fmt[2]} "
+        f"\\approx {psi_str}\n"
         "\\end{gather*}"
     )
 
@@ -683,6 +682,19 @@ Training distribution $\TrainingDistribution$: `{python} KLDrift.P0_vec_str`. Se
 ```{python}
 #| echo: false
 #| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KL DRIFT DISPLAY EQUATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-appendix-data-kl-divergence-drift-detection in
+# │          @sec-appdx-data-foundations-measuring-drift-divergence-a6dd.
+# │ Goal:    Typeset the forward and reverse KL divergence equations and their
+# │          numeric expansions computed by the KLDrift cell.
+# │ Show:    The forward and reverse KL divergence equations and their numeric
+# │          expansions, as display math.
+# │ How:     Print the KLDrift MarkdownStr equation attributes with
+# │          vertical-space adjustments for the PDF.
+# │ Note:    Depends on the KLDrift calculation cell earlier in this section.
+# └─────────────────────────────────────────────────────────────────────────────
 print(r"\vspace{-4mm}")
 print(KLDrift.kl_qp_eq)
 print(r"\vspace{-6mm}")
@@ -693,10 +705,22 @@ print(r"\vspace{-6mm}")
 print(KLDrift.kl_pq_calc_eq)
 ```
 
-The two directions give different values, $\KlDivergence(\TrainingDistribution \lVert \CurrentDistribution) \neq \KlDivergence(\CurrentDistribution \lVert \TrainingDistribution)$. The population stability index (PSI)\index{Population stability index!appendix refresher} symmetrizes this by summing the two directions. The calculation below uses natural logarithms:
+The two directions give different values, $\KlDivergence(\TrainingDistribution \lVert \CurrentDistribution) \neq \KlDivergence(\CurrentDistribution \lVert \TrainingDistribution)$. The population stability index (PSI)\index{Population stability index!appendix refresher} symmetrizes this by summing the two directions. Here $\DiscreteOutcome$ ranges over the three signal-to-noise bins. The calculation uses natural logarithms and rounds only for display.
 ```{python}
 #| echo: false
 #| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KL DRIFT DISPLAY PSI EQUATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-appendix-data-kl-divergence-drift-detection in
+# │          @sec-appdx-data-foundations-measuring-drift-divergence-a6dd.
+# │ Goal:    Typeset the PSI equation and its numeric expansion computed by the
+# │          KLDrift cell.
+# │ Show:    The PSI equation and its numeric expansion, as display math.
+# │ How:     Print the KLDrift MarkdownStr equation attributes with
+# │          vertical-space adjustments for the PDF.
+# │ Note:    Depends on the KLDrift calculation cell earlier in this section.
+# └─────────────────────────────────────────────────────────────────────────────
 print(r"\vspace{-4mm}")
 print(KLDrift.psi_eq)
 ```
@@ -704,28 +728,38 @@ print(KLDrift.psi_eq)
 ```{python}
 #| echo: false
 #| label: psi-threshold
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PSI THRESHOLD
+# ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: PSI threshold prose in this callout
-# │ Goal: PSI warning (0.1) and critical (0.25) thresholds, matching the
-# │       bands used in the data engineering and ML operations chapters.
-# │ Show: Both thresholds as prose-local scalars.
-# │ How: Load the monitoring thresholds from MLSysIM and guard the expected values.
+# │          (@sec-appdx-data-foundations-measuring-drift-divergence-a6dd).
+# │ Goal:    PSI warning (0.1) and critical (0.25) thresholds, matching the
+# │          bands used in the data engineering and ML operations chapters.
+# │ Show:    Both thresholds as prose-local scalars.
+# │ How:     Load the monitoring thresholds from MLSysIM (Ops.Monitoring) and
+# │          guard the expected values.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Ops
 from mlsysim.fmt import fmt, check
 
 class PsiThreshold:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     psi_threshold = Ops.Monitoring.PsiWarnThreshold
     psi_critical = Ops.Monitoring.PsiCriticalThreshold
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format the registry thresholds directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(psi_threshold - 0.1) < 1e-12, f"Expected PSI warning threshold 0.1, got {psi_threshold}")
     check(abs(psi_critical - 0.25) < 1e-12, f"Expected PSI critical threshold 0.25, got {psi_critical}")
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     psi_threshold_str = fmt(psi_threshold, precision=1, commas=False)
     psi_critical_str = fmt(psi_critical, precision=2, commas=False)
 ```
 
-**Systems insight**: Since PSI = `{python} KLDrift.psi_str` < `{python} PsiThreshold.psi_threshold_str`, this drift sits just below the conventional warning threshold and well short of the critical threshold of `{python} PsiThreshold.psi_critical_str` used in @sec-ml-operations. The right response is to keep the feature on the monitoring dashboard and look for corroborating drift signals rather than retraining from this statistic alone. The statistic is also cheap to collect on an always-on device, which can report three bin counters per interval instead of raw audio, so the check fits the power budget and raw recordings never need to leave the device.
+**Systems insight**: Since $\PopulationStabilityScore =$ `{python} KLDrift.psi_str` $<$ `{python} PsiThreshold.psi_threshold_str`, this drift sits just below the conventional warning threshold and well short of the critical threshold of `{python} PsiThreshold.psi_critical_str` used in @sec-ml-operations. The right response is to keep the feature on the monitoring dashboard and look for corroborating drift signals rather than retraining from this statistic alone. The statistic is also cheap to collect on an always-on device, which can report three bin counters per interval instead of raw audio, so the check fits the power budget and raw recordings never need to leave the device.
 
 :::
 
@@ -741,13 +775,13 @@ Its critical value shrinks with the square root of the sample sizes, so a large 
 
 ### Information theory for systems {#sec-appdx-data-foundations-information-theory-systems-c033}
 
-A training run can consume more examples, run longer, and still stop improving if the added data carries too little useful signal. At that point the limit is the information the data pipeline delivers to the learner, not compute or bandwidth. @Sec-appdx-dam-taxonomy-information-roofline-destination-6426 treats that data quality limit as a diagnostic constraint, and information theory provides the units for reasoning about it.
+A training run can consume more examples, run longer, and still stop improving if the added data carries too little useful signal. At that point the limit is the information the data pipeline delivers to the learner, not compute or bandwidth. @Sec-appdx-dam-taxonomy-information-roofline-destination-6426 treats that data quality limit as a diagnostic constraint, and information theory provides the vocabulary for reasoning about it.
 
 * **Entropy ($\ShannonEntropy$)**\index{Entropy!definition}:[^fn-entropy-information-theory] The average uncertainty in a distribution, defined as $\ShannonEntropy(\DiscreteRandomVariable) = -\sum \ProbabilityFunction(\DiscreteOutcome) \log \ProbabilityFunction(\DiscreteOutcome)$. The log base sets the unit: natural logs give nats, while $\log_2$ gives bits. A uniform distribution has maximum entropy only over a fixed finite support. This connects directly to KL divergence above: $\KlDivergence$ measures the excess coding cost of using the wrong distribution.
-* **Information density**\index{Information density!definition}: Used here as a book-level heuristic for useful learning signal per unit of storage, not as a standard information-theory quantity.
-* **Signal-to-noise ratio (SNR)**\index{Signal-to-noise ratio!definition}: The ratio of signal power to noise power. In ML, the book uses low SNR qualitatively for data in which task-relevant structure is weak relative to noise; adding compute cannot compensate for missing task-relevant signal.
+* **Task-relevant signal**\index{Task-relevant signal!appendix refresher}: The evidence a dataset carries about the target task, which is not its Shannon entropy, because duplicated or corrupted bytes can carry high entropy and teach nothing. It has no universal unit, so @sec-data-selection-informationcompute-ratio-8c0b measures it per unit of training compute by comparing held-out model quality with and without a selection.
+* **Signal-to-noise ratio (SNR)**\index{Signal-to-noise ratio!definition}: The ratio of signal power to noise power. The keyword-spotting pipeline in @sec-data-engineering-ensuring-trainingserving-consistency-c683 screens audio by it in decibels, and the drift example above bins windows by it. In the looser ML sense, low SNR describes data in which task-relevant structure is weak relative to noise; adding compute cannot compensate for missing task-relevant signal.
 
-[^fn-entropy-information-theory]: **Entropy**: Shannon\index{Shannon, Claude!information theory} adopted the term in 1948 to quantify information content [@shannon1948]. In systems terms, Shannon entropy is a lower bound on average lossless code length. Practical prefix codes approach it, and block codes can approach it asymptotically. These bounds inform compression ratios and data-pipeline sizing.
+[^fn-entropy-information-theory]: **Entropy**: Shannon\index{Shannon, Claude!information theory} adopted the term in 1948 to quantify information content [@shannon1948]. In systems terms, Shannon entropy is a lower bound on average lossless code length. Huffman prefix codes come within one bit per symbol of it, and coding long blocks of symbols, or arithmetic coding, approaches it asymptotically. These bounds inform compression ratios and data-pipeline sizing.
 
 Together with tail probabilities, finite-sample intervals, and drift divergences, these quantities complete the statistical half of the data foundations: the first half of the appendix prices how fast bytes move and decode, and the second prices how much evidence those bytes actually carry.
 

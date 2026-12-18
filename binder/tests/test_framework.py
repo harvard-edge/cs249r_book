@@ -42,6 +42,14 @@ def test_missing_optional_framework_preserves_old_build(tmp_path):
     assert framework_artifacts(tmp_path, {}, None) == {}
 
 
+def test_standalone_explorer_omits_chapter_examples(candidate):
+    root, _, field = candidate
+    field["book_links"] = []
+    framework = load_framework(root, field, resolve_chapters=False)
+    artifacts = framework_artifacts(root, field, framework, portable=True)
+    assert "chapter_examples" not in json.loads(artifacts[root / "taxonomy/framework-data.json"])
+
+
 def test_candidate_home_links_and_empty_contexts_do_not_claim_coverage(candidate):
     root, original, field = candidate
     before = deepcopy(field)
@@ -325,7 +333,10 @@ def test_readable_codes_must_nest_and_reach_every_download(candidate):
                                 "reason": "Investigate the boundary."}]
     state = next(c for c in outline["concepts"] if c["id"] == "mlsys.state")
     assert state["book_passages"] == [{"volume": "vol1", "chapter": "Execution", "url": "https://mlsysbook.ai/state"}]
-    assert artifacts["mlsys-taxonomy-concepts.csv"].splitlines()[0].endswith(",background,taught_in,added_in,literary_warrant,corpus_chapters,organizational_warrant,user_warrant_proxy")
+    assert artifacts["mlsys-taxonomy-concepts.csv"].splitlines()[0].endswith(
+        ",background,taught_in,added_in,literary_warrant,corpus_chapters,organizational_warrant,user_warrant_proxy"
+        ",subject_id,area_id,group_id,version,content_revision"
+    )
 
 
 @pytest.mark.parametrize("edit,error", [

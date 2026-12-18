@@ -23,7 +23,10 @@ seeds on the same boards.
 | `board_energy.csv` | Written by `paper/scripts/compare_gpu_energy_boards.py`: each verified run's mean energy and time per unit of work, from all three tests, for the configurations of this plan. |
 | `board_summary.csv` | Written by the same script: the comparisons the plan declares, one row per configuration. |
 
-`make publication-check` runs both scripts with `--check`.
+With the raw `trials.jsonl` files of this test and of
+`../gpu-energy-workloads/` in place (see `../README.md`), both commands with
+`--check` replay the committed summaries. `make publication-check` replays the
+raw trials of `../gpu-energy/` only.
 
 ## Results (measured 2026-11-19)
 
@@ -116,7 +119,8 @@ The plan declared four questions. The answers:
    time picks a GPU other than the lowest on average in three of the six prefill
    comparisons here: the A100 at batch 1 with 128-token prompts, and the H100 at
    batch 8 and batch 16 with 2,048-token prompts. Both modeled-time estimates
-   give the H100 and the H200 the same prefill energy.
+   favor the H200 for a single 128-token prompt, where reading the weights
+   limits the H100. The two boards tie in the remaining prefill estimates.
 
 **Idle** power with the workload resident is 18.5–22% of TDP.
 
@@ -148,6 +152,7 @@ written. Every run manifest records the plan's SHA-256, which matches
 `plan.json`. The runner and protocol are those of `../gpu-energy-workloads/`,
 and the launcher includes the changes its README lists after its last run.
 `compare_gpu_energy_boards.py` was changed after these runs, to match whole
-workload entries and to report the runs it excludes. Its output on these data is
-the same as that of the version written before the runs. The protocol, the
+workload entries, to report the runs it excludes and to stop when raw records
+are missing. Its output on these data is the same as that of the version
+written before the runs. The protocol, the
 boundary and the summary columns are described in `../gpu-energy/README.md`.

@@ -8,7 +8,24 @@ const COLORS=['#008f45','#c91d32'];
 const fmt=x=>Math.abs(x)<.0001?x.toExponential(2):Number(x.toFixed(4)).toString();
 const node=(tag,attrs={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
 const point=(panel,w,loss)=>{const [x0,y0,x1,y1]=D.axes[panel];return [x0+(w-D.xlim[0])/(D.xlim[1]-D.xlim[0])*(x1-x0),y1-loss/D.ylim[1]*(y1-y0)];};
-const states=Array.from({length:D.steps+1},(_,i)=>({label:i?`Update ${i}`:'Same starting weight',description:i===0?`Both paths start at w = ${fmt(D.rows[0][0].weight)} on the quadratic loss curve (minimum at w = ${fmt(D.minimum)}), where the initial loss is ${fmt(D.rows[0][0].loss)} and the dashed tangent has slope ${fmt(D.rows[0][0].gradient)}. Only the learning rate differs: ${D.rates.map(fmt).join(' on the left versus ')} on the right.`:i===D.steps?`After ${D.steps} updates, the left path reaches w = ${fmt(D.rows[0][i].weight)} with loss ${fmt(D.rows[0][i].loss)}, while the right path reaches w = ${fmt(D.rows[1][i].weight)} with loss ${fmt(D.rows[1][i].loss)}. The larger learning rate still reduces this quadratic loss, but overshooting w = ${fmt(D.minimum)} on every step makes progress much slower.`:`Update ${i} subtracts learning rate times the previous slope (${fmt(D.rows[0][i-1].gradient)} on the left, ${fmt(D.rows[1][i-1].gradient)} on the right). The left weight steps to w = ${fmt(D.rows[0][i].weight)} (loss ${fmt(D.rows[0][i].loss)}, new slope ${fmt(D.rows[0][i].gradient)}) as the curve flattens near w = ${fmt(D.minimum)}, while the right weight overshoots w = ${fmt(D.minimum)}${i>1?' again':''} to w = ${fmt(D.rows[1][i].weight)} (loss ${fmt(D.rows[1][i].loss)}, new slope ${fmt(D.rows[1][i].gradient)}).`}));
+const states=D.rows[0].map((left,i)=>{
+ const right=D.rows[1][i],minimum=fmt(D.minimum);
+ let description;
+ if(i===0){
+  description=`Both pointers start at w = ${fmt(left.weight)}. The dashed tangent has slope ${fmt(left.gradient)}, so the first update moves both weights to the right. The learning rates are ${fmt(D.rates[0])} on the left and ${fmt(D.rates[1])} on the right.`;
+ }else if(i===1){
+  description=`The green point moves toward the minimum at w = ${minimum} and stops at ${fmt(left.weight)}. The red point crosses the minimum and lands at ${fmt(right.weight)}. The slope there is positive, so its next update moves left.`;
+ }else if(i===2){
+  description=`The red point crosses back to w = ${fmt(right.weight)}. It lands a little lower on the curve than on its previous step, so the loss falls even as the weight changes direction. The green point stays on the same side of the minimum at w = ${fmt(left.weight)}.`;
+ }else if(i===D.steps){
+  const remaining=D.rows.map(rows=>Math.abs((rows[1].weight-D.minimum)/(rows[0].weight-D.minimum)));
+  description=`Each green step leaves ${fmt(remaining[0]*100)}% of the preceding distance to the minimum. Each red step crosses to the other side with ${fmt(remaining[1]*100)}% of that distance still to go. After ${D.steps} updates the losses are ${fmt(left.loss)} and ${fmt(right.loss)}, respectively.`;
+ }else{
+  const nextDirection=right.gradient>0?'left':'right';
+  description=`At w = ${fmt(left.weight)}, the green point is on a flatter part of the curve, so its next step shrinks. The red point lands at w = ${fmt(right.weight)}. Its slope of ${fmt(right.gradient)} sends the next update ${nextDirection}.`;
+ }
+ return {label:i?`Update ${i}`:'Same starting weight',description};
+});
 window.MLSysFigureLessons=window.MLSysFigureLessons||{};
 window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  if(!verifiedArtwork||!window.MLSysOriginalPlayer)throw Error('Verified loss plot and shared player required');

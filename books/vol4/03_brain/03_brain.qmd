@@ -4,7 +4,7 @@ concepts: brain_concepts.yml
 format:
   html:
     title: "The Cognitive Brain"
-notation-local: [\ActionChunkIndex, \AmortizedActionStepTime, \ChunkDecoderRate, \ChunkDecoderWeightMemory, \ChunkEnsemblingWeight, \ChunkReactionLatency, \ChunkRenewalRate, \ContextHiddenRepresentation, \DebounceFrameCount, \EmbeddingBufferMemory, \FullPrecisionInferenceTime, \FullPrecisionWeight, \GroundPlaneAbscissa, \GroundPlaneOrdinate, \HalfPrecisionGemvIntensity, \IntegerWeightCode, \IntentProposerRate, \LayerInputVector, \LayerOutputVector, \MinimumChunkSetpointCount, \PolicyActionWindow, \PrefillPassTime, \ProposalExpiryInstant, \ProposalPayload, \ProposedEndEffectorPoseSequence, \ProposedGripperCommandSequence, \ProposedJointPositionSequence, \ProposedJointVelocitySequence, \ProposerConfidenceScore, \QuantizationBitWidth, \QuantizationBlockSize, \QuantizationScale, \QuantizedInferenceTime, \QuantizedWeightMemory, \ReconstructedWeight, \RooflineRidgePoint, \SensorErrorBound, \StreamingInferenceTime, \WeightSweepTime]
+notation-local: [\ActionChunkIndex, \AmortizedActionStepTime, \ChunkDecoderRate, \ChunkDecoderWeightMemory, \ChunkEnsemblingWeight, \ChunkReactionLatency, \ChunkRenewalRate, \ContextHiddenRepresentation, \DebounceFrameCount, \EmbeddingBufferMemory, \FullPrecisionInferenceTime, \FullPrecisionWeight, \GroundPlaneAbscissa, \GroundPlaneOrdinate, \HalfPrecisionGemvIntensity, \IntegerWeightCode, \IntentProposerRate, \LayerInputVector, \LayerOutputVector, \MinimumChunkSetpointCount, \PolicyActionWindow, \PrefillPassTime, \ProposalExpiryInstant, \ProposalPayload, \ProposedEndEffectorPoseSequence, \ProposedGripperCommandSequence, \ProposedJointPositionSequence, \ProposedJointVelocitySequence, \ProposerConfidenceScore, \QuantizationBitWidth, \QuantizationBlockSize, \QuantizationScale, \QuantizedInferenceTime, \QuantizedWeightMemory, \ReconstructedWeight, \RooflineRidgePoint, \SensorErrorBound, \WeightSweepTime]
 ---
 
 # The Cognitive Brain {#sec-brain}
@@ -74,8 +74,8 @@ On the warehouse mobile manipulator, that boundary governs every pick-station gr
 This division between semantic deliberation and real-time permission exposes a timing dilemma, because physical dynamics do not pause while inference runs. As the vision model evaluates camera frames, the conveyor belt advances, and the manipulator must keep tracking previously admitted waypoints without stalling or jerking. A larger foundation model recognizes a wider variety of objects, but its longer inference latency delays the next update. An embodied design must therefore separate three time scales: the observation rate at which the proposer reads fresh sensor frames, the trajectory horizon spanned by the future waypoints in each proposal, and the validity window over which those predictions stay physically accurate. Predicting a longer horizon keeps the actuators supplied between inference cycles, yet extra waypoints do not refresh the perceptual evidence that produced them.
 
 ```{python}
-#| label: brain-two-speed-rates
 #| echo: false
+#| label: brain-two-speed-rates
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ from mlsysim.core.units import kilohertz
 class TwoSpeedRates:
     """Registry rates that fig03_two_speed_brain.svg draws as text."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     f_intent = RM.intent_rate  # category: chosen
     t_intent = RM.intent_inference_latency.to(millisecond)  # category: derived (prefill plus decode)
@@ -105,14 +105,17 @@ class TwoSpeedRates:
     t_chunk = RM.chunk_inference_latency.to(millisecond)  # category: illustrative (P99 incl. vision)
     f_tick = RM.permission_rate  # category: chosen
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the guards compare registry rates with the SVG labels.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(f_intent.to(hertz).magnitude - 2.0) < 1e-9, f"SVG draws the intent model at 2 Hz; registry says {f_intent}.")
     check(round(t_intent.magnitude) == 336, f"SVG draws 336 ms per intent evaluation; registry says {t_intent}.")
     check(abs(f_chunk.to(hertz).magnitude - 20.0) < 1e-9, f"SVG draws chunk renewal at 20 Hz; registry says {f_chunk}.")
     check(abs(t_chunk.magnitude - 40.0) < 1e-9, f"SVG draws 40 ms chunk inference; registry says {t_chunk}.")
     check(abs(f_tick.to(hertz).magnitude - 1000.0) < 1e-9, f"SVG draws a 1 kHz permission tick; registry says {f_tick}.")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_intent_str = fmt_frequency(f_intent, unit=hertz, precision=0)
     f_chunk_str = fmt_frequency(f_chunk, unit=hertz, precision=0)
     f_tick_str = fmt_frequency(f_tick, unit=kilohertz, precision=0)
@@ -122,7 +125,7 @@ The machine card of @sec-boundary-running-machine already commits the running ma
 
 Three claims govern that two-speed split. Because no single large model on the onboard processor renews fast enough to supply the arm directly, a smaller fast policy must emit multi-step chunks. Those chunks keep the drives supplied with setpoints between evaluations, yet they do not refresh the sensory observation from which every setpoint in the chunk was computed. For the permission path to evaluate and refuse the slow model's goal alongside that aging motion, the goal must arrive as a geometric target checkable against independent depth measurements and time: a metric pose stamped with the capture time of the frame that generated it (@sec-brain-proposer-interface).
 
-::: {#fig-two-speed-brain fig-env="figure" fig-pos="t" fig-cap="**Two-speed brain architecture**: Above the proposal boundary, two learned proposers run at their own rates, an intent model at `{python} TwoSpeedRates.f_intent_str` and a chunk policy renewing at `{python} TwoSpeedRates.f_chunk_str`. Below it, the permission path checks each proposal against measured state on a `{python} TwoSpeedRates.f_tick_str` tick, and the drives close their own current and velocity loops. A proposal carries no authority until it is admitted; a refusal returns the proposers to a plan from measured state." fig-alt="Two regions separated by a dashed vertical line labeled proposal boundary. Left region, Brain learned proposers: observations feed an intent model at 2 hertz and 336 milliseconds per evaluation, which passes a goal to a chunk policy at 20 hertz renewal and 40 milliseconds inference; a state resynchronization box below feeds the chunk policy. Right region, Nervous System and Body: encoders and scanner feed a permission path at a 1 kilohertz tick, which sends an admitted command to drives with current and velocity loops, which move the physical plant; the plant feeds back to the encoders. A dashed proposal arrow crosses from the chunk policy to the permission path, and a dashed refusal arrow returns from the permission path to state resynchronization."}
+::: {#fig-two-speed-brain fig-env="figure" fig-pos="t" fig-cap="**Two-speed brain architecture**: To the left of the proposal boundary, two learned proposers run at their own rates, an intent model at `{python} TwoSpeedRates.f_intent_str` and a chunk policy renewing at `{python} TwoSpeedRates.f_chunk_str`. On the right, the permission path checks each proposal against measured state on a `{python} TwoSpeedRates.f_tick_str` tick, and the drives close their own current and velocity loops. A proposal carries no authority until it is admitted; a refusal returns the proposers to a plan from measured state." fig-alt="Two regions separated by a dashed vertical line labeled proposal boundary. Left region, Brain learned proposers: observations feed an intent model at 2 hertz and 336 milliseconds per evaluation, which passes a goal to a chunk policy at 20 hertz renewal and 40 milliseconds inference; a state resynchronization box below feeds the chunk policy. Right region, Nervous System and Body: encoders and scanner feed a permission path at a 1 kilohertz tick, which sends an admitted command to drives with current and velocity loops, which move the physical plant; the plant feeds back to the encoders. A dashed proposal arrow crosses from the chunk policy to the permission path, and a dashed refusal arrow returns from the permission path to state resynchronization."}
 ![](images/svg/fig03_two_speed_brain.svg){width="90%"}
 :::
 
@@ -131,8 +134,8 @@ A first estimate shows why one model cannot do both jobs. If every fresh evaluat
 ::: {#fig-cadence-gap fig-env="figure" fig-pos="htb" fig-cap="**Cadence regimes on the machine's processor**: The weight-streaming ceiling $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$ on the mobile manipulator's application processor for FP16 and INT4 weights (16-bit floating-point and 4-bit integer representations, @sec-brain-quantization) plotted against model parameter counts, alongside the operating points for the machine's intent model and chunk policy. This ceiling establishes an upper bound on throughput rather than an achieved operating frequency, because input token prefill, vision encoding, and autoregressive generation consume execution cycles beyond raw DRAM weight traffic (@sec-brain-memory-wall)." fig-alt="Log-log plot of update rate against parameter count. Two parallel descending lines show the FP16 and INT4 weight-streaming ceilings. The chunk policy at 80 million parameters and 20 hertz and the intent model at 7 billion parameters and 2 hertz both sit below their ceilings. Shaded bands mark the permission-loop, chunk, and intent rate ranges."}
 
 ```{python}
-#| label: plot-cadence-gap
 #| echo: false
+#| label: plot-cadence-gap
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -159,14 +162,14 @@ from mlsysim.fmt import check
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 _traffic = Scenarios.WarehouseProposerTraffic
 
-# ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 _b_sus = _traffic.result.sustained_bandwidth.to(GB / second).magnitude  # derived
 _bpp_fp16 = _traffic.fp16_bytes_per_param.to(byte / param).magnitude  # chosen
 _bpp = {"FP16 weights": _bpp_fp16, "INT4 weights": RM.intent_weight_bytes_per_param.to(byte / param).magnitude}  # chosen
 _intent = (RM.intent_model.parameters.to(param).magnitude, RM.intent_rate.to(hertz).magnitude)
 _chunk = (RM.chunk_model.parameters.to(param).magnitude, RM.chunk_rate.to(hertz).magnitude)
 
-# ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 _n = np.logspace(7, 10.5, 200)
 _ceiling = {k: _b_sus * 1e9 / (_n * v) for k, v in _bpp.items()}
 _intent_wall = _b_sus * 1e9 / (_intent[0] * _bpp["INT4 weights"])
@@ -268,8 +271,8 @@ The computational cost of this capability depends directly on the model's underl
 :::
 
 ```{python}
-#| label: calc-brain-state-of-practice
 #| echo: false
+#| label: calc-brain-state-of-practice
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -292,7 +295,7 @@ from mlsysim.fmt import fmt_int, fmt_params, fmt_frequency, fmt_latency, fmt_mul
 class StateOfPractice:
     """Published architecture figures, verified against each source (2026-09-29)."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Chi et al. 2024 (Diffusion Policy): prediction horizon T_p and executed T_a
     dp_predict, dp_execute = 16, 8  # Chi, C. et al. (2024), Diffusion Policy: Visuomotor Policy Learning...
     # Zhao et al. 2023 (ACT): chunk size k = 100 at 50 Hz
@@ -333,16 +336,16 @@ class StateOfPractice:
     gemini_e2e = 250.0 * millisecond  # "approximately 250 ms"
     gemini_rate = 50.0 * hertz  # effective control rate with chunks
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     oft_speedup = (oft_hz / openvla_hz_a100).to("dimensionless").magnitude
     fast_ratio = fast_naive / fast_tok_50hz
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(oft_speedup - 26.1) < 0.05, f"OFT speedup drifted: {oft_speedup}")
     check(abs(fast_ratio - 13.2) < 0.05, f"FAST compression drifted: {fast_ratio}")
     check(dp_execute < dp_predict < pi0_h < act_k, "Horizon ordering drifted")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_predict_str, dp_execute_str, act_k_str = fmt_int(dp_predict), fmt_int(dp_execute), fmt_int(act_k)
     act_rate_str = fmt_frequency(act_rate, unit=hertz, precision=0)
     pi0_params_str = fmt_params(pi0_params, precision=1)
@@ -379,8 +382,8 @@ class StateOfPractice:
 ```
 
 ```{python}
-#| label: calc-brain-token-footprint
 #| echo: false
+#| label: calc-brain-token-footprint
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -402,7 +405,7 @@ from mlsysim.fmt import fmt_int, fmt_memory, fmt_display_math, check
 class TokenFootprint:
     """Patch, token, embedding, and per-token KV sizes for the illustrative backbone."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tok = Scenarios.ThreeViewVlaTokens  # category: illustrative (three-camera step on the intent backbone)
     model = tok.model  # category: chosen (the machine's intent model)
     n_layers = model.layers  # category: datasheet
@@ -412,20 +415,20 @@ class TokenFootprint:
     state_tokens = tok.state_tokens  # category: illustrative
     s_round = tok.context_tokens  # category: illustrative (rounded context length)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     patches = tok.patches_per_view
     visual_tokens = tok.visual_tokens
     embed_mem = tok.embedding_memory.to(MB)
     kv_token_bytes = round(tok.kv_per_token.to(byte).magnitude)
     kv_token_mem = tok.kv_per_token.to(MB)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(patches == 256 and visual_tokens == 768, f"Patch count drifted: {patches}, {visual_tokens}")
     check(visual_tokens + prompt_tokens + state_tokens > s_round, "S must exceed the rounded 800 tokens")
     check(n_layers == 32 and d_model == 4096, f"Backbone shape drifted: {n_layers} x {d_model}")
     check(kv_token_bytes == 524288, f"KV bytes per token drifted: {kv_token_bytes}")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cameras_str = fmt_int(cameras)
     patches_str = fmt_int(patches)
     visual_tokens_str = fmt_int(visual_tokens)
@@ -518,10 +521,10 @@ These stages, and the ingestion before them, all run on the application processo
 Published measurements on the machine's own module show how far apart those costs sit before any of that arithmetic. The MLPerf Inference edge suite times one query at a time, its single-stream scenario, for a fixed set of reference models [@reddi2020mlperf]. Vendor submissions for the 64 GB Jetson AGX Orin place those reference latencies directly against the three cadences of the running machine (@fig-03-measured-orin-latency).
 
 ```{python}
-#| label: calc-brain-measured-orin-latency
 #| echo: false
+#| label: calc-brain-measured-orin-latency
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEASURED SINGLE-QUERY LATENCY ON THE APPLICATION PROCESSOR (LEGO)
+# │ MEASURED SINGLE-QUERY LATENCY ON THE APPLICATION PROCESSOR
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-03-measured-orin-latency and the paragraph after it.
 # │ Goal: Place published single-stream latencies on the machine's own module
@@ -538,7 +541,7 @@ from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_time
 from binder.tools.figures import style as book_style
 
 class MeasuredOrinLatency:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     _system = "NVIDIA Jetson AGX Orin Developer Kit 64G (TensorRT)"
     _rows = [
@@ -558,7 +561,7 @@ class MeasuredOrinLatency:
         ("stable-diffusion-xl", "Text to image", "SDXL"),
     )
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_chunk = (1 / RM.chunk_rate).to(millisecond).magnitude
     t_intent = (1 / RM.intent_rate).to(millisecond).magnitude
     lat = {}
@@ -572,13 +575,13 @@ class MeasuredOrinLatency:
     gptj_earlier = float(_gptj_rows[0]["value"])
     gptj_sw_gain = gptj_earlier / lat["gptj-99"]
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(RM.brain_soc.name == Hardware.Edge.JetsonAGXOrin.name, "Prose says the measurements are on the machine's own module")
     check(n_fit_chunk == 3, "Prose says three reference models fit one chunk period")
     check(gptj_over_intent > 5 and span > 1e4, "Prose says the language model overruns the intent period several-fold")
     check(gptj_sw_gain > 2, "The earlier submission latency is more than twice the later submission latency")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_chunk_str = fmt_int(round(t_chunk))
     t_intent_str = fmt_int(round(t_intent))
     resnet_str = fmt(lat["resnet50"], precision=2)
@@ -649,8 +652,8 @@ Only three of the seven reference models answer inside the `{python} MeasuredOri
 A multi-billion-parameter model takes hundreds of milliseconds on a processor rated at tens of tera-operations per second. Its weights do not fit in on-chip static RAM (SRAM) or cache, so every fresh evaluation must stream them from off-chip low-power DRAM (LPDDR5) across a narrower shared bus. On-chip SRAM and caches can reuse weights and intermediate state without another external transfer only while the working set fits the memory allocated to that workload. Nominal chip-wide capacity does not guarantee that even a small action head stays resident when competing tasks share the processor. When operands cannot reach the arithmetic units as fast as those units can multiply them, memory bandwidth, not arithmetic speed, limits the update rate. That ceiling is the memory wall\index{Memory wall!physical inference}, and on a moving robot its cost is a delayed proposal while the body keeps traveling.
 
 ```{python}
-#| label: calc-brain-intent-model-latency
 #| echo: false
+#| label: calc-brain-intent-model-latency
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -683,12 +686,11 @@ from mlsysim.fmt import (
     check,
 )
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class IntentModelLatency:
     """One fresh intent-model evaluation: FP16 memory wall, prefill, decode, INT4."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     model = RM.intent_model  # category: chosen (OpenVLA-sized intent model)
     soc = RM.brain_soc  # category: datasheet (application processor)
     n_params = model.parameters  # category: datasheet
@@ -706,7 +708,7 @@ class IntentModelLatency:
     t_measured = RM.intent_reference_latency  # category: measured (Jetson AI Lab, INT4 on AGX Orin)
     s_three_cameras = Scenarios.ThreeViewVlaTokens.context_tokens  # category: illustrative; three views plus prompt and state
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp16 = Scenarios.IntentModelEvaluationFp16.result
     int4 = Scenarios.IntentModelEvaluationInt4.result
     int4_parallel = Scenarios.IntentModelEvaluationParallel.result
@@ -730,7 +732,7 @@ class IntentModelLatency:
     measured_gap = abs((t_int4 - t_measured) / t_measured).to("dimensionless").magnitude
     parallel_slack = Scenarios.IntentModelParallelFiveHertz.slack_fraction
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(m_fp16.to(GB).magnitude - 14.0) < 1e-9, f"FP16 weights drifted: {m_fp16}")
     check(abs(t_sweep_fp16.to(millisecond).magnitude - 98.04) < 5e-3, f"FP16 sweep drifted: {t_sweep_fp16}")
     check(abs(f_wall.magnitude - 10.20) < 5e-3, f"Memory-wall rate drifted: {f_wall}")
@@ -753,7 +755,7 @@ class IntentModelLatency:
         "Envelope margin labels drifted",
     )
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(n_params, precision=0)
     n_layers_str = fmt_int(n_layers)
     d_model_str = fmt_int(d_model, commas=False)
@@ -784,7 +786,7 @@ class IntentModelLatency:
     total_int4_str = fmt_latency(round(t_int4.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
     f_int4_str = fmt_frequency(f_int4, unit=hertz, precision=2)
     t_measured_str = fmt_latency(t_measured, unit=millisecond, precision=0)
-    measured_gap_str = fmt_percent(measured_gap, precision=1, style="prose")
+    measured_gap_pct_str = fmt_percent(measured_gap, precision=1, style="prose")
     rate_str = fmt_frequency(rate, unit=hertz, precision=0)
     rate_next_str = fmt_frequency(rate + 1 * hertz, unit=hertz, precision=0)
     period_str = fmt_latency(t_period, unit=millisecond, precision=0)
@@ -793,7 +795,7 @@ class IntentModelLatency:
     rate_5hz_str = fmt_frequency(1 / t_period_5hz, unit=hertz, precision=0)
     parallel_tokens_str = fmt_int(int4_parallel.prefill_tokens)
     parallel_total_str = fmt_latency(round(int4_parallel.t_total.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
-    parallel_slack_str = fmt_percent(parallel_slack, precision=1, style="prose")
+    parallel_slack_pct_str = fmt_percent(parallel_slack, precision=1, style="prose")
     s_three_str = fmt_int(s_three_cameras)
     three_total_str = fmt_latency(round(int4_three.t_total.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
 
@@ -859,13 +861,13 @@ from mlsysim.core.units import flop, byte
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
-# ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 soc = RM.brain_soc  # category: datasheet; the mobile manipulator's application processor
 # Select dense FP16 GPU throughput; the aggregate sparse INT8 rating is incompatible.
 node = soc.model_copy(update={"compute": soc.compute.model_copy(update={"peak_flops": soc.compute.precision_flops["fp16"]})})
 I_TOKEN = IntentModelLatency.fp16.decode_intensity.to(flop / byte).magnitude  # derived; FLOP/byte of one 16-bit weight sweep
 
-# ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────────────
+# ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
 peak = node.compute.peak_flops.to("TFLOP/s").magnitude
 bw = node.memory.bandwidth.to("GB/s").magnitude
 ridge = peak / (bw / 1000)  # FLOP/byte
@@ -877,14 +879,14 @@ check(peak == 43, f"Unexpected dense FP16 roof: {peak}")
 check(node.compute.peak_flops < soc.compute.precision_flops["int8_sparse"], "FP16 roof must not use aggregate sparse INT8 TOPS")
 check(abs(ridge - 210.7843) < 0.001, f"Unexpected dense FP16 ridge: {ridge}")
 
-# ┌── 4. OUTPUT (Format & Export) ──────────────────────────────────────────────
+# ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
 roof_peak_str = fmt_qty(node.compute.peak_flops, unit="TFLOP/s", precision=0)
 roof_bw_str = fmt_qty(node.memory.bandwidth, unit="GB/s", precision=0)
 roof_tdp_str = fmt_qty(soc.tdp_max, unit="W", precision=0)  # datasheet: power mode the roofs assume
 roof_tdp_min_str = fmt_qty(soc.tdp_min, unit="W", precision=0)  # datasheet: lowest power mode
 roof_ridge_str = fmt_arithmetic_intensity(ridge * flop / byte, precision=1)
 roof_attainable_str = fmt_qty(attainable(I_TOKEN) * node.compute.peak_flops.units, unit="TFLOP/s", precision=3)
-roof_fraction_str = fmt_percent(attainable(I_TOKEN) / peak, precision=2, style="prose")
+roof_fraction_pct_str = fmt_percent(attainable(I_TOKEN) / peak, precision=2, style="prose")
 roof_ridge_display_math = fmt_display_math(
     rf"\RooflineRidgePoint = \frac{{\PeakRate}}{{\Bandwidth}} = \frac{{{roof_peak_str}}}{{{roof_bw_str}}} \approx {roof_ridge_str}"
 )
@@ -921,7 +923,7 @@ for idx, (label, ai) in enumerate(points):
     ax.plot(ai, y, "o", ms=8, color=PROPOSAL, zorder=11)
     # the lowest point has no room beneath the roof, so its label goes above
     if idx == 0:
-        pos, ha, va = (ai * 0.30, y * 4.0), "left", "bottom"
+        pos, ha, va = (ai * 0.30, y * 5.5), "left", "bottom"
     else:
         # the prefill point sits just past the ridge; its label drops into the compute-bound region
         pos, ha, va = (ai * 2.5, y * 0.25), "left", "top"
@@ -958,7 +960,7 @@ plt.show()
 
 The mobile manipulator's application processor is a Jetson AGX Orin module (@sec-appendix-systems-machine-data-sheet). In its `{python} roof_tdp_str` maximum-performance power mode, its dense FP16 GPU Tensor Core ceiling is `{python} roof_peak_str`; the aggregate sparse INT8 rating cannot be used for this FP16 workload. Using the registry's rounded peak memory bandwidth of `{python} roof_bw_str`, the hardware ridge point occurs at:
 `{python} roof_ridge_display_math`
-For this weight-streaming example, $\HalfPrecisionGemvIntensity = 1.0\,\text{FLOP/byte}$ is far below `{python} roof_ridge_str`, so memory bandwidth sets the roofline ceiling. Attainable throughput is bounded by the peak bandwidth times $\HalfPrecisionGemvIntensity$, or `{python} roof_attainable_str`, about `{python} roof_fraction_str` of the dense FP16 peak; the sustained bandwidth that the notebook below uses lowers it further. That ratio is a workload throughput bound, not a measurement of how many cores are idle. Both roofs also assume the maximum-performance mode. A battery-powered base often runs a lower power mode, down to `{python} roof_tdp_min_str` on this module, where lower clocks drop both the compute and the bandwidth roof; the chassis thermal budget sets the mode the machine can sustain.
+For this weight-streaming example, $\HalfPrecisionGemvIntensity = 1.0\,\text{FLOP/byte}$ is far below `{python} roof_ridge_str`, so memory bandwidth sets the roofline ceiling. Attainable throughput is bounded by the peak bandwidth times $\HalfPrecisionGemvIntensity$, or `{python} roof_attainable_str`, about `{python} roof_fraction_pct_str` of the dense FP16 peak; the sustained bandwidth that the notebook below uses lowers it further. That ratio is a workload throughput bound, not a measurement of how many cores are idle. Both roofs also assume the maximum-performance mode. A battery-powered base often runs a lower power mode, down to `{python} roof_tdp_min_str` on this module, where lower clocks drop both the compute and the bandwidth roof; the chassis thermal budget sets the mode the machine can sustain.
 
 ::: {#dfn-brain-memory-wall .callout-definition title="Memory wall"}
 
@@ -966,7 +968,7 @@ For this weight-streaming example, $\HalfPrecisionGemvIntensity = 1.0\,\text{FLO
 
 1.  **Significance**: A proposer whose weights do not stay on chip must stream them at least once per fresh evaluation, which gives @eq-brain-memory-wall. On the machine's application processor, the intent model's `{python} IntentModelLatency.m_fp16_str` of FP16 weights at `{python} IntentModelLatency.b_sus_str` sustained allow at most `{python} IntentModelLatency.f_wall_str` before any vision or decoding work, two orders of magnitude below the `{python} TwoSpeedRates.f_tick_str` permission tick.
 2.  **Distinction**: A compute bound yields to faster arithmetic; the memory wall yields only to fewer bytes per evaluation (fewer or narrower weights, or weights that stay resident on chip) or to more bandwidth. It is also distinct from memory capacity: a model can fit in DRAM and still be too slow to stream.
-3.  **Common pitfall**: A frequent misconception is that a processor's peak arithmetic rating predicts its batch-1 inference rate. Single-token weight streaming on this processor reaches only about `{python} roof_fraction_str` of its dense FP16 peak, so the rating overstates the attainable rate by orders of magnitude.
+3.  **Common pitfall**: A frequent misconception is that a processor's peak arithmetic rating predicts its batch-1 inference rate. Single-token weight streaming on this processor reaches only about `{python} roof_fraction_pct_str` of its dense FP16 peak, so the rating overstates the attainable rate by orders of magnitude.
 
 :::
 
@@ -1017,19 +1019,19 @@ That is about `{python} IntentModelLatency.f_fp16_str`.
 *INT4 weights shrink only the bandwidth term.* Storing the weights in four bits cuts them to `{python} IntentModelLatency.m_int4_str` and each sweep to `{python} IntentModelLatency.sweep_int4_str`, but the prefill still multiplies 16-bit activations at the FP16 rate:
 `{python} IntentModelLatency.int4_total_display_math`
 
-*Sensitivity.* Parallel decoding [@kim2025openvlaoft] moves the action tokens into the prefill ($\SequenceLength + \EmittedTokenCount =$ `{python} IntentModelLatency.parallel_tokens_str`) and removes the decode sweeps, giving `{python} IntentModelLatency.parallel_total_str`, only `{python} IntentModelLatency.parallel_slack_str` inside a `{python} IntentModelLatency.period_5hz_str` period with the processor busy for all of it. Three camera views ($\SequenceLength \approx$ `{python} IntentModelLatency.s_three_str`) raise the INT4 total to `{python} IntentModelLatency.three_total_str`.
+*Sensitivity.* Parallel decoding [@kim2025openvlaoft] moves the action tokens into the prefill ($\SequenceLength + \EmittedTokenCount =$ `{python} IntentModelLatency.parallel_tokens_str`) and removes the decode sweeps, giving `{python} IntentModelLatency.parallel_total_str`, only `{python} IntentModelLatency.parallel_slack_pct_str` inside a `{python} IntentModelLatency.period_5hz_str` period with the processor busy for all of it. Three camera views ($\SequenceLength \approx$ `{python} IntentModelLatency.s_three_str`) raise the INT4 total to `{python} IntentModelLatency.three_total_str`.
 
-**Result**: At INT4 one evaluation takes about `{python} IntentModelLatency.total_int4_str`. A published measurement of the same model and quantization on this processor reports `{python} IntentModelLatency.t_measured_str` per frame [@franklin2024openvla], a gap of `{python} IntentModelLatency.measured_gap_str`. That agreement is closer than two illustrative factors deserve, showing that the model has the right terms rather than that $\EfficiencyHw$ and the sustained fraction are exact. A `{python} IntentModelLatency.rate_next_str` rate would need a `{python} IntentModelLatency.period_next_str` period, so the machine runs its intent model at `{python} IntentModelLatency.rate_str`, one evaluation per `{python} IntentModelLatency.period_str`.
+**Result**: At INT4 one evaluation takes about `{python} IntentModelLatency.total_int4_str`. A published measurement of the same model and quantization on this processor reports `{python} IntentModelLatency.t_measured_str` per frame [@franklin2024openvla], a gap of `{python} IntentModelLatency.measured_gap_pct_str`. That agreement is closer than two illustrative factors deserve, showing that the model has the right terms rather than that $\EfficiencyHw$ and the sustained fraction are exact. A `{python} IntentModelLatency.rate_next_str` rate would need a `{python} IntentModelLatency.period_next_str` period, so the machine runs its intent model at `{python} IntentModelLatency.rate_str`, one evaluation per `{python} IntentModelLatency.period_str`.
 
-**Systems insight**: The binding resource depends on the phase. Prefill reuses weights across tokens and is compute-bound; decode rereads them per token and is bandwidth-bound [@pope2023efficiently]. Weight-only quantization attacks only the second, so after INT4 the compute-bound prefill is most of the latency, and the next gain must come from fewer input tokens, lower-precision arithmetic that the processor's kernels support, or a faster compute roof. @Sec-brain-quantization develops that choice and its accuracy cost.
+**Systems insight**: The intent model reuses weights across enough observation tokens to make prefill compute-bound. Each batch-one decode step reads the weights again and is bandwidth-bound [@pope2023efficiently]. Weight-only quantization attacks only the second, so after INT4 the compute-bound prefill is most of the latency, and the next gain must come from fewer input tokens, lower-precision arithmetic that the processor's kernels support, or a faster compute roof. @Sec-brain-quantization develops that choice and its accuracy cost.
 
 :::
 
 ### Quantizing the intent model {#sec-brain-quantization}
 
 ```{python}
-#| label: calc-brain-quantization
 #| echo: false
+#| label: calc-brain-quantization
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1049,12 +1051,11 @@ from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt, fmt_memory, fmt_latency, fmt_frequency, fmt_percent, fmt_int, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class IntentQuantization:
     """The intent model at three weight precisions, computed against measured."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     Q = Scenarios.OpenVlaOrinQuantization  # category: measured against computed (one scenario)
     bpp_fp16 = Q.formats["FP16"].bytes_per_param  # category: chosen
     bpp_int8 = Q.formats["8-bit"].bytes_per_param  # category: chosen (8-bit weights, 16-bit arithmetic)
@@ -1074,7 +1075,7 @@ class IntentQuantization:
     ovla_int8_rate, ovla_train_rate = 1.2 * hertz, 5.0 * hertz  # category: literature
     group = Q.group_size  # category: literature (AWQ group size, Lin et al. 2024, Sec. 5.1)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r_fp16, r_int8, r_int4 = Q.formats["FP16"].result, Q.formats["8-bit"].result, Q.formats["INT4"].result
     mem_fp16 = r_fp16.weight_memory.to(GB)
     mem_int8 = r_int8.weight_memory.to(GB)
@@ -1085,7 +1086,7 @@ class IntentQuantization:
     f_ceiling = r_int4.prefill_ceiling.to(hertz)
     scale_overhead = Q.scale_overhead
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(r_fp16.t_prefill == r_int8.t_prefill == t_prefill, "Weight-only formats must share one prefill")
     check(abs(r_int8.t_total.to(millisecond).magnitude - 482.66) < 0.01, f"8-bit total drifted: {r_int8.t_total}")
     check(abs((r_int4.t_total - IntentModelLatency.t_int4).to(millisecond).magnitude) < 1e-6, "INT4 row must match the notebook")
@@ -1097,7 +1098,7 @@ class IntentQuantization:
     check(abs(scale_overhead - 0.03125) < 1e-12, f"Scale overhead drifted: {scale_overhead}")
     check(ovla_int8_rate < ovla_train_rate, "The int8 run must be slower than the training control rate")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bpp_fp16_str = fmt_int(bpp_fp16.magnitude)
     bpp_int8_str = fmt_int(bpp_int8.magnitude)
     bpp_int4_str = fmt(bpp_int4.magnitude, precision=1)
@@ -1113,21 +1114,21 @@ class IntentQuantization:
     meas_fp16_str = fmt_latency(round(meas_fp16.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
     meas_int8_str = fmt_latency(round(meas_int8.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
     meas_int4_str = fmt_latency(round(meas_int4.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
-    acc_fp16_str = fmt_percent(acc_fp16, precision=1, style="symbol")
-    acc_int8_str = fmt_percent(acc_int8, precision=1, style="symbol")
-    acc_int4_str = fmt_percent(acc_int4, precision=1, style="symbol")
-    acc_fp16_prose_str = fmt_percent(acc_fp16, precision=1, style="prose")
-    acc_int4_prose_str = fmt_percent(acc_int4, precision=1, style="prose")
-    gap_16_str = fmt_percent(abs(gap_fp16), precision=1, style="prose")
-    gap_8_str = fmt_percent(abs(gap_int8), precision=1, style="prose")
-    gap_4_str = fmt_percent(abs(gap_int4), precision=1, style="prose")
-    prefill_share_str = fmt_percent(round(prefill_share, 2), precision=0, style="prose")
+    acc_fp16_pct_str = fmt_percent(acc_fp16, precision=1, style="symbol")
+    acc_int8_pct_str = fmt_percent(acc_int8, precision=1, style="symbol")
+    acc_int4_pct_str = fmt_percent(acc_int4, precision=1, style="symbol")
+    acc_fp16_prose_pct_str = fmt_percent(acc_fp16, precision=1, style="prose")
+    acc_int4_prose_pct_str = fmt_percent(acc_int4, precision=1, style="prose")
+    gap_16_pct_str = fmt_percent(abs(gap_fp16), precision=1, style="prose")
+    gap_8_pct_str = fmt_percent(abs(gap_int8), precision=1, style="prose")
+    gap_4_pct_str = fmt_percent(abs(gap_int4), precision=1, style="prose")
+    prefill_share_pct_str = fmt_percent(round(prefill_share, 2), precision=0, style="prose")
     f_ceiling_str = fmt_frequency(f_ceiling, unit=hertz, precision=1)
     group_str = fmt_int(group)
     scale_overhead_pct_str = fmt_percent(scale_overhead, precision=1, style="prose")
-    ovla_bf16_str = fmt_percent(ovla_bf16, precision=1, style="prose")
-    ovla_int8_str = fmt_percent(ovla_int8, precision=1, style="prose")
-    ovla_int4_str = fmt_percent(ovla_int4, precision=1, style="prose")
+    ovla_bf16_pct_str = fmt_percent(ovla_bf16, precision=1, style="prose")
+    ovla_int8_pct_str = fmt_percent(ovla_int8, precision=1, style="prose")
+    ovla_int4_pct_str = fmt_percent(ovla_int4, precision=1, style="prose")
     ovla_int8_rate_str = fmt_frequency(ovla_int8_rate, unit=hertz, precision=1)
     ovla_train_rate_str = fmt_frequency(ovla_train_rate, unit=hertz, precision=0)
 ```
@@ -1144,23 +1145,23 @@ Two families of quantization act on different terms of the latency. *Weight-only
 *INT4 shrinks the decode; the `{python} IntentModelLatency.prefill_whole_str` prefill it cannot touch now dominates.*
 :::
 
-| Weight format   |                        Bytes per parameter |                                    Weights |                                 Weight sweep |                            Computed latency |                            Measured latency |              Action score (1 − mean NRMSE) |
-|:----------------|-------------------------------------------:|-------------------------------------------:|---------------------------------------------:|--------------------------------------------:|--------------------------------------------:|-------------------------------------------:|
-| FP16            | `{python} IntentQuantization.bpp_fp16_str` | `{python} IntentQuantization.mem_fp16_str` | `{python} IntentQuantization.sweep_fp16_str` | `{python} IntentQuantization.pred_fp16_str` | `{python} IntentQuantization.meas_fp16_str` | `{python} IntentQuantization.acc_fp16_str` |
-| 8-bit           | `{python} IntentQuantization.bpp_int8_str` | `{python} IntentQuantization.mem_int8_str` | `{python} IntentQuantization.sweep_int8_str` | `{python} IntentQuantization.pred_int8_str` | `{python} IntentQuantization.meas_int8_str` | `{python} IntentQuantization.acc_int8_str` |
-| INT4 (deployed) | `{python} IntentQuantization.bpp_int4_str` | `{python} IntentQuantization.mem_int4_str` | `{python} IntentQuantization.sweep_int4_str` | `{python} IntentQuantization.pred_int4_str` | `{python} IntentQuantization.meas_int4_str` | `{python} IntentQuantization.acc_int4_str` |
+| Weight format   |                        Bytes per parameter |                                    Weights |                                 Weight sweep |                            Computed latency |                            Measured latency |                  Action score (1 − mean NRMSE) |
+|:----------------|-------------------------------------------:|-------------------------------------------:|---------------------------------------------:|--------------------------------------------:|--------------------------------------------:|-----------------------------------------------:|
+| FP16            | `{python} IntentQuantization.bpp_fp16_str` | `{python} IntentQuantization.mem_fp16_str` | `{python} IntentQuantization.sweep_fp16_str` | `{python} IntentQuantization.pred_fp16_str` | `{python} IntentQuantization.meas_fp16_str` | `{python} IntentQuantization.acc_fp16_pct_str` |
+| 8-bit           | `{python} IntentQuantization.bpp_int8_str` | `{python} IntentQuantization.mem_int8_str` | `{python} IntentQuantization.sweep_int8_str` | `{python} IntentQuantization.pred_int8_str` | `{python} IntentQuantization.meas_int8_str` | `{python} IntentQuantization.acc_int8_pct_str` |
+| INT4 (deployed) | `{python} IntentQuantization.bpp_int4_str` | `{python} IntentQuantization.mem_int4_str` | `{python} IntentQuantization.sweep_int4_str` | `{python} IntentQuantization.pred_int4_str` | `{python} IntentQuantization.meas_int4_str` | `{python} IntentQuantization.acc_int4_pct_str` |
 
 : **Weight-only quantization of the intent model**: Computed latency uses the sustained bandwidth and the illustrative prefill utilization of @sec-brain-memory-wall; measured latency and action scores are the Jetson AI Lab means over BridgeData V2 episodes on the 64 GB Jetson AGX Orin module [@franklin2024openvla]. The episodes were included in training; the reported score is one minus the mean range-normalized root-mean-square error against their recorded actions, not agreement with FP16 or a closed-loop task-success rate. The source labels its 8-bit build FP8, but runs it in a mode that stores 8-bit weights and computes in 16 bits, the same weight-only form the computed row assumes. The FP16 measurement used a general-purpose runtime (Hugging Face) rather than the optimized one (MLC) used for the other two. {#tbl-03-intent-quantization tbl-colwidths="[16,12,12,12,16,16,16]"}
 
-The computed and measured columns agree within `{python} IntentQuantization.gap_8_str` for the 8-bit format and `{python} IntentQuantization.gap_4_str` for INT4. The model underestimates the FP16 run by `{python} IntentQuantization.gap_16_str`, consistent with that run's slower runtime, so the comparison supports the model's two terms rather than its exact constants. The table also shows where weight-only quantization stops paying. Each halving of the bytes halves the sweep, but the `{python} IntentModelLatency.prefill_ms_str` prefill is untouched, and at INT4 it is already `{python} IntentQuantization.prefill_share_str` of the latency. Even weights that cost no bytes at all would leave the prefill, so no weight-only format can lift the intent model above `{python} IntentQuantization.f_ceiling_str`. Beyond that ceiling, the gain must come from integer arithmetic in the prefill, fewer input tokens, or a processor with a higher compute roof.
+The computed and measured columns agree within `{python} IntentQuantization.gap_8_pct_str` for the 8-bit format and `{python} IntentQuantization.gap_4_pct_str` for INT4. The model underestimates the FP16 run by `{python} IntentQuantization.gap_16_pct_str`, consistent with that run's slower runtime, so the comparison supports the model's two terms rather than its exact constants. The table also shows where weight-only quantization stops paying. Each halving of the bytes halves the sweep, but the `{python} IntentModelLatency.prefill_ms_str` prefill is untouched, and at INT4 it is already `{python} IntentQuantization.prefill_share_pct_str` of the latency. Even weights that cost no bytes at all would leave the prefill, so no weight-only format can lift the intent model above `{python} IntentQuantization.f_ceiling_str`. Beyond that ceiling, the gain must come from integer arithmetic in the prefill, fewer input tokens, or a processor with a higher compute roof.
 
-The last column carries the cost. On this module the INT4 build's action score fell from `{python} IntentQuantization.acc_fp16_prose_str` to `{python} IntentQuantization.acc_int4_prose_str` [@franklin2024openvla]. OpenVLA's authors, measuring task success on a real robot with a desktop GPU, found a different pattern. INT4 weights kept `{python} IntentQuantization.ovla_int4_str` success against `{python} IntentQuantization.ovla_bf16_str` for bfloat16, while INT8 weights through a general-purpose quantization library fell to `{python} IntentQuantization.ovla_int8_str`. The cause was time rather than rounding, because the library's added quantization operations cost more than the saved bytes, so the INT8 policy ran at `{python} IntentQuantization.ovla_int8_rate_str` on the evaluation GPU, against the `{python} IntentQuantization.ovla_train_rate_str` control rate of its training data. The robot therefore met each observation later than the demonstrations had [@kim2024openvla]. On the module an 8-bit format was nearly free and INT4 reduced the offline action score; on the desktop GPU the 8-bit build lost success through its slower loop and INT4 was nearly free. The two 8-bit results used different software and kernels, and the two studies scored different tasks, so the pair shows that a bit width alone does not predict the outcome; the quantization method, the kernels, the control rate they allow, and the task together do.
+The last column carries the cost. On this module the INT4 build's action score fell from `{python} IntentQuantization.acc_fp16_prose_pct_str` to `{python} IntentQuantization.acc_int4_prose_pct_str` [@franklin2024openvla]. OpenVLA's authors, measuring task success on a real robot with a desktop GPU, found a different pattern. INT4 weights kept `{python} IntentQuantization.ovla_int4_pct_str` success against `{python} IntentQuantization.ovla_bf16_pct_str` for bfloat16, while INT8 weights through a general-purpose quantization library fell to `{python} IntentQuantization.ovla_int8_pct_str`. The cause was time rather than rounding, because the library's added quantization operations cost more than the saved bytes, so the INT8 policy ran at `{python} IntentQuantization.ovla_int8_rate_str` on the evaluation GPU, against the `{python} IntentQuantization.ovla_train_rate_str` control rate of its training data. The robot therefore met each observation later than the demonstrations had [@kim2024openvla]. On the module an 8-bit format was nearly free and INT4 reduced the offline action score; on the desktop GPU the 8-bit build lost success through its slower loop and INT4 was nearly free. The two 8-bit results used different software and kernels, and the two studies scored different tasks, so the pair shows that a bit width alone does not predict the outcome; the quantization method, the kernels, the control rate they allow, and the task together do.
 
 A quantized checkpoint is therefore a different model. It must be evaluated on the machine's own contact tasks at the deployed precision, carry its own calibration, and be named as such by the `model_id` of the proposal payload (@sec-brain-proposer-information). The footprint saving also has a systems value. Dropping from `{python} IntentQuantization.mem_fp16_str` to `{python} IntentQuantization.mem_int4_str` of weights returns memory that retained context and perception also need, though how much of the computed latency saving survives when the cameras and the chunk policy share the bus must be measured under load. Even with that saving, quantization leaves the machine's intent model at `{python} IntentModelLatency.rate_str`, one fresh proposal every `{python} IntentModelLatency.period_str`, while the arm below it consumes setpoints tens of times faster. Closing a rate gap that wide requires changing what each evaluation emits rather than shrinking its weights further.
 
 ::: {#chk-brain-memory-wall-levers .callout-checkpoint title="The memory wall and its levers"}
 
-One fresh evaluation of a large proposer pays a compute-bound prefill and a bandwidth-bound decode, and each lever moves only one of them.
+For the intent model and observation above, prefill is compute-bound and decode is bandwidth-bound. A shorter observation would reuse each weight across fewer tokens and could make prefill bandwidth-bound too.
 
 - [ ] **Weight-streaming ceiling**: Given a model's parameter count, its bytes per parameter, and a sustained bandwidth, can you compute the ceiling of @eq-brain-memory-wall and say what it leaves out?
 - [ ] **Prefill vs. decode**: Can you explain, from arithmetic intensity, why the intent model's prefill lands past the ridge of @fig-patterson-roofline while each decode token sits on the sloped roof?
@@ -1176,8 +1177,8 @@ One INT4 evaluation of the intent model takes `{python} IntentModelLatency.total
 ### Action chunking {#sec-brain-action-chunking}
 
 ```{python}
-#| label: calc-brain-chunk-supply-demand
 #| echo: false
+#| label: calc-brain-chunk-supply-demand
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1195,16 +1196,15 @@ from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt_frequency, fmt_bandwidth, fmt_int, fmt_percent, fmt, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class ChunkSupplyDemand:
     """Weight-sweep bandwidth demanded at the setpoint rate, single-step versus chunked."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     traffic = Scenarios.WarehouseProposerTraffic  # category: derived (the machine's two proposers)
     horizon = RM.chunk_horizon  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = traffic.result
     f_supply = r.setpoint_rate.to(hertz)
     b_sus = r.sustained_bandwidth
@@ -1213,25 +1213,25 @@ class ChunkSupplyDemand:
     demand_chunk = r.chunked_demand.to(GB / second)
     share_chunk = r.chunked_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(f_supply.magnitude - 40.0) < 1e-9, f"Setpoint rate drifted: {f_supply}")
     check(abs(demand.magnitude - 560.0) < 1e-6, f"Single-step demand drifted: {demand}")
     check(over > 1, "Single-step supply must exceed the sustained bandwidth")
     check(demand_chunk < b_sus, "Chunked supply must fit the sustained bandwidth")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_supply_str = fmt_frequency(f_supply, unit=hertz, precision=0)
     f_supply_num_str = fmt_int(f_supply.magnitude)
     demand_str = fmt_bandwidth(demand, unit=GB / second, precision=0)
     over_str = fmt(over, precision=1)
     horizon_str = fmt_int(horizon)
     demand_chunk_str = fmt_bandwidth(demand_chunk, unit=GB / second, precision=0)
-    share_chunk_str = fmt_percent(share_chunk, precision=1, style="prose")
+    share_chunk_pct_str = fmt_percent(share_chunk, precision=1, style="prose")
 ```
 
 ```{python}
-#| label: calc-brain-chunk-schedule
 #| echo: false
+#| label: calc-brain-chunk-schedule
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1250,19 +1250,18 @@ from mlsysim.core.units import *
 import math
 from mlsysim.fmt import fmt_frequency, fmt_latency, fmt_int, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class ChunkSchedule:
     """Setpoint supply, renewal, and reaction timing of the machine's chunk policy."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     step = RM.chunk_step.to(millisecond)  # category: chosen (setpoint step)
     f_replan = RM.chunk_rate  # category: chosen (renewal rate)
     t_infer = RM.chunk_inference_latency.to(millisecond)  # category: illustrative (P99 incl. vision)
     horizon = RM.chunk_horizon  # category: chosen
     sched = RM.chunk_schedule  # category: derived (calc_chunk_renewal_schedule)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     f_supply = (1 / step).to(hertz)
     t_replan = sched["renewal_period"]
     n_per_renewal = sched["setpoints_per_renewal"]
@@ -1271,7 +1270,7 @@ class ChunkSchedule:
     n_frozen = math.ceil((t_infer / step).to("dimensionless").magnitude)  # setpoints that execute during one inference
     n_overlap_arrived = (horizon - n_frozen) // n_per_renewal  # arrived chunks covering a step after the elapsed prefix
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(step.magnitude - 25.0) < 1e-9, f"Setpoint step drifted: {step}")
     check(abs(t_replan.magnitude - 50.0) < 1e-9, f"Renewal period drifted: {t_replan}")
     check(n_per_renewal == 2, f"Setpoints per renewal drifted: {n_per_renewal}")
@@ -1282,7 +1281,7 @@ class ChunkSchedule:
     # margin_action_chunk_windows_strip.svg fig-alt hand-types 16 steps, 2 past, 2 run, 12 buffer.
     check(horizon == 16 and horizon - n_frozen - n_per_renewal == 12, f"Chunk-strip margin labels drifted: H = {horizon}")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_supply_str = fmt_frequency(f_supply, unit=hertz, precision=0)
     step_str = fmt_latency(step, unit=millisecond, precision=0)
     step_us_str = fmt_int(step.to(microsecond).magnitude)
@@ -1303,13 +1302,13 @@ If a proposer emits only one future setpoint per evaluation and takes longer tha
 
 ***Temporal action chunking***\index{Temporal action chunking!definition}\index{Action chunking!definition} is the policy formulation that predicts an entire horizon of $\ActionChunkHorizon$ future continuous actions $\PolicyActionWindow = [\CognitivePolicyAction_{t}, \dots, \CognitivePolicyAction_{t+\ActionChunkHorizon-1}]$ in a single neural evaluation or diffusion rollout, amortizing parameter memory transfers across extended physical execution windows.
 
-1.  **Significance**: Chunking divides the weight traffic per supplied setpoint by $\ActionChunkHorizon$, `{python} ChunkSchedule.horizon_str` on the mobile manipulator, but leaves the delay before a new observation can change the motion at one renewal period plus one inference, `{python} ChunkSchedule.t_reaction_str` for its chunk policy. It does not make fresh observations or policy decisions arrive at the waypoint rate; a downstream controller tracks the accepted trajectory between model updates.
-2.  **Distinction**: Unlike single-step policies $\CognitivePolicyAction_{t} \sim \LearnerPolicy(\cdot \mid \MultimodalObservation_{t})$, which condition only on the current observation and re-evaluate the full neural network at every control step, action chunking deliberately generates multi-step feedforward trajectories. It executes only the start of each before the next replaces it (receding-horizon execution), and it blends across overlapping chunks to reconcile slow neural deliberation with fast closed-loop control.
-3.  **Common pitfall**: Executing action chunks open-loop, without smoothing across chunk boundaries or a check by the permission path. Without smooth blending across overlapping chunk boundaries, switching between independently generated horizons injects acceleration jumps and torque shocks that excite mechanical gearbox resonances.
+1.  **Significance**: Chunking divides the weight traffic per executed setpoint by up to $\ActionChunkHorizon$, a factor reached only when each chunk executes in full. The mobile manipulator's chunk policy emits `{python} ChunkSchedule.horizon_str` setpoints per chunk but replans after every `{python} ChunkSchedule.n_per_renewal_str` of them, so each of its weight sweeps serves only `{python} ChunkSchedule.n_per_renewal_str` executed setpoints. Chunking also leaves the delay before a new observation can change the motion at one renewal period plus one inference, `{python} ChunkSchedule.t_reaction_str` for its chunk policy. It does not make fresh observations or policy decisions arrive at the waypoint rate; a downstream controller tracks the accepted trajectory between model updates.
+2.  **Distinction**: Unlike single-step policies $\CognitivePolicyAction_{t} \sim \LearnerPolicy(\cdot \mid \MultimodalObservation_{t})$, which condition only on the current observation and re-evaluate the full neural network at every control step, action chunking deliberately generates multi-step feedforward trajectories. It executes only the start of each before the next replaces it (receding-horizon execution), and it joins successive chunks at each seam, by direct replacement, by blending overlapping chunks, or by freezing the setpoints that execute during inference, to reconcile slow neural deliberation with fast closed-loop control.
+3.  **Common pitfall**: Executing action chunks open-loop, without smoothing across chunk boundaries or a check by the permission path. Switching between independently generated horizons injects acceleration jumps and torque shocks that excite mechanical gearbox resonances, and blending overlapping chunks does not by itself prevent them, because the interpolator on the permission path determines continuity at each seam.
 
 :::
 
-Predicting a horizon[^fn-receding-horizon-control] of $\ActionChunkHorizon$ actions per forward pass spreads the multi-gigabyte DRAM weight streaming cost over $\ActionChunkHorizon \times \SetpointStepInterval$ seconds of physical execution. On the mobile manipulator's application processor, a `{python} IntentModelLatency.params_str` FP16 model (`{python} IntentModelLatency.m_fp16_str`) generating single-step actions at the `{python} ChunkSupplyDemand.f_supply_str` setpoint rate would demand `{python} ChunkSupplyDemand.f_supply_num_str` $\times$ `{python} IntentModelLatency.m_fp16_str` $=$ `{python} ChunkSupplyDemand.demand_str` of memory bandwidth, `{python} ChunkSupplyDemand.over_str` times the `{python} IntentModelLatency.b_sus_str` it can sustain. A chunk of $\ActionChunkHorizon =$ `{python} ChunkSupplyDemand.horizon_str` waypoints cuts that demand to `{python} ChunkSupplyDemand.demand_chunk_str`, `{python} ChunkSupplyDemand.share_chunk_str` of the sustained bandwidth, if one sweep supplies each full chunk. More frequent replanning, decoder work, and competing memory traffic consume additional bandwidth. The saving is in weight traffic per supplied waypoint, not an equal gain in arithmetic intensity: predicting a chunk adds decoder work, and its position on the roofline depends on the operations performed and the bytes actually transferred. Predicting a sequence also changes how a learned policy uses recent actions, so this supply calculation establishes only the weight traffic for the stated schedule, not that the policy attends to the right evidence or recovers from an unfamiliar contact.
+Predicting a horizon[^fn-receding-horizon-control] of $\ActionChunkHorizon$ actions per forward pass spreads the multi-gigabyte DRAM weight streaming cost over $\ActionChunkHorizon \times \SetpointStepInterval$ seconds of physical execution. On the mobile manipulator's application processor, a `{python} IntentModelLatency.params_str` FP16 model (`{python} IntentModelLatency.m_fp16_str`) generating single-step actions at the `{python} ChunkSupplyDemand.f_supply_str` setpoint rate would demand `{python} ChunkSupplyDemand.f_supply_num_str` $\times$ `{python} IntentModelLatency.m_fp16_str` $=$ `{python} ChunkSupplyDemand.demand_str` of memory bandwidth, `{python} ChunkSupplyDemand.over_str` times the `{python} IntentModelLatency.b_sus_str` it can sustain. A chunk of $\ActionChunkHorizon =$ `{python} ChunkSupplyDemand.horizon_str` waypoints cuts that demand to `{python} ChunkSupplyDemand.demand_chunk_str`, `{python} ChunkSupplyDemand.share_chunk_pct_str` of the sustained bandwidth, if one sweep supplies each full chunk. More frequent replanning, decoder work, and competing memory traffic consume additional bandwidth. The saving is in weight traffic per supplied waypoint, not an equal gain in arithmetic intensity: predicting a chunk adds decoder work, and its position on the roofline depends on the operations performed and the bytes actually transferred. Predicting a sequence also changes how a learned policy uses recent actions, so this supply calculation establishes only the weight traffic for the stated schedule, not that the policy attends to the right evidence or recovers from an unfamiliar contact.
 
 [^fn-receding-horizon-control]: **Receding Horizon**\index{Receding horizon!action chunking}: Model predictive control optimizes over a fixed horizon, executes only the first part of the plan, and then replans from the newly measured state, so the horizon recedes as time advances [@mayne2000constrained]. A chunked policy is the learned analog and inherits the same rule: the unexecuted tail of a chunk is a buffer that the next evaluation may overwrite, never a commitment the machine owes to finish.
 
@@ -1323,8 +1322,8 @@ On the running machine, the smaller chunk policy follows its own illustrative sc
 In this illustrative schedule, a disturbance immediately after capture can wait up to `{python} ChunkSchedule.t_reaction_str` for a revised learned proposal, before any additional admission and actuation delay. The independent permission path need not wait for that revision. Current qualified evidence, meaning measurements whose error bound and age have been established for this use (@sec-perception-error-clearance develops how), can trigger a protective response while the policy computes. Its ability to detect the relevant obstacle and complete a feasible response needs its own timing and sensing evidence. Chunking keeps candidate waypoints available; it establishes neither that response nor its deadline.
 
 ```{python}
-#| label: calc-brain-decoder-families
 #| echo: false
+#| label: calc-brain-decoder-families
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1343,23 +1342,24 @@ In this illustrative schedule, a disturbance immediately after capture can wait 
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_memory, fmt_int, fmt_multiple, check
+from mlsysim.fmt import assert_qty_close, fmt_latency, fmt_memory, fmt_int, fmt_multiple, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
 class DecoderFamilies:
     """One fresh H-step chunk from the intent-sized backbone, per decoder family."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     fam = Scenarios.IntentBackboneDecoderFamilies  # category: derived (INT4 intent backbone, per family)
     horizon = RM.chunk_horizon  # category: chosen (the machine's H)
     fast_tokens = fam.fast_tokens  # category: literature (FAST low end, Pertsch et al. 2025)
     expert_steps = fam.expert_steps  # category: literature (pi0 integration steps)
     t_period = ChunkSchedule.t_replan  # category: derived (the machine's renewal period)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     r = fam.result
     n_binned = r.binned_tokens
+    n_decode = n_binned - 1  # Prefill emits the first token.
     t_prefill = r.t_prefill
     expert_mem = r.expert_weights.to(MB)
     prefix_kv = r.prefix_kv.to(MB)
@@ -1370,8 +1370,9 @@ class DecoderFamilies:
     t_binned, t_fast, t_parallel = r.t_binned, r.t_fast, r.t_parallel
     spread = r.binned_over_expert
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_binned == 112, f"Binned token count drifted: {n_binned}")
+    assert_qty_close(t_binned, t_prefill + n_decode * IntentModelLatency.int4.t_weight_sweep, millisecond)
     check(abs((t_prefill - IntentModelLatency.t_prefill).to(millisecond).magnitude) < 1e-6, "Prefill must match the notebook")
     check(t_step_bw > t_step_compute, "Expert steps must be bandwidth-bound on this processor")
     check(t_binned > t_fast > t_parallel > t_expert > t_prefill, "Family ordering drifted")
@@ -1382,8 +1383,9 @@ class DecoderFamilies:
     # margin_decoder_family_latency_ladder.svg fig-alt hand-types 2.9 s, 899, 264, 241, 189, and 50 ms.
     check(round(t_fast.to(millisecond).magnitude) == 899 and round(t_period.to(millisecond).magnitude) == 50, "Decoder ladder margin labels drifted")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_binned_str = fmt_int(n_binned)
+    n_decode_str = fmt_int(n_decode)
     fast_tokens_str = fmt_int(fast_tokens)
     t_prefill_str = fmt_latency(round(t_prefill.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
     t_binned_str = fmt_latency(t_binned.to(second), unit=second, precision=1)
@@ -1400,7 +1402,7 @@ class DecoderFamilies:
 [Pricing the decoder families]{.heading-3-inline}
 The three decoder families of @sec-brain-learned-representations differ in how they turn one observation into a chunk, and the machine's processor prices that difference. Suppose the intent-sized backbone, with its deployed INT4 weights, produced one fresh chunk of $\ActionChunkHorizon =$ `{python} ChunkSchedule.horizon_str` setpoints of `{python} IntentModelLatency.d_action_str` values each. Every family first pays the same compute-bound prefill of the observation, about `{python} DecoderFamilies.t_prefill_str`, and then the families part ways:
 
-* Binned autoregressive tokens need `{python} DecoderFamilies.n_binned_str` sequential decode steps, each rereading the backbone weights, for about `{python} DecoderFamilies.t_binned_str`.
+* Binned autoregressive decoding emits `{python} DecoderFamilies.n_binned_str` tokens. Prefill emits the first, and each of the remaining `{python} DecoderFamilies.n_decode_str` tokens requires another sweep of the backbone weights, for about `{python} DecoderFamilies.t_binned_str` in all.
 * FAST tokens cut the sequence to about `{python} DecoderFamilies.fast_tokens_str` tokens, the count its authors report per arm for a one-second chunk and therefore generous for this shorter chunk, about `{python} DecoderFamilies.t_fast_str`, still sequential.
 * A parallel head folds every action into one longer prefill, about `{python} DecoderFamilies.t_parallel_str`.
 * A $\pi_0$-sized action expert of `{python} DecoderFamilies.expert_mem_str` in 16-bit weights integrates `{python} StateOfPractice.pi0_steps_str` steps. Each step rereads the expert and the backbone's `{python} DecoderFamilies.prefix_kv_str` of cached keys and values rather than the backbone weights, about `{python} DecoderFamilies.t_step_str` per step on bandwidth, for about `{python} DecoderFamilies.t_expert_str` in all. @Sec-appendix-ml-diffusion derives the noise-prediction and flow-matching objectives these experts train on.
@@ -1413,7 +1415,7 @@ The decoder choice spans `{python} DecoderFamilies.spread_mult_str` in latency o
 *No decoder renews within `{python} DecoderFamilies.t_period_str`; the prefill alone is too slow.*
 :::
 
-Whatever the decoder, chunking creates one more problem, **chunk seam continuity**\index{Chunk seam continuity!jerk}. Because each action chunk is generated independently from rolling sensory observations, the tail of chunk $\ActionChunkIndex$ and the head of chunk $\ActionChunkIndex+1$ may show slight positional and velocity discrepancies. If a controller concatenated these chunks directly, the resulting step-discontinuities in acceleration would inject large jerk ($\dddot{\GeneralizedCoordinates}$) into the physical linkages, inducing mechanical shock, acoustic vibration, gear-tooth wear, and motor overcurrent faults. To reduce discontinuities between overlapping chunks, systems can implement **temporal ensembling**\index{Temporal ensembling!trajectory smoothing}, blending overlapping trajectory predictions via exponentially weighted averaging:
+Whatever the decoder, chunking creates one more problem, **chunk seam continuity**\index{Chunk seam continuity!jerk}. Because each action chunk is generated independently from rolling sensory observations, the tail of chunk $\ActionChunkIndex$ and the head of chunk $\ActionChunkIndex+1$ may show slight positional and velocity discrepancies. If a controller concatenated these chunks directly, the resulting step-discontinuities in acceleration would inject large jerk ($\GeneralizedJerk$) into the physical linkages, inducing mechanical shock, acoustic vibration, gear-tooth wear, and motor overcurrent faults. To reduce discontinuities between overlapping chunks, systems can implement **temporal ensembling**\index{Temporal ensembling!trajectory smoothing}, blending overlapping trajectory predictions via exponentially weighted averaging:
 
 $$\CognitivePolicyAction_{t} = \frac{\sum_{k=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_k \, \CognitivePolicyAction_{t}^{(\ActionChunkIndex)}}{\sum_{k=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_k}, \quad \ChunkEnsemblingWeight_k = \exp(-\EnsemblingDecayRate \cdot \ActionChunkIndex)$$
 
@@ -1450,12 +1452,12 @@ A chunked policy therefore has two rates that a single "action rate" conflates: 
 ### Two proposers and the evidence horizon {#sec-brain-two-proposers}
 
 ```{python}
-#| label: calc-brain-embodied-model-scaling
 #| echo: false
+#| label: calc-brain-embodied-model-scaling
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ EMBODIED MODEL PARAMETER SCALING AND TWO-TIER BIFURCATION (LEGO)
+# │ EMBODIED MODEL PARAMETER SCALING AND TWO-TIER BIFURCATION
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: opening of @sec-brain-two-proposers and @fig-03-parameter-by-domain
 # │ Goal:    quantify the parameter bifurcation between multimodal VLM/VLA
@@ -1486,12 +1488,12 @@ def _param_rows(entries, exclude=frozenset()):
 class EmbodiedModelScaling:
     """Parameter scaling of language and robotics models (Epoch AI and VLA literature)."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     series = viz.load_series("vol4/03_brain/data/epoch_models_scale_by_domain.csv")
     octo = Models.Embodied.Octo_Base  # category: literature (Octo-Base 93M)
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _lang_entries = [r for r in series.where(domain_group="Language") if r["parameters"] is not None and r["publication_date"] is not None]
     _rob_entries = [r for r in series.where(domain_group="Robotics") if r["parameters"] is not None and r["publication_date"] is not None]
     _rob_keys = {(str(r["model"]), str(r["publication_date"])) for r in _rob_entries}
@@ -1522,7 +1524,7 @@ class EmbodiedModelScaling:
     octo_params = octo.parameters.to(param).magnitude
     split_ratio = intent_params / chunk_params
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         n_models == 1516 and n_lang == 1484 and n_rob == 42 and n_overlap == 10,
         f"Unexpected Epoch AI counts: {n_models}, {n_lang}, {n_rob}, {n_overlap}",
@@ -1538,7 +1540,7 @@ class EmbodiedModelScaling:
         "Local plot CSV landmark VLA parameter counts drifted from MLSysIM registry",
     )
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(n_models)
     n_lang_str = fmt_int(n_lang)
     n_rob_str = fmt_int(n_rob)
@@ -1553,13 +1555,13 @@ class EmbodiedModelScaling:
     split_ratio_mult_str = fmt_multiple(round(split_ratio), precision=0)
 ```
 
-Chunking reduces the weight traffic per waypoint, but the decoder pricing showed that each fresh context still waits for the large backbone's prefill, whatever the decoder. That prefill floor and the weight-streaming ceiling of @fig-cadence-gap explain why embodied models in the published literature split into two parameter regimes rather than converging on a single model size (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with disclosed parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed continuously past hundreds of billions of parameters. Embodied vision-language-action backbones followed that curve upward, from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), OpenVLA (`{python} IntentModelLatency.params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), RT-2 (`{python} EmbodiedModelScaling.rt2_str`), and PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`), to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters (`{python} EmbodiedModelScaling.split_ratio_mult_str` smaller than the machine's `{python} IntentModelLatency.params_str` intent model) so that onboard processors can renew trajectories at tens of hertz [@zhao2023learning; @octo_2023].
+Chunking reduces the weight traffic per waypoint, but the decoder pricing showed that each fresh context still waits for the large backbone's prefill, whatever the decoder. That prefill floor and the weight-streaming ceiling of @fig-cadence-gap explain why embodied models in the published literature split into two parameter regimes rather than converging on a single model size (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with disclosed parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed continuously past hundreds of billions of parameters. Embodied vision-language-action backbones rose with that curve from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`) and RT-2 (`{python} EmbodiedModelScaling.rt2_str`) in 2023, then settled lower with OpenVLA (`{python} IntentModelLatency.params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), and GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), each drawing on pretrained vision-language models to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters (`{python} EmbodiedModelScaling.split_ratio_mult_str` smaller than the machine's `{python} IntentModelLatency.params_str` intent model) so that onboard processors can renew trajectories at tens of hertz [@zhao2023learning; @octo_2023].
 
 ::: {#fig-03-parameter-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Parameter scaling of language and robotics models, 2018 to 2026**: Each point plots one distinct model with a disclosed parameter count on a logarithmic axis against its publication date (multimodal robotics models tagged in both domains are plotted once in the robotics series). Language models scale continuously past $10^{11}$ parameters, while robotics models after 2022 bifurcate into multi-billion-parameter vision-language-action backbones that supply open-world semantic grounding and compact $80\text{M}$–$300\text{M}$ visuomotor chunk policies and action experts that fit real-time renewal budgets on embedded processors. Catalog series from @epochai2026models; component sizes for ACT, Helix System 1, and the $\pi_0$ action expert from @zhao2023learning, @figureai2025helix, and @black2024pi0." fig-alt="Scatter plot of model parameter counts on a logarithmic axis from below 10 to the 5 to above 10 to the 14 against publication years from 2018 to 2026. Gray points show language models rising from about 10 to the 7 to above 10 to the 14. Blue circles mark other robotics models, including the labeled pre-bifurcation baseline RT-1 at 35 million parameters below the shaded bands, copper squares mark multi-billion-parameter robotics backbones including PaLM-E at 562 billion, RT-2 at 55 billion, OpenVLA and Helix at 7 billion, pi0 at 3.3 billion, and GR00T N1 at 2.2 billion, and teal triangles inside a shaded band between 60 million and 380 million parameters mark compact chunk policies and action experts including ACT at 80 million, Octo-Base at 93 million, Helix System 1 at 80 million, and the pi0 action expert at 300 million."}
 
 ```{python}
-#| label: plot-03-parameter-by-domain
 #| echo: false
+#| label: plot-03-parameter-by-domain
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1631,7 +1633,7 @@ ax.annotate(
 _vla_pts = [
     (*_S.rob_by_model["PaLM-E"], "PaLM-E (562B)", (-90, -3)),
     (*_S.rob_by_model["RT-2"], "RT-2 (55B)", (-66, -4)),
-    (*_S.rob_by_model["OpenVLA"], "OpenVLA (7B)", (-78, -3)),
+    (*_S.rob_by_model["OpenVLA"], "OpenVLA (7B)", (-87, -3)),
     (*_S.rob_by_model["π0 (pi-zero)"], r"$\pi_0$ (3.3B)", (-54, -18)),
     (*_S.rob_by_model["Helix"], "Helix (7B)", (10, 14)),
     (*_S.rob_by_model["GR00T N1 2B"], "GR00T N1 (2.2B)", (16, -13)),
@@ -1658,7 +1660,7 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_vla_pts):
 
 _fast_pts = [
     (_S.act_year, _S.chunk_params, "ACT (80M)", (-52, 16)),
-    (*_S.rob_by_model["Octo-Base"], "Octo-Base (93M)", (-32, -26)),
+    (*_S.rob_by_model["Octo-Base"], "Octo-Base (93M)", (14, -36)),
     (_S.rob_by_model["π0 (pi-zero)"][0], _S.pi0_expert_params, r"$\pi_0$ Expert (300M)", (14, -3)),
     (_S.rob_by_model["Helix"][0], _S.helix_s1_params, "Helix S1 (80M)", (12, -12)),
 ]
@@ -1699,8 +1701,8 @@ plt.close()
 This two-tier split, a slow intent model above a fast chunk policy, can now be budgeted on the warehouse mobile manipulator, and the chunks the fast policy supplies can be checked against how long they stay true. Budgeting that split also uses a term that the stopping budget of @sec-boundary-kinematic-roofline already charged, a lease, authority that lapses unless it is renewed\index{Lease!authority that lapses}. The motion the chunk policy proposes runs under a chunk lease\index{Chunk lease!proposer side}, the longest an admitted chunk may keep driving the actuators without an admitted successor. @Sec-nervous-lease-sizing sizes that lease against the stopping budget, so that a late renewal is contained by that lease rather than by the length of the chunk. Notebook \ref{nbk-brain-lpddr5-memory-wall-bottleneck-action-chunking} applies the memory bound to the split and checks whether chunking alone could give the larger model the required renewal cadence.
 
 ```{python}
-#| label: calc-brain-action-chunking-lpddr5
 #| echo: false
+#| label: calc-brain-action-chunking-lpddr5
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1737,12 +1739,11 @@ from mlsysim.fmt import (
     check,
 )
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class ActionChunkingLPDDR5:
     """Memory wall and action chunking amortization on the machine's application processor."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     model = RM.intent_model  # category: chosen (the machine's intent model)
     chunk_model = RM.chunk_model  # category: chosen (the machine's chunk policy)
     soc = RM.brain_soc  # category: datasheet (application processor)
@@ -1768,7 +1769,7 @@ class ActionChunkingLPDDR5:
     history_window = history.history_window  # category: illustrative; retained visual history
     history_rate = history.history_rate  # category: illustrative; frames retained per second of history
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     res = traffic.result
     weight_mem = res.intent_weights_fp16
     weight_mem_int4 = res.intent_weights_deployed
@@ -1804,7 +1805,7 @@ class ActionChunkingLPDDR5:
     combined_mem = history.combined
     combined_ratio = history.combined_share
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(weight_mem.to(GB).magnitude - 14.0) < 0.1, f"Unexpected weight footprint: {weight_mem}")
     check(abs(b_sustained.to(GB / second).magnitude - 142.80) < 0.05, f"Unexpected sustained bandwidth: {b_sustained}")
     check(abs(t_stream.to(millisecond).magnitude - 98.04) < 0.005, f"Unexpected intent sweep: {t_stream}")
@@ -1837,18 +1838,15 @@ class ActionChunkingLPDDR5:
     # margin_kv_history_memory_ladder.svg fig-alt hand-types 68.7 GB, 21 GB, 14 GB, 419 MB, and 0.52 MB.
     check(round(soc_mem.to(GB).magnitude, 1) == 68.7 and round(kv_per_step.magnitude) == 419, "KV ladder margin labels drifted")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, precision=0)
     chunk_params_str = fmt_params(chunk_params, precision=0)
-    bytes_per_param_str = fmt_int(bytes_per_param.magnitude)
     weight_mem_str = fmt_memory(weight_mem, unit=GB, precision=0)
     weight_mem_int4_str = fmt_memory(weight_mem_int4, unit=GB, precision=1)
     chunk_weight_mem_str = fmt_memory(chunk_weight_mem, unit=GB, precision=2)
     b_peak_str = fmt_bandwidth(b_peak, unit=GB / second, precision=0)
     b_sustained_str = fmt_bandwidth(b_sustained, unit=GB / second, precision=1)
-    dram_eff_pct_str = fmt_percent(bus_efficiency, precision=0, style="prose")
     t_stream_ms_str = fmt_latency(t_stream, unit=millisecond, precision=1)
-    f_single_str = fmt_frequency(f_single, unit=hertz, precision=1)
     chunk_horizon_str = fmt_int(chunk_horizon)
     chunk_step_str = fmt_latency(chunk_step, unit=millisecond, precision=0)
     chunk_span_str = fmt_latency(chunk_span, unit=millisecond, precision=0)
@@ -1859,7 +1857,6 @@ class ActionChunkingLPDDR5:
     chunk_rate_str = fmt_frequency(chunk_rate, unit=hertz, precision=0)
     chunk_latency_str = fmt_latency(chunk_latency, unit=millisecond, precision=0)
     kv_layers_str = fmt_int(kv_layers)
-    kv_hidden_str = fmt_int(kv_hidden, commas=False)
     cameras_str = fmt_int(cameras)
     patches_per_frame_str = fmt_int(patches_per_frame)
     visual_tokens_str = fmt_int(visual_tokens)
@@ -1868,30 +1865,33 @@ class ActionChunkingLPDDR5:
     history_rate_str = fmt_frequency(history_rate, unit=hertz, precision=0)
     kv_per_token_str = fmt_memory(kv_per_token, unit=MB, precision=2)
     kv_per_frame_str = fmt_memory(kv_per_frame, unit=MB, precision=1)
-    kv_history_visual_str = fmt_memory(kv_history_visual, unit=GB, precision=1)
     kv_per_step_str = fmt_memory(kv_per_step, unit=MB, precision=1)
     kv_history_str = fmt_memory(kv_history, unit=GB, precision=1)
     combined_mem_str = fmt_memory(combined_mem, unit=GB, precision=1)
     soc_mem_gb_str = fmt_memory(soc_mem, unit=GB, precision=1)
 
     tau_step_display_math = fmt_display_math(
-        rf"\AmortizedActionStepTime = \frac{{\StreamingInferenceTime}}{{\ActionChunkHorizon}} = \frac{{{t_stream_ms_str}}}{{{chunk_horizon_str}\text{{ setpoints}}}} \approx {tau_step_str}\text{{ per setpoint}}"
+        rf"\AmortizedActionStepTime = \frac{{\WeightSweepTime}}{{\ActionChunkHorizon}} = \frac{{{t_stream_ms_str}}}{{{chunk_horizon_str}\text{{ setpoints}}}} \approx {tau_step_str}\text{{ per setpoint}}"
     )
     t_replan_str = fmt_latency((1 / chunk_rate).to(millisecond), unit=millisecond, precision=0)
     renewal_gap_str = fmt(renewal_gap, precision=1)
-    chunk_sweep_share_str = fmt_percent(chunk_sweep_share, precision=1, style="prose")
+    chunk_sweep_share_pct_str = fmt_percent(chunk_sweep_share, precision=1, style="prose")
     sweeps_per_eval_str = fmt_int(sweeps_per_eval)
     intent_bw_str = fmt_bandwidth(intent_bw, unit=GB / second, precision=0)
     chunk_bw_str = fmt_bandwidth(chunk_bw, unit=GB / second, precision=1)
     proposer_bw_str = fmt_bandwidth(proposer_bw, unit=GB / second, precision=1)
-    proposer_share_str = fmt_percent(round(proposer_share, 2), precision=0, style="prose")
+    proposer_share_pct_str = fmt_percent(round(proposer_share, 2), precision=0, style="prose")
     t_decode_int4_str = fmt_latency(round(t_decode_int4.magnitude) * millisecond, unit=millisecond, precision=0)
     intent_period_str = fmt_latency((1 / intent_rate).to(millisecond), unit=millisecond, precision=0)
     renewal_display_math = fmt_display_math(
         rf"\frac{{\QuantizedInferenceTime}}{{\ChunkRenewalPeriod}} = \frac{{{intent_latency_str}}}{{{t_replan_str}}} \approx {renewal_gap_str}\text{{ renewal periods}}, \qquad \frac{{{chunk_weight_mem_str}}}{{{b_sustained_str}}} \approx {chunk_t_stream_str}"
     )
     bus_display_math = fmt_display_math(
-        rf"\EmittedTokenCount\,\QuantizedWeightMemory\,\IntentProposerRate + \ChunkDecoderWeightMemory\,\ChunkDecoderRate = {sweeps_per_eval_str} \times {weight_mem_int4_str} \times {intent_rate_str} + {chunk_weight_mem_str} \times {chunk_rate_str} = {intent_bw_str} + {chunk_bw_str} = {proposer_bw_str}"
+        r"\begin{aligned}"
+        rf"\EmittedTokenCount\,\QuantizedWeightMemory\,\IntentProposerRate + \ChunkDecoderWeightMemory\,\ChunkDecoderRate"
+        rf" &= {sweeps_per_eval_str} \times {weight_mem_int4_str} \times {intent_rate_str} + {chunk_weight_mem_str} \times {chunk_rate_str}"
+        rf" \\ &= {intent_bw_str} + {chunk_bw_str} = {proposer_bw_str}"
+        r"\end{aligned}"
     )
 ```
 
@@ -1916,7 +1916,7 @@ class ActionChunkingLPDDR5:
 *Bus share.* The INT4 intent model streams its weights $\EmittedTokenCount$ times per evaluation, once under the prefill and once per remaining token (@eq-brain-eval-latency); the chunk policy streams its weights once per renewal:
 `{python} ActionChunkingLPDDR5.bus_display_math`
 
-**Result**: Amortization cuts the weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str`, but each fresh intent-model chunk arrives `{python} ActionChunkingLPDDR5.renewal_gap_str` renewal periods after its capture. The chunk policy's sweep takes `{python} ActionChunkingLPDDR5.chunk_sweep_share_str` of its period. Together the two proposers average `{python} ActionChunkingLPDDR5.proposer_bw_str` of weight traffic, `{python} ActionChunkingLPDDR5.proposer_share_str` of the sustained bandwidth.
+**Result**: Amortization cuts the weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str`, but each fresh intent-model chunk arrives `{python} ActionChunkingLPDDR5.renewal_gap_str` renewal periods after its capture. The chunk policy's sweep takes `{python} ActionChunkingLPDDR5.chunk_sweep_share_pct_str` of its period. Together the two proposers average `{python} ActionChunkingLPDDR5.proposer_bw_str` of weight traffic, `{python} ActionChunkingLPDDR5.proposer_share_pct_str` of the sustained bandwidth.
 
 **Systems insight**: Amortization is a supply lever, not a renewal lever, so the machine renews with a second, smaller proposer. That average bandwidth share, however, hides the timing contention. For `{python} ActionChunkingLPDDR5.t_decode_int4_str` of every `{python} ActionChunkingLPDDR5.intent_period_str`, the intent model's decode sweeps are modeled at the full sustained bandwidth, so a chunk-policy evaluation that overlaps them competes for the same bus, and its latency target holds only if it is measured under that contention. A late renewal is not free: the arm keeps moving on the previous chunk, and the chunk lease bounds how far.
 
@@ -1936,8 +1936,8 @@ Combined with the intent model's `{python} ActionChunkingLPDDR5.weight_mem_str` 
 :::
 
 ```{python}
-#| label: calc-brain-conveyor-chunk-sizing
 #| echo: false
+#| label: calc-brain-conveyor-chunk-sizing
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1963,12 +1963,12 @@ from mlsysim.core.units import *
 from mlsysim.fmt import fmt, fmt_latency, fmt_velocity, fmt_acceleration, fmt_length, fmt_int, fmt_frequency, fmt_display_math, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-AISLE = Embodied.Scenario.WarehouseAisle
 
 class ConveyorChunkSizing:
     """Chunk supply and evidence horizon for the mug on the moving conveyor."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    AISLE = Embodied.Scenario.WarehouseAisle
     v_conv = AISLE.v_conveyor  # category: illustrative
     a_slip = AISLE.a_conveyor_slip  # category: illustrative
     r_tol = AISLE.grasp_tolerance  # category: chosen
@@ -1978,12 +1978,14 @@ class ConveyorChunkSizing:
     chunk_step = RM.chunk_step  # category: chosen
     chunk_horizon = RM.chunk_horizon  # category: chosen
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ev = Scenarios.ConveyorMugEvidenceHorizon.result  # EvidenceHorizonModel
     tau_ev = ev.horizon  # sqrt(2 (r_tol - e_0) / a_slip)
     chunk_period = ev.renewal_period
     open_loop = ev.age_at_replacement  # renewal period + inference
-    h_min = ev.min_supply_setpoints  # ceil(open_loop / step)
+    h_min = ev.min_supply_setpoints  # One setpoint per action interval.
+    min_points = h_min + 1  # Interpolation needs both endpoints.
+    last_waypoint = (chunk_horizon - 1) * chunk_step
     chunk_span = ev.chunk_span  # H x step
     drift_open_loop = ev.drift_at_replacement
     drift_full = ev.drift_at_chunk_end
@@ -1994,15 +1996,18 @@ class ConveyorChunkSizing:
     half = Scenarios.ConveyorMugEvidenceHorizonHalfRenewal.result  # sensitivity: half the renewal rate
     open_half = half.age_at_replacement
     h_min_half = half.min_supply_setpoints
+    min_points_half = h_min_half + 1
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_conv.to("m/s").magnitude - 0.20) < 1e-9, f"Conveyor speed drifted: {v_conv}")
     check(abs(tau_ev.magnitude - 219.09) < 5e-3, f"Tracked evidence horizon drifted: {tau_ev}")
     check(abs(chunk_period.magnitude - 50.0) < 1e-9, f"Chunk period drifted: {chunk_period}")
     check(abs(open_loop.magnitude - 90.0) < 1e-9, f"Open-loop span drifted: {open_loop}")
     check(open_loop < tau_ev, "The open-loop span must sit inside the evidence horizon")
     check(h_min == 4, f"Minimum supply horizon drifted: {h_min}")
-    check(h_min * chunk_step >= open_loop, "The minimum supply must bridge the open-loop span")
+    check((h_min - 1) * chunk_step < open_loop <= h_min * chunk_step, "Count the intervals through replacement")
+    check((h_min_half - 1) * chunk_step < open_half <= h_min_half * chunk_step, "Count the half-rate intervals")
+    check(last_waypoint >= open_half > open_loop, "The last waypoint must cover both replacement times")
     check(chunk_horizon == 16, f"Chunk horizon drifted: {chunk_horizon}")
     check(abs(chunk_span.magnitude - 400.0) < 1e-9, f"Chunk span drifted: {chunk_span}")
     check(chunk_span > tau_ev, "The full chunk must outlast the evidence horizon (buffer, not plan)")
@@ -2012,7 +2017,7 @@ class ConveyorChunkSizing:
     )
     check(open_half < tau_ev and h_min_half == 6, f"Half-rate sensitivity drifted: {open_half}, {h_min_half}")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_conv_str = fmt_velocity(v_conv, unit="m/s", precision=2)
     a_slip_str = fmt_acceleration(a_slip, precision=2)
     r_tol_str = fmt_length(r_tol, unit=millimeter, precision=0)
@@ -2023,14 +2028,15 @@ class ConveyorChunkSizing:
     chunk_latency_str = fmt_latency(chunk_latency, unit=millisecond, precision=0)
     open_loop_str = fmt_latency(open_loop, unit=millisecond, precision=0)
     h_min_str = fmt_int(h_min)
+    min_points_str = fmt_int(min_points)
+    min_points_half_str = fmt_int(min_points_half)
+    last_waypoint_str = fmt_latency(last_waypoint, unit=millisecond, precision=0)
     chunk_horizon_str = fmt_int(chunk_horizon)
     chunk_step_str = fmt_latency(chunk_step, unit=millisecond, precision=0)
     chunk_span_str = fmt_latency(chunk_span, unit=millisecond, precision=0)
     drift_open_loop_str = fmt_length(drift_open_loop, unit=millimeter, precision=1)
-    drift_full_str = fmt_length(drift_full, unit=millimeter, precision=0)
     margin_str = fmt_length(margin, unit=millimeter, precision=0)
     t_untracked_str = fmt_latency(t_untracked, unit=millisecond, precision=0)
-    err_full_str = fmt_length(err_full, unit=millimeter, precision=0)
     outlast_str = fmt_latency(round(outlast.magnitude) * millisecond, unit=millisecond, precision=0)
     chunk_rate_half_str = fmt_frequency(chunk_rate / 2, unit=hertz, precision=0)
     open_half_str = fmt_latency(open_half, unit=millisecond, precision=0)
@@ -2048,7 +2054,7 @@ class ConveyorChunkSizing:
         rf"\EvidenceHorizon = \sqrt{{\frac{{2 \times {_mm}\ \text{{mm}}}}{{{_a}\ \text{{m/s}}^2}}}} \approx {_ms(tau_ev)}\ \text{{ms}}"
     )
     open_loop_math = fmt_display_math(
-        rf"\ChunkRenewalPeriod + \ProposerInferenceTime = {_ms(chunk_period)} + {_ms(chunk_latency)} = {_ms(open_loop)}\ \text{{ms}}, \quad \tfrac{{1}}{{2}} \SlipAccelerationBound \Time^2 = \tfrac{{1}}{{2}} \times {_a} \times ({fmt(open_loop.to(second).magnitude, precision=2)}\ \text{{s}})^2 \approx {fmt(drift_open_loop.magnitude, precision=1)}\ \text{{mm}}, \quad \MinimumChunkSetpointCount = \left\lceil \tfrac{{{_ms(open_loop)}}}{{{_ms(chunk_step)}}} \right\rceil = {h_min}"
+        rf"\ChunkRenewalPeriod + \ProposerInferenceTime = {_ms(chunk_period)} + {_ms(chunk_latency)} = {_ms(open_loop)}\ \text{{ms}}, \quad \tfrac{{1}}{{2}} \SlipAccelerationBound \ObservationAge^2 = \tfrac{{1}}{{2}} \times {_a} \times ({fmt(open_loop.to(second).magnitude, precision=2)}\ \text{{s}})^2 \approx {fmt(drift_open_loop.magnitude, precision=1)}\ \text{{mm}}, \quad \MinimumChunkSetpointCount = \left\lceil \tfrac{{{_ms(open_loop)}}}{{{_ms(chunk_step)}}} \right\rceil = {h_min}"
     )
     full_math = fmt_display_math(
         rf"\ActionChunkHorizon\,\SetpointStepInterval = {chunk_horizon} \times {_ms(chunk_step)}\ \text{{ms}} = {_ms(chunk_span)}\ \text{{ms}}, \quad \InitialTrackingError + \tfrac{{1}}{{2}} \times {_a} \times ({fmt(chunk_span.to(second).magnitude, precision=2)}\ \text{{s}})^2 = {fmt(e_0.to(millimeter).magnitude, precision=0)} + {fmt(drift_full.magnitude, precision=0)} = {fmt(err_full.magnitude, precision=0)}\ \text{{mm}} > {fmt(r_tol.to(millimeter).magnitude, precision=0)}\ \text{{mm}}"
@@ -2057,11 +2063,11 @@ class ConveyorChunkSizing:
 ConveyorChunkSizing.tau_ev_rounded = ConveyorChunkSizing._tau_ev_rounded
 ```
 
-The split fixes how often each proposer renews. The moving target fixes how long each renewal stays true. At the pick station the arm takes the mug from a moving conveyor, and a chunk is useful only while the mug stays within the grasp tolerance $\PositionalTaskTolerance$ of where the chunk's evidence placed it, starting from the handle estimate's initial error $\InitialTrackingError$. Untracked, the belt's steady speed $\ConveyorSpeed$ uses up the margin $\PositionalTaskTolerance - \InitialTrackingError$ within the freshness deadline $\PositionErrorCeiling/\SpeedBound$ of @sec-body-measurement-freshness, here with $\PositionErrorCeiling = \PositionalTaskTolerance - \InitialTrackingError$ and $\SpeedBound = \ConveyorSpeed$. A tracker removes that steady motion. It is the memory stage of the pipeline, re-estimating the mug's position and velocity from each new frame, and a chunk computed from its estimate aims at where the mug will be if the belt keeps its speed. What that extrapolation cannot foresee is a change of speed after capture, the mug slipping on the belt at a residual acceleration $\SlipAccelerationBound$. The chunk's setpoints were fixed at its capture, so later frames do not correct them, and extrapolation over an evidence age $\Time$ drifts by $\tfrac{1}{2} \SlipAccelerationBound \Time^2$. Setting that drift equal to the margin gives the **evidence horizon**\index{Evidence horizon!definition} of the tracked mug, the longest time the evidence behind a chunk keeps the mug within tolerance, in @eq-brain-evidence-horizon:
+The split fixes how often each proposer renews. The moving target fixes how long each renewal stays true. At the pick station the arm takes the mug from a moving conveyor, and a chunk is useful only while the mug stays within the grasp tolerance $\PositionalTaskTolerance$ of where the chunk's evidence placed it, starting from the handle estimate's initial error $\InitialTrackingError$. Untracked, the belt's steady speed $\ConveyorSpeed$ uses up the margin $\PositionalTaskTolerance - \InitialTrackingError$ within the freshness deadline $\PositionErrorCeiling/\SpeedBound$ of @sec-body-measurement-freshness, here with $\PositionErrorCeiling = \PositionalTaskTolerance - \InitialTrackingError$ and $\SpeedBound = \ConveyorSpeed$. A tracker removes that steady motion. It is the memory stage of the pipeline, re-estimating the mug's position and velocity from each new frame, and a chunk computed from its estimate aims at where the mug will be if the belt keeps its speed. What that extrapolation cannot foresee is a change of speed after capture, the mug slipping on the belt at a residual acceleration $\SlipAccelerationBound$. The chunk's setpoints were fixed at its capture, so later frames do not correct them, and extrapolation over an evidence age $\ObservationAge$ drifts by $\tfrac{1}{2} \SlipAccelerationBound \ObservationAge^2$. Setting that drift equal to the margin gives the **evidence horizon**\index{Evidence horizon!definition} of the tracked mug, the longest time the evidence behind a chunk keeps the mug within tolerance, in @eq-brain-evidence-horizon:
 $$\EvidenceHorizon = \sqrt{\frac{2\,(\PositionalTaskTolerance - \InitialTrackingError)}{\SlipAccelerationBound}}$$ {#eq-brain-evidence-horizon}
-When inference meets the stated target and no further admission delay is charged, a chunk is replaced one renewal period plus one inference after the capture it was computed from, the reaction latency $\ChunkRenewalPeriod + \ProposerInferenceTime$ of @sec-brain-action-chunking. That span must fit inside $\EvidenceHorizon$, and the chunk must carry enough setpoints to bridge it, as @eq-brain-min-supply requires:
+When inference meets the stated target and no further admission delay is charged, a chunk is replaced one renewal period plus one inference after the capture it was computed from, the reaction latency $\ChunkRenewalPeriod + \ProposerInferenceTime$ of @sec-brain-action-chunking. That span must fit inside $\EvidenceHorizon$, and the chunk must supply motion throughout it. Counting one setpoint per complete action interval gives the minimum supply in @eq-brain-min-supply.
 $$\MinimumChunkSetpointCount = \left\lceil \frac{\ChunkRenewalPeriod + \ProposerInferenceTime}{\SetpointStepInterval} \right\rceil$$ {#eq-brain-min-supply}
-Together, @eq-brain-evidence-horizon and @eq-brain-min-supply distinguish the setpoint buffer a chunk carries from the duration its evidence remains valid. Notebook \ref{nbk-brain-conveyor-evidence-horizon} applies both bounds to the machine's schedule.
+An interval and a waypoint carry different information. If a setpoint specifies the action over the entire step, the count in @eq-brain-min-supply suffices. If the chunk contains only timestamped waypoints starting at capture, interpolation needs one more point to close the last interval. The permission path stops interpolating at the last waypoint (@sec-nervous-rate-interpolation). Neither representation extends the evidence horizon in @eq-brain-evidence-horizon. Notebook \ref{nbk-brain-conveyor-evidence-horizon} applies both bounds to the machine's schedule.
 
 ::: {#nbk-brain-conveyor-evidence-horizon .callout-notebook title="Buffer, not permission"}
 
@@ -2084,12 +2090,12 @@ Together, @eq-brain-evidence-horizon and @eq-brain-min-supply distinguish the se
 *Age at replacement and supply.* @eq-brain-min-supply and the drift over the evidence age since capture give
 `{python} ConveyorChunkSizing.open_loop_math`
 
-*The whole chunk.* Executed open-loop to its end, one chunk would carry the mug to
+*The whole chunk.* At the end of the nominal supply interval, the tracking error bound would reach
 `{python} ConveyorChunkSizing.full_math`
 
-*Sensitivity.* Renewing at `{python} ConveyorChunkSizing.chunk_rate_half_str` instead raises the age at replacement to `{python} ConveyorChunkSizing.open_half_str`, still inside $\EvidenceHorizon$, and $\MinimumChunkSetpointCount$ to `{python} ConveyorChunkSizing.h_min_half_str`.
+*Sensitivity.* Renewing at `{python} ConveyorChunkSizing.chunk_rate_half_str` instead raises the age at replacement to `{python} ConveyorChunkSizing.open_half_str`, still inside $\EvidenceHorizon$, and the minimum supply to `{python} ConveyorChunkSizing.h_min_half_str` intervals. Interpolation from capture requires `{python} ConveyorChunkSizing.min_points_half_str` waypoints.
 
-**Result**: Untracked, the mug leaves tolerance after `{python} ConveyorChunkSizing.t_untracked_str`, before the first replacement at `{python} ConveyorChunkSizing.open_loop_str`, so this schedule depends on the tracker. Tracked, the evidence holds for about `{python} ConveyorChunkSizing.tau_ev_str`: `{python} ConveyorChunkSizing.h_min_str` setpoints bridge each renewal, and the `{python} ConveyorChunkSizing.open_loop_str` evidence age at replacement permits drift of only `{python} ConveyorChunkSizing.drift_open_loop_str`. The `{python} ConveyorChunkSizing.chunk_span_str` chunk outlasts its evidence by `{python} ConveyorChunkSizing.outlast_str`.
+**Result**: Untracked, the mug leaves tolerance after `{python} ConveyorChunkSizing.t_untracked_str`, before the first replacement at `{python} ConveyorChunkSizing.open_loop_str`, so this schedule depends on the tracker. With tracking, the evidence holds for about `{python} ConveyorChunkSizing.tau_ev_str`. Covering the `{python} ConveyorChunkSizing.open_loop_str` from capture to replacement takes `{python} ConveyorChunkSizing.h_min_str` intervals, or `{python} ConveyorChunkSizing.min_points_str` waypoints for interpolation. The drift bound at replacement is about `{python} ConveyorChunkSizing.drift_open_loop_str`. The nominal `{python} ConveyorChunkSizing.chunk_span_str` supply outlasts its evidence by `{python} ConveyorChunkSizing.outlast_str`. Even the last of the `{python} ConveyorChunkSizing.chunk_horizon_str` waypoints, dated `{python} ConveyorChunkSizing.last_waypoint_str` after capture, lies beyond that evidence horizon.
 
 **Systems insight**: The chunk is sized for supply, not for execution. Its tail beyond $\EvidenceHorizon$ keeps setpoints flowing if a renewal slips, but it is not permission to finish the motion, because the drift it would carry the arm through cannot be taken back once the gripper closes on the wrong place. The permission path therefore ages each chunk's evidence against $\EvidenceHorizon$, and when renewal stops, the chunk lease, not the chunk length, bounds how far the arm may keep going.
 
@@ -2100,8 +2106,8 @@ On one clock, the schedule looks like @fig-03-chunk-supply-horizon. With direct 
 ::: {#fig-03-chunk-supply-horizon data-explore="original-v4-03-chunk-supply-horizon" data-explore-key="vol4:fig-03-chunk-supply-horizon" fig-env="figure" fig-pos="htb" fig-cap="**Chunk supply against the evidence horizon**: With direct replacement, time runs from the capture that the first chunk is computed from. The chunk policy renews every `{python} ConveyorChunkSizing.chunk_period_str` and needs `{python} ConveyorChunkSizing.chunk_latency_str` per evaluation, so each chunk is in force for one renewal period and is replaced when its evidence is `{python} ConveyorChunkSizing.open_loop_str` old. The first chunk predicts a capture-relative horizon of `{python} ConveyorChunkSizing.chunk_span_str`, including the prefix already elapsed before arrival, but the tracked mug stays within the grasp tolerance only for the `{python} ConveyorChunkSizing.tau_ev_str` evidence horizon; the hatched tail is supply that keeps the setpoint stream full if renewal slips, not permission to execute it." fig-alt="Direct-replacement timing strip with five lanes on a shared millisecond axis from 0 to 400. Capture ticks every 50 milliseconds; inference bars 40 milliseconds long starting at each capture; a lane showing chunks 0 to 3 each in force for 50 milliseconds starting at 40; the first chunk's capture-relative span from 0 to 400 split into an elapsed, unavailable prefix to 40, an in-force segment from 40 to 90, a segment labeled evidence still valid to a red dashed line at 219, and a hatched segment labeled buffer, not permission to 400; and setpoint ticks every 25 milliseconds. Brackets above mark the 25 millisecond step, the 50 millisecond renewal, and the 90 millisecond age at replacement."}
 
 ```{python}
-#| label: plot-03-chunk-supply-horizon
 #| echo: false
+#| label: plot-03-chunk-supply-horizon
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2125,10 +2131,12 @@ import matplotlib.pyplot as plt
 from mlsysim import viz
 from mlsysim.fmt import check
 
-# ┌── 1. LOAD (from calc-brain-conveyor-chunk-sizing) ─────────────────────────
+# ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+# From calc-brain-conveyor-chunk-sizing
 _strip = viz.chunk_renewal_strip(RM, evidence_horizon=ConveyorChunkSizing.tau_ev)
 
-# ┌── 3. GUARD (the strip draws the same schedule the prose prints) ───────────
+# ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+# The strip draws the same schedule the prose prints
 check(RM.chunk_schedule["open_loop_span"] == ConveyorChunkSizing.open_loop, "Strip and prose disagree on the age at replacement.")
 check(RM.chunk_schedule["chunk_span"] == ConveyorChunkSizing.chunk_span, "Strip and prose disagree on the chunk span.")
 check(
@@ -2151,8 +2159,8 @@ Under the stated assumptions, the conveyor calculation fixes the fast policy's t
 ### Handing intent to the chunk policy {#sec-brain-proposer-interface}
 
 ```{python}
-#| label: calc-brain-proposer-interface
 #| echo: false
+#| label: calc-brain-proposer-interface
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2168,27 +2176,26 @@ from mlsysim import Embodied
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt_latency, fmt_params, check
 
-RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-
 class ProposerInterface:
     """Age of the intent model's target pose against the tracked evidence horizon."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     t_intent = IntentModelLatency.t_int4  # category: derived (calc_vla_inference_latency)
     tau_ev = ConveyorChunkSizing.tau_ev  # category: derived (conveyor slip model)
     chunk_params = RM.chunk_model.parameters  # category: datasheet (ACT)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     age_ratio = (t_intent / tau_ev).to("dimensionless").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(t_intent > tau_ev, "The intent target must be staler on arrival than the evidence horizon")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     chunk_params_str = fmt_params(chunk_params, precision=0)
 ```
 
-Whether the permission path can audit the slow intent model's goal alongside the fast chunk policy's trajectory depends on what crosses the interface between the two tiers. That two-tier split is not peculiar to this machine. Helix runs a `{python} StateOfPractice.helix_s2_params_str`-parameter vision-language model at `{python} StateOfPractice.helix_s2_lo_num_str` to `{python} StateOfPractice.helix_s2_hi_str` above an `{python} StateOfPractice.helix_s1_params_str`-parameter policy at `{python} StateOfPractice.helix_s1_rate_str` [@figureai2025helix], and GR00T N1 runs its vision-language model at `{python} StateOfPractice.gr00t_s2_rate_str` above a flow-matching transformer at `{python} StateOfPractice.gr00t_s1_rate_str` [@bjorck2025gr00t]. Across these and other published designs (@tbl-03-state-of-practice), the reported rates bracket the machine's own `{python} IntentModelLatency.rate_str` and `{python} ActionChunkingLPDDR5.chunk_rate_str`. What separates them is less their rates than what the slow model hands the fast one, and that choice decides what the permission path can check.
+Whether the permission path can audit the slow intent model's goal alongside the fast chunk policy's trajectory depends on what crosses the interface between the two tiers. That two-tier split is not peculiar to this machine. Helix runs a `{python} StateOfPractice.helix_s2_params_str`-parameter vision-language model at `{python} StateOfPractice.helix_s2_lo_num_str` to `{python} StateOfPractice.helix_s2_hi_str` above an `{python} StateOfPractice.helix_s1_params_str`-parameter policy at `{python} StateOfPractice.helix_s1_rate_str` [@figureai2025helix], and GR00T N1 runs its vision-language model at `{python} StateOfPractice.gr00t_s2_rate_str` above a flow-matching transformer at `{python} StateOfPractice.gr00t_s1_rate_str` [@bjorck2025gr00t]. Both designs report higher rates at each tier than the running machine's `{python} IntentModelLatency.rate_str` intent model and `{python} ActionChunkingLPDDR5.chunk_rate_str` chunk policy (@tbl-03-state-of-practice). What separates them is less their rates than what the slow model hands the fast one, and that choice decides what the permission path can check.
 
 Deployed systems use three kinds of interface between the two tiers. With a *latent vector*, Helix's slow model passes a single continuous latent that conditions the fast policy [@figureai2025helix], and GR00T N1's policy attends to token embeddings taken from an intermediate layer of its vision-language model [@bjorck2025gr00t]. Because a latent is trained end to end, it carries whatever the fast policy finds useful and costs no decoding. Other architectures pass a *language subtask*: $\pi_{0.5}$ first predicts the next subtask as text and then generates actions conditioned on it [@black2025pi05], while the orchestrating model of Gemini Robotics 1.5 sends its action model natural-language step instructions [@geminirobotics2025gemini15]. Still others emit an explicit *geometric target*, as in Gemini Robotics-ER, which predicts points, two- and three-dimensional boxes, trajectories, and grasps with coordinates in the scene [@geminirobotics2025].
 
@@ -2250,7 +2257,7 @@ Before analyzing runtime failure modes, check that you can separate what a chunk
 
 - [ ] **Amortization vs. renewal**: Can you explain why a chunk cuts the intent model's weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str` yet leaves each fresh intent-model chunk several renewal periods late, and why that forces a second proposer?
 - [ ] **KV cache growth**: Can you use @eq-brain-kv-cache to size the cache for a retained history, and explain why reading that cache competes with current sensor transfers on the same bus?
-- [ ] **Supply vs. validity**: Can you explain why a chunk must carry at least $\MinimumChunkSetpointCount$ setpoints to bridge one renewal, why the evidence age of motion from one observation must stay inside $\EvidenceHorizon$, and why the remaining setpoints are a buffer rather than a plan?
+- [ ] **Supply vs. validity**: Can you explain why $\MinimumChunkSetpointCount$ action intervals require an additional endpoint when the chunk supplies only waypoints, why the evidence age of motion from one observation must stay inside $\EvidenceHorizon$, and why the remaining setpoints are a buffer rather than a plan?
 - [ ] **Slip estimate**: If residual slip on the conveyor quadrupled, by what factor would @eq-brain-evidence-horizon shrink $\EvidenceHorizon$, and would the `{python} ConveyorChunkSizing.open_loop_str` age at replacement still fit inside it?
 
 :::
@@ -2294,8 +2301,8 @@ Even with calibration metadata bound to `model_id`, populating the action payloa
 Each uncertainty estimation strategy incurs distinct hardware and memory-bandwidth costs. Generating multiple samples from a single observation can reuse visual backbone features and batch each decoding iteration through the policy head, sharing a weight read across samples. Iterative decoders still revisit their weights across refinement steps, and the balance between arithmetic and memory traffic depends on the batch and kernels. In contrast, an ensemble of disparate models requires reading separate sets of weights across the memory bus for every head, multiplying memory bandwidth traffic by the number of heads. The action payload must therefore treat the confidence scalar $\ProposerConfidenceScore$ as meaningful only when accompanied by the identifier of the method that produced it and the corresponding calibration record, both resolved through `model_id`. A model lacking a qualified estimation pipeline must omit the confidence score entirely rather than emit an ungrounded default value.
 
 ```{python}
-#| label: calc-brain-calibration-regimes
 #| echo: false
+#| label: calc-brain-calibration-regimes
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2313,20 +2320,20 @@ from mlsysim.fmt import fmt_math, check
 class CalibrationRegimes:
     """Stipulated confidence and task success per operating regime."""
 
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     regimes = Scenarios.ProposerConfidenceRegimes  # category: illustrative (stipulated)
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _in = regimes.row("In distribution")
     _near = regimes.row("Near OOD")
     _far = regimes.row("Far OOD")
     _sensor = regimes.row("Sensor degraded")
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(all(c > a for _, c, a in regimes.regimes), "Every regime must report more confidence than success")
     check(_in[1] - _in[2] < _near[1] - _near[2] < _sensor[1] - _sensor[2] < _far[1] - _far[2], "Gap ordering drifted")
 
-    # ┌── 4. OUTPUT (Format & Export) ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     in_pair_math = fmt_math(rf"\text{{conf}}={_in[1]:.2f}, \, \text{{acc}}={_in[2]:.2f}")
     near_pair_math = fmt_math(rf"\text{{conf}}={_near[1]:.2f}, \, \text{{acc}}={_near[2]:.2f}")
     far_pair_math = fmt_math(rf"\text{{conf}}={_far[1]:.2f}, \, \text{{acc}}={_far[2]:.2f}")
@@ -2457,7 +2464,7 @@ Because executing an outdated chunk causes the arm to track a phantom path, a mo
 
 ## Summary {#sec-brain-summary}
 
-Learned representations give the mobile manipulator what hand-authored geometry could not, the ability to recognize and act on objects no engineer enumerated, and the machine pays for that breadth in memory traffic, arithmetic, and time. A fresh evaluation splits into a compute-bound prefill and a bandwidth-bound decode, so weight-only quantization shortens one term and leaves the other, and a large intent model on an embedded processor renews only a few times per second. Supply and validity are therefore separate budgets. A chunk keeps the arm supplied between renewals, but every setpoint in it descends from one observation, so the time the target stays within tolerance, not the length of the chunk, bounds how much of it may run. What the slow proposer hands the fast one decides what the permission path can check, and because a proposal can arrive on time and still be wrong, every proposal must carry its capture time, validity limit, and provenance so that it remains refusable. Six core quantitative relations govern these trade-offs across the chapter, each bounding a distinct stage of proposal generation and expiration (@tbl-03-key-equations).
+Learned representations give the mobile manipulator what hand-authored geometry could not, the ability to recognize and act on objects no engineer enumerated, and the machine pays for that breadth in memory traffic, arithmetic, and time. For the modeled observation, prefill is compute-bound and decode is bandwidth-bound, so weight-only quantization shortens the decode term. Even with that saving, the embedded processor renews the intent proposal only a few times per second. Supply and validity are therefore separate budgets. A chunk keeps the arm supplied between renewals, but every setpoint in it descends from one observation, so the time the target stays within tolerance, not the length of the chunk, bounds how much of it may run. What the slow proposer hands the fast one decides what the permission path can check, and because a proposal can arrive on time and still be wrong, every proposal must carry its capture time, validity limit, and provenance so that it remains refusable. Six core quantitative relations govern these trade-offs across the chapter, each bounding a distinct stage of proposal generation and expiration (@tbl-03-key-equations).
 
 | Equation                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                                                                                                      | Derived                        |
 |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
@@ -2465,7 +2472,7 @@ Learned representations give the mobile manipulator what hand-authored geometry 
 | $\ArithmeticIntensity = \text{FLOPs}/\text{bytes transferred}$                                                                                                                                                                   | Arithmetic intensity vs. the processor ridge point, determining whether a workload phase is bandwidth-bound or compute-bound (batch-1 decode sits near one FLOP per byte; prefill approaches $\SequenceLength$ FLOPs per byte) | @eq-brain-arithmetic-intensity |
 | $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | The latency of a complete evaluation, combining compute-bound prefill with bandwidth-bound decode sweeps; weight-only quantization reduces only the second term                                                                | @eq-brain-eval-latency         |
 | $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | The memory capacity occupied and reread by retained context, scaling linearly with the preserved token sequence length                                                                                                         | @eq-brain-kv-cache             |
-| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | The minimum setpoint count an action chunk must deliver to keep actuators supplied across a complete replanning and inference cycle                                                                                            | @eq-brain-min-supply           |
+| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement. Interpolating between waypoints requires one additional endpoint                                                                                                         | @eq-brain-min-supply           |
 | $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | The evidence horizon during which target tracking remains within physical tolerance; the total latency span $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit inside this limit                                          | @eq-brain-evidence-horizon     |
 
 : **Key equations of the cognitive brain**: The bounds that price a learned proposer on the machine's processor and size its chunks against a moving target, with the place each is derived. {#tbl-03-key-equations tbl-colwidths="[36,46,18]"}
@@ -2473,8 +2480,8 @@ Learned representations give the mobile manipulator what hand-authored geometry 
 ::: {.callout-takeaways title="Learned proposers and deliberation limits"}
 
 * **Memory traffic and arithmetic both bound fresh inference**: When an evaluation cycle streams nonresident weights from memory, the total weight footprint and sustained memory bandwidth establish a hard latency floor. Fetching the intent model's `{python} ActionChunkingLPDDR5.weight_mem_str` of FP16 weights requires `{python} ActionChunkingLPDDR5.t_stream_ms_str`. Input token prefill operates in the compute-bound regime, whereas per-token autoregressive decoding is bandwidth-bound. Even with INT4 weights, a single evaluation therefore consumes approximately `{python} IntentModelLatency.total_int4_str`, supporting the selected intent renewal rate of `{python} IntentModelLatency.rate_str`, which is far too slow to drive real-time actuator chunk renewal directly.
-* **Chunking supplies motion without refreshing evidence**: Generating a chunk of `{python} ActionChunkingLPDDR5.chunk_horizon_str` setpoints amortizes a single backbone evaluation across `{python} ActionChunkingLPDDR5.chunk_span_str` of candidate motion. Although this amortizes memory bus traffic across waypoints, the robot executes that motion without incorporating new visual evidence until the subsequent policy evaluation completes.
-* **Supply and validity bound different horizons**: In the conveyor pick task, actuator continuity requires a minimum supply horizon of `{python} ConveyorChunkSizing.h_min_str` setpoints to bridge neural renewal intervals, whereas target drift constrains the sensory evidence horizon to approximately `{python} ConveyorChunkSizing.tau_ev_str`. A deeper queue of setpoints cannot extend that validity. A setpoint stays eligible only while the evidence behind it holds and the active chunk lease runs, and when renewal stops, the chunk lease bounds how far the arm continues.
+* **Chunking supplies motion without refreshing evidence**: Generating a chunk of `{python} ActionChunkingLPDDR5.chunk_horizon_str` setpoints from one chunk-policy evaluation gives a nominal supply span of `{python} ActionChunkingLPDDR5.chunk_span_str`, of which the machine executes only one `{python} ChunkSchedule.t_replan_str` renewal period before the next chunk replaces it. Although chunking amortizes memory bus traffic across waypoints, the robot executes that motion without incorporating new visual evidence until the subsequent policy evaluation completes.
+* **Supply and validity bound different horizons**: In the conveyor pick task, the chunk must cover `{python} ConveyorChunkSizing.h_min_str` action intervals through replacement, requiring `{python} ConveyorChunkSizing.min_points_str` waypoints for interpolation, whereas target drift constrains the sensory evidence horizon to approximately `{python} ConveyorChunkSizing.tau_ev_str`. A deeper queue of setpoints cannot extend that validity. A setpoint stays eligible only while the evidence behind it holds and the active chunk lease runs, and when renewal stops, the chunk lease bounds how far the arm continues.
 * **Retained context competes with current sensing**: Retaining the hypothetical five-second history at the stated sampling rate occupies `{python} ActionChunkingLPDDR5.kv_history_str` of key-value cache memory. Because storing and rereading past attention state directly contends for DRAM bandwidth with incoming sensory observations and proposal generation, temporal context retention must be explicitly managed within the system timing and memory budget.
 * **Proposer interfaces dictate runtime verifiability**: An opaque latent embedding passed from a high-level intent model to a low-level policy cannot be cross-referenced with measured workspace geometry or aged against target drift. Conversely, an explicit Cartesian target pose accompanied by an observation timestamp provides a checkable contract. This auditable geometric interface allows the machine's permission path to enforce its intent lease alongside the high-rate chunk lease.
 * **Reported confidence requires independent physical validation**: A softmax probability or normalized confidence score emitted by a learned model cannot guarantee physical execution success under real-world distribution shift. While calibration validates score reliability across known operating regimes, runtime safety demands independent geometric constraints, kinematic limits, and physical contact monitoring.
@@ -2494,7 +2501,7 @@ The two-speed architecture developed throughout this chapter, which couples a sl
 
 The hardware bottlenecks that govern modern policy inference stem from a parallel evolution in computer architecture. @wulf1995 identified the widening memory wall, observing that processor speed was improving far faster than DRAM access time. @williams2009roofline formalized this relationship into the roofline model, establishing operational arithmetic intensity, the ratio of floating-point operations performed to memory bytes transferred, as the metric that reveals whether an execution phase is memory-bandwidth-bound or compute-bound.
 
-Modern autoregressive models collide directly with these bandwidth ceilings. The Transformer architecture requires every newly generated token to attend over cached keys and values from all preceding context tokens [@vaswani2017attention]. As @pope2023efficiently demonstrated through analytical modeling of distributed Transformer inference, generating one token at a time splits execution into a compute-bound prompt prefill phase, which processes all input tokens together, and a memory-bandwidth-bound autoregressive decoding phase. In embodied setups, where real-time interactive control requires generating action tokens with a batch size of 1, the memory wall dominates the decode, as notebook \ref{nbk-brain-intent-model-latency} prices for the machine and checks against a published measurement on its processor. To alleviate this memory traffic, integer-only quantization demonstrated that low-precision arithmetic could run efficiently on mobile processors with small accuracy loss on the vision networks it evaluated [@jacob2018quantization]. As the intent-model measurements of @tbl-03-intent-quantization show, however, the cost of a given bit width depends on the method, the kernels, and the task. Modern weight-only formats such as AWQ protect salient weight channels while cutting the bytes transferred across the memory bus on each decoding pass [@lin2024awq].
+Modern autoregressive models collide directly with these bandwidth ceilings. The Transformer architecture requires every newly generated token to attend over cached keys and values from all preceding context tokens [@vaswani2017attention]. The distributed Transformer model of @pope2023efficiently explains when the two phases reach different limits. Prefill reuses each weight across the uncached input tokens and can become compute-bound when enough tokens share the read. Small-batch decoding reuses each weight across few tokens and often runs at the memory-bandwidth limit. In embodied setups, where real-time interactive control requires generating action tokens with a batch size of 1, the memory wall dominates the decode, as notebook \ref{nbk-brain-intent-model-latency} prices for the machine and checks against a published measurement on its processor. To alleviate this memory traffic, integer-only quantization demonstrated that low-precision arithmetic could run efficiently on mobile processors with small accuracy loss on the vision networks it evaluated [@jacob2018quantization]. As the intent-model measurements of @tbl-03-intent-quantization show, however, the cost of a given bit width depends on the method, the kernels, and the task. Modern weight-only formats such as AWQ protect salient weight channels while cutting the bytes transferred across the memory bus on each decoding pass [@lin2024awq].
 
 Learned proposers emerged when these sequence architectures were adapted to robot sensorimotor trajectories. The Vision Transformer demonstrated that self-attention could replace convolutional feature extractors on raw image patches without losing spatial coherence [@dosovitskiy2020image]. RT-1 and RT-2 extended this foundation to robotics by tokenizing continuous physical actions directly into the vocabulary of large vision-language models [@brohan2023rt1; @brohan2023rt2], while OpenVLA established an open, reproducible seven-billion-parameter architecture that enabled systematic hardware profiling and fine-tuning [@kim2024openvla]. Evaluating large transformer backbones autoregressively at every single control step proved computationally impractical, however, for low-latency physical loops.
 
@@ -2505,7 +2512,7 @@ Six works trace this lineage from reactive robotics to modern vision-language-ac
 - @brooks1986robust introduces the subsumption architecture, organizing autonomous robots into layered, asynchronous behaviors that each close their own sensorimotor loop. The paper presents the foundational systems argument that fast reactive loops must never block on deliberative planning, establishing the conceptual basis for modern two-speed execution.
 - @williams2009roofline introduces the roofline model, a visual bound relating arithmetic intensity to processor compute and memory bandwidth ceilings. The paper provides the standard methodology for diagnosing whether an inference kernel is memory-bound or compute-bound before undertaking hardware optimization.
 - @pope2023efficiently models Transformer inference from first principles, demonstrating how batch size, sequence length, and tensor partitioning dictate whether execution binds on memory bandwidth or arithmetic execution units. This analysis underpins the performance characterization of batch-size-1 policy inference explored throughout this chapter.
-- @zhao2023learning introduces Action Chunking with Transformers (ACT) and temporal ensembling for precise bimanual manipulation. The authors demonstrate that predicting action sequences rather than individual steps dampens compounding tracking errors and stabilizes learned policies, establishing the trajectory chunking approach that real-time learned policies now rely on.
+- @zhao2023learning introduces Action Chunking with Transformers (ACT) and temporal ensembling for precise bimanual manipulation. The authors demonstrate that predicting action sequences rather than individual steps reduces the compounding of per-step imitation errors and stabilizes learned policies, establishing the trajectory chunking approach that real-time learned policies now rely on.
 - @chi2024diffusionpolicy develops Diffusion Policy, demonstrating why multimodal human demonstrations with multiple valid solutions require expressive generative decoders rather than unimodal regression. The paper explicitly characterizes the systems cost of iterative refinement, quantifying the computational latency required to evaluate multiple diffusion steps per action chunk.
 - @kim2024openvla provides a complete, open-source seven-billion-parameter vision-language-action model, detailing its training pipeline, data mixture, and deployment trade-offs. The paper includes 4-bit and 8-bit quantization benchmarks, which make it a common reference point for profiling learned embodied policies on edge hardware.
 

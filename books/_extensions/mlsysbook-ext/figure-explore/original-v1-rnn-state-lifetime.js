@@ -58,7 +58,7 @@ function platesFor(s,i){
 function lesson(){
  const S=D.states,C=D.chapter;
  const text=[
-  ['Inference: shared weights, no state yet',`Streaming inference starts here. The three matrices exist once each: W_hx (${D.input_text} × ${D.hidden_text}), W_hh (${D.hidden_text} × ${D.hidden_text}), and W_yh. The figure repeats their labels at every step, not their storage. No hidden state exists yet, and no input has arrived.`],
+  ['Inference: start from a zero state',`Each step uses the same three matrices. W_hx (${D.hidden_text} × ${D.input_text}) maps an input column to the hidden width, W_hh carries the previous state forward, and W_yh maps the state to the output. The initial state is zero. The first input has yet to arrive, so none of the drawn steps has produced a state.`],
   [`Inference: step t−1 writes ${H[0]}`,`${X[0]} arrives. The step reads the initial state (zeros) through W_hh and ${X[0]} through W_hx: ${D.recurrent_text} + ${D.input_macs_text} = ${D.per_step_text} MACs. It writes ${H[0]}, the only state kept: ${D.hidden_text} values. ${H[1]} cannot start until ${X[1]} arrives, and ${H[2]} needs ${H[1]}.`],
   [`Inference: step t reads ${H[0]}, then frees it`,`Step t reads ${X[1]} through W_hx and ${H[0]} through the same W_hh copy, then writes ${H[1]}. That read was the last use of ${H[0]}, so the runtime frees or overwrites it; ${X[0]} was already discarded. Still one state is kept: ${D.hidden_text} values.`],
   [`Inference: step t+1, still one state`,`Step t+1 reads ${X[2]} through W_hx and ${H[1]} through W_hh, writes ${H[2]}, then ${H[1]} is freed. After three steps the kept state is still ${D.hidden_text} values, while W_hh has been read three times from one copy: ${S[3].recurrentText} recurrent MACs, executed in order.`],

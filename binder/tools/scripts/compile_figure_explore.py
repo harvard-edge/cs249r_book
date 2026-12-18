@@ -353,6 +353,40 @@ def apply_implementations(registry, manifests=None):
     return implementations
 
 
+def check_bindings(selection: Path) -> tuple[int, list[tuple[str, str]]]:
+    """Compare registered lesson inputs with the selected chapters without writing.
+
+    A render is still needed to check the artwork produced by executable cells.
+    Compiling the runtime metadata here keeps the checks for bundles, shared
+    controllers and lesson-specific scripts identical to those at enrollment.
+    """
+    registry = json.loads((EXT / "figure-registry.json").read_text())
+    rebuilt = registry.copy()
+    implementations = apply_implementations(rebuilt)
+    if not implementations or implementations.keys() != registry.keys():
+        raise ValueError("Explore implementations and registered figures differ")
+
+    chapters = {}
+    problems = []
+    for key, lesson in registry.items():
+        source = lesson["source"]
+        path = ROOT / source
+        if not path.is_relative_to(selection):
+            continue
+        if source not in chapters:
+            text = path.read_text(encoding="utf-8")
+            chapters[source] = text, sha1(normalized_source(text).encode())
+        text, digest = chapters[source]
+        expected = f' data-explore="{lesson["name"]}" data-explore-key="{key}"'
+        if enrollment_attributes(text, lesson["figure_id"]) != expected:
+            problems.append((source, f"{key} has a different figure enrollment"))
+        if digest != lesson["source_sha1"]:
+            problems.append((source, f"{key} needs a review of the changed chapter and artwork"))
+        if rebuilt[key] != lesson:
+            problems.append((source, f"{key} needs a review of the changed player or data bundle"))
+    return len(chapters), problems
+
+
 def compile_mechanisms(args):
     """Enroll only explicitly selected, validated authored mechanisms."""
     import sys

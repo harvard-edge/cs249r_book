@@ -79,16 +79,25 @@ jobs:
           require(config["vars"]["ENABLED"] in ("false", "true"), "Set an explicit ENABLED value.")
           require(config["vars"]["ALLOWED_ORIGINS"] == "https://mlsysbook.ai,https://harvard-edge.github.io",
                   "Production requires the exact mlsysbook.ai and Harvard Edge GitHub Pages origins.")
+          # Per-client limiter plus a service-wide ceiling; each policy is reviewed here.
+          approved = {
+              "AI_RATE_LIMITER": {"limit": 10, "period": 60},
+              "GLOBAL_RATE_LIMITER": {"limit": 120, "period": 60},
+          }
           limits = config["ratelimits"]
-          require(isinstance(limits, list) and len(limits) == 1, "Exactly one rate limiter is required.")
-          limiter = limits[0]
-          require(set(limiter) == {"name", "namespace_id", "simple"}, "Unapproved rate limiter configuration.")
-          require(limiter["name"] == "AI_RATE_LIMITER", "AI_RATE_LIMITER binding is required.")
-          namespace = limiter["namespace_id"]
-          require(isinstance(namespace, str) and re.fullmatch(r"[1-9][0-9]*", namespace)
-                  and namespace not in {"1001", "1002"},
-                  "Replace the placeholder/local limiter namespace with an account-unique production namespace.")
-          require(limiter["simple"] == {"limit": 10, "period": 60}, "Rate policy change requires explicit review.")
+          require(isinstance(limits, list) and len(limits) == len(approved), "Exactly the approved rate limiters are required.")
+          names = [limiter.get("name") for limiter in limits]
+          require(sorted(names) == sorted(approved), "AI_RATE_LIMITER and GLOBAL_RATE_LIMITER bindings are required.")
+          namespaces = set()
+          for limiter in limits:
+              require(set(limiter) == {"name", "namespace_id", "simple"}, "Unapproved rate limiter configuration.")
+              namespace = limiter["namespace_id"]
+              require(isinstance(namespace, str) and re.fullmatch(r"[1-9][0-9]*", namespace)
+                      and namespace not in {"1001", "1002"},
+                      "Replace the placeholder/local limiter namespace with an account-unique production namespace.")
+              namespaces.add(namespace)
+              require(limiter["simple"] == approved[limiter["name"]], "Rate policy change requires explicit review.")
+          require(len(namespaces) == len(limits), "Each rate limiter needs its own namespace.")
           require(config["observability"] == {"enabled": False}, "Observability must remain disabled.")
           print("Production configuration checked; account plan, namespace uniqueness, provider free tier, and environment protections require operator verification.")
           PY

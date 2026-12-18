@@ -1141,8 +1141,8 @@ class RandomCrop:
         HINT: Handle both int and tuple sizes for flexibility
         """
         ### BEGIN SOLUTION role="scaffold"
-        if isinstance(size, int):
-            self.size = (size, size)
+        if isinstance(size, (int, np.integer)):
+            self.size = (int(size), int(size))
         else:
             self.size = size
         if layout not in (None, "HW", "CHW", "HWC"):

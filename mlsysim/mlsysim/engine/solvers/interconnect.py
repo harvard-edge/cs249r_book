@@ -276,7 +276,7 @@ class CommunicationIntensityModel(ForwardModel):
         -----
         Equation: tokens = sequences_per_worker * context_length; intensity = ring_factor * model_bytes / training_FLOPs; balance = bandwidth / peak_FLOPs.
 
-        Assumptions: Parameter-dominated dense training and the registry ring factor.
+        Assumptions: Parameter-dominated training and the registry ring factor. Sparse workloads execute their active parameters and synchronize the full gradient replica.
 
         Excludes: Attention work, collective startup, overlap, and achieved compute efficiency.
 
@@ -297,7 +297,8 @@ class CommunicationIntensityModel(ForwardModel):
         from ...physics.transformer import calc_transformer_training_flops
         tokens = sequences_per_worker * model.context_length
         sent = (float(Literature.Communication.RingAllreduceFactor) * model.size_in_bytes(precision)).to("byte")
-        flops = calc_transformer_training_flops(model.parameters, tokens)
+        compute_params = getattr(model, "effective_compute_parameters", model.parameters)
+        flops = calc_transformer_training_flops(compute_params, tokens)
         return CommunicationIntensityResult(
             local_tokens=tokens, bytes_per_step=sent, flops_per_step=flops,
             intensity=(sent.to("byte").magnitude / flops.to("flop").magnitude),

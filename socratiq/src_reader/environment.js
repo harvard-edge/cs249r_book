@@ -2,6 +2,11 @@ const MOBILE_QUERY = '(max-width: 800px)';
 
 /** Own page appearance and visual viewport listeners for one reader mount. */
 export function createReaderEnvironment({ host, shell }) {
+  const launcher = shell.querySelector('.reader-launcher');
+  let playerObserver = null;
+  const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerContent) : null;
+  if (launcher) launcherResize?.observe(launcher);
+  document.addEventListener('mlsys-view-change', watchPlayerContent, true);
   updateViewportVars();
   updateTheme();
   window.addEventListener('resize', updateViewportVars, { passive: true });
@@ -30,8 +35,7 @@ export function createReaderEnvironment({ host, shell }) {
     if (top < topEdge + 8) top = selectionBottom + 9;
     left = Math.min(Math.max(left, leftEdge + 8), Math.max(leftEdge + 8, leftEdge + width - buttonWidth - 8));
     let maxTop = topEdge + height - buttonHeight - 8;
-    const launcher = shell.querySelector('.reader-launcher');
-    if (launcher && !launcher.hidden) {
+    if (launcher && !launcher.hidden && !launcher.hasAttribute('data-over-player')) {
       const lr = launcher.getBoundingClientRect();
       if (lr.width > 0 && left + buttonWidth > lr.left - 6) {
         maxTop = Math.min(maxTop, lr.top - buttonHeight - 8);
@@ -43,6 +47,34 @@ export function createReaderEnvironment({ host, shell }) {
     if (selectionButton.dataset) {
       selectionButton.dataset.menuPlacement = (top + buttonHeight + 250 > topEdge + height - 8) ? 'above' : 'below';
     }
+  }
+
+  // Keep the launcher clear of the controls, marked readouts, narration, and figure caption.
+  function watchPlayerContent() {
+    playerObserver?.disconnect();
+    playerObserver = null;
+    if (!launcher || typeof IntersectionObserver !== 'function') return;
+    const targets = document.querySelectorAll(
+      'figure[data-figure-view="explore"] > figcaption, ' +
+      'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, [data-mlsys-keep], .mlsys-original-narration, .mlsys-original-details-body, input, select, button, summary)'
+    );
+    if (!targets.length || launcher.hidden) {
+      launcher.removeAttribute('data-over-player');
+      return;
+    }
+    const rect = launcher.getBoundingClientRect();
+    const viewport = document.documentElement;
+    const margin = [-rect.top, rect.right - viewport.clientWidth, rect.bottom - viewport.clientHeight, -rect.left];
+    const overlapping = new Set();
+    playerObserver = new IntersectionObserver((entries, observer) => {
+      if (observer !== playerObserver) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting) overlapping.add(entry.target);
+        else overlapping.delete(entry.target);
+      }
+      launcher.toggleAttribute('data-over-player', overlapping.size > 0);
+    }, { rootMargin: margin.map(px => `${px}px`).join(' ') });
+    targets.forEach(target => playerObserver.observe(target));
   }
 
   function updateViewportVars() {
@@ -60,6 +92,7 @@ export function createReaderEnvironment({ host, shell }) {
     host.style.setProperty('--reader-bottom-clearance', `${bottomClearance}px`);
     shell.dataset.mobile = String(mobile);
     shell.dataset.compact = String(compact);
+    watchPlayerContent();
   }
 
   function detectTheme() {
@@ -124,6 +157,9 @@ export function createReaderEnvironment({ host, shell }) {
     updateViewport: updateViewportVars,
     positionSelectionAction,
     destroy() {
+      playerObserver?.disconnect();
+      launcherResize?.disconnect();
+      document.removeEventListener('mlsys-view-change', watchPlayerContent, true);
       document.removeEventListener('socratiqThemeChanged', updateTheme);
       window.removeEventListener('resize', updateViewportVars);
       window.visualViewport?.removeEventListener('resize', updateViewportVars);

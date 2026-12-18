@@ -16,6 +16,7 @@ concept_map:
     - Quota guarantees bounded by reclaim
     - Serving envelope and accelerator sharing
     - Waiting time versus utilization
+    - Priority inversion and deadlock detection
   claims:
     Scheduler as allocation control plane: A cluster scheduler loses direct observation, atomic effect, and binary
       failure, so it separates admission, placement, and reconciliation, and reusing a suspect node's accelerators
@@ -29,15 +30,16 @@ concept_map:
     Scheduling objectives and matched signals: Throughput, latency, fairness, and cost pull allocation apart, so
       fairness is measured as slowdown, queue delay grows with job-size variability (M/G/1), and an ML-aware policy
       earns its cost only when its signal matches the objective.
-    Topology-aware placement: Equal-size allocations deliver different throughput because bandwidth steps down from
-      NVLink to leaf to spine, so placement minimizes a locality cost over the job's actual traffic, judged by completion
-      time including the wait for a compact placement.
+    Topology-aware placement: Equal-size allocations can deliver different throughput when heavily communicating
+      workers contend for slow links. Placement trades communication cost against the wait for a compact
+      allocation.
     Elastic scheduling contract: Elasticity replaces keep-or-kill with a declared size range, valid increments,
       a measured transition cost, and a scaling-efficiency curve, and each resize must be amortized over the run
       and judged by time to target quality.
-    Interruption economics: Every preemption pays discarded work since the last durable checkpoint plus reload and
-      warmup, one admission can cascade into many evictions, and spot capacity is cheap only by effective cost after
-      checkpoint overhead, restart, and replay.
+    Interruption economics: A graceful checkpoint preserves completed progress at the cost of saving and
+      restarting. A forced interruption can also require replay. Cascading evictions multiply these costs, so
+      compare spot and on-demand prices per unit of retained progress and route workloads across reserved,
+      on-demand, and spot capacity tiers by deadline and restart tolerance using FinOps and TCO price signals.
     Utilization tiers: Utilization is worth money at fleet scale, but an unlabeled percentage conflates the allocated
       tier (complete allocations only), the active tier, and the productive tier (normalized to the job's fault-free
       step rate), and a full queue beside idle accelerators is usually a policy-infrastructure mismatch rather than
@@ -52,9 +54,13 @@ concept_map:
     Serving envelope and accelerator sharing: The orchestrator's serving unit is a ready replica sized by measured
       capacity at a latency target, colocation trades density against interference along an isolation spectrum (time-slicing,
       MPS, MIG, exclusive), and moving devices between training and serving is safe only on forecast.
-    Waiting time versus utilization: Mean queue wait is a load factor rho/(1-rho) times a variability factor
-      (1+C_s^2)/2, so waiting time bends sharply upward as offered load nears capacity, and a mixed ML queue whose
-      job durations vary widely pays several times more wait at the same utilization than a uniform one.
+    Waiting time versus utilization: In a stable single-server queue with Poisson arrivals and independent, identically distributed service
+      times, mean wait in arrival order equals mean service time times rho/(1-rho) times (1+C_s^2)/2. Service
+      variability increases wait at fixed mean service time and utilization.
+    Priority inversion and deadlock detection: Gang atomicity removes hold-and-wait only for the allocated bundle,
+      so a high-priority job can still wait on a low-priority holder that medium-priority work starves, cycles are
+      detected on a wait-for graph the scheduler rarely holds current, and preemption must reserve the victim's
+      checkpoint and exit path (holistic preemption).
   previews:
     - concept: Phase-aware autoscaling and cold start
       owner: 10_inference
@@ -62,8 +68,6 @@ concept_map:
       owner: 10_inference
     - concept: ML goodput
       owner: 09_performance_engineering
-    - concept: Token-denominated tenant isolation
-      owner: 10_inference
     - concept: Staged rollout exposure budget
       owner: 12_ops_scale
     - concept: Lifecycle TCO
@@ -316,15 +320,22 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why can splitting a cluster evenly between waiting jobs leave every accelerator idle?'
+      links:
+        - relationship: rel.gang-scheduling.resource-deadlock
+          section: sec-fleet-orchestration-gang-scheduling
+          quote: 'two jobs each hold half the resources they need and block each other indefinitely'
+          context: 'If both jobs need the whole cluster to start, each partial allocation blocks the other job.'
     concepts:
     - id: vol2.scheduling.gang
-      label: Gang scheduling
+      label_from: mlsys.gang-scheduling
       teaches: Gang scheduling
       summary: Allocating a tightly coupled job's required workers together so that partial allocation does
         not strand capacity.
       section: sec-fleet-orchestration-gang-scheduling
     - id: vol2.scheduling.placement
-      label: Topology-aware placement
+      label_from: mlsys.topology-aware-placement
       teaches: Topology-aware placement
       summary: Assigning a job's workers to physical resources according to its traffic pattern and available
         link hierarchy.

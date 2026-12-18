@@ -110,7 +110,7 @@ When an agent refines an earlier hypothesis or encounters an unexpected tool err
 
 $$\ProjectedTrajectoryRecord_j = \text{fold}(\ProjectedTrajectoryRecord_0, \LoggedEventPrefix) = \text{apply}(\dots\text{apply}(\text{apply}(\ProjectedTrajectoryRecord_0, \LoggedEvent_1), \LoggedEvent_2)\dots, \LoggedEvent_j)$$
 
-In this formulation, $\LogPositionIndex$ indexes the durable log sequence boundary rather than the interaction turn $\TurnIndex$. Given deterministic reducer semantics and complete event payloads, folding reconstructs the precise control state without invoking the foundation model or re-executing external tools. This architecture embodies the classic **event sourcing**\index{Event sourcing!definition} pattern [@kleppmann2017designing]: historical decisions serve as deterministic inputs to state reconstruction, while unrecorded events remain explicitly unknown. If the latest durable log entry indicates that a test execution was authorized and dispatched, but contains no corresponding completion event, the reconstructed state marks that operation as unresolved (@fig-vol3-event-sourcing). For the worksheet crash, the fold keeps the held reservation and the dispatched `test_r18` intent, and it invents no outcome for the test.
+In this formulation, $\LogPositionIndex$ indexes the durable log sequence boundary rather than the interaction turn $\TurnIndex$. Given deterministic reducer semantics and complete event payloads, folding reconstructs the precise control state without invoking the foundation model or re-executing external tools. This architecture embodies the classic **event sourcing**\index{Event sourcing!definition} pattern [@kleppmann2017designing]: historical decisions serve as deterministic inputs to state reconstruction, while unrecorded events remain explicitly unknown. In the worksheet, the fold recovers the held reservation and the recorded intent to run `test_r18` (@fig-vol3-event-sourcing). A crash just before dispatch and a crash just after it can leave the same durable prefix. From that prefix alone, recovery cannot tell whether the request was sent or what result it produced.
 
 [^fn-append-log-lineage]: **Append-Only Log as Primary Record**: Rosenblum and Ousterhout's log-structured file system treated the sequential log as the primary on-disk data structure, boosting write throughput and simplifying crash recovery [@rosenblum1992lfs]. A trajectory log inherits these exact advantages: append operations never overwrite historical evidence required by future recovery passes, so a recovering worker can reconstruct state by streaming an ordered log rather than untangling conflicting in-place updates. \index{Log-structured file system!append-only trajectory log}
 
@@ -217,9 +217,9 @@ $$ {#eq-vol3-wal-ordering}
 
 In @eq-vol3-wal-ordering, $\ValidatedProposalEvent$ is the validated complete proposal, $\AdmissionDecisionEvent$ is the admitted authorization and reservation decision, and $\IntentAcknowledgmentEvent$ acknowledges its recoverable `ToolIntent` and required preceding records under the declared failure domain. The action $\ExternalDispatchAction$ is dispatch, not endpoint completion. The event $\EvidenceRecordEvent$ is the later durable recording of received evidence, whose status may still be pending, partial, or unknown. The ordering constrains the events that occur, though an attempt can stop before dispatch or never produce evidence.
 
-Where a crash falls in @eq-vol3-wal-ordering determines what recovery may conclude (@fig-vol3-intent-before-dispatch). A crash before the worker receives $\IntentAcknowledgmentEvent$ means the attempt was never dispatched, though an intent may already be durable if its acknowledgment was lost in transit; recovery must inspect the complete authoritative prefix to determine whether that intent survived. Once $\IntentAcknowledgmentEvent$ is durable, a crash at any point before adequate outcome evidence $\EvidenceRecordEvent$ becomes durable leaves an **in-doubt action**\index{In-doubt action!definition}, an admitted operation whose outcome the surviving evidence cannot settle. Because releasing the network request $\ExternalDispatchAction$ does not write a separate log record, the surviving log looks identical whether the worker crashed just before sending the packet, while the request was in flight, or after recording a pending or timeout observation. That window is the tool layer's uncertain outcome (@sec-vol3-tool-calling-idempotency) seen from the recovery side, and it is what the fold of @sec-vol3-durable-execution-log-evidence marked unresolved. Only recorded, correlated evidence establishes an outcome.
+Where a crash falls in @eq-vol3-wal-ordering determines what recovery may conclude (@fig-vol3-intent-before-dispatch). A crash before the worker receives $\IntentAcknowledgmentEvent$ means the attempt was never dispatched, though an intent may already be durable if its acknowledgment was lost in transit; recovery must inspect the complete authoritative prefix to determine whether that intent survived. Once $\IntentAcknowledgmentEvent$ is durable, a crash at any point before adequate outcome evidence $\EvidenceRecordEvent$ becomes durable leaves an **in-doubt action**\index{In-doubt action!definition}, an admitted operation whose outcome the surviving evidence cannot settle. Releasing the network request $\ExternalDispatchAction$ writes no separate log record, so an intent alone cannot distinguish a crash just before dispatch from one while the request was in flight. A recorded receipt may establish that the endpoint accepted a job while leaving its outcome in doubt. That window is the tool layer's uncertain outcome (@sec-vol3-tool-calling-idempotency) seen from the recovery side, and it is what the fold of @sec-vol3-durable-execution-log-evidence marked unresolved. Recovery can establish an outcome once the log contains evidence for that operation that satisfies the endpoint's contract.
 
-::: {#fig-vol3-intent-before-dispatch data-explore="original-v3-intent-before-dispatch" data-explore-key="vol3:fig-vol3-intent-before-dispatch" fig-env="figure" fig-pos="htb" fig-cap="**Intent Before Dispatch**: The runtime validates a proposal, admits it with a reservation, and waits for the intent's acknowledgment under the declared failure domain before dispatch carries the request past the durability barrier. Where a crash falls determines the recovery state of @tbl-vol3-durable-recovery-states. Before the worker receives the acknowledgment, dispatch is withheld, but the intent may already be durable if its acknowledgment was lost. An absent intent establishes non-dispatch only when the authoritative prefix is complete. Between the acknowledgment and adequate recorded evidence, including a crash before dispatch, the operation is in doubt; a pending or timeout observation leaves it there. After correlated outcome evidence is recorded, the outcome is established within the endpoint's contract." fig-alt="A row of five ordered event boxes: e prop, proposal; e auth, admission; e flush, intent ack; a ext, dispatch, in amber; and e obs, evidence. A dashed vertical line labeled durability barrier separates e flush from a ext, with runtime can still withhold on its left and request may have left on its right. Below, a time axis is marked at e flush and e obs, and three bands show the recovery state if the crash falls there: a gray band before e flush, not dispatched, intent may be durable; a red band from e flush to e obs, in doubt, withhold dependent work, which the barrier line crosses; and a green band after e obs, established, per endpoint contract."}
+::: {#fig-vol3-intent-before-dispatch data-explore="original-v3-intent-before-dispatch" data-explore-key="vol3:fig-vol3-intent-before-dispatch" fig-env="figure" fig-pos="htb" fig-cap="**Intent Before Dispatch**: The runtime validates a proposal, admits it with a reservation, and waits for the intent's acknowledgment under the declared failure domain before dispatch carries the request past the durability barrier. The bands show where the worker stopped. Recovery uses the surviving evidence in @tbl-vol3-durable-recovery-states. Before the worker receives the acknowledgment, dispatch is withheld, but the intent may already be durable if its acknowledgment was lost. An absent intent establishes non-dispatch only when the authoritative prefix is complete. From acknowledgment until the log contains adequate outcome evidence, recovery treats the operation as in doubt. A pending status or a timeout leaves it there. On the path shown, the final record contains correlated evidence that establishes the outcome under the endpoint's contract." fig-alt="Five boxes run left to right from proposal through admission, intent acknowledgment, dispatch, and adequate outcome evidence. A dashed durability barrier separates the acknowledgment and dispatch boxes. Below the time axis, the gray band says the worker withheld dispatch. Its subtitle explains that a surviving intent alone leaves dispatch unknown. The red In doubt band begins at acknowledgment and crosses the barrier. Its label says to withhold dependent work. A guide from the adequate outcome evidence box marks the start of the green Established band, labeled per endpoint contract."}
 ![](images/svg/vol3-intent-before-dispatch.svg)
 :::
 
@@ -282,10 +282,10 @@ $$ {#eq-vol3-group-commit-latency}
 The first term in @eq-vol3-group-commit-latency captures queueing and batch aggregation delay, while the second term represents the shared physical storage latency. If a batch contains $\CommitBatchRecordCount$ records, dividing the storage duration equally yields an amortized storage cost of $(\DurableAcknowledgmentTime-\BatchFlushStartTime)/\CommitBatchRecordCount$ per event. Amortization, however, does not compress elapsed time. Every member in the batch must wait through the full storage round trip, plus internal scheduling overhead, before its request can be dispatched.
 
 ```{python}
-#| label: calc-vol3-durable-group-commit
 #| echo: false
+#| label: calc-vol3-durable-group-commit
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GROUP COMMIT: AMORTIZED WORK VERSUS ELAPSED WAIT (LEGO)
+# │ GROUP COMMIT: AMORTIZED WORK VERSUS ELAPSED WAIT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-group-commit-latency and the paragraph that closes
 # │          "Share a barrier without dividing its latency".
@@ -301,24 +301,26 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, check
 
 class GroupCommit:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.IntentQuorumGroupCommit
     timer_ms = scenario.batch_timer.to("ms").magnitude  # maximum aggregation wait before the batch starts
     quorum_ack_ms = scenario.flush_time.to("ms").magnitude  # shared storage duration t_ack - t_start for a quorum
     batch = scenario.batch_size  # events covered by one acknowledgment
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     work_per_event_ms = _r.work_per_record.to("ms").magnitude
     first_wait_ms = _r.first_wait.to("ms").magnitude
     last_wait_ms = _r.last_wait.to("ms").magnitude
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(abs(work_per_event_ms - 0.25) < 1e-9, "Amortized work is 0.25 ms")
     check(first_wait_ms > 20 * work_per_event_ms, "Wait dwarfs amortized work")
     check(last_wait_ms == quorum_ack_ms, "Even the last arrival waits the full storage duration")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     timer_str = fmt_int(timer_ms)
     ack_str = fmt_int(quorum_ack_ms)
     batch_str = fmt_int(batch)
@@ -382,19 +384,19 @@ Write volume separates the two representations when checkpointed state accumulat
 
 $$\FullSnapshotWriteVolume = \sum_{\CheckpointOrdinalIndex=1}^{\TrajectoryCheckpointCount} \CheckpointOrdinalIndex\,\TurnStateGrowth\,\CheckpointStride = \TurnStateGrowth\,\CheckpointStride\,\frac{\TrajectoryCheckpointCount(\TrajectoryCheckpointCount+1)}{2}, \qquad \IncrementalSnapshotWriteVolume = \TurnStateGrowth\,\CheckpointStride\,\TrajectoryCheckpointCount.$$ {#eq-vol3-snapshot-bytes}
 
-As @eq-vol3-snapshot-bytes illustrates, full snapshots cause write volume to scale quadratically with trajectory length, whereas incremental deltas scale linearly. The ratio between them, $(\TrajectoryCheckpointCount+1)/2$, represents the **write amplification**\index{Write amplification!definition} penalty incurred by full snapshots, which spend storage I/O by re-serializing previously checkpointed state at every boundary.
+With equal additions at each checkpoint, @eq-vol3-snapshot-bytes gives quadratic growth in cumulative bytes written for full snapshots and linear growth for deltas. The ratio between them, $(\TrajectoryCheckpointCount+1)/2$, represents the **write amplification**\index{Write amplification!definition} penalty incurred by full snapshots, which spend storage I/O by re-serializing previously checkpointed state at every boundary.
 
 ::: {.column-margin}
 ![](images/svg/vol3_durable_margin_002.svg){width="100%" fig-alt="Two curves of bytes written against the number of checkpoints. A purple curve labeled full bends upward steeply. A gray line labeled delta rises slowly and stays near the horizontal axis."}
 
-*Full snapshots rewrite old state, so their bytes grow quadratically.*
+*Full snapshots rewrite each earlier addition. Equal additions yield quadratic growth in cumulative bytes written.*
 :::
 
 ```{python}
-#| label: calc-vol3-durable-snapshot-bytes
 #| echo: false
+#| label: calc-vol3-durable-snapshot-bytes
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FULL VERSUS INCREMENTAL SNAPSHOT BYTES (LEGO)
+# │ FULL VERSUS INCREMENTAL SNAPSHOT BYTES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-snapshot-bytes and the prose immediately below it in
 # │          "Choose the snapshot representation".
@@ -409,13 +411,14 @@ from mlsysim import Scenarios, byte, GB
 from mlsysim.fmt import fmt, fmt_int, fmt_memory, check
 
 class SnapshotBytes:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.GrowingTrajectorySnapshots
     turns = scenario.turns  # hypothetical trajectory length
     stride = scenario.stride  # checkpoint every stride turns
     growth_kb = scenario.state_growth.to("kB").magnitude  # state growth per turn, decimal kilobytes
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     n = _r.checkpoints
     growth_bytes = scenario.state_growth.to(byte).magnitude
@@ -423,7 +426,8 @@ class SnapshotBytes:
     delta_bytes = _r.delta_bytes.to(byte).magnitude
     ratio = _r.ratio
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(n == 100, "One hundred checkpoints")
     summed_bytes = 0.0
     for m in range(1, n + 1):
@@ -433,12 +437,12 @@ class SnapshotBytes:
     check(3.0e9 < full_bytes < 3.5e9, "Full snapshots write about 3.2 GB")
     check(abs(delta_bytes - 64e6) < 1, "Deltas write 64 MB")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
     stride_str = fmt_int(stride)
     growth_str = fmt_int(growth_kb)
     n_str = fmt_int(n)
-    full_gb_str = fmt_memory(full_bytes * byte, unit=GB, precision=1)
+    full_gb_str = fmt_memory(full_bytes * byte, unit=GB, precision=3)
     delta_mb_str = fmt_int(delta_bytes / 1e6)
     ratio_str = fmt(ratio, precision=1)
 ```
@@ -463,10 +467,10 @@ Classical checkpointing models address a harsher failure regime: one where a cra
 [^fn-young-restart-dumps]: **Checkpoint Interval Lineage**: Young posed the problem for long batch jobs that saved restart information periodically so that a random failure need not restart the job from the beginning [@young1974]. The derivation assumes that lost work must be computed again; a trajectory whose turns are logged violates that assumption, which is why the interval lengthens once the log absorbs the lost-work term. \index{Young's approximation!origin}
 
 ```{python}
-#| label: calc-vol3-durable-young-interval
 #| echo: false
+#| label: calc-vol3-durable-young-interval
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ YOUNG'S CHECKPOINT INTERVAL AND THE FLAT OPTIMUM (LEGO)
+# │ YOUNG'S CHECKPOINT INTERVAL AND THE FLAT OPTIMUM
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-young-interval, @thrm-11-young-checkpoint-interval, and
 # │          the cadence notebook that follows it.
@@ -484,13 +488,14 @@ from mlsysim.physics.reliability import calc_checkpoint_waste
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class YoungInterval:
-    # ┌── 1. LOAD (scenario inputs, not measurements) ─────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not measurements
     scenario = Scenarios.ReexecutedWorkCheckpointInterval
     t_save_s = scenario.t_write.to("second").magnitude  # pause per checkpoint, including durable publication
     mtbf_min = scenario.mtbf.to("minute").magnitude  # mean time between work-losing failures, minutes
     miss_small, miss_big = scenario.miss_factors  # interval off by 2, and by an order of magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mtbf_s = scenario.mtbf.to("second").magnitude
     tau_star_s = scenario.result.interval.to("second").magnitude
 
@@ -502,7 +507,8 @@ class YoungInterval:
     w_big = overhead(tau_star_s / miss_big)
     small_penalty = w_small / w_star - 1
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(48 < tau_star_s < 50, "tau* is about 49 s")
     check(abs(w_star - math.sqrt(2 * t_save_s / mtbf_s)) < 1e-12, "Overhead at optimum is sqrt(2 T/M)")
     check(abs(overhead(tau_star_s / miss_small) - w_small) < 1e-12, "Missing by x or 1/x costs the same")
@@ -512,16 +518,16 @@ class YoungInterval:
     check(w_big / w_star > 5, "Tenfold miss raises overhead more than fivefold")
     check(0.40 < w_big < 0.42, "Tenfold miss gives about 41 percent overhead")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_save_str = fmt_int(t_save_s)
     mtbf_str = fmt_int(mtbf_min)
     tau_star_str = fmt_int(tau_star_s)
-    w_star_str = fmt_percent(w_star, precision=1, style="prose")
-    w_small_str = fmt_percent(w_small, precision=1, style="prose")
+    w_star_pct_str = fmt_percent(w_star, precision=1, style="prose")
+    w_small_pct_str = fmt_percent(w_small, precision=1, style="prose")
     miss_small_str = fmt_int(miss_small)
     miss_big_str = fmt_int(miss_big)
-    small_penalty_str = fmt_percent(small_penalty, style="prose")
-    w_big_str = f"{fmt_int(w_big * 100)} percent"
+    small_penalty_pct_str = fmt_percent(small_penalty, style="prose")
+    w_big_str = fmt_percent(round(w_big, 2), precision=0, style="prose")
 ```
 
 ::: {#thrm-11-young-checkpoint-interval .callout-theorem title="Optimal checkpoint interval (Young's approximation)"}
@@ -533,7 +539,7 @@ $$\OptimalCheckpointInterval \approx \sqrt{2\,\CheckpointWriteTime\,\MeanTimeBet
 *   **Checkpoint write time** ($\CheckpointWriteTime$): Time execution stops to capture and durably publish one checkpoint.
 *   **Mean time between failures** ($\MeanTimeBetweenFailures$): Expected time between crashes that lose unrecorded work.
 *   **Overhead at the optimum**: The cadence-dependent overhead is $\sqrt{2\,\CheckpointWriteTime/\MeanTimeBetweenFailures}$ of useful time. @Sec-vol3-appendix-math-daly derives the interval, from which this overhead follows, and @daly2006 refines both for failures during saving and recovery.
-*   **Sensitivity**: For a `{python} YoungInterval.t_save_str` s pause and a mean time between failures of `{python} YoungInterval.mtbf_str` minutes, $\OptimalCheckpointInterval \approx$ `{python} YoungInterval.tau_star_str` s and the overhead is `{python} YoungInterval.w_star_str`. The minimum is flat: an interval off by a factor of `{python} YoungInterval.miss_small_str` in either direction raises overhead by only `{python} YoungInterval.small_penalty_str` (to `{python} YoungInterval.w_small_str`), while a factor-of-`{python} YoungInterval.miss_big_str` miss raises it more than fivefold, to `{python} YoungInterval.w_big_str`.
+*   **Sensitivity**: For a `{python} YoungInterval.t_save_str` s pause and a mean time between failures of `{python} YoungInterval.mtbf_str` minutes, $\OptimalCheckpointInterval \approx$ `{python} YoungInterval.tau_star_str` s and the overhead is `{python} YoungInterval.w_star_pct_str`. The minimum is flat: an interval off by a factor of `{python} YoungInterval.miss_small_str` in either direction raises overhead by only `{python} YoungInterval.small_penalty_pct_str` (to `{python} YoungInterval.w_small_pct_str`), while a factor-of-`{python} YoungInterval.miss_big_str` miss raises it more than fivefold, to `{python} YoungInterval.w_big_str`.
 
 :::
 
@@ -560,19 +566,33 @@ $$\CheckpointRecoveryOverheadTime(\CheckpointStride) = \StrideCheckpointCount_k 
 with every term in seconds. Charging reconstruction per turn simplifies the model, though in production one turn's suffix may span several fine-grained log records.
 
 ```{python}
-#| label: calc-vol3-durable-checkpoint-cadence
 #| echo: false
-# CHECKPOINT AND RECORDED-SUFFIX COST (LEGO)
-# Goal: Compare three cadences on a fixed illustrative failure trace and check
-#       them against the logged square-root balance.
-# Scope: Serial capture pauses and reconstruction only; no resampled model calls.
-# Source: Scenarios.TwoCrashCheckpointTrace (CheckpointTraceModel).
+#| label: calc-vol3-durable-checkpoint-cadence
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHECKPOINT AND RECORDED-SUFFIX COST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Checkpoint-cadence notebook in
+# │          @sec-vol3-durable-execution-checkpoint-cadence, the every-turn
+# │          snapshot fallacy in @sec-vol3-durable-execution-fallacies, and the
+# │          summary takeaway in @sec-vol3-durable-execution-summary.
+# │ Goal:    Compare three cadences on a fixed illustrative failure trace and
+# │          check them against the logged square-root balance.
+# │ Show:    Turn and crash counts, per-turn capture, restore, reconstruction,
+# │          and re-execution costs, each policy's checkpoints, reconstructed
+# │          suffixes, recovery and total seconds, the best stride, the logged
+# │          and re-executed balance strides, the stride gain, and the
+# │          every-turn cost.
+# │ How:     Scenarios.TwoCrashCheckpointTrace (CheckpointTraceModel).
+# │ Note:    Scope: serial capture pauses and reconstruction only; no resampled
+# │          model calls.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt, fmt_int, fmt_multiple, check
 
 class CheckpointCadence:
-    # 1. LOAD: hypothetical inputs, not measured system performance.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical inputs, not measured system performance.
     scenario = Scenarios.TwoCrashCheckpointTrace
     turns = scenario.turns
     crashes = tuple(scenario.crashes)  # after these completed turns; independent of cadence
@@ -582,7 +602,8 @@ class CheckpointCadence:
     suffix_turn_s = scenario.rebuild_per_turn.to("second").magnitude  # read/validate/fold/apply per turn's recorded changes
     reexec_turn_s = scenario.reexecute_per_turn.to("second").magnitude  # re-execute one turn's model call and tools if unlogged
 
-    # 2. EXECUTE: checkpoint at each multiple, including final handoff at 100.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Checkpoint at each multiple, including final handoff at 100.
     _r = scenario.result
     rows = []
     for stride in strides:
@@ -607,7 +628,8 @@ class CheckpointCadence:
     # Checkpoint after every turn (used by the fallacies section).
     every_turn_total_s = _r.every_turn_time.to("second").magnitude
 
-    # 3. GUARD: independent arithmetic checks for this finite worksheet.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Independent arithmetic checks for this finite worksheet.
     for stride in strides:
         check(turns % stride == 0, "Final handoff checkpoint included")
     check([row[2] for row in rows] == [(7, 3), (12, 8), (37, 33)], "Correct checkpoint ages")
@@ -619,7 +641,8 @@ class CheckpointCadence:
     check(abs(every_turn_total_s - 52.0) < 1e-9, "Every-turn policy costs 52 s")
     check(every_turn_total_s > 8 * best[5], "Every-turn policy is far worse than the best stride")
 
-    # 4. OUTPUT: all exported strings have inline consumers.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All exported strings have inline consumers.
     turns_str = fmt_int(turns)
     crashes_str = " and ".join(fmt_int(value) for value in crashes)
     capture_str = fmt(checkpoint_s, precision=1)
@@ -649,11 +672,11 @@ CheckpointCadence.trace_strings = CheckpointCadence._trace_strings
 
 **Problem**: A hypothetical trajectory completes `{python} CheckpointCadence.turns_str` turns, with crashes after turns `{python} CheckpointCadence.crashes_str`. Each published checkpoint pauses execution for `{python} CheckpointCadence.capture_str` s. Each crash costs `{python} CheckpointCadence.base_str` s to restore the checkpoint plus `{python} CheckpointCadence.suffix_str` s per turn of recorded events and workspace changes since it. An initial checkpoint exists, every required suffix survives, and each policy also checkpoints at the final turn; only capture and reconstruction time count. Which stride, `{python} CheckpointCadence.stride10_str`, `{python} CheckpointCadence.stride25_str`, or `{python} CheckpointCadence.stride50_str` turns, spends the least time on this trace?
 
-**Math**: The `{python} CheckpointCadence.stride10_str`-turn policy publishes `{python} CheckpointCadence.trace10_str`. The `{python} CheckpointCadence.stride25_str`-turn policy publishes `{python} CheckpointCadence.trace25_str`. The `{python} CheckpointCadence.stride50_str`-turn policy publishes `{python} CheckpointCadence.trace50_str`. Reconstruction totals are `{python} CheckpointCadence.recovery10_str` s, `{python} CheckpointCadence.recovery25_str` s, and `{python} CheckpointCadence.recovery50_str` s; adding capture pauses gives $\CheckpointRecoveryOverheadTime(\CheckpointStride)$ of `{python} CheckpointCadence.total10_str` s, `{python} CheckpointCadence.total25_str` s, and `{python} CheckpointCadence.total50_str` s (@eq-vol3-checkpoint-overhead). The trace's failure rate is $\TurnFailureRate =$ `{python} CheckpointCadence.crash_rate_str` crashes per turn, so the logged balance (@eq-vol3-logged-stride) gives $\CheckpointStride^* = \sqrt{2\CheckpointWriteTime/(\TurnFailureRate \TurnReconstructionTime)} \approx$ `{python} CheckpointCadence.k_logged_str` turns. If each lost turn instead had to be re-executed at $\TurnReexecutionTime$ = `{python} CheckpointCadence.reexec_str` s, the same balance gives $\CheckpointStride^* \approx$ `{python} CheckpointCadence.k_reexec_str` turns.
+**Math**: The `{python} CheckpointCadence.stride10_str`-turn policy publishes `{python} CheckpointCadence.trace10_str`. The `{python} CheckpointCadence.stride25_str`-turn policy publishes `{python} CheckpointCadence.trace25_str`. The `{python} CheckpointCadence.stride50_str`-turn policy publishes `{python} CheckpointCadence.trace50_str`. Reconstruction totals are `{python} CheckpointCadence.recovery10_str` s, `{python} CheckpointCadence.recovery25_str` s, and `{python} CheckpointCadence.recovery50_str` s; adding capture pauses gives $\CheckpointRecoveryOverheadTime(\CheckpointStride)$ of `{python} CheckpointCadence.total10_str` s, `{python} CheckpointCadence.total25_str` s, and `{python} CheckpointCadence.total50_str` s (@eq-vol3-checkpoint-overhead). The trace's failure rate is $\TurnFailureRate =$ `{python} CheckpointCadence.crash_rate_str` crashes per turn, so the logged balance (@eq-vol3-logged-stride) gives $\CheckpointStride^* = \sqrt{2\CheckpointWriteTime/(\TurnFailureRate \TurnReconstructionTime)} \approx$ `{python} CheckpointCadence.k_logged_str` turns. If each lost turn instead had to be re-executed at $\TurnReexecutionTime =$ `{python} CheckpointCadence.reexec_str` s, the same balance gives $\CheckpointStride^* \approx$ `{python} CheckpointCadence.k_reexec_str` turns.
 
 **Result**: The `{python} CheckpointCadence.best_str`-turn stride wins on this trace, at `{python} CheckpointCadence.best_total_str` s, next to the balance point of about `{python} CheckpointCadence.k_logged_str` turns.
 
-**Systems insight**: Logging each turn's events and workspace changes lengthens the best stride by $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$, about `{python} CheckpointCadence.stride_gain_mult_str` here, because a crash then costs reconstruction instead of repeated model calls. The stride moves with the square root of each knob: quadrupling the capture pause doubles it, and so does quartering the crash rate. Because the optimum is flat (theorem \ref{thrm-11-young-checkpoint-interval}), a stride within a factor of `{python} YoungInterval.miss_small_str` of the balance point costs at most `{python} YoungInterval.small_penalty_str` extra overhead. Measure $\CheckpointWriteTime$, $\TurnReconstructionTime$, and the crash rate from fault-injection traces before tuning more finely.
+**Systems insight**: Logging each turn's events and workspace changes lengthens the best stride by $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$, about `{python} CheckpointCadence.stride_gain_mult_str` here, because a crash then costs reconstruction instead of repeated model calls. The stride moves with the square root of each knob: quadrupling the capture pause doubles it, and so does quartering the crash rate. Under Young's approximation (theorem \ref{thrm-11-young-checkpoint-interval}), a stride within a factor of `{python} YoungInterval.miss_small_str` of the balance point raises expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`. A particular crash trace can incur a larger penalty. Measure $\CheckpointWriteTime$, $\TurnReconstructionTime$, and the crash rate from fault-injection traces before tuning more finely.
 
 :::
 
@@ -733,17 +756,17 @@ Once those admission and version checks pass, dispatching the next model call re
 
 $$\ResumeTime = \OwnershipAcquisitionTime + \CheckpointSuffixReadTime + \SuffixFoldTime + \WorkspaceRestoreTime + \OperationReconciliationTime + \PrefillTime,$$ {#eq-vol3-resume-time}
 
-which accounts for acquiring the ownership fence, fetching and verifying the checkpoint and suffix, folding the log suffix, restoring workspace files, reconciling outstanding external operations, and rebuilding serving state for the next invocation. When stages overlap, elapsed resume time follows their dependency critical path rather than this serial sum. The terms map onto the subsections in order. $\OwnershipAcquisitionTime$ and $\CheckpointSuffixReadTime$ belong to availability and ownership (the two can overlap, since reading the log needs no ownership), $\SuffixFoldTime$ and $\WorkspaceRestoreTime$ to state restoration, $\OperationReconciliationTime$ to reconciliation, and $\PrefillTime$ is the last step of continuation admission.
+which accounts for acquiring the ownership fence, fetching and verifying the checkpoint and suffix, folding the log suffix, restoring workspace files, reconciling outstanding external operations, and rebuilding serving state for the next invocation. When stages overlap, elapsed resume time follows their dependency critical path rather than this serial sum. The terms map onto the subsections in order. $\OwnershipAcquisitionTime$ and $\CheckpointSuffixReadTime$ belong to availability and ownership, $\SuffixFoldTime$ and $\WorkspaceRestoreTime$ to state restoration, $\OperationReconciliationTime$ to reconciliation, and $\PrefillTime$ is the last step of continuation admission. The first two can overlap, since fetching the checkpoint and most of the suffix needs no ownership, but the log tail on which the completeness rule rests is final only once the new `owner_epoch` is installed at the log, so the worker rereads that tail after fencing.
 
 ::: {.column-margin .margin-pointer}
 ↩ Prefix tree management and KV-cache eviction policies are established in @sec-vol3-kvcache-radix-tree.
 :::
 
 ```{python}
-#| label: calc-vol3-durable-resume-prefill
 #| echo: false
+#| label: calc-vol3-durable-resume-prefill
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COLD PREFILL FLOOR ON RESUME (LEGO)
+# │ COLD PREFILL FLOOR ON RESUME
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @eq-vol3-resume-time and the prose immediately below it in
 # │          "Admit the next continuation".
@@ -759,19 +782,20 @@ from mlsysim import *
 from mlsysim.core.units import flop, second, count
 
 class ResumePrefill:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ResumedContextColdPrefill  # 8-bit Llama-3 70B floors on one H100
     model = scenario.floors.workload
     accel = scenario.floors.hardware
     context_tokens = scenario.prompt_tokens  # scenario: recovered context of a long trajectory
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_prefill_s = scenario.result.prefill_time.to(second).magnitude
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(2.0 < t_prefill_s < 2.7, f"Prefill floor should be about 2.3 s, got {t_prefill_s:.2f}")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
     t_prefill_str = fmt(t_prefill_s, precision=1)
 ```
@@ -937,10 +961,10 @@ Write ordering between payloads and log envelopes matters for durability. A requ
 Upon retrieval, the runtime validates cryptographic integrity and checks tenant access permissions, because a content digest identifies stored bytes without granting permission to read them. Content addressing naturally deduplicates identical payloads across trajectories, allowing multiple runs on the same repository to share an immutable base workspace. However, task-specific provenance, confidentiality, and retention policies must remain strictly decoupled from storage deduplication. A shared payload can be reclaimed only when no active retention contract across any trajectory requires it, so expiring one task's logs never deletes another task's required dependency. Separating envelopes, per-turn payloads, and workspace snapshots in this way also makes the retention bill straightforward to price, revealing which storage classes actually drive operational costs.
 
 ```{python}
-#| label: calc-vol3-durable-retention-cost
 #| echo: false
+#| label: calc-vol3-durable-retention-cost
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RETENTION COST OF RECOVERY AND REPLAY INPUTS (LEGO)
+# │ RETENTION COST OF RECOVERY AND REPLAY INPUTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "Content-addressed payload storage" and the
 # │          retention notebook that follows it.
@@ -960,7 +984,7 @@ from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
 from mlsysim.core.units import TB, month
 
 class RetentionCost:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RepairTrajectoryRetention
     turns = scenario.turns  # registry: the coding harness's step limit
     rate = scenario.rate  # registry: standard object storage
@@ -970,7 +994,7 @@ class RetentionCost:
     months = scenario.period.to(month).magnitude  # scenario: promised replay horizon
     attempt_usd = scenario.attempt_cost.to(USD).magnitude  # expected cost of one repair attempt
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     usd_per_gb_month = rate.to(USD / (GB * month)).magnitude
     log_mb = _r.log_bytes.to(MB).magnitude
@@ -981,7 +1005,8 @@ class RetentionCost:
     log_share = _r.log_share
     workspace_bytes_share = _r.workspace_share
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(turns == 30, "Reference coding harness runs 30 steps")
     check(abs(usd_per_gb_month - 0.023) < 1e-9, "Standard object storage at 0.023 USD/GB-month")
     check(abs(log_mb - 3.96) < 1e-9, "Log is about 4 MB")
@@ -989,7 +1014,7 @@ class RetentionCost:
     check(log_share < 0.001, "The log alone is under 0.1 percent of an attempt")
     check(workspace_bytes_share > 0.9, "The workspace dominates the bytes")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
     envelope_str = fmt_int(envelope_kb)
     payload_str = fmt_int(payload_kb)
@@ -1002,9 +1027,9 @@ class RetentionCost:
     total_mb_str = fmt_int(total_mb)
     retained_size_str = fmt(total_mb / 1e3, precision=3)
     cost_cents_str = fmt(cost_usd * 100, precision=1)
-    attempt_share_str = fmt_percent(attempt_share, precision=1, style="prose")
-    log_share_str = fmt_percent(log_share, precision=2, style="prose")
-    workspace_share_str = f"{fmt_int(workspace_bytes_share * 100)} percent"
+    attempt_share_pct_str = fmt_percent(attempt_share, precision=1, style="prose")
+    log_share_pct_str = fmt_percent(log_share, precision=2, style="prose")
+    workspace_share_str = fmt_percent(round(workspace_bytes_share, 2), precision=0, style="prose")
 ```
 
 ::: {#nbk-11-retention-cost .callout-notebook title="The price of keeping every recovery input"}
@@ -1013,9 +1038,9 @@ class RetentionCost:
 
 **Math**: The log holds `{python} RetentionCost.turns_str` $\times$ (`{python} RetentionCost.envelope_str` + `{python} RetentionCost.payload_str`) KB = `{python} RetentionCost.log_mb_str` MB, and the workspace brings the total to about `{python} RetentionCost.total_mb_str` MB. Retention costs `{python} RetentionCost.retained_size_str` GB $\times$ \$`{python} RetentionCost.rate_fine_str` per GB-month $\times$ `{python} RetentionCost.months_str` months $\approx$ `{python} RetentionCost.cost_cents_str` cents.
 
-**Result**: About `{python} RetentionCost.attempt_share_str` of the attempt's cost, of which the log alone is `{python} RetentionCost.log_share_str`.
+**Result**: About `{python} RetentionCost.attempt_share_pct_str` of the attempt's cost, of which the log alone is `{python} RetentionCost.log_share_pct_str`.
 
-**Systems insight**: A year of full recovery and replay retention adds under 1 percent to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because pruning a required artifact forfeits a reconstruction claim to save `{python} RetentionCost.log_share_str` of an attempt.
+**Systems insight**: A year of full recovery and replay retention adds under 1 percent to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because pruning a required artifact forfeits a reconstruction claim to save `{python} RetentionCost.log_share_pct_str` of an attempt.
 
 :::
 
@@ -1063,10 +1088,10 @@ Retention completes the reconstruction contract by guaranteeing that committed e
 Building durable agentic systems demands clarity about what persistent state actually guarantees. The most consequential engineering mistakes confuse a surviving record with evidence it cannot provide, or expend heavy recovery effort where structured logging has already eliminated the need.
 
 ```{python}
-#| label: calc-vol3-durable-fallacy-rerun
 #| echo: false
+#| label: calc-vol3-durable-fallacy-rerun
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RERUN REPRODUCTION OVER A HORIZON (LEGO)
+# │ RERUN REPRODUCTION OVER A HORIZON
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: The temperature-zero fallacy in "Fallacies and Pitfalls".
 # │
@@ -1080,24 +1105,25 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, fmt_percent, check
 
 class RerunReproduction:
-    # ┌── 1. LOAD ─────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GreedyRerunReproduction
     q = scenario.step_success  # scenario: chance one greedy call reproduces its recorded reply
     horizon = scenario.short_horizon  # registry: the coding harness's step limit
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     p_all = scenario.result.success[horizon]
     p_diverge = 1 - p_all
 
-    # ┌── 3. GUARD (prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(horizon == 30, "Reference coding harness runs 30 steps")
     check(0.70 < p_all < 0.78, "About three in four reruns reproduce")
     check(p_diverge > 0.2, "More than one rerun in five diverges")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
-    q_str = fmt_percent(q, style="prose")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    q_pct_str = fmt_percent(q, style="prose")
     horizon_str = fmt_int(horizon)
-    p_all_str = fmt_percent(p_all, style="prose")
+    p_all_pct_str = fmt_percent(p_all, style="prose")
 ```
 
 ::: {.fallacy-pitfall}
@@ -1117,7 +1143,7 @@ Naively snapshotting full agent state after every turn introduces severe latency
 
 Greedy decoding fixes only the argmax token-selection rule for a given logit distribution, and the serving path that computes those logits is not numerically deterministic (@sec-vol3-foundation-model-repetition-replay). Because autoregressive generation conditions every token on all preceding tokens, a single flipped token early in execution steers the entire subsequent trajectory into a different subspace.
 
-Across multi-step agent horizons, trajectory reproduction compounds multiplicatively (@eq-vol3-horizon-compounding). Even under the optimistic assumption that individual greedy calls reproduce their recorded outputs `{python} RerunReproduction.q_str` of the time, a `{python} RerunReproduction.horizon_str`-turn trajectory matches its recording end to end only `{python} RerunReproduction.p_all_str` of the time. That estimate ignores external non-determinism such as shifting system clocks, generated identifiers, and mutating external environments. Rerunning an agent prompt creates an entirely new execution trajectory that generates fresh side effects; reliable reproduction requires replaying the exact model completions and tool results recorded in the log.
+Across multi-step agent horizons, trajectory reproduction compounds multiplicatively (@eq-vol3-horizon-compounding). Even under the optimistic assumption that individual greedy calls reproduce their recorded outputs `{python} RerunReproduction.q_pct_str` of the time, a `{python} RerunReproduction.horizon_str`-turn trajectory matches its recording end to end only `{python} RerunReproduction.p_all_pct_str` of the time. That estimate ignores external non-determinism such as shifting system clocks, generated identifiers, and mutating external environments. Rerunning an agent prompt creates an entirely new execution trajectory that generates fresh side effects; reliable reproduction requires replaying the exact model completions and tool results recorded in the log.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1160,14 +1186,14 @@ Providing these guarantees incurs concrete, quantifiable systems costs: a write 
 
 * **The event log, rather than the LLM context window, serves as the authoritative recovery record**: A deterministic reducer folds recorded decisions, delivered inputs, and resource reservations back into the trajectory's control state. In the event of a crash, recovery incurs the modest CPU cost of local log reconstruction rather than invoking redundant, nondeterministic model turns. The prompt context is merely a transient view assembled from this underlying history, and cannot reconstruct past state on its own.
 * **Durability is meaningful only relative to a declared failure domain**: An acknowledgment guarantees persistence only against the specific faults its underlying storage tier is provisioned to survive. Because the runtime must hold external dispatch until the intent is acknowledged, the write latency of that storage layer establishes the performance floor for every dispatch. An absent intent record proves that no dispatch took place only when the surviving log history can be verified as complete.
-* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. In the worked trace, the stride grows by a factor of `{python} CheckpointCadence.stride_gain_mult_str`. Because the cost curve is broad and flat around this minimum, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` raises the cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_str`.
+* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. In the worked trace, the stride grows by a factor of `{python} CheckpointCadence.stride_gain_mult_str`. Under the same approximation, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` of the optimum raises the expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`.
 * **Resuming an agent requires acquiring authorization rather than merely restoring memory**: Reconstructed state explains why past decisions occurred, but the ownership lease, the fencing epoch, remaining token allowances, and human approvals govern subsequent actions. Any in-doubt external side effects and financial liabilities transfer intact to the new worker. A worker retaining compatible KV state avoids prefix recomputation, but the placement decision also depends on queueing, transfer delay, and capacity.
 * **Deterministic replay serves a different diagnostic purpose than a live rerun**: In regression replay, the test harness feeds recorded inputs back into the agent logic with live tool execution disabled, isolating the exact state boundary where behavior diverges. Conversely, re-running an agent against live models generates an entirely new trajectory; because model sampling and external environments drift, divergences during a rerun cannot isolate where the original execution went wrong.
-* **Retention policies must reflect operational guarantees rather than raw storage costs**: Fast crash recovery, regression replay, and post-incident auditing require different artifacts over distinct operational lifetimes. Long-term object storage is inexpensive. In the worked estimate, retaining every recovery and replay input for a full year costs about `{python} RetentionCost.attempt_share_str` of a single attempt. Eagerly pruning intermediate artifacts saves negligible budget while permanently forfeiting the ability to verify or reconstruct past runs.
+* **Retention policies must reflect operational guarantees rather than raw storage costs**: Fast crash recovery, regression replay, and post-incident auditing require different artifacts over distinct operational lifetimes. Long-term object storage is inexpensive. In the worked estimate, retaining every recovery and replay input for a full year costs about `{python} RetentionCost.attempt_share_pct_str` of a single attempt. Eagerly pruning intermediate artifacts saves negligible budget while permanently forfeiting the ability to verify or reconstruct past runs.
 
 :::
 
-The principle of intent before effect (principle \ref{pri-vol3-intent-before-effect})\index{Principle!intent before effect} mandates writing an immutable record to durable storage before any external dispatch leaves the host, with durability calibrated against the failure domain the system claims to tolerate. Checkpoints and retained execution artifacts make this internal state reconstructible, while leaving in-doubt external outcomes explicitly visible to recovery supervisors. This discipline preserves the precise evidence that an automated or human recovery decision requires, while leaving the choice of recovery action to a separate policy that reads it. That separation also delineates the mechanical boundary of invariant closure (principle \ref{pri-invariant-closure}). The runtime can guarantee that no admitted effect escapes unrecorded and that no settled effect repeats without an explicit idempotency contract. However, local logs alone cannot determine whether an in-doubt external request succeeded across the network, nor can they judge whether a historically recorded action was semantically correct.
+The principle of intent before effect (principle \ref{pri-vol3-intent-before-effect})\index{Principle!intent before effect} mandates writing an immutable record to durable storage before any external dispatch leaves the host, with durability calibrated against the failure domain the system claims to tolerate. Checkpoints and retained execution artifacts make this internal state reconstructible, while leaving in-doubt external outcomes explicitly visible to recovery supervisors. This discipline preserves the precise evidence that an automated or human recovery decision requires, while leaving the choice of recovery action to a separate policy that reads it. That separation also delineates the mechanical boundary of invariant closure (principle \ref{pri-invariant-closure}). The runtime can guarantee that no admitted effect escapes unrecorded and that no in-doubt effect is repeated unless the endpoint's repeat contract or positive outcome evidence licenses another attempt. However, local logs alone cannot determine whether an in-doubt external request succeeded across the network, nor can they judge whether a historically recorded action was semantically correct.
 
 ## Historical Perspective and Further Reading {#sec-vol3-durable-execution-history}
 
@@ -1197,10 +1223,10 @@ For further reading, six works trace the lineage from database recovery to moder
 Each problem states its constraints and ends in a decision about what to record, when to checkpoint, or how to resume. Givens are hypothetical problem inputs unless a lighthouse profile supplies them, and none describes a particular store, model, or service.
 
 ```{python}
-#| label: calc-vol3-durable-exercises
 #| echo: false
+#| label: calc-vol3-durable-exercises
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES (LEGO)
+# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Exercises 6, 7, and 8 in "Exercises".
 # │
@@ -1218,7 +1244,7 @@ from mlsysim.fmt import fmt, fmt_int, check
 from mlsysim.core.units import month
 
 class DurableExercises:
-    # ┌── 1. LOAD (registry) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     support = Agents.Support.CustomerOps
     research = Agents.Research.OrchestratorWorker
     remed = Agents.Remediation.OnCall
@@ -1233,17 +1259,18 @@ class DurableExercises:
     storage = Infrastructure.Pricing.Storage.S3StandardPerTbMonth.rate
     usd_per_gb_month = storage.to(USD / (GB * month)).magnitude
 
-    # ┌── 2. EXECUTE ──────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # None: the exercises ask the student for every derived value.
 
-    # ┌── 3. GUARD (the problems need these shapes) ───────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The problems need these shapes
     check(0 < prefix_tok < ctx_tok, "Shared prefix is a proper part of the session context")
     check(think_s > 5, "Customer think time must exceed the per-session resume time")
     check(research_reads > research_turns, "Research reads more pages than it takes turns")
     check(approvals_per_h > 0 and approval_min > 1, "Approval rate and wait are positive")
     check(0 < usd_per_gb_month < 1, "Storage price per GB-month is a small positive rate")
 
-    # ┌── 4. OUTPUT ───────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ctx_str = fmt_int(ctx_tok)
     prefix_str = fmt_int(prefix_tok)
     think_str = fmt_int(think_s)
@@ -1289,7 +1316,7 @@ Identify the rules of @sec-vol3-persistence-wal that the recovery procedure viol
 
 **9. Consolidating a delta chain under a resume deadline (Advanced).** A repair trajectory publishes an incremental checkpoint at every stride and consolidates the chain into a new base once $\ConsolidationStride$ deltas have accumulated (before the next stride's checkpoint), which pauses execution for 1.0 s. Across the consolidation cycle, the chain holds between 0 and $\ConsolidationStride$ deltas. A restore reads the base in 0.2 s and spends 0.04 s on each delta in the chain. The probability that a restore is needed between two consecutive checkpoints is 0.005.
 
-Write the expected overhead per checkpoint $\ConsolidationOverheadTime(\ConsolidationStride)$ as a consolidation term plus an expected restore term, taking the chain length at a crash to average $\ConsolidationStride/2$. Find $\ConsolidationStride^*$ and $\ConsolidationOverheadTime(\ConsolidationStride^*)$ by the method of theorem \ref{thrm-11-young-checkpoint-interval}, and compute the worst-case restore time at $\ConsolidationStride^*$. Resume now must finish restoring within 2 s in the worst case. Find the largest admissible $\ConsolidationStride$ and the overhead the deadline costs relative to $\ConsolidationOverheadTime(\ConsolidationStride^*)$, and check the ratio of the $\ConsolidationStride$-dependent terms against the flat-minimum form $(\OptimumMissFactor + 1/\OptimumMissFactor)/2$. When a consolidation publishes a new base, which older deltas and bases may compaction delete, and what must be verified first?
+Write the expected overhead per checkpoint $\ConsolidationOverheadTime(\ConsolidationStride)$ as a consolidation term plus an expected restore term, taking the chain length at a crash to average $\ConsolidationStride/2$. Find $\ConsolidationStride^*$ and $\ConsolidationOverheadTime(\ConsolidationStride^*)$ by the method of theorem \ref{thrm-11-young-checkpoint-interval}, and compute the worst-case restore time at $\ConsolidationStride^*$. Resume now must finish restoring within 2 s in the worst case. Find the largest admissible $\ConsolidationStride$ and the overhead the deadline costs relative to $\ConsolidationOverheadTime(\ConsolidationStride^*)$, and check the ratio of the $\ConsolidationStride$-dependent terms against the flat-minimum form $(\OptimumMissFactor + 1/\OptimumMissFactor)/2$, where $\OptimumMissFactor = \ConsolidationStride/\ConsolidationStride^*$ is the factor by which the chosen stride misses the optimum. When a consolidation publishes a new base, which older deltas and bases may compaction delete, and what must be verified first?
 
 ::: {.callout-chapter-connection title="From reconstructing the record to repairing effects"}
 

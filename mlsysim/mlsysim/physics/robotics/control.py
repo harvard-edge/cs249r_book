@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import numpy as np
 
+from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
-from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -30,7 +31,6 @@ def calc_action_chunk_streaming_amortization(
         Number of steps predicted per chunk H (>= 1).
     bus_efficiency : float, optional
         Sustained DRAM efficiency fraction eta in (0, 1] (default 0.70).
-        This physical range is a caller requirement, not validated here.
 
     Returns
     -------
@@ -71,10 +71,12 @@ def calc_action_chunk_streaming_amortization(
     >>> bool(result["tau_step"] * 4 == result["t_stream"])
     True
     """
-    validate_at_least(chunk_horizon, 1, "chunk_horizon")
+    validate_count(chunk_horizon, "chunk_horizon")
     validate_positive(model_weight_memory, "model_weight_memory")
     validate_positive(memory_bandwidth, "memory_bandwidth")
 
+    validate_positive(bus_efficiency, "bus_efficiency")
+    validate_range(bus_efficiency, 0, 1, "bus_efficiency")
     b_sustained = memory_bandwidth * bus_efficiency
     t_stream = (model_weight_memory / b_sustained).to(ureg.second)
     f_single = (1.0 / t_stream).to(ureg.hertz)
@@ -168,7 +170,7 @@ def calc_chunk_renewal_schedule(
     """
     validate_positive(chunk_rate, "chunk_rate")
     validate_positive(chunk_step, "chunk_step")
-    validate_at_least(chunk_horizon, 1, "chunk_horizon")
+    validate_count(chunk_horizon, "chunk_horizon")
     validate_positive(inference_latency, "inference_latency")
 
     period = (1.0 / chunk_rate).to(ureg.millisecond)
@@ -246,7 +248,7 @@ def calc_temporal_ensemble_weights(decay: float, predictions: int):
     >>> bool(np.allclose(result["weights"], np.ones(4) / 4))
     True
     """
-    validate_at_least(predictions, 1, "predictions")
+    validate_count(predictions, "predictions")
     validate_nonnegative(decay, "decay")
     raw = np.exp(-decay * np.arange(predictions))
     w = raw / raw.sum()
@@ -406,6 +408,9 @@ def calc_phase_lag_total(
     >>> bool(result["tau_total"] == result["tau_zoh"])
     True
     """
+    # Pint treats radians as dimensionless. Keep Hz distinct from rad/s
+    # because the cycles-to-radians conversion below already supplies 2 pi.
+    require_dimensionality(crossover_frequency, ureg.hertz, "crossover_frequency", match_root_units=True)
     validate_positive(crossover_frequency, "crossover_frequency")
     validate_positive(sample_period, "sample_period")
 
@@ -1038,6 +1043,7 @@ def calc_delay_phase_margin_ceiling(phase_margin, crossover):
     >>> bool(delay * 2 == 1 * ureg.second)
     True
     """
+    require_dimensionality(crossover, ureg.radian / ureg.second, "crossover", match_root_units=True)
     validate_positive(crossover, "crossover")
     pm = phase_margin.to(ureg.radian).magnitude
     if pm <= 0:

@@ -13,6 +13,7 @@ citation.
 
 from __future__ import annotations
 
+import statistics
 import sys
 import csv
 import json
@@ -72,12 +73,17 @@ A3_V_STAGES = 8
 # Llama 3 herd paper, Sec. 3.3.2 and Table 4: TP=8, CP=1, PP=16, DP=128 on 16K H100 at 8,192
 # tokens, a global batch of 2,048 sequences (16 per DP group). FSDP shards optimizer states and
 # gradients but not the weights (ZeRO-2), and training runs without activation checkpointing.
+# Use tiled attention for saved state. Chu et al., ISCA 2025, Sec. 7.2 and Fig. 14
+# (doi:10.1145/3695053.3731410) report a Flash-Attention V2 baseline and profile
+# the long-context production kernels. The kernel layout here is an assumption
+# for the 8K sequence, for which per-rank allocation traces are unavailable.
 # Sixteen sequences per DP group allow at most 16 one-sequence microbatches. Meta runs an interleaved
 # schedule with virtual stages (v=8 virtual stages per rank for a 16-stage pipeline on 126 layers),
 # which divides the bubble from 48.4% down to 10.5%.
 A3_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A3_ETA, tp_size=8, pp_size=16,
                  v_stages=A3_V_STAGES, microbatch_count=16, zero_stage=2, overlap_comm=True,
-                 overlap_efficiency=0.85, seq_len=8192)
+                 overlap_efficiency=0.85, seq_len=8192, activation_recomputation=False,
+                 use_flash_attention=True)
 A4_ETA = A4_REPORTED_HFU
 # PaLM, Sec. 4: two TPU v4 Pods of 3,072 chips on 768 hosts each (4 chips per host), connected
 # over the datacenter network. Inside a pod the chips reach one another over ICI, whose bandwidth
@@ -95,8 +101,8 @@ A4_DCN_PER_CHIP = Q_(A4_DCN_BURST_GBS / A4_CHIPS, "GB/s")
 A4_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A4_ETA, tp_size=12, pp_size=1,
                  zero_stage=3, activation_recomputation=True, overlap_comm=True,
                  overlap_efficiency=0.85, seq_len=2048)
-# At Meta's 8,192 tokens no split fits mlsysim's activation accounting without recomputation
-# (see A3), so the search runs with full recomputation.
+# This optimizer scenario uses full recomputation, unsharded optimizer states and
+# a non-interleaved pipeline. A3 specifies the separately modeled training-run policy.
 A7_CONFIG = dict(batch_size=2048, precision="fp16", efficiency=A3_ETA, overlap_comm=True, seq_len=8192,
                  activation_recomputation=True)
 A7_WIDE_MAX_TP = 64
@@ -202,6 +208,57 @@ def anchor_two_itl() -> dict:
     }
 
 
+def tp_decode_fixed_cost() -> dict:
+    """Measured decode cost of Llama-3.1-70B that does not shrink with TP (H100, batch 1, TP 2, 4, 8).
+
+    ``host_share.csv`` has the fits T = a + b x weight-read floor, with the GPU's wait for the host in
+    ``a_h_ms``. The AllReduce share fits each kind of GPU time in ``profiles.csv`` the same way.
+    """
+    data = Path(__file__).resolve().parents[1] / "data" / "gpu-tp-decode"
+
+    def read(name: str) -> list[dict]:
+        with (data / name).open() as stream:
+            return [r for r in csv.DictReader(stream) if r["pod_type"] == "H100-A"]
+
+    fits = {key: [r for r in read("host_share.csv") if r["workload"] == "llama31_70b" and r["batch"] == "1"
+                  and r["cell"] == f"descriptive-{key}"] for key in ("v064", "v035")}
+    if any(len(rows) != 2 for rows in fits.values()):
+        raise ValueError("TP decode: expected two H100 runs of 70B per vLLM version")
+    mean = {key: {column: statistics.fmean(float(r[column]) for r in rows) for column in ("a_ms", "a_h_ms")}
+            for key, rows in fits.items()}
+
+    steps = {(r["id"], r["run"]): r for r in read("steps.csv")}
+    kernels = ("gemm", "attention", "other", "collective")
+    parts = []
+    for run in ("1", "2"):
+        ids = [f"h100a-v035-llama31-70b-tp{k}-b1-128x512-base" for k in (2, 4, 8)]
+        profiles = {r["id"]: r for r in read("profiles.csv") if r["run"] == run}
+        rows = [profiles[i] for i in ids]
+        floor = [float(steps[i, run]["p0_floor_ms"]) for i in ids]
+        weight = [float(steps[i, run]["t_ms"]) ** -2 for i in ids]
+
+        def fixed(times: list[float]) -> float:
+            """Intercept of the weighted line through (floor, time)."""
+            total = sum(weight)
+            x = sum(w * v for w, v in zip(weight, floor)) / total
+            y = sum(w * v for w, v in zip(weight, times)) / total
+            slope = (sum(w * (f - x) * (t - y) for w, f, t in zip(weight, floor, times))
+                     / sum(w * (f - x) ** 2 for w, f in zip(weight, floor)))
+            return y - slope * x
+
+        part = {k: fixed([float(r[f"forward_{k}_ms"]) for r in rows]) for k in kernels}
+        part["idle"] = fixed([float(r["forward_span_min_ms"]) - float(r["forward_busy_ms"]) for r in rows])
+        part["outside"] = fixed([float(r["outside_ms"]) for r in rows])
+        parts.append({k: v / sum(part.values()) for k, v in part.items()})
+    share = {k: statistics.fmean(p[k] for p in parts) for k in parts[0]}
+    rest = 1 - share["collective"]
+    if not (mean["v035"]["a_h_ms"] < 0.05 * mean["v035"]["a_ms"] < mean["v064"]["a_h_ms"] < 0.5 * mean["v064"]["a_ms"]
+            and mean["v035"]["a_ms"] < mean["v064"]["a_ms"] and share["collective"] < 1 / 3 and sum(share[k] for k in kernels[:3]) > 0.5 * rest):
+        raise ValueError("TP decode: the measurements no longer support the paper's sentence")
+    return {"old": mean["v064"], "new": mean["v035"], "share": share, "share_by_run": parts,
+            "source": "paper/data/gpu-tp-decode/host_share.csv: 70B, H100, batch 1, TP 2, 4, 8, mean of two runs"}
+
+
 def anchor_three() -> dict:
     fleet = llama3_16k_fleet()
     result = DistributedModel().solve(Models.Language.Llama3_405B, fleet, **A3_CONFIG)
@@ -215,7 +272,8 @@ def anchor_three() -> dict:
         "abs_error_points": abs(mfu - A3_REPORTED_MFU) * 100,
         "source": ("DistributedModel().solve(Models.Language.Llama3_405B, Systems.Clusters.Meta_Llama3_16K_H100, "
                    "batch_size=2048, efficiency=0.50, tp_size=8, pp_size=16, v_stages=8, microbatch_count=16, "
-                   "zero_stage=2, overlap_comm=True, overlap_efficiency=0.85, seq_len=8192)"),
+                   "zero_stage=2, overlap_comm=True, overlap_efficiency=0.85, seq_len=8192, "
+                   "activation_recomputation=False, use_flash_attention=True)"),
     }
 
 
@@ -425,10 +483,17 @@ def measured_energy() -> dict:
     clear = [c for c in others if c["every_pair"]]
     require(clear and all(c["winner"] == "H200" for c in clear),
             "every prefill or training winner on every pairing is the H200")
-    tied = [c for c in choices if c["phase"] != "decode" and {"H100", "H200"} <= c["measured"].keys()]
-    require(tied and all(math.isclose(c["estimates"][name]["H100"], c["estimates"][name]["H200"], rel_tol=1e-12)
-                         for c in tied for name in ("rated_modeled", "proportional_modeled")),
-            "modeled-time estimates give the H100 and H200 the same prefill and training energy")
+    prefill_ranked = []
+    prefill_pairs = [c for c in others if c["phase"] == "prefill"]
+    for c in others:
+        estimates = [c["estimates"][name] for name in ("rated_modeled", "proportional_modeled")]
+        if all(math.isclose(e["H100"], e["H200"], rel_tol=1e-12) for e in estimates):
+            continue
+        require(c["phase"] == "prefill" and c["batch"] == 1 and c["winner"] == "H200"
+                and all(e["H200"] < e["H100"] for e in estimates),
+                "both estimates rank the H200 below the H100 in energy only for single-request prefill")
+        prefill_ranked.append(c)
+    require(0 < len(prefill_ranked) < len(prefill_pairs), "some prefill comparisons still tie")
     train = [c for c in choices if c["phase"] == "train"]
     require(len(train) == len(ENERGY_TESTS) and all(
         c["picks"]["rated_modeled"] == "A100" and max(c["measured"], key=c["measured"].get) == "A100"
@@ -514,6 +579,7 @@ def measured_energy() -> dict:
         "moe_b1_rated_modeled": span(r["rated_modeled_over_measured"] for r in moe_b1),
         "idle_over_tdp": idle,
         "h200_decode_lead": span(c["lead"] for c in new_decode),
+        "prefill_ranked": len(prefill_ranked), "prefill_pairs": len(prefill_pairs),
         "other_clear": len(clear), "other_total": len(others),
         "other_h200_lead": span(c["lead"] for c in clear),
         "train_a100_over_h200": span(c["measured"]["A100"] / c["measured"]["H200"] - 1 for c in later),

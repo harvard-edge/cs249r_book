@@ -1,9 +1,11 @@
 (async () => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  // Inside a chapter the taxonomy link must be absolute; on the site it stays as authored.
+  // Portable chapter viewers also run in their own tab, where index.html is
+  // the viewer itself. Keep relative navigation on the hosted volume maps.
   const fieldEntry = document.querySelector(".field-entry");
-  if (fieldEntry && window.parent !== window) fieldEntry.href = "https://mlsysbook.ai/taxonomy/";
+  const fieldUrl = $("concept-data") ? "https://mlsysbook.ai/taxonomy/" : "index.html";
+  if (fieldEntry) fieldEntry.href = fieldUrl;
   if (window.parent !== window) {
     document.body.classList.add("embedded-map");
     // Inside a chapter, follow the book page's light/dark theme (same origin).
@@ -83,10 +85,14 @@
   function edgeElement(id) {
     return $("concept-map").querySelector(`[id="relation-${CSS.escape(id)}"]`);
   }
-  function emphasize(ids) {
+  // A worked question isolates one statement. Concept selection and search
+  // show the broader neighborhood instead.
+  function emphasize(ids, statement = null) {
+    $("concept-map").classList.toggle("tracing-connection", !!statement);
     const activeNodes = new Set(ids),
       activeEdges = new Set();
-    for (const id of ids) {
+    if (statement) activeEdges.add(statement.id);
+    else for (const id of ids) {
       const edges = graph
         ? graph
             .getElementById(id)
@@ -218,13 +224,21 @@
     if (!node.resources?.length) return "";
     return `<h3>Explore in practice</h3><ul>${node.resources.map((r) => `<li><a class="read-link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)} ↗</a><small>${esc(r.kind)} · ${r.status === "skeleton" ? "Planned activity — source outline only" : esc(r.status)} · repository source</small></li>`).join("")}</ul>`;
   }
+  function taxonomyHTML(node) {
+    const related = catalog.taxonomy_concepts?.[node.id];
+    if (!related?.length) return "";
+    const links = related.map(({ id, label, code, definition }) =>
+      `<a class="read-link" href="${fieldUrl}#concept=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label)} <small>${esc(code)} ↗</small></a>` +
+      (definition ? `<p class="field-definition">${esc(definition)}</p>` : ""));
+    return `<div class="reader-taxonomy"><h3>Related in the ML Systems Taxonomy</h3>${links.join("")}</div>`;
+  }
   function select(id, focusDetail = false) {
     if (!byId.has(id)) return;
     selected = id;
     const n = byId.get(id),
       relations = data.edges.filter((e) => e.source === id || e.target === id);
     $("concept-detail").innerHTML =
-      `<h2>${esc(n.label)}</h2><p>${esc(n.summary)}</p><p class="detail-source">Volume ${n.volume} · ${esc(catalog.volumes.flatMap((v) => v.chapters).find((ch) => ch.id === n.chapter)?.title || n.concept)}</p><a class="read-link" href="${esc(n.url)}" target="_top">Read the explanation in the book ↗</a>${detailMapsHTML(n)}${resourcesHTML(n)}<h3>Connected statements</h3><ul class="statements">${relations.map((e) => `<li><button data-concept="${esc(e.source)}">${esc(byId.get(e.source).label)}</button> <strong>${esc(e.label.replaceAll("\n", " "))}</strong> <button data-concept="${esc(e.target)}">${esc(byId.get(e.target).label)}</button><small>${esc(e.explanation)}</small><details class="relationship-evidence"><summary>Conditions and supporting explanation</summary><p>${esc(e.conditions)}</p>${evidenceHTML(e)}</details></li>`).join("")}</ul>`;
+      `<h2>${esc(n.label)}</h2><p>${esc(n.summary)}</p><p class="detail-source">Volume ${n.volume} · ${esc(catalog.volumes.flatMap((v) => v.chapters).find((ch) => ch.id === n.chapter)?.title || n.concept)}</p><a class="read-link" href="${esc(n.url)}" target="_top">Read the explanation in the book ↗</a>${taxonomyHTML(n)}${detailMapsHTML(n)}${resourcesHTML(n)}<h3>Connected statements</h3><ul class="statements">${relations.map((e) => `<li><button data-concept="${esc(e.source)}">${esc(byId.get(e.source).label)}</button> <strong>${esc(e.label.replaceAll("\n", " "))}</strong> <button data-concept="${esc(e.target)}">${esc(byId.get(e.target).label)}</button><small>${esc(e.explanation)}</small><details class="relationship-evidence"><summary>Conditions and supporting explanation</summary><p>${esc(e.conditions)}</p>${evidenceHTML(e)}</details></li>`).join("")}</ul>`;
     $("concept-detail")
       .querySelectorAll("[data-concept]")
       .forEach((b) => (b.onclick = () => select(b.dataset.concept, true)));
@@ -233,8 +247,15 @@
     renderIndex();
     $("focus-connections").disabled = false;
     document.body.classList.add("has-selection");
+    const reader = document.querySelector(".volume-concept-reader");
+    reader.scrollTop = 0;
     saveSelection();
-    if (focusDetail) $("concept-detail").focus({ preventScroll: false });
+    if (focusDetail) {
+      // Keep the heading below the sticky close button in a chapter's overlay.
+      const overlay = document.body.classList.contains("embedded-map");
+      $("concept-detail").focus({ preventScroll: overlay });
+      if (overlay) reader.scrollIntoView({ block: "nearest" });
+    }
   }
   function matches() {
     const q = $("concept-search").value.trim().toLowerCase();
@@ -396,8 +417,12 @@
     point.x = (left + right) / 2;
     point.y = (top + bottom) / 2;
     const screen = point.matrixTransform(matrix);
+    // Pan a named concept into the space beside the detail panel when it fits.
+    const panel = keepZoom && document.querySelector(".embedded-map.has-selection .volume-concept-reader");
+    const space = panel && panel.getBoundingClientRect().left - frameBox.left;
+    const width = space && space >= elements[0].getBoundingClientRect().width ? space : frame.clientWidth;
     frame.scrollTo({
-      left: frame.scrollLeft + screen.x - frameBox.left - frame.clientWidth / 2,
+      left: frame.scrollLeft + screen.x - frameBox.left - width / 2,
       top: frame.scrollTop + screen.y - frameBox.top - frame.clientHeight / 2,
       behavior: "auto",
     });
@@ -521,7 +546,13 @@
   $("map-selector").onchange = () => navigateMap($("map-selector").value);
   $("concept-search").oninput = () => {
     if (!data) return;
-    selected = null;
+    if (selected) {
+      selected = null;
+      $("concept-detail").innerHTML = initialDetail;
+      document.body.classList.remove("has-selection");
+      $("focus-connections").disabled = true;
+      saveSelection();
+    }
     renderIndex();
     const ids = matches().map((n) => n.id);
     emphasize(
@@ -554,7 +585,15 @@
       if (byId.has(id)) select(id);
     }
   });
-  atlas = window.MLSysVolume.init(catalog, navigateMap, focusNodes, saveSelection);
+  function traceStatement(edge) {
+    if (edge) {
+      $("reset-view").click();
+      emphasize([edge.source, edge.target], edge);
+    } else if ($("concept-map").classList.contains("tracing-connection")) {
+      emphasize([]);
+    }
+  }
+  atlas = window.MLSysVolume.init(catalog, navigateMap, focusNodes, saveSelection, traceStatement, select);
   $("focus-connections").onclick = () => {
     if (!selected) return;
     focusNodes([

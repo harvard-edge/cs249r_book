@@ -6,7 +6,10 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 
+from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile
 from ..results import (
     AmdahlResult,
@@ -18,6 +21,7 @@ from ..results import (
 )
 from ...core.units import ureg, Q_, resolve_precision
 from ...core.types import Quantity
+from ...core._validation import validate_positive, validate_range
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
@@ -52,7 +56,17 @@ class SingleNodeModel(ForwardModel):
         precision: str = "fp16",
         efficiency: float = 0.5,
         raise_errors: bool = False,
-        **kwargs,
+        *,
+        is_training: bool = False,
+        seq_len: int = 2048,
+        zero_stage: int = 0,
+        dp_size: int = 1,
+        is_lora: bool = False,
+        activation_recomputation: bool = False,
+        activation_bytes_per_sample: Quantity | None = None,
+        layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
+        include_attention_flops: bool = False,
+        use_flash_attention: bool = False,
     ) -> PerformanceProfile:
         """Calculate the Roofline performance profile for a single hardware node.
 
@@ -77,8 +91,22 @@ class SingleNodeModel(ForwardModel):
             If True, raise ``OOMError`` on memory infeasibility instead of
             returning a profile with ``feasible=False``.
 
-        **kwargs : dict
-            Additional Engine.solve options such as training mode or sequence length.
+        is_training : bool
+            Include backward work and training state.
+        seq_len : int
+            Tokens per training sequence for workloads with token-level work.
+        zero_stage, dp_size : int
+            ZeRO stage and data-parallel group size for training state.
+        is_lora, activation_recomputation : bool
+            Select adapter training or activation recomputation, respectively.
+        activation_bytes_per_sample : Quantity, optional
+            Override activation traffic per sample with a byte quantity.
+        layer_overhead_ms : float
+            Framework overhead per modeled layer in milliseconds.
+        include_attention_flops : bool
+            Include sequence-length-dependent attention in supported training workloads.
+        use_flash_attention : bool
+            Use tiled attention saved-state accounting during Transformer training.
 
         Returns
         -------
@@ -122,7 +150,16 @@ class SingleNodeModel(ForwardModel):
             precision=precision,
             efficiency=efficiency,
             raise_errors=raise_errors,
-            **kwargs,
+            is_training=is_training,
+            seq_len=seq_len,
+            zero_stage=zero_stage,
+            dp_size=dp_size,
+            is_lora=is_lora,
+            activation_recomputation=activation_recomputation,
+            activation_bytes_per_sample=activation_bytes_per_sample,
+            layer_overhead_ms=layer_overhead_ms,
+            include_attention_flops=include_attention_flops,
+            use_flash_attention=use_flash_attention,
         )
 
 
@@ -178,7 +215,8 @@ class NetworkRooflineModel(ForwardModel):
         PerformanceProfile
             ``latency_compute`` holds the compute ceiling, ``latency_memory``
             the network ceiling (both in ms); ``bottleneck`` is 'Network' or
-            'Compute'; ``arithmetic_intensity`` carries CI.
+            'Compute'; ``arithmetic_intensity`` carries CI. This timing model
+            leaves energy unavailable (NaN joules in Python, null in JSON).
 
         Notes
         -----
@@ -215,7 +253,7 @@ class NetworkRooflineModel(ForwardModel):
 
         # 1. Supply (Fleet Capacity)
         total_flops = (
-            fleet.node.accelerator.compute.precision_flops.get(precision, fleet.node.accelerator.compute.peak_flops)
+            fleet.node.accelerator.peak_for_precision(precision)
             * fleet.total_accelerators
         ).to("TFLOPs/s")
         # Bisection Bandwidth (total data movement capacity per step)
@@ -265,7 +303,8 @@ class NetworkRooflineModel(ForwardModel):
             throughput=throughput,
             bottleneck="Network" if is_network_bound else "Compute",
             arithmetic_intensity=ci,
-            energy=Q_("0 J"),
+            # This network bound models no power or energy.
+            energy=Q_(float("nan"), "joule"),
             memory_footprint=sync_bytes,
             peak_flops_actual=effective_flops,
             peak_bw_actual=bisection_bw,
@@ -345,7 +384,7 @@ class EfficiencyModel(ForwardModel):
         point ``I_peak = F_peak / BW_HBM``, ``mfu = min(eta_comp, I_kernel / I_peak)``,
         ``occupancy_loss = 1 - eta_comp``, and ``memory_stall = eta_comp - mfu``.
         Kernel arithmetic intensity ``I_kernel`` at byte width ``b`` is:
-        unfused causal attention ``2 * S^2 * d_h / ((4 * S * d_h + 4 * S^2) * b)``;
+        unfused causal attention ``S^2 * (d_qk + d_v) / ((2 * S * (d_qk + d_v) + 4 * S^2) * b)``;
         FlashAttention ``2 * S^2 * d_h / (4 * S * d_h * b) = S / (2 * b)``;
         two-projection ``H x 4H`` FFN over ``T = B * S`` tokens
         ``16 * T * H^2 / ((8 * H^2 + 4 * T * H) * b)``;
@@ -383,7 +422,7 @@ class EfficiencyModel(ForwardModel):
         precision_key, bpp_qty = resolve_precision(precision)
         bpp = bpp_qty.to("byte").magnitude
 
-        peak_flops = hardware.compute.precision_flops.get(precision_key, hardware.compute.peak_flops)
+        peak_flops = hardware.peak_for_precision(precision_key)
         bw_bytes_s = hardware.memory.bandwidth.to("byte/second").magnitude
         peak_flops_s = peak_flops.to("flop/second").magnitude
 
@@ -401,8 +440,10 @@ class EfficiencyModel(ForwardModel):
             else:
                 # Standard unfused attention materializes S x S score and softmax
                 # matrices in HBM: (4 * S * d_h + 4 * S^2) * b bytes per head.
-                flops_head = 2.0 * (seq_len ** 2) * d_head
-                bytes_head = (4.0 * seq_len * d_head + 4.0 * (seq_len ** 2)) * bpp
+                key_width = getattr(model, "qk_head_dim", None) or d_head
+                projected_width = key_width + d_head
+                flops_head = (seq_len ** 2) * projected_width
+                bytes_head = (2.0 * seq_len * projected_width + 4.0 * (seq_len ** 2)) * bpp
                 kernel_intensity = flops_head / bytes_head
         elif workload_type == "ffn":
             tokens = float(batch_size * seq_len)
@@ -471,7 +512,8 @@ class SensitivitySolver(BaseSolver):
         response ``(T_perturbed - T_base) / T_base`` (dimensionless; negative
         means the upgrade helps). The binding constraint is the parameter with
         the largest absolute sensitivity — the resource whose improvement
-        moves latency the most.
+        moves latency the most. If no perturbation changes a feasible baseline,
+        the result reports ``none``.
 
         Parameters
         ----------
@@ -482,7 +524,8 @@ class SensitivitySolver(BaseSolver):
         precision : str
             Numerical precision used for both baseline and perturbed solves.
         perturbation_pct : float
-            Perturbation size in percent (default 10.0, i.e. a 1.1x upgrade).
+            Finite percentage change above -100. A negative change reduces the
+            resource, zero keeps it fixed, and the default increases it by 10%.
         efficiency : float
             Software efficiency factor in (0, 1].
 
@@ -525,6 +568,9 @@ class SensitivitySolver(BaseSolver):
         >>> sorted(r.sensitivities)
         ['memory_bandwidth', 'memory_capacity', 'peak_flops']
         """
+        if (isinstance(perturbation_pct, bool) or not isinstance(perturbation_pct, Real)
+                or not math.isfinite(perturbation_pct) or perturbation_pct <= -100):
+            raise ValueError("perturbation_pct must be a finite number greater than -100")
         baseline = Engine.solve(model, hardware, precision=precision, efficiency=efficiency)
         t_base = baseline.latency.to("ms").magnitude
         factor = 1.0 + perturbation_pct / 100.0
@@ -547,9 +593,14 @@ class SensitivitySolver(BaseSolver):
         t_flops = Engine.solve(model, hw_flops, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["peak_flops"] = (t_flops - t_base) / t_base if t_base > 0 else 0.0
 
-        hw_bw = hardware.model_copy(
-            update={"memory": hardware.memory.model_copy(update={"bandwidth": hardware.memory.bandwidth * factor})}
-        )
+        # The forward model selects a memory tier from the working set. Vary
+        # the rates together so the same tier is exercised at both settings.
+        rates = {
+            field: value * factor
+            for field in ("bandwidth", "sram_bandwidth", "flash_bandwidth")
+            if (value := getattr(hardware.memory, field)) is not None
+        }
+        hw_bw = hardware.model_copy(update={"memory": hardware.memory.model_copy(update=rates)})
         t_bw = Engine.solve(model, hw_bw, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["memory_bandwidth"] = (t_bw - t_base) / t_base if t_base > 0 else 0.0
 
@@ -559,13 +610,16 @@ class SensitivitySolver(BaseSolver):
         t_mem = Engine.solve(model, hw_mem, precision=precision, efficiency=efficiency).latency.to("ms").magnitude
         sensitivities["memory_capacity"] = (t_mem - t_base) / t_base if t_base > 0 else 0.0
 
-        if baseline.feasible:
+        if baseline.feasible and not any(sensitivities.values()):
+            binding = "none"
+            trace = ["Sensitivity: no latency change at the selected perturbation."]
+        elif baseline.feasible:
             # The binding constraint is the parameter whose upgrade moves latency
             # most (abs() because improvements show up as negative sensitivities).
             binding = max(sensitivities, key=lambda k: abs(sensitivities[k]))
             trace = [
                 f"Sensitivity: {binding} is binding "
-                f"({sensitivities[binding]:+.4f} latency change per {perturbation_pct:g}% upgrade)."
+                f"({sensitivities[binding]:+.4f} latency change for a {perturbation_pct:+g}% resource change)."
             ]
         else:
             # Infeasible baseline (fixed 2026-09-15): the model spills out of
@@ -665,6 +719,9 @@ class SynthesisSolver(BaseSolver):
         >>> bool(r.required_bw.m_as("GB/s") > 0 and r.required_memory.m_as("GB") > 0)
         True
         """
+        validate_positive(target_latency.to("second"), "target_latency")
+        validate_positive(efficiency, "efficiency")
+        validate_range(efficiency, 0.0, 1.0, "efficiency")
         precision, bpp = resolve_precision(precision)
         weight_bytes = model.size_in_bytes(bpp)
         graph = model.lower(bpp)
@@ -691,9 +748,10 @@ class DecodeBoundModel(ForwardModel):
     """
     Weight-streaming bound on one autoregressive decode step.
 
-    At small batch every new token multiplies every weight once and must read
-    every weight from memory, so a decode step needs ``2P`` FLOPs per request
-    and ``P x bytes_per_param`` of weight traffic. Comparing the two times on
+    For dense models, each decode step costs approximately ``2P`` FLOPs per
+    request and streams ``P x bytes_per_param`` of weights. For a mixture of
+    experts, the solver charges active parameters for compute and assumes the
+    device streams the entire resident weight shard. Comparing the two times on
     one device (one accelerator-equivalent path, capacity assumed) shows which
     resource binds; the weight-only arithmetic intensity places the step on the
     roofline. KV-cache reads and launch overhead are excluded (see
@@ -725,11 +783,13 @@ class DecodeBoundModel(ForwardModel):
         hardware : HardwareNode
             Device supplying peak FLOP/s and memory bandwidth in bytes/s.
         precision : str, optional
-            Storage precision; default FP16. Does not select compute peak here.
+            Weight storage format and hardware compute precision. Defaults to FP16.
         batch_size : int, optional
             Positive requests decoded together; default one.
         peak_flops : Quantity, optional
-            Positive FLOP/s override; otherwise uses the device's generic peak.
+            Positive compute-rate override for mixed-precision execution. By
+            default the solver selects the device rate for the requested format,
+            falling back to the generic peak when that rate is unavailable.
         tp_size : int, optional
             Positive count of ideal equal weight/work shards; default one.
 
@@ -751,8 +811,10 @@ class DecodeBoundModel(ForwardModel):
         T_compute = F/peak and T_memory = W/BW. Attainable rate is
         min(peak, ``BW * F / W``).
 
-        Assumptions: equal sharding, one weight read shared across the batch,
-        full use of supplied peak rates, and active-parameter forward work.
+        Assumptions: equal sharding, one full resident weight read shared across
+        the batch, full use of supplied peak rates, and active-parameter forward
+        work. A routed MoE implementation can skip unselected experts and
+        achieve a shorter memory time than this full-shard estimate.
         Excludes: KV-cache reads, attention over context, communication,
         activations, runtime overhead, and memory-capacity checks.
 
@@ -780,7 +842,7 @@ class DecodeBoundModel(ForwardModel):
         # shard while arithmetic executes effective_compute_parameters (active MoE params).
         weights = model.size_in_bytes(precision) / tp_size
         flops = calc_transformer_decode_flops(model.effective_compute_parameters) * batch_size / tp_size
-        peak = peak_flops if peak_flops is not None else hardware.compute.peak_flops
+        peak = peak_flops if peak_flops is not None else hardware.peak_for_precision(precision)
         bw = hardware.memory.bandwidth
         b = calc_bottleneck(flops, weights, peak, bw)
         compute_time = Q_(b["compute_ms"], "millisecond")

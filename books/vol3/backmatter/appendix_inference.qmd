@@ -1,5 +1,5 @@
 ---
-notation-local: [\ArithmeticIntensity, \BatchedDecodeStepTime, \CausalTokenPosition, \DraftCandidateToken, \DraftPositionAcceptanceProbability, \DraftSamplingDistribution, \DraftTokenCount, \KvElementStorageSize, \LogitStorageSize, \MaxResidentContextCount, \MeanContextLength, \NodeAcceleratorCount, \PerStreamTokenRate, \ResidualSamplingDistribution, \TargetSamplingDistribution, \TokenIdentifierSize, \WeightElementStorageSize]
+notation-local: [\BatchedDecodeStepTime, \CausalTokenPosition, \DraftCandidateToken, \DraftPositionAcceptanceProbability, \DraftSamplingDistribution, \KvElementStorageSize, \LogitStorageSize, \MaxResidentContextCount, \MeanContextLength, \NodeAcceleratorCount, \PerStreamTokenRate, \ResidualSamplingDistribution, \TargetSamplingDistribution, \TokenIdentifierSize, \WeightElementStorageSize]
 format:
   html:
     number-sections: false
@@ -21,6 +21,7 @@ Start from the agent-level question in @tbl-appdx-inference-lookup and jump to t
 | How sampling placement, grammar masks, and speculative verification add work         | @sec-vol3-appendix-inference-decode-loop | Transfer and storage formulas, plus the conditions for exact speculative sampling           |
 | How much memory a trajectory's context occupies, and how attention design changes it | @sec-vol3-appendix-inference-kv-cache    | Bytes per token from model geometry, multi-head versus grouped versus multi-query attention |
 | How tool waits change live state and how load changes waiting                        | @sec-vol3-appendix-inference-queueing    | Little's law with matched boundaries and a scoped single-server waiting approximation       |
+| How many trajectories one node can hold, and when reloading beats recomputing        | @sec-vol3-appendix-inference-queueing    | The attention-state pool, a mean-footprint resident count, and a reload break-even          |
 | Which model, accelerator, and node values the book assumes                           | @sec-vol3-appendix-inference-assumptions | The reference inputs, ready to substitute                                                   |
 
 : **Question-to-Derivation Lookup**: Agent-level questions and the sections that derive their answers. {#tbl-appdx-inference-lookup tbl-colwidths="[42,26,32]"}
@@ -30,10 +31,10 @@ Start from the agent-level question in @tbl-appdx-inference-lookup and jump to t
 Prompt processing can reuse a model's weights across many token positions, whereas unbatched generation uses those weights for one new position at a time. That difference can make prefill arithmetic-bound and decode bandwidth-bound. Neither regime follows from the phase name alone. Prompt length, batching, attention traffic, and the serving implementation determine which resource limits an actual call. A weight-only estimate isolates the reuse effect before adding those complications.
 
 ```{python}
-#| label: calc-vol3-appendix-inference-serving-ref
 #| echo: false
+#| label: calc-vol3-appendix-inference-serving-ref
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ REFERENCE SERVING QUANTITIES (LEGO)
+# │ REFERENCE SERVING QUANTITIES
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Every derivation in this appendix; the per-call estimate of
 # │          @sec-vol3-foundation-model-cost and the KV geometry of
@@ -49,14 +50,14 @@ Prompt processing can reuse a model's weights across many token positions, where
 # │ How:  Roofline with 8-bit weights at the peak 8-bit rate; attention FLOPs
 # │       2 L d S^2 for a causal prefill; calc_kv_cache_size on registry
 # │       geometry. Model, accelerator, and node come from MLSysIM
-# │       (Llama-3-70B, H100, DGX H100), identified in Reference Values.
+# │       (Llama-3.1-70B, H100, DGX H100), identified in Reference Values.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.fmt import fmt_memory
 from mlsysim.core.units import byte, count, flop, second
 
 class ServingRef:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.Llama3_70B
     accel = Hardware.Cloud.H100
     node = Systems.Nodes.DGX_H100
@@ -65,7 +66,7 @@ class ServingRef:
     runtime_reserve = 20 * GB  # scenario: activations and runtime buffers per node
     s_agent = 32_768  # scenario: context length of a long agent trajectory
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params = model.parameters.to(count).magnitude
     n_layers = model.layers
     d_model = model.hidden_dim
@@ -97,14 +98,15 @@ class ServingRef:
     pool_gb = node_hbm_gb - weights16_gb - runtime_reserve.to(GB).magnitude
     conc_agent = int(pool_gb // kv_agent_gb)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ratio - b_star) / ratio < 1e-9, "The decode/prefill ratio must equal the compute-bound pass size")
     check(ratio > 100, f"The reference weight-only floor ratio should exceed 100, got {ratio:.0f}")
     check(int(m_token) == 327_680, "KV bytes per token must equal 2 * 80 * 8 * 128 * 2")
     check(conc_agent == 48, f"Node concurrency at 32k must match the KV chapter, got {conc_agent}")
     check(s_cross > s_agent, "Attention arithmetic should stay below weight arithmetic at the agent context length")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    model_name_str = MarkdownStr(model.name)
     params_b_str = fmt(params / 1e9, precision=1)
     n_layers_str = fmt_int(n_layers)
     d_model_str = fmt_int(d_model)
@@ -152,7 +154,7 @@ The two ceilings meet at the **ridge point**\index{Ridge point!definition} $\Roo
 
 A dense transformer with $\Parameters$ active parameters performs about $2\Parameters$ weight-related operations per token, one multiply and one add per weight. Its weight payload is $\Parameters\,\WeightElementStorageSize$ bytes, where $\WeightElementStorageSize$ is bytes per parameter. The approximation counts this payload once per pass; prefill and decode differ in how many tokens share that read. Sparse activation and weight reuse from another cache level require a different traffic count.
 
-In the weight-only model, prefill shares each weight read across $\SequenceLength$ prompt positions, giving intensity $2\Parameters \SequenceLength / (\Parameters\,\WeightElementStorageSize) = 2\SequenceLength/\WeightElementStorageSize$. When that intensity exceeds the ridge and arithmetic approaches the stated peak, the per-token time approaches the following floor. Small prompts, kernel tiling, attention, and additional memory traffic can invalidate those assumptions.
+In the weight-only model, prefill shares each weight read across $\SequenceLength$ prompt positions, giving intensity $2\Parameters \SequenceLength / (\Parameters\,\WeightElementStorageSize) = 2\SequenceLength/\WeightElementStorageSize$. When that intensity exceeds the ridge and arithmetic approaches the stated peak, the per-token time approaches the following floor. For a short prompt or a short uncached suffix, one pass may still need to read the full weights. Its duration is at least the larger of the arithmetic time for the new tokens and the time to stream those weights. Kernel tiling, attention, and additional memory traffic can raise it further.
 
 $$\PerTokenPrefillTime \approx \frac{2\Parameters}{\PeakRate}$$ {#eq-appdx-prefill-time}
 
@@ -196,7 +198,7 @@ Token selection, optional grammar constraints, and speculative verification add 
 
 ### Where token sampling runs
 
-Copying a 128,000-entry floating-point logit vector across a host bus on every decode step of a multi-stream batch moves tens of megabytes per second before a single token is chosen. At each step the model produces one logit per vocabulary entry. Let $|\TokenVocabulary|$ be the vocabulary size and $\LogitStorageSize$ the bytes stored per logit. One vector occupies $|\TokenVocabulary|\LogitStorageSize$ bytes. If $\BatchSize$ streams each emit $\PerStreamTokenRate$ tokens per second and transfer one full vector per token to a host sampler, the logit payload rate is $\BatchSize \PerStreamTokenRate|\TokenVocabulary|\LogitStorageSize$ bytes per second. Batching transfers can reduce the number of transfer operations, but not that payload under these assumptions.
+Copying a full floating-point logit vector across a host bus for every stream on every decode step moves a payload that grows with both vocabulary size and batch size before a single token is chosen. At each step the model produces one logit per vocabulary entry. Let $|\TokenVocabulary|$ be the vocabulary size and $\LogitStorageSize$ the bytes stored per logit. One vector occupies $|\TokenVocabulary|\LogitStorageSize$ bytes. If $\BatchSize$ streams each emit $\PerStreamTokenRate$ tokens per second and transfer one full vector per token to a host sampler, the logit payload rate is $\BatchSize \PerStreamTokenRate|\TokenVocabulary|\LogitStorageSize$ bytes per second. Batching transfers can reduce the number of transfer operations, but not that payload under these assumptions.
 
 Sampling on the accelerator permits an interface that transfers only the selected token identifier. If each identifier occupies $\TokenIdentifierSize$ bytes, its payload rate is $\BatchSize \PerStreamTokenRate \TokenIdentifierSize$, giving a payload ratio of $|\TokenVocabulary|\LogitStorageSize/\TokenIdentifierSize$. Neither expression counts protocol framing, requested log probabilities, or synchronization. Those costs must be measured on the actual path before choosing a placement. The calculation concerns an internal serving interface, not the application response format. A service may decode and buffer tokens into response chunks whose boundaries need not match tokens; @sec-vol3-foundation-model-contract specifies how the runtime handles that response.
 
@@ -273,10 +275,10 @@ per sequence. Without that distributional assumption, the unconditional bound is
 An agent can remain live while it consumes no accelerator execution time. A retained cache, sandbox lease, and harness record can each span a different interval of that trajectory. Capacity estimates therefore begin by choosing the resource and its acquisition-to-release boundary. Little's law relates average occupancy to that boundary; a separate queueing model estimates waiting under stated arrival and service assumptions.
 
 ```{python}
-#| label: calc-vol3-appendix-inference-trajectory-queue
 #| echo: false
+#| label: calc-vol3-appendix-inference-trajectory-queue
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ LIVE TRAJECTORIES AND LOAD SENSITIVITY (LEGO)
+# │ LIVE TRAJECTORIES AND LOAD SENSITIVITY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-appendix-inference-queueing; cited by the capacity
 # │          sections of @sec-vol3-agent-economics and @sec-vol3-sandboxes.
@@ -291,7 +293,7 @@ An agent can remain live while it consumes no accelerator execution time. A reta
 # │       Kingman's approximation for a single queue.
 # └─────────────────────────────────────────────────────────────────────────────
 class TrajectoryQueue:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     arrival_rate = 2.0  # scenario: trajectories started per second
     turns = 15  # scenario: turns per trajectory
     t_model = 4.0  # scenario: seconds of model time per turn (prefill plus decode)
@@ -299,20 +301,21 @@ class TrajectoryQueue:
     kv_gb = ServingRef.kv_agent_gb  # attention state per trajectory at the agent context length
     pool_gb = ServingRef.pool_gb  # attention-state pool per node
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     w_traj = turns * (t_model + t_tool)
     live = arrival_rate * w_traj
     model_share = t_model / (t_model + t_tool)
     in_call = live * model_share
+    live_ratio = live / in_call  # live trajectories per trajectory in a model call
     resident_tb = live * kv_gb / 1e3
     nodes_resident = live * kv_gb / pool_gb
     nodes_in_call = in_call * kv_gb / pool_gb
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(live - 720) < 1e-9, "Little's law example must give 720 live trajectories")
     check(nodes_resident > 5 * nodes_in_call, "Holding state through tool waits must multiply memory demand")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     arrival_str = fmt_int(arrival_rate)
     turns_str = fmt_int(turns)
     t_model_str = fmt_int(t_model)
@@ -321,6 +324,7 @@ class TrajectoryQueue:
     w_traj_min_str = fmt_int(w_traj / 60)
     live_str = fmt_int(live)
     in_call_str = fmt_int(in_call)
+    live_ratio_str = fmt_int(live_ratio)
     model_share_str = fmt_int(model_share * 100)
     resident_val_str = fmt(resident_tb, precision=1)
     nodes_resident_str = fmt_int(round(nodes_resident))
@@ -328,8 +332,8 @@ class TrajectoryQueue:
 ```
 
 ```{python}
-#| label: calc-vol3-appendix-inference-queue-knee
 #| echo: false
+#| label: calc-vol3-appendix-inference-queue-knee
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ LOAD SENSITIVITY OF WAITING (KINGMAN KNEE)
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -339,21 +343,21 @@ class TrajectoryQueue:
 # │ How: Kingman formula with check() invariant.
 # └─────────────────────────────────────────────────────────────────────────────
 class QueueKnee:
-    # ┌── 1. LOAD (Constants & Parameters) ─────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ca2 = 2.0  # scenario: bursty call arrivals
     cs2 = 1.0  # scenario: service times as variable as an exponential
     rho50, rho70, rho90 = 0.5, 0.7, 0.9  # utilizations to compare
 
-    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     var = (ca2 + cs2) / 2
     w50 = var * rho50 / (1 - rho50)
     w70 = var * rho70 / (1 - rho70)
     w90 = var * rho90 / (1 - rho90)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(w90 > 3 * w70, "Wait must rise steeply between 70 and 90 percent utilization")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ca2_str = fmt_int(ca2)
     cs2_str = fmt_int(cs2)
     var_str = fmt(var, precision=1)
@@ -373,7 +377,7 @@ Batch slots are not independent servers. Their occupants share weight reads, ari
 
 ### Little's law with tool waits
 
-Suppose an agent trajectory spends 20 s waiting on a sandbox or database tool for every 4 s of model execution. Then six times as many trajectories sit alive in the system as are actively running on accelerators. By Little's law\index{Little's law!appendix refresher}, for a stable system with well-defined finite long-run averages, the mean number of items inside a boundary equals their entry rate times their mean time inside that same boundary [@little1961]:
+Suppose an agent trajectory spends `{python} TrajectoryQueue.t_tool_str` s waiting on a sandbox or database tool for every `{python} TrajectoryQueue.t_model_str` s of model execution. Then `{python} TrajectoryQueue.live_ratio_str` times as many trajectories sit alive in the system as are actively running on accelerators. By Little's law\index{Little's law!appendix refresher}, for a stable system with well-defined finite long-run averages, the mean number of items inside a boundary equals their entry rate times their mean time inside that same boundary [@little1961]:
 
 $$\RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem$$ {#eq-appdx-littles-law}
 
@@ -389,11 +393,11 @@ Harness records and sandbox leases require their own acquisition rates and holdi
 
 ### Load sensitivity of waiting
 
-A single-server queue isolates how variability and load contribute to waiting. Consider first-come, first-served service with independent, identically distributed interarrival times, independent, identically distributed service times, independence between the two sequences, finite variances, and utilization $\ServingUtilization < 1$. Let $\mathbb{E}[\RequestServiceTime]$ be mean service time and $\InterarrivalVariationCoefficient^2$ and $\QueueServiceVariationCoefficient^2$ the squared coefficients of variation of interarrival and service times. Kingman's heavy-traffic result\index{Kingman approximation!appendix refresher} motivates the following finite-load approximation to mean waiting time; it is not an identity or a tail bound.
+A single-server queue isolates how variability and load contribute to waiting. Consider first-come, first-served service with independent, identically distributed interarrival times, independent, identically distributed service times, independence between the two sequences, finite variances, and utilization $\ServingUtilization < 1$. Let $\mathbb{E}[\RequestServiceTime]$ be mean service time and $\InterarrivalVariationCoefficient^2$ and $\ServiceTimeVariationCoefficient^2$ the squared coefficients of variation of interarrival and service times. Kingman's heavy-traffic result\index{Kingman approximation!appendix refresher} motivates the following finite-load approximation to mean waiting time; it is not an identity or a tail bound.
 
-$$\mathbb{E}[\RequestQueueTime] \approx \frac{\InterarrivalVariationCoefficient^2 + \QueueServiceVariationCoefficient^2}{2} \cdot \frac{\ServingUtilization}{1 - \ServingUtilization} \cdot \mathbb{E}[\RequestServiceTime]$$
+$$\mathbb{E}[\RequestQueueTime] \approx \frac{\InterarrivalVariationCoefficient^2 + \ServiceTimeVariationCoefficient^2}{2} \cdot \frac{\ServingUtilization}{1 - \ServingUtilization} \cdot \mathbb{E}[\RequestServiceTime]$$
 
-With interarrival variability $\InterarrivalVariationCoefficient^2$ = `{python} QueueKnee.ca2_str` and service variability $\QueueServiceVariationCoefficient^2$ = `{python} QueueKnee.cs2_str`, the variability factor is `{python} QueueKnee.var_str`. Substitution gives approximate waits of `{python} QueueKnee.w50_str`, `{python} QueueKnee.w70_str`, and `{python} QueueKnee.w90_str` service times at `{python} QueueKnee.rho50_str`, `{python} QueueKnee.rho70_str`, and `{python} QueueKnee.rho90_str` percent utilization. These three values are selected comparison points, not a universal utilization knee or an operating recommendation.
+With interarrival variability $\InterarrivalVariationCoefficient^2$ = `{python} QueueKnee.ca2_str` and service variability $\ServiceTimeVariationCoefficient^2$ = `{python} QueueKnee.cs2_str`, the variability factor is `{python} QueueKnee.var_str`. Substitution gives approximate waits of `{python} QueueKnee.w50_str`, `{python} QueueKnee.w70_str`, and `{python} QueueKnee.w90_str` service times at `{python} QueueKnee.rho50_str`, `{python} QueueKnee.rho70_str`, and `{python} QueueKnee.rho90_str` percent utilization. These three values are selected comparison points, not a universal utilization knee or an operating recommendation.
 
 Batching, correlated fan-out, retries, and state-dependent service rates can violate the model. Infinite service-time variance also invalidates the finite-variance calculation. The derivation and its limits follow the single-server heavy-traffic analysis of @boon2023heavy; multiple-server pools need a separately justified model. Measured deadline compliance, workload mix, and admission policy determine usable capacity. @Sec-vol3-appendix-math-queueing distinguishes mean waiting from tail behavior.
 
@@ -417,7 +421,7 @@ The cancellation of context length follows from those two linear estimates, not 
 
 ## Reference Values {#sec-vol3-appendix-inference-assumptions}
 
-The worked estimates use a reference configuration based on Llama 3 70B running on an NVIDIA H100 accelerator and an eight-accelerator DGX H100 node. This choice identifies a reproducible reference point, not a current-product recommendation. Auditing or substituting those estimates requires separating the model and hardware inputs from the local precision and reserve assumptions (@tbl-appdx-hardware-constants). The ratio of @eq-appdx-decode-prefill-ratio isolates weight reuse; @eq-appdx-kv-cache-token-size sizes the attention payload.
+The worked estimates use a reference configuration based on `{python} ServingRef.model_name_str` running on an NVIDIA H100 accelerator and an eight-accelerator DGX H100 node. This choice identifies a reproducible reference point, not a current-product recommendation. Auditing or substituting those estimates requires separating the model and hardware inputs from the local precision and reserve assumptions (@tbl-appdx-hardware-constants). The ratio of @eq-appdx-decode-prefill-ratio isolates weight reuse; @eq-appdx-kv-cache-token-size sizes the attention payload.
 
 The two calculations use different placement boundaries. Per-token floors use one accelerator's compute rate and bandwidth with 8-bit weights. The memory pool, by contrast, aggregates `{python} ServingRef.n_acc_str` accelerators, totaling `{python} ServingRef.node_hbm_str`, and subtracts one 16-bit model copy and a node-wide reserve. Because that pool estimate assumes a feasible sharding arrangement without counting communication time or per-device imbalance, multiplying memory capacity does not establish an equivalent latency speedup. Memory quantities below use decimal GB consistently with the pool arithmetic, rather than the accelerator's branded capacity label.
 

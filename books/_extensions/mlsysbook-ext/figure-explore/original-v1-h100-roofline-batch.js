@@ -23,7 +23,7 @@ function lesson(){
  const[s32,s1,s256,s512,sx,s1k]=D.states,h=D.h100.text,t=s=>s.text;
  return[
   [s32,'Printed point: batch 32',`The classifier maps ${D.head.inputs.toLocaleString('en-US')} pooled features to ${D.head.outputs.toLocaleString('en-US')} classes in FP16. At batch 32 it performs ${t(s32).mflop} MFLOP while moving ${t(s32).total_mb} MB, an intensity of ${t(s32).ai} FLOP/byte. The bandwidth slope caps it at ${t(s32).attainable} TFLOP/s, ${t(s32).pct}% of the ${h.peak} TFLOP/s FP16 ceiling. This is the filled marker in the printed figure.`],
-  [s1,'Drop to batch 1',`With one image, each weight fetched from HBM serves one multiply-add. The ${t(s1).weight_mb} MB of weights is nearly all the traffic, so intensity falls to ${t(s1).ai} FLOP/byte and the bound to ${t(s1).attainable} TFLOP/s. The marker lands on GPT-2 XL decode at batch 1: both read every FP16 weight once per output. The dashed ring keeps the printed batch-32 position.`],
+  [s1,'Drop to batch 1',`With one image, each weight fetched from HBM serves one multiply-add. The ${t(s1).weight_mb} MB of weights is nearly all the traffic, so intensity falls to ${t(s1).ai} FLOP/byte and the bound to ${t(s1).attainable} TFLOP/s. The marker overlaps GPT-2 XL decode at batch 1. The classifier reads each FP16 weight once per image, as the decoder does for one token. The dashed ring keeps the printed batch-32 position.`],
   [s256,'Raise the batch to 256',`Each fetched weight now serves 256 images. FLOPs grow with the batch while the weight bytes stay ${t(s256).weight_mb} MB, so intensity rises to ${t(s256).ai} FLOP/byte and the bound to ${t(s256).attainable} TFLOP/s (${t(s256).pct}% of peak). The point climbs the bandwidth slope; bandwidth still binds.`],
   [s512,'Batch 512 stays just below the ridge',`Intensity reaches ${t(s512).ai} FLOP/byte, not 512: activation traffic (${t(s512).act_mb} MB) also grows with the batch, so the approximation intensity ≈ batch no longer holds. The point is still left of the ${h.ridge} FLOP/byte FP16 ridge, bandwidth bound at ${t(s512).pct}% of peak.`],
   [sx,`Batch ${t(sx).batch} crosses the FP16 ridge`,`Batch ${t(sx).batch} is the smallest batch whose intensity, ${t(sx).ai} FLOP/byte, clears the ${h.ridge} FLOP/byte ridge (batch ${D.head.below} gives ${D.head.below_ai_text}). The binding term switches from the bandwidth slope to the ${h.peak} TFLOP/s FP16 ceiling: the layer is now compute bound.`],
@@ -56,7 +56,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  // The x-axis tick labels and title (below the measured frame) stay readable under the dock and pill.
  const axisKeep=svg('rect',{x:D.art.frame.x0,y:D.art.frame.y1,width:D.art.frame.x1-D.art.frame.x0,height:D.art.height-D.art.frame.y1,fill:'none','data-mlsys-keep':''});
  layer.append(slope,ceiling,fade,ghost,halo,dot,panel,axisKeep);
- const box=html('div','rb-plot');box.append(plot);
+ const box=html('div','rb-plot'),ridgeNote=html('p','rb-ridge-note');box.append(plot,ridgeNote);
  // Readable values at every width: the same committed endpoint as the plot.
  const readout=html('div','rb-readout');readout.setAttribute('aria-live','off');
  const cell=(k)=>{const c=html('div','rb-cell'),v=html('span','rb-value');c.append(html('span','rb-key',k),v);readout.append(c);return v;};
@@ -68,10 +68,13 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  function sizes(){const k=small.matches?2.3:1;dot.setAttribute('r',R.dot*k);halo.setAttribute('r',R.halo*k);halo.setAttribute('stroke-width',4*k);}
  function moveTo([x,y]){dot.setAttribute('cx',x);dot.setAttribute('cy',y);halo.setAttribute('cx',x);halo.setAttribute('cy',y);
   const away=Math.hypot(x-gx,y-gy)>R.dot;fade.style.visibility=ghost.style.visibility=away?'visible':'hidden';}
- function paintPanel(s,title){const t=s.text;lines[0].textContent=title;lines[1].textContent=`${t.ai} FLOP/byte`;lines[2].textContent=`${t.attainable} TFLOP/s (${t.pct}% of peak)`;lines[3].textContent=s.bound==='compute'?'compute bound':'bandwidth bound';}
+ function paintPanel(s,title){const t=s.text;lines[0].textContent=title;lines[1].textContent=`${t.ai} FLOP/byte`;lines[2].textContent=`${t.attainable} TFLOP/s (${t.pct}% of peak)`;lines[3].textContent=s.bound==='compute'?'Right of ridge · compute bound':'Left of ridge · bandwidth bound';}
  function commit(i){
   const s=L[i].s,t=s.text;committed=i;moveTo(s.xy);panel.classList.remove('is-pending');paintPanel(s,`Classifier · batch ${t.batch}`);
   slope.style.visibility=s.bound==='bandwidth'?'visible':'hidden';ceiling.style.visibility=s.bound==='compute'?'visible':'hidden';
+  ridgeNote.textContent=s.bound==='compute'
+   ?`Right of the FP16 ridge: ${t.ai} > ${D.h100.text.ridge} FLOP/byte.`
+   :`Left of the FP16 ridge: ${t.ai} < ${D.h100.text.ridge} FLOP/byte.`;
   vBatch.textContent=t.batch;vAi.textContent=`${t.ai} FLOP/byte (ridge ${D.h100.text.ridge})`;vAtt.textContent=`${t.attainable} TFLOP/s · ${t.pct}% of ${D.h100.text.peak}`;
   vBound.textContent=s.bound==='compute'?'FP16 compute ceiling':'HBM bandwidth slope';vBound.dataset.bound=s.bound;
   wSeg.style.width=100*s.weight_mb/maxMb+'%';aSeg.style.width=100*s.act_mb/maxMb+'%';

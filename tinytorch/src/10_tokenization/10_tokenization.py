@@ -878,9 +878,9 @@ class BPETokenizer(Tokenizer):
         HINT: Initialize vocab and merges as empty lists, mappings as empty dicts
         """
         ### BEGIN SOLUTION role="scaffold"
-        if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
+        if isinstance(vocab_size, bool) or not isinstance(vocab_size, (int, np.integer)) or vocab_size < 1:
             raise ValueError("vocab_size must be a positive integer")
-        self.target_vocab_size = vocab_size
+        self.target_vocab_size = int(vocab_size)
         self.vocab = []
         self.merges = []  # List of (pair, new_token) merges
         self.token_to_id = {}
@@ -992,9 +992,9 @@ class BPETokenizer(Tokenizer):
         """
         ### BEGIN SOLUTION role="scaffold"
         if vocab_size is not None:
-            if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
+            if isinstance(vocab_size, bool) or not isinstance(vocab_size, (int, np.integer)) or vocab_size < 1:
                 raise ValueError("vocab_size must be a positive integer")
-            self.target_vocab_size = vocab_size
+            self.target_vocab_size = int(vocab_size)
 
         # Count word frequencies and initialize character vocabulary.
         # Split each text on whitespace exactly as encode() does, so that the
@@ -1343,7 +1343,7 @@ def tokenize_dataset(texts: List[str], tokenizer: Tokenizer, max_length: Optiona
     - Truncate from the end if too long: tokens[:max_length]
     """
     ### BEGIN SOLUTION role="scaffold"
-    if max_length is not None and (not isinstance(max_length, int) or max_length < 0):
+    if max_length is not None and (not isinstance(max_length, (int, np.integer)) or max_length < 0):
         raise ValueError("max_length must be a nonnegative integer or None")
     tokenized = []
     for text in texts:

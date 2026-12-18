@@ -262,14 +262,17 @@ class PairedComparisonModel(ForwardModel):
         neither : int
             Nonnegative number accepted by neither; total pairs must be positive.
         tolerance : float
-            Positive noninferiority margin in probability units. The observed gain plus tolerance and both variance denominators must be nonzero.
+            Positive finite noninferiority margin in probability units.
         confidence : float, optional
             Central interval probability in (0, 1); default 0.95.
 
         Returns
         -------
         PairedComparisonResult
-            Rates, interval endpoints, p-value, variance ratios, Boolean gates, and approximate integer pair counts.
+            Rates, interval endpoints, p-value, variance ratios, Boolean gates, and
+            approximate pair counts. If the observed difference is at or below the
+            noninferiority margin, no finite count can clear the gate at that same
+            difference, so pairs_if_gain_holds is None.
 
         See Also
         --------
@@ -297,10 +300,13 @@ class PairedComparisonModel(ForwardModel):
         >>> result.candidate_rate > result.baseline_rate and result.pairs == 100
         True
         """
+        if not math.isfinite(tolerance) or tolerance <= 0:
+            raise ValueError("tolerance must be finite and positive")
         z = z_for_confidence(confidence)
         n = both + candidate_only + baseline_only + neither
         delta, lower, upper = calc_newcombe_paired_difference(both, candidate_only, baseline_only, neither, z)
         lower_width = delta - lower
+        clear_width = delta + tolerance
         pc, pb = (both + candidate_only) / n, (both + baseline_only) / n
         discordant = (candidate_only + baseline_only) / n
         var_paired = calc_paired_difference_variance(discordant, pc - pb)
@@ -316,8 +322,8 @@ class PairedComparisonModel(ForwardModel):
             superior=lower > 0,
             exact_p=calc_mcnemar_exact_two_sided(baseline_only, candidate_only),
             lower_width=lower_width,
-            clear_width=delta + tolerance,
-            pairs_if_gain_holds=math.ceil(n * (lower_width / (delta + tolerance)) ** 2),
+            clear_width=clear_width,
+            pairs_if_gain_holds=math.ceil(n * (lower_width / clear_width) ** 2) if clear_width > 0 else None,
             pairs_if_no_gain=math.ceil(n * (lower_width / tolerance) ** 2),
             discordant_fraction=discordant,
             paired_variance=var_paired,

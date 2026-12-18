@@ -66,12 +66,15 @@ name: '🔧 Infra · 🧹 Purge Cloudflare Cache'
 #   - kits-publish-live.yml         — Upstream deploy (hardware kits)
 #   - tinytorch-publish-live.yml    — Upstream deploy (TinyTorch site)
 #   - mlsysim-publish-live.yml      — Upstream deploy (MLSysIM docs)
-#   - labs-publish-live.yml         — Upstream deploy (Marimo labs)
+#   - labs-publish-live.yml         — Upstream deploy (Marimo labs; retired 2026-11-24)
 #   - staffml-publish-live.yml      — Upstream deploy (StaffML interview app)
 #   - slides-publish-live.yml       — Upstream deploy (slide decks)
 #   - site-publish-live.yml         — Upstream deploy (landing site)
 #   - instructors-publish-live.yml  — Upstream deploy (instructor materials)
 #   - mlperf-edu-publish-live.yml    — Upstream MLPerf EDU independent preview
+#   - taxonomy-publish-live.yml     — Upstream deploy (ML Systems Taxonomy)
+#   - studysheets-publish-live.yml  — Upstream deploy (chapter study sheets)
+#   - socratiq-publish-live.yml     — Upstream deploy (SocratiQ reader bundle)
 #
 # =============================================================================
 
@@ -97,6 +100,9 @@ on:
       - '🌐 Landing Site · 🚀 Publish (Live)'
       - '🎓 Instructors · 🚀 Publish (Live)'
       - 'MLPerf EDU · Publish Independent Preview (Live)'
+      - '🧭 Taxonomy · 🚀 Publish (Live)'
+      - '📝 Study Sheets · 🚀 Publish (Live)'
+      - 'SocratiQ publish (live)'
       - 'pages-build-deployment'
     types: [completed]
   workflow_dispatch:
@@ -171,14 +177,26 @@ jobs:
         env:
           CLOUDFLARE_CACHE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_CACHE_PURGE_TOKEN }}
           CLOUDFLARE_ZONE_ID: ${{ steps.config.outputs.zone_id }}
+          UPSTREAM_COMMIT_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
         run: |
           set -euo pipefail
+          # site-refresh-stats pushes only stats.json and adopters.json to
+          # gh-pages every six hours, and the Pages build that follows would
+          # otherwise wipe the whole zone four times a day. Purge just those
+          # two URLs for that commit; every other deploy purges everything.
+          case "$UPSTREAM_COMMIT_MESSAGE" in
+            "🔢 Refresh site stats"*)
+              body='{"files": ["https://mlsysbook.ai/stats.json", "https://mlsysbook.ai/adopters.json"]}'
+              echo "Stats-only Pages deploy: purging stats.json and adopters.json" ;;
+            *)
+              body='{"purge_everything": true}' ;;
+          esac
           response=$(curl --silent --show-error --fail-with-body \
             --request POST \
             --url "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
             --header "Authorization: Bearer ${CLOUDFLARE_CACHE_PURGE_TOKEN}" \
             --header "Content-Type: application/json" \
-            --data '{"purge_everything": true}')
+            --data "$body")
           echo "$response" | python3 -m json.tool
           # Cloudflare returns { "success": true, ... } on success; the curl
           # --fail-with-body flag already catches HTTP non-2xx, but we double-

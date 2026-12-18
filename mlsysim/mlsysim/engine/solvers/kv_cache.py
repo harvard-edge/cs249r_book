@@ -25,6 +25,7 @@ from ..results import (
     PrefixRebuildResult,
 )
 from .base import ForwardModel
+from ...core._validation import validate_nonnegative, validate_positive
 from ...core.types import Quantity
 from ...core.units import resolve_precision
 from ...physics.memory import (
@@ -38,7 +39,6 @@ from ...physics.memory import (
 from ...physics.serving import calc_littles_law_rate, calc_residency_factor
 from ...physics.transformer import (
     calc_transformer_decode_flops,
-    calc_transformer_prefill_flops,
     calc_weight_only_step_time,
 )
 
@@ -189,8 +189,12 @@ class PagedAllocationModel(ForwardModel):
         >>> PagedAllocationModel().solve(Q_('1 KB'), Q_('1 GB'), 128, 32, 8, 16).reservations > 0
         True
         """
+        validate_positive(bytes_per_token, "bytes_per_token")
+        validate_positive(cap, "cap")
         reservation = cap * bytes_per_token
         reservations = calc_kv_resident_fit(pool, reservation)
+        if reservations < 1:
+            raise ValueError("pool must hold at least one full reservation")
         small_alloc, small_waste = calc_expected_paged_kv_tokens(mean_final, cap, small_block)
         large_alloc, large_waste = calc_expected_paged_kv_tokens(mean_final, cap, large_block)
         paged_fit = calc_kv_resident_fit(pool, small_alloc * bytes_per_token)
@@ -219,12 +223,12 @@ class PrefixRebuildModel(ForwardModel):
     """
     The prefill a prefix-cache hit avoids, against one short suffix pass.
 
-        T_rebuild = (2 P S + 2 L d S^2) / R,   R = n R_peak u
-        T_hit = max(W / (n B_mem), 2 P S_suffix / R)
+        T_rebuild = (2 P_active S + attention) / R,   R = n R_peak u
+        T_hit = max(W / (n B_mem), 2 P_active S_suffix / R)
 
     A miss rebuilds the prefix's linear and causal-attention work at the
     sustained rate; a hit runs one pass over the suffix, bounded by reading
-    the weights once when the suffix is short.
+    the full resident weight inventory once when the suffix is short.
     """
     requires = ()
     produces = PrefixRebuildResult
@@ -240,7 +244,8 @@ class PrefixRebuildModel(ForwardModel):
         node : object
             System node containing accelerator count and specifications.
         precision : str
-            KV-cache element precision name (for example, 'fp16', 'bf16', or 'fp8').
+            Weight, KV-cache, and compute precision name. A byte width selects the
+            generic compute peak.
         prefix_tokens : int
             Positive cached-prefix token count.
         suffix_tokens : int
@@ -257,7 +262,9 @@ class PrefixRebuildModel(ForwardModel):
 
         Notes
         -----
-        Equation: rebuild = (2PS + 2LdS^2) / rate; hit = max(weights / aggregate_bandwidth, ``2P*suffix`` / rate).
+        Equation: rebuild = (2PS + causal attention) / rate. P is the active count per
+        token. Causal attention uses half the query/key pairs in projected head space.
+        Hit time is the larger of the full weight read and the suffix compute time.
 
         Assumptions: Aggregate device bandwidth and compute add ideally; utilization is a declared fraction.
 
@@ -265,8 +272,9 @@ class PrefixRebuildModel(ForwardModel):
 
         References
         ----------
-        Derivation: rebuild = (2PS + 2LdS^2) / rate; hit = max(weights / aggregate_bandwidth, ``2P*suffix`` / rate). This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: each active weight contributes a multiply and add per token.
+        The workload supplies the projected query/key and value widths for
+        the two attention products.
 
         Examples
         --------
@@ -278,20 +286,21 @@ class PrefixRebuildModel(ForwardModel):
         True
         """
         n_params = workload.parameters.to("count").magnitude
-        linear = calc_transformer_prefill_flops(workload.parameters, prefix_tokens)
-        total = calc_transformer_prefill_flops(workload.parameters, prefix_tokens,
-                                               workload.layers, workload.hidden_dim)
-        rate = node.accelerators_per_node * node.accelerator.compute.peak_flops * utilization
+        active = workload.effective_compute_parameters
+        linear = calc_transformer_decode_flops(active, prefix_tokens)
+        attention = workload.attention_matmul_flops(prefix_tokens, prefix_tokens / 2)
+        peak = node.accelerator.peak_for_precision(precision if isinstance(precision, str) else None)
+        rate = node.accelerators_per_node * peak * utilization
         weights = workload.size_in_bytes(_precision(precision))
         node_bw = node.accelerators_per_node * node.accelerator.memory.bandwidth
         t_read = (weights / node_bw).to("ms")
-        t_rebuild = (total / rate).to("ms")
-        t_suffix = (calc_transformer_decode_flops(workload.parameters, suffix_tokens) / rate).to("ms")
+        t_rebuild = ((linear + attention) / rate).to("ms")
+        t_suffix = (calc_transformer_decode_flops(active, suffix_tokens) / rate).to("ms")
         return PrefixRebuildResult(
             n_params=n_params,
             state=prefix_tokens * _per_token(workload, precision),
             linear_ops=linear,
-            attention_ops=total - linear,
+            attention_ops=attention,
             sustained_rate=rate,
             rebuild_time=t_rebuild,
             weight_read_time=t_read,
@@ -308,8 +317,8 @@ class ChunkedPrefillModel(ForwardModel):
 
     Run whole, the prompt sits between two decode steps, so every ongoing
     stream waits ``T(decodes) + T(prompt)``. Chunked, each iteration runs one
-    chunk beside the decodes, so the gap is ``T(chunk + decodes)`` and the
-    prompt finishes after ``prompt / chunk`` iterations. Weight work only.
+    chunk beside the decodes. A partial final chunk pays its own compute and
+    weight-read cost. Weight work only.
     """
     requires = ()
     produces = ChunkedPrefillResult
@@ -321,7 +330,7 @@ class ChunkedPrefillModel(ForwardModel):
         Parameters
         ----------
         n_params : Quantity
-            Positive model parameter count in param.
+            Active parameters per token in param.
         sustained_rate : Quantity
             Positive declared sustained compute rate in FLOP/s.
         weight_read_time : Quantity
@@ -329,29 +338,30 @@ class ChunkedPrefillModel(ForwardModel):
         decodes : int
             Nonnegative active decode tokens per iteration.
         prompt_tokens : int
-            Positive prompt length, evenly divisible by chunk_tokens.
+            Positive prompt length in tokens.
         chunk_tokens : int
             Positive prefill chunk length in tokens.
 
         Returns
         -------
         ChunkedPrefillResult
-            Decode and prefill time quantities, complete chunk count, total
+            Decode and prefill times, longest iteration, chunk count, total
             chunked duration, and monolithic-to-chunked gap ratio.
             Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: T(n) = max(weight_read_time, ``2P*n`` / rate); chunks = prompt_tokens // chunk_tokens; done = chunks * T(chunk_tokens+decodes).
+        Equation: T(n) = max(weight_read_time, ``2P*n`` / rate).
+        Completion time sums T(chunk length + decodes) across the chunks.
 
-        Assumptions: Prompt tokens divide evenly into positive chunks; each iteration shares weight reads.
+        Assumptions: Each iteration shares weight reads across its prompt and decode tokens.
 
-        Excludes: Attention work, residual partial chunks, dispatch overhead, and scheduling variation.
+        Excludes: Attention work, dispatch overhead, and scheduling variation.
 
         References
         ----------
-        Derivation: T(n) = max(weight_read_time, ``2P*n`` / rate); chunks = prompt_tokens // chunk_tokens; done = chunks * T(chunk_tokens+decodes). This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: partition the prompt into consecutive chunks and apply the
+        weight-read floor to every iteration, including a partial final chunk.
 
         Examples
         --------
@@ -361,20 +371,27 @@ class ChunkedPrefillModel(ForwardModel):
         >>> ChunkedPrefillModel().solve(Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 ms'), 1, 16, 4).chunks == 4
         True
         """
+        validate_positive(prompt_tokens, "prompt_tokens")
+        validate_positive(chunk_tokens, "chunk_tokens")
+        validate_nonnegative(decodes, "decodes")
+
         def step(n):
             return calc_weight_only_step_time(n_params, n, sustained_rate, weight_read_time)
 
         t_decode, t_mono = step(decodes), step(prompt_tokens)
         gap = t_decode + t_mono
-        chunks = prompt_tokens // chunk_tokens
-        t_iter = step(chunk_tokens + decodes)
+        full_chunks, remainder = divmod(prompt_tokens, chunk_tokens)
+        t_iter = step(min(prompt_tokens, chunk_tokens) + decodes)
+        done = full_chunks * t_iter
+        if remainder:
+            done += step(remainder + decodes)
         return ChunkedPrefillResult(
             decode_step=t_decode,
             monolithic_prefill=t_mono,
             monolithic_gap=gap,
-            chunks=chunks,
+            chunks=full_chunks + bool(remainder),
             chunked_iteration=t_iter,
-            chunked_done=chunks * t_iter,
+            chunked_done=done,
             gap_ratio=_ratio(gap, t_iter),
         )
 
@@ -403,7 +420,7 @@ class PausedKvStateModel(ForwardModel):
         bytes_per_token : Quantity
             Positive bytes retained per token across all layers.
         n_params : Quantity
-            Positive model parameter count in param.
+            Active parameters per token in param.
         sustained_rate : Quantity
             Positive declared sustained compute rate in FLOP/s.
         link : Quantity
@@ -506,7 +523,8 @@ class KvBlockSharingModel(ForwardModel):
         output : int
             Nonnegative reserved output-token allowance.
         common : int
-            Nonnegative shared prefix shorter than total request length.
+            Common input tokens, leaving a nonempty private suffix including
+            any reserved output. Only complete prefix blocks are shared.
         block_tokens : int
             Positive allocation block length in tokens.
         generation : Quantity
@@ -542,12 +560,24 @@ class KvBlockSharingModel(ForwardModel):
         >>> KvBlockSharingModel().solve(Q_('1 KB'), Q_('1 GB'), 0.1, 16, 8, 4, 4, Q_('1 s'), Q_('1 s')).fit_shared >= 1
         True
         """
+        validate_positive(bytes_per_token, "bytes_per_token")
+        validate_positive(context, "context")
+        validate_nonnegative(output, "output")
+        if not 0 <= headroom < 1:
+            raise ValueError("headroom must be in [0, 1)")
+        if not 0 <= common <= context or common >= context + output:
+            raise ValueError("common must fit the input context and leave a private suffix")
+
+        unshared = calc_kv_block_count(context + output, block_tokens)
+        # The block containing the first private token belongs to each request,
+        # even when the preceding tokens in that block are identical.
+        common_blocks = common // block_tokens
+        private = unshared - common_blocks
         block_bytes = block_tokens * bytes_per_token
         usable_blocks = calc_kv_resident_fit((1 - headroom) * pool, block_bytes)
-        unshared = calc_kv_block_count(context + output, block_tokens)
-        common_blocks = calc_kv_block_count(common, block_tokens)
-        private = calc_kv_block_count(context + output - common, block_tokens)
         fit_unshared = usable_blocks // unshared
+        if fit_unshared < 1:
+            raise ValueError("pool after headroom must hold at least one full request")
         fit_shared = calc_shared_prefix_fit(usable_blocks, common_blocks, private)
         retained = generation + wait
         f = common_blocks / unshared
@@ -598,7 +628,7 @@ class KvResidencyArchetypeModel(ForwardModel):
         pool : Quantity
             Positive bytes available for KV state.
         n_params : Quantity
-            Positive model parameter count in param.
+            Active parameters per token in param.
         sustained_rate : Quantity
             Positive declared sustained compute rate in FLOP/s.
         link : Quantity

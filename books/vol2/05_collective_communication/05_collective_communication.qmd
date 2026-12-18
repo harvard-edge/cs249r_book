@@ -3,7 +3,7 @@ number-offset: [4]
 quiz: collective_communication_quizzes.json
 concepts: collective_communication_concepts.yml
 engine: jupyter
-notation-local: [\AllReduceMinimumBandwidthTime, \AllToAllExchangeTime, \BackwardPassTime, \BlockQuantizationScale, \ButterflyAllReduceTime, \CodecOverheadTime, \CollectiveCallStartupLatency, \CompressedGradientUpdate, \CompressedGradientUpdateElement, \CutCrossingDataVolume, \DestinationRankIndex, \DoubleTreeAllReduceTime, \ErrorFeedbackResidual, \ErrorFeedbackResidualElement, \ExpertIndex, \ExpertTokenCount, \FirstRingTraceElement, \FourthRingTraceElement, \GradientElementCount, \InjectionBandwidth, \LayerAllReduceTime, \LayerBackwardTime, \LayerExposedCommunicationTime, \LocalTokenCount, \MaxReceivedTokenCount, \OverlappedBackwardCommunicationTime, \OversubscriptionRatio, \ParameterServerCount, \PartnerBitIndex, \QuantizedGradient, \RandomRetainedElementCount, \RankContribution, \RankReductionResult, \ReceiveBandwidth, \ReconstructedGradient, \RingAllReduceBandwidthTime, \RingAllReduceStartupTime, \RingStepIndex, \SecondRingTraceElement, \SequentialBackwardCommunicationTime, \SplitMessageCount, \ThirdRingTraceElement, \TokenDispatchTime, \TopMagnitudeIndicator, \TorusFirstAxisChipCount, \TorusSecondAxisChipCount, \TorusThirdAxisChipCount, \TrainingStepCount, \TreeLikeAllReduceTime]
+notation-local: [\AllReduceMinimumBandwidthTime, \AllToAllExchangeTime, \BackwardPassTime, \BlockQuantizationScale, \ButterflyAllReduceTime, \CodecOverheadTime, \CollectiveCallStartupLatency, \CompressedGradientUpdate, \CompressedGradientUpdateElement, \CutCrossingDataVolume, \DestinationRankIndex, \DoubleTreeAllReduceTime, \ErrorFeedbackResidual, \ErrorFeedbackResidualElement, \ExpertIndex, \ExpertTokenCount, \FirstRingTraceElement, \FourthRingTraceElement, \GradientElementCount, \InjectionBandwidth, \LayerAllReduceTime, \LayerBackwardTime, \LayerExposedCommunicationTime, \LocalTokenCount, \MaxReceivedTokenCount, \OverlappedBackwardCommunicationTime, \OversubscriptionRatio, \ParameterServerCount, \PartnerBitIndex, \QuantizedGradient, \RandomRetainedElementCount, \RankContribution, \RankReductionResult, \ReceiveBandwidth, \ReconstructedGradient, \ReducedGradientSum, \RingAllReduceBandwidthTime, \RingAllReduceStartupTime, \RingStepIndex, \SecondRingTraceElement, \SequentialBackwardCommunicationTime, \SplitMessageCount, \ThirdRingTraceElement, \TokenDispatchTime, \TopMagnitudeIndicator, \TorusFirstAxisChipCount, \TorusSecondAxisChipCount, \TorusThirdAxisChipCount, \TrainingStepCount, \TreeLikeAllReduceTime]
 ---
 
 # Collective Communication {#sec-collective-communication}
@@ -100,26 +100,24 @@ from mlsysim.core.units import BYTES_FP16, GB, byte, param, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_math, fmt_memory, fmt_params, fmt_time
 
 class GradSyncSignificance:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Language.Llama2_70B
     beta = Systems.Fabrics.InfiniBand_NDR.bandwidth  # 50 GB/s per link (registry NDR)
     # Illustrative cluster size (scenario assumption; the bandwidth-only estimate
     # is per-worker and independent of this count, which only frames the example).
     cluster_size = 1000
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gradient = m.size_in_bytes(BYTES_FP16).to(GB)
     # Bandwidth-only ring AllReduce estimate: T ~ 2M / beta.
     ring_time = (2 * gradient / beta).to(second)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gradient.to(GB).magnitude - 140) < 1, "70B BF16 gradient should be ~140 GB")
     check(abs(ring_time.to(second).magnitude - 5.6) < 0.1, "Ring AllReduce time should be ~5.6 s")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
-    params_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
-    bytes_per_param_str = fmt(BYTES_FP16.to(byte).magnitude, precision=0, commas=False)
     gradient_top1_gb_str = fmt_memory(gradient * 0.01, unit=GB, precision=1, commas=False)
     gradient_2x_gb_str = fmt_memory(gradient * 2, unit=GB, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -145,7 +143,7 @@ For the initial gradient budget, consider a ring schedule: each worker passes te
 
 For standard synchronous data-parallel\index{Data parallelism!synchronous SGD} stochastic gradient descent (SGD), gradient synchronization supplies the shared gradient needed for one optimization trajectory. Replicas that apply different local gradients can diverge. To reproduce the intended global-batch update, they must also start from matching parameters and optimizer state, weight local contributions correctly, and apply the same update rule. The AllReduce primitive\index{AllReduce!convergence guarantee} provides the reduction; convergence follows from the optimization assumptions, not from communication alone. Floating-point reduction order can still change low-order bits.
 
-Delivering that shared gradient across replicas moves $2\Parameters$ bytes per data-parallel replica for a model with $\Parameters$ parameters when all gradients are communicated in BF16 (2 bytes per parameter); stored weight precision alone does not determine that choice. For the 70-billion-parameter model in the gradient synchronization definition, that complete logical gradient is `{python} GradSyncSignificance.gradient_gb_str`, and a ring moves nearly twice its input buffer size per rank.[^fn-ring-allreduce-origin] If a replica spans multiple ranks through model parallelism, each corresponding-shard group reduces its own portion rather than this full buffer.
+Delivering that shared gradient across replicas means reducing a $2\Parameters$-byte buffer per data-parallel replica for a model with $\Parameters$ parameters when all gradients are communicated in BF16 (2 bytes per parameter); stored weight precision alone does not determine that choice. For the 70-billion-parameter model in the gradient synchronization definition, that complete logical gradient is `{python} GradSyncSignificance.gradient_gb_str`, and a ring moves nearly twice its input buffer size per rank.[^fn-ring-allreduce-origin] If a replica spans multiple ranks through model parallelism, each corresponding-shard group reduces its own portion rather than this full buffer.
 
 Because every bandwidth term in this chapter scales linearly with payload size, the worked derivations use this compact 70B gradient (or the chapter's reference gradient buffer first priced in the energy estimate of @sec-communication-collective-operations-physics-data-movement) and vary rank count to isolate how each schedule scales. @Sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 then prices the full 175B-parameter running instance of Archetype A (GPT-4/Llama-3) on this book's reference cluster.
 
@@ -351,41 +349,44 @@ Collective communication also pays an energy price for every bit moved across th
 #| echo: false
 #| label: collective-ring-energy
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING ALLREDUCE TRANSFER ENERGY (LEGO)
+# │ RING ALLREDUCE TRANSFER ENERGY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: paragraph below (energy of one large-ring reduction).
-# │ Goal: Price one ring AllReduce in joules from the registry per-bit cost.
-# │ How: bytes sent = N × 2(N−1)/N × M; energy = bits × E_bit, with
-# │      E_bit = Systems.NetworkEnergy.InfiniBandEnergyPerBit (midpoint of a
-# │      20–50 pJ/bit switched-network envelope) and M the chapter's 1 GB buffer.
+# │ Context: @sec-communication-collective-operations-physics-data-movement (the
+# │          paragraph after this cell: energy of one large-ring reduction).
+# │ Goal:    Price one ring AllReduce in joules from the registry per-bit cost.
+# │ Show:    The ring size, the 1 GB payload, the energy per bit, and the total
+# │          transfer energy in kilojoules.
+# │ How:     bytes sent = N × 2(N−1)/N × M; energy = bits × E_bit, with E_bit =
+# │          Systems.NetworkEnergy.InfiniBandEnergyPerBit (midpoint of a 20–50
+# │          pJ/bit switched-network envelope) and M the chapter's 1 GB buffer.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import ReferenceStats, Systems
 from mlsysim.core.units import GB, bit, kJ, pJ
 from mlsysim.fmt import check, fmt, fmt_energy, fmt_energy_per_bit, fmt_memory
 
 class RingReductionEnergy:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ranks = 10_000  # scenario assumption: illustrative fleet-scale ring
     payload = ReferenceStats.CollectiveCommunicationProfile.GradientBuffer
     energy_per_bit = Systems.NetworkEnergy.InfiniBandEnergyPerBit
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bytes_sent = n_ranks * 2 * (n_ranks - 1) / n_ranks * payload
     energy = (bytes_sent * energy_per_bit).to(kJ)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3 < energy.to(kJ).magnitude < 10, f"Ring energy {energy} outside the kilojoule scale the prose describes")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     payload_str = fmt_memory(payload, unit=GB, precision=0, commas=False)
     energy_per_bit_str = fmt_energy_per_bit(energy_per_bit, unit=pJ / bit, precision=0)
     energy_kj_str = fmt_energy(energy, unit=kJ, precision=1, commas=False)
 ```
 
-Pricing that fabric-path energy on a concrete transfer establishes the chapter's `{python} RingReductionEnergy.payload_str` reference gradient buffer, which is far smaller than a full model gradient but large enough that per-byte transfer, not per-message startup, governs its cost. Reducing that buffer around an illustrative `{python} RingReductionEnergy.n_ranks_str`-rank ring sends approximately twice the payload from every rank. At a fabric-path transfer cost of `{python} RingReductionEnergy.energy_per_bit_str`, a representative midpoint of the range typical of switched fabrics rather than a measurement of any particular one, the reduction consumes about `{python} RingReductionEnergy.energy_kj_str` summed over all the ranks, paid again at every synchronous step.
+Pricing that fabric-path energy on a concrete transfer establishes the chapter's `{python} RingReductionEnergy.payload_str` reference gradient buffer, which is far smaller than a full model gradient but large enough that its per-byte transfer, not per-message startup, sets its energy. Reducing that buffer around an illustrative `{python} RingReductionEnergy.n_ranks_str`-rank ring sends approximately twice the payload from every rank. At a fabric-path transfer cost of `{python} RingReductionEnergy.energy_per_bit_str`, a representative midpoint of the range typical of switched fabrics rather than a measurement of any particular one, the reduction consumes about `{python} RingReductionEnergy.energy_kj_str` summed over all the ranks, paid again at every synchronous step.
 
-Across any collective schedule, communication energy is the bytes an algorithm sends multiplied by the energy per bit of every boundary those bytes cross. A byte that leaves the package or the node crosses boundaries an on-chip operand does not, which can raise its energy by orders of magnitude. An algorithm that moves fewer bytes, or a placement that keeps more of them inside the node, therefore saves energy as directly as it saves time.
+To estimate communication energy, count the bits transferred across each boundary, multiply by that boundary’s energy per bit, and sum over boundaries. Convert traffic reported in bytes to bits before multiplying. A byte that leaves the package or the node crosses boundaries an on-chip operand does not, which can raise its energy by orders of magnitude. An algorithm that moves fewer bytes, or a placement that keeps more of them inside the node, therefore saves energy as directly as it saves time.
 
 The share of the step's total energy that communication represents must be measured at the same accounting boundary as the compute it accompanies. The fabric-path figure charges the serializers, transceivers, and switches between two endpoints. A whole-system estimate that also charges endpoint memory reads, host software, and idle network power assigns each byte crossing the network a much larger cost, so two per-byte figures can be compared only after their boundaries match.
 
@@ -395,33 +396,34 @@ The share of the step's total energy that communication represents must be measu
 
 ```{python}
 #| echo: false
-from mlsysim import *
-from mlsysim.core.units import *
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ALLREDUCE COST—70B MODEL NAPKIN MATH
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "AllReduce Cost for a 70B Model" .callout-notebook
-# │
-# │ Goal: Compute Ring AllReduce latency for a 70B-parameter model across 64
-# │       GPUs on 400 Gbps InfiniBand NDR to show that gradient sync dominates
-# │       step time at scale.
-# │ Show: ring_total_ms ≈ 5,513 ms—inline inside notebook callout steps.
-# │ How: Use the alpha-beta ring AllReduce model with bare arithmetic (no pint)
-# │      because this is a step-by-step pedagogical trace.
-# │
+# │ Context: @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce
+# │          (the "AllReduce Cost for a 70B Model" .callout-notebook).
+# │ Goal:    Compute Ring AllReduce latency for a 70B-parameter model across 64
+# │          GPUs on 400 Gbps InfiniBand NDR to show that gradient sync
+# │          dominates step time at scale.
+# │ Show:    ring_total_ms ≈ 5,513 ms, inline inside the notebook callout steps,
+# │          with the bandwidth and latency terms, the gradient size, and the
+# │          GPU-hours saved by halving the AllReduce over a run.
+# │ How:     Use the alpha-beta ring AllReduce model
+# │          (Scenarios.Llama2_70BGradientRing64Ndr) with bare arithmetic (no
+# │          pint) because this is a step-by-step pedagogical trace.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_params, fmt_ratio, fmt_time
 from mlsysim.core.units import GB, byte, microsecond, ms, param, second
 
-# ┌── LEGO ───────────────────────────────────────────────
 class AllReduceCost:
     """
     Namespace for AllReduce communication cost calculation for Llama-class model.
     Scenario: 64 GPUs connected by 400 Gbps NDR InfiniBand.
     """
 
-    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Models, Hardware, Scenarios, Systems
 
     scenario = Scenarios.Llama2_70BGradientRing64Ndr  # 70B BF16 gradient on 64 GPUs, NDR alpha and beta
@@ -430,7 +432,7 @@ class AllReduceCost:
     ib_bw = Systems.Fabrics.InfiniBand_NDR
     alpha = scenario.alpha
 
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Gradient size (BF16 = 2 bytes/param)
     bf16_bytes_per_param = int(BYTES_FP16.to(byte).magnitude)
     gradient_qty = scenario.message
@@ -447,11 +449,11 @@ class AllReduceCost:
     halved_saving = scenario.saved_time(n_gpus)
     halved_saving_gpu_hours = scenario.saved_device_hours(n_gpus)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_total > 5000 * ms, f"AllReduce ({ring_total.to(ms).magnitude:.0f}ms) should be significant (>5s) for 70B BF16 model.")
     check(4000 < halved_saving_gpu_hours < 6000, f"Halved-AllReduce saving = {halved_saving_gpu_hours:.0f} GPU-hours, expected ~5,000")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_size_gb_str = fmt_memory(gradient_qty, unit=GB, precision=0, commas=False)
     ring_bw_time_ms_str = fmt_time(ring_bw_time, ms, precision=1, commas=True)
     ring_lat_time_ms_str = fmt_time(ring_lat_time, ms, precision=1, commas=False)
@@ -846,7 +848,7 @@ The cost column previews the algorithms derived in @sec-communication-collective
 
 : **The Six Collective Primitives**: What each primitive computes, its primary use, and its communication cost, ordered from root-centered patterns (Broadcast, Reduce) to the fully destination-specific AllToAll. The order describes routing, not cost. {#tbl-collective-primitives tbl-colwidths="[14,30,27,29]"}
 
-Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}. The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020]. Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching determine peak memory. That memory saving is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69; the communication it adds is priced in @sec-communication-fsdp-patterns.
+Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}. The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020]. Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. From the collective runtime's standpoint, an on-demand AllGather sits on the critical path while its latency-versus-bandwidth regime still depends on chunk size, group size, and topology.
 
 The same AllGather/ReduceScatter pair also appears in sequence parallelism, which splits activations along the sequence dimension. There an AllGather reconstructs the activation view needed for a local operation, and a later ReduceScatter redistributes the result along that dimension. A primitive's semantics stay fixed even when the tensor dimension being sharded changes, so every schedule developed for the pair applies to both uses.
 
@@ -854,25 +856,7 @@ Beyond defining data-movement dependencies, collective operations carry explicit
 
 Reduction order introduces a second, numerical contract. Floating-point addition is not associative, so ring, tree, and switch-assisted reductions (in which network switches do the adding, developed in @sec-communication-sharp) may accumulate the same values in different orders and produce different low-order bits [@goldberg1991]. A correct AllReduce therefore guarantees the specified reduction over all contributions, not bitwise identity across algorithms, rank counts, or hardware. Reproducibility-sensitive workloads must fix the algorithm and process-group configuration or use a reproducible accumulation\index{Numerical reproducibility!reduction order} scheme; ordinary training should treat small order-dependent differences as numerical behavior while still checking for larger rank disagreement.
 
-AllToAll scales differently from AllReduce with cluster size, and @sec-communication-alltoall develops the bound that governs it. With the six contracts defined, every row of @tbl-parallelism-communication-mapping now names a primitive whose output and traffic pattern are precise. The sharded data-parallel row repays closer study, because sharding changes how often those primitives run rather than which ones run.
-
-### FSDP communication patterns {#sec-communication-fsdp-patterns}
-
-Sharding every parameter, gradient, and optimizer-state tensor across $\DeviceCount$ data-parallel ranks saves memory, but it replaces one end-of-step reduction with a stream of collective calls inside the forward and backward passes. Under fully sharded data parallelism [@rajbhandari2020], each rank holds only $1/\DeviceCount$ of a layer's weights. It must call AllGather before the layer's forward pass to assemble the full weights. After the backward pass, it calls ReduceScatter to leave each rank the gradient for its own shard, and then frees the temporary full weights.
-
-Trading resident memory for on-demand assembly multiplies the collective call count\index{FSDP!memory trade-off}. With one communication group per layer, a schedule that holds each layer's gathered weights until its backward pass finishes issues $2\LayerCount$ collective calls per step (one forward AllGather and one backward ReduceScatter per layer) where data parallelism can reduce its whole gradient in one AllReduce. To keep peak parameter memory down, full-resharding FSDP instead frees the full weights right after each layer's forward pass and runs a second AllGather before that layer's backward pass, raising the count to about $3\LayerCount$ calls per step.
-
-Total byte volume changes far less than that call count. Because each AllGather and ReduceScatter over a large group moves nearly $\CollectiveTensorSize$ bytes per rank across all layers combined, where $\CollectiveTensorSize$ is the model-sized payload without optimizer state, the $2\LayerCount$-call schedule sends roughly the AllReduce's $2\CollectiveTensorSize$ per rank and the resharded $3\LayerCount$-call schedule sends about $3\CollectiveTensorSize$ ($1.5\times$) when parameters and gradients travel at the same width. Different parameter and reduction datatypes shift that ratio.
-
-The higher call count carries its own price, because every call pays a startup cost. Denoting the effective per-call startup cost across a collective's schedule rounds by $\CollectiveCallStartupLatency$ (decomposed round by round in @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e), this overhead contributes approximately $2\LayerCount\CollectiveCallStartupLatency$ per step before overlap, or $3\LayerCount\CollectiveCallStartupLatency$ with resharding. FSDP is therefore more sensitive to $\CollectiveCallStartupLatency$ than a single whole-gradient reduction even though its bytes barely change. The counts describe one grouping policy, since FSDP units need not coincide with layers and data parallelism can also split its reduction into several calls to enable overlap. FSDP implementations mitigate the startup cost through prefetching\index{Prefetching} and communication-stream pipelining (issuing collectives on a stream separate from computation), but the relevant $\CollectiveCallStartupLatency$ must come from a matched collective benchmark rather than a wire-latency specification, following the calibration discipline in @sec-communication-nccl-reality.
-
-::: {.column-margin .margin-pointer}
-↪ The ZeRO stages and the reshard-after-forward FSDP schedule, with the memory each saves and the communication each adds, are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
-:::
-
-Selecting the right collective algorithm at each invocation requires distinguishing transfer cost from dependency exposure. An FSDP AllGather sits on the critical path\index{FSDP!AllGather latency sensitivity}, because a layer cannot compute until its full parameters arrive. Its transfer can nevertheless be bandwidth-bound when the parameter tensor is large. Prefetching can hide part of that gather, while a ReduceScatter can overlap with the remaining backward computation under the overlap limits developed in @sec-communication-overlap. Neither dependency alone selects Ring or Tree, whose size-dependent trade-offs are derived in @sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545; message size, group size, topology, and the available overlap window jointly determine the useful schedule.
-
-The primitives specify what must be communicated, and sharding shows how often a training step invokes them. Choosing a schedule for each invocation first requires a price for every round of an exchange.
+AllToAll scales differently from AllReduce with cluster size, and @sec-communication-alltoall develops the bound that governs it. With the six contracts defined, every row of @tbl-parallelism-communication-mapping now names a primitive whose output and traffic pattern are precise; how sharded data parallelism schedules those calls across layers is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. Choosing a collective schedule for each invocation first requires a price for every round of an exchange.
 
 ## Pricing Collectives by Rounds and Chunks {#sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}
 
@@ -894,38 +878,43 @@ For collectives, the parameters must describe the effective path. Latency ($\Mes
 #| echo: false
 #| label: collective-message-fusion
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MESSAGE FUSION ON NDR (LEGO)
+# │ MESSAGE FUSION ON NDR
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "The crossover explains two recurring optimizations" paragraph.
-# │ Goal: Price 100 separate small messages vs. one fused message on NDR.
-# │ How: n* = alpha·beta with alpha = Systems.SwitchFabric.AlphaNdr (the
-# │      chapter's canonical NDR alpha) and beta = InfiniBand_NDR bandwidth;
-# │      T_sep = k·alpha (bandwidth term negligible); T_fused = alpha + k·n/beta.
+# │ Context: @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e
+# │          (the "crossover explains two recurring optimizations" paragraph).
+# │ Goal:    Price 100 separate small messages vs. one fused message on NDR.
+# │ Show:    The NDR alpha and bandwidth, the crossover size n*, the small and
+# │          fused message sizes, the separate and fused times, and the fusion
+# │          speedup.
+# │ How:     n* = alpha·beta with alpha = Systems.SwitchFabric.AlphaNdr (the
+# │          chapter's canonical NDR alpha) and beta = InfiniBand_NDR bandwidth;
+# │          T_sep = k·alpha (bandwidth term negligible); T_fused = alpha +
+# │          k·n/beta.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class MessageFusion:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RoutingMessageFusionNdr  # 100 routing messages of 4 KB on NDR
     alpha = scenario.alpha
     beta = scenario.bandwidth
     small_msg = scenario.message  # MoE routing message
     n_msgs = scenario.count  # messages fused into one
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_star = scenario.crossover.to(KB)
     fused_msg = scenario.fused_message
     t_separate = scenario.separate_time.to(microsecond)
     t_fused = scenario.fused_time.to(microsecond)
     speedup = scenario.speedup
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(small_msg < n_star / 10, "Routing message must sit far below n*")
     check(fused_msg > n_star, "Fused message should cross into the bandwidth-bound regime")
     check(n_msgs == 100, "Prose math writes the separate-message cost as 100α")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     n_star_kb_str = fmt_memory(n_star, unit=KB, precision=0, commas=False)
@@ -937,7 +926,7 @@ class MessageFusion:
     speedup_mult_str = fmt_multiple(round(speedup), precision=0, commas=False)
 ```
 
-The crossover explains two recurring optimizations. For InfiniBand NDR at $\MessageStartupLatency\approx$ `{python} MessageFusion.alpha_us_str` and $\LinkBandwidth\approx$ `{python} MessageFusion.beta_gb_per_s_str`, the knee sits at $\LatencyBandwidthCrossoverSize \approx$ `{python} MessageFusion.n_star_kb_str`, the value @sec-network-fabrics-performance-model computed for a single transfer. A `{python} MessageFusion.small_msg_kb_str` token-routing message is far below $\LatencyBandwidthCrossoverSize$, so the startup cost dominates. If `{python} MessageFusion.n_msgs_str` ready messages have compatible destinations and can share one transfer, fusing them into a `{python} MessageFusion.fused_msg_kb_str` message\index{Message fusion!startup latency amortization} reduces the modeled cost from approximately $100\MessageStartupLatency=$ `{python} MessageFusion.t_separate_us_str` to $\MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth\approx$ `{python} MessageFusion.t_fused_us_str`. That reduction represents roughly a `{python} MessageFusion.speedup_mult_str` improvement before packing costs. More generally, $\SplitMessageCount$ serialized messages of size $\PointToPointMessageSize/\SplitMessageCount$ can cost up to $\SplitMessageCount\times$ as much as one message of size $\PointToPointMessageSize$ when $\PointToPointMessageSize/\SplitMessageCount\ll \LatencyBandwidthCrossoverSize$. Fusion is the first optimization, and it motivates framework gradient buckets and destination-aware token coalescing.
+The crossover explains two recurring optimizations. For InfiniBand NDR at $\MessageStartupLatency\approx$ `{python} MessageFusion.alpha_us_str` and $\LinkBandwidth\approx$ `{python} MessageFusion.beta_gb_per_s_str`, the knee sits at $\LatencyBandwidthCrossoverSize \approx$ `{python} MessageFusion.n_star_kb_str`, the value @sec-network-fabrics-performance-model computed for a single transfer. A `{python} MessageFusion.small_msg_kb_str` token-routing message is far below $\LatencyBandwidthCrossoverSize$, so the startup cost dominates. For `{python} MessageFusion.n_msgs_str` ready messages sent serially to one destination, startup alone costs $100\MessageStartupLatency=$ `{python} MessageFusion.t_separate_us_str`. Fusing them into a `{python} MessageFusion.fused_msg_kb_str` message\index{Message fusion!startup latency amortization} brings the cost including payload transfer to $\MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth\approx$ `{python} MessageFusion.t_fused_us_str`. The estimated `{python} MessageFusion.speedup_mult_str` speedup ignores packing costs and slightly understates the savings by omitting payload transfer time from the separate sends. More generally, $\SplitMessageCount$ serialized messages of size $\PointToPointMessageSize/\SplitMessageCount$ can cost up to $\SplitMessageCount\times$ as much as one message of size $\PointToPointMessageSize$ when $\PointToPointMessageSize/\SplitMessageCount\ll \LatencyBandwidthCrossoverSize$. Fusion is the first optimization, and it motivates framework gradient buckets and destination-aware token coalescing.
 
 Compression is the second, and the crossover tells where it pays. A `{python} GradSyncSignificance.gradient_gb_str` gradient tensor sits far above $\LatencyBandwidthCrossoverSize$, so shrinking its bytes shrinks the dominant $\PointToPointMessageSize/\LinkBandwidth$ term directly, provided encoding and aggregation costs are counted. Even keeping only the largest 1 percent of values (Top-k sparsification, developed in @sec-communication-collective-operations-collective-operations-gradient-compression-7a5c) leaves `{python} GradSyncSignificance.gradient_top1_gb_str` of values before their indices are added, still far above $\LatencyBandwidthCrossoverSize$, so the saving remains a byte saving. Compressing a `{python} MessageFusion.small_msg_kb_str` token-routing message, by contrast, offers little, because its unchanged $\MessageStartupLatency$ term already dominates.
 
@@ -972,7 +961,7 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_qty_range, fmt_time
 
 class InterconnectAlphaBeta:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Effective collective-launch alpha ranges: the registered teaching set
     # (the SwitchFabric effective-alpha Low/High pairs), shared with App D and App G
     nvlink_alpha_lo, nvlink_alpha_hi = Systems.SwitchFabric.EffectiveAlphaNvlinkLow, Systems.SwitchFabric.EffectiveAlphaNvlinkHigh
@@ -991,7 +980,7 @@ class InterconnectAlphaBeta:
     pcie_bw = scenario.bandwidths["PCIe Gen5"]
     roce_bw = scenario.bandwidths["RoCE"]
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Crossover at the alpha midpoint of each range: n* = alpha * beta
     _nstar = scenario.result.crossovers
     nvlink_nstar = _nstar["NVLink"]
@@ -1003,12 +992,12 @@ class InterconnectAlphaBeta:
     pcie_nstar = _nstar["PCIe Gen5"]
     roce_nstar = _nstar["RoCE"]
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nvlink_nstar > 500 * KB, "NVLink crossover should be several hundred KB — intra-node stays latency-bound up to large messages")
     check(ndr_alpha_lo <= ndr_alpha_anchor <= ndr_alpha_hi, "Registry NDR alpha must fall inside the tabulated NDR range")
     check(max(ndr_nstar, hdr_nstar, roce_nstar) < 100 * KB, "Prose: inter-node fabrics cross over below roughly 100 KB")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
     ndr_alpha_range_str = fmt_qty_range(ndr_alpha_lo, ndr_alpha_hi, microsecond, precision=0, commas=False)
     ndr_alpha_anchor_us_str = fmt_time(ndr_alpha_anchor, microsecond, precision=1, commas=False)
@@ -1043,24 +1032,38 @@ The NVLink and NDR rows show the roughly ninefold per-direction cliff of @sec-co
 ```{python}
 #| echo: false
 #| label: critical-msg-size-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CRITICAL MESSAGE SIZE ON NDR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e
+# │          (the critical message size derivation).
+# │ Goal:    Derive the NDR crossover message size n* = alpha · beta at which
+# │          bandwidth time equals startup latency.
+# │ Show:    The NDR alpha and bandwidth, their scientific-notation operands,
+# │          and n* in kilobytes.
+# │ How:     Read the NDR row of Scenarios.CriticalSizeByInterconnect (registry
+# │          IB NDR bandwidth, the chapter's canonical NDR alpha).
+# │ Note:    Guards cross-check n* against MessageFusion and
+# │          InterconnectAlphaBeta, defined in earlier cells.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_math, fmt_memory, fmt_time, sci_latex
 from mlsysim.core.units import GB, KB, microsecond, second
 from mlsysim import Scenarios
 
 class CriticalMsgSize:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # IB NDR bandwidth from the registry (400 Gbps = 50 GB/s); alpha is the
     # chapter's canonical effective NDR launch latency (Systems.SwitchFabric.AlphaNdr).
     scenario = Scenarios.CriticalSizeByInterconnect  # the NDR row of the interconnect table
     beta = scenario.bandwidths["NDR"]
     alpha = scenario.alphas["NDR"]
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_star = scenario.result.crossovers["NDR"].to(KB)
     n_star_kb = round(n_star.to(KB).magnitude)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_star_kb == round(MessageFusion.n_star.to(KB).magnitude), "n* must match the crossover paragraph")
     check(n_star == InterconnectAlphaBeta.ndr_nstar.to(KB), "n* must match the NDR row of the interconnect table")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     n_star_kb_str = fmt_memory(n_star, unit=KB, precision=0, commas=False)
@@ -1074,7 +1077,7 @@ class CriticalMsgSize:
 #| echo: false
 #| label: chunk-regime-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PER-CHUNK REGIME OF ONE DDP BUCKET (LEGO)
+# │ PER-CHUNK REGIME OF ONE DDP BUCKET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "The critical message size" .callout-notebook.
 # │
@@ -1092,14 +1095,14 @@ from mlsysim.core.units import KB, MB, ms, second
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_time
 
 class ChunkRegime:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.DdpBucketRingNdr  # one 25 MB DDP bucket on NDR (canonical alpha and beta)
     bucket = scenario.message  # DDP's common bucket reference size (bucket-fusion section)
     n_small, n_large = scenario.group_sizes  # the 64-GPU worked examples; the 1,024-GPU reference cluster
     alpha = scenario.alpha
     beta = scenario.bandwidth
     n_star = CriticalMsgSize.n_star
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     chunk_small = _r.chunk[n_small].to(KB)
     chunk_large = _r.chunk[n_large].to(KB)
@@ -1107,12 +1110,12 @@ class ChunkRegime:
     ring_large = _r.ring_time[n_large].to(ms)
     bytes_small = _r.ring_byte_time[n_small].to(ms)
     bytes_large = _r.ring_byte_time[n_large].to(ms)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(chunk_small > n_star, "64-rank chunk should sit above n*")
     check(chunk_large < n_star, "1,024-rank chunk should sit below n*")
     check(ring_large > 3 * ring_small, "Large-group ring should be several times slower for the same bucket")
     check(abs((bytes_large / bytes_small).to_base_units().magnitude - 1) < 0.05, "Byte term should barely change with N")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
     n_large_str = fmt(n_large, precision=0, commas=True)
@@ -1183,17 +1186,17 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_multiple
 
 class StarRingByteRatio:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # star and ring on the same buffer and ports
     n_workers = scenario.group_sizes[-1]  # 1,024-GPU reference cluster
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Server carries N x M bytes each way; each ring rank sends 2 (N-1)/N x M.
     _r = scenario.result
     ratio = (_r.star_byte_time[n_workers] / _r.ring_byte_time[n_workers]).to_base_units().magnitude
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_workers == 1024, f"Reference cluster should be 1,024 GPUs, got {n_workers}")
     check(abs(ratio - n_workers / 2) / (n_workers / 2) < 0.01, f"Star/ring ratio {ratio:.1f} should be about N/2")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_workers_str = fmt(n_workers, precision=0, commas=True)
     # Shown to the nearest hundred ("roughly" in the prose).
     ratio_mult_str = fmt_multiple(round(ratio, -2), precision=0, commas=False)
@@ -1227,38 +1230,40 @@ $$\AllReduceMinimumBandwidthTime= \frac{2(\DeviceCount-1)}{\DeviceCount} \cdot \
 #| echo: false
 #| label: ring-tree-byte-gap-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING VS. TREE BYTE-TERM GAP—64 GPUs, 1 GB GRADIENT
+# │ RING VS. TREE BYTE-TERM GAP—64 GPUS, 1 GB GRADIENT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-communication-bandwidth-lower-bound closing sentence.
-# │
-# │ Goal: Show that the byte-term gap between a bandwidth-optimal ring and the
-# │       simple full-message tree model is hundreds of milliseconds per step,
-# │       not a few milliseconds, and that it accumulates to hours per run.
-# │ Show: ring ~39 ms; tree ~240 ms; gap ~200 ms; ~5.6 h over 100,000 steps.
-# │ How: Bandwidth terms only (alpha = 0) from the shared ring/tree formulas.
-# │
+# │ Context: @sec-communication-bandwidth-lower-bound closing sentence;
+# │          @sec-communication-collective-operations-tree-allreduce
+# │          (tree-to-ring byte-time ratio).
+# │ Goal:    Show that the byte-term gap between a bandwidth-optimal ring and
+# │          the simple full-message tree model is hundreds of milliseconds per
+# │          step, not a few milliseconds, and that it accumulates to hours per
+# │          run.
+# │ Show:    ring ~39 ms; tree ~240 ms; gap ~200 ms; ~5.6 h over 100,000 steps.
+# │ How:     Bandwidth terms only (alpha = 0) from the shared ring/tree formulas
+# │          (Scenarios.GradientBufferAllReduceNdr).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, ms, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class RingTreeByteGap:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # the 1 GB buffer on NDR ports
     n_gpus = scenario.group_sizes[1]  # the 64-GPU cluster
     gradient = scenario.message  # chapter's 1 GB gradient buffer
     beta = scenario.bandwidth  # 50 GB/s per port
     run_steps = scenario.run_steps  # steps in one training run
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     ring_bw = _r.ring_byte_time[n_gpus].to(ms)
     tree_bw = _r.tree_byte_time[n_gpus].to(ms)
     gap = (tree_bw - ring_bw).to(ms)
     gap_run_hours = (gap * run_steps).to("hour").magnitude
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ring_bw.to(ms).magnitude - 39.4) < 0.5, f"Ring byte term = {ring_bw.to(ms).magnitude:.1f} ms, expected ~39 ms")
     check(abs(tree_bw.to(ms).magnitude - 240) < 1, f"Tree byte term = {tree_bw.to(ms).magnitude:.1f} ms, expected ~240 ms")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0, commas=False)
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -1289,16 +1294,16 @@ The algorithm splits the vector of size $\CollectivePayloadSize$ into $\DeviceCo
 \caption{Ring AllReduce}
 \begin{algorithmic}
 \Require $\DeviceCount$ ranks in a logical ring; each rank $\RankIndex$ starts with tensor $\LocalGradient_{\RankIndex}$ of $\CollectivePayloadSize$ bytes, split into $\DeviceCount$ chunks
-\Ensure every rank holds $\LocalGradient = \sum_{\RankIndex=0}^{\DeviceCount-1} \LocalGradient_{\RankIndex}$
+\Ensure every rank holds $\ReducedGradientSum = \sum_{\RankIndex=0}^{\DeviceCount-1} \LocalGradient_{\RankIndex}$
 \State assign the ring order $0\to 1\to\dots\to \DeviceCount{-}1\to 0$
 \For{$\DeviceCount-1$ ReduceScatter steps}
     \State each rank sends one chunk (or partial sum) right, receives one from the left, and adds it into the matching local sum
 \EndFor
-\State each rank now owns one fully reduced chunk of $\LocalGradient$
+\State each rank now owns one fully reduced chunk of $\ReducedGradientSum$
 \For{$\DeviceCount-1$ AllGather steps}
     \State each rank forwards a reduced chunk around the ring and stores the chunks it receives
 \EndFor
-\State \Return the complete reduced tensor $\LocalGradient$, held on every rank
+\State \Return the complete reduced tensor $\ReducedGradientSum$, held on every rank
 \end{algorithmic}
 \end{algorithm}
 ```
@@ -1473,6 +1478,19 @@ Logical ring edges may share physical links, and startup, local reduction, or co
 ```{python}
 #| echo: false
 #| label: ring-trace-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING ALLREDUCE FOUR-GPU TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce
+# │          (@tbl-ring-allreduce-trace and the step-count prose after it).
+# │ Goal:    Trace a four-GPU ring AllReduce step by step so every table cell
+# │          comes from the same recurrence.
+# │ Show:    The chunk each GPU receives and holds at every scatter-reduce and
+# │          AllGather step, the element-wise sum, and the step counts.
+# │ How:     Run Scenarios.RingTraceFourGpu (four GPUs, one four-element vector
+# │          each) through its RingTraceModel result and label each trace cell
+# │          with its chunk name.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import MarkdownStr, check, fmt
 
@@ -1481,14 +1499,14 @@ def _trace_cells(rows, names):
     return [[f"{names[c]}: {v}" for c, v in row] for row in rows]
 
 class RingTrace:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RingTraceFourGpu  # four GPUs, one four-element vector each
     # Local vectors [a_i, b_i, c_i, d_i] on GPUs 0..3 (worked-example inputs).
     vectors = scenario.vectors
     N = scenario.n_devices
     M = len(vectors[0])
     chunk_names = ["a", "b", "c", "d"]
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Each cell: the chunk a GPU receives and the value it now holds (RingTraceModel).
     _t = scenario.result
     total_steps = _t.steps
@@ -1499,14 +1517,14 @@ class RingTrace:
     totals = _t.totals
     ag_cells = _trace_cells(_t.all_gather, chunk_names)
     ag_held = _t.held
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_steps == 6, f"steps = {total_steps}, expected 6")
     check(elem_per_step == 1, f"elem/step = {elem_per_step}, expected 1")
     check(totals == [10, 26, 18, 34], f"element-wise sum = {totals}")
     check(sorted(val for _, val in owned) == sorted(totals), "each GPU should own one fully reduced chunk")
     check(len(sr_cells) + len(ag_cells) == total_steps, "trace rows should cover all 2(N-1) steps")
     check(ag_held == [set(range(N))] * N, "AllGather should leave every GPU holding every chunk")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sr1_g0_str, sr1_g1_str, sr1_g2_str, sr1_g3_str = [MarkdownStr(c) for c in sr_cells[0]]
     sr2_g0_str, sr2_g1_str, sr2_g2_str, sr2_g3_str = [MarkdownStr(c) for c in sr_cells[1]]
     sr3_g0_str, sr3_g1_str, sr3_g2_str, sr3_g3_str = [MarkdownStr(c) for c in sr_cells[2]]
@@ -1515,10 +1533,7 @@ class RingTrace:
     ag3_g0_str, ag3_g1_str, ag3_g2_str, ag3_g3_str = [MarkdownStr(c) for c in ag_cells[2]]
     sum_vec_str = MarkdownStr("[" + ", ".join(str(t) for t in totals) + "]")
     steps_str = fmt(total_steps, precision=0, commas=False)
-    elem_str = fmt(elem_per_step, precision=0, commas=False)
-    total_str = fmt(total_per_gpu, precision=0, commas=False)
     n_gpus_str = fmt(N, precision=0, commas=False)
-    vec_len_str = fmt(M, precision=0, commas=False)
 ```
 
 ::: {#exmp-collective-communication-ring-allreduce-step-by-step-trace-4-gpus .callout-example title="Ring AllReduce: Two-phase example (4 GPUs)"}
@@ -1568,13 +1583,13 @@ from mlsysim.fmt import check, fmt
 from mlsysim.physics import calc_ring_allreduce_latency_steps
 
 class RingRoundScale:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_ranks = 10_000  # scenario assumption: a group well beyond the reference cluster
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     steps = calc_ring_allreduce_latency_steps(n_ranks)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(steps == 2 * (n_ranks - 1), f"Ring rounds = {steps}, expected 2(N-1)")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     steps_str = fmt(steps, precision=0, commas=True)
 ```
@@ -1657,12 +1672,12 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple
 
 class TreeRoundCounts:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # round counts at 8, 64, and 1,024 ranks
     # One node's tensor-parallel group; the 64-GPU cluster of the lower-bound
     # section; the 1,024-GPU reference cluster.
     n_small, n_mid, n_large = scenario.group_sizes
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = scenario.result
     ring_rounds_large = _r.ring_rounds[n_large]
     tree_rounds_large = _r.tree_rounds[n_large]
@@ -1671,13 +1686,13 @@ class TreeRoundCounts:
     ring_rounds_small = _r.ring_rounds[n_small]
     tree_rounds_small = _r.tree_rounds[n_small]
     byte_ratio_small = tree_rounds_small / _r.ring_factor[n_small]
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_large == 1024, f"Reference cluster should be 1,024 GPUs, got {n_large}")
     for _n in (n_large, n_mid, n_small):
         check(2 ** int(math.log2(_n)) == _n, f"Tree model assumes a power-of-two group, got {_n}")
     check(round_ratio > 50, f"Tree should save well over an order of magnitude in rounds, got {round_ratio:.1f}")
     check(byte_ratio_small > 1, "Tree's full-message byte term should exceed ring's")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_large_str = fmt(n_large, precision=0, commas=True)
     ring_rounds_large_str = fmt(ring_rounds_large, precision=0, commas=True)
     tree_rounds_large_str = fmt(tree_rounds_large, precision=0, commas=False)
@@ -1915,7 +1930,7 @@ The log-aware crossover formula\index{Critical message size!algorithm crossover}
 #| echo: false
 #| label: crossover-reference-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ RING-TREE CROSSOVER ON THE REFERENCE CLUSTER (LEGO)
+# │ RING-TREE CROSSOVER ON THE REFERENCE CLUSTER
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-communication-collective-operations-algorithm-crossover,
 # │          the worked substitution after the boxed crossover formula.
@@ -1933,19 +1948,19 @@ from mlsysim.core.units import GB, MB, microsecond, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_math, fmt_memory, fmt_time
 
 class CrossoverReference:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GradientBufferAllReduceNdr  # ring and tree on NDR ports
     n_ranks = scenario.group_sizes[-1]  # 1,024-GPU reference cluster
     alpha = scenario.alpha  # canonical effective NDR launch latency
     beta = scenario.bandwidth  # 50 GB/s per port
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     log2n = int(math.log2(n_ranks))
     crossover = scenario.result.crossover_estimate[n_ranks].to(MB)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_ranks == 1024, f"Reference cluster should be 1,024 GPUs, got {n_ranks}")
     check(2**log2n == n_ranks, "Reference rank count should be a power of two")
     check(abs(crossover.to(MB).magnitude - 7.68) < 0.01, f"Crossover = {crossover}")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -1970,13 +1985,32 @@ Training frameworks decide which payloads reach that analysis. PyTorch Distribut
 ```{python}
 #| echo: false
 #| label: ring-vs-tree-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING VS. TREE ALLREDUCE—1 MB ON 64 GPUS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-algorithm-crossover
+# │          (worked comparison and
+# │          @tbl-collective-communication-ring-vs-tree-1mb-64gpu) and
+# │          @sec-communication-collective-operations-collective-operations-fallacies-pitfalls-9cd0
+# │          (Ring-by-default pitfall).
+# │ Goal:    Show that for a small 1 MB buffer on 64 ranks the tree's lower
+# │          startup cost beats the ring's bandwidth optimality, and locate the
+# │          crossover size.
+# │ Show:    The ring and tree latency, bandwidth, and total terms with their
+# │          formula substitutions, the crossover size, DDP and fused bucket
+# │          sizes, and the Ring-by-default penalties.
+# │ How:     Read the alpha-beta ring and tree terms from
+# │          Scenarios.RingVsTreeSmallBuffer (1 MB on 64 ranks, 10 us startup,
+# │          10 GB/s); bucket sizes are scenario assumptions; Llama 2 70B
+# │          supplies the full BF16 gradient.
+# └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_percent, fmt_qty_range, fmt_time
 from mlsysim import Scenarios
 from mlsysim.core.units import BYTES_FP16, GB, MB, microsecond, param, second
 
 class RingVsTree:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.RingVsTreeSmallBuffer  # 1 MB on 64 ranks, 10 us startup, 10 GB/s
     N = scenario.group_sizes[0]
     M = scenario.message
@@ -1986,7 +2020,7 @@ class RingVsTree:
     fused_bucket_low = 50 * MB  # scenario assumption: lower bound for fused multi-layer bucket
     fused_bucket_high = 300 * MB  # scenario assumption: representative upper range for fused buckets
     llama_70b = Models.Language.Llama2_70B
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     log2N = int(math.log2(N))
     # Latency terms come from exact closed forms (the guards pin them exactly);
     # deriving them by subtraction or via a seconds round-trip leaves FP residue.
@@ -2004,13 +2038,13 @@ class RingVsTree:
     # startup cost beyond Tree's, against Tree's extra byte cost beyond Ring's.
     ring_excess_lat = (ring_lat - tree_lat).to(microsecond)
     tree_excess_bw = (tree_bw - ring_bw).to(microsecond)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_lat == 1260 * microsecond, f"Ring lat = {ring_lat.to(microsecond).magnitude}")
     check(tree_lat == 120 * microsecond, f"Tree lat = {tree_lat.to(microsecond).magnitude}")
     check(abs(ring_bw.to(microsecond).magnitude - 200) < 5, f"Ring bw = {ring_bw.to(microsecond).magnitude}")
     check(abs(tree_bw.to(microsecond).magnitude - 1200) < 1, f"Tree bw = {tree_bw.to(microsecond).magnitude}")
     check(abs(crossover.to(MB).magnitude - 1.1) < 0.05, f"Crossover = {crossover.to(MB).magnitude}")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     ring_lat_us_str = fmt_time(ring_lat, unit=microsecond, precision=0)
@@ -2102,7 +2136,7 @@ The AllReduce cost models in @sec-communication-collective-operations-collective
 #| echo: false
 #| label: comm-infra-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION INFRASTRUCTURE SPECS (LEGO)
+# │ COMMUNICATION INFRASTRUCTURE SPECS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-communication-collective-operations-collective-operations-mapping-collectives-topology-3214
 # │
@@ -2116,21 +2150,21 @@ from mlsysim.core.units import GB, second
 class CommInfraScenario:
     """Communication infrastructure bandwidth reference."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     nvlink_raw = Hardware.Cloud.H100.nvlink.bandwidth
     ib_ndr_raw = Systems.Fabrics.InfiniBand_NDR.bandwidth
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Per-direction basis (NVLink 450 GB/s one-way vs IB 50 GB/s per port = 9x);
     # nvlink_raw stays the 900 GB/s bidirectional datasheet total for display.
     bandwidth_ratio = (Hardware.Cloud.H100.nvlink.bandwidth_per_direction / ib_ndr_raw).to_base_units().magnitude
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt_bandwidth
 
     check(bandwidth_ratio > 1, "NVLink bandwidth should exceed InfiniBand bandwidth")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_h100_bw_gb_per_s_str = fmt_bandwidth(nvlink_raw, unit=GB / second, precision=0, commas=False)
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(ib_ndr_raw, unit=GB / second, precision=0, commas=False)
     nvlink_perdir_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
@@ -2340,7 +2374,7 @@ A flat ring advances at the rate of its slowest edge, and every ordering of a mu
 
 With $\AcceleratorsPerNode$ GPUs in each of $\ClusterNodeCount$ nodes, the three phases form a single causal pipeline. First, an intra-node ReduceScatter over NVLink performs a local reduction among the $\AcceleratorsPerNode$ GPUs in each node, leaving each GPU with a $1/\AcceleratorsPerNode$ shard of partially reduced data while consuming only abundant intra-node bandwidth. Next, each corresponding-rank group applies an inter-node AllReduce over InfiniBand to its $\CollectivePayloadSize/\AcceleratorsPerNode$-byte input shard, where the chosen collective algorithm dictates the bytes transmitted across the network fabric. Finally, an intra-node AllGather over NVLink redistributes the globally reduced shards within each node, completing the collective without consuming additional inter-node bandwidth.
 
-Only Phase 2 (Shard AllReduce) loads the slower inter-node InfiniBand links (@fig-hierarchical-allreduce). In this middle phase, each corresponding-rank group reduces an $\CollectivePayloadSize/\AcceleratorsPerNode$-byte shard across $\ClusterNodeCount$ nodes. A ring in that group sends $2(\ClusterNodeCount-1)\CollectivePayloadSize/(\ClusterNodeCount\AcceleratorsPerNode)$ bytes per participating GPU and receives the same amount. Summing across the node's $\AcceleratorsPerNode$ GPUs gives $2(\ClusterNodeCount-1)\CollectivePayloadSize/\ClusterNodeCount$ bytes sent per node. Smaller per-port payloads improve elapsed time when the node has independent ports and sufficient fabric capacity; sharding does not create bandwidth on a shared uplink. An 8-node budget quantifies the bandwidth multiplier this decomposition provides when those ports operate in parallel.
+Only Phase 2 (Shard AllReduce) loads the slower inter-node InfiniBand links (@fig-hierarchical-allreduce). In this middle phase, each corresponding-rank group reduces an $\CollectivePayloadSize/\AcceleratorsPerNode$-byte shard across $\ClusterNodeCount$ nodes. A ring in that group sends $2(\ClusterNodeCount-1)\CollectivePayloadSize/(\ClusterNodeCount\AcceleratorsPerNode)$ bytes per participating GPU and receives the same amount. Summing across the node's $\AcceleratorsPerNode$ GPUs gives $2(\ClusterNodeCount-1)\CollectivePayloadSize/\ClusterNodeCount$ bytes sent per node. Smaller per-port payloads improve elapsed time when the node has independent ports and sufficient fabric capacity; sharding does not create bandwidth on a shared uplink. An 8-node budget quantifies the bandwidth multiplier this decomposition provides over a single flat ring when those ports operate in parallel.
 
 ```{python}
 #| echo: false
@@ -2365,7 +2399,7 @@ from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memor
 class HierarchicalAllreduceCalc:
     """Flat vs. 3-step hierarchical AllReduce timing for a 1 GB gradient on 64 GPUs."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.HierarchicalAllReduce8x8DgxH100  # 1 GB buffer on eight DGX H100 nodes
     n_nodes_har = scenario.n_nodes
     gpus_per_node = scenario.gpus_per_node
@@ -2375,7 +2409,7 @@ class HierarchicalAllreduceCalc:
     nvlink_bw_beta = scenario.intra_bandwidth  # one-way rate for ring math
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Flat ring uses the deliberate ~2x simplification the prose math shows
     # (T = 2M/beta); the exact 2(N-1)/N factor appears in the inter-node step.
     _h = scenario.result
@@ -2395,11 +2429,11 @@ class HierarchicalAllreduceCalc:
     hier_total = _h.total_time.to(ms)
     speedup = _h.speedup_vs_flat_bound
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 1.0, "Hierarchical should be faster than Flat AllReduce")
     check(abs(inter_time.to(ms).magnitude - 4.4) < 0.1, f"Inter-node time = {inter_time.to(ms).magnitude:.1f} ms, expected ~4.4")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flat_time_ms_str = fmt_time(flat_time, ms, precision=0, commas=False)
     intra_data_mb_str = fmt_memory(intra_data, unit=MB, precision=0, commas=False)
     intra_rs_ms_str = fmt_time(intra_rs, ms, precision=2, commas=False)
@@ -2429,7 +2463,7 @@ class HierarchicalAllreduceCalc:
 
 ::: {#nbk-collective-communication-hierarchical-bandwidth-multiplier .callout-notebook title="The hierarchical bandwidth multiplier"}
 
-**Problem**: A cluster has `{python} HierarchicalAllreduceCalc.n_nodes_str`, each with `{python} HierarchicalAllreduceCalc.gpus_per_node_str` (`{python} HierarchicalAllreduceCalc.n_gpus_total_str` total). The system must AllReduce the chapter's `{python} HierarchicalAllreduceCalc.gradient_gb_str` reference buffer. Assume each GPU has its own full-rate inter-node port, one rail per GPU as on a DGX H100 (rails are the subject of @sec-collective-communication-railoptimized-routing-nvidia-dgx-7081), with no oversubscription. The flat baseline is a single ring over all `{python} HierarchicalAllreduceCalc.n_gpus_total_str` ranks. How much faster is Hierarchical AllReduce than that flat ring?
+**Problem**: A cluster has `{python} HierarchicalAllreduceCalc.n_nodes_str`, each with `{python} HierarchicalAllreduceCalc.gpus_per_node_str` (`{python} HierarchicalAllreduceCalc.n_gpus_total_str` total). The system must AllReduce the chapter's `{python} HierarchicalAllreduceCalc.gradient_gb_str` reference buffer. Assume each GPU has its own full-rate inter-node port, one rail per GPU as on a DGX H100 (rails are the subject of @sec-collective-communication-railoptimized-routing-nvidia-dgx-7081), with no oversubscription. The flat baseline is a single ring over all `{python} HierarchicalAllreduceCalc.n_gpus_total_str` ranks. Use bandwidth alone for the flat estimate and the two local phases. Include startup for each round of the inter-node shard rings. How much faster is Hierarchical AllReduce under these assumptions?
 
 **Flat ring AllReduce (ignoring hierarchy)**:
 
@@ -2448,7 +2482,7 @@ class HierarchicalAllreduceCalc:
 3. **Intra-node AllGather**: Each GPU receives `{python} HierarchicalAllreduceCalc.intra_data_mb_str` at `{python} HierarchicalAllreduceCalc.nvlink_bw_gb_per_s_str` per direction → ~`{python} HierarchicalAllreduceCalc.intra_ag_ms_str`
 4. **Total time**: $\approx$ `{python} HierarchicalAllreduceCalc.intra_rs_ms_str` + `{python} HierarchicalAllreduceCalc.inter_time_ms_str` + `{python} HierarchicalAllreduceCalc.intra_ag_ms_str` = `{python} HierarchicalAllreduceCalc.hier_total_ms_str`
 
-**Systems insight**: Hierarchical AllReduce achieves a `{python} HierarchicalAllreduceCalc.speedup_mult_str` speedup\index{Hierarchical AllReduce!bandwidth multiplier} by reducing the inter-node payload from `{python} HierarchicalAllreduceCalc.gradient_gb_str` to `{python} HierarchicalAllreduceCalc.inter_data_mb_str` per GPU before the Ring traffic multiplier. The flat ring used one port's worth of fabric bandwidth because a single ring runs at its slowest edge; the hierarchical schedule uses all eight ports at once. That parallel port access is also its precondition, since a node whose GPUs shared one uplink would carry the eight shard streams one after another and lose most of the speedup. This multi-port gain is why NVIDIA's NCCL and similar libraries often select hierarchical algorithms on multi-node clusters when the topology supports them.
+**Systems insight**: Hierarchical AllReduce achieves a `{python} HierarchicalAllreduceCalc.speedup_mult_str` speedup\index{Hierarchical AllReduce!bandwidth multiplier} by reducing the inter-node payload from `{python} HierarchicalAllreduceCalc.gradient_gb_str` to `{python} HierarchicalAllreduceCalc.inter_data_mb_str` per GPU before the Ring traffic multiplier. The flat ring used one port's worth of fabric bandwidth because a single ring runs at its slowest edge; the hierarchical schedule uses all eight ports at once. That parallel port access is also its precondition, since a node whose GPUs shared one uplink would carry the eight shard streams one after another and lose most of the speedup. This multi-port gain does not belong to hierarchy alone. A production flat ring reaches the same ports by running one ring per rail at once, each channel carrying an eighth of the buffer. What hierarchy adds is fewer cross-node startup rounds, $2(\ClusterNodeCount-1)$ instead of $2(\DeviceCount-1)$, each moving a larger chunk, which is why NVIDIA's NCCL and similar libraries choose between flat and hierarchical schedules by message size and topology.
 
 :::
 
@@ -2476,7 +2510,7 @@ from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple, fmt_par
 class ArchetypeAHierarchical:
     """Flat vs. hierarchical Ring AllReduce for the 175B instance on 1,024 H100s."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.DenseLLMPretrainingReference
     hier = Scenarios.HierarchicalAllReduceReferenceCluster  # its BF16 gradient on 128 DGX H100 nodes
     params = scenario.workload.parameters
@@ -2488,7 +2522,7 @@ class ArchetypeAHierarchical:
     ib_bw = hier.inter_bandwidth  # one NDR port per GPU
     ib_alpha = hier.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _h = hier.result  # ReduceScatter, shard AllReduce, AllGather
     intra_rs = _h.reduce_scatter_time.to(ms)
     inter = _h.inter_time.to(ms)
@@ -2496,12 +2530,12 @@ class ArchetypeAHierarchical:
     flat_total = _h.flat_ring_time.to(ms)
     speedup = _h.speedup_vs_flat_ring
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_gpus == 1024 and n_nodes == 128 and gpus_per_node == 8, "Reference cluster should be 128 nodes of 8 GPUs")
     check(abs(gradient.to(GB).magnitude - 350) < 1, f"175B BF16 gradient should be ~350 GB, got {gradient}")
     check(4 < speedup < 5, f"Hierarchical speedup {speedup:.2f} outside the range the prose describes")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -2513,7 +2547,7 @@ class ArchetypeAHierarchical:
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
 ```
 
-This book's running instance makes the same comparison on the cluster it was defined for. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends one-eighth of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Seconds per step remain a large exposed cost even after hierarchy. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
+For the reference cluster, we include the exact ring traffic factor and round startups in the flat baseline as well. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends one-eighth of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Seconds per step remain a large exposed cost even after hierarchy. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
 
 ```{python}
 #| echo: false
@@ -2533,17 +2567,17 @@ This book's running instance makes the same comparison on the cluster it was def
 from mlsysim.fmt import check, fmt, fmt_math
 
 class ThreeTierHierarchy:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_racks = 4  # scenario assumption
     nodes_per_rack = 4  # scenario assumption
     gpus_per_node = ArchetypeAHierarchical.gpus_per_node  # reference node size
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpus_per_rack = nodes_per_rack * gpus_per_node
     total_gpus = n_racks * gpus_per_rack
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_gpus == n_racks * nodes_per_rack * gpus_per_node, "Tier product mismatch")
     check(gpus_per_rack > gpus_per_node, "Rack tier should span more than one node")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_racks_str = fmt(n_racks, precision=0, commas=False)
     nodes_per_rack_str = fmt(nodes_per_rack, precision=0, commas=False)
     gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
@@ -2583,20 +2617,20 @@ from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple
 from mlsysim.physics import calc_ring_allreduce_latency_steps
 
 class TorusRoundCounts:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     x_ranks = 4  # figure grid, X axis
     y_ranks = 4  # figure grid, Y axis
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_ranks = x_ranks * y_ranks
     x_rounds = calc_ring_allreduce_latency_steps(x_ranks)
     y_rounds = calc_ring_allreduce_latency_steps(y_ranks)
     torus_rounds = x_rounds + y_rounds
     flat_rounds = calc_ring_allreduce_latency_steps(n_ranks)
     reduction = flat_rounds / torus_rounds
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((x_ranks, y_ranks) == (4, 4), "@fig-torus-reduction draws a 4 x 4 grid; redraw the SVG before changing it")
     check(torus_rounds == 12 and flat_rounds == 30, "Round counts must match the figure's 12 and 30 blocks")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     grid_math = fmt_math(rf"{x_ranks}{{\times}}{y_ranks}")
     n_ranks_str = fmt(n_ranks, precision=0, commas=False)
     x_ranks_str = fmt(x_ranks, precision=0, commas=False)
@@ -3014,12 +3048,27 @@ Pricing that 64-expert, 8-GPU MoE layer under uniform routing establishes the ba
 ```{python}
 #| echo: false
 #| label: moe-alltoall-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MOE ALLTOALL DISPATCH—8 GPUS, 64 EXPERTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-alltoall (MoE dispatch worked example) and
+# │          @sec-collective-communication-moe-dynamic-routing.
+# │ Goal:    Price one MoE token dispatch over NDR, comparing serialized peer
+# │          transfers with the NIC injection bound.
+# │ Show:    Tokens per GPU, expert, and transfer, bytes per token and per
+# │          transfer, total bytes sent, and the per-transfer, serialized, and
+# │          parallel times.
+# │ How:     Read the dispatch geometry from Scenarios.MoeDispatch8Gpu64Experts
+# │          (4,096 tokens, 64 experts, eight GPUs, registry NDR bandwidth,
+# │          canonical NDR alpha); keep exact unrounded arithmetic so serialized
+# │          minus parallel equals (remote_gpus − 1) × alpha.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import BYTES_FP16, GB, KB, MB, microsecond, second
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_time, fmt_count
 from mlsysim import Scenarios
 
 class MoeAllToAll:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.MoeDispatch8Gpu64Experts  # 4,096 tokens, 64 experts, eight GPUs, NDR
     total_tokens = scenario.total_tokens
     n_gpus = scenario.n_devices
@@ -3030,7 +3079,7 @@ class MoeAllToAll:
     # chapter's canonical effective NDR launch latency (Systems.SwitchFabric.AlphaNdr).
     beta = scenario.bandwidth
     alpha = scenario.alpha
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _d = scenario.result
     tokens_per_gpu = _d.tokens_per_device
     experts_per_gpu = _d.experts_per_device
@@ -3051,10 +3100,14 @@ class MoeAllToAll:
     # Full duplex permits simultaneous send and receive, but does not multiply the
     # outgoing 50 GB/s port by the number of remote peers.
     parallel = _d.injection_bound
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tokens_per_gpu == 512, f"tokens/GPU = {tokens_per_gpu}")
     check(abs(kb_per_token.to(KB).magnitude - 4.096) < 1e-9, f"KB/token = {kb_per_token.to(KB).magnitude}")
     check(tokens_per_expert == 64, f"tokens/expert = {tokens_per_expert}")
+    check(
+        tokens_per_gpu % n_experts == 0 and tokens_per_transfer * n_gpus == tokens_per_gpu,
+        "Each source must split its tokens evenly across all experts and destinations",
+    )
     check(abs(data_per_transfer.to(KB).magnitude - 262.144) < 1e-9, f"data/transfer = {data_per_transfer.to(KB).magnitude} KB")
     check(abs(per_transfer.to(microsecond).magnitude - 6.74288) < 1e-6, f"T/transfer = {per_transfer.to(microsecond).magnitude} μs")
     check(abs(parallel.to(microsecond).magnitude - 38.20016) < 1e-9, f"Parallel injection lower bound = {parallel.to(microsecond).magnitude} μs")
@@ -3062,7 +3115,7 @@ class MoeAllToAll:
         abs((serialized - parallel).to(microsecond).magnitude - (remote_gpus - 1) * alpha.to(microsecond).magnitude) < 1e-9,
         "Serialized - parallel must equal (remote_gpus - 1) * alpha",
     )
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     tokens_per_gpu_str = fmt_count(tokens_per_gpu, label="token", commas=False)
@@ -3085,7 +3138,7 @@ class MoeAllToAll:
 
 ::: {#nbk-collective-communication-alltoall-moe-token-routing .callout-notebook title="AllToAll for MoE token routing"}
 
-**Problem**: An MoE model processes a batch of `{python} MoeAllToAll.total_tokens_str` across `{python} MoeAllToAll.n_gpus_str` GPUs (`{python} MoeAllToAll.tokens_per_gpu_str` per GPU). Each token is a `{python} MoeAllToAll.hidden_dim_str`-dimensional hidden state in BF16 (`{python} MoeAllToAll.kb_per_token_str` per token). The gating network assigns each token to exactly 1 of `{python} MoeAllToAll.n_experts_str` experts (`{python} MoeAllToAll.experts_per_gpu_str` experts per GPU). Assuming uniform routing (each expert receives `{python} MoeAllToAll.tokens_per_expert_str`), how much data does each GPU send and receive?
+**Problem**: An MoE model processes a batch of `{python} MoeAllToAll.total_tokens_str` across `{python} MoeAllToAll.n_gpus_str` GPUs (`{python} MoeAllToAll.tokens_per_gpu_str` per GPU). Each token is a `{python} MoeAllToAll.hidden_dim_str`-dimensional hidden state in BF16 (`{python} MoeAllToAll.kb_per_token_str` per token). The gating network assigns each token to exactly 1 of `{python} MoeAllToAll.n_experts_str` experts (`{python} MoeAllToAll.experts_per_gpu_str` experts per GPU). Each source GPU divides its tokens equally among all experts, so each expert receives `{python} MoeAllToAll.tokens_per_expert_str` in total. How much data does each GPU send and receive?
 
 **Math**:
 
@@ -3099,15 +3152,15 @@ Each GPU holds `{python} MoeAllToAll.tokens_per_gpu_str` that need to reach `{py
 
 Each of the `{python} MoeAllToAll.remote_gpus_str` transfers is a `{python} MoeAllToAll.data_per_transfer_kb_str` message. From the $\MessageStartupLatency$-$\LinkBandwidth$ model: $\TransferTimeForPayload \approx$ `{python} MoeAllToAll.alpha_us_str` + `{python} MoeAllToAll.bw_time_us_str` = `{python} MoeAllToAll.per_transfer_us_str` per transfer.
 
-If serialized: `{python} MoeAllToAll.remote_gpus_str` $\times$ `{python} MoeAllToAll.per_transfer_us_str` $\approx$ `{python} MoeAllToAll.serialized_us_str`. If all `{python} MoeAllToAll.remote_gpus_str` transfers are issued concurrently, they still share the GPU's `{python} MoeAllToAll.beta_gb_per_s_str` injection port. The aggregate injection lower bound is therefore $\MessageStartupLatency+ \text{total bytes sent}/\LinkBandwidth \approx$ `{python} MoeAllToAll.parallel_us_str`, before contention and additional collective overhead. Full duplex permits simultaneous sending and receiving; it does not provide one full-bandwidth outgoing port per peer.
+If serialized: `{python} MoeAllToAll.remote_gpus_str` $\times$ `{python} MoeAllToAll.per_transfer_us_str` $\approx$ `{python} MoeAllToAll.serialized_us_str`. If all `{python} MoeAllToAll.remote_gpus_str` transfers are issued concurrently, they still share the GPU's `{python} MoeAllToAll.beta_gb_per_s_str` injection port. If the peer startups overlap completely, the aggregate injection lower bound is $\MessageStartupLatency+ \text{total bytes sent}/\LinkBandwidth \approx$ `{python} MoeAllToAll.parallel_us_str`, before contention and additional collective overhead. Full duplex permits simultaneous sending and receiving; it does not provide one full-bandwidth outgoing port per peer.
 
-**Systems insight**: The injection result is only a lower bound. If the topology's usable per-direction bisection bandwidth is $\BisectionBandwidth$ and $\CutCrossingDataVolume$ bytes must cross its minimum cut in one direction (from one half of the partition to the other), the exchange also obeys $\AllToAllExchangeTime\geq \CutCrossingDataVolume/\BisectionBandwidth$. Oversubscription reduces $\BisectionBandwidth$, fine-grained peer messages add startup cost, and expert skew raises the maximum receive volume above the uniform estimate. The forward pass runs the AllToAll twice per layer, once for token dispatch and once for result collection; training also communicates gradients during backward.
+**Systems insight**: The injection result is only a lower bound. If the topology's usable per-direction bisection bandwidth is $\BisectionBandwidth$ and $\CutCrossingDataVolume$ bytes must cross its minimum cut in one direction (from one half of the partition to the other), the exchange also obeys $\AllToAllExchangeTime\geq \CutCrossingDataVolume/\BisectionBandwidth$. Oversubscription reduces $\BisectionBandwidth$, fine-grained peer messages add startup cost, and expert skew can raise the maximum receive volume above the uniform estimate. The forward pass runs the AllToAll twice per layer, once for token dispatch and once for result collection; training also communicates gradients during backward.
 
 :::
 
 ### Dynamic routing and expert imbalance in MoE AllToAll {#sec-collective-communication-moe-dynamic-routing}
 
-The worked trace in notebook \ref{nbk-collective-communication-alltoall-moe-token-routing} assumes uniform token routing, in which every expert receives an identical share of tokens. In production MoE models, routing decisions are dynamic and data-dependent. The exchange keeps its two-phase shape, but its buffer sizes, its slowest receiver, and its load on the fabric all become functions of the routing distribution. The hierarchy just developed for AllReduce reappears as one of the schedules that can contain them.
+The worked trace in notebook \ref{nbk-collective-communication-alltoall-moe-token-routing} assumes that each source routes an equal share of its tokens to every expert. Equal totals per expert alone would also allow each GPU to process all its tokens locally. In production MoE models, routing decisions are dynamic and data-dependent. The exchange keeps its two-phase shape, but its buffer sizes, its slowest receiver, and its load on the fabric all become functions of the routing distribution. The hierarchy just developed for AllReduce reappears as one of the schedules that can contain them.
 
 Each MoE layer performs two exchanges. In an MoE transformer layer with $\ExpertCount$ experts distributed across $\DeviceCount$ ranks ($\ExpertCount/\DeviceCount$ experts per rank), each rank holds a local batch of $\LocalTokenCount$ tokens whose activations ($\LayerInputVector\in \mathbb{R}^{\HiddenDimension}$, where $\HiddenDimension$ is the model's hidden dimension) a gating router assigns to top-$\RoutedExpertCount$ experts. During token dispatch\index{AllToAll!dispatch phase}, each rank partitions its $\LocalTokenCount$ activation vectors by destination rank and executes an AllToAll collective (or variable-size `AllToAllv`\index{AllToAll!variable-size AllToAllv}) according to the routing matrix\index{AllToAll!routing matrix}. After each rank runs its local expert feed-forward networks (FFNs), the token combine\index{AllToAll!combine phase} phase executes a second AllToAll to return the processed vectors to their originating ranks for gate-weighted recombination.
 
@@ -3117,7 +3170,7 @@ Because routing is data-dependent, the number of tokens $\ExpertTokenCount$ rout
 ↪ Expert parallelism, including gate-weighted FFN recombination, capacity-factor sizing, and token-dropping trade-offs, is developed in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45.
 :::
 
-Because token routing is determined by input semantics, some experts inevitably receive disproportionate token volumes. An expert that receives several times the average load raises its host GPU's receive traffic by the same excess. The host's total receive volume depends on the combined load of all experts assigned to it, which is the rank-level quantity in the bound that follows.
+Because token routing is determined by input semantics, some experts inevitably receive disproportionate token volumes. Extra tokens for a busy expert raise its host GPU's receive traffic by the same amount only if they come from other GPUs and the other experts on that host receive unchanged remote traffic. The host's total receive volume depends on the combined load of all experts assigned to it, which is the rank-level quantity in the bound that follows.
 
 Routing skew can create stragglers\index{Straggler!expert skew} in both communication and expert computation. An inbound reception bottleneck bounds dispatch completion by the most heavily loaded receiver. Other ranks may finish their transfers earlier, but work that needs the delayed expert outputs must wait. The receive budget gives a lower bound before expert computation and the return exchange are counted:
 $$\TokenDispatchTime\ge \frac{\MaxReceivedTokenCount\times \HiddenDimension\times \ElementStorageSize}{\ReceiveBandwidth}$$
@@ -3135,7 +3188,7 @@ Dispatch cannot finish faster than the larger of those reception and bisection b
 #| echo: false
 #| label: moe-skew-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ MOE DISPATCH UNDER SKEW—RECEIVE BOUND (LEGO)
+# │ MOE DISPATCH UNDER SKEW—RECEIVE BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "The cost of a hot expert rank" .callout-notebook in
 # │          @sec-collective-communication-moe-dynamic-routing.
@@ -3152,12 +3205,12 @@ from mlsysim.core.units import MB, microsecond
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_time
 
 class MoeSkew:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = MoeAllToAll.scenario  # the same dispatch, one hot receiver
     cap = scenario.receive_skew  # realized remote-receive skew, not capacity headroom
     beta_rx = scenario.bandwidth  # receive bandwidth per GPU (NDR port)
     bytes_per_token = MoeAllToAll.bytes_per_token  # d x bytes per element
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _d = scenario.result
     uniform_remote_tokens = _d.uniform_remote_tokens
     hot_remote_tokens = _d.hot_remote_tokens
@@ -3165,14 +3218,14 @@ class MoeSkew:
     hot_rx = _d.hot_receive_bytes.to(MB)
     uniform_bound = _d.uniform_receive_bound.to(microsecond)
     hot_bound = _d.hot_receive_bound.to(microsecond)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(uniform_remote_tokens == 448, f"Uniform remote tokens = {uniform_remote_tokens}")
     check(hot_remote_tokens == 672, f"Hot remote tokens = {hot_remote_tokens}")
     check(
         abs(uniform_rx.to(MB).magnitude - MoeAllToAll.total_sent.to(MB).magnitude) < 1e-9,
         "Uniform receive must equal the notebook's symmetric send volume",
     )
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cap_str = fmt(cap, precision=1, commas=False)
     uniform_tokens_str = fmt(uniform_remote_tokens, precision=0, commas=False)
     hot_tokens_str = fmt(hot_remote_tokens, precision=0, commas=False)
@@ -3187,7 +3240,7 @@ class MoeSkew:
 
 **Problem**: Return to the uniform routing of notebook \ref{nbk-collective-communication-alltoall-moe-token-routing}: `{python} MoeAllToAll.n_gpus_str` GPUs, `{python} MoeAllToAll.n_experts_str` experts, `{python} MoeAllToAll.kb_per_token_str` per token, and one `{python} MoeAllToAll.beta_gb_per_s_str` port per GPU. Suppose skew sends one rank's experts `{python} MoeSkew.cap_str` times the average remote load. This multiplier represents an assumed realized routing skew; the per-expert capacity factor reserves total-assignment headroom and does not determine remote arrivals. How does the receive bound on dispatch change?
 
-**Math**:
+**Math**: Multiply token counts by bytes per token before dividing by the port rate. The displayed megabyte values are rounded.
 
 1.  **Uniform receiver**: Each GPU receives `{python} MoeSkew.uniform_tokens_str` remote tokens, or `{python} MoeSkew.uniform_rx_mb_str`, so $\TokenDispatchTime\ge$ `{python} MoeSkew.uniform_rx_mb_str` / `{python} MoeAllToAll.beta_gb_per_s_str` $\approx$ `{python} MoeSkew.uniform_bound_us_str`.
 2.  **Hot receiver**: $\MaxReceivedTokenCount$ rises to `{python} MoeSkew.hot_tokens_str` remote tokens, or `{python} MoeSkew.hot_rx_mb_str`, so $\TokenDispatchTime\ge$ `{python} MoeSkew.hot_rx_mb_str` / `{python} MoeAllToAll.beta_gb_per_s_str` $\approx$ `{python} MoeSkew.hot_bound_us_str`.
@@ -3303,6 +3356,21 @@ The telescoping property\index{Error feedback!telescoping sum} of compression er
 ```{python}
 #| echo: false
 #| label: error-feedback-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ERROR FEEDBACK FIVE-STEP TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-error-feedback
+# │          (@tbl-error-feedback-naive, @tbl-error-feedback, and the
+# │          conservation prose after them).
+# │ Goal:    Show that error feedback conserves the gradient signal that naive
+# │          1-bit rounding drops.
+# │ Show:    Every cell of the naive and error-feedback trace tables, the
+# │          cumulative transmitted value, the final error, and the conservation
+# │          identity.
+# │ How:     Run Scenarios.ErrorFeedbackFiveSteps (five gradients below half a
+# │          unit) through its ErrorFeedbackModel recurrence and format each
+# │          trace value.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import MarkdownStr, check, fmt, fmt_percent
 
@@ -3317,10 +3385,11 @@ def _ef_int(x):
     return MarkdownStr(str(int(round(x))))
 
 class ErrorFeedbackTrace:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ErrorFeedbackFiveSteps  # five gradients below half a unit
     gradients = scenario.gradients
-    # ┌── 2. EXECUTE (5-step trace) ────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # 5-step trace
     # Error-feedback recurrence (ErrorFeedbackModel): e starts at 0; each step
     # adds the carried error to the gradient, transmits the rounded (1-bit)
     # value, and stores the residual as the next error.
@@ -3337,18 +3406,17 @@ class ErrorFeedbackTrace:
     true_cumulative = _ef.true_total
     naive_transmitted = _ef.naive_total_sent
     conservation = cum_transmitted + final_error
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cum_transmitted == 2, f"Cum transmitted = {cum_transmitted}, expected 2")
     check(abs(final_error - (-0.4)) < 1e-9, f"Final error = {final_error}, expected -0.4")
     check(abs(true_cumulative - 1.6) < 1e-9, f"True cum = {true_cumulative}, expected 1.6")
     check(abs(conservation - true_cumulative) < 1e-9, "Conservation violated")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cum_str = fmt(cum_transmitted, precision=0, commas=False)
     error_str = MarkdownStr(_ef_dec(final_error))
     true_str = fmt(true_cumulative, precision=1, commas=False)
     naive_str = fmt(naive_transmitted, precision=0, commas=False)
     conservation_str = MarkdownStr(f"{cum_transmitted} + ({final_error:.1f})".replace("-", "−"))
-    naive_loss_pct_str = fmt_percent(100 / 100, precision=0, commas=False, style='prose')
     # Per-cell trace exports (scalar, step-indexed) for @tbl-error-feedback-naive
     # and @tbl-error-feedback; the validator requires *_str names, not subscripts.
     naive_v_str = MarkdownStr(_ef_int(naive_transmitted))  # always-zero transmitted (naive)
@@ -3379,7 +3447,7 @@ class ErrorFeedbackTrace:
 
 : **Naive Compression Trace (No Error Feedback)**: Five-step worked trace showing how a rounding compressor transmits zero whenever an individual gradient falls below 0.5. {#tbl-error-feedback-naive}
 
-A residual accumulator $\ErrorFeedbackResidual_t$ that re-injects the discarded remainder into the next step changes the outcome of the same sequence (@tbl-error-feedback). Instead of vanishing at each rounding step, the fractional updates accumulate locally until they cross the transmission threshold.
+A residual accumulator $\ErrorFeedbackResidualElement_t$ that re-injects the discarded remainder into the next step changes the outcome of the same sequence (@tbl-error-feedback). Instead of vanishing at each rounding step, the fractional updates accumulate locally until they cross the transmission threshold.
 
 | **Step** |        **$\LossGradient_t$**         | **$\ErrorFeedbackResidualElement_t$** | **$\LossGradient_t + \ErrorFeedbackResidualElement_t$** | **$\CompressedGradientUpdateElement_t$** | **$\ErrorFeedbackResidualElement_{t+1} = (\LossGradient_t + \ErrorFeedbackResidualElement_t) - \CompressedGradientUpdateElement_t$** | **Cumulative $\CompressedGradientUpdateElement$** |
 |:---------|:------------------------------------:|:-------------------------------------:|:-------------------------------------------------------:|:----------------------------------------:|:------------------------------------------------------------------------------------------------------------------------------------:|:-------------------------------------------------:|
@@ -3438,20 +3506,20 @@ from mlsysim.fmt import check, fmt_multiple, fmt_ratio, fmt_time
 from mlsysim.core.units import ms
 
 class CompressionPayback:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.CompressionPayback8x  # 40 ms synchronization, effective 8x, 2 ms codec
     t_comm = scenario.communication_time  # uncompressed synchronization time
     ratio = scenario.compression_ratio  # effective throughput gain after metadata and protocol overhead
     t_overhead = scenario.codec_time  # compute time to quantize/dequantize
     t_comm_fast = scenario.fast_communication_time  # same buffer on a fast NVLink domain
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_compressed_comm = scenario.compressed_time
     t_total_new = scenario.total_time
     speedup = scenario.speedup
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5 < speedup < 6, f"Speedup {speedup:.1f}x unexpected")
     check(t_overhead > t_comm_fast * (1 - 1 / ratio), "Fast-network case must fail the payback condition")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cp_comm_time_ms_str = fmt_time(t_comm, ms, precision=0, commas=False)
     cp_throughput_factor_mult_str = fmt_multiple(ratio, precision=0, commas=False)
     cp_ratio_str = fmt_ratio(ratio, precision=0, commas=False)
@@ -3502,7 +3570,7 @@ from mlsysim.core.units import ms, second
 from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_time
 
 class CompressionBreakEven:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.Int8CompressionRun  # INT8 with error feedback on a slow and a fast network
     steps = scenario.steps  # steps to target quality, uncompressed
     t_compute = scenario.compute_time  # per-step compute
@@ -3511,7 +3579,7 @@ class CompressionBreakEven:
     ratio = scenario.compression_ratio  # INT8 vs. FP32 payload
     step_penalty = scenario.step_penalty  # extra steps caused by compression noise
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _c = scenario.result
     steps_compressed = _c.steps_compressed
     step_slow = _c.step_times["slow"]
@@ -3526,13 +3594,16 @@ class CompressionBreakEven:
     total_fast_c = _c.compressed_totals["fast"]
     loss_fast = _c.changes["fast"]
 
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(total_slow.magnitude - 50_000) < 1e-6, f"Baseline total = {total_slow}")
     check(abs(total_slow_c.magnitude - 38_500) < 1e-6, f"Compressed total = {total_slow_c}")
     check(abs(total_fast_c.magnitude - 33_825) < 1e-6, f"Fast-network compressed total = {total_fast_c}")
-    check(gain_slow > 0 and loss_fast > 0, "Slow network must gain and fast network must lose")
+    check(
+        abs(gain_slow - 0.23) < 1e-6 and abs(loss_fast - 0.025) < 1e-6,
+        f"Prose says the slow network gains 23 percent and the fast network loses 2.5 percent, got {gain_slow:.4f} and {loss_fast:.4f}",
+    )
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt(steps, precision=0, commas=True)
     steps_c_str = fmt(steps_compressed, precision=0, commas=True)
     extra_steps_str = fmt(steps_compressed - steps, precision=0, commas=True)
@@ -3579,7 +3650,7 @@ Waiting until the entire backward pass finishes before launching AllReduce leave
 
 ### The LogP model of what overlap can hide {#sec-communication-collective-operations-collective-operations-logp-model-e45d}
 
-The α-β model estimates transfer duration without specifying how much independent computation can proceed during that transfer. Adding the entire estimate to compute time therefore overstates step time when overlap is possible. The **LogP model**\index{LogP model!definition} [@culler1993] separates network transit from processor involvement with four parameters:
+The $\MessageStartupLatency$-$\LinkBandwidth$ model estimates transfer duration without specifying how much independent computation can proceed during that transfer. Adding the entire estimate to compute time therefore overstates step time when overlap is possible. The **LogP model**\index{LogP model!definition} [@culler1993] separates network transit from processor involvement with four parameters:
 
 *   **$\LogpNetworkLatency$ (latency)**: The time for a message to traverse the network. The chapter's effective startup cost $\MessageStartupLatency$ bundles this transit time with the processor overhead defined next.
 *   **$\SymmetricMessageOverhead$ (overhead)**\index{LogP model!processor overhead}\index{LogP model!overhead parameter}: The processor time spent initiating or completing a transfer. During this work, the same execution resource cannot compute, making $\SymmetricMessageOverhead$ the nonoverlappable cost. In a distributed training context, dispatch, device-kernel launch, memory registration, and runtime progress can all contribute. The value is an effective parameter of a particular software and hardware path, so it must be measured with the same collective, process group, and topology used by the workload.
@@ -3591,22 +3662,32 @@ LogP distinguishes network latency ($\LogpNetworkLatency$, which can be hidden) 
 ```{python}
 #| echo: false
 #| label: logp-overlap-calc
-# ┌── LEGO ───────────────────────────────────────────────
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOGP OVERLAP EFFECTIVE TIME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-collective-operations-logp-model-e45d
+# │          (LogP overlap worked example).
+# │ Goal:    Show that under LogP the per-side overhead 2o cannot be hidden
+# │          behind compute, while latency L can.
+# │ Show:    L, o, 2o, the overlapped compute window, and the effective time.
+# │ How:     effective = 2o + max(compute, L), with L, o, and compute as
+# │          scenario assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_time
 from mlsysim.core.units import microsecond
 
 class LogPOverlap:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     L = 100 * microsecond  # scenario assumption: network latency
     o = 50 * microsecond  # scenario assumption: per-side processor overhead
     compute = 500 * microsecond  # scenario assumption: overlapped compute window
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     two_o = 2 * o
     effective = two_o + max(compute, L)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(two_o == 100 * microsecond, f"2o = {two_o.to(microsecond).magnitude}, expected 100 us")
     check(effective == 600 * microsecond, f"Effective = {effective.to(microsecond).magnitude}, expected 600 us")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     L_us_str = fmt_time(L, microsecond, precision=0, commas=False)
     o_us_str = fmt_time(o, microsecond, precision=0, commas=False)
     two_o_us_str = fmt_time(two_o, microsecond, precision=0, commas=False)
@@ -3628,7 +3709,7 @@ class LogPOverlap:
 
 **Result**: Effective time is `{python} LogPOverlap.two_o_us_str` + max(`{python} LogPOverlap.compute_us_str`, `{python} LogPOverlap.L_us_str`) = `{python} LogPOverlap.effective_us_str`. The network latency is hidden, but the processor overhead remains exposed. Applied to every layer of a backward pass, the same split determines which gradient transfers a training step can hide.
 
-**Systems insight**: The α-β model captures the total communication time. The LogP model reveals how much of it can be hidden. When designing pipelined training, optimize for low $\SymmetricMessageOverhead$ (kernel bypass, GPUDirect) rather than high $\LinkBandwidth$ alone.
+**Systems insight**: The $\MessageStartupLatency$-$\LinkBandwidth$ model captures the total communication time. The LogP model reveals how much of it can be hidden. When designing pipelined training, optimize for low $\SymmetricMessageOverhead$ (kernel bypass, GPUDirect) rather than high $\LinkBandwidth$ alone.
 
 :::
 
@@ -3824,7 +3905,7 @@ The overlap strategy interacts with algorithm choice from @sec-communication-col
 
 ### Bucket fusion {#sec-communication-bucket-fusion}
 
-The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full $\CollectiveCallStartupLatency$ overhead. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
+The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
 
 The optimal bucket size\index{Bucket fusion!size tuning} depends on gradient-ready times, tensor sizes, and network characteristics. Smaller buckets can start communication sooner when waiting for more gradients would consume the overlap window. Larger buckets can amortize startup when repeated small transfers dominate. Neither choice follows from the model family alone; the useful measure is the resulting training-step time, including the exposed final transfer. PyTorch's `bucket_cap_mb` parameter in DDP allows tuning this trade-off.
 
@@ -3843,27 +3924,28 @@ Within those limits, per-layer transfer time determines how much of a collective
 ```{python}
 #| echo: false
 #| label: overlap-budget-calc
-from mlsysim import Scenarios
-from mlsysim.core.units import BILLION, MB, ms
-
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ COMMUNICATION-COMPUTATION OVERLAP BUDGET—7B TRANSFORMER
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Overlap Budget for a 7B Transformer" .callout-notebook
-# │
-# │ Goal: Quantify step time savings from layer-by-layer AllReduce overlap for
-# │       a 32-layer, 7B transformer on 64 GPUs, showing the exposed-latency
-# │       residual when AllReduce exceeds per-layer backward time.
-# │ Show: overlap_savings_pct_str ≈ 35 percent—inline in callout insight sentence.
-# │ How: Sequential: T_no_overlap = T_backward + N_L * T_comm; pipelined:
-# │      T_overlap = T_backward + T_first_comm + (N_L - 1) * max(0, T_comm - T_backward_per_layer).
-# │
+# │ Context: @sec-communication-overlap-limits (the "Overlap Budget for a 7B
+# │          Transformer" .callout-notebook).
+# │ Goal:    Quantify step time savings from layer-by-layer AllReduce overlap
+# │          for a 32-layer, 7B transformer on 64 GPUs, showing the
+# │          exposed-latency residual when AllReduce exceeds per-layer backward
+# │          time.
+# │ Show:    overlap_savings_pct_str ≈ 35 percent, inline in the callout insight
+# │          sentence.
+# │ How:     Sequential: T_no_overlap = T_backward + N_L * T_comm; pipelined:
+# │          T_overlap = T_backward + T_first_comm + (N_L - 1) * max(0, T_comm -
+# │          T_backward_per_layer) (Scenarios.OverlapBudget7B64Gpu).
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import BILLION, MB, ms
 
 class OverlapBudgetCalc:
     """Step-time savings from layer-by-layer AllReduce overlap for a 32-layer 7B transformer."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.OverlapBudget7B64Gpu  # 7B model, 64 GPUs, 100 MB buckets at an assumed 3 ms
     _model = scenario.workload
     n_layers_overlap = _model.layers  # transformer layers
@@ -3873,7 +3955,7 @@ class OverlapBudgetCalc:
     n_gpus_overlap = scenario.n_devices
     params_overlap = _model.parameters
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _o = scenario.result  # OverlapBudgetModel
     gradient_per_layer = _o.gradient_per_layer  # equal-layer model: FP32 gradients / layers
     total_backward = _o.total_backward
@@ -3888,13 +3970,13 @@ class OverlapBudgetCalc:
     with_overlap = _o.overlapped_time
     overlap_savings_pct = _o.savings_fraction * 100
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
     check(no_overlap > with_overlap, "No overlap should take longer than with overlap")
     check(abs(gradient_per_layer.to(MB).magnitude - 875) < 1e-6, "Header comment and prose assume 875 MB per layer")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_backward_ms_str = fmt_time(total_backward, ms, precision=0, commas=False)
     allreduce_per_layer_ms_str = fmt_time(allreduce_per_layer, ms, precision=0, commas=False)
     no_overlap_ms_str = fmt_time(no_overlap, ms, precision=0, commas=False)
@@ -3913,7 +3995,7 @@ class OverlapBudgetCalc:
 #| echo: false
 #| label: overlap-ideal-bucket-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ IDEAL HIERARCHICAL TIME FOR ONE OVERLAP BUCKET (LEGO)
+# │ IDEAL HIERARCHICAL TIME FOR ONE OVERLAP BUCKET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: sentence after "Overlap budget for a 7B transformer" notebook.
 # │
@@ -3931,20 +4013,20 @@ from mlsysim.core.units import MB, ms, second
 from mlsysim.fmt import check, fmt_time
 
 class OverlapIdealBucket:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     bucket_scenario = Scenarios.HierarchicalAllReduceBucket100MB  # one 100 MB bucket, eight DGX H100 nodes
     ideal = Scenarios.OverlapBudget7B64GpuIdealBuckets  # the overlap budget at that bucket time
     bucket = bucket_scenario.message
     n_nodes = bucket_scenario.n_nodes
     gpus_per_node = bucket_scenario.gpus_per_node
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     per_bucket = bucket_scenario.result.total_time.to(ms)
     per_layer = ideal.result.communication_per_layer.to(ms)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_nodes == 8, "64 GPUs should be 8 DGX H100 nodes")
     check(per_bucket < OverlapBudgetCalc.allreduce_per_bucket, "Ideal bucket time should be below the notebook's assumed charge")
     check(per_layer < OverlapBudgetCalc.backward_per_layer, "At the ideal rate each layer's reduction should fit its backward window")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_bucket_ms_str = fmt_time(per_bucket, ms, precision=2, commas=False)
     per_layer_ms_str = fmt_time(per_layer, ms, precision=1, commas=False)
     assumed_bucket_ms_str = fmt_time(OverlapBudgetCalc.allreduce_per_bucket, ms, precision=0, commas=False)
@@ -4002,9 +4084,122 @@ The table follows from the chapter's cost model. A backend's memory path and top
 
 ### Calibrating collective communication models {#sec-communication-nccl-reality}
 
-When an engineer runs the `nccl-tests` benchmark suite on a new cluster and compares the reported `AllReduce` time against the naive point-to-point expression $\MessageStartupLatency+\CollectivePayloadSize/\LinkBandwidth$, the achieved bandwidth appears to be roughly half of the link specification even on a healthy fabric. The naive expression omits the collective's traffic factor, about 2 for a ring. Bus bandwidth, defined in @sec-network-fabrics-performance-model, multiplies the measured rate of tensor size over completion time by the ring's factor whichever schedule ran, so it is a normalization that matches the traffic only for a ring. The bandwidth-latency trade-off (principle \ref{pri-alpha-beta-model}) provides accurate first-order predictions only when it models the same collective that the benchmark executes. For a ring AllReduce over $\DeviceCount$ ranks and an $\CollectivePayloadSize$-byte tensor, the first-order cost is $2(\DeviceCount-1)\MessageStartupLatency+ 2(\DeviceCount-1)\CollectivePayloadSize/(\DeviceCount\LinkBandwidth)$, whereas a tree, a hierarchical schedule, and a switch-assisted reduction each carry their own step counts and traffic factors. NCCL also selects protocols, channels, and algorithms according to message size and detected topology, making those runtime choices part of the experimental condition [@jeaugey2017nccl; @nvidiaNcclUserGuide].
+When an engineer runs the `nccl-tests` benchmark suite on a new cluster and compares the reported `AllReduce` time against the naive point-to-point expression $\MessageStartupLatency+\CollectivePayloadSize/\LinkBandwidth$, the achieved bandwidth appears to be roughly half of the link specification even on a healthy fabric. The naive expression omits the collective's traffic factor, about 2 for a ring. Bus bandwidth multiplies the measured rate of tensor size over completion time by the ring's factor whichever schedule ran, so it is a normalization that matches the traffic only for a ring. The bandwidth-latency trade-off (principle \ref{pri-alpha-beta-model}) provides accurate first-order predictions only when it models the same collective that the benchmark executes. For a ring AllReduce over $\DeviceCount$ ranks and an $\CollectivePayloadSize$-byte tensor, the first-order cost is $2(\DeviceCount-1)\MessageStartupLatency+ 2(\DeviceCount-1)\CollectivePayloadSize/(\DeviceCount\LinkBandwidth)$, whereas a tree, a hierarchical schedule, and a switch-assisted reduction each carry their own step counts and traffic factors. NCCL also selects protocols, channels, and algorithms according to message size and detected topology, making those runtime choices part of the experimental condition [@jeaugey2017nccl; @nvidiaNcclUserGuide].
 
-A calibrated collective model\index{Performance modeling!collective calibration} therefore records the operation, reduction datatype, rank count, tensor size, algorithm and protocol, topology, rank placement, and achieved bus bandwidth. It then fits effective $\MessageStartupLatency$ and $\LinkBandwidth$ to measurements from that same configuration, as @sec-network-fabrics-performance-model does for one measured NCCL AllReduce. Comparing predicted and observed time under this contract reveals software overhead or topology loss without mistaking a collective's algorithmic traffic factor for library inefficiency. The resulting parameters apply only to the measured regime; changing the collective, process group, topology, or library version requires recalibration. A calibrated model selects a collective schedule and sizes its overlap window. Attributing an observed training-step regression to kernels, memory, communication, or contention is a broader measurement task, which the program goodput analysis of @sec-performance-engineering-profiling develops.
+A calibrated collective model\index{Performance modeling!collective calibration} therefore records the operation, reduction datatype, rank count, tensor size, algorithm and protocol, topology, rank placement, and achieved bus bandwidth. It then fits effective $\MessageStartupLatency$ and $\LinkBandwidth$ to measurements from that same configuration. Comparing predicted and observed time under this contract reveals software overhead or topology loss without mistaking a collective's algorithmic traffic factor for library inefficiency. The resulting parameters apply only to the measured regime; changing the collective, process group, topology, or library version requires recalibration.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED ALL-REDUCE CROSSOVER
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-nccl-reality and @fig-nccl-allreduce-measured.
+# │
+# │ Goal: Test the two-parameter model against a measured collective sweep.
+# │ Show: 8x H100 all-reduce: ~17 µs floor to 512 KB, 274 GB/s asymptotic
+# │       algorithm bandwidth; model knee ~5 MB; measured time up to ~1.7×
+# │       the model between 8 and 128 MB.
+# │ How: Local vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv:
+# │      floor = median time for sizes <= 64 KiB; bandwidth = algbw at the
+# │      largest size; model T = floor + size / bandwidth.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import statistics
+from mlsysim import Hardware, load_series
+from mlsysim.core.units import GB, MB, byte, second
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_multiple
+
+class MeasuredAllReduce:
+    """Two-parameter fit to a measured eight-GPU NCCL all-reduce sweep."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rows = load_series("vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv").entries
+    _cut = 64 * 1024  # floor up to 64 KiB
+    _mid_lo, _mid_hi = 8 * 2**20, 128 * 2**20
+    nvlink_h100_perdir = Hardware.Cloud.H100.nvlink.bandwidth_per_direction
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    floor_us = (lambda rows=rows, cut=_cut: float(statistics.median(r["oop_time_us"] for r in rows if r["size_bytes"] <= cut)))()
+    largest = rows[-1]["size_bytes"] * byte
+    bw_gbps = float(rows[-1]["oop_algbw_GBps"])
+    peak_busbw_gbps = float(max(r["oop_busbw_GBps"] for r in rows))
+    knee_b = floor_us * 1e-6 * bw_gbps * 1e9
+    _mid = (lambda rows=rows, lo=_mid_lo, hi=_mid_hi: [r for r in rows if lo <= r["size_bytes"] <= hi])()
+    mid_ratio = (lambda mid=_mid, fl=floor_us, bw=bw_gbps: max(r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1e9) * 1e6) for r in mid))()
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(largest == 16 * 2**30 * byte, "The final tick represents 16 GiB")
+    check(12 <= floor_us <= 20, f"Prose quotes the measured floor (about 17 microseconds), got {floor_us:.1f}.")
+    check(2e6 <= knee_b <= 6e6, f"Prose says the model knee sits at a few MB, got {knee_b / 1e6:.1f} MB.")
+    check(1.5 <= mid_ratio <= 2.2, f"Prose says measured time runs up to about twice the model mid-range, got {mid_ratio:.2f}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    largest_str = fmt_memory(largest, unit=GB, precision=2, commas=False)
+    floor_us_str = fmt_int(round(floor_us))
+    bw_str = fmt_bandwidth(round(bw_gbps) * GB / second, unit=GB / second, precision=0)
+    peak_busbw_str = fmt_bandwidth(round(peak_busbw_gbps) * GB / second, unit=GB / second, precision=0)
+    knee_mb_str = fmt_int(round(knee_b / 1e6))
+    mid_ratio_mult_str = fmt_multiple(round(mid_ratio, 1))
+    nvlink_h100_perdir_str = fmt_bandwidth(nvlink_h100_perdir, unit=GB / second, precision=0, commas=False)
+```
+
+A measured collective shows both regimes and where the two-parameter model needs care. NVIDIA publishes the full output of the standard NCCL AllReduce benchmark on one node of eight H100 GPUs connected by NVLink, sweeping message sizes from 8 bytes to approximately `{python} MeasuredAllReduce.largest_str` [@nvidia2026exemplarnccl]. The run crosses no external network, so it tests the two-parameter form itself, free of external switch paths and fabric congestion. The two-parameter model can be built from two summary values of that sweep, the median time of the small messages as $\MessageStartupLatency$ and the delivered rate of the largest message as $\LinkBandwidth$, and set beside the measured time (@fig-nccl-allreduce-measured). The small messages sit on a floor of about `{python} MeasuredAllReduce.floor_us_str` µs regardless of size, and the largest messages approach `{python} MeasuredAllReduce.bw_str` of algorithm bandwidth, defined as the tensor size divided by completion time.
+
+The benchmark multiplies that algorithm bandwidth by $2(8-1)/8 = 1.75$, the bytes a ring AllReduce sends across each GPU's links per tensor byte reduced, to report `{python} MeasuredAllReduce.peak_busbw_str` of bus bandwidth. The benchmark applies this factor whichever schedule ran, including when NVLink switches combine values in the network (@sec-communication-sharp) and move fewer bytes per GPU than a ring, so the figure is a normalization rather than a link measurement and can exceed NVLink's `{python} MeasuredAllReduce.nvlink_h100_perdir_str` per direction.
+
+Between the two extremes, the model places this fitted collective's knee near `{python} MeasuredAllReduce.knee_mb_str` MB, far above the `{python} MessageFusion.n_star_kb_str` crossover of a single NDR path, but the measured time runs up to `{python} MeasuredAllReduce.mid_ratio_mult_str` the model's prediction for messages between roughly 1 MB and 1 GB. Across that middle range, chunks are not yet large enough to fill every parallel NVLink channel and amortize per-round protocol overhead, so delivered bandwidth is still ramping toward its peak. The model is therefore close at the two ends and optimistic in the middle, and that middle range is where the gradient buckets of data-parallel training often fall.
+
+::: {#fig-nccl-allreduce-measured fig-env="figure" fig-pos="htb" fig-cap="**Measured AllReduce Time against the Two-Parameter Model**: NCCL AllReduce time on one node of eight H100 GPUs over NVLink for message sizes on logarithmic axes (points), with the two-parameter model built from the measured small-message floor and the largest message's delivered bandwidth (solid line) and its two asymptotes (dotted). The horizontal axis uses binary prefixes. The largest message is approximately `{python} MeasuredAllReduce.largest_str` in decimal units. The model is close at both ends; between roughly 1 MB and 1 GB the measurement runs above it. One early small-message point is a timing outlier. Data from @nvidia2026exemplarnccl; whether NVLink SHARP was enabled for this run is not stated." fig-alt="Log-log plot of AllReduce time in microseconds from about 10 to 60,000 against message size from 8 bytes to about 17 gigabytes. Apart from one outlier, the smallest messages take about 17 microseconds. Time rises gradually at first, then grows in proportion to message size. A solid model line follows the flat floor, bends near 5 megabytes, and joins the linear asymptote; between about 1 megabyte and 1 gigabyte the measured points sit above the line by up to about 1.7 times. Dotted lines mark the floor and the bandwidth asymptote."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED ALL-REDUCE CROSSOVER (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-nccl-allreduce-measured.
+# │
+# │ Goal: Overlay measured all-reduce time on the two-parameter model.
+# │ Show: Measured points, model line, floor and bandwidth asymptotes.
+# │ How: MeasuredAllReduce (above); book_style.setup_plot().
+# │ Provenance:
+# │   - Data (measured): vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv
+# │     (@nvidia2026exemplarnccl; 32 out-of-place 8x H100 NVLink AllReduce rows)
+# │     loaded via MeasuredAllReduce.
+# │   - Curve (modeled): two-parameter alpha + n/beta curve anchored at the
+# │     measured small-message median floor and 16 GiB delivered bandwidth.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(7.2, 3.8))
+_C = MeasuredAllReduce
+_x = np.array([r["size_bytes"] for r in _C.rows])
+_t = np.array([r["oop_time_us"] for r in _C.rows])
+_xx = np.logspace(np.log10(_x.min()), np.log10(_x.max()), 200)
+ax.plot(_xx, [_C.floor_us + s / (_C.bw_gbps * 1e9) * 1e6 for s in _xx], color=COLORS["BlueLine"], lw=1.8, label="Two-parameter model", zorder=2)
+ax.plot(_xx, np.full_like(_xx, _C.floor_us), ":", color=COLORS["primary"], lw=1, zorder=1)
+ax.plot(_xx, _xx / (_C.bw_gbps * 1e9) * 1e6, ":", color=COLORS["primary"], lw=1, zorder=1)
+ax.scatter(_x, _t, s=22, color=COLORS["RedLine"], label="Measured (8× H100, NVLink)", zorder=3)
+ax.axvline(_C.knee_b, color=COLORS["grid"], lw=1, ls="--", zorder=0)
+ax.text(_C.knee_b * 1.15, 3e4, f"model knee\n≈ {_C.knee_b / 1e6:.0f} MB", fontsize=9, color=COLORS["primary"], va="top")
+ax.set_xscale("log", base=2)
+ax.set_yscale("log")
+_xt = [8, 1024, 2**20, 2**30, 16 * 2**30]
+ax.set_xticks(_xt)
+ax.set_xticklabels(["8 B", "1 KiB", "1 MiB", "1 GiB", "16 GiB"])
+ax.minorticks_off()
+ax.set_ylim(8, 1.2e5)
+ax.set_xlabel("Message size")
+ax.set_ylabel("AllReduce time (µs, log scale)")
+ax.legend(fontsize=9, loc="upper left", frameon=True, framealpha=0.95)
+plt.show()
+plt.close()
+```
+
+:::
+
+A calibrated model selects a collective schedule and sizes its overlap window. Attributing an observed training-step regression to kernels, memory, communication, or contention is a broader measurement task, which the program goodput analysis of @sec-performance-engineering-profiling develops.
 
 Communication diagnosis begins by comparing the workload against a matched bare-collective baseline and recording the selected algorithm, protocol, rank placement, and achieved bandwidth. A healthy baseline with a slow training step points to invocation granularity, contention, stragglers, or insufficient overlap rather than the fabric alone. Profiler traces and the attribution workflow separate those causes.
 
@@ -4013,7 +4208,7 @@ The backend must satisfy both the collective contract and the measured execution
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ COMMUNICATION INFRASTRUCTURE RECAP (LEGO)
+# │ COMMUNICATION INFRASTRUCTURE RECAP
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "Flat AllReduce is good enough" fallacy.
 # │
@@ -4029,7 +4224,7 @@ from mlsysim.core.units import GB, MB, microsecond, ms, second
 from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple
 
 class CommInfraRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.HierarchicalAllReduce8x8DgxH100  # the 8-node notebook's buffer and links
     nvlink_bw_beta = scenario.intra_bandwidth
     n_nodes_har = scenario.n_nodes
@@ -4038,16 +4233,16 @@ class CommInfraRecap:
     ib_bw = scenario.inter_bandwidth
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _h = scenario.result  # flat T = 2M/beta against the three phases
     flat_time = _h.flat_bound_time.to(ms)
     hier_total = _h.total_time.to(ms)
     speedup = _h.speedup_vs_flat_bound
 
-    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 4, "Hierarchical recap speedup should remain material")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_beta_gb_per_s_str = fmt_bandwidth(nvlink_bw_beta, unit=GB / second, precision=0, commas=False)
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(ib_bw, unit=GB / second, precision=0, commas=False)
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
@@ -4165,28 +4360,33 @@ The fleet now has its traffic patterns and a price for each of them: a startup l
 #| echo: false
 #| label: collective-fiber-delay
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FIBER PROPAGATION DELAY (LEGO)
+# │ FIBER PROPAGATION DELAY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: [^fn-speed-of-light] footnote.
-# │ How: delay = cable length / SPEED_OF_LIGHT_FIBER_KM_S.
+# │ Context: @sec-communication-collective-operations-summary, footnote
+# │          fn-speed-of-light.
+# │ Goal:    Convert the signal speed in fiber into meters per microsecond and
+# │          the propagation delay of one rack-to-rack cable.
+# │ Show:    The fiber signal speed, meters per microsecond, the 100 m cable
+# │          length, and its delay in nanoseconds.
+# │ How:     delay = cable length / SPEED_OF_LIGHT_FIBER_KM_S.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics.constants import SPEED_OF_LIGHT_FIBER_KM_S
 from mlsysim.core.units import km, meter, microsecond, nanosecond, second
 from mlsysim.fmt import check, fmt, fmt_qty, fmt_time
 
 class FiberDelay:
-    # ┌── 1. LOAD ──────────────────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     v_fiber = SPEED_OF_LIGHT_FIBER_KM_S.to(km / second)
     cable = 100 * meter  # scenario assumption: rack-to-rack run in a large hall
 
-    # ┌── 2. EXECUTE ───────────────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     meters_per_us = (v_fiber * microsecond).to(meter).magnitude
     delay = (cable / v_fiber).to(nanosecond)
 
-    # ┌── 3. GUARD ─────────────────────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(meters_per_us - round(meters_per_us)) < 1e-9, "Meters per microsecond should be a whole number")
 
-    # ┌── 4. OUTPUT ────────────────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_fiber_km_s_str = fmt_qty(v_fiber, unit=km / second, precision=0, commas=True)
     meters_per_us_str = fmt(meters_per_us, precision=0, commas=True)
     cable_m_str = fmt(cable.to(meter).magnitude, precision=0, commas=False)

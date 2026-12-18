@@ -127,11 +127,15 @@ env:
   DOCKERFILE_PATH: ./binder/docker/windows/Dockerfile
   CONTEXT_PATH: .
 
+# Read-only by default; the build job requests packages: write for GHCR.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
     if: github.repository_owner == 'harvard-edge'
-    timeout-minutes: 180 # takes about 2 hours to build on Windows
+    timeout-minutes: 265  # longest successful run 131.7 min over 23 runs (measured 2026-12-05)
     permissions:
       contents: read
       packages: write
@@ -290,11 +294,21 @@ jobs:
           Write-Host "📊 Dockerfile: ${{ env.DOCKERFILE_PATH }}"
           Write-Host "📊 No Cache: $NO_CACHE"
 
+          # Latest stable Quarto, from the same feed quarto-actions/setup reads
+          # for `version: release`, so both build containers match.
+          $QUARTO_VERSION = (Invoke-RestMethod -Uri 'https://quarto.org/docs/download/_download.json' -TimeoutSec 60 -MaximumRetryCount 5 -RetryIntervalSec 4).version
+          if ($QUARTO_VERSION -notmatch '^\d+\.\d+\.\d+$') {
+            Write-Host "::error::Could not resolve the latest stable Quarto (got '$QUARTO_VERSION')"
+            exit 1
+          }
+          Write-Host "📊 Quarto: $QUARTO_VERSION (latest stable)"
+
           # Build the container using native Docker
           $buildArgs = @(
             "build",
             "--file", "${{ env.DOCKERFILE_PATH }}",
-            "--tag", $IMAGE_TAG
+            "--tag", $IMAGE_TAG,
+            "--build-arg", "QUARTO_VERSION=$QUARTO_VERSION"
           )
 
           # Add no-cache flag if requested

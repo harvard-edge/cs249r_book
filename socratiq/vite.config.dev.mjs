@@ -5,6 +5,11 @@ import { fileURLToPath } from 'url';
 import tailwindcss from 'tailwindcss';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
+// Open the demo page only for a person running the server in a terminal. Test suites
+// start this server with no terminal (or BROWSER=none) and must not open browser tabs.
+const OPEN_PAGE = process.stdout.isTTY && process.env.BROWSER !== 'none'
+  ? '/test_website/encryption_textbook/index.html?socratiq=true'
+  : false;
 
 export default defineConfig({
   root: 'src_shadow',
@@ -18,7 +23,7 @@ export default defineConfig({
   // Development server configuration
   server: {
     port: 4175,
-    open: '/test_website/encryption_textbook/index.html?socratiq=true',
+    open: OPEN_PAGE,
     host: true,
     watch: {
       usePolling: true,
@@ -38,7 +43,7 @@ export default defineConfig({
   preview: {
     port: 4173,
     host: true,
-    open: '/test_website/encryption_textbook/index.html?socratiq=true',
+    open: OPEN_PAGE,
     cors: true,
     fs: {
       allow: ['..']

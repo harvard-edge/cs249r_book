@@ -23,14 +23,14 @@
     const viewLabel = document.createElement('label'); viewLabel.className='incident-view';viewLabel.textContent='Diagram view ';
     const view = document.createElement('select');view.setAttribute('aria-label','Diagram view');view.append(new Option('Follow','follow'),new Option('Whole','whole'));view.value=matchMedia('(max-width:640px)').matches?'follow':'whole';viewLabel.append(view);
     const readout = document.createElement('p');readout.className='incident-readout';
-    const legend = document.createElement('p');legend.className='incident-legend';legend.textContent='A, B, and C are illustrative frame identities. E is their selected event window; E in each retained-copy box denotes a separate copy. A question mark is a pending review; a slash means that copy has expired.';
+    const legend = document.createElement('p');legend.className='incident-legend';legend.textContent='A, B, and C are illustrative frame identities. E contains B and C; E in each retained-copy box denotes a separate copy. A question mark is a pending review; a slash means that copy has expired.';
     const steps = [
       ['Capture a bounded history','Stage 1 of 9 in panel (a): the routine ring buffer holds frame A and pre-trigger frame B while the shaded event window marks what a future incident trigger would capture.'],
       ['Expire routine A; select pre-trigger B','Stage 2 of 9: older frame A ages out of the bounded ring buffer (marked with a red deletion slash) before the incident trigger fires, so the trigger selects only in-window pre-trigger frame B and cannot recover expired frame A.'],
       ['Collect response C into event E','Stage 3 of 9: post-trigger response frame C arrives in the routine buffer and joins pre-trigger frame B inside the bounded event window E, separating the triggered slice from surrounding routine capture.'],
-      ['Retain an incident copy of E','Stage 4 of 9: the left branch of panel (b) creates an immutable incident copy of E (green token) under its declared investigation purpose, retention clock, authorized readers, and redaction policy while B and C still sit in the routine buffer.'],
+      ['Retain an incident copy of E','Stage 4 of 9: the left branch of panel (b) creates an incident copy of E (green token) under its declared investigation purpose, retention clock, authorized readers, and redaction policy while B and C still sit in the routine buffer.'],
       ['Let routine B and C roll off','Stage 5 of 9: routine frames B and C age out of the panel (a) ring buffer on their normal overwrite schedule, yet the retained incident copy of E in panel (b) persists intact on its own retention clock.'],
-      ['Review a proposed training use','Stage 6 of 9: a secondary request to use E for model training enters the right branch of panel (b) with a pending review token (?); incident retention never automatically authorizes training reuse without an explicit eligibility, consent, and redaction decision.'],
+      ['Review a proposed training use','Stage 6 of 9: a secondary request to use E for model training enters the right branch of panel (b) with a pending review token (?); incident retention never automatically authorizes training reuse without a separate review of consent, eligibility, and the proposed training purpose.'],
       ['Follow an explicitly approved example','Stage 7 of 9: assuming the governance review approves the request, a separate training copy of E (bronze token) is created with its own purpose limitation, access boundary, and expiration schedule independent of the incident record.'],
       ['Expire the incident copy','Stage 8 of 9: when the declared incident retention window ends without a legal-hold extension, the left-branch incident copy of E is deleted (red slash) while the approved right-branch training copy of E continues under its own lifetime.'],
       ['Expire the training copy separately','Stage 9 of 9: the right-branch training copy of E reaches its own declared expiration and is deleted (red slash), showing that approval never grants indefinite retention or unspecified downstream uses.']
@@ -41,7 +41,7 @@
     function camera(){svg.setAttribute('viewBox',view.value==='whole'?'0 0 680 525':crops[current]);svg.querySelectorAll('text').forEach(n=>{if(n.textContent==='b  Purpose limits each retained copy')n.style.visibility=view.value==='follow'&&current===2?'hidden':'';});const b=svg.getAttribute('viewBox').split(' ');svg.setAttribute('width',b[2]);svg.setAttribute('height',b[3]);}
     view.addEventListener('change',camera);
     function render(i,{stage,details}) {
-      current=i;if(!canvas.isConnected){stage.append(canvas);details.append(readout,legend);}
+      current=i;if(!canvas.isConnected){stage.append(readout,canvas);details.append(legend);}
       overlay.replaceChildren();camera();
       if(i===0)token('A',70,100);if(i<=3)token('B',230,100);if(i>=2&&i<=3)token('C',415,100);
       if(i===1)token('A',70,100,'#A51C30',true);

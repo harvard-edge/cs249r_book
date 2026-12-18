@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { ScenarioTreeItem, CategoryTreeItem } from '../models/treeItems';
+import { getScenarioDirectory } from '../utils/workspace';
+import { ScenarioTreeItem, InfoTreeItem } from '../models/treeItems';
 
-type TreeNode = CategoryTreeItem | ScenarioTreeItem;
+type TreeNode = InfoTreeItem | ScenarioTreeItem;
 
 /** Lists YAML scenario files from mlsysim/examples/yaml/ */
 export class ScenarioTreeProvider implements vscode.TreeDataProvider<TreeNode> {
@@ -23,10 +24,10 @@ export class ScenarioTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   getChildren(element?: TreeNode): TreeNode[] {
     if (element) { return []; }
 
-    const yamlDir = path.join(this.projectRoot, 'mlsysim', 'examples', 'yaml');
+    const yamlDir = getScenarioDirectory(this.projectRoot);
     const items: ScenarioTreeItem[] = [];
 
-    if (fs.existsSync(yamlDir)) {
+    if (yamlDir && fs.existsSync(yamlDir)) {
       const files = fs.readdirSync(yamlDir)
         .filter(f => f.endsWith('.yaml') || f.endsWith('.yml'))
         .sort();
@@ -39,7 +40,7 @@ export class ScenarioTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     }
 
     if (items.length === 0) {
-      return [new ScenarioTreeItem('No scenarios found', '')];
+      return [new InfoTreeItem('No YAML scenarios found')];
     }
 
     return items;

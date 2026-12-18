@@ -2,7 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from ..core.provenance import Sourced, sourced, fleet_mttf_hours
+from ..core._validation import validate_nonnegative, validate_positive
+from ..core.provenance import Provenance, ProvenanceKind, Sourced, sourced, fleet_mttf_hours
 from ..core.registry import Registry
 from ..core import provenance_catalog as pc
 from ..core.units import GB, second
@@ -87,9 +88,14 @@ class RecoveryProfile(BaseModel):
         >>> profile.cold_restart_time(Q_('4 GB'), include_detection=False).m_as('s')
         11.0
         """
+        validate_nonnegative(checkpoint_bytes, "checkpoint_bytes")
+        validate_positive(self.checkpoint_write_bw_gbs, "checkpoint_write_bw_gbs")
+        validate_nonnegative(self.restart_time_s, "restart_time_s")
+        validate_nonnegative(self.warmup_time_s, "warmup_time_s")
         load = (checkpoint_bytes / (float(self.checkpoint_write_bw_gbs) * GB / second)).to(second)
         total = float(self.restart_time_s) * second + load + float(self.warmup_time_s) * second
         if include_detection:
+            validate_nonnegative(self.detection_time_s, "detection_time_s")
             total = total + float(self.detection_time_s) * second
         return total.to(second)
 
@@ -149,7 +155,20 @@ class Reliability(Registry):
         name="Node recovery high estimate (minutes)",
         description="Upper-bound automated node-drain and restart time.",
     )
-    SdcRatePerGpuHr = 1e-6
+    SdcRatePerGpuHr = sourced(
+        1e-6,
+        Provenance(
+            kind=ProvenanceKind.ILLUSTRATIVE,
+            ref="Constant-rate silent-corruption exposure scenario",
+            verified="2026-12-11",
+            notes=(
+                "Assumed event rate for illustrating how exposure grows with fleet size and time. "
+                "It has no fleet or device calibration."
+            ),
+        ),
+        name="Illustrative silent-corruption events per GPU-hour",
+        description="Assumed per-device rate used by the silent-corruption exposure scenarios.",
+    )
     Recovery = RecoveryProfile(
         # Two DISTINCT detection quantities (clarified 2026-06-06; they are not
         # interchangeable): heartbeat_timeout_s is the missed-heartbeat interval

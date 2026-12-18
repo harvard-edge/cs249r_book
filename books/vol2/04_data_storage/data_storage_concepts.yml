@@ -22,30 +22,25 @@ concept_map:
     Scoped storage hierarchy: The six storage tiers trade bandwidth for capacity and cost but quote bandwidth at
       different scopes, so a tier ratio is not a feed requirement, and as a cache E[T] = h*T_hot + (1-h)*T_miss
       means a 95 percent hit rate with a 100x slower miss path delivers about one-sixth of the all-hot rate.
-    Input delivery budget: Required input bandwidth is the number of distinct consumers times target compute fraction
-      times batch bytes over compute time, every stage of the chain must sustain it because delivered rate is the
-      minimum over stages, and prefetch absorbs variance but never a sustained deficit; a direct DMA path from
-      storage into accelerator memory (GPUDirect Storage, for example) removes the host-copy stage only when that
-      copy is the limiting stage.
+    Input delivery budget: At a given tier, count each independent batch read once. A pipeline sustains the required input
+      rate only if every stage can supply it, so prefetching can absorb variance and bypassing a copy helps
+      throughput only if it relieves a bottleneck.
     Metadata-bound shard packaging: A parallel file system separates a metadata path of a few hundred thousand operations
       per second from a striped data path, so millions of small files collapse delivery to the metadata rate, and
       packaging samples into large shards amortizes opens across thousands of samples.
-    Checkpoint write path: A resumable mixed-precision Adam checkpoint is about 14 bytes per parameter, so a coordinated
-      save must write each unique byte once, and tiered staging confines the exposed pause to the local write while
-      the shared-tier copy drains in the background.
+    Checkpoint write path: In the mixed-precision Adam example, weights, a master copy, and two moments occupy 14 bytes per
+      parameter. Local staging can shorten a coordinated checkpoint pause if shared storage keeps up with
+      repeated saves.
     Total cost of data delivery: Storage cost is capacity plus transfer, request, retrieval, and idle-accelerator
       cost, and because egress scales with bytes read, tiering is a placement policy chosen from access pattern,
       read count, and latency need rather than dollars per GB-month.
-    Versioned artifacts and commit boundaries: A fleet data pipeline is a DAG of immutable, content-identified artifacts
-      that lets a run replay the exact batch behind a loss spike, and correctness under worker failure is decided
-      at the output commit boundary by replayable inputs and idempotent writes; generated training data, which the
-      data wall makes necessary, extends the contract with a provenance chain whose retained capacity and verification
-      traffic are budgeted separately, and that lineage is what lets an investigation of model collapse trace the
-      samples involved.
+    Versioned artifacts and commit boundaries: A reproducible fleet pipeline pairs immutable, content-identified inputs with idempotent output
+      commits, sets watermarks and late-data policies for streams, and budgets separately for storage and
+      verification traffic when it records the lineage of generated samples to investigate model collapse.
     Data stall ratio: The data stall ratio measures exposed input wait per step, and it diagnoses the input path
       only when it is separated from communication and barrier time.
-    Checkpoint storm: When every writer saves at once, synchronized checkpoint bursts saturate the shared storage
-      tier, so save time grows with writer count unless flushes are staggered, rate-limited, or staged locally.
+    Checkpoint storm: When each replica writes a full copy at once, total checkpoint traffic grows with the replica count.
+      Once the shared tier saturates, local staging or staggered flushes can reduce the immediate stall.
     Hedged reads against storage tail latency: Sharded reads fan out across many servers so the slowest server sets
       the step's input latency, and a hedged read to another replica shortens that tail only when its trigger
       sits in the measured tail, its duplicate load fits spare capacity, and the replicas sit in different failure
@@ -219,11 +214,9 @@ concept_map:
           and burst absorption, and faster compute against a fixed input path plateaus at the delivery rate.
       - chapter: 04_data_storage
         concept: Input delivery budget
-        quote: Required input bandwidth is the number of distinct consumers times target compute fraction times
-          batch bytes over compute time, every stage of the chain must sustain it because delivered rate is the
-          minimum over stages, and prefetch absorbs variance but never a sustained deficit; a direct DMA path
-          from storage into accelerator memory (GPUDirect Storage, for example) removes the host-copy stage only
-          when that copy is the limiting stage.
+        quote: At a given tier, count each independent batch read once. A pipeline sustains the required input
+          rate only if every stage can supply it, so prefetching can absorb variance and bypassing a copy
+          helps throughput only if it relieves a bottleneck.
     - source: Scoped storage hierarchy
       predicate: must sustain the rates required by
       target:
@@ -240,11 +233,9 @@ concept_map:
           percent hit rate with a 100x slower miss path delivers about one-sixth of the all-hot rate.
       - chapter: 04_data_storage
         concept: Input delivery budget
-        quote: Required input bandwidth is the number of distinct consumers times target compute fraction times
-          batch bytes over compute time, every stage of the chain must sustain it because delivered rate is the
-          minimum over stages, and prefetch absorbs variance but never a sustained deficit; a direct DMA path
-          from storage into accelerator memory (GPUDirect Storage, for example) removes the host-copy stage only
-          when that copy is the limiting stage.
+        quote: At a given tier, count each independent batch read once. A pipeline sustains the required input
+          rate only if every stage can supply it, so prefetching can absorb variance and bypassing a copy
+          helps throughput only if it relieves a bottleneck.
     - source: Input delivery budget
       predicate: must keep up with
       target:
@@ -256,11 +247,9 @@ concept_map:
       evidence:
       - chapter: 04_data_storage
         concept: Input delivery budget
-        quote: Required input bandwidth is the number of distinct consumers times target compute fraction times
-          batch bytes over compute time, every stage of the chain must sustain it because delivered rate is the
-          minimum over stages, and prefetch absorbs variance but never a sustained deficit; a direct DMA path
-          from storage into accelerator memory (GPUDirect Storage, for example) removes the host-copy stage only
-          when that copy is the limiting stage.
+        quote: At a given tier, count each independent batch read once. A pipeline sustains the required input
+          rate only if every stage can supply it, so prefetching can absorb variance and bypassing a copy
+          helps throughput only if it relieves a bottleneck.
       - chapter: 02_compute_infrastructure
         concept: Plan on sustained throughput
         quote: Peak TFLOP/s is a precision-specific ceiling that assumes every unit stays fed, so a run planned
@@ -269,6 +258,13 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why can a deeper prefetch queue still leave faster accelerators idle?'
+      links:
+        - relationship: rel.input-prefetching.input-pipeline
+          section: sec-storage-workload-inversion
+          quote: 'Prefetching can overlap delivery with execution, but it cannot overcome a sustained service-rate deficit.'
+          context: 'The queue eventually empties if the accelerators consume batches faster than the input pipeline prepares them.'
     concepts:
     - id: vol2.storage.input-pipeline
       label: Input pipeline

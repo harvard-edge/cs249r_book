@@ -1,44 +1,35 @@
-# MLSysim Workbench (VS Code Extension)
+# MLSysim Workbench for VS Code
 
-The **MLSysim Workbench** is the official Visual Studio Code extension for the [MLSys·im analytical modeling framework](https://mlsysbook.ai/mlsysim). It provides a deeply integrated, interactive UI for exploring the Silicon Zoo, running evaluations, and searching the design space without leaving your editor.
+Open the MLSysim view in the Activity Bar to browse the hardware and model registries, inspect their specifications, and evaluate a YAML scenario. Quick Eval lets you choose a model and accelerator by name. The workbench passes their registry keys to the CLI.
 
-## Features
+## Getting started
 
-- **Zoo Explorer:** Browse the built-in `Hardware` and `Models` registries directly from the sidebar.
-- **Quick Evaluation:** Right-click any hardware or model in the sidebar to run an instant `mlsysim eval` directly in the integrated terminal.
-- **YAML Scenario Integration:** Right-click any `.yaml` configuration file to evaluate, optimize, or export schemas.
-- **Test Runner:** Run the full MLSys·im pytest suite or individual test files with one click.
-- **Action History:** Re-run recent evaluations and optimizations from the "Recent Runs" pane.
-
-## Requirements
-
-You must have the `mlsysim` Python package installed in your active environment.
+Use VS Code 1.120 or later. Install the MLSysim Python package in the environment that will run evaluations. Check that the interpreter can load the hardware registry from your terminal.
 
 ```bash
-pip install mlsysim
+python3 -m pip install mlsysim
+python3 -m mlsysim -o json zoo hardware
 ```
 
-If you are using a virtual environment (`venv`, `conda`, etc.), make sure VS Code has the correct Python interpreter selected, or explicitly configure the path in settings.
+Set `mlsysim.pythonPath` to the interpreter used for installation, such as the absolute path to a virtual environment's Python executable. The default is `python3`. The Info & Health view shows whether that interpreter can start the CLI.
 
-## Extension Settings
+Open a folder with scenario files, the MLSysBook repository, or its `mlsysim` package directory. In an external folder, the Scenarios view lists YAML files in the folder root. In a source checkout, it lists the shipped examples under `examples/yaml`. Development test suites and paper validation are available in a source checkout.
 
-This extension contributes the following settings:
+## Running an evaluation
 
-* `mlsysim.pythonPath`: Path to the Python interpreter (default: `python3`).
-* `mlsysim.defaultPrecision`: Default precision used for Quick Evals (e.g., `fp16`).
-* `mlsysim.defaultBatchSize`: Default batch size for Quick Evals (default: `1`).
-* `mlsysim.defaultEfficiency`: Default MFU efficiency for Quick Evals (default: `0.5`).
-* `mlsysim.outputFormat`: The format for CLI output (`text`, `json`, `markdown`).
+- Choose **MLSysim: Quick Eval (Model + Hardware)** in the Command Palette to evaluate a registry workload. The `mlsysim.defaultBatchSize`, `mlsysim.defaultPrecision`, and `mlsysim.defaultEfficiency` settings supply the defaults.
+- Create a YAML plan using the `mlsys-scenario`, `mlsys-fleet`, or `mlsys-serving` snippet. Right-click the file in Explorer and choose **MLSysim: Evaluate Current File**.
+- Choose **MLSysim: Optimize Batching** and select a plan. Enter the P99 latency budget in milliseconds and the arrival rate in queries per second when prompted.
+- Open **Recent Runs** to inspect the commands and rerun an evaluation.
 
-## Building & Installing Locally
+## Packaging and testing
 
-To package and install the extension manually:
+Run the following commands in `mlsysim/vscode-ext` with Node.js 22 or later.
 
-1. Install `vsce` globally: `npm install -g @vscode/vsce`
-2. Run `npm install` inside the `vscode-ext` directory.
-3. Package the extension: `vsce package`
-4. Install the generated `.vsix` file in VS Code:
-   * View -> Command Palette -> `Extensions: Install from VSIX...`
+```bash
+npm ci
+npm run package
+MLSYSIM_PYTHON=/absolute/path/to/python npm test
+```
 
----
-*Part of the Machine Learning Systems textbook ecosystem.*
+Install the generated VSIX through **Extensions: Install from VSIX…**. The test installs a separate copy into temporary VS Code profiles and opens repository, package, and external workspaces. Set `VSCODE_EXECUTABLE_PATH` to a desktop VS Code executable to use an existing host.

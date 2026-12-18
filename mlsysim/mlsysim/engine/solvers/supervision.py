@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from ..results import DetectionShortfallResult, DetectionShortfallRow, SupervisorQueueResult
+from ...core._validation import validate_nonnegative, validate_positive
 from ...core.types import Quantity
 from ...physics.serving import calc_mg1_wait_ratio, calc_queue_latency_mmc
 from ...physics.statistics import calc_consecutive_detection_frames
@@ -27,7 +28,8 @@ class DetectionShortfallModel(ForwardModel):
     reference loses Delta d = v T_frame Delta N before braking begins. The
     reference stop sheds all of v^2 just as it reaches the person, so the late
     stop arrives with v_impact = sqrt(2 a Delta d) and E = m a Delta d, valid
-    while Delta d stays below the braking travel v^2 / (2 a).
+    while Delta d stays below the braking travel v^2 / (2 a). Beyond that
+    point the approach speed and initial kinetic energy apply.
     """
     requires = ("speed", "frame_period", "deceleration", "mass")
     produces = DetectionShortfallResult
@@ -64,8 +66,7 @@ class DetectionShortfallModel(ForwardModel):
         DetectionShortfallResult
             Per-group frame counts, extra time in ms, lost distance in meters,
             impact speed in m/s, and impact energy in joules. within_braking flags
-            whether each delay distance is below the reference braking travel;
-            impact estimates outside that regime must not be interpreted physically.
+            whether all lost distances are below the reference braking travel.
 
         See Also
         --------
@@ -77,7 +78,8 @@ class DetectionShortfallModel(ForwardModel):
             lost_distance = speed * frame_period * (N - N_reference).
             While lost_distance < ``speed**2`` / (2 * deceleration), the residual
             impact speed is sqrt(2 * deceleration * lost_distance) and energy is
-            mass * deceleration * lost_distance.
+            mass * deceleration * lost_distance. At or beyond that limit the
+            model has no time to brake, so impact speed equals approach speed.
         Assumptions: independent equal-probability frame trials, a stop sized to
             reach the target at zero speed for the reference group, and constant
             deceleration after detection. Counts bound all misses, not consecutive
@@ -102,18 +104,27 @@ class DetectionShortfallModel(ForwardModel):
         >>> result.rows[0].distance_lost == Q_(0, 'm')
         True
         """
+        validate_positive(speed, "speed")
+        validate_positive(frame_period, "frame_period")
+        validate_positive(deceleration, "deceleration")
+        validate_positive(mass, "mass")
+        if delay is not None:
+            validate_nonnegative(delay, "delay")
         n_ref = calc_consecutive_detection_frames(reference, all_miss_probability)
         braking = (speed**2 / (2 * deceleration)).to("m")
         rows = []
         for p in groups:
+            if p > reference:
+                raise ValueError("Group detection probability cannot exceed the reference.")
             n = calc_consecutive_detection_frames(p, all_miss_probability)
             dn = n - n_ref
             lost = (speed * frame_period * dn).to("m")
+            unbraked = min(lost, braking)
             rows.append(DetectionShortfallRow(
                 per_frame_detection=p, frames=n, extra_frames=dn,
                 extra_time=(frame_period * dn).to("ms"), distance_lost=lost,
-                impact_speed=((2 * deceleration * lost) ** 0.5).to("m/s"),
-                impact_energy=(mass * deceleration * lost).to("J")))
+                impact_speed=((2 * deceleration * unbraked) ** 0.5).to("m/s"),
+                impact_energy=(mass * deceleration * unbraked).to("J")))
         onset = stop = None
         if delay is not None:
             onset = (speed * (n_ref * frame_period + delay)).to("m")

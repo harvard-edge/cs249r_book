@@ -1,5 +1,7 @@
+import warnings
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, Dict, Literal
+from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
 
@@ -13,6 +15,11 @@ class ComputeCore(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     peak_flops: Quantity
     precision_flops: Dict[str, Quantity] = Field(default_factory=dict)
+    # Numeric formats the silicon can execute, set only where the source states
+    # them (added 2026-12-10). When present, asking for any other precision
+    # raises instead of treating peak_flops as that precision's rate: TPU v1 has
+    # 8-bit integer MACs only, and FP16 used to run silently at its 92 TOPS.
+    supported_precisions: Optional[List[str]] = None
     # Streaming-multiprocessor count. Present for GPUs; absent (None) for device
     # classes that have no SM concept (MCUs, TPUs). Pairs with the per-SM memory
     # fields below to derive chip-level totals (e.g. register file across the die).
@@ -478,7 +485,9 @@ class HardwareNode(BaseModel):
         ----------
         precision : str, optional
             Precision key for compute.precision_flops, matched case-insensitively.
-            None selects peak_flops; an unknown key warns and falls back to it.
+            None selects peak_flops. Float16 and bfloat16 map to fp16 and bf16.
+            Each prefers its own rate, then tries fp16_dense, fp16, and bf16 in
+            order. If no candidate rate exists, the method warns and uses peak_flops.
 
         Returns
         -------
@@ -511,32 +520,74 @@ class HardwareNode(BaseModel):
         >>> hw.ridge_point() == (hw.compute.peak_flops / hw.memory.bandwidth).to('flop/byte')
         True
         """
-        flops = self.compute.peak_flops
-        if precision:
-            key = precision.lower()
-            pf = self.compute.precision_flops
-            if key in pf:
-                flops = pf[key]
-            elif key in ("fp16", "float16", "bf16", "bfloat16"):
-                if "fp16_dense" in pf:
-                    flops = pf["fp16_dense"]
-                elif "fp16" in pf:
-                    flops = pf["fp16"]
-                elif "bf16" in pf:
-                    flops = pf["bf16"]
-            else:
-                from ..core.units import PRECISION_MAP
-                canonical = PRECISION_MAP.get(key, (None, None))[0]
-                if canonical and canonical in pf:
-                    flops = pf[canonical]
-                else:
-                    import warnings
-                    warnings.warn(
-                        f"Precision '{precision}' not found in hardware '{self.name}'; "
-                        f"using default peak_flops.",
-                        stacklevel=2
-                    )
-        return (flops / self.memory.bandwidth).to('flop/byte')
+        peak = self.peak_for_precision(precision, warn_on_fallback=True)
+        return (peak / self.memory.bandwidth).to('flop/byte')
+
+    def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False) -> Quantity:
+        """Return the registry compute ceiling used by Roofline solvers.
+
+        Parameters
+        ----------
+        precision : str or None
+            Case-insensitive device rate key. FP16 and BF16 look for their own
+            key first, then the dense 16-bit rate and the other 16-bit format.
+            None selects the device's generic peak.
+        warn_on_fallback : bool, optional
+            Emit a warning when the requested format has no matching rate.
+
+        Returns
+        -------
+        Quantity
+            Peak throughput in the registered operation/time unit.
+
+        Raises
+        ------
+        ValueError
+            If the device declares ``compute.supported_precisions`` and the
+            requested format is not among them (TPU v1 executes INT8 only).
+
+        Notes
+        -----
+        Equation: select the first matching ceiling, with the generic peak as fallback.
+        Assumptions: a registered dense 16-bit rate can proxy a missing FP16
+        or BF16 rate. Other absent formats use the generic device ceiling.
+        Native support is checked only when the device declares
+        ``supported_precisions``.
+        Excludes: activation precision conversion,
+        structured sparsity unless explicitly selected, and achieved throughput.
+
+        References
+        ----------
+        Derivation: select a precision-specific device specification before
+        applying workload efficiency and the memory bandwidth bound.
+
+        Examples
+        --------
+        >>> from mlsysim import Hardware
+        >>> gpu = Hardware.Cloud.H100
+        >>> gpu.peak_for_precision('FP16') == gpu.compute.precision_flops['fp16_dense']
+        True
+        """
+        if precision is None:
+            return self.compute.peak_flops
+        key = precision.lower()
+        key = {"float16": "fp16", "bfloat16": "bf16"}.get(key, key)
+        supported = self.compute.supported_precisions
+        if supported is not None and key not in {s.lower() for s in supported}:
+            raise ValueError(
+                f"{self.name} does not execute {precision}; it supports {', '.join(supported)}."
+            )
+        rates = {name.lower(): rate for name, rate in self.compute.precision_flops.items()}
+        candidates = (key, "fp16_dense", "fp16", "bf16") if key in ("fp16", "bf16") else (key,)
+        for name in candidates:
+            if name in rates:
+                return rates[name]
+        if warn_on_fallback:
+            warnings.warn(
+                f"Precision '{precision}' not found in hardware '{self.name}'; using default peak_flops.",
+                stacklevel=2,
+            )
+        return self.compute.peak_flops
 
     def __repr__(self):
         return f"HardwareNode({self.name}, {self.release_year})"

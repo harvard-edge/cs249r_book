@@ -1,7 +1,7 @@
 ---
 number-offset: [6]
 concepts: tool_calling_concepts.yml
-notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount, \IdempotentAlgebraElement, \JobDuration, \MutatingToolAction, \NoticeByteAllocation, \ObservationByteBudget, \PeerToolCallIndex, \PositiveIntegerExponent, \ReconcilableToolInterface, \RegisteredDescriptorCount, \RetainingCallCount, \SelectedDescriptorCount, \SelectionOverheadSize, \ShapedObservationSize, \StatelessCursorPayload, \StatusPollCount, \TailByteAllocation, \ToolCallIndex, \ToolCallReadSet, \ToolCallWriteSet, \ToolDescriptorSize, \ToolServiceCount]
+notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount, \IdempotentAlgebraElement, \JobDuration, \MutatingToolAction, \NoticeByteAllocation, \ObservationByteBudget, \PeerToolCallIndex, \PositiveIntegerExponent, \ReconcilableToolInterface, \RegisteredDescriptorCount, \RetainingCallCount, \SelectionOverheadSize, \ShapedObservationSize, \StatelessCursorPayload, \StatusPollCount, \TailByteAllocation, \ToolCallIndex, \ToolCallReadSet, \ToolCallWriteSet, \ToolServiceCount]
 ---
 
 # Tool Calling {#sec-vol3-tool-calling}
@@ -15,11 +15,11 @@ notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount
 
 ::: {.content-visible when-format="pdf"}
 \noindent
-![](images/png/cover_actuation_blueprint_labeled_print.png){fig-alt="Blueprint for Tool Execution."}
+![](images/png/cover_actuation_blueprint_labeled_print.png){fig-alt="A tool caller sends a request through a schema check toward a tool server connected to a database."}
 :::
 
 ::: {.content-visible unless-format="pdf"}
-![](images/webp/cover_actuation_blueprint_labeled.webp){fig-alt="Blueprint for Tool Execution."}
+![](images/webp/cover_actuation_blueprint_labeled.webp){fig-alt="A tool caller sends a request through a schema check toward a tool server connected to a database."}
 :::
 
 :::
@@ -123,7 +123,7 @@ Those four host-side stages still cannot complete every check on their own, beca
 ![](images/svg/tool_call_loop.svg)
 :::
 
-When the serving interface returns native structured call blocks, the runtime extracts the proposed operation and arguments directly. When a model emits proposals within unstructured free text, the runtime must first detect and parse those fragments before validation can proceed. Constrained decoding eliminates syntactic parsing failures by enforcing grammar rules directly during token generation. However, syntax alone never establishes operational safety. Whether the target resource exists, whether the observed version remains current, and whether the current session holds execution privileges remain runtime checks that no decoding grammar can verify.
+When the serving interface returns native structured call blocks, the runtime extracts the proposed operation and arguments directly. When a model emits proposals within unstructured free text, the runtime must first detect and parse those fragments before validation can proceed. Constrained decoding eliminates syntactic parsing failures in a completed output by enforcing grammar rules directly during token generation, although a response cut off at the output limit can still end mid-structure (@sec-vol3-tool-calling-boundary-checks). Even complete, well-formed syntax never establishes operational safety. Whether the target resource exists, whether the observed version remains current, and whether the current session holds execution privileges remain runtime checks that no decoding grammar can verify.
 
 ### Complete mediation {#sec-vol3-tool-calling-complete-mediation}
 
@@ -428,40 +428,58 @@ Repeat behavior is orthogonal to the authority levels $\AuthorityExposureLevel_0
 The two dimensions meet most sharply at $\AuthorityExposureLevel_2$, which admits an external mutation only when an executable compensation handler is in place and every transport timeout is settled before retry through verified idempotent semantics, an endpoint deduplication contract, or bounded reconciliation. Because the staging restart that opened this chapter adds a new event on every execution, the remediation agent may run it at $\AuthorityExposureLevel_2$ only when both that compensation handler and one of those three settlement paths hold. Without settlement, blind retries multiply across a fleet even when message loss is rare, as notebook \ref{nbk-07-settlement-budget} quantifies.
 
 ```{python}
-#| label: calc-vol3-tool-calling-settlement
 #| echo: false
-# RETRY LOSS PATH: hypothetical probabilities, not measured failure rates.
-# LOAD: Independent request/reply loss; delivered requests execute successfully.
-# EXECUTE: One original attempt, with exactly one retry after any timeout.
-# GUARD: Distinguish a lost original reply from a delivered duplicate request.
-# OUTPUT: Display probabilities under this deliberately limited model.
+#| label: calc-vol3-tool-calling-settlement
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RETRY LOSS PATH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Settlement-budget notebook (nbk-07-settlement-budget) in
+# │          @sec-vol3-tool-calling-idempotent-actions and the timeout fallacy
+# │          in @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Compute the timeout and duplicate-effect probabilities of a blind
+# │          retry under independent request and reply loss.
+# │ Show:    The loss rate, the timeout and duplicate probabilities and their
+# │          formulas, worker and call counts, and duplicates per day;
+# │          hypothetical probabilities, not measured failure rates.
+# │ How:     Scenarios.BlindRetryTwoPercentLoss. LOAD: independent
+# │          request/reply loss; delivered requests execute successfully.
+# │          EXECUTE: one original attempt, with exactly one retry after any
+# │          timeout.
+# │ Note:    GUARD distinguishes a lost original reply from a delivered
+# │          duplicate request; OUTPUT displays probabilities under this
+# │          deliberately limited model.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
 class SettlementBudget:
-    # 1. LOAD: hypothetical independent message-loss probabilities.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical independent message-loss probabilities.
     scenario = Scenarios.BlindRetryTwoPercentLoss  # hypothetical loss rates and fleet
     request_loss = scenario.request_loss
     reply_loss = scenario.reply_loss
     workers = scenario.workers  # hypothetical fleet size
     calls_per_worker_day = scenario.calls_per_worker  # hypothetical mutating calls per worker per day
 
-    # 2. EXECUTE: enumerate the timeout and duplicate-effect paths.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Enumerate the timeout and duplicate-effect paths.
     timeout_probability = scenario.result.timeout_probability
     duplicate_probability = scenario.result.duplicate_probability
     calls_per_day = scenario.result.calls
     duplicates_per_day = scenario.result.duplicates
 
-    # 3. GUARD: independently checked path probabilities.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Independently checked path probabilities.
     check(abs(timeout_probability - 0.0396) < 1e-12, "Timeout loss paths")
     check(abs(duplicate_probability - 0.019208) < 1e-12, "Duplicate needs delivered retry")
     check(calls_per_day == 200_000, "Fleet call volume")
     check(abs(duplicates_per_day - 3841.6) < 1e-6, "Rare per call, routine per day")
     check(request_loss == reply_loss, "Prose states one loss rate for both directions")
 
-    # 4. OUTPUT: display assumptions and results through unit-aware formatters.
-    loss_str = fmt_percent(request_loss, style="prose", precision=0)
-    timeout_str = fmt_percent(timeout_probability, style="prose", precision=2)
-    duplicate_str = fmt_percent(duplicate_probability, style="prose", precision=4)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Display assumptions and results through unit-aware formatters.
+    loss_pct_str = fmt_percent(request_loss, style="prose", precision=0)
+    timeout_pct_str = fmt_percent(timeout_probability, style="prose", precision=2)
+    duplicate_pct_str = fmt_percent(duplicate_probability, style="prose", precision=4)
     workers_str = fmt_int(workers)
     calls_per_worker_day_str = fmt_int(calls_per_worker_day)
     calls_per_day_str = fmt_int(calls_per_day)
@@ -474,15 +492,15 @@ class SettlementBudget:
 
 ::: {#nbk-07-settlement-budget .callout-notebook title="Which retry path duplicates an effect?"}
 
-**Problem**: Suppose inbound requests and outbound replies are lost independently, with request-loss probability $\RequestLossProbability$ and reply-loss probability $\ReplyLossProbability$, each `{python} SettlementBudget.loss_str`. Every delivered request executes successfully, and every caller timeout triggers exactly one blind retry of a non-idempotent operation without deduplication. Dropped packets are assumed to be permanently lost rather than delayed. What is the probability that a single dispatched action executes more than once, and how many duplicate mutations will an agent fleet induce each day?
+**Problem**: Suppose inbound requests and outbound replies are lost independently, with request-loss probability $\RequestLossProbability$ and reply-loss probability $\ReplyLossProbability$, each `{python} SettlementBudget.loss_pct_str`. Every delivered request executes successfully, and each initial timeout triggers exactly one blind retry of a non-idempotent operation without deduplication. Dropped packets are assumed to be permanently lost rather than delayed. What is the probability that a single dispatched action executes more than once, and how many duplicate mutations will an agent fleet induce each day?
 
-**Math**: The initial attempt times out whenever the outbound request or the returning reply is lost, with probability $\Pr(\text{timeout}) = 1-(1-\RequestLossProbability)(1-\ReplyLossProbability)$, here `{python} SettlementBudget.timeout_math`, or `{python} SettlementBudget.timeout_str`. Producing an unintended duplicate mutation requires a specific sequence. The original request must reach the endpoint, its confirmation reply must be lost in transit, and the subsequent retry request must successfully reach the endpoint, so $\DuplicateEffectProbability = (1-\RequestLossProbability)\,\ReplyLossProbability\,(1-\RequestLossProbability)$. With the assumed rates:
+**Math**: The initial attempt times out whenever the outbound request or the returning reply is lost, with probability $\Pr(\text{timeout}) = 1-(1-\RequestLossProbability)(1-\ReplyLossProbability)$, here `{python} SettlementBudget.timeout_math`, or `{python} SettlementBudget.timeout_pct_str`. Producing an unintended duplicate mutation requires a specific sequence. The original request must reach the endpoint, its confirmation reply must be lost in transit, and the subsequent retry request must successfully reach the endpoint, so $\DuplicateEffectProbability = (1-\RequestLossProbability)\,\ReplyLossProbability\,(1-\RequestLossProbability)$. With the assumed rates:
 
 `{python} SettlementBudget.duplicate_math`
 
-This evaluates to `{python} SettlementBudget.duplicate_str`. Whether the retry's own confirmation reaches the caller has no bearing on whether the endpoint mutated twice. In a fleet of `{python} SettlementBudget.workers_str` workers where each worker executes `{python} SettlementBudget.calls_per_worker_day_str` mutating calls per day, the system processes `{python} SettlementBudget.calls_per_day_str` daily calls. Under this naive retry policy, the fleet triggers approximately `{python} SettlementBudget.duplicates_per_day_str` duplicate mutations every day.
+This evaluates to `{python} SettlementBudget.duplicate_pct_str`. Whether the retry's own confirmation reaches the caller has no bearing on whether the endpoint mutated twice. In a fleet of `{python} SettlementBudget.workers_str` workers where each worker initiates `{python} SettlementBudget.calls_per_worker_day_str` mutating operations per day, the total is `{python} SettlementBudget.calls_per_day_str` intended operations per day before retries. Under this naive retry policy, the fleet triggers approximately `{python} SettlementBudget.duplicates_per_day_str` duplicate mutations every day.
 
-**Systems insight**: The duplicate execution rate tracks the reply-loss rate almost one-to-one because creating a duplicate requires losing a reply between two successfully delivered requests. Losing an initial request produces only an unexecuted, harmless timeout. While halving reply loss reduces duplicate mutations by half, implementing an endpoint deduplication contract eliminates this failure mode entirely. At production scale, protocol-level deduplication contracts, not network hardening, serve as the primary reliability control. This simplified model ignores delayed packets, which introduce additional duplicate execution paths.
+**Systems insight**: The duplicate execution rate tracks the reply-loss rate almost one-to-one because creating a duplicate requires losing a reply between two successfully delivered requests. If the initial request is lost, the single retry cannot duplicate the effect. If that retry is also lost, the operation never executes. While halving reply loss reduces duplicate mutations by half, implementing an endpoint deduplication contract eliminates this failure mode entirely. At production scale, protocol-level deduplication contracts, not network hardening, serve as the primary reliability control. This simplified model ignores delayed packets, which introduce additional duplicate execution paths.
 
 :::
 
@@ -490,7 +508,7 @@ This evaluates to `{python} SettlementBudget.duplicate_str`. Whether the retry's
 
 If a runtime derives deduplication keys by hashing the tool name and arguments, a deliberate second restart of `srv-stage-04` an hour later collides with the first and is silently skipped. If it generates a fresh key on every timeout, every retry executes as a brand-new restart. A **logical operation ID**\index{Operation ID!definition}, commonly called an idempotency key\index{Idempotency key|see{Operation ID}} in transactional storage and payment systems, identifies a single intended effect across multiple transport attempts. As Pat Helland observed, any distributed messaging substrate that survives network partitions and process crashes must occasionally retransmit packets. Consequently, the receiving endpoint, rather than the transport network, must assume responsibility for rendering duplicate messages harmless [@helland2012idempotence]. An **attempt ID**\index{Attempt ID!definition}, in contrast, tracks an individual request-response exchange over the wire. When the agent runtime retries an unacknowledged restart, it preserves the original operation ID while generating a fresh attempt ID for transport tracing. When the agent later issues a distinct request to restart the same container, the runtime allocates a new operation ID even though the arguments are identical.
 
-An operation identifier provides safety only when governed by an explicit endpoint contract. This contract binds the operation ID to the caller's identity, the target resource scope, and the serialized payload. If a client reuses an active operation ID with mismatched arguments, the endpoint must reject the request with a client error (such as an HTTP 409 Conflict) rather than silently dispatching a mutated operation. The endpoint must also enforce access control independently on each attempt, because possessing a valid operation token does not substitute for authorized credentials when dispatching actions or retrieving retained execution results.
+An operation identifier provides safety only when governed by an explicit endpoint contract. This contract binds the operation ID to the caller's identity, the target resource scope, and the serialized payload. If a client reuses an active operation ID with mismatched arguments, the endpoint must reject the request with a client error (such as HTTP 422, the status the IETF Idempotency-Key draft assigns to a key reused with a different payload) rather than silently dispatching a mutated operation. The endpoint must also enforce access control independently on each attempt, because possessing a valid operation token does not substitute for authorized credentials when dispatching actions or retrieving retained execution results.
 
 The contract must also govern concurrent and interleaved requests. If a duplicate request arrives while the original attempt is actively executing, the endpoint should return an in-progress or pending status instead of spawning a parallel worker. If a duplicate arrives after execution finishes, the endpoint returns the previously computed and retained result. To uphold this guarantee under crash failures, the endpoint's persistence mechanism must atomically link the side effect with its stored completion record. If a worker applies the mutation and crashes before persisting the result, a simple log of request receipt cannot prove that re-execution is safe. Where the underlying resource supports it, enclosing both the mutation and the result record within a single database transaction guarantees atomic state transitions. When acting against external services lacking transactional boundaries, the endpoint must coordinate with the downstream system's native deduplication mechanisms. Every request therefore ends in one of four outcomes of the endpoint's lookup, and only an unseen operation ID executes (@fig-vol3-idempotency-flow).
 
@@ -609,23 +627,37 @@ $$\ObservationByteBudget = \HeadByteAllocation + \NoticeByteAllocation + \TailBy
 
 In @eq-vol3-observation-byte-budget, $\HeadByteAllocation$ reserves space for the initial execution prefix, $\NoticeByteAllocation$ allocates bytes for an explicit truncation disclaimer, and $\TailByteAllocation$ preserves the most recent output suffix. The adapter implements this with fixed memory overhead: $\HeadByteAllocation$ bytes are captured into a linear buffer until full, after which incoming bytes feed a ring buffer of size $\TailByteAllocation$. The omission counter increases only when a byte is evicted from that ring, so bytes still retained in the tail are not counted as dropped. When the child process exits, the adapter serializes the head buffer, an omission notice detailing the exact count of dropped bytes, and the ring buffer in chronological order. Capture memory stays fixed however long the process writes (@fig-vol3-stream-ingestion).
 
-::: {#fig-vol3-stream-ingestion data-explore="original-stream-ingestion" data-explore-key="vol3:fig-vol3-stream-ingestion" fig-env="figure" fig-pos="htb" fig-cap="**Bounded capture before staging**: The adapter drains each bounded pipe from one readiness loop, so neither channel stalls the child, and enforces a byte limit and a deadline on capture. The head fills once, the tail ring overwrites its oldest bytes, and the middle is counted but not kept, so capture memory stays fixed however long the process writes. The staged observation carries status, head, a notice of the measured omission, and tail within the byte budget $\ObservationByteBudget$; a retained record, when authorized, lets later calls read omitted ranges by handle." fig-alt="Datapath diagram. A child process writes stdout and stderr into an adapter, where both bounded pipes feed one readiness loop labeled byte limit and deadline. The loop emits an output stream of any length, drawn as a bar along a time axis: a head segment, a long hatched middle that is counted but not kept, and a tail segment. Below it, a fixed-size capture memory holds a full linear head buffer, an omission count that keeps no bytes, and a tail ring buffer that overwrites its oldest slots. The buffers feed a staged observation stacked as status, head, a dashed notice of bytes omitted, tail, and handle; below the stack, the equation M obs,max equals M head plus M notice plus M tail, and an arrow leads to the next model call, measured in tokens. A dashed retained record, if authorized, serves range reads to the handle."}
+::: {#fig-vol3-stream-ingestion data-explore="original-stream-ingestion" data-explore-key="vol3:fig-vol3-stream-ingestion" fig-env="figure" fig-pos="htb" fig-cap="**Bounded capture before staging**: The adapter drains each bounded pipe from one readiness loop, so neither channel stalls the child, and enforces a byte limit and a deadline on capture. The head fills once, the tail ring overwrites its oldest bytes, and the middle is counted but not kept, so capture memory stays fixed however long the process writes. The head, omission notice, and tail share the byte budget $\ObservationByteBudget$. Encoding the exit status and field boundaries requires additional space. If policy permits the adapter to retain the full output, it can return a handle for later range reads." fig-alt="Datapath diagram. A child process writes stdout and stderr into an adapter, where both bounded pipes feed one readiness loop labeled byte limit and deadline. The loop emits an output stream of any length, drawn as a bar along a time axis: a head segment, a long hatched middle that is counted but not kept, and a tail segment. Below it, a fixed-size capture memory holds a full linear head buffer, an omission count that keeps no bytes, and a tail ring buffer that overwrites its oldest slots. The buffers feed a staged observation stacked as status, head, a dashed notice of bytes omitted, tail, and handle; below the stack, the equation M obs,max equals M head plus M notice plus M tail, and an arrow leads to the next model call, measured in tokens. A dashed retained record, if authorized, serves range reads to the handle."}
 ![](images/svg/vol3-stream-ingestion.svg)
 :::
 
 Line counts are convenient for display, but they offer no memory safety because a single line can span gigabytes. The runtime therefore enforces byte limits across all capture and parser buffers, and the ingestion layer truncates on valid Unicode code-point boundaries so that multi-byte characters are never split before token lengths are measured. Because the model context is billed and bounded in tokens rather than bytes, an assumed bytes-per-token ratio serves only to size $\ObservationByteBudget$ in advance. Once the observation is staged, the runtime measures it with the model's own tokenizer against the observation share $\ObservationTokenCount$ of the context budget. That token count includes schema framing, invocation provenance, exit status fields, and the truncation notice itself, leaving headroom for task history, system instructions, and generation so that tool output cannot crowd out the rest of the window. Because any staged observation that stays in history is re-read on later turns, notebook \ref{nbk-07-observation-budget} prices both its single-turn window share and its cumulative input cost across a trajectory.
 
 ```{python}
-#| label: calc-vol3-tool-calling-observation-budget
 #| echo: false
-# What: Price a bounded observation retained in a specified set of later calls.
-# How: Separate an illustrative byte/token estimate from serialized payload size.
+#| label: calc-vol3-tool-calling-observation-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OBSERVATION BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Observation-budget notebook (nbk-07-observation-budget) in
+# │          @sec-vol3-tool-calling-bounded-capture, the systems insight in
+# │          @sec-vol3-tool-calling-async-resumption, the hybrid-layout
+# │          paragraph in @sec-vol3-tool-calling-tool-staging, and the
+# │          truncation fallacy in @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Price a bounded observation retained in a specified set of later
+# │          calls.
+# │ Show:    The raw log size and token estimate, window multiples, the shaped
+# │          share, carried tokens, and the uncached and cached carried cost.
+# │ How:     Scenarios.TwentyFourMegabyteLogObservation; separate an
+# │          illustrative byte/token estimate from serialized payload size.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import MB, Mtoken, USD, byte, token
 from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_memory, fmt_multiple, fmt_percent, fmt_usd
 
 class ObservationBudget:
-    # LOAD: Hypothetical corpus, serialization, selection, and billing assumptions.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical corpus, serialization, selection, and billing assumptions.
     scenario = Scenarios.TwentyFourMegabyteLogObservation  # registry window; scenario sizes and prices
     raw_bytes = scenario.raw_bytes
     bytes_per_token = scenario.bytes_per_token
@@ -635,7 +667,8 @@ class ObservationBudget:
     input_price = scenario.input_price
     cached_fraction_price = scenario.cached_fraction
 
-    # EXECUTE: Only the shaped payload is eligible for the priced later requests.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Only the shaped payload is eligible for the priced later requests.
     raw_tokens = scenario.result.raw_tokens
     raw_windows = scenario.result.raw_windows
     shaped_share = scenario.result.shaped_share
@@ -643,25 +676,27 @@ class ObservationBudget:
     carried_cost_uncached = scenario.result.carried_cost_uncached
     carried_cost_cached = scenario.result.carried_cost_cached
 
-    # GUARD: Check the illustrative magnitudes without claiming task adequacy.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Check the illustrative magnitudes without claiming task adequacy.
     check(raw_tokens.magnitude == 8_000_000, "raw token estimate")
     check(raw_windows == 62.5, "raw log exceeds whole window")
     check(carried_tokens.to(token).magnitude == 120_000, "selected later input")
     check(abs(carried_cost_uncached.magnitude - 0.36) < 1e-12, "uncached cost")
     check(abs(carried_cost_cached.magnitude - 0.036) < 1e-12, "cached cost")
 
-    # OUTPUT: Derived prose numbers use shared formatters.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Derived prose numbers use shared formatters.
     raw_size_str = fmt_memory(raw_bytes, unit=MB, precision=0)
     bytes_per_token_str = fmt_int(bytes_per_token.to(byte / token).magnitude)
     window_tokens_str = fmt_int(window_tokens.to(token).magnitude)
     shaped_tokens_str = fmt_int(shaped_tokens.to(token).magnitude)
     remaining_turns_str = fmt_int(remaining_turns)
-    input_price_str = fmt_usd((input_price * Mtoken).to(USD))
-    cached_fraction_str = fmt_percent(cached_fraction_price, style="prose")
+    input_price_usd_str = fmt_usd((input_price * Mtoken).to(USD))
+    cached_fraction_pct_str = fmt_percent(cached_fraction_price, style="prose")
     raw_windows_mult_str = fmt_multiple(raw_windows, precision=1)
-    shaped_share_str = fmt_percent(shaped_share, precision=1, style="prose")
-    carried_cost_uncached_str = fmt_usd(carried_cost_uncached, precision=2)
-    carried_cost_cached_str = fmt_usd(carried_cost_cached, precision=3)
+    shaped_share_pct_str = fmt_percent(shaped_share, precision=1, style="prose")
+    carried_cost_uncached_usd_str = fmt_usd(carried_cost_uncached, precision=2)
+    carried_cost_cached_usd_str = fmt_usd(carried_cost_cached, precision=3)
     cached_discount_str = fmt_int(round(1 / cached_fraction_price))
     _mb = fmt(raw_bytes.to(MB).magnitude, precision=0, commas=False)
     _bpt = fmt_int(bytes_per_token.to(byte / token).magnitude)
@@ -673,11 +708,11 @@ class ObservationBudget:
 ```
 
 ::: {#nbk-07-observation-budget .callout-notebook title="The cost of carrying one observation through a trajectory"}
-**Problem**: A hypothetical test log contains `{python} ObservationBudget.raw_size_str` of text. Assume, only for this estimate, `{python} ObservationBudget.bytes_per_token_str` bytes per token. The model's context window is `{python} ObservationBudget.window_tokens_str` tokens. The adapter instead produces a `{python} ObservationBudget.shaped_tokens_str`-token serialized observation, including its metadata, and the context policy selects that same payload for `{python} ObservationBudget.remaining_turns_str` later model calls. Assume input costs `{python} ObservationBudget.input_price_str` per million uncached tokens and cached input costs `{python} ObservationBudget.cached_fraction_str` of that price. What are the size and later input-cost consequences?
+**Problem**: A hypothetical test log contains `{python} ObservationBudget.raw_size_str` of text. Assume, only for this estimate, `{python} ObservationBudget.bytes_per_token_str` bytes per token. The model's context window is `{python} ObservationBudget.window_tokens_str` tokens. The adapter instead produces a `{python} ObservationBudget.shaped_tokens_str`-token serialized observation, including its metadata, and the context policy selects that same payload for `{python} ObservationBudget.remaining_turns_str` later model calls. Assume input costs `{python} ObservationBudget.input_price_usd_str` per million uncached tokens and cached input costs `{python} ObservationBudget.cached_fraction_pct_str` of that price. What are the size and later input-cost consequences?
 
 **Math**: Dividing the raw bytes by the assumed bytes per token gives `{python} ObservationBudget.raw_tokens_math` tokens, or `{python} ObservationBudget.raw_windows_mult_str` the entire window. The raw log cannot be admitted to this request. Actual tokenization depends on the specific vocabulary and input encoding; a coarse byte ratio serves for capacity planning rather than admission validation.
 
-The shaped result occupies `{python} ObservationBudget.shaped_share_str` of the whole window, before accounting for other context and output reserve. Its later input contribution is `{python} ObservationBudget.carried_math` tokens. At the assumed prices, these later reads cost `{python} ObservationBudget.carried_cost_uncached_str` if all are uncached, or `{python} ObservationBudget.carried_cost_cached_str` if all qualify for cached-input billing. These figures exclude the initial inclusion, output generation, and all other request content.
+The shaped result occupies `{python} ObservationBudget.shaped_share_pct_str` of the whole window, before accounting for other context and output reserve. Its later input contribution is `{python} ObservationBudget.carried_math` tokens. At the assumed prices, these later reads cost `{python} ObservationBudget.carried_cost_uncached_usd_str` if all are uncached, or `{python} ObservationBudget.carried_cost_cached_usd_str` if all qualify for cached-input billing. These figures exclude the initial inclusion, output generation, and all other request content.
 
 **Systems insight**: Every staged observation incurs repeated token fees across subsequent turns that retain it in context. Its carried input is $\ShapedObservationSize \cdot \RetainingCallCount$ tokens. This is the serialized size $\ShapedObservationSize$ of this one observation (one contributor to the observation share $\ObservationTokenCount$ of each request) times the number $\RetainingCallCount$ of later calls that retain it, and systems engineers control both factors. Halving the staged payload or pruning the observation once the agent acts on its diagnostic cuts token expenditure proportionally, while cached-input billing cuts the carried cost by a factor of `{python} ObservationBudget.cached_discount_str` under the assumed prices. Aggressive observation shaping directly lowers the amortized inference cost per accepted task, $\CostPerAcceptedTask$, provided the retained evidence remains sufficient for subsequent reasoning.
 :::
@@ -730,6 +765,12 @@ Even an unambiguous exit status of 0 from the process supervisor remains an appl
 
 Under the evidence-scope rule, the adapter therefore treats the operating-system process status as one evidentiary signal alongside structured output payloads and the task's acceptance criteria. In a connection-pool repair, confirming that a targeted reproduction test passes on workspace revision `r18` proves only that the reproducer succeeded; it does not substantiate broader system stability or justify full patch acceptance. @Lst-vol3-observation-sanitization packages these signals together for a targeted test run against workspace snapshot `r18`, capturing the full output stream within its retention budget while staging only a bounded summary into the prompt context.
 
+```{=latex}
+\begingroup
+\renewcommand{\FancyVerbFormatLine}[1]{%
+  \parbox[t]{\linewidth}{\raggedright\hangindent=2em\strut #1\strut}}
+```
+
 ::: {#lst-vol3-observation-sanitization lst-cap="**A bounded result with scoped evidence**: Process disposition, tested source, check outcome, and observation completeness answer different questions."}
 ```json
 {
@@ -753,6 +794,10 @@ Under the evidence-scope rule, the adapter therefore treats the operating-system
 }
 ```
 :::
+
+```{=latex}
+\endgroup
+```
 
 Each block in @lst-vol3-observation-sanitization answers a separate question so the model cannot mistake a clean exit or a short excerpt for full verification. The `call_id` field ties the result to the turn that requested it. The `scope` field pins the evidence to workspace revision `r18`, so a pass on one commit cannot be credited to a later edit. The `check` field records that the single reproducer passed while broader regression suites were not run. Because the full log was captured but only the header and summary verdict were staged into the prompt, the `observation` block marks `capture` as complete and `staged_view` as an excerpt, and it exposes `obs_42` as an inspection handle for paginated follow-up reads. Had resource limits truncated collection at the pipe, `capture` itself would be marked incomplete with the surviving byte ranges noted. Under the grant rule, the runtime mediates every read on `obs_42`, so knowing the handle string confers no ambient authority across sessions.[^fn-handle-capability-tools]
 
@@ -803,8 +848,8 @@ When the result becomes available, the runtime delivers the bounded observation 
 ### Resumption mechanisms {#sec-vol3-tool-calling-async-resumption}
 
 ```{python}
-#| label: calc-vol3-tool-calling-polling
 #| echo: false
+#| label: calc-vol3-tool-calling-polling
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ EXTRA MODEL CALLS WHILE A JOB IS PENDING
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -817,7 +862,8 @@ When the result becomes available, the runtime delivers the bounded observation 
 from mlsysim import *
 
 class PollingBudget:
-    # ┌── 1. LOAD (Scenario assumptions) ──────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario assumptions
     scenario = Scenarios.ModelPollingEveryFiveSeconds  # hypothetical job, sizes, and prices
     job_duration = scenario.job_duration  # hypothetical fixed completion time
     poll_interval = scenario.poll_interval  # checks start one interval after dispatch
@@ -828,7 +874,7 @@ class PollingBudget:
     cached_price_per_mtok = (scenario.result.cached_price * Mtoken).to(USD).magnitude  # hypothetical dollars per million cached input tokens
     output_price_per_mtok = (scenario.output_price * Mtoken).to(USD).magnitude  # hypothetical dollars per million generated tokens
 
-    # ┌── 2. EXECUTE (Compute) ────────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pending_calls = scenario.result.polls
     total_input_tokens = scenario.result.input_tokens
     total_output_tokens = scenario.result.output_tokens
@@ -836,27 +882,28 @@ class PollingBudget:
     output_cost = scenario.result.output_cost.to(USD).magnitude
     extra_cost = scenario.result.cost.to(USD).magnitude
 
-    # ┌── 3. GUARD (Prose claims) ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
     check(pending_calls == 59, "Only scheduled checks strictly before completion count")
     check(total_input_tokens == 1_933_312, "Input includes exactly the pending calls")
     check(total_output_tokens == 2_360, "No separate generated acknowledgment is charged")
     check(abs(extra_cost - 0.87639072) < 1e-8, "Incremental token cost under stated prices")
 
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     job_s_str = fmt_time(job_duration, unit="second", precision=0)
     interval_s_str = fmt_time(poll_interval, unit="second", precision=0)
     context_tokens_str = fmt_tokens(context_tokens)
     output_tokens_per_call_str = fmt_tokens(output_tokens_per_call)
     cache_pct_str = fmt_percent(cache_fraction, style="prose")
-    input_price_str = fmt_usd(input_price_per_mtok, precision=0)
-    cached_price_str = fmt_usd(cached_price_per_mtok, precision=2)
-    output_price_str = fmt_usd(output_price_per_mtok, precision=0)
+    input_price_usd_str = fmt_usd(input_price_per_mtok, precision=0)
+    cached_price_usd_str = fmt_usd(cached_price_per_mtok, precision=2)
+    output_price_usd_str = fmt_usd(output_price_per_mtok, precision=0)
     pending_calls_str = fmt_count(pending_calls)
     total_input_tokens_str = fmt_tokens(total_input_tokens)
     total_output_tokens_str = fmt_tokens(total_output_tokens)
-    input_cost_str = fmt_usd(input_cost, precision=4)
-    output_cost_str = fmt_usd(output_cost, precision=4)
-    extra_cost_str = fmt_usd(extra_cost, precision=4)
+    input_cost_usd_str = fmt_usd(input_cost, precision=4)
+    output_cost_usd_str = fmt_usd(output_cost, precision=4)
+    extra_cost_usd_str = fmt_usd(extra_cost, precision=4)
 ```
 
 Even when a job handle reports pending state accurately, letting the model poll a five-minute background job every five seconds spends `{python} PollingBudget.pending_calls_str` full model calls reading the same `{python} PollingBudget.context_tokens_str`-token context only to receive `"still running"`. Systems track asynchronous job state through three primary mechanisms, distinguished by whether state detection requires model inference (@tbl-vol3-resumption-mechanisms).
@@ -881,9 +928,9 @@ Delegating health checks to the runtime avoids redundant inference calls while r
 
 **Math**: Both architectures make the initial dispatch call and the final completion call, so those shared calls are excluded. The polling schedule produces `{python} PollingBudget.pending_calls_str` intermediate model invocations, consuming `{python} PollingBudget.total_input_tokens_str` input tokens and `{python} PollingBudget.total_output_tokens_str` generated tokens. The selected context length remains fixed across queries rather than accumulating unbounded history.
 
-Assume `{python} PollingBudget.cache_pct_str` of input tokens qualify for prompt caching discounts, priced at `{python} PollingBudget.cached_price_str` per million tokens vs. `{python} PollingBudget.input_price_str` per million uncached tokens, with generation billed at `{python} PollingBudget.output_price_str` per million tokens. Multiplying token counts by their respective rates yields `{python} PollingBudget.input_cost_str` in input charges and `{python} PollingBudget.output_cost_str` in output charges, producing `{python} PollingBudget.extra_cost_str` of direct inference overhead per background job.
+Assume `{python} PollingBudget.cache_pct_str` of input tokens qualify for prompt caching discounts, priced at `{python} PollingBudget.cached_price_usd_str` per million tokens vs. `{python} PollingBudget.input_price_usd_str` per million uncached tokens, with generation billed at `{python} PollingBudget.output_price_usd_str` per million tokens. Multiplying token counts by their respective rates yields `{python} PollingBudget.input_cost_usd_str` in input charges and `{python} PollingBudget.output_cost_usd_str` in output charges, producing `{python} PollingBudget.extra_cost_usd_str` of direct inference overhead per background job.
 
-**Systems insight**: The overhead is $\StatusPollCount = \lceil \JobDuration/\FiniteChange \TimeInstant \rceil - 1$ status calls for a job of duration $\JobDuration$ polled every $\FiniteChange \TimeInstant$, each reading $\SequenceLength$ input tokens and generating $\OutputLength$. That polling loop therefore costs $\StatusPollCount(\SequenceLength\,\BlendedInputTokenPrice + \OutputLength\,\OutputTokenPrice)$ at per-token input price $\BlendedInputTokenPrice$ (here the cache-blended price) and output price $\OutputTokenPrice$, growing linearly with job duration and inversely with the poll interval. Halving the interval roughly doubles the expenditure, and the interval also sets detection delay: a completion is noticed at most $\FiniteChange \TimeInstant$ after it happens. Under model-directed polling, cost and worst-case delay therefore trade directly, since halving the cost by doubling $\FiniteChange \TimeInstant$ doubles the worst-case delay, whereas runtime polling decouples the two because its checks cost no inference. The `{python} PollingBudget.extra_cost_str` per pending job is more than twice the `{python} ObservationBudget.carried_cost_uncached_str` that carrying the shaped observation of notebook \ref{nbk-07-observation-budget} through `{python} ObservationBudget.remaining_turns_str` uncached calls cost. That expenditure inflates the attempt cost in the numerator of effective cost $\CostPerAcceptedTask$, paying for status information that the host runtime can monitor at near-zero cost. Systems should delegate routine state tracking to the runtime harness, waking the model only when an incoming observation can change the next decision.
+**Systems insight**: The overhead is $\StatusPollCount = \lceil \JobDuration/\FiniteChange \TimeInstant \rceil - 1$ status calls for a job of duration $\JobDuration$ polled every $\FiniteChange \TimeInstant$, each reading $\SequenceLength$ input tokens and generating $\OutputLength$. That polling loop therefore costs $\StatusPollCount(\SequenceLength\,\BlendedInputTokenPrice + \OutputLength\,\OutputTokenPrice)$ at per-token input price $\BlendedInputTokenPrice$ (here the cache-blended price) and output price $\OutputTokenPrice$, growing linearly with job duration and inversely with the poll interval. Halving the interval roughly doubles the expenditure, and the interval also sets detection delay: a completion is noticed at most $\FiniteChange \TimeInstant$ after it happens. Under model-directed polling, cost and worst-case delay therefore trade directly, since halving the cost by doubling $\FiniteChange \TimeInstant$ doubles the worst-case delay, whereas runtime polling decouples the two because its checks cost no inference. The `{python} PollingBudget.extra_cost_usd_str` per pending job is more than twice the `{python} ObservationBudget.carried_cost_uncached_usd_str` that carrying the shaped observation of notebook \ref{nbk-07-observation-budget} through `{python} ObservationBudget.remaining_turns_str` uncached calls cost. That expenditure inflates the attempt cost in the numerator of effective cost $\CostPerAcceptedTask$, paying for status information that the host runtime can monitor at near-zero cost. Systems should delegate routine state tracking to the runtime harness, waking the model only when an incoming observation can change the next decision.
 
 :::
 
@@ -959,13 +1006,25 @@ Two design dimensions govern this trade-off. Granularity determines how much wor
 ```{python}
 #| echo: false
 #| label: calc-vol3-toolkit-catalog-budget
-# What: Compare catalog-related input in one hypothetical model request.
-# How: Charge full descriptors in both layouts and explicit additional
-#      selection/framing tokens in the selected layout. No hardware estimate.
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOLKIT CATALOG BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tool-staging paragraphs and notebook in
+# │          @sec-vol3-tool-calling-tool-staging and the descriptor fallacy in
+# │          @sec-vol3-tool-calling-fallacies.
+# │ Goal:    Compare catalog-related input in one hypothetical model request.
+# │ Show:    Registered and selected tool counts, tokens per descriptor and
+# │          selection overhead, full and selected totals with their formulas,
+# │          released capacity, and the break-even unused count.
+# │ How:     Scenarios.FiftyToolCatalogSixSelected: charge full descriptors in
+# │          both layouts and explicit additional selection/framing tokens in
+# │          the selected layout. No hardware estimate.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 
 class ToolkitCatalogBudget:
-    # 1. LOAD — stipulated counts in final serialization, not tokenizer laws.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Stipulated counts in final serialization, not tokenizer laws.
     scenario = Scenarios.FiftyToolCatalogSixSelected  # stipulated catalog and selection sizes
     registered_tools = scenario.registered
     selected_tools = scenario.selected
@@ -973,7 +1032,8 @@ class ToolkitCatalogBudget:
     selection_overhead = scenario.selection_overhead * count
     _cached_fraction = Scenarios.TwentyFourMegabyteLogObservation.cached_fraction  # matches nbk-07-observation-budget
 
-    # 2. EXECUTE — other request content is held fixed and excluded here.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Other request content is held fixed and excluded here.
     static_tokens = scenario.result.full_tokens * count
     selected_descriptors = scenario.result.selected_descriptor_tokens * count
     selected_total = scenario.result.selected_tokens * count
@@ -981,7 +1041,8 @@ class ToolkitCatalogBudget:
     unused_descriptors = scenario.result.unused_descriptor_tokens * count
     breakeven_unused = scenario.result.break_even_unused
 
-    # 3. GUARD — compare the same descriptors and include added overhead.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Compare the same descriptors and include added overhead.
     check(0 < selected_tools < registered_tools, "Selected tools form a proper subset")
     check(static_tokens == 15_000 * count, "Full catalog count must balance")
     check(selected_total == 2_200 * count, "Selected count includes selection overhead")
@@ -990,7 +1051,8 @@ class ToolkitCatalogBudget:
     check(1 < breakeven_unused < 2, "Selection pays once two unused descriptors are removed")
     check(selected_total > static_tokens * _cached_fraction, "Uncached selected subset costs more than cached full catalog")
 
-    # 4. OUTPUT — typed counts and token formatters for every visible input/result.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Typed counts and token formatters for every visible input/result.
     registered_tools_str = fmt_count(registered_tools * count)
     selected_tools_str = fmt_count(selected_tools * count)
     tokens_per_descriptor_str = fmt_tokens(tokens_per_descriptor)
@@ -1027,7 +1089,7 @@ Every tool definition staged under that discovery contract also consumes prompt 
 
 **Math**: Full staging uses `{python} ToolkitCatalogBudget.static_math` tokens. The selected descriptors plus selection overhead use `{python} ToolkitCatalogBudget.selected_math` tokens. The released capacity is therefore `{python} ToolkitCatalogBudget.released_math` tokens.
 
-**Systems insight**: Selection pays whenever its overhead is smaller than the unused descriptors it removes, $(\RegisteredDescriptorCount - \SelectedDescriptorCount)\,\ToolDescriptorSize > \SelectionOverheadSize$ for $\SelectedDescriptorCount$ of $\RegisteredDescriptorCount$ descriptors of $\ToolDescriptorSize$ tokens each and $\SelectionOverheadSize$ tokens of selection overhead. Here that is `{python} ToolkitCatalogBudget.selection_overhead_str` against `{python} ToolkitCatalogBudget.unused_descriptors_str` tokens. Break-even sits at about `{python} ToolkitCatalogBudget.breakeven_unused_str` unused descriptors, so the saving grows linearly with catalog size. The released capacity recurs on every call that would have carried the full catalog, so over a trajectory it multiplies by the number of turns, like the carried observation in notebook \ref{nbk-07-observation-budget}. The comparison flips when selection needs its own model call or a missed tool forces rediscovery; those calls belong in the same token count.
+**Systems insight**: Selection pays whenever its overhead is smaller than the unused descriptors it removes, $(\RegisteredDescriptorCount - \SelectedDescriptorCount)\,\ToolDescriptorSize > \SelectionOverheadSize$ for $\SelectedDescriptorCount$ of $\RegisteredDescriptorCount$ descriptors of $\ToolDescriptorSize$ tokens each and $\SelectionOverheadSize$ tokens of selection overhead. Here that is `{python} ToolkitCatalogBudget.selection_overhead_str` against `{python} ToolkitCatalogBudget.unused_descriptors_str` tokens. Break-even sits at about `{python} ToolkitCatalogBudget.breakeven_unused_str` unused descriptors, and each further unused descriptor removes another `{python} ToolkitCatalogBudget.tokens_per_descriptor_str` tokens, so the saving grows linearly with catalog size. The released capacity recurs on every call that would have carried the full catalog, so over a trajectory it multiplies by the number of turns, like the carried observation in notebook \ref{nbk-07-observation-budget}. The comparison flips when selection needs its own model call or a missed tool forces rediscovery; those calls belong in the same token count.
 
 :::
 
@@ -1037,7 +1099,7 @@ Static and selected catalogs also interact differently with prefix caching in se
 ↩ Radix-tree prefix caching and KV block reuse across prompt turns are established in @sec-vol3-kvcache-radix-tree.
 :::
 
-Prefix caching also changes what selection buys, and motivates a hybrid layout. Even when both the full catalog and a selected subset stay cached at `{python} ObservationBudget.cached_fraction_str` of the uncached price, as assumed in notebook \ref{nbk-07-observation-budget}, the dollar value of the tokens that selection releases in notebook \ref{nbk-07-memory-footprint-and-prefill-latency} shrinks by the same factor of `{python} ObservationBudget.cached_discount_str`, while the released context capacity stays unchanged. On any turn where on-demand selection breaks the cached prefix, billing `{python} ToolkitCatalogBudget.selected_total_str` uncached tokens costs more in dollars than billing all `{python} ToolkitCatalogBudget.static_tokens_str` cached tokens, even before counting downstream cache invalidation. Once caching applies, selection therefore pays mainly in capacity for task evidence rather than in money. A hybrid strategy applies the change-rate ordering of @sec-vol3-context-engineering-staging to the catalog, placing an immutable core of common descriptors in the stable root of the prompt and appending task-specific additions later. Even so, the runtime must not retain obsolete or revoked definitions merely to preserve a cache hit, because doing so exposes outdated interfaces to the model. Removing an earlier temporary tool definition alters the prompt prefix for subsequent turns, invalidating the cached state of the assistant responses and observations that followed it.
+Prefix caching also changes what selection buys, and motivates a hybrid layout. Even when both the full catalog and a selected subset stay cached at `{python} ObservationBudget.cached_fraction_pct_str` of the uncached price, as assumed in notebook \ref{nbk-07-observation-budget}, the dollar value of the tokens that selection releases in notebook \ref{nbk-07-memory-footprint-and-prefill-latency} shrinks by the same factor of `{python} ObservationBudget.cached_discount_str`, while the released context capacity stays unchanged. On any turn where on-demand selection breaks the cached prefix, billing `{python} ToolkitCatalogBudget.selected_total_str` uncached tokens costs more in dollars than billing all `{python} ToolkitCatalogBudget.static_tokens_str` cached tokens, even before counting downstream cache invalidation. Once caching applies, selection therefore pays mainly in capacity for task evidence rather than in money. A hybrid strategy applies the change-rate ordering of @sec-vol3-context-engineering-staging to the catalog, placing an immutable core of common descriptors in the stable root of the prompt and appending task-specific additions later. Even so, the runtime must not retain obsolete or revoked definitions merely to preserve a cache hit, because doing so exposes outdated interfaces to the model. Removing an earlier temporary tool definition alters the prompt prefix for subsequent turns, invalidating the cached state of the assistant responses and observations that followed it.
 
 ### Tool granularity {#sec-vol3-tool-calling-granularity}
 
@@ -1133,7 +1195,7 @@ Structural validity checks the shape of a request; the session's grant, the curr
 ::: {.fallacy-pitfall}
 **Pitfall**: *Treating a timeout as permission to retry.*
 
-A timeout records missing knowledge, not a failure. Under the blind-retry model of notebook \ref{nbk-07-settlement-budget}, a per-call duplicate probability of `{python} SettlementBudget.duplicate_str` becomes about `{python} SettlementBudget.duplicates_per_day_str` duplicate effects a day across `{python} SettlementBudget.calls_per_day_str` mutating calls. Retry only on safe operation semantics, an endpoint that honors the operation ID, or reconciliation evidence (@sec-vol3-tool-calling-idempotency); otherwise record the effect as unresolved.
+A timeout records missing knowledge, not a failure. Under the blind-retry model of notebook \ref{nbk-07-settlement-budget}, a per-call duplicate probability of `{python} SettlementBudget.duplicate_pct_str` becomes about `{python} SettlementBudget.duplicates_per_day_str` duplicate effects a day across `{python} SettlementBudget.calls_per_day_str` mutating calls. Retry only on safe operation semantics, an endpoint that honors the operation ID, or reconciliation evidence (@sec-vol3-tool-calling-idempotency); otherwise record the effect as unresolved.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1157,14 +1219,14 @@ Descriptors add up, and they recur on every call. In notebook \ref{nbk-07-memory
 ::: {.fallacy-pitfall}
 **Pitfall**: *Letting the model poll a long-running job.*
 
-Each "still running" answer is a full model call. In notebook \ref{nbk-07-token-cost-and-inference-overhead}, a `{python} PollingBudget.job_s_str` job checked every `{python} PollingBudget.interval_s_str` costs `{python} PollingBudget.pending_calls_str` extra model calls and `{python} PollingBudget.extra_cost_str` in tokens that change no decision. Runtime polling or a completion notification detects the change without inference and wakes the model only when the result can alter the next action (@sec-vol3-tool-calling-async-resumption).
+Each "still running" answer is a full model call. In notebook \ref{nbk-07-token-cost-and-inference-overhead}, a `{python} PollingBudget.job_s_str` job checked every `{python} PollingBudget.interval_s_str` costs `{python} PollingBudget.pending_calls_str` extra model calls and `{python} PollingBudget.extra_cost_usd_str` in tokens that change no decision. Runtime polling or a completion notification detects the change without inference and wakes the model only when the result can alter the next action (@sec-vol3-tool-calling-async-resumption).
 :::
 
 ## Summary {#sec-vol3-tool-calling-summary}
 
 Every runtime mechanism in this chapter enforces one discipline. An agent may base its next decision only on what returning evidence directly confirms. A schema validates the syntactic shape of a request, an authorization grant restricts its permissible targets, an endpoint check enforces execution preconditions and timing, and an observation reports what the tool actually measured. None of these mechanisms assumes that a proposed operation successfully altered external state, nor does a completed execution guarantee that the broader task has succeeded. When evidence is missing, as it was after the timed-out staging restart, the runtime must record the evidentiary gap explicitly rather than interpolating an assumed outcome.
 
-Across those stages, @tbl-vol3-tool-calling-key-equations collects the quantitative relations governing dispatch concurrency, protocol integration, retry safety, observation overhead, polling cost, and catalog staging. In the table, $\ToolCallReadSet_i$ and $\ToolCallWriteSet_i$ represent the declared read and write footprints of call $\ToolCallIndex$, $\RequestLossProbability$ and $\ReplyLossProbability$ denote independent request- and reply-loss probabilities, and an asynchronous job of duration $\JobDuration$ polled at intervals of $\FiniteChange \TimeInstant$ incurs per-token input and output prices $\BlendedInputTokenPrice$ and $\OutputTokenPrice$.
+Across those stages, @tbl-vol3-tool-calling-key-equations collects the quantitative relations governing dispatch concurrency, protocol integration, retry safety, observation overhead, polling cost, and catalog staging. In the table, $\ToolCallReadSet_i$ and $\ToolCallWriteSet_i$ represent the declared read and write footprints of call $\ToolCallIndex$, $\RequestLossProbability$ and $\ReplyLossProbability$ denote independent request- and reply-loss probabilities, and an asynchronous job of duration $\JobDuration$ polled at intervals of $\FiniteChange \TimeInstant$ incurs a cache-blended input price $\BlendedInputTokenPrice$ and an output price $\OutputTokenPrice$ per token.
 
 | Equation                                                                                                                                                                                        | What it bounds or decides                                                                                                                                                            | Where derived                               |
 |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------|
@@ -1270,41 +1332,55 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (c) Critique the redesign. What new failure mode does request expiry introduce, what outcome must the runtime record when every permitted attempt times out, and which settlement mechanism from @sec-vol3-tool-calling-idempotency takes over?
 
 ```{python}
-#| label: calc-vol3-tool-calling-exercise-givens
 #| echo: false
-# What: Givens of Exercise 9, read from the scenario the slides also solve.
-# How: Display stated inputs only; the reader computes the answers.
+#| label: calc-vol3-tool-calling-exercise-givens
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOLKIT EXERCISE GIVENS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Exercise 9 in @sec-vol3-tool-calling-exercises.
+# │ Goal:    State the givens of Exercise 9, read from the scenario the slides
+# │          also solve.
+# │ Show:    Shell and per-tool descriptor sizes, tool and call counts, the
+# │          input price, the structured attempt cost, acceptance and change
+# │          rates for both designs, and the change cost.
+# │ How:     Scenarios.ShellAgainstTwelveStructuredTools; display stated inputs
+# │          only, and the reader computes the answers.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import Mtoken, USD
 from mlsysim.fmt import check, fmt, fmt_int, fmt_usd
 
 class ToolkitExerciseGivens:
-    # 1. LOAD: hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
     scenario = Scenarios.ShellAgainstTwelveStructuredTools
 
-    # 2. EXECUTE: no derived values; the exercise asks for them.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values; the exercise asks for them.
     input_price = (scenario.input_price * Mtoken).to(USD)
 
-    # 3. GUARD: the shell trades a smaller catalog for lower acceptance and more change risk.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The shell trades a smaller catalog for lower acceptance and more change risk.
     check(scenario.shell_tokens < scenario.tools * scenario.tool_tokens, "Shell descriptor is the smaller catalog")
     check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
     check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
 
-    # 4. OUTPUT: givens as the exercise states them.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Givens as the exercise states them.
     shell_tokens_str = fmt_int(scenario.shell_tokens)
     tools_str = fmt_int(scenario.tools)
     tool_tokens_str = fmt_int(scenario.tool_tokens)
     calls_str = fmt_int(scenario.calls)
-    input_price_str = fmt_usd(input_price, precision=0)
-    structured_attempt_str = fmt_usd(scenario.structured_attempt, precision=2)
+    input_price_usd_str = fmt_usd(input_price, precision=0)
+    structured_attempt_usd_str = fmt_usd(scenario.structured_attempt, precision=2)
     structured_acceptance_str = fmt(scenario.structured_acceptance, precision=2, commas=False)
     structured_change_str = fmt(scenario.structured_change, precision=3, commas=False)
     shell_acceptance_str = fmt(scenario.shell_acceptance, precision=2, commas=False)
     shell_change_str = fmt(scenario.shell_change, precision=3, commas=False)
-    change_cost_str = fmt_usd(scenario.change_cost, precision=0)
+    change_cost_usd_str = fmt_usd(scenario.change_cost, precision=0)
 ```
 
-**9. One shell or twelve tools (Advanced; second lighthouse).** A team proposes giving the remediation agent a single `run_shell` tool with a `{python} ToolkitExerciseGivens.shell_tokens_str`-token descriptor in place of `{python} ToolkitExerciseGivens.tools_str` structured tools of `{python} ToolkitExerciseGivens.tool_tokens_str` tokens each, citing fewer selection errors. A trajectory makes `{python} ToolkitExerciseGivens.calls_str` model calls at `{python} ToolkitExerciseGivens.input_price_str` per million uncached input tokens. With structured tools, an attempt costs `{python} ToolkitExerciseGivens.structured_attempt_str`, is accepted with probability `{python} ToolkitExerciseGivens.structured_acceptance_str`, and causes an unconfined production change with probability `{python} ToolkitExerciseGivens.structured_change_str`. With the shell, those figures are an attempt cost reduced by the descriptor savings, acceptance probability `{python} ToolkitExerciseGivens.shell_acceptance_str`, and unconfined-change probability `{python} ToolkitExerciseGivens.shell_change_str`. Each unconfined change costs `{python} ToolkitExerciseGivens.change_cost_str` to detect and repair.
+**9. One shell or twelve tools (Advanced; second lighthouse).** A team proposes giving the remediation agent a single `run_shell` tool with a `{python} ToolkitExerciseGivens.shell_tokens_str`-token descriptor in place of `{python} ToolkitExerciseGivens.tools_str` structured tools of `{python} ToolkitExerciseGivens.tool_tokens_str` tokens each, citing fewer selection errors. A trajectory makes `{python} ToolkitExerciseGivens.calls_str` model calls at `{python} ToolkitExerciseGivens.input_price_usd_str` per million uncached input tokens. With structured tools, an attempt costs `{python} ToolkitExerciseGivens.structured_attempt_usd_str`, is accepted with probability `{python} ToolkitExerciseGivens.structured_acceptance_str`, and causes an unconfined production change with probability `{python} ToolkitExerciseGivens.structured_change_str`. With the shell, those figures are an attempt cost reduced by the descriptor savings, acceptance probability `{python} ToolkitExerciseGivens.shell_acceptance_str`, and unconfined-change probability `{python} ToolkitExerciseGivens.shell_change_str`. Each unconfined change costs `{python} ToolkitExerciseGivens.change_cost_usd_str` to detect and repair.
 
 (a) Compute the per-trajectory descriptor savings and $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ for each design, first from token costs alone and then including expected change losses in the attempt cost.
 (b) Find the unconfined-change probability the shell design would need to match the structured design's $\CostPerAcceptedTask$.

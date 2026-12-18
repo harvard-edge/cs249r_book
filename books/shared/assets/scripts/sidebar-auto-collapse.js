@@ -241,7 +241,7 @@ document.addEventListener('DOMContentLoaded', function() {
   function fixQuizNumbering() {
     // Only visit callouts not already processed, so repeat passes are cheap
     const quizCallouts = document.querySelectorAll(
-      '.callout-quiz-question:not([data-quiz-number-fixed]), .callout-quiz-answer:not([data-quiz-number-fixed])'
+      '.callout-quiz-question:not([data-quiz-number-fixed])'
     );
 
     quizCallouts.forEach(callout => {
@@ -281,6 +281,24 @@ document.addEventListener('DOMContentLoaded', function() {
     childList: true,
     subtree: true
   });
+
+  // Quiz callouts are collapsed <details>. When a URL points at one
+  // (#quiz-question-<section anchor>), open it so the reader does not
+  // land on a closed box, on page load and on back/forward navigation.
+  function openQuizTarget() {
+    const hash = window.location.hash;
+    if (!hash || !hash.startsWith('#quiz-')) return;
+    const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    const details = target && target.querySelector('details');
+    if (details && !details.open) {
+      details.open = true;
+      const header = document.getElementById('quarto-header');
+      const offset = header ? header.getBoundingClientRect().bottom : 0;
+      window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset - 12 });
+    }
+  }
+  openQuizTarget();
+  window.addEventListener('hashchange', openQuizTarget);
 
   // Automatically close sidebar on link click in mobile view
   function setupMobileSidebarToggle() {

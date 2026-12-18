@@ -175,7 +175,8 @@ def regimes(step):
     svg(OUT / f'regimes_step{step}.svg', w, h, b)
 
 def inversion(step):
-    lb, n, alpha = (0.8608916593, 20, 0.05)
+    n, alpha = 20, 0.05
+    lb = alpha ** (1 / n)
     fig, ax = plt.subplots(figsize=(5.8, 2.5))
     p = np.linspace(0.7, 1.0, 400)
     ax.plot(p, p ** n, color=C['memory'], lw=3)
@@ -184,7 +185,7 @@ def inversion(step):
     a = 1.0 if step >= 2 else 0.0
     ax.axvspan(0.7, lb, color=C['neutral_l'], alpha=0.6 * a, lw=0)
     ax.plot([lb], [alpha], 'o', ms=10, color=C['danger'], alpha=a)
-    ax.text(0.705, 0.25, 'ruled out: p < 0.861', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
+    ax.text(0.705, 0.25, 'below the exact cutoff', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
     q = 0.875
     ax.plot([q], [q ** n], 'o', ms=10, color=C['compute'], alpha=a)
     ax.annotate(f'fails 1 run in {8}: clean record in 6.9% of campaigns', (q, q ** n), xytext=(0.882, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
@@ -256,7 +257,7 @@ def mean_peak():
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, OUT / 'mean_peak.svg')
-FIELDS = [('target_odd_boundary', 'nominal plate, 0.03 m/s, base stopped'), ('component_hashes', 'manifest digest, weights, Unit 01'), ('sampling_protocol', 'draws, seed, reset, independence'), ('complete_outcome_log', 'every run: task, autonomy, protection'), ('statistical_evidence', '20 clean runs: failure ≤ 13.9% (95%)'), ('unsupported_gap_catalog', f'{5} cells, payload, other units'), ('runtime_monitor_specs', 'signal, threshold, tested response')]
+FIELDS = [('target_odd_boundary', 'nominal plate, 0.03 m/s, base stopped'), ('component_hashes', 'manifest digest, weights, Unit 01'), ('sampling_protocol', 'draws, seed, reset, independence'), ('complete_outcome_log', 'every run: task, autonomy, protection'), ('statistical_evidence', '20 clean runs: 95% upper limit ≈ 13.9%'), ('unsupported_gap_catalog', f'{5} cells, payload, other units'), ('runtime_monitor_specs', 'signal, threshold, tested response')]
 MONITORS = ['Input support', 'Latency and freshness', 'Constraint margin', 'Intervention rate', 'Environmental assumption']
 
 def record(step):

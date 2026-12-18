@@ -11,6 +11,7 @@ fast a verifier timeout burst fills reserved staging.
 
 from __future__ import annotations
 
+import math
 from typing import Mapping, Optional, Sequence, Tuple
 
 from ..results import (
@@ -91,7 +92,9 @@ class FailureTriageModel(ForwardModel):
         -----
         Equation: F = ``round(runs*failure_rate)``; residual = F - ``round(F*sum(probe_shares))``; training work = ``6*parameters*F*sequence_tokens*epochs``; time = ``work/(devices*peak_rate*utilization)``.
 
-        Assumptions: Probe categories are mutually exclusive. Each removed category and the sum are rounded separately, so their integer counts need not add exactly. The training FLOP convention excludes recomputation.
+        Assumptions: Probe categories are mutually exclusive. Allocate the rounded
+        attributed total to categories by largest remainder, with ties resolved
+        in input order. The training FLOP convention excludes recomputation.
 
         Excludes: Overlapping attribution, causal identification of probe effects, communication, memory feasibility, and optimizer overhead.
 
@@ -109,8 +112,16 @@ class FailureTriageModel(ForwardModel):
         True
         """
         failures = round(runs * failure_rate)
-        removed = {name: round(failures * share) for name, share in probe_shares.items()}
-        system = round(failures * sum(probe_shares.values()))
+        if failures <= 0 or not 0 < failure_rate <= 1:
+            raise ValueError("failure_rate must yield a positive number of failures within the run count")
+        if any(not 0 <= share <= 1 for share in probe_shares.values()) or math.fsum(probe_shares.values()) > 1:
+            raise ValueError("disjoint probe shares must be nonnegative and sum to at most one")
+        quotas = {name: failures * share for name, share in probe_shares.items()}
+        system = round(math.fsum(quotas.values()))
+        removed = {name: math.floor(quota) for name, quota in quotas.items()}
+        remainder_order = sorted(quotas, key=lambda name: quotas[name] - removed[name], reverse=True)
+        for name in remainder_order[:system - sum(removed.values())]:
+            removed[name] += 1
         residual = failures - system
         tokens_all = failures * sequence_tokens * epochs * token
         tokens_res = residual * sequence_tokens * epochs * token

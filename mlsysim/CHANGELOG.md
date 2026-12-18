@@ -33,6 +33,182 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
+## Unreleased
+
+- Hugging Face imports matching the
+  [published DeepSeek-V3 configuration](https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/config.json)
+  retain the projected attention widths, compressed KV geometry, and
+  registry's main-model parameter counts. Incomplete and unrecognized MLA
+  configurations report which fields prevent a match.
+
+## v0.3.3 (2026-12-10)
+
+This release corrects calculations that affect memory fit, time to first
+token, training work, and fleet sizing. Recompute stored results when
+upgrading a course exercise, experiment, or capacity plan from 0.3.2.
+
+### Modeling corrections
+
+- A prefill chunk takes at least the time to read its active weights on
+  the prefill device. This bound matters for short and mostly cached
+  prompts. The first generated token arrives at the end of prefill.
+  Replica sizing now uses the time to complete an entire batch of requests.
+- Training memory separates saved activations from pipeline transfer
+  buffers. Each buffer holds one microbatch. The revised accounting changes
+  the memory-fit conclusion for the paper's Llama 3 405B example.
+- Transformer training distinguishes a registry FLOP count for a whole
+  sequence from one for a single token. Hardware calculations consult the
+  rate registered for the requested precision. Parallel layout searches
+  use that precision when testing memory fit.
+- Queue waits retain the difference between arrival and service rates near
+  saturation. Reliability and reviewer-panel calculations retain small
+  probabilities that previously rounded to zero.
+- Reported ZeRO traffic excludes the rank's own shard. Overlap between
+  compute and communication is limited by the time spent on backward compute.
+- Energy accounting distinguishes missing power data from a specified
+  zero-watt device. Check `PerformanceProfile.energy_available` before
+  using batch energy. When energy is unavailable, Python reports NaN
+  joules and JSON reports `null`. Carbon accounting distinguishes emissions
+  from operating equipment and emissions attributed to its manufacture.
+
+### Other behavior changes
+
+- Rate formatters convert Pint quantities to the requested output units.
+  Percentage formatters preserve small nonzero probabilities and small gaps
+  from 100 percent. An explicit precision that erases either distinction
+  raises an error. Integer and unscaled count formatters preserve exact
+  integer inputs beyond binary floating-point precision.
+- Data-parallel communication is no longer divided by the number of
+  gradient-accumulation steps, because the node step already covers every
+  microstep. Step times with accumulation rise accordingly.
+- Parallel layout searches can pick different layouts. Hidden
+  communication is capped by backward compute, the objective is scaling
+  efficiency times node MFU, and an error in one candidate now propagates
+  instead of being skipped.
+- Tensor-parallel collectives charge their startup once per microbatch, and
+  full recomputation adds the two forward collectives.
+- KV-cache sizing uses the model's own cache layout. Models with latent
+  attention, such as DeepSeek-V3, now size their compressed cache instead of
+  raising an error.
+- Sustainability and economics models raise an error for an accelerator
+  without a TDP instead of substituting the H100's. The distributed solver
+  rejects more pipeline stages than layers and congestion or straggler
+  factors below 1.
+- An infeasible serving result reports an active batch size of 0, and the
+  SLO headroom ratio is infinite when the queue is unstable.
+- `calc_fleet_tco` treats a Pint duration by its physical length in any
+  unit, so `Q_(1, "year")` is a 365.25-day year, the same as 12 months.
+  A bare number of years still means 365-day years.
+- `CheckpointModel` sizes an AdamW checkpoint like Adam, sizes `"none"`
+  (weights only) like SGD, and raises an error for an optimizer name it does
+  not know. Previously AdamW and misspelled names were sized as SGD, under a
+  third of the Adam checkpoint.
+- A hardware entry can declare the numeric formats its silicon executes
+  (`compute.supported_precisions`). TPU v1 declares INT8 and INT16 (a
+  quarter of the INT8 rate), so asking it for FP16 raises an error instead
+  of running at its 92 TOPS integer rate. `CompressionModel` treats only the
+  declared formats as hardware-supported, and `Engine.sweep` skips the
+  undeclared ones as it skips configurations that do not fit in memory.
+  The paper's hardware table labels rates given in TOPS rather than
+  presenting them as TFLOP/s, and its FP16 column falls back to BF16 before
+  the generic peak (Untether speedAI240 showed its FP8 rate).
+- `InferenceScalingModel` reports NaN energy for a device without a stated
+  power, matching the other solvers, instead of 0 J.
+- `assert_qty_close` scales its relative tolerance with the expected value
+  alone. A floor at 1 display unit let a factor-of-two error pass when the
+  display unit was large (2 pJ passed as 1 pJ in joules). A zero
+  expectation now needs `abs_tol`.
+
+### Hardware Registry
+
+- AWS Trainium2 now matches the AWS Neuron per-chip table: 667 BF16/FP16
+  TFLOP/s (was 380), 1,299 FP8 TFLOP/s (was 760), 181 FP32 TFLOP/s, and
+  2.9 TB/s HBM bandwidth (was 2.4), and 2,563 sparse TFLOP/s.
+
+### Training, serving, and capacity estimates
+
+- Sparse Transformer training uses the parameters active per token for
+  arithmetic. All stored parameters still count toward the resident
+  weights. MoE routing counts shared weights once and scales dispatch
+  with the effective expert count. State-space sequence training charges
+  every recurrent step.
+- A pipeline stage spends time on tensor-parallel collectives as well as
+  its local computation. Filling and draining the pipeline counts the
+  layers on each stage. Transformer LoRA gradient synchronization now
+  uses the same adapter count as gradient memory.
+- The DeepSeek-V3 registry entry distinguishes query/key projection width,
+  value projection width, and compressed KV-cache width. Serving estimates
+  use those dimensions. Use the registry entry for DeepSeek-V3 because
+  the generic Hugging Face importer cannot infer MLA parameter counts.
+- Weight-only decode selects the compute peak for the requested precision.
+  An explicit compute-rate override still takes precedence. Serving
+  capacity planning compares admitted batch sizes against the latency
+  target and chooses the fewest replicas that satisfy it.
+
+### Scorecards and statistical estimates
+
+- Distributed scorecards flag modeled per-accelerator training state that
+  exceeds memory capacity. Design-space searches apply the same feasibility
+  check to a scorecard object, its nested dictionary, and its flat export.
+  Solver pipelines pass training options through to single-node estimates.
+- Poisson tails and exponential importance-sampling estimates retain small
+  probabilities across a wider numerical range. Zero-failure trial budgets
+  use the target failure rate directly. A paired comparison reports
+  `pairs_if_gain_holds=None` when the observed difference is at or below
+  the noninferiority margin.
+- Temperature sampling accepts extreme finite logits. Nucleus sampling
+  checks that the supplied probabilities sum to one and preserves the
+  entire distribution when `top_p=1`.
+
+### Command line and documentation
+
+Fleet plans pass their sequence length through to the calculation. The CLI
+reports an infeasible batching search through its exit status, and the
+combined registry listing emits a single JSON document. The
+documentation opens with an executable roofline example and identifies
+which benchmark comparisons supply an efficiency assumption. The paper,
+tutorials, and code examples use the corrected calculations.
+
+## v0.3.2 (2026-11-25)
+
+This patch release adds measured-energy and time-shifting models contributed by
+the community, corrects hardware specifications, and replaces the remaining
+heuristics with first-principles models. Calculated values can change where a
+heuristic was replaced or a specification corrected; review downstream numbers
+before updating prose, figures, or tables.
+
+### Solvers, Models & Taxonomy
+
+- `TemporalShiftModel` estimates the emissions saved by moving a job to a
+  lower-carbon window.
+- A calibrated GPU power model with waiting costs, fitted to measured GPU energy
+  across boards, workloads, and the H200.
+- `CompressionModel` can use measured accuracy curves (opt-in) instead of an
+  assumed curve.
+- The remaining heuristic estimates are replaced with first-principles models,
+  covered by a first-principles regression suite.
+
+### Hardware Registry
+
+- The T4 carries its FP32 and INT4 rates.
+- `labeled_capacity`, so shares divide by a device's printed capacity label.
+- GB200 rack peaks and grid provenance are aligned with their sources; book
+  data that ended in 2024 is refreshed with verified 2025–26 values.
+
+### Internal
+
+- Physics, solvers, unit formatters, and registries are audited.
+
+### Contributors
+
+- @prawalpokharel: carbon-aware time shifting (#2193), measured GPU energy and
+  the calibrated power model (#2198), measured accuracy curves for
+  `CompressionModel` (#2207), and the paper's measured-energy evaluation (#2216)
+- @Shakhtar-Sankur: T4 FP32 and INT4 rates (#2192)
+- @Nishitha-Rajesh: TTFT-excluded decode inter-token latency for the paper's
+  Benchmark 2 (#2186)
+- @profvjreddi
+
 ## v0.3.1 (2026-11-04)
 
 This release corrects training units of work and serving resource accounting,

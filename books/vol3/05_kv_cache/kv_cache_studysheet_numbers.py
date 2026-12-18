@@ -56,7 +56,7 @@ def numbers() -> dict:
     kv_gb = r(ctx * tok_bytes / 1e9, 2)
     fit = math.floor(pool_gb / kv_gb)                                 # from the printed values
     assert fit == ar.max_requests == 48, fit
-    n.update(layers=f"{layers}", kvheads=f"{kvheads}", headdim=f"{dhead}", elembytes=f"{elem:g}",
+    n.update(modelname=m.name, layers=f"{layers}", kvheads=f"{kvheads}", headdim=f"{dhead}", elembytes=f"{elem:g}",
              elembits=f"{elem * 8:g}", tokbytes=f"{tok_bytes:,.0f}", nodecount=f"{n_acc}",
              accgib=f"{acc_gib:.0f}", accgb=fx(acc_gb, 1), hbmgb=fx(hbm_gb, 1), weightsgb=fx(weights_gb, 1),
              reservegb=f"{reserve_gb:.0f}", poolgb=fx(pool_gb, 1), ctx=f"{ctx:,}", kvgb=fx(kv_gb, 2), fit=f"{fit}")

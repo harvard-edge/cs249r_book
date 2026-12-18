@@ -30,7 +30,7 @@ def verify(page,index):
  from lxml import etree as ET
  original=ET.parse(INDEX['asset']).getroot()
  paths=[n.get('d')for n in original.iter()if isinstance(n.tag,str)and ET.QName(n).localname=='path']
- assert root.locator('svg').evaluate('(s)=>[...s.querySelectorAll("path")].filter(n=>!n.closest("[data-live-overlay]")).map(n=>n.getAttribute("d"))')==paths
+ assert root.locator('svg.v3b-original-art').evaluate('(s)=>[...s.querySelectorAll("path")].filter(n=>!n.closest("[data-live-overlay]")).map(n=>n.getAttribute("d"))')==paths
  assert int(root.get_attribute('data-original-child-count'))==sum(isinstance(n.tag,str)for n in original)
  logical={b['id']:b['label']for b in facts['boxes']}
  if index>=4:
@@ -39,7 +39,12 @@ def verify(page,index):
   assert 'v0' in root.locator('[data-object="A"]').text_content() and 'lag 1' in root.locator('[data-object="A"]').text_content()
  if index==6: assert 'lag '+str(4-0)+' > 2' in logical['C']
  assert root.locator('[data-object="C"]').count()==(index>=5)
- txt=root.locator('svg').text_content();assert 'Synchronous group' in txt and 'Asynchronous collection' in txt and 'Admission path for one record' in txt
+ txt=root.locator('svg.v3b-original-art').text_content()
+ assert 'Synchronous group' in txt and 'Asynchronous collection' in txt and 'From record freshness to group eligibility' in txt
+ assert 'resolved and fresh?' in txt and not facts['groupUpdated']
+ if index>=4:
+  assert next(row for row in facts['boxes'] if row['id']=='A')['verdict']=='unavailable'
+  assert next(row for row in facts['boxes'] if row['id']=='B')['verdict']=='fail'
 
 def main():
  parser=argparse.ArgumentParser();parser.add_argument('--engine',choices=['chromium','webkit'],default='chromium');parser.add_argument('--screenshots',default='/tmp/'+NAME+'-review');a=parser.parse_args();out=Path(a.screenshots);out.mkdir(parents=True,exist_ok=True);path=fixture(out)

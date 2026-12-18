@@ -53,7 +53,7 @@ Machine learning at fleet scale is judged by the whole system, and a local impro
 
 ::: {.callout-learning-objectives}
 
-- Explain how infrastructure, distribution, serving, and governance constraints condense into six governing principles and a fleet constraint map
+- Explain how infrastructure, distribution, serving, and governance constraints condense into six governing principles and a decision map for fleet-scale design
 - Diagnose a fleet design's binding C³ term using measured execution costs and failure exposure
 - Analyze how infrastructure, distributed training, inference, operations, and governance interact across the fleet stack
 - Translate security, fairness, privacy, carbon, and reliability obligations into measurable design constraints
@@ -93,7 +93,7 @@ The Fleet Law, the distributed counterpart of the single-machine iron law\index{
 
 $$ \DistributedStepTime(\DeviceCount) = \frac{\IronLawComputeTime}{\DeviceCount} + \CommunicationTime(\DeviceCount) + \SynchronizationTime(\DeviceCount) - \OverlappedTime $$ {#eq-conclusion-fleet-law}
 
-Infrastructure sets the per-device rates behind $\IronLawComputeTime/\DeviceCount$ and the link bandwidths behind $\CommunicationTime(\DeviceCount)$. In C³ terms, the first term is Compute, $\CommunicationTime(\DeviceCount)$ is Communication, the time spent moving bytes, and $\SynchronizationTime(\DeviceCount)$ is Coordination, the time spent waiting at barriers and on stragglers, plus each step's share of run-level costs such as scheduling and recovery. Neither of the last two is guaranteed to shrink as $\DeviceCount$ rises. Failure lands in the same terms. Checkpoint pauses, detection timeouts, and restarts add to $\SynchronizationTime(\DeviceCount)$ averaged over the run. Asynchronous checkpointing and warm restart move part of that cost into $\OverlappedTime$, the time hidden behind useful compute, and a rollback adds the lost steps back to the work the run must still complete. Serving applies the same accounting to each request, where queueing and routing delay form the coordination share of its latency.
+Infrastructure sets the per-device rates behind $\IronLawComputeTime/\DeviceCount$ and the link bandwidths behind $\CommunicationTime(\DeviceCount)$. In C³ terms, the first term is Compute, $\CommunicationTime(\DeviceCount)$ is Communication, the time spent moving bytes, and $\SynchronizationTime(\DeviceCount)$ is Coordination, the time spent waiting at barriers and on stragglers, plus each step's share of run-level costs such as scheduling and recovery. Neither of the last two is guaranteed to shrink as $\DeviceCount$ rises. Failure lands in the same terms. Checkpoint pauses, detection timeouts, and restarts add to $\SynchronizationTime(\DeviceCount)$ averaged over the run. Asynchronous checkpointing moves part of that cost into $\OverlappedTime$, the time hidden behind useful compute. Warm restart shrinks the restart cost outright, and a rollback adds the lost steps back to the work the run must still complete. Serving applies the same accounting to each request, where queueing and routing delay form the coordination share of its latency.
 
 ::: {.column-margin .margin-pointer}
 ↪ The term-by-term decomposition of the Fleet Law is developed in @sec-appdx-c3-taxonomy-component-decomposition.
@@ -124,7 +124,7 @@ The six principles therefore work as a decision map rather than a glossary (@tbl
 #| echo: false
 #| label: conclusion-scale-facts
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION SCALE FACTS (LEGO)
+# │ CONCLUSION SCALE FACTS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Six principles of distributed ML systems.
 # │
@@ -139,7 +139,7 @@ from mlsysim import HOURS_PER_DAY, Literature, Models, Scenarios, Systems
 from mlsysim.fmt import check, fmt_count, fmt_int, fmt_percent, fmt_time
 
 class ConclusionScaleFacts:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     fanout = Scenarios.ServingFanout100Leaves  # each server fast at its p99, independent delays
     straggler = Scenarios.SlowWorker8K  # equal-work, barrier-dominated step
     tail_servers = fanout.n_components
@@ -151,17 +151,17 @@ class ConclusionScaleFacts:
     straggler_speed = straggler.slow_speed
     llama_gpus = Models.Language.Llama3_405B.training_accelerators_ref.magnitude
     ref_gpus = Systems.Clusters.Training_1K.total_accelerators  # Archetype A reference cluster
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     tail_hit_probability = 1 - fanout.all_up
     llama_hours_per_failure = llama_days * hours_per_day / llama_failures
     straggler_drop = 1 - straggler.throughput
     llama_ref_ratio = llama_gpus / ref_gpus  # Llama 3 cluster vs. reference
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(tail_hit_probability * 100) == 63, "Tail probability changed")
     check(3.0 < llama_hours_per_failure < 3.2, "Failure cadence changed")
     check(round(straggler_drop * 100) == 20, "Straggler throughput drop changed")
     check(llama_ref_ratio == 16, "Llama 3 cluster ratio changed")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tail_servers_str = fmt_count(tail_servers, commas=False, label="server")
     tail_percentile_str = fmt_int(tail_percentile * 100, commas=False)
     tail_hit_pct_str = fmt_percent(tail_hit_probability, precision=1, commas=False, style='prose')
@@ -231,9 +231,9 @@ The fifth principle is that responsibility constrains design. Responsible AI\ind
 ↩ Reward hacking, scalable oversight, and distribution shift as concrete AI safety problems are established in @sec-responsible-ai-ai-safety-value-alignment-8c93.
 :::
 
-Fairness, transparency, accountability, privacy, and safety therefore shape system architecture across the entire ML lifecycle, and the part-level principles behind this one trace where each constraint enters. Before release, a model can be trusted only as far as the verified record of its data, code, and weights reaches (principle \ref{pri-provenance-bounds-trust}). Once it serves users, released outputs can disclose what the model learned (principle \ref{pri-information-leakage}), while robustness evaluation and defenses require mechanism-specific resource budgets (principle \ref{pri-robustness-compute-penalty}). Over time, deployed decisions also shape future training observations (principle \ref{pri-sociotechnical-feedback}).
+Fairness, transparency, accountability, privacy, and safety therefore shape system architecture across the entire ML lifecycle, and the part-level principles behind this one trace where each constraint enters. Before release, a model can be trusted only as far as the verified record of its data, code, and weights reaches (principle \ref{pri-provenance-bounds-trust}). Once it serves users, released outputs can disclose what the model learned (principle \ref{pri-information-leakage}), while robustness evaluation and defenses require mechanism-specific resource budgets (principle \ref{pri-robustness-compute-penalty}). Over time, deployed decisions also shape future training observations (principle \ref{pri-sociotechnical-feedback}). The device admission policies met in the serving contract also decide whose data those observations represent, so per-cohort participation must be measured and corrected.
 
-The fairness impossibility theorem\index{Fairness impossibility theorem} (principle \ref{pri-fairness-impossibility}) shows why some requirements cannot be satisfied by tuning alone. With unequal base rates and imperfect prediction, a risk score cannot be both calibrated within each group and balanced across groups within each outcome class [@kleinberg2016inherent]. Calibration requires that, within every group, each score equal the observed rate of the outcome among the people who receive it, and balance requires that people with the same outcome receive the same average score in every group. This is the score-level counterpart of the conflict between equalized odds and demographic parity in the admissions example of @sec-responsible-ai-fairness-criteria-conflict. The deployment therefore needs justified criteria, evidence that they hold, and an owner authorized to respond when they fail. Monitoring exposes supported disparities but cannot choose the criterion or provide a remedy by itself. These obligations belong in the design alongside performance requirements, which is why the practice this principle demands is to instrument first. Subgroup error rates, privacy accounting, and audit trails must be collected before the decision they are meant to justify, because a disparity that was never measured cannot be detected, attributed, or remedied after deployment.
+The fairness impossibility theorem\index{Fairness impossibility theorem} (principle \ref{pri-fairness-impossibility}) shows why some requirements cannot be satisfied by tuning alone. With unequal base rates and imperfect prediction, a risk score cannot be both calibrated within each group and balanced across groups within each outcome class [@kleinberg2016inherent]. Calibration requires that, within every group, each score equal the observed rate of the outcome among the people who receive it, and balance requires that people with the same outcome receive the same average score in every group. This result is distinct from the conflict between equalized odds and demographic parity in the admissions example of @sec-responsible-ai-fairness-criteria-conflict, which concerns hard decisions rather than scores and so involves different criteria. The deployment therefore needs justified criteria, evidence that they hold, and an owner authorized to respond when they fail. Monitoring exposes supported disparities but cannot choose the criterion or provide a remedy by itself. These obligations belong in the design alongside performance requirements, which is why the practice this principle demands is to instrument first. Subgroup error rates, privacy accounting, and audit trails must be collected before the decision they are meant to justify, because a disparity that was never measured cannot be detected, attributed, or remedied after deployment.
 
 Whereas responsibility governs the obligations owed to affected people, the sixth principle is that sustainability\index{Sustainable infrastructure!first-order cost} is a first-order cost. The environmental impact of large-scale ML\index{Sustainable infrastructure!carbon footprint} elevates resource efficiency to a primary engineering constraint [@strubell2019; @patterson2021carbon]. The energy accounting boundary of @sec-introduction-energyscale-invariant-a0d6 supplies the accounting discipline, a fixed scope for useful work and for the energy it consumes. The Fleet Law explains why exposed communication and synchronization cost joules as well as seconds, since a step's energy is approximately its average power times $\DistributedStepTime(\DeviceCount)$. The Jevons paradox of AI\index{Jevons paradox!rebound effect} adapts Jevons's resource-efficiency argument [@jevons1865coal] to explain why hardware efficiency gains alone do not eliminate power and carbon costs (principle \ref{pri-jevons-paradox}). Cheaper computation can expand deployment, so usage growth can offset per-query savings. An absolute carbon budget\index{Carbon budget!fleet constraint} bounds emissions only when accounting and admission decisions enforce it over the stated lifecycle and time horizon.
 
@@ -245,7 +245,7 @@ Whereas responsibility governs the obligations owed to affected people, the sixt
 #| echo: false
 #| label: conclusion-sustainability-anchors
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION SUSTAINABILITY ANCHORS (LEGO)
+# │ CONCLUSION SUSTAINABILITY ANCHORS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Sixth-principle paragraph on the carbon accounting chain.
 # │
@@ -262,18 +262,18 @@ from mlsysim.core.units import MWh
 from mlsysim.fmt import check, fmt, fmt_energy, fmt_int, fmt_multiple
 
 class ConclusionSustainabilityAnchors:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_energy = Models.Language.GPT3.training_energy_mwh
     household_energy = ReferenceStats.EnergyAnchors.USHouseholdAnnualElectricity
     placement = Scenarios.QuebecVersusPolandPlacement  # one run's energy on each grid
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     household_years = (gpt3_energy / household_energy).to("").magnitude
     emissions = placement.result.emissions
     grid_ratio = (emissions["Poland"] / emissions["Quebec"]).to("").magnitude  # equals the intensity ratio
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(119 <= household_years <= 121, "GPT-3 household-year anchor changed")
     check(40 < grid_ratio < 42, "Poland/Quebec grid ratio changed")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_mwh_str = fmt_energy(gpt3_energy, unit=MWh, precision=0, commas=True)
     household_years_str = fmt_int(round(household_years), commas=False)
     grid_ratio_mult_str = fmt_multiple(grid_ratio, precision=0, commas=False)
@@ -299,7 +299,7 @@ Growth can therefore break on either side. On the model side, the breakdown cond
 #| echo: false
 #| label: conclusion-expansion
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION EXPANSION EXAMPLE (LEGO)
+# │ CONCLUSION EXPANSION EXAMPLE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Frontier-model expansion worked example in The Complete Production System.
 # │
@@ -315,23 +315,23 @@ from mlsysim import Scenarios, Systems
 from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_percent, fmt_time
 
 class ConclusionExpansion:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     expansion = Scenarios.Gpt3ClusterDoubling1K  # Archetype A reference cluster, doubled
     gpu_mttf_h = expansion.component_mtbf.to("hour").magnitude
     ref_gpus = expansion.n_devices
     expansion_factor = expansion.factor
     ft_cluster_gpus = Systems.Clusters.Training_10K.total_accelerators  # cluster of the full-system failure analysis
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     exp_gpus = expansion.expanded_devices
     ref_job_mtbf_h = expansion.mtbf.to("hour").magnitude
     exp_job_mtbf_h = expansion.expanded_mtbf.to("hour").magnitude
     # Young-Daly optimum: overhead ≈ sqrt(2·delta/MTBF_job), so it grows as sqrt(N)
     ckpt_overhead_growth = expansion.overhead_growth
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ref_gpus == 1024, "Reference cluster changed")
     check(abs(ckpt_overhead_growth - math.sqrt(expansion_factor)) < 1e-9, "Young-Daly scaling changed")
     check(ft_cluster_gpus > exp_gpus, "Failure-analysis cluster should exceed the expanded cluster")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ref_gpus_str = fmt_count(ref_gpus, label="GPU", commas=True)
     exp_gpus_str = fmt_count(exp_gpus, label="GPU", commas=True)
     ft_cluster_gpus_str = fmt_count(ft_cluster_gpus, label="GPU", commas=True)
@@ -360,7 +360,7 @@ Serving adds a separate acceptance boundary. The contract of the fourth principl
 #| echo: false
 #| label: conclusion-expansion-overhead
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION EXPANSION OVERHEAD (LEGO)
+# │ CONCLUSION EXPANSION OVERHEAD
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Frontier-model expansion worked example in The Complete Production System.
 # │
@@ -380,25 +380,25 @@ from mlsysim.core.units import TB, hour
 from mlsysim.fmt import check, fmt_memory, fmt_multiple, fmt_percent, fmt_time
 
 class ConclusionExpansionOverhead:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     expansion = Scenarios.Gpt3ClusterDoubling1K  # Archetype A reference cluster, doubled
     ckpt_bytes = expansion.checkpoint.checkpoint_bytes  # 14 B/param
     ref_gpus = expansion.n_devices
     exp_gpus = expansion.expanded_devices
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_write_h = expansion.checkpoint.t_write.to(hour).magnitude
     overhead_ref = expansion.overhead
     overhead_exp = expansion.expanded_overhead
     breakeven_speedup = expansion.breakeven_speedup
     ideal_speedup = expansion.factor  # ideal step speedup equals the GPU ratio
     ideal_accel_hours_extra = expansion.accelerator_hours_change(ideal_speedup)
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ref_gpus == 1024, "Reference cluster changed")
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(0.015 < overhead_ref < 0.018, "Reference overhead should be ~1.7%")
     check(0.022 < overhead_exp < 0.025, "Expanded overhead should be ~2.4%")
     check(1.0 < breakeven_speedup < 1.02, "Break-even speedup should be just above 1")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_tb_str = fmt_memory(ckpt_bytes, unit=TB, precision=2, commas=False)
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False, style="word")
     overhead_ref_pct_str = fmt_percent(overhead_ref, precision=1, commas=False, style='prose')
@@ -411,7 +411,7 @@ class ConclusionExpansionOverhead:
 #| echo: false
 #| label: conclusion-expansion-scaling-gain
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONCLUSION EXPANSION SCALING GAIN (LEGO)
+# │ CONCLUSION EXPANSION SCALING GAIN
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Frontier-model expansion worked example in The Complete Production System.
 # │
@@ -427,17 +427,17 @@ from mlsysim import Scenarios
 from mlsysim.fmt import check, fmt_math, fmt_percent
 
 class ConclusionScalingGain:
-    # ┌── 1. LOAD ──────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     doubling = Scenarios.KaplanComputeDoubling  # published fit, valid only over its studied range
     alpha_compute = doubling.exponent
     compute_multiple = doubling.resource_multiple
-    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     loss_factor = doubling.multiple_factor
     loss_reduction = doubling.multiple_reduction
-    # ┌── 3. GUARD ─────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(alpha_compute - 0.050) < 1e-9, "Kaplan compute exponent changed")
     check(0.03 < loss_reduction < 0.04, "Doubling-compute loss reduction should be ~3.4 percent")
-    # ┌── 4. OUTPUT ────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     neg_alpha_compute_math = fmt_math(rf"-{alpha_compute:.3f}")
     loss_factor_math = fmt_math(rf"2^{{-{alpha_compute:.3f}}} \approx {loss_factor:.3f}")
     loss_reduction_pct_str = fmt_percent(loss_reduction, precision=1, commas=False, style='prose')
@@ -451,9 +451,9 @@ These figures are optimistic. They count GPU failures alone, while switches, net
 
 These estimates still yield a decision rule. In this example, measured step time covers uninterrupted execution and excludes the checkpoint-and-rework overhead, so that overhead, which runtime goodput counts as lost time (@sec-performance-engineering-runtime-goodput), enters the run-time estimate as a separate factor. A step time measured over the whole run already includes recovery pauses and must not take the factor again. Because only the fraction $1 - \text{overhead}$ of each wall-clock hour produces retained training progress, total run time for fixed work is proportional to $\DistributedStepTime(\DeviceCount)/(1 - \text{overhead})$. Doubling the cluster raises the checkpoint-and-rework overhead from `{python} ConclusionExpansionOverhead.overhead_ref_pct_str` to `{python} ConclusionExpansionOverhead.overhead_exp_pct_str`, which leaves a slightly smaller productive fraction of each hour on the expanded cluster. To finish in less wall-clock time, the expanded cluster's uninterrupted step-time speedup must therefore exceed the ratio of the reference productive fraction to the expanded productive fraction, $(1 - \text{overhead}_{\text{ref}})/(1 - \text{overhead}_{\text{exp}})$. Here that break-even step speedup is about `{python} ConclusionExpansionOverhead.breakeven_speedup_mult_str`, so recovery overhead alone does not block the expansion.
 
-Short of a superlinear step speedup, however, the expansion cannot save accelerator-hours. Total accelerator-hours equal the GPU count times wall-clock run time. Even if uninterrupted step time halves at the ideal 2$\times$ speedup, the higher checkpoint-and-rework overhead keeps the expanded cluster running for slightly more than half the original wall-clock duration, so doubling the GPUs multiplies total accelerator-hours by the same ratio of productive fractions that set the break-even speedup, an increase of about `{python} ConclusionExpansionOverhead.ideal_accel_hours_extra_pct_str`. Every point of scaling efficiency lost to exposed communication raises that bill further. The expansion therefore buys calendar time with accelerator-hours and energy, and the communication measurement, not the recovery estimate, sets that price.
+Short of a superlinear step speedup, however, the expansion cannot save accelerator-hours. Total accelerator-hours equal the GPU count times wall-clock run time. Even if uninterrupted step time halves at the ideal 2$\times$ speedup, the higher checkpoint-and-rework overhead keeps the expanded cluster running for slightly more than half the original wall-clock duration, so doubling the GPUs multiplies total accelerator-hours by the same ratio of productive fractions that set the break-even speedup, an increase of about `{python} ConclusionExpansionOverhead.ideal_accel_hours_extra_pct_str`. Every point of scaling efficiency lost to exposed communication raises that bill further. The measured step speedup and the recovery overhead together determine how many accelerator-hours an earlier finish costs. To compare energy for the same work, meter both runs over the same boundary, or multiply each run's average power over that boundary by its wall-clock duration.
 
-That price buys time, not quality, because the work is fixed. Quality enters the comparison only if the doubled cluster spends twice the compute instead of finishing sooner, and there the fitted scaling curve prices the gain. In the compute power law that @kaplan2020scaling fitted (introduced in @sec-vol2-intro-ai-scaling-laws-a043 and charted in @fig-model-scaling), loss falls as compute raised to the power `{python} ConclusionScalingGain.neg_alpha_compute_math`, so doubling compute multiplies loss by `{python} ConclusionScalingGain.loss_factor_math`, a reduction of about `{python} ConclusionScalingGain.loss_reduction_pct_str`. A frontier run lies beyond the range that fit studied, so the figure shows the shape of the trade rather than this run's gain. Each doubling buys the same fractional reduction, and therefore a smaller absolute one than the doubling before it, while its price, twice the accelerator-hours plus the recovery and communication overhead above, is paid in full every time.
+The team can use the expanded cluster to finish the planned run sooner or to do more training. If it doubles the useful training compute, the fitted scaling curve estimates how much further loss might fall. In the compute power law that @kaplan2020scaling fitted (introduced in @sec-vol2-intro-ai-scaling-laws-a043 and charted in @fig-kaplan-scaling), loss falls as compute raised to the power `{python} ConclusionScalingGain.neg_alpha_compute_math`, so doubling compute multiplies loss by `{python} ConclusionScalingGain.loss_factor_math`, a reduction of about `{python} ConclusionScalingGain.loss_reduction_pct_str`. A frontier run lies beyond the range that fit studied, so the figure shows the shape of the trade rather than this run's gain. In the fitted model, each doubling of useful compute buys the same fractional reduction in loss, so each absolute reduction is smaller. The accelerator-hours needed for that work depend on the achieved step rate and recovery time.
 
 The release decision then applies its own test to the model the expanded run produces. An end-to-end evaluation contract\index{Evaluation contract!production release} (principle \ref{pri-evaluation-contract}) fixes that test before exposure. The contract is one versioned release record that binds the candidate to production-equivalent measurements, accountable acceptance authority, tested recovery, and explicit conditions that invalidate the evidence. Its serving gate requires the model to meet its p99 latency target under production-equivalent load with headroom left for rollback and fallback. For Archetype A, the governance gates require a provenance record that pins the data, code, and weights, evidence bounding what released outputs can disclose, and training-energy accounting over a stated boundary. A failing gate sends the revision back to the fleet-stack row that owns the failure, which may mean changing the partition, placement, capacity allocation, or release plan, and the release proceeds only after the revised candidate passes.
 
@@ -483,14 +483,14 @@ Each column traces the constraints one workload encounters across the bands, whi
 
 1. Start with the observed symptom, the user-visible or operator-visible failure.
 2. Attach the metric that makes the symptom falsifiable.
-3. Map the symptom to C$^3$ by identifying whether compute, communication, or coordination binds first.
+3. If an execution cost binds, use C$^3$ to identify whether compute, communication, or coordination limits progress. For a failed release criterion, identify the evidence it requires and who has authority to act.
 4. Locate the fleet-stack row that owns the intervention.
 5. State the cost that the proposed fix displaces elsewhere.
 6. Preserve the audit, safety, security, or responsibility evidence needed to justify the decision.
 
-On the expanded cluster, a training run that falls behind its schedule exercises every step of that procedure. The schedule lag is the symptom, and the falsifiable metric is model FLOPs utilization\index{Model FLOPs utilization!fleet diagnostic} measured per step, the measure of program goodput in @sec-performance-engineering-fleet-efficiency-metric-dff4, which has dropped since the expansion. A step profile shows accelerators idle at gradient-synchronization barriers, but that wait alone does not distinguish slow collective transfer from ranks arriving late after computation, data loading, or scheduling delays. Aligned per-rank traces must therefore separate arrival skew from exposed collective completion time. When those traces show little arrival skew and increased exposed transfer time, they point to communication as the binding term and to the distributed-execution row, where the collective and its overlap are scheduled, as the owner of the intervention. A proposed fix such as gradient compression shrinks the exchanged bytes while displacing cost into convergence and accuracy risk, which means the evidence to preserve is the convergence and evaluation record showing that the compressed run still reaches its quality target.
+On the expanded cluster, a training run that falls behind its schedule exercises every step of that procedure. The run has retained fewer training tokens than the plan calls for at this wall-clock time. Recovery alone could account for the shortfall even if productive steps ran at the planned rate. In this case, per-step model FLOPs utilization\index{Model FLOPs utilization!fleet diagnostic}, the measure of program goodput in @sec-performance-engineering-fleet-efficiency-metric-dff4, has also dropped since the expansion. A step profile shows accelerators idle at gradient-synchronization barriers, but that wait alone does not distinguish slow collective transfer from ranks arriving late after computation, data loading, or scheduling delays. Aligned per-rank traces must therefore separate arrival skew from exposed collective completion time. When those traces show little arrival skew and increased exposed transfer time, they point to communication as the binding term and to the distributed-execution row, where the collective and its overlap are scheduled, as the owner of the intervention. A proposed fix such as gradient compression shrinks the exchanged bytes while displacing cost into convergence and accuracy risk, which means the evidence to preserve is the convergence and evaluation record showing that the compressed run still reaches its quality target.
 
-The same procedure redirects other symptoms. A fairness alert may point to missing labels, insufficient review capacity, or a serving-path threshold policy rather than model weights alone. A security incident may point to artifact provenance, access permissions, or rollback evidence rather than network perimeter failure. The discipline is to follow the constraint until the row that owns it and the trade-off it carries are visible. When the fix changes what ships, the evidence from the final step enters the release record of the same end-to-end evaluation contract.
+A fairness alert calls for a different diagnosis. If too few outcomes have labels to establish whether the release criterion failed, additional reviewers can help clear the backlog. If the evidence shows that the available policies cannot satisfy two fairness criteria together, the person accountable for release must decide which criterion governs. A security incident may point to artifact provenance, access permissions, or rollback evidence rather than network perimeter failure. The discipline is to follow the constraint until the row that owns it and the trade-off it carries are visible. When the fix changes what ships, the evidence from the final step enters the release record of the same end-to-end evaluation contract.
 
 ## Competencies Mastered {#sec-conclusion-mastered-da67}
 

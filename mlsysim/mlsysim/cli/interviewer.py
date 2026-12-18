@@ -1,3 +1,5 @@
+"""Utilities for reading a separately supplied interview corpus."""
+
 import json
 import random
 from pathlib import Path
@@ -15,12 +17,12 @@ class Question(BaseModel):
     details: dict
 
 class InterviewCorpus:
-    def __init__(self, corpus_path: str):
-        with open(corpus_path, 'r') as f:
+    def __init__(self, corpus_path: str | Path):
+        with open(corpus_path, encoding="utf-8") as f:
             data = json.load(f)
             self.questions = [Question(**q) for q in data]
             
-    def get_random(self, track: Optional[str] = None, level: Optional[str] = None) -> Question:
+    def get_random(self, track: Optional[str] = None, level: Optional[str] = None) -> Optional[Question]:
         pool = self.questions
         if track:
             pool = [q for q in pool if q.track == track]
@@ -71,9 +73,14 @@ FORMAT YOUR RESPONSE AS JSON:
     return prompt
 
 if __name__ == "__main__":
-    # Test loading
-    _repo_root = Path(__file__).resolve().parents[3]
-    corpus = InterviewCorpus(_repo_root / "staffml" / "app" / "src" / "data" / "corpus.json")
-    q = corpus.get_random(track="cloud", level="L4")
-    print(f"Random Q: {q.title} ({q.level})")
-    print(f"Scenario: {q.scenario}")
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Show an example from an interview corpus.")
+    parser.add_argument("corpus", type=Path, help="Path to the interview questions JSON file.")
+    args = parser.parse_args()
+    q = InterviewCorpus(args.corpus).get_random(track="cloud", level="L4")
+    if q is None:
+        parser.exit(message="No cloud L4 questions in this corpus.\n")
+    else:
+        print(f"Random Q: {q.title} ({q.level})")
+        print(f"Scenario: {q.scenario}")

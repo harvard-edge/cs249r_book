@@ -262,12 +262,12 @@ $$ \SequentialExecutionTime= \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}
 
 Compute should overlap with data movement wherever dependencies allow. @Tbl-dam-overlap summarizes key D·A·M coordination techniques that overlap work across axes.
 
-| **Technique**           | **D·A·M Axes Overlapped**    | **Implementation**                                             |
-|:------------------------|:-----------------------------|:---------------------------------------------------------------|
-| **Prefetching**         | D overlaps M                 | DataLoader with `prefetch_factor`, `pin_memory=True`           |
-| **CUDA Streams**        | D overlaps M                 | Separate streams for H2D transfer and compute                  |
-| **Async Gradient Sync** | M (communication) overlaps A | Overlap bucketed AllReduce with remaining backward computation |
-| **Double Buffering**    | D overlaps M                 | Fill buffer N+1 while computing on buffer N                    |
+| **Technique**           | **D·A·M Axes Overlapped**                         | **Implementation**                                             |
+|:------------------------|:--------------------------------------------------|:---------------------------------------------------------------|
+| **Prefetching**         | Transfer (D/M) overlaps compute (A/M)             | DataLoader with `prefetch_factor`, `pin_memory=True`           |
+| **CUDA Streams**        | Transfer (D/M) overlaps compute (A/M)             | Separate streams for H2D transfer and compute                  |
+| **Async Gradient Sync** | Communication (M) overlaps backward compute (A/M) | Overlap bucketed AllReduce with remaining backward computation |
+| **Double Buffering**    | Transfer (D/M) overlaps compute (A/M)             | Fill buffer N+1 while computing on buffer N                    |
 
 : **D·A·M Overlap Techniques**: Each technique overlaps work across axes, moving sequentially added Data/Machine and Algorithm/Machine time toward their ideal lower bound: the larger of the two terms. Dependencies and contention limit realized overlap. {#tbl-dam-overlap tbl-colwidths="[19,27,54]"}
 
@@ -310,11 +310,11 @@ from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_memory, fmt_time
 class DamRidgeDecode:
     """Reference-accelerator ridge point against GPT-2 XL batch-one decode."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     gpt2 = Models.Language.GPT2
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ridge = h100.ridge_point().to(flop / byte)
     peak = h100.compute.precision_flops["fp16_dense"]
     weights = gpt2.size_in_bytes(BYTES_FP16)
@@ -323,14 +323,14 @@ class DamRidgeDecode:
     weight_read = (weights / h100.memory.bandwidth).to(millisecond)
     token_compute = (token_flops / peak).to(microsecond)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(290 < ridge.magnitude < 300, f"Prose says the H100 ridge is about 295 FLOP/byte, got {ridge}.")
     check(abs(decode_intensity.magnitude - 1.0) < 0.01, f"Prose says decode does about 1 FLOP per weight byte, got {decode_intensity}.")
     check(decode_intensity.magnitude * 100 < ridge.magnitude, "Prose says decode sits more than two orders of magnitude below the ridge.")
     check(0.8 < weight_read.magnitude < 1.0, f"Prose says the weight read takes about 0.9 ms, got {weight_read}.")
     check(2.5 < token_compute.magnitude < 3.5, f"Prose says the arithmetic takes about 3 us, got {token_compute}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ridge_str = fmt_arithmetic_intensity(round(ridge.magnitude) * flop / byte, unit=flop / byte, precision=0)
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0)
     decode_intensity_str = fmt_arithmetic_intensity(decode_intensity, unit=flop / byte, precision=0)
@@ -396,11 +396,11 @@ Once those counters confirm which term dominates, an intervention that speeds up
 
 : **What Works vs. What Is Wasted**: Optimizing a nonbinding term yields little or no end-to-end improvement. A bandwidth-bound language model will not benefit from additional peak FLOP/s alone, though an accelerator with more memory bandwidth may help. Capacity and power limits act before time does, so they are checked first. {#tbl-bottleneck-actions tbl-colwidths="[13,17,16,29,25]"}
 
-The lighthouse column names each regime's home workload, and a workload can cross regimes. GPT-2's decode is bandwidth-bound, yet its training is compute-bound (@sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a), and ResNet-50, compute-bound in its kernels, becomes input-bound when the data pipeline cannot keep pace (@sec-appdx-dam-taxonomy-case-1-starving-accelerator-data-9a56). @Sec-ml-frameworks-dispatch-tax develops the dispatch overhead behind the overhead-bound row, and @sec-hardware-acceleration-power-thermal-management-6c00 develops the power envelope behind the last. A repaired system still needs a verdict on whether it is good enough, which is what the scorecard supplies.
+The lighthouse column names each regime's home workload, and a workload can cross regimes. GPT-2's decode is bandwidth-bound, yet its training is compute-bound (@sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a), and ResNet-50, compute-bound in its kernels, becomes input-bound when the data pipeline cannot keep pace (@sec-appdx-dam-taxonomy-case-1-starving-accelerator-data-9a56). @Sec-ml-frameworks-dispatch-tax develops the dispatch overhead behind the overhead-bound row, and @sec-hardware-acceleration-power-thermal-management-6c00 develops the power envelope behind the last. After an intervention, the team measures the workload again against its original target. The scorecard helps interpret the result.
 
 ### Scoring the system {#sec-appdx-dam-taxonomy-dam-scorecard-94e9}
 
-Raw profiler metrics (utilization percentages, FLOP counts, bandwidth measurements) mean little until compared with the workload's targets. The efficiency indicators of the D·A·M scorecard\index{DAM taxonomy@D·A·M taxonomy!scorecard} in @tbl-dam-scorecard set those targets and show whether a repaired system can stop or must keep investigating. They are screening signals, not universal grades. Model FLOPs utilization (MFU)[^fn-mfu-hardware-scorecard] is especially useful for large-model training.
+Raw profiler metrics (utilization percentages, FLOP counts, bandwidth measurements) mean little until compared with the workload's targets. The efficiency indicators of the D·A·M scorecard\index{DAM taxonomy@D·A·M taxonomy!scorecard} in @tbl-dam-scorecard help locate the next measurement when the workload still misses its target. For example, even a small fraction of time waiting for data can matter to a job that narrowly misses its deadline. Model FLOPs utilization (MFU)[^fn-mfu-hardware-scorecard] is especially useful for large-model training.
 
 [^fn-mfu-hardware-scorecard]: **MFU**\index{Model FLOPs utilization!appendix refresher}: The ratio of achieved model FLOP/s to the hardware's theoretical peak FLOP/s, introduced in the PaLM paper [@chowdhery2022palm]. Unlike raw accelerator utilization (which counts any work the accelerator performs), MFU measures model computation rate relative to peak hardware throughput, so non-model work and system overhead are not counted as achieved model FLOPs. @Sec-model-training-identifying-bottlenecks-f57f develops MFU as a training diagnostic.
 
@@ -409,7 +409,7 @@ Raw profiler metrics (utilization percentages, FLOP counts, bandwidth measuremen
 \renewcommand{\arraystretch}{2.7}
 ```
 
-| **Axis**      | **Metric**     |                       **Definition**                       |    **Investigate**     |   **Strong Signal**   |
+| **Axis**      | **Metric**     |                       **Definition**                       |    **Investigate**     |  **Favorable Signal** |
 |:--------------|:---------------|:----------------------------------------------------------:|:----------------------:|:---------------------:|
 | **Data**      | I/O Overhead   |  $\dfrac{\text{Data Wait Time}}{\text{Total Step Time}}$   |    $>$ 10% (screen)    |    $<$ 1% (strong)    |
 | **Algorithm** | Avoidable Work |      Profiler or ablation finds redundant operations       |  Redundant work found  | End-to-end work falls |
@@ -448,7 +448,7 @@ The three cases below run the four-step workflow on an H100, the book's referenc
 # │ Context: @sec-appdx-dam-taxonomy-case-1-starving-accelerator-data-9a56.
 # │
 # │ Goal:    Show that a host-bound input pipeline caps training throughput, so
-# │          a faster accelerator lowers utilization instead of raising speed.
+# │          a faster accelerator lowers utilization and barely shortens an epoch.
 # │ Show:    Accelerator demand (A100, H100), pipeline supply, utilization on
 # │          each, and the worker count that would balance the H100.
 # │ How:     MLPerf per-accelerator ResNet-50 training throughput anchors;
@@ -462,7 +462,7 @@ from mlsysim.fmt import check, fmt_count, fmt_percent, fmt_rate
 class DamStarvingAccelerator:
     """ResNet-50 training demand vs. host decode supply on A100 and H100 (same model as the training chapter)."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     resnet = Models.Vision.ResNet50
     h100 = Hardware.Cloud.H100
     a100 = Hardware.Cloud.A100
@@ -472,33 +472,36 @@ class DamStarvingAccelerator:
     per_worker = 375  # scenario assumption shared with the training chapter: JPEG decode + augment per worker, images/s
     workers = math.ceil(a100_demand / per_worker)  # loader workers sized to keep the A100 fed
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     train_flops = (resnet.inference_flops * 3).to(flop).magnitude
     a100_ceiling = a100.compute.peak_flops.to(flop / second).magnitude / train_flops
     h100_ceiling = h100.compute.peak_flops.to(flop / second).magnitude / train_flops
     h100_demand = h100_ceiling * (a100_demand / a100_ceiling)
     supply = per_worker * workers
+    epoch_reduction = 1 - min(a100_demand, supply) / min(h100_demand, supply)
     h100_util = min(1.0, supply / h100_demand)
     a100_util = min(1.0, supply / a100_demand)
     workers_needed = math.ceil(h100_demand / per_worker)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(supply >= a100_demand, f"Prose says the configured pipeline keeps the A100 fully busy, got {supply} vs {a100_demand}.")
     check(9_800 < h100_demand < 10_400, f"Prose says the H100 needs about 10,100 images/s, got {h100_demand:.0f}.")
     check(a100_util == 1.0, "The configured pipeline must fully feed the A100.")
+    check(0 < epoch_reduction < 0.1, "The fixed loader should cut epoch time by less than a tenth after the upgrade.")
     check(0.30 < h100_util < 0.36, f"Prose says the H100 is busy about a third of the time, got {h100_util:.3f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
-    h100_demand_str = fmt_rate(round(h100_demand, -2), "images/s", precision=0, commas=True)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    h100_demand_str = fmt_rate(round(h100_demand), "images/s", precision=0, commas=True)
     a100_demand_str = fmt_rate(a100_demand, "images/s", precision=0, commas=True)
     supply_str = fmt_rate(supply, "images/s", precision=0, commas=True)
+    epoch_reduction_pct_str = fmt_percent(epoch_reduction, precision=1, style="prose")
     per_worker_str = fmt_rate(per_worker, "images/s", precision=0, commas=True)
     workers_str = fmt_count(workers, precision=0)
     workers_needed_str = fmt_count(workers_needed, precision=0)
     h100_util_pct_str = fmt_percent(round(h100_util * 100) / 100, precision=0, style="prose")
 ```
 
-A team moves ResNet-50 training from an A100 to an H100 and sees no change in epoch time. A well-tuned A100 sustains about `{python} DamStarvingAccelerator.a100_demand_str`. At the same fraction of its higher peak the H100 would train about `{python} DamStarvingAccelerator.h100_demand_str`, yet `nvidia-smi` on the new machine shows utilization oscillating far below that. Screening flags low utilization, and the trace confirms the hypothesis, showing the accelerator idle in gaps while every loader process is saturated decoding JPEGs. With `{python} DamStarvingAccelerator.workers_str` workers each decoding and augmenting about `{python} DamStarvingAccelerator.per_worker_str`, the pipeline delivers `{python} DamStarvingAccelerator.supply_str` regardless of the accelerator, a rate that kept the A100 fully busy while leaving the H100 busy only about `{python} DamStarvingAccelerator.h100_util_pct_str` of the time. Because the upgrade was the hardware crutch, the useful intervention lies upstream of the model. Balancing the H100 requires about `{python} DamStarvingAccelerator.workers_needed_str` workers' worth of decode throughput, supplied by adding loader parallelism where host cores allow and by moving decode onto the accelerator, as the supply-and-demand pipeline model in @sec-model-training-data-pipeline-8e71 develops.
+A team moves ResNet-50 training from an A100 to an H100 and sees little change in epoch time. A well-tuned A100 sustains about `{python} DamStarvingAccelerator.a100_demand_str`. At the same fraction of its higher peak the H100 would train about `{python} DamStarvingAccelerator.h100_demand_str`, yet `nvidia-smi` on the new machine shows utilization oscillating far below full. Screening flags low utilization, and the trace confirms the hypothesis, showing the accelerator idle in gaps while every loader process is saturated decoding JPEGs. With `{python} DamStarvingAccelerator.workers_str` workers each decoding and augmenting about `{python} DamStarvingAccelerator.per_worker_str`, the pipeline delivers `{python} DamStarvingAccelerator.supply_str` regardless of the accelerator, a rate that kept the A100 fully busy while leaving the H100 busy only about `{python} DamStarvingAccelerator.h100_util_pct_str` of the time. With the same number of images per epoch, the ratio of the old throughput to the new gives the fraction of epoch time that remains. The upgrade cuts epoch time by only `{python} DamStarvingAccelerator.epoch_reduction_pct_str`. Keeping the H100 fed at the stated per-worker rate requires at least `{python} DamStarvingAccelerator.workers_needed_str` workers. The team can add loader parallelism where host cores allow or move decoding onto the accelerator, as the supply-and-demand pipeline model in @sec-model-training-data-pipeline-8e71 develops.
 
 ### Case 2: The latency cliff (cross-axis) {#sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2}
 
@@ -525,7 +528,7 @@ from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_time
 class DamLatencyCliff:
     """Overhead vs. bytes vs. FLOPs for one batch-one DLRM call on the H100."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     per_kernel = Ops.RuntimeOverheads.PythonDispatch + Ops.RuntimeOverheads.KernelLaunch
     kernels = 40  # scenario assumption: embedding, interaction, and MLP kernels per call
@@ -536,7 +539,7 @@ class DamLatencyCliff:
     candidates = 200  # scenario assumption: items ranked per request
     budget = 10 * millisecond  # scenario assumption: p99 latency budget
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak = h100.compute.precision_flops["fp16_dense"]
     call_overhead = (kernels * per_kernel).to(millisecond)
     emb_bytes = (lookups * emb_dim * BYTES_FP32).to(KB)
@@ -547,14 +550,14 @@ class DamLatencyCliff:
     serial = (candidates * (call_overhead + data_time + compute_time)).to(millisecond)
     batched = (call_overhead + candidates * (data_time + compute_time)).to(millisecond)
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(call_overhead.magnitude - 0.6) < 1e-9, f"Prose says each call pays 0.6 ms of overhead, got {call_overhead}.")
     check(overhead_ratio > 1e4, f"Prose says overhead exceeds bytes plus FLOPs by four orders of magnitude, got {overhead_ratio:.0f}.")
     check(119 < serial.magnitude < 121, f"Prose says serial scoring takes about 120 ms, got {serial}.")
     check(serial > budget > batched, "Prose says serial scoring misses the budget and batched scoring meets it.")
     check(0.55 < batched.magnitude < 0.65, f"Prose says batched scoring takes about 0.6 ms, got {batched}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_kernel_us_str = fmt_time(per_kernel, unit="microsecond", precision=0)
     kernels_str = fmt_count(kernels, precision=0)
     call_overhead_ms_str = fmt_time(call_overhead, unit="millisecond", precision=1)
@@ -567,7 +570,7 @@ class DamLatencyCliff:
     budget_ms_str = fmt_time(budget, unit="millisecond", precision=0)
 ```
 
-A recommendation service on an H100 must rank `{python} DamLatencyCliff.candidates_str` candidate items per request within a `{python} DamLatencyCliff.budget_ms_str` p99 budget. It misses badly while accelerator utilization stays low, because the serving code scores each candidate with its own DLRM call at batch one. Screening flags the batch size, and a trace confirms an overhead-bound regime. Each call issues about `{python} DamLatencyCliff.kernels_str` kernels at about `{python} DamLatencyCliff.per_kernel_us_str` of dispatch and launch apiece, costing `{python} DamLatencyCliff.call_overhead_ms_str` before any device work happens. By contrast, reading `{python} DamLatencyCliff.emb_kb_str` of embeddings takes only about `{python} DamLatencyCliff.data_time_ns_str` at high-bandwidth memory (HBM) bandwidth, and the multilayer perceptron (MLP) needs only about `{python} DamLatencyCliff.compute_time_ns_str` of arithmetic. Because the $\Latency$ term exceeds the other two by more than four orders of magnitude, scoring candidates one at a time multiplies that fixed tax to about `{python} DamLatencyCliff.serial_ms_str`. A faster accelerator or wider memory bus would shrink only the nanosecond terms. Instead, batching all candidates into one call pays the overhead once to bring the request to about `{python} DamLatencyCliff.batched_ms_str`, while capturing the call as a graph shortens what remains. The cliff runs the other way too: with large tables the same model becomes capacity-bound, the embedding reads grow, and the measurements must be repeated. @Sec-model-serving-batching-helps-f1dc develops why batching amortizes this fixed cost and where the latency budget stops it.
+A recommendation service on an H100 must rank `{python} DamLatencyCliff.candidates_str` candidate items per request within a `{python} DamLatencyCliff.budget_ms_str` p99 budget. It misses badly while accelerator utilization stays low, because the serving code scores each candidate with its own DLRM call at batch one. Screening flags the batch size, and a trace confirms an overhead-bound regime. Each call issues about `{python} DamLatencyCliff.kernels_str` kernels at about `{python} DamLatencyCliff.per_kernel_us_str` of dispatch and launch apiece, costing `{python} DamLatencyCliff.call_overhead_ms_str` before any device work happens. By contrast, reading `{python} DamLatencyCliff.emb_kb_str` of embeddings takes only about `{python} DamLatencyCliff.data_time_ns_str` at high-bandwidth memory (HBM) bandwidth, and the multilayer perceptron (MLP) needs only about `{python} DamLatencyCliff.compute_time_ns_str` of arithmetic. Because the $\Latency$ term exceeds the other two by more than four orders of magnitude, scoring candidates one at a time multiplies that fixed tax to about `{python} DamLatencyCliff.serial_ms_str`. A faster accelerator or wider memory bus would shrink only the nanosecond terms. Instead, batching all candidates into one call pays the overhead once to bring the request to about `{python} DamLatencyCliff.batched_ms_str`, while capturing the call as a graph shortens what remains. The scenario assumes embedding tables small enough to sit in HBM. The book's DLRM lighthouse holds more embedding bytes than one H100's memory, which makes it capacity-bound before any time term applies, so once lookups spill to host memory or to other devices the measurements must be repeated. @Sec-model-serving-batching-helps-f1dc develops why batching amortizes this fixed cost and where the latency budget stops it.
 
 ### Case 3: The compute wall (Machine) {#sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a}
 
@@ -593,13 +596,13 @@ from mlsysim.fmt import check, fmt_count, fmt_flops, fmt_multiple, fmt_percent, 
 class DamComputeWall:
     """GPT-2 XL training time on H100 under precision and device-count levers."""
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt2 = Models.Language.GPT2
     h100 = Hardware.Cloud.H100
     mfu = Literature.Training.MfuHigh.value
     devices = 8  # scenario assumption: one eight-accelerator node
 
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     train_ops = gpt2.training_ops
     tf32_peak = h100.compute.precision_flops["tf32"]
     bf16_peak = h100.compute.precision_flops["fp16_dense"]
@@ -608,13 +611,13 @@ class DamComputeWall:
     node_days = (train_ops / (bf16_peak * mfu * devices)).to(day)
     precision_ratio = (bf16_peak / tf32_peak).to("").magnitude
 
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(69.5 < tf32_days.magnitude < 70.5, f"Prose says about 70 days in TF32, got {tf32_days}.")
     check(34.5 < bf16_days.magnitude < 35.5, f"Prose says about 35 days in BF16, got {bf16_days}.")
     check(4.0 < node_days.magnitude < 4.6, f"Prose says about 4 days on one node, got {node_days}.")
     check(round(precision_ratio) == 2, f"Prose says BF16 peak is about 2x TF32, got {precision_ratio:.2f}.")
 
-    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_ops_str = fmt_flops(train_ops, precision=1)
     mfu_pct_str = fmt_percent(mfu, precision=0, style="prose")
     tf32_days_str = fmt_time(round(tf32_days.magnitude) * day, unit="day", precision=0, style="word")
@@ -624,7 +627,7 @@ class DamComputeWall:
     precision_mult_str = fmt_multiple(round(precision_ratio), precision=0)
 ```
 
-A team trains GPT-2 XL on one H100 in TF32. Accelerator utilization is pinned near its maximum, memory-bandwidth counters are unsaturated, and the profiler reports MFU near `{python} DamComputeWall.mfu_pct_str`, the strong-signal end of the scorecard. Because the data path keeps the accelerator fed and the trace shows no dispatch gaps, the compute term dominates. GPT-2's home regime in serving is bandwidth-bound decode, but training at batch reuses every weight across many tokens and crosses the ridge. The run needs about `{python} DamComputeWall.train_ops_str` of arithmetic, which at this efficiency takes about `{python} DamComputeWall.tf32_days_str`, so only levers on the compute term help while adding loader workers or memory bandwidth changes nothing. Lowering precision from TF32 to BF16 where numerically safe raises the H100's Tensor Core peak by about `{python} DamComputeWall.precision_mult_str` [@choquette2023], cutting the run to about `{python} DamComputeWall.bf16_days_str`. Data parallelism across the `{python} DamComputeWall.devices_str` accelerators of one node then brings it to about `{python} DamComputeWall.node_days_str` before communication losses. @Sec-model-training-training-systems-fundamentals-05d2 develops this workload as the training running example, including the memory limits that decide what batch fits.
+A team trains GPT-2 XL on one H100 in TF32. Accelerator utilization is pinned near its maximum, memory-bandwidth counters are unsaturated, and the profiler reports MFU near `{python} DamComputeWall.mfu_pct_str`, the strong-signal end of the scorecard. Because the data path keeps the accelerator fed and the trace shows no dispatch gaps, the compute term dominates. GPT-2's home regime in serving is bandwidth-bound decode, but training at large batch reuses every weight across many tokens and crosses the ridge. The run needs about `{python} DamComputeWall.train_ops_str` of arithmetic, which at this efficiency takes about `{python} DamComputeWall.tf32_days_str`, so only levers on the compute term help while adding loader workers or memory bandwidth changes nothing. Lowering precision from TF32 to BF16 where numerically safe raises the H100's Tensor Core peak by about `{python} DamComputeWall.precision_mult_str` [@choquette2023], cutting the run to about `{python} DamComputeWall.bf16_days_str`. Data parallelism across the `{python} DamComputeWall.devices_str` accelerators of one node then brings it to about `{python} DamComputeWall.node_days_str` before communication losses. @Sec-model-training-training-systems-fundamentals-05d2 develops this workload as the training running example, including the memory limits that decide what batch fits.
 
 Taken together, the three cases show why the same utilization number can imply different next steps. Low utilization meant a starved pipeline in the first case and dispatch overhead in the second, while high utilization in the third meant the run was already doing useful work and only the compute term could shrink. The same discipline applies when the question is not how fast the system runs but how much better the model can get.
 
@@ -642,7 +645,7 @@ As planning tools, these fits estimate how held-out loss changes with compute in
 
 ### The information roofline {#sec-appdx-dam-taxonomy-information-roofline-destination-6426}
 
-When held-out loss flattens below the fitted scaling trend while tokens, parameters, and compute keep growing, adding accelerators or parameters buys no further accuracy. The **information roofline**\index{Information roofline!definition} names this limit that data quality places on what a model can learn, the counterpart to the ceiling the roofline model places on how fast it computes. Because it is a diagnostic label rather than a quantitative law, that flattening pattern tells the team to examine the data before buying more hardware through four checks that separate the causes. First, deduplicating the training set and remeasuring tests whether repeated examples inflated the apparent data volume, while auditing a sample of labels estimates label noise. Next, comparing per-slice validation loss exposes coverage gaps, and comparing the training and validation distributions detects shift. If loss resumes falling after cleaning or reweighting the data at fixed compute, data quality was the limit; if it does not, the cause lies in optimization, model capacity, or evaluation noise, and the scaling-law fit itself should be rechecked.
+When held-out loss flattens above the fitted scaling trend while tokens, parameters, and compute keep growing, the added resources stop buying the improvement the fit predicts. The **information roofline**\index{Information roofline!definition} names this limit that data quality places on what a model can learn, the counterpart to the ceiling the roofline model places on how fast it computes. Because it is a diagnostic label rather than a quantitative law, that flattening pattern tells the team to examine the data before buying more hardware through four checks that separate the causes. First, deduplicating the training set and remeasuring tests whether repeated examples inflated the apparent data volume, while auditing a sample of labels estimates label noise. Next, comparing per-slice validation loss exposes coverage gaps, and comparing the training and validation distributions detects shift. If loss resumes falling after cleaning or reweighting the data at fixed compute, data quality was the limit; if it does not, the cause lies in optimization, model capacity, or evaluation noise, and the scaling-law fit itself should be rechecked.
 
 A data-quality limit is distinct from the theoretical floor on error. For classification under a fixed data distribution and loss, the Bayes error rate[^fn-bayes-error-rate] is that irreducible floor, not a ceiling. Noise, label ambiguity, coverage gaps, and distribution shift can create data-quality limits above that floor, but they do not define one universal slope or breakpoint.
 

@@ -15,11 +15,11 @@ notation-local: [\AdmittedAttemptCap, \ApprovalCatchFraction, \BlockedWorkerCoun
 
 ::: {.content-visible when-format="pdf"}
 \noindent
-![](images/png/cover_scheduling_blueprint_labeled_print.png){fig-alt="Blueprint for Fault Recovery."}
+![](images/png/cover_failure_recovery_blueprint_labeled_print.png){fig-alt="An interrupted connection represents a lost provisioning reply. A durable record retains the cleanup obligation for the test environment while the runtime waits for evidence of its identity."}
 :::
 
 ::: {.content-visible unless-format="pdf"}
-![](images/webp/cover_scheduling_blueprint_labeled.webp){fig-alt="Blueprint for Fault Recovery."}
+![](images/webp/cover_failure_recovery_blueprint_labeled.webp){fig-alt="An interrupted connection represents a lost provisioning reply. A durable record retains the cleanup obligation for the test environment while the runtime waits for evidence of its identity."}
 :::
 
 :::
@@ -99,7 +99,7 @@ Where no component raises an explicit error, three runtime controls bound the tr
 
 ## Effects Outside a Shared Transaction {#sec-vol3-sagas-acid-boundary}
 
-When the integration suite crashes inside the temporary test environment, rolling back the agent runtime's local database cannot reach across the network to deallocate the remote virtual machine. Even if the cloud provider's environment service executes internal database transactions with strict ACID guarantees, its database and the runtime's execution log commit in separate administrative domains with no shared atomic boundary. Inside a single database or a tightly coupled cluster, a locking transaction holds exclusive locks until commit or abort, and two-phase commit coordinates an atomic decision across cooperating resource managers [@gray1981transaction]. In two-phase commit, each participant first prepares by writing the recovery state needed to either commit or abort on command, and then holds its locked resources in that prepared state until the coordinator announces the global decision.
+When the integration suite crashes inside the temporary test environment, rolling back the agent runtime's local database cannot reach across the network to deallocate the remote virtual machine. Even if the cloud provider's environment service executes internal database transactions with strict atomicity, consistency, isolation, and durability (ACID) guarantees, its database and the runtime's execution log commit in separate administrative domains with no shared atomic boundary. Inside a single database or a tightly coupled cluster, a locking transaction holds exclusive locks until commit or abort, and two-phase commit coordinates an atomic decision across cooperating resource managers [@gray1981transaction]. In two-phase commit, each participant first prepares by writing the recovery state needed to either commit or abort on command, and then holds its locked resources in that prepared state until the coordinator announces the global decision.
 
 Agent tool workflows break both requirements of two-phase commit. First, the external endpoints an agent invokes commit each request on receipt and rarely expose a prepare phase or accept the agent runtime as their transaction coordinator. Second, even where internal services do cooperate, a prepared participant must keep its resources locked while waiting for the coordinator, and a coordinator crash while participants are prepared prolongs that wait until recovery completes. Holding database locks or reserved capacity across model generation, long integration tests, or asynchronous human review would stall competing work for unacceptable periods. Across the independently administered services in this workflow, recovery therefore relies on tentative operations, explicit cancellations, and idempotent exchanges rather than assuming a shared transaction [@helland2007life].
 
@@ -335,23 +335,35 @@ Engineers must evaluate this comparison independently for latency (in seconds) a
 
 Expected cost is the last of three checks, not the first (@fig-vol3-recovery-decision-tree). Evidence class decides which candidates exist at all, admissibility removes those that authority, the repeat contract, allowance, or the deadline forbids, and only then does @eq-vol3-repair-breakeven rank the survivors.
 
-::: {#fig-vol3-recovery-decision-tree fig-env="figure" fig-pos="htb" fig-cap="**Recovery Decision Order**: Evidence class comes first, separating an unknown outcome from one that is established absent or established. An unknown outcome admits only a retry of the same operation under a safe repeat contract (a result-recovery probe or a wait gathers evidence to leave this branch rather than acting on it). An established-absent or established effect opens new proposals, repair, and compensation, and a confirmed pre-execution transient rejection (established absent) may also enter the retry lane. Admissibility then removes candidates that lack authority, a permitted repeat contract, allowance with the finalization reserve intact, or time; if none remain, the runtime holds or escalates. Expected cost at a matched endpoint chooses only among the admissible survivors, and applies separately to seconds and dollars." fig-alt="Top-to-bottom flowchart drawn as three stacked horizontal gates crossed by vertical lanes. A box labeled failure evidence recorded leads to gate 1, evidence class, listing unknown, established absent, and established. Gate 1 feeds two dashed groups: outcome unknown, which covers one lane, and established absent or established, which covers three lanes and sends a dashed branch labeled if absent into the first lane. All four lanes pass down through gate 2, admissibility, listing authority, repeat contract, allowance with finalization reserve, and deadline; below it the lanes turn dashed and are labeled survivors only. They continue through gate 3, expected cost at a matched endpoint, repair first when p exceeds C repair over C fallback, per axis in seconds and dollars, and the lanes leaving it are labeled ranked by cost. The lanes end in four boxes: retry same operation on the first lane, and new proposal, repair using feedback, and compensate on the remaining three lanes. A red arrow labeled none admissible leaves gate 2 on the right and runs down to a fifth box, hold or escalate."}
+::: {#fig-vol3-recovery-decision-tree fig-env="figure" fig-pos="htb" fig-cap="**Recovery Decision Order**: Evidence class comes first, separating an unknown outcome from one that is established absent or established. When the outcome is unknown, the runtime can wait for a result or probe for it, then classify the outcome again when evidence arrives. Reissuing the same operation requires a safe repeat contract. An established-absent or established effect opens new proposals, repair, and compensation, and a confirmed pre-execution transient rejection (established absent) may also enter the retry lane. Admissibility then removes candidates that lack authority, a permitted repeat contract, allowance with the finalization reserve intact, or time; if none remain, the runtime holds or escalates. Expected cost at a matched endpoint chooses only among the admissible survivors, and applies separately to seconds and dollars." fig-alt="Top-to-bottom flowchart drawn as three stacked horizontal gates crossed by vertical lanes. A box labeled failure evidence recorded leads to gate 1, evidence class, listing unknown, established absent, and established. Gate 1 feeds two dashed groups: outcome unknown, which covers one lane, and established absent or established, which covers three lanes and sends a dashed branch labeled if absent into the first lane. A branch from outcome unknown leads through a wait or probe for outcome evidence and back to failure evidence recorded. All four lanes pass down through gate 2, admissibility, listing authority, repeat contract, allowance with finalization reserve, and deadline; below it the lanes turn dashed and are labeled survivors only. They continue through gate 3, expected cost at a matched endpoint, repair first when p exceeds C repair over C fallback, per axis in seconds and dollars, and the lanes leaving it are labeled ranked by cost. The lanes end in four boxes: retry same operation on the first lane, and new proposal, repair using feedback, and compensate on the remaining three lanes. A red arrow labeled none admissible leaves gate 2 on the right and runs down to a fifth box, hold or escalate."}
 ![](images/svg/recovery-decision-tree.svg)
 :::
 
 Once the locally rejected configuration for `env_r18_01` clears both evidence classification and admission, that third check prices whether one isolated repair call beats tearing down and rebuilding the environment from scratch. Notebook \ref{nbk-12-repair-vs-unwind} evaluates @eq-vol3-repair-breakeven on both elapsed time and model dollars at a matched readiness endpoint.
 
 ```{python}
-#| label: calc-vol3-failure-recovery-repair-vs-unwind
 #| echo: false
-# ONE REPAIR ATTEMPT VERSUS UNWIND AND REBUILD (LEGO)
-# Goal: Compare the same verified-readiness endpoint on time and model dollars.
-# Scope: Hypothetical costs; one bounded attempt; failure preserves fallback.
+#| label: calc-vol3-failure-recovery-repair-vs-unwind
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ONE REPAIR ATTEMPT VERSUS UNWIND AND REBUILD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-12-repair-vs-unwind in
+# │          @sec-vol3-failure-recovery-repair-vs-rebuild.
+# │ Goal:    Compare the same verified-readiness endpoint on time and model
+# │          dollars.
+# │ Show:    Fallback and repair time and cost, the break-even success
+# │          probabilities, the expected time and cost under the assumed success
+# │          rate, and the time saved.
+# │ How:     Read the TestConfigRepairVsRebuild scenario and its result.
+# │ Note:    Scope: hypothetical costs; one bounded attempt; failure preserves
+# │          fallback.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second, token, Mtoken, USD
 from mlsysim.fmt import fmt_qty, fmt_int, fmt_usd, fmt_percent, check
 
 class RepairVsUnwind:
-    # 1. LOAD: scenario assumptions, not measurements or admission ceilings.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario assumptions, not measurements or admission ceilings.
     scen = Scenarios.TestConfigRepairVsRebuild
     unwind_s = scen.unwind_time.to(second).magnitude
     rebuild_s = scen.rebuild_time.to(second).magnitude  # includes obtaining and validating a usable configuration
@@ -365,7 +377,8 @@ class RepairVsUnwind:
     validate_s = scen.validation_time.to(second).magnitude  # local validation charged on success and failure
     p_assume = scen.assumed_success
 
-    # 2. EXECUTE: both paths stop at ready-to-submit, not a passing test.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Both paths stop at ready-to-submit, not a passing test.
     r = scen.result
     back_s = r.fallback_time.to(second).magnitude
     back_usd = r.fallback_cost.to(USD).magnitude
@@ -377,7 +390,8 @@ class RepairVsUnwind:
     save_s = r.time_saved_fraction  # expected time saved vs. immediate fallback
     one_in = r.one_in  # repair pays on both axes at 1 success in one_in
 
-    # 3. GUARD: direct arithmetic and two-path expectations.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Direct arithmetic and two-path expectations.
     check(abs(back_s - 86.6) < 1e-9, "Same-endpoint fallback seconds")
     check(abs(back_usd - 0.162) < 1e-12, "Fallback model dollars")
     check(abs(rep_s - 4.09) < 1e-9, "Startup plus all output plus validation")
@@ -388,7 +402,8 @@ class RepairVsUnwind:
     check(1 / one_in > pstar_usd and 1 / one_in > pstar_s, "One success in one_in clears both thresholds")
     check(0.4 < save_s < 0.5, "Repair-first saves a bit under half the fallback time")
 
-    # 4. OUTPUT: every formatted export is used below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every formatted export is used below.
     unwind_str = fmt_qty(unwind_s * second, second, precision=1)
     rebuild_str = fmt_qty(rebuild_s * second, second, precision=0)
     rebuild_in_str, rebuild_out_str = fmt_int(rebuild_in), fmt_int(rebuild_out)
@@ -401,12 +416,12 @@ class RepairVsUnwind:
     back_usd_str = fmt_usd(back_usd, precision=3)
     rep_s_str = fmt_qty(rep_s * second, second, precision=2)
     rep_usd_str = fmt_usd(rep_usd, precision=5)
-    pstar_s_str = fmt_percent(pstar_s, precision=1, style="prose")
-    pstar_usd_str = fmt_percent(pstar_usd, precision=1, style="prose")
-    p_assume_str = fmt_percent(p_assume, precision=0, style="prose")
+    pstar_s_pct_str = fmt_percent(pstar_s, precision=1, style="prose")
+    pstar_usd_pct_str = fmt_percent(pstar_usd, precision=1, style="prose")
+    p_assume_pct_str = fmt_percent(p_assume, precision=0, style="prose")
     exp_s_str = fmt_qty(exp_s * second, second, precision=2)
     exp_usd_str = fmt_usd(exp_usd, precision=5)
-    save_s_str = fmt_percent(save_s, precision=1, style="prose")
+    save_s_pct_str = fmt_percent(save_s, precision=1, style="prose")
     one_in_str = fmt_int(one_in)
 ```
 
@@ -418,9 +433,9 @@ class RepairVsUnwind:
 
 The isolated repair call receives `{python} RepairVsUnwind.rep_in_str` tokens in its *entire* request, including instructions, scope, failed configuration, and diagnostic; no earlier conversation is silently appended. It produces `{python} RepairVsUnwind.rep_out_str` output tokens. Assume `{python} RepairVsUnwind.startup_str` of pre-output processing for this short request, which excludes queueing and so is not a measured time to first token, then `{python} RepairVsUnwind.output_tps_str` tokens/s, followed by `{python} RepairVsUnwind.validate_str` of local validation on either outcome. The local repair has no external effects; on failure its private candidate is discarded and the original fallback remains available at unchanged cost. Success means the stated readiness checks passed. Dollars cover model tokens only, and time excludes queueing and new outages.
 
-**Math**: The fallback takes $\FallbackCost$ = `{python} RepairVsUnwind.unwind_str` + `{python} RepairVsUnwind.rebuild_str` = `{python} RepairVsUnwind.back_s_str` and `{python} RepairVsUnwind.back_usd_str` in model charges. One repair attempt takes $\RepairAttemptCost$ = `{python} RepairVsUnwind.startup_str` + `{python} RepairVsUnwind.rep_out_str`/`{python} RepairVsUnwind.output_tps_str` s + `{python} RepairVsUnwind.validate_str` = `{python} RepairVsUnwind.rep_s_str` and costs `{python} RepairVsUnwind.rep_usd_str`. The break-even $\RepairSuccessProbability^* = \RepairAttemptCost/\FallbackCost$ is about `{python} RepairVsUnwind.pstar_s_str` for elapsed time and `{python} RepairVsUnwind.pstar_usd_str` for model dollars. At an assumed `{python} RepairVsUnwind.p_assume_str` success probability, $\RepairAttemptCost + (1-\RepairSuccessProbability)\FallbackCost$ gives an expected `{python} RepairVsUnwind.exp_s_str` and `{python} RepairVsUnwind.exp_usd_str`.
+**Math**: The fallback takes $\FallbackCost$ = `{python} RepairVsUnwind.unwind_str` + `{python} RepairVsUnwind.rebuild_str` = `{python} RepairVsUnwind.back_s_str` and `{python} RepairVsUnwind.back_usd_str` in model charges. One repair attempt takes $\RepairAttemptCost$ = `{python} RepairVsUnwind.startup_str` + `{python} RepairVsUnwind.rep_out_str`/`{python} RepairVsUnwind.output_tps_str` s + `{python} RepairVsUnwind.validate_str` = `{python} RepairVsUnwind.rep_s_str` and costs `{python} RepairVsUnwind.rep_usd_str`. The break-even $\RepairSuccessProbability^* = \RepairAttemptCost/\FallbackCost$ is about `{python} RepairVsUnwind.pstar_s_pct_str` for elapsed time and `{python} RepairVsUnwind.pstar_usd_pct_str` for model dollars. At an assumed `{python} RepairVsUnwind.p_assume_pct_str` success probability, $\RepairAttemptCost + (1-\RepairSuccessProbability)\FallbackCost$ gives an expected `{python} RepairVsUnwind.exp_s_str` and `{python} RepairVsUnwind.exp_usd_str`.
 
-**Result**: Repair first pays on both axes whenever at least one attempt in `{python} RepairVsUnwind.one_in_str` succeeds, and at the assumed rate it cuts expected time to readiness by `{python} RepairVsUnwind.save_s_str`.
+**Result**: Repair first pays on both axes whenever at least one attempt in `{python} RepairVsUnwind.one_in_str` succeeds, and at the assumed rate it cuts expected time to readiness by `{python} RepairVsUnwind.save_s_pct_str`.
 
 **Systems insight**: The fallback cost $\FallbackCost$ sets the decision threshold. When compensation discards expensive, reusable preparation, the ratio $\RepairAttemptCost/\FallbackCost$ is small, making repair the preferred first attempt for any failure class whose measured success rate clears it. As $\FallbackCost$ decreases toward $\RepairAttemptCost$, however, the threshold approaches certainty and immediate unwind becomes the optimal choice. Expected cost ranks admissible actions; the admission check still decides which actions are permitted to run.
 
@@ -531,19 +546,31 @@ $$\ExpectedIrreversibleLoss = \sum_{\PlanAction} \Pr(\text{bad}\ \PlanAction)\cd
 Hoisting a diagnostic check ahead of the pivot transforms an unrecoverable failure mode ($\ActionRecoverableFraction = 0$) into a partially compensable canary rollback ($\ActionRecoverableFraction > 0$). Conversely, scheduling that same validation check after the pivot leaves $\ActionRecoverableFraction = 0$, forfeiting any loss reduction. A real pre-pivot check recovers through two separate factors. It catches only a fraction $\PrePivotCatchRate$ of defective actions, and reverting a caught action avoids only a fraction $\RevertFidelity$ of its consequence, while a missed action recovers nothing. The action's recoverable fraction in @eq-vol3-expected-irreversible-loss is therefore the product $\ActionRecoverableFraction = \PrePivotCatchRate\,\RevertFidelity$, and keeping the factors apart shows which one an engineering investment moves.
 
 ```{python}
-#| label: calc-vol3-failure-recovery-pivot-loss
 #| echo: false
-# EXPECTED IRREVERSIBLE LOSS AROUND A PIVOT (LEGO)
-# Goal: Price reordering canary checks ahead of a fleet rollout.
-# Show: L_A for rollout-first and canary-first plans; sensitivity to catch rate.
-# Scope: Agents.Remediation.OnCall workload profile (teaching assumptions,
-#        not measured incident data); attempt cost uses the same terms as
-#        the cost-per-accepted-task table in @sec-vol3-agent-economics.
+#| label: calc-vol3-failure-recovery-pivot-loss
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EXPECTED IRREVERSIBLE LOSS AROUND A PIVOT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-12-pivot-expected-loss in
+# │          @sec-vol3-failure-recovery-commitment-region;
+# │          @tbl-vol3-failure-recovery-key-equations in
+# │          @sec-vol3-failure-recovery-fallacies; @sec-vol3-sagas-summary.
+# │ Goal:    Price reordering canary checks ahead of a fleet rollout.
+# │ Show:    L_A for rollout-first and canary-first plans; sensitivity to catch
+# │          rate.
+# │ How:     Read the RemediationCanaryPivotLoss scenario: L_A = sum P(bad) x
+# │          consequence x (1 - r).
+# │ Note:    Scope: Agents.Remediation.OnCall workload profile (teaching
+# │          assumptions, not measured incident data); attempt cost uses the
+# │          same terms as the cost-per-accepted-task table in
+# │          @sec-vol3-agent-economics.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, USD
 from mlsysim.fmt import fmt_usd, fmt_percent, fmt_multiple, fmt_int, check
 
 class PivotLoss:
-    # 1. LOAD: remediation-agent workload profile.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Remediation-agent workload profile.
     scen = Scenarios.RemediationCanaryPivotLoss
     remed = scen.workload
     p_bad = remed.wrong_change_probability  # probability a proposed fleet change is wrong
@@ -554,7 +581,8 @@ class PivotLoss:
     c_attempt = scen.attempt_cost.to(USD).magnitude
     dv = scen.catch_step  # catch-rate increment for the sensitivity
 
-    # 2. EXECUTE: L_A = sum P(bad) * consequence * (1 - r).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # L_A = sum P(bad) * consequence * (1 - r).
     r = scen.result
     loss_first = r.loss_without_check.to(USD).magnitude
     loss_caught = r.loss_caught.to(USD).magnitude
@@ -566,27 +594,29 @@ class PivotLoss:
     loss_vs_attempt = r.loss_vs_attempt
     per_dv_vs_attempt = r.step_vs_attempt
 
-    # 3. GUARD: arithmetic and the closed form p_bad * I * (1 - v rho).
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Arithmetic and the closed form p_bad * I * (1 - v rho).
     check(abs(loss_first - 480) < 1e-9, "Rollout-first loss")
     check(abs(loss_canary - p_bad * consequence * (1 - v_catch * r_canary)) < 1e-9, "Closed form")
     check(abs(loss_canary - 134.4) < 1e-9, "Canary-first loss")
     check(loss_canary > 5 * c_attempt, "Loss term dominates attempt cost")
     check(per_dv > c_attempt, "Ten catch-rate points must be worth more than one attempt")
 
-    # 4. OUTPUT: every export is used below.
-    p_bad_str = fmt_percent(p_bad, precision=0, style="prose")
-    consequence_str = fmt_usd(consequence, precision=0)
-    v_str = fmt_percent(v_catch, precision=0, style="prose")
-    r_str = fmt_percent(r_canary, precision=0, style="prose")
-    c_attempt_str = fmt_usd(c_attempt, precision=0)
-    loss_first_str = fmt_usd(loss_first, precision=0)
-    loss_caught_str = fmt_usd(loss_caught, precision=2)
-    loss_missed_str = fmt_usd(loss_missed, precision=0)
-    loss_canary_str = fmt_usd(loss_canary, precision=2)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is used below.
+    p_bad_pct_str = fmt_percent(p_bad, precision=0, style="prose")
+    consequence_usd_str = fmt_usd(consequence, precision=0)
+    v_pct_str = fmt_percent(v_catch, precision=0, style="prose")
+    r_pct_str = fmt_percent(r_canary, precision=0, style="prose")
+    c_attempt_usd_str = fmt_usd(c_attempt, precision=0)
+    loss_first_usd_str = fmt_usd(loss_first, precision=0)
+    loss_caught_usd_str = fmt_usd(loss_caught, precision=2)
+    loss_missed_usd_str = fmt_usd(loss_missed, precision=0)
+    loss_canary_usd_str = fmt_usd(loss_canary, precision=2)
     reduction_mult_str = fmt_multiple(reduction, precision=1)
-    missed_share_str = fmt_percent(missed_share, precision=1, style="prose")
+    missed_share_pct_str = fmt_percent(missed_share, precision=1, style="prose")
     dv_str = fmt_int(round(dv * 100))
-    per_dv_str = fmt_usd(per_dv, precision=2)
+    per_dv_usd_str = fmt_usd(per_dv, precision=2)
     loss_vs_attempt_mult_str = fmt_multiple(round(loss_vs_attempt), precision=0)
     per_dv_vs_attempt_mult_str = fmt_multiple(round(per_dv_vs_attempt), precision=0)
 ```
@@ -595,13 +625,13 @@ class PivotLoss:
 
 **Problem**: How much expected irreversible loss ($\ExpectedIrreversibleLoss$) per task does hoisting canary verification ahead of the fleet rollout eliminate for the remediation agent, and how does a specified increase in the pre-pivot catch rate change the remaining loss?
 
-**Variables**: A proposed fleet change is wrong with probability $\DefectiveActionProbability$ = `{python} PivotLoss.p_bad_str`. A wrong change that commits at the pivot inflicts $\text{consequence}(\PlanAction)$ = `{python} PivotLoss.consequence_str`. Canary checks catch $\PrePivotCatchRate$ = `{python} PivotLoss.v_str` of wrong changes before the pivot, and reverting the canary avoids $\RevertFidelity$ = `{python} PivotLoss.r_str` of a caught change's impact. The attempt itself costs `{python} PivotLoss.c_attempt_str` across model inference calls, telemetry queries, post-change health checks, and on-call engineer review, with reviewer time accounting for the dominant share. All values represent scenario assumptions.
+**Variables**: A proposed fleet change is wrong with probability $\DefectiveActionProbability$ = `{python} PivotLoss.p_bad_pct_str`. A wrong change that commits at the pivot inflicts $\text{consequence}(\PlanAction)$ = `{python} PivotLoss.consequence_usd_str`. Canary checks catch $\PrePivotCatchRate$ = `{python} PivotLoss.v_pct_str` of wrong changes before the pivot, and reverting the canary avoids $\RevertFidelity$ = `{python} PivotLoss.r_pct_str` of a caught change's impact. The attempt itself costs `{python} PivotLoss.c_attempt_usd_str` across model inference calls, telemetry queries, post-change health checks, and on-call engineer review, with reviewer time accounting for the dominant share. All values represent scenario assumptions.
 
-**Math**: Executing the fleet rollout first provides no recovery mechanism; @eq-vol3-expected-irreversible-loss yields $\DefectiveActionProbability\,\text{consequence}(\PlanAction)$ = `{python} PivotLoss.loss_first_str`. Staging on the canary first alters the risk: caught changes cost $\DefectiveActionProbability \PrePivotCatchRate\,\text{consequence}(\PlanAction)\,(1-\RevertFidelity)$ = `{python} PivotLoss.loss_caught_str`, while missed changes cost $\DefectiveActionProbability(1-\PrePivotCatchRate)\,\text{consequence}(\PlanAction)$ = `{python} PivotLoss.loss_missed_str`, totaling `{python} PivotLoss.loss_canary_str`. These two terms collapse algebraically to $\ExpectedIrreversibleLoss = \DefectiveActionProbability\,\text{consequence}(\PlanAction)\,(1 - \PrePivotCatchRate\RevertFidelity)$, which is @eq-vol3-expected-irreversible-loss with $\ActionRecoverableFraction = \PrePivotCatchRate\RevertFidelity$.
+**Math**: Executing the fleet rollout first provides no recovery mechanism; @eq-vol3-expected-irreversible-loss yields $\DefectiveActionProbability\,\text{consequence}(\PlanAction)$ = `{python} PivotLoss.loss_first_usd_str`. Staging on the canary first alters the risk: caught changes cost $\DefectiveActionProbability \PrePivotCatchRate\,\text{consequence}(\PlanAction)\,(1-\RevertFidelity)$ = `{python} PivotLoss.loss_caught_usd_str`, while missed changes cost $\DefectiveActionProbability(1-\PrePivotCatchRate)\,\text{consequence}(\PlanAction)$ = `{python} PivotLoss.loss_missed_usd_str`, totaling `{python} PivotLoss.loss_canary_usd_str`. These two terms collapse algebraically to $\ExpectedIrreversibleLoss = \DefectiveActionProbability\,\text{consequence}(\PlanAction)\,(1 - \PrePivotCatchRate\RevertFidelity)$, which is @eq-vol3-expected-irreversible-loss with $\ActionRecoverableFraction = \PrePivotCatchRate\RevertFidelity$.
 
-**Result**: Reordering operations cuts expected irreversible loss by `{python} PivotLoss.reduction_mult_str`. Of the residual loss that remains, `{python} PivotLoss.missed_share_str` stems from wrong changes that crossed the pivot undetected.
+**Result**: Reordering operations cuts expected irreversible loss by `{python} PivotLoss.reduction_mult_str`. Of the residual loss that remains, `{python} PivotLoss.missed_share_pct_str` stems from wrong changes that crossed the pivot undetected.
 
-**Systems insight**: Because $\ExpectedIrreversibleLoss = \DefectiveActionProbability\,\text{consequence}(\PlanAction)\,(1-\PrePivotCatchRate\RevertFidelity)$, each `{python} PivotLoss.dv_str` percentage points of pre-pivot catch rate eliminate `{python} PivotLoss.per_dv_str` of expected loss per task, roughly `{python} PivotLoss.per_dv_vs_attempt_mult_str` the attempt's baseline execution cost. Even after reordering, the remaining loss is still `{python} PivotLoss.loss_vs_attempt_mult_str` that attempt cost. For high-authority $\AuthorityExposureLevel_3$ workloads, $\ExpectedIrreversibleLoss$ belongs directly in the expected cost calculation of @eq-vol3-cost-per-accepted-task. Charged to every attempt, accepted or not, the loss joins the numerator, $\CostPerAcceptedTask = (\mathbb{E}[\AttemptCost] + \ExpectedIrreversibleLoss)/\AcceptanceProbability$, where it dominates model token expenses. The demonstrated catch-rate sensitivity makes better canary coverage a candidate engineering investment. Choosing it ahead of better revert fidelity, fewer defective proposals, or a smaller consequence requires comparing their feasible expected-loss reductions against implementation cost and added delay. Improving revert fidelity benefits only caught changes; cheaper model calls change attempt cost rather than this scenario's irreversible-loss term.
+**Systems insight**: Because $\ExpectedIrreversibleLoss = \DefectiveActionProbability\,\text{consequence}(\PlanAction)\,(1-\PrePivotCatchRate\RevertFidelity)$, each `{python} PivotLoss.dv_str` percentage points of pre-pivot catch rate eliminate `{python} PivotLoss.per_dv_usd_str` of expected loss per task, roughly `{python} PivotLoss.per_dv_vs_attempt_mult_str` the attempt's baseline execution cost. Even after reordering, the remaining loss is still `{python} PivotLoss.loss_vs_attempt_mult_str` that attempt cost. For high-authority $\AuthorityExposureLevel_3$ workloads, $\ExpectedIrreversibleLoss$ belongs directly in the expected cost calculation of @eq-vol3-cost-per-accepted-task. Charged to every attempt, accepted or not, the loss joins the numerator, $\CostPerAcceptedTask = (\mathbb{E}[\AttemptCost] + \ExpectedIrreversibleLoss)/\AcceptanceProbability$, where it dominates model token expenses. The demonstrated catch-rate sensitivity makes better canary coverage a candidate engineering investment. Choosing it ahead of better revert fidelity, fewer defective proposals, or a smaller consequence requires comparing their feasible expected-loss reductions against implementation cost and added delay. Improving revert fidelity benefits only caught changes; cheaper model calls change attempt cost rather than this scenario's irreversible-loss term.
 
 :::
 
@@ -688,7 +718,7 @@ Digest equality confirms that the captured projection has matched an earlier sta
 
 Effective canonicalization therefore requires a precise specification: the runtime must explicitly declare which file paths, metadata attributes, and environment variables belong to the task projection, and filter out non-deterministic noise. Because file serialization, path sorting, and hashing scale linearly with total workspace size, state capture often dominates the runtime overhead of the watchdog. Maintaining a bounded history window of size $\RetainedDigestCount$ caps memory consumption and comparison latency to $\mathcal{O}(\RetainedDigestCount)$, though it inevitably blinds the detector to long-period cycles exceeding $\RetainedDigestCount$ turns.
 
-The second watchdog signal, verification metric stagnation, demands similarly rigorous interpretation because novel workspace digests alone do not prove that the candidate is improving. System designers typically orient evaluation metrics so that higher values denote better performance, for example by tracking the negative count of compilation errors alongside the number of passing unit tests. A naive watchdog policy might treat any upward movement in a single metric as sufficient evidence of progress. A more robust criterion requires a **Pareto improvement**\index{Pareto improvement!definition}, where at least one metric advances and no tracked metric regresses. Both rules have blind spots under real development workloads. A productive refactoring might temporarily break compilation while an agent restructures an interface, whereas a superficial patch might fix a trivial test while masking a severe regression in unmeasured components. Runtime policies therefore combine metric thresholds with declared grace periods, permitting temporary regressions within a bounded number of turns.
+The second watchdog signal, verification metric stagnation, demands similarly rigorous interpretation because novel workspace digests alone do not prove that the candidate is improving. System designers typically orient evaluation metrics so that higher values denote better performance, for example by tracking the negative count of compilation errors alongside the number of passing unit tests. A naive watchdog policy might treat any upward movement in a single metric as sufficient evidence of progress. A more robust criterion requires a **Pareto improvement**\index{Pareto improvement!definition}, where at least one metric advances and no tracked metric regresses. Both rules have blind spots under real development workloads. A productive refactoring might temporarily break compilation while an agent restructures an interface, whereas a superficial patch might fix a trivial test while masking a severe regression in unmeasured components. Runtime policies therefore combine metric thresholds with declared grace periods, permitting temporary regressions within a bounded number of turns. Together with the retained digest window, these settings also fix how early a detector can act. A cycle of period $\StateRecurrencePeriod$ produces its first repeated digest no earlier than $\StateRecurrencePeriod$ turns after it begins, and only if $\StateRecurrencePeriod \le \RetainedDigestCount$. Each further recurrence that the policy demands before acting adds at least another $\StateRecurrencePeriod$ turns, and a grace period adds its declared number of turns. The window size therefore decides which cycles the detector can see at all, while the required recurrence count and the grace period set the turn at which the hold arrives.
 
 Where workspace digests and verification metrics track candidate state after execution, the third watchdog signal inspects repeated tool actions and their immediate outcomes. Action comparison operates prior to tool dispatch, whereas outcome comparison evaluates the empirical results of admitted operations. Re-submitting an identical command immediately after it returns a deterministic execution error provides strong evidence of stagnation. However, identical tool invocations are entirely legitimate when external preconditions change, such as polling a long-running batch job or re-reading an updated file. Conversely, minor variations in prompt formatting or parameter nonces can easily evade exact-string matching. While semantic embedding models can identify paraphrased tool arguments, they introduce inference latency and classification errors of their own. Reliable watchdogs anchor their logic directly on observed tool signatures and structured execution returns, which the runtime controls authoritatively, rather than on the model's internal reasoning tokens. In the running repair, for example, observing that workspace `ws_r18` remains byte-identical while background task `test_r18` executes does not indicate a repair loop. The runtime tracks the pending asynchronous job and respects its execution deadline rather than demanding source modifications on every poll.
 
@@ -700,24 +730,36 @@ Where workspace digests and verification metrics track candidate state after exe
 *Re-sent input grows with the square of turns; late stops pay for it.*
 :::
 
-Once those progress signals distinguish a genuine stall from a legitimate wait, every extra turn a detector waits before flagging an execution loop costs more than the turn before it, because stateless foundation model APIs re-submit the accumulated conversation history, tool inputs, and environment responses on each call. If an agent loops without context pruning or prefix cache reuse, input tokens accumulate quadratically with the number of turns, the append-only resend of @eq-vol3-trajectory-resend applied from the loop's first turn. Notebook \ref{nbk-12-loop-cost} prices this compounding overhead by contrasting a trajectory governed solely by a generous turn ceiling with one terminated promptly by a semantic watchdog.
+Once those progress signals distinguish a genuine stall from a legitimate wait, every extra turn a detector waits before flagging an execution loop costs more than the turn before it, because stateless foundation model APIs re-submit the accumulated conversation history, tool inputs, and environment responses on each call. If each turn appends a fixed number of tokens without context pruning, each prompt grows linearly and the cumulative input grows quadratically with the number of turns, the append-only resend of @eq-vol3-trajectory-resend applied from the loop's first turn. Notebook \ref{nbk-12-loop-cost} prices this compounding overhead by contrasting a trajectory governed solely by a generous turn ceiling with one terminated promptly by a semantic watchdog.
 
 ::: {.column-margin .margin-pointer}
 ↩ Prefix cache reuse across turns is established in @sec-vol3-kvcache-radix-tree.
 :::
 
 ```{python}
-#| label: calc-vol3-failure-recovery-loop-cost
 #| echo: false
-# THE COST OF AN UNDETECTED LOOP (LEGO)
-# Goal: Compare a turn ceiling with an assumed earlier intervention.
-# Show: Re-sent input, model charges, elapsed time, and gross avoided charge.
-# Scope: Append-only context, no cache, fixed turn time; no monitor/cleanup cost.
+#| label: calc-vol3-failure-recovery-loop-cost
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE COST OF AN UNDETECTED LOOP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-12-loop-cost in
+# │          @sec-vol3-failure-recovery-loop-cost-section;
+# │          @tbl-vol3-failure-recovery-key-equations in
+# │          @sec-vol3-failure-recovery-fallacies; @sec-vol3-sagas-summary.
+# │ Goal:    Compare a turn ceiling with an assumed earlier intervention.
+# │ Show:    Re-sent input, model charges, elapsed time, and gross avoided
+# │          charge.
+# │ How:     Read the RepairLoopToTurnCeiling scenario and its result; every new
+# │          call resends all retained prior turns.
+# │ Note:    Scope: append-only context, no cache, fixed turn time; no monitor
+# │          or cleanup cost.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second, minute, Mtoken, USD
 from mlsysim.fmt import fmt_int, fmt_qty, fmt_usd, fmt_multiple, check
 
 class LoopCost:
-    # 1. LOAD: one-off hypothetical workload and prices, not measurements.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # One-off hypothetical workload and prices, not measurements.
     scen = Scenarios.RepairLoopToTurnCeiling
     base_ctx = scen.first_input  # scenario assumption: first looping input, tokens
     out_turn = scen.output_per_turn  # scenario assumption: output appended each turn, tokens
@@ -729,7 +771,8 @@ class LoopCost:
     price_in = scen.input_price  # scenario assumption: per input token
     price_out = scen.output_price  # scenario assumption: per output token
 
-    # 2. EXECUTE: every new call resends all retained prior turns.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Every new call resends all retained prior turns.
     r = scen.result
     grow = r.appended_per_turn
     in_cap = r.ceiling_input
@@ -744,7 +787,8 @@ class LoopCost:
     half = r.half_turns  # sensitivity: stop a long loop at half the ceiling
     half_ratio = r.half_ratio
 
-    # 3. GUARD: arithmetic and the assumed context-fit boundary.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Arithmetic and the assumed context-fit boundary.
     check(0 < detect < cap, "Intervention precedes the turn ceiling")
     check(peak_request <= context_limit, "Every modeled request fits")
     check(in_cap == 1_397_500 and in_det == 10_600, "Arithmetic-series totals")
@@ -753,7 +797,8 @@ class LoopCost:
     check(time_cap == 500 * second and time_det == 40 * second, "Included time")
     check(3.5 < half_ratio < 4, "Halving a long loop cuts input nearly fourfold")
 
-    # 4. OUTPUT: every export is consumed in the notebook below.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is consumed in the notebook below.
     base_ctx_str = fmt_int(base_ctx)
     out_turn_str = fmt_int(out_turn)
     err_turn_str = fmt_int(err_turn)
@@ -763,16 +808,16 @@ class LoopCost:
     detect_str = fmt_int(detect)
     context_limit_str = fmt_int(context_limit)
     peak_request_str = fmt_int(peak_request)
-    price_in_str = fmt_usd(price_in.to(USD / Mtoken).magnitude, precision=0)
-    price_out_str = fmt_usd(price_out.to(USD / Mtoken).magnitude, precision=0)
+    price_in_usd_str = fmt_usd(price_in.to(USD / Mtoken).magnitude, precision=0)
+    price_out_usd_str = fmt_usd(price_out.to(USD / Mtoken).magnitude, precision=0)
     in_cap_str = fmt_int(in_cap)
     in_det_str = fmt_int(in_det)
-    usd_cap_str = fmt_usd(charge_cap, precision=2)
-    usd_det_str = fmt_usd(charge_det, precision=3)
+    charge_cap_usd_str = fmt_usd(charge_cap, precision=4)
+    charge_det_usd_str = fmt_usd(charge_det, precision=4)
     min_cap_str = fmt_qty(time_cap, minute, precision=2)
     s_det_str = fmt_qty(time_det, second, precision=0)
     ratio_mult_str = fmt_multiple(ratio, precision=1)
-    avoided_usd_str = fmt_usd(avoided_charge, precision=2)
+    avoided_usd_str = fmt_usd(avoided_charge, precision=4)
     cap_m1_str, detect_m1_str = fmt_int(cap - 1), fmt_int(detect - 1)
     half_str = fmt_int(half)
     half_ratio_mult_str = fmt_multiple(half_ratio, precision=1)
@@ -782,13 +827,13 @@ class LoopCost:
 
 **Problem**: Assume a loop continues to a `{python} LoopCost.cap_str`-turn ceiling unless the runtime intervenes after completed turn `{python} LoopCost.detect_str`. How much model spending and elapsed loop time does the intervention avoid? The intervention turn is stipulated, not a guaranteed first-detection time.
 
-**Variables**: The first input has `{python} LoopCost.base_ctx_str` tokens. Each turn appends `{python} LoopCost.out_turn_str` output tokens and an `{python} LoopCost.err_turn_str`-token error observation, increasing the next input by `{python} LoopCost.grow_str` tokens. There is no compaction or prefix caching. The largest input plus output is `{python} LoopCost.peak_request_str` tokens, within the assumed `{python} LoopCost.context_limit_str`-token combined capacity. Each serial turn takes `{python} LoopCost.turn_s_str` despite the growing input, and hypothetical prices are `{python} LoopCost.price_in_str` and `{python} LoopCost.price_out_str` per million input and output tokens.
+**Variables**: The first input has `{python} LoopCost.base_ctx_str` tokens. Each turn appends `{python} LoopCost.out_turn_str` output tokens and an `{python} LoopCost.err_turn_str`-token error observation, increasing the next input by `{python} LoopCost.grow_str` tokens. There is no compaction or prefix caching. The largest input plus output is `{python} LoopCost.peak_request_str` tokens, within the assumed `{python} LoopCost.context_limit_str`-token combined capacity. Each serial turn takes `{python} LoopCost.turn_s_str` despite the growing input, and hypothetical prices are `{python} LoopCost.price_in_usd_str` and `{python} LoopCost.price_out_usd_str` per million input and output tokens.
 
-**Math**: @Eq-vol3-trajectory-resend gives the total prompt tokens sent, $\PromptTokensSent = \TurnHorizon\,\BasePromptLength + \TurnAppendLength\,\TurnHorizon(\TurnHorizon-1)/2$, with base prompt length $\BasePromptLength$ and per-turn append $\TurnAppendLength$; here $\TurnHorizon$ counts completed turns from the loop's start rather than the whole trajectory's horizon. The ceiling case processes `{python} LoopCost.cap_str` $\times$ `{python} LoopCost.base_ctx_str` + `{python} LoopCost.grow_str` $\times$ `{python} LoopCost.cap_str` $\times$ `{python} LoopCost.cap_m1_str`/2 = `{python} LoopCost.in_cap_str` input tokens, costs `{python} LoopCost.usd_cap_str` in model charges, and lasts `{python} LoopCost.min_cap_str`. The early stop processes `{python} LoopCost.detect_str` $\times$ `{python} LoopCost.base_ctx_str` + `{python} LoopCost.grow_str` $\times$ `{python} LoopCost.detect_str` $\times$ `{python} LoopCost.detect_m1_str`/2 = `{python} LoopCost.in_det_str` input tokens, costs `{python} LoopCost.usd_det_str`, and lasts `{python} LoopCost.s_det_str`.
+**Math**: @Eq-vol3-trajectory-resend gives the total prompt tokens sent, $\PromptTokensSent = \TurnHorizon\,\BasePromptLength + \TurnAppendLength\,\TurnHorizon(\TurnHorizon-1)/2$, with base prompt length $\BasePromptLength$ and per-turn append $\TurnAppendLength$; here $\TurnHorizon$ counts completed turns from the loop's start rather than the whole trajectory's horizon. The ceiling case processes `{python} LoopCost.cap_str` $\times$ `{python} LoopCost.base_ctx_str` + `{python} LoopCost.grow_str` $\times$ `{python} LoopCost.cap_str` $\times$ `{python} LoopCost.cap_m1_str`/2 = `{python} LoopCost.in_cap_str` input tokens, costs `{python} LoopCost.charge_cap_usd_str` in model charges, and lasts `{python} LoopCost.min_cap_str`. The early stop processes `{python} LoopCost.detect_str` $\times$ `{python} LoopCost.base_ctx_str` + `{python} LoopCost.grow_str` $\times$ `{python} LoopCost.detect_str` $\times$ `{python} LoopCost.detect_m1_str`/2 = `{python} LoopCost.in_det_str` input tokens, costs `{python} LoopCost.charge_det_usd_str`, and lasts `{python} LoopCost.s_det_str`.
 
 **Result**: The ceiling case costs about `{python} LoopCost.ratio_mult_str` as much, so earlier stopping avoids `{python} LoopCost.avoided_usd_str` of gross model charges.
 
-**Systems insight**: Append-only re-sending makes a loop's input grow with the square of the turns it runs, so detection latency is the primary engineering control; a static budget ceiling serves merely as an ultimate backstop. Stopping this loop at turn `{python} LoopCost.half_str` instead of `{python} LoopCost.cap_str` already cuts its input `{python} LoopCost.half_ratio_mult_str`. In an end-to-end deployment, every dollar spent on an undetected looping attempt is absorbed into $\mathbb{E}[\AttemptCost]$ in @eq-vol3-cost-per-accepted-task. Because that expected attempt cost is divided by task acceptance probability, uncontained loops aggressively inflate the effective cost per completed task across the entire fleet. The saving is gross; detector inference overhead, false alarms on useful work, and compensating cleanup actions must be debited against these savings, while prompt caching and context compaction mitigate the steepness of the quadratic curve.
+**Systems insight**: With a fixed append per turn, the cumulative input grows quadratically, so detection latency is the primary engineering control; a static budget ceiling serves merely as an ultimate backstop. Stopping this loop at turn `{python} LoopCost.half_str` instead of `{python} LoopCost.cap_str` already cuts its input `{python} LoopCost.half_ratio_mult_str`. In an end-to-end deployment, every dollar spent on an undetected looping attempt is absorbed into $\mathbb{E}[\AttemptCost]$ in @eq-vol3-cost-per-accepted-task. Because that expected attempt cost is divided by task acceptance probability, uncontained loops aggressively inflate the effective cost per completed task across the entire fleet. The saving is gross; detector inference overhead, false alarms on useful work, and compensating cleanup actions must be debited against these savings. Prefix caching reduces the work of processing repeated tokens, while compaction reduces the number of tokens sent.
 
 :::
 
@@ -891,28 +936,42 @@ A probe is a concrete network operation, not a cost-free diagnostic abstraction.
 ### Retry coordination and jitter {#sec-vol3-failure-recovery-retry-coordination}
 
 ```{python}
-#| label: calc-vol3-failure-recovery-fallacies
 #| echo: false
-# RETRY AMPLIFICATION ACROSS INDEPENDENT LAYERS (LEGO)
-# Goal: Price the pitfall of granting each retry layer its own allowance.
-# Scope: Hypothetical stack; every attempt fails, so each layer exhausts its allowance.
+#| label: calc-vol3-failure-recovery-fallacies
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RETRY AMPLIFICATION ACROSS INDEPENDENT LAYERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The retry-coordination prose of
+# │          @sec-vol3-failure-recovery-retry-coordination;
+# │          @tbl-vol3-failure-recovery-key-equations in
+# │          @sec-vol3-failure-recovery-fallacies.
+# │ Goal:    Price the pitfall of granting each retry layer its own allowance.
+# │ Show:    Layer count, attempts per layer, and the nested and coordinated
+# │          attempt totals.
+# │ How:     Read the ThreeLayerRetryAmplification scenario: nested layers
+# │          multiply attempts; one owner holds a single allowance.
+# │ Note:    Scope: hypothetical stack; every attempt fails, so each layer
+# │          exhausts its allowance.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.fmt import fmt_int, check
 
 class RetryLayers:
-    # 1. LOAD: scenario assumptions.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario assumptions.
     scen = Scenarios.ThreeLayerRetryAmplification
     layers = len(scen.layer_names)  # client library, gateway, trajectory-level recovery
     attempts = scen.attempts_per_layer  # attempts per layer (one try plus two retries)
 
-    # 2. EXECUTE: nested layers multiply attempts.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Nested layers multiply attempts.
     downstream = scen.result.layered
     coordinated = scen.result.coordinated  # one owner holds a single allowance
 
-    # 3. GUARD
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(downstream == 27 and coordinated == 3, "Nested vs. coordinated attempts")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str, attempts_str = fmt_int(layers), fmt_int(attempts)
     downstream_str, coordinated_str = fmt_int(downstream), fmt_int(coordinated)
 ```
@@ -954,16 +1013,29 @@ Bulkheads bound queue capacity as well as active concurrency. When both are full
 Local concurrency bounds do not constrain remote work that outlives a client-side timeout. Closing a local socket leaves the test or compilation running on the remote cluster, so bounding downstream blast radius means bounding outstanding logical operations and their liability, through cooperative cancellation or by withholding further submissions. Partitioned thread pools likewise do nothing about shared-disk or network saturation caused by concurrent jobs. A bulkhead protects only the local quantities it explicitly limits, just as retry jitter lowers only the expected arrival rate rather than worst-case bursts (notebook \ref{nbk-12-sizing-bulkhead-capacity-and-jitter}).
 
 ```{python}
-#| label: calc-vol3-recovery-containment
 #| echo: false
-# CAPACITY AND JITTER UNDER DECLARED LOAD (LEGO)
-# Goal: Separate bounded occupancy from probabilistic retry arrivals.
-# Scope: Hypothetical blocking-worker burst and a separate retry cohort.
+#| label: calc-vol3-recovery-containment
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAPACITY AND JITTER UNDER DECLARED LOAD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-12-sizing-bulkhead-capacity-and-jitter in
+# │          @sec-vol3-failure-recovery-bulkhead-isolation.
+# │ Goal:    Separate bounded occupancy from probabilistic retry arrivals.
+# │ Show:    Arrivals, workers, caps, free and protected workers, rejected
+# │          calls; retry count, jitter span, burst window, synchronized and
+# │          jittered rates, expected arrivals in the window, and the spread
+# │          ratio.
+# │ How:     Read the BlockingCallBulkhead and RetryCohortJitter scenarios and
+# │          their results.
+# │ Note:    Scope: hypothetical blocking-worker burst and a separate retry
+# │          cohort.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
 from mlsysim.fmt import fmt, fmt_int, fmt_time, fmt_rate, check
 
 class ContainmentCapacity:
-    # 1. LOAD: scenario inputs, not production recommendations.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs, not production recommendations.
     pool = Scenarios.BlockingCallBulkhead
     cohort = Scenarios.RetryCohortJitter
     arrivals = pool.arrivals
@@ -974,7 +1046,8 @@ class ContainmentCapacity:
     jitter = cohort.jitter_span
     burst = cohort.burst_window
 
-    # 2. EXECUTE: no completions during the initial admission burst.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No completions during the initial admission burst.
     occ = pool.result
     uncapped_busy = occ.uncapped_occupied
     uncapped_free = occ.uncapped_free
@@ -988,7 +1061,8 @@ class ContainmentCapacity:
     expected_in_window = arr.expected_in_window
     spread_ratio = arr.spread_ratio
 
-    # 3. GUARD: independent arithmetic and conservation checks.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Independent arithmetic and conservation checks.
     check(capped_busy + queued + rejected == arrivals, "Account for every arrival")
     check((uncapped_free, protected_workers, queued, rejected) == (44, 236, 32, 160), "Occupancy worksheet")
     check(synchronized_window_rate == 64000 / second, "Window-average synchronized rate")
@@ -996,7 +1070,8 @@ class ContainmentCapacity:
     check(abs(expected_in_window - 0.128) < 1e-12, "Expected count, not maximum")
     check(spread_ratio == 1000.0, "Spread ratio must be 1000")
 
-    # 4. OUTPUT: each export is consumed by the notebook.
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Each export is consumed by the notebook.
     arrivals_str, workers_str = fmt_int(arrivals), fmt_int(workers)
     cap_str, queue_str = fmt_int(external_cap), fmt_int(queue_cap)
     uncapped_free_str = fmt_int(uncapped_free)
@@ -1013,7 +1088,7 @@ class ContainmentCapacity:
 ::: {.column-margin}
 ![](images/svg/vol3_failure_recovery_margin_jitter_rate.svg){width="100%" fig-alt="Three horizontal bars on a log scale from 1 to 100,000 per second. A long filled bar is labeled Synchronized 64,000 per second; a short filled bar is labeled Jittered mean 64 per second; a dashed outline as long as the first is labeled Jittered peak, up to 64,000 per second."}
 
-*Jitter lowers the expected retry rate, not the possible peak.*
+*Jitter lowers the expected rate during the initial burst. The peak can still be as high.*
 :::
 
 ::: {#nbk-12-sizing-bulkhead-capacity-and-jitter .callout-notebook title="What capacity and jitter actually bound"}
@@ -1022,11 +1097,11 @@ class ContainmentCapacity:
 
 **Occupancy**: Suppose `{python} ContainmentCapacity.arrivals_str` trajectories each submit one blocking external call to an otherwise idle pool of `{python} ContainmentCapacity.workers_str` workers. No call finishes during the admission burst, and there are no nested calls. Without a dependency cap, only `{python} ContainmentCapacity.uncapped_free_str` workers remain free for everything else. This scenario captures the transient burst before any timeout fires; @eq-vol3-blocked-workers gives the separately stated smooth-load estimate, while the explicit dependency cap bounds worker occupancy in either case.
 
-**Bounded admission**: Now cap that dependency at `{python} ContainmentCapacity.cap_str` occupied workers and `{python} ContainmentCapacity.queue_str` waiting requests. Queued requests do not occupy workers. The burst fills both limits and rejects `{python} ContainmentCapacity.rejected_str` requests before dispatch. It cannot occupy `{python} ContainmentCapacity.protected_str` workers in the shared pool. The cap protects worker slots, not CPU time or storage access.
+**Bounded admission**: Now cap that dependency at `{python} ContainmentCapacity.cap_str` occupied workers and `{python} ContainmentCapacity.queue_str` waiting requests. Queued requests do not occupy workers. The burst fills both limits and rejects `{python} ContainmentCapacity.rejected_str` requests before dispatch. That leaves `{python} ContainmentCapacity.protected_str` workers available to other dependencies. The cap protects worker slots but leaves CPU time and storage access unconstrained.
 
 **Retry arrivals**: Separately, consider `{python} ContainmentCapacity.retries_str` eligible retries released at one time, with no subsequent retries or unrelated traffic. If they all arrive in a stipulated `{python} ContainmentCapacity.burst_ms_str` interval, the average over that interval is `{python} ContainmentCapacity.synchronized_str`. If each independently chooses an arrival uniformly across `{python} ContainmentCapacity.jitter_str`, the expected offered rate inside that interval is `{python} ContainmentCapacity.mean_str`. A fixed `{python} ContainmentCapacity.burst_ms_str` subinterval has expected count `{python} ContainmentCapacity.expected_str`; its realized count can be larger.
 
-**Systems insight**: A cap provides a deterministic bound on concurrency, while jitter shapes only the expected arrival rate over time. With the cap in place, the stalled dependency can hold at most `{python} ContainmentCapacity.cap_str` workers regardless of how long the stall persists, making the cap size the maximum fraction of the pool that the dependency can ever monopolize. Jitter lowers the mean offered rate `{python} ContainmentCapacity.spread_str`-fold, from `{python} ContainmentCapacity.synchronized_str` to `{python} ContainmentCapacity.mean_str`. That factor is the ratio of the jitter span to the stipulated burst window. The lesson lies in the gap between the expected count and the realized one, which can include every retry in the cohort, so peak rate containment still requires an admission rate limiter. Both mechanisms bound local host resources rather than remote liability.
+**Systems insight**: A cap provides a deterministic bound on concurrency, while jitter shapes only the expected arrival rate over time. With the cap in place, the stalled dependency can hold at most `{python} ContainmentCapacity.cap_str` workers regardless of how long the stall persists, so its maximum share of the pool is the cap divided by the total worker count. Over the initial `{python} ContainmentCapacity.burst_ms_str` interval, jitter lowers the expected offered rate `{python} ContainmentCapacity.spread_str`-fold, from `{python} ContainmentCapacity.synchronized_str` to `{python} ContainmentCapacity.mean_str`. Over the full jitter window, both schedules send the same number of retries. Every retry could still land in the initial interval, so bounding the peak admission rate requires a rate limiter. None of these local controls cancels outstanding remote work.
 
 :::
 
@@ -1067,17 +1142,25 @@ The supervisor registers the same `pending_control` hold a watchdog uses, immedi
 Containment decisions must be pushed all the way to the dispatch boundaries that enforce them. Revoking a capability grant inside the control record accomplishes nothing if a downstream dispatch adapter continues to honor an unexpired token. While suspending a local thread halts process execution on that node, it cannot claw back network packets already in flight, guarantee that a remote worker has ceased computation, or invalidate credentials already distributed to third-party endpoints. Actual cancellation and revocation depend on the operational semantics and APIs of the affected services. The supervisor must therefore record three distinct states: which restrictions were requested, which have been confirmed by downstream services, and which remain uncertain. A 2012 trading failure shows what happens when no such external hold exists and operators improvise recovery against a live production system.
 
 ```{python}
-#| label: calc-vol3-failure-recovery-knight
 #| echo: false
-# KNIGHT CAPITAL INCIDENT FIGURES (LEGO)
-# Context: ws-12-knight-capital-2012.
-# Goal: Carry the SEC order's reported figures as named, sourced inputs.
-# How: Values as reported in sec2013knight (Release No. 70694); no computation.
+#| label: calc-vol3-failure-recovery-knight
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KNIGHT CAPITAL INCIDENT FIGURES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: War story ws-12-knight-capital-2012 in
+# │          @sec-vol3-failure-recovery-model-work-holds.
+# │ Goal:    Carry the SEC order's reported figures as named, sourced inputs.
+# │ Show:    Server counts, parent orders, alert emails, duration, executions,
+# │          stocks, shares, net positions, and the realized loss.
+# │ How:     Values as reported in sec2013knight (Release No. 70694); no
+# │          computation beyond the correct-server count.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
 from mlsysim.fmt import fmt_int, fmt_count, fmt_usd, check
 
 class KnightIncident:
-    # 1. LOAD: sourced from sec2013knight (cited literature).
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Sourced from sec2013knight (cited literature).
     servers = 8  # SMARS servers in the deployment
     stale_servers = 1  # servers that did not receive the new code
     parent_orders = 212  # parent orders processed by the stale code
@@ -1090,14 +1173,16 @@ class KnightIncident:
     net_short = 3150000000.0  # USD, approximate net short position
     loss = 460000000.0  # USD realized loss
 
-    # 2. EXECUTE: reported values only.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Reported values only.
     correct_servers = servers - stale_servers
 
-    # 3. GUARD: reported values in source order.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Reported values in source order.
     check(correct_servers == 7, "Seven servers carried the new code")
     check(loss < net_short < net_long, "Loss below both reported positions")
 
-    # 4. OUTPUT
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     servers_str = fmt_int(servers)
     correct_str = fmt_int(correct_servers)
     parent_str = fmt_int(parent_orders)
@@ -1106,9 +1191,9 @@ class KnightIncident:
     exec_str = fmt_count(executions, scale="million", precision=0)
     stocks_str = fmt_int(stocks)
     shares_str = fmt_count(shares, scale="million", precision=0)
-    long_str = fmt_usd(net_long, precision=1, scale="billion")
-    short_str = fmt_usd(net_short, precision=2, scale="billion")
-    loss_str = fmt_usd(loss, precision=0, scale="million")
+    long_usd_str = fmt_usd(net_long, precision=1, scale="billion")
+    short_usd_str = fmt_usd(net_short, precision=2, scale="billion")
+    loss_usd_str = fmt_usd(loss, precision=0, scale="million")
 ```
 
 ::: {#ws-12-knight-capital-2012 .callout-war-story title="Knight Capital's stale order path (2012)"}
@@ -1117,7 +1202,7 @@ class KnightIncident:
 
 **Mechanism**: Orders carrying the reused flag reached the eighth server and triggered Power Peg, which lacked logic to track cumulative order fills. As a result, it continuously routed child orders for `{python} KnightIncident.parent_str` parent orders that were already complete. Knight lacked controls to compare order volume leaving SMARS against orders entering it, possessed no mechanism to halt SMARS upon abnormal activity, and had no automated alerts hooked to its position monitor. Before the market opened, `{python} KnightIncident.emails_str` automated emails reading "Power Peg disabled" arrived in employee inboxes, but staff disregarded them because the system did not categorize them as critical alerts. When operators intervened, they uninstalled the new code from the `{python} KnightIncident.correct_str` servers where it had deployed successfully. This live rollback directed all subsequent incoming traffic into Power Peg across the entire cluster.
 
-**Impact**: Over roughly `{python} KnightIncident.minutes_str` minutes, the router executed more than `{python} KnightIncident.exec_str` trades across `{python} KnightIncident.stocks_str` stocks, totaling more than `{python} KnightIncident.shares_str` shares. Knight accumulated a net long position of approximately `{python} KnightIncident.long_str` and a net short position of `{python} KnightIncident.short_str`, suffering a realized loss of `{python} KnightIncident.loss_str`.
+**Impact**: Over roughly `{python} KnightIncident.minutes_str` minutes, the router executed more than `{python} KnightIncident.exec_str` trades across `{python} KnightIncident.stocks_str` stocks, totaling more than `{python} KnightIncident.shares_str` shares. Knight accumulated a net long position of approximately `{python} KnightIncident.long_usd_str` and a net short position of `{python} KnightIncident.short_usd_str`, suffering a realized loss of `{python} KnightIncident.loss_usd_str`.
 
 **Fix**: Under an SEC settlement, Knight hired an independent consultant to review its software deployment pipelines, order router architecture, pre-trade risk controls linking capital thresholds to order entry, and incident response procedures.
 
@@ -1279,7 +1364,7 @@ When an external tool call times out, the earlier request often continues execut
 ::: {.fallacy-pitfall}
 **Fallacy**: *Crossing a pivot guarantees forward completion and retires cleanup.*
 
-Crossing a pivot point commits the system to forward recovery and narrows remaining fallback options, but it provides no guarantee that subsequent operations will succeed. In the remediation scenario, even after canary checks approve a rollout to proceed, `{python} PivotLoss.missed_share_str` of the remaining expected irreversible loss stems from erroneous modifications that slipped past the pivot undetected (notebook \ref{nbk-12-pivot-expected-loss}). These failures demand bounded follow-up procedures and designated human ownership, while outstanding cleanup tasks must remain durably recorded until explicitly settled.
+Crossing a pivot point commits the system to forward recovery and narrows remaining fallback options, but it provides no guarantee that subsequent operations will succeed. In the remediation scenario, even after canary checks approve a rollout to proceed, `{python} PivotLoss.missed_share_pct_str` of the remaining expected irreversible loss stems from erroneous modifications that slipped past the pivot undetected (notebook \ref{nbk-12-pivot-expected-loss}). These failures demand bounded follow-up procedures and designated human ownership, while outstanding cleanup tasks must remain durably recorded until explicitly settled.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1291,7 +1376,7 @@ Observing an identical state digest does not necessarily indicate an unproductiv
 ::: {.fallacy-pitfall}
 **Fallacy**: *A cumulative budget ceiling is enough to catch a looping trajectory.*
 
-While a cumulative financial ceiling caps catastrophic expenditure, an agent trapped in an append-only context loop typically exhausts nearly the entire allocation before the threshold trips. In notebook \ref{nbk-12-loop-cost}, running an errant trajectory until it hits the `{python} LoopCost.cap_str`-turn ceiling costs `{python} LoopCost.usd_cap_str`, roughly `{python} LoopCost.ratio_mult_str` the `{python} LoopCost.usd_det_str` incurred when halting at turn `{python} LoopCost.detect_str`, because quadratic context accumulation inflates token volume on every turn. A cumulative ceiling functions merely as an emergency backstop, whereas active progress detectors with low detection latency provide the operational control.
+While a cumulative financial ceiling caps catastrophic expenditure, an agent trapped in an append-only context loop typically exhausts nearly the entire allocation before the threshold trips. In notebook \ref{nbk-12-loop-cost}, running an errant trajectory until it hits the `{python} LoopCost.cap_str`-turn ceiling costs `{python} LoopCost.charge_cap_usd_str`, roughly `{python} LoopCost.ratio_mult_str` the `{python} LoopCost.charge_det_usd_str` incurred when halting at turn `{python} LoopCost.detect_str`, because each call resends the entire growing prompt. A cumulative ceiling functions merely as an emergency backstop, whereas active progress detectors with low detection latency provide the operational control.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1322,12 +1407,12 @@ Every quantitative comparison in the chapter weighs acting on imperfect evidence
 
 ::: {.callout-takeaways title="Recover from evidence and preserve residual duties"}
 
-* **A timeout settles nothing**: An execution outcome is verified complete, confirmed absent, or explicitly classified as unknown under the endpoint's contract. Neither an expired timeout, a logged intent, nor a restored local workspace can determine whether an external side effect actually took place. An unknown outcome must therefore keep its resource reservations locked and retain a designated owner until external reality is verified.
+* **A timeout settles nothing**: Under the endpoint's contract, an execution outcome is established, established absent, or unknown. Neither an expired timeout, a logged intent, nor a restored local workspace can determine whether an external side effect actually took place. An unknown outcome must therefore keep its liability reservation against the task budget and retain a designated owner until correlated evidence settles it.
 * **Cleanup is owed before the effect exists**: The runtime must persist the compensation template (forward operation identity, blast-radius scope, dependencies, and identifier-binding rules) to durable storage before dispatching the forward action. Compensations are full operations with their own failure modes and outcomes, governed by an explicit cleanup dependency graph rather than an oversimplified reverse stack.
 * **Repair pays only above its threshold**: At any given endpoint, attempting a bounded in-place repair outperforms unwinding and rebuilding from scratch only when the measured success probability exceeds $\RepairAttemptCost/\FallbackCost$, evaluated independently across latency and financial cost budgets. Expected statistical benefit must never bypass the admission gate, and every proposed repair action requires its own fresh evidence.
 * **Irreversible loss is set before the pivot**: Because compensation cannot undo the commitment in this scenario, moving the same validation check before the pivot allows it to avert loss that detecting the defect afterward cannot undo. In the remediation scenario, deploying a canary check prior to the pivot cut expected loss `{python} PivotLoss.reduction_mult_str`. Both forward cleanup and residual obligations survive past the pivot.
-* **Detection latency sets a loop's cost**: In an append-only agent conversation, prompt tokens grow quadratically with the turn count; allowing a cycling agent to reach turn `{python} LoopCost.cap_str` cost `{python} LoopCost.ratio_mult_str` as much as halting it at turn `{python} LoopCost.detect_str`. Because intermediate progress signals are fallible evidence, the admission gate, not an advisory message to the model, must enforce the hold.
-* **Retries need exactly one owner**: Uncoordinated retry loops across layered subsystems multiply traffic exponentially just when a downstream dependency is failing. Containing a fault requires a single designated retry owner, generation-scoped circuit breakers, bounded probe requests, and per-dependency concurrency bulkheads. Randomized jitter lowers the expected arrival rate and concurrency caps bound worker occupancy, but only an admission rate limiter bounds the peak request rate.
+* **Detection latency sets a loop's cost**: With a fixed append per turn, each prompt grows linearly while cumulative input grows quadratically. Allowing a cycling agent to reach turn `{python} LoopCost.cap_str` cost `{python} LoopCost.ratio_mult_str` as much as halting it at turn `{python} LoopCost.detect_str`. Because intermediate progress signals are fallible evidence, the admission gate, not an advisory message to the model, must enforce the hold.
+* **Retries need exactly one owner**: Uncoordinated retry loops across layered subsystems multiply traffic exponentially just when a downstream dependency is failing. Containing a fault requires a single designated retry owner, circuit breakers scoped to a dependency boundary, bounded probe requests fenced by the breaker generation, and per-dependency concurrency bulkheads. Randomized jitter lowers the expected arrival rate and concurrency caps bound worker occupancy, but only an admission rate limiter bounds the peak request rate.
 * **Stopping a trajectory is not recovering it**: Halting an execution trajectory does not eliminate active side effects, dangling external leases, or unsettled transactions. True containment maintains isolated, narrowly authorized cleanup routines, while robust fault injection tests evaluate residual duties and unverified outcomes rather than mistaking an idle process for a recovered system.
 
 :::
@@ -1338,7 +1423,7 @@ Intent before effect (principle \ref{pri-vol3-intent-before-effect}) reaches pas
 
 The settlement rules used to reconcile agent actions descend directly from transaction processing. Gray's foundational notes on database operating systems outlined how commit decisions span distributed nodes and explained why lost network packets inevitably leave one participant uncertain of the system's global state [@gray1978notes]. In his classic 1981 essay on the transaction concept, Gray identified the practical limits that modern agent architectures still confront: workflows such as travel reservations touch external organizations, span days rather than seconds, and cannot hold locks until completion [@gray1981transaction]. Instead, they rely on compensating transactions recorded by the coordinating system to undo committed side effects. Garcia-Molina and Salem structured this approach into the saga pattern, decomposing a long-lived transaction into a sequence of independently committed steps where each forward action is paired with a compensator [@garciamolina1987sagas]. Multidatabase transaction models subsequently classified these steps by their recovery behavior, distinguishing between actions that can be compensated, actions that can be safely retried, and non-reversible pivot steps that determine whether the workflow commits or aborts [@mehrotra1992transaction]. Drawing on large-scale service designs that avoid a common distributed transaction across independently administered entities, Helland described coordination through tentative operations, explicit cancellation, and idempotent execution [@helland2007life].
 
-A second lineage provided the conceptual vocabulary of software fault tolerance and distributed recovery. Randell introduced recovery blocks to give programs structured error handling, evaluating runtime results against an acceptance test and falling back to alternative algorithms from a restored checkpoint when an attempt failed [@randell1975system]. Avizienis and colleagues later unified this discipline into a standard dependability taxonomy, formalizing the distinctions among faults, errors, and failures while defining rollback, rollforward, and compensation as primary recovery strategies [@avizienis2004basic]. Foundations from distributed systems theory define the physical limits of these mechanisms. Alpern and Schneider established the formal boundary between safety and liveness properties [@alpern1985defining]. Fischer, Lynch, and Paterson proved that no deterministic consensus protocol can guarantee termination while preserving agreement and validity in a fully asynchronous system where even one process may crash [@fischer1985impossibility]. For agent systems, this impossibility result explains why an execution monitor cannot distinguish an abnormally slow tool from a crashed one. When an external service exceeds its latency budget, the coordinator cannot infer the outcome of the operation from network silence alone; it must treat the timeout as an operational deadline that triggers active status probing and state reconciliation.
+A second lineage provided the conceptual vocabulary of software fault tolerance and distributed recovery. Randell introduced recovery blocks to give programs structured error handling, evaluating runtime results against an acceptance test and falling back to alternative algorithms from a restored checkpoint when an attempt failed [@randell1975system]. Avizienis and colleagues later unified this discipline into a standard dependability taxonomy, formalizing the distinctions among faults, errors, and failures while defining rollback, rollforward, and compensation as primary recovery strategies [@avizienis2004basic]. Foundations from distributed systems theory define the physical limits of these mechanisms. Alpern and Schneider established the formal boundary between safety and liveness properties [@alpern1985defining]. Fischer, Lynch, and Paterson proved that no deterministic consensus protocol can guarantee termination while preserving agreement and validity in a fully asynchronous system where even one process may crash [@fischer1985impossibility]. The proof rests on the impossibility of telling a crashed process apart from a slow one, and an agent's execution monitor faces the same ambiguity between an abnormally slow tool and a crashed one. When an external service exceeds its latency budget, the coordinator cannot infer the outcome of the operation from network silence alone; it must treat the timeout as an operational deadline that triggers active status probing and state reconciliation.
 
 Techniques for overload control migrated into agent execution from networking and cloud infrastructure. Metcalfe and Boggs introduced randomized exponential backoff in Ethernet to desynchronize colliding packet transmissions [@metcalfe1976ethernet]. In distributed application architectures, Nygard popularized circuit breakers and bulkheads to isolate failing dependencies before resource exhaustion cascades through an entire fleet [@nygard2007releaseit]. Modern cloud engineering formalized the mathematical dynamics of these retry loops: Brooker analyzed how randomized jitter prevents synchronized retry waves and demonstrated how layered services multiply retry volume exponentially unless coordination is centralized [@brooker2015backoff; @brooker2019timeouts]. Bronson and colleagues demonstrated that uncontrolled retries can induce metastable failures, where an overloaded service remains trapped in degraded performance long after the initial transient fault has subsided [@bronson2021metastable]. Agent runtimes inherit these operational hazards and compound them with model-driven repair loops, where language models iteratively revise faulty tool calls or code based on compiler and runtime feedback [@madaan2023selfrefine; @shinn2023reflexion]. However, empirical studies by Olausson and colleagues [@olausson2024selfrepair] and Huang and colleagues [@huang2024cannot] show that the value of iterative repair depends on the failure class and diagnostic feedback. Repeated calls without informative feedback can consume compute budgets while reproducing correlated failures.
 
@@ -1354,17 +1439,27 @@ Techniques for overload control migrated into agent execution from networking an
 Each problem states its constraints and ends in a decision the runtime or its designer must make. Givens are hypothetical unless a lighthouse profile supplies them, and dollar figures cover only the charges each problem names.
 
 ```{python}
-#| label: calc-vol3-failure-recovery-exercises
 #| echo: false
-# EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES (LEGO)
-# Goal: Display the remediation and support workload values the exercises use.
-# Scope: Agents.Remediation.OnCall and Agents.Support.CustomerOps teaching
-#        assumptions; every other exercise given is a stated hypothetical.
+#| label: calc-vol3-failure-recovery-exercises
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EXERCISE GIVENS FROM THE LIGHTHOUSE PROFILES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The exercises in @sec-vol3-failure-recovery-exercises.
+# │ Goal:    Display the remediation and support workload values the exercises
+# │          use.
+# │ Show:    Wrong-change probability and impact, canary catch and recovery
+# │          rates, approval and handoff costs, and generation time per reply.
+# │ How:     Read Agents.Remediation.OnCall and Agents.Support.CustomerOps from
+# │          the registry.
+# │ Note:    Scope: teaching assumptions; every other exercise given is a stated
+# │          hypothetical.
+# └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Agents, USD, second
 from mlsysim.fmt import fmt_usd, fmt_percent, fmt_qty, check
 
 class ExerciseGivens:
-    # 1. LOAD: lighthouse workload profiles.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Lighthouse workload profiles.
     remed = Agents.Remediation.OnCall
     support = Agents.Support.CustomerOps
     p_bad = remed.wrong_change_probability  # probability a proposed fleet change is wrong
@@ -1375,19 +1470,22 @@ class ExerciseGivens:
     handoff = support.handoff_cost.to(USD).magnitude  # human handoff per session
     gen_s = support.generation_residence.to(second).magnitude  # generation time per reply
 
-    # 2. EXECUTE: none; the exercises ask the student for every derived value.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # None; the exercises ask the student for every derived value.
 
-    # 3. GUARD: the problems need interior probabilities and positive costs.
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The problems need interior probabilities and the displayed costs and times.
     check(0 < p_bad < 1 and 0 < v_catch < 1 and 0 < rho <= 1, "Interior probabilities")
-    check(approval > 0 and handoff > 0 and gen_s > 0, "Positive costs and times")
+    check((approval, handoff, gen_s) == (20, 4, 2), "Exercises display a $20 approval, a $4 handoff, and 2 s of generation")
 
-    # 4. OUTPUT: every export is used in the problems below.
-    p_bad_str = fmt_percent(p_bad, precision=0, style="prose")
-    impact_str = fmt_usd(impact, precision=0)
-    v_str = fmt_percent(v_catch, precision=0, style="prose")
-    rho_str = fmt_percent(rho, precision=0, style="prose")
-    approval_str = fmt_usd(approval, precision=0)
-    handoff_str = fmt_usd(handoff, precision=0)
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Every export is used in the problems below.
+    p_bad_pct_str = fmt_percent(p_bad, precision=0, style="prose")
+    impact_usd_str = fmt_usd(impact, precision=0)
+    v_pct_str = fmt_percent(v_catch, precision=0, style="prose")
+    rho_pct_str = fmt_percent(rho, precision=0, style="prose")
+    approval_usd_str = fmt_usd(approval, precision=0)
+    handoff_usd_str = fmt_usd(handoff, precision=0)
     gen_str = fmt_qty(gen_s * second, second, precision=0)
 ```
 
@@ -1401,15 +1499,15 @@ class ExerciseGivens:
 
 **5. Size the bulkhead (Intermediate).** Logical test operations are offered at a steady 5 per second to a shared pool of 400 workers. During a sustained stall every admitted attempt holds a worker for its full 20 s timeout. All three retry layers exhaust their allowances, one try plus one retry per layer, wherever admission permits. Ignore backoff gaps for this worker-demand estimate. Use a smooth-load, work-conserving approximation, and distinguish the unconstrained attempt demand from the rate the finite pool can actually admit; waiting or rejected attempts do not occupy workers. A client library, a gateway, and trajectory-level recovery supply the three retry layers. (a) Compute the unconstrained attempt rate and worker demand. Estimate saturated occupancy when a persistent dependency backlog keeps the pool busy, and determine the maximum admitted attempt rate at that timeout. Explain why the entire offered retry stream cannot be admitted in steady state. (b) Repeat the demand and occupancy comparison with a single retry owner that allows one try plus one retry in total, under the same smooth-load assumptions. (c) Local tool work needs at least 150 workers at all times. Choose a dependency cap, and determine which of three levers (the cap, coordinated retries, or a shorter 10 s timeout) guarantees that reservation whatever the stall's timeout turns out to be. (d) Under the coordinated policy, suppose all its offered attempts are admitted and each produces a distinct remote test, with no remote deduplication or cancellation and enough remote capacity for every test to run for 120 s. Estimate the mean outstanding remote jobs, and explain why the local cap does not bound them.
 
-**6. Price an approval gate at the pivot (Intermediate).** Take the remediation agent's profile from notebook \ref{nbk-12-pivot-expected-loss}. A proposed fleet change is wrong with probability `{python} ExerciseGivens.p_bad_str`, and a wrong change that commits costs `{python} ExerciseGivens.impact_str`. Canary checks catch `{python} ExerciseGivens.v_str` of wrong changes before the pivot, and reverting a caught change avoids `{python} ExerciseGivens.rho_str` of its impact. An additional human approval placed before the fleet rollout costs `{python} ExerciseGivens.approval_str` of reviewer time per attempt and catches a fraction $\ApprovalCatchFraction$ of the wrong changes the canary misses; a change caught at approval is reverted on the canary like any other caught change. (a) Write $\ExpectedIrreversibleLoss$ with the gate as a function of $\ApprovalCatchFraction$, and derive the break-even $\ApprovalCatchFraction^*$ at which the gate pays for its reviewer cost. (b) Evaluate the net saving per task at $\ApprovalCatchFraction = 0.5$. (c) The same reviewer placed after the rollout, auditing committed changes, catches the same fraction. Compute its effect on $\ExpectedIrreversibleLoss$ and state the design rule it illustrates. (d) Approval adds elapsed time to every mitigation. Propose a policy that keeps most of the saving while gating fewer changes, and name the evidence that policy needs.
+**6. Price an approval gate at the pivot (Intermediate).** Take the remediation agent's profile from notebook \ref{nbk-12-pivot-expected-loss}. A proposed fleet change is wrong with probability `{python} ExerciseGivens.p_bad_pct_str`, and a wrong change that commits costs `{python} ExerciseGivens.impact_usd_str`. Canary checks catch `{python} ExerciseGivens.v_pct_str` of wrong changes before the pivot, and reverting a caught change avoids `{python} ExerciseGivens.rho_pct_str` of its impact. An additional human approval placed before the fleet rollout costs `{python} ExerciseGivens.approval_usd_str` of reviewer time per attempt and catches a fraction $\ApprovalCatchFraction$ of the wrong changes the canary misses; a change caught at approval is reverted on the canary like any other caught change. (a) Write $\ExpectedIrreversibleLoss$ with the gate as a function of $\ApprovalCatchFraction$, and derive the break-even $\ApprovalCatchFraction^*$ at which the gate pays for its reviewer cost. (b) Evaluate the net saving per task at $\ApprovalCatchFraction = 0.5$. (c) The same reviewer placed after the rollout, auditing committed changes, catches the same fraction. Compute its effect on $\ExpectedIrreversibleLoss$ and state the design rule it illustrates. (d) Approval adds elapsed time to every mitigation. Propose a policy that keeps most of the saving while gating fewer changes, and name the evidence that policy needs.
 
-**7. Second lighthouse: the support agent's deadline (Intermediate).** The support agent must answer each customer turn within 8 s. In one turn it has used 5 s when the runtime rejects its refund request before dispatch because the amount field fails schema validation. The runtime keeps a 0.4 s finalization reserve for delivering the reply or the handoff notice. One bounded repair call takes `{python} ExerciseGivens.gen_str` of generation plus 0.5 s of local validation, costs \$0.006, and succeeds for this failure class with measured probability 0.6. The fallback is a human handoff at `{python} ExerciseGivens.handoff_str` per session. (a) Compute the dollar threshold $\RepairSuccessProbability^*$ and the expected dollar cost of repair first. (b) Apply the admission check to the turn's deadline and find the largest repair allowance $\RepairCap$ this turn can grant. (c) In a different session the refund request is dispatched and times out. In 30 percent of such timeouts the refund actually executed, and the mean refund is \$60. Compute the expected duplicate payout of blindly reissuing the refund, compare it with the handoff cost, and state what the endpoint's contract must provide before any repeat is safe. (d) Using the results of (a) through (c), contrast the constraint that binds this agent's recovery with the one that binds the repair agent's.
+**7. Second lighthouse: the support agent's deadline (Intermediate).** The support agent must answer each customer turn within 8 s. In one turn it has used 5 s when the runtime rejects its refund request before dispatch because the amount field fails schema validation. The runtime keeps a 0.4 s finalization reserve for delivering the reply or the handoff notice. One bounded repair call takes `{python} ExerciseGivens.gen_str` of generation plus 0.5 s of local validation, costs \$0.006, and succeeds for this failure class with measured probability 0.6. The fallback is a human handoff at `{python} ExerciseGivens.handoff_usd_str` per session. (a) Compute the dollar threshold $\RepairSuccessProbability^*$ and the expected dollar cost of repair first. (b) Apply the admission check to the turn's deadline and find the largest repair allowance $\RepairCap$ this turn can grant. (c) In a different session the refund request is dispatched and times out. In 30 percent of such timeouts the refund actually executed, and the mean refund is \$60. Compute the expected duplicate payout of blindly reissuing the refund, compare it with the handoff cost, and state what the endpoint's contract must provide before any repeat is safe. (d) Using the results of (a) through (c), contrast the constraint that binds this agent's recovery with the one that binds the repair agent's.
 
 **8. Contain a suspect remediation (Intermediate).** A remediation agent trajectory R is flagged at $\TimeInstant = 0$: the fleet change it dispatched derives from a runbook summary that an injected instruction shaped, and the summary sits in shared memory where other trajectories retrieve it. Four restrictions are available, and the incident owner issues and confirms them one at a time. The control hold at the supervisor takes 0.5 min to confirm; until it does, R admits new changes to 4 hosts per minute. Canceling the fleet rollout R already dispatched takes 3 min to confirm with the rollout service, which meanwhile applies the change to 20 hosts per minute. Revoking the old grant version that a dispatch adapter still honors takes 2 min, and until then the adapter forwards R's queued requests to 2 hosts per minute. Quarantining the summary at memory retrieval takes 1 min, and until then 6 trajectories per minute retrieve it. Each affected host costs \$30 to verify and restore, and each trajectory that retrieves the summary costs \$50 to review; these are hypothetical givens. (a) Compute the containment cost, the sum over restrictions of each source's cost rate times the time its restriction is confirmed, for the order hold, revocation, cancellation, quarantine. Then find the order that minimizes it, state the rule that ranks the restrictions, and count the hosts and trajectories each order lets through. (b) Find the cancellation confirmation time below which cancellation should be issued first. (c) An engineer proposes replacing the first step with one 0.5 min action that reverts every configuration file R touched and revokes all of R's grants, including the recovery service's grant to undrain the 3 canary hosts R drained. Identify what this action destroys or strands, and state which restrictions the owner should issue instead. (d) The summary entered shared memory 40 min before detection and was retrieved at the same rate throughout. Compute the review cost of the trajectories that retrieved it before $\TimeInstant = 0$, compare it with the gap between the two orders in (a), explain why the quarantine does not contain those trajectories, and decide where the next engineering investment in containment belongs.
 
 **9. Critique a watchdog policy (Advanced).** A team proposes detector A, which hashes the entire workspace after each turn and ends model-directed repair on the first recurrence. In a cohort of 1,000 repair trajectories, 120 enter a period-2 loop that would never be accepted. Of the remaining trajectories, 200 are useful trajectories that deliberately backtrack once and would all be accepted, and the other 680 are useful trajectories that never repeat a state and yield 500 acceptances. Detector A intervenes on every loop after completed loop turn 4 and also ends all 200 backtracking trajectories. Detector B canonicalizes a declared candidate projection and intervenes only after two recurrences with no Pareto improvement in the declared checks; it intervenes on loops after loop turn 8 and ends 20 of the backtracking trajectories. Without a detector, loops run to the 40-turn ceiling. Price each looping trajectory by its loop turns alone, using the token givens of Problem 3 at \$3 per million input tokens and \$15 per million output tokens. A useful trajectory that runs to completion costs \$1.20, and one ended early costs \$0.60. (a) Compute the cost per accepted task, total cohort cost divided by accepted tasks, for no detector, detector A, and detector B. (b) Find how many backtracking trajectories detector A could end falsely and still match detector B's cost per accepted task. (c) Critique detector A's projection and its response beyond these numbers, then propose a defensible redesign that states which parts the runtime enforces and which remain fallible evidence.
 
-**10. Settle a lost provisioning reply (Advanced).** A repair fleet provisions 5,000 temporary environments per day at \$2.40 per environment-hour, and the provisioning reply is lost for 2 percent of calls. For 25 of each day's lost replies, the creation is still pending when the runtime first queries the endpoint's result-recovery interface, which returns no environment; the creation then completes at a time distributed uniformly between 2 and 10 minutes later. For the other lost replies, result recovery returns the created environment at once. Policy X closes the obligation on the empty lookup and provisions a replacement, relying on a sweep that runs every $\OrphanSweepInterval$ hours to delete environments with no owner; an orphan's creation time is uniform within the sweep interval. Policy Y keeps the obligation open under the settlement rule, polls result recovery for up to 15 minutes while the task waits, and binds the late environment when it appears. Value task waiting time at \$0.50 per task-minute. (a) Compute policy X's daily orphan charge for a weekly sweep ($\OrphanSweepInterval = 168$ h) and policy Y's daily waiting cost. (b) Find the sweep interval at which the two costs are equal. (c) Identify two defects of policy X that no sweep interval fixes, and specify what policy Y must do when a creation has not appeared after 15 minutes.
+**10. Settle a lost provisioning reply (Advanced).** A repair fleet provisions 5,000 temporary environments per day at \$2.40 per environment-hour, and the provisioning reply is lost for 2 percent of calls. For 25 of each day's lost replies, the creation is still pending when the runtime first queries the endpoint's result-recovery interface, which returns no environment; the creation then completes at a time distributed uniformly between 2 and 10 minutes later. For the other lost replies, result recovery returns the created environment at once. Policy X closes the obligation on the empty lookup and provisions a replacement, relying on a sweep that runs every $\OrphanSweepInterval$ to delete environments with no owner; an orphan's creation time is uniform within the sweep interval. Policy Y keeps the obligation open under the settlement rule, polls result recovery for up to 15 minutes while the task waits, and binds the late environment when it appears. Value task waiting time at \$0.50 per task-minute. (a) Compute policy X's daily orphan charge for a weekly sweep ($\OrphanSweepInterval = 168$ h) and policy Y's daily waiting cost. (b) Find the sweep interval at which the two costs are equal. (c) Identify two defects of policy X that no sweep interval fixes, and specify what policy Y must do when a creation has not appeared after 15 minutes.
 
 ::: {.callout-chapter-connection title="From recovery behavior to evaluation evidence"}
 

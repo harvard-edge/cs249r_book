@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import math
-import pint
 
+from mlsysim.core.types import require_unit_families
 from mlsysim.core.units import ureg, MB, BYTES_FP32
 from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
 
@@ -54,6 +54,23 @@ def optimizer_state_bytes(optimizer: str):
     return copies[key] * BYTES_FP32
 
 
+def _parameter_storage(params, bytes_per_param):
+    """Multiply a parameter count by a width in bytes or bytes per parameter."""
+    count = _ensure_unit(params, ureg.param, "params")
+    validate_nonnegative(count, "params")
+    if (
+        isinstance(bytes_per_param, ureg.Quantity)
+        and bytes_per_param.to_root_units().units == ureg.bit / ureg.count
+    ):
+        width = require_unit_families(
+            bytes_per_param, ureg.byte / ureg.param, "bytes_per_param", ("data", "count")
+        )
+    else:
+        width = _ensure_unit(bytes_per_param, ureg.byte, "bytes_per_param")
+    validate_nonnegative(width, "bytes_per_param")
+    return (count * width).to(ureg.byte)
+
+
 def model_memory(params, bytes_per_param, unit=MB):
     """Calculate weight storage in a requested memory unit.
 
@@ -62,7 +79,7 @@ def model_memory(params, bytes_per_param, unit=MB):
     params : Quantity or int
         Nonnegative parameter count, dimensionless or in param/count units.
     bytes_per_param : Quantity or float
-        Nonnegative bytes per stored parameter; quantities must have byte units.
+        Nonnegative stored width in bytes or bytes per parameter.
     unit : pint.Unit, optional
         Memory unit for the returned magnitude; defaults to decimal MB.
 
@@ -92,32 +109,7 @@ def model_memory(params, bytes_per_param, unit=MB):
     >>> model_memory(1000, 2, unit=ureg.byte) == 1000 * 2
     True
     """
-    if isinstance(params, ureg.Quantity):
-        try:
-            param_count = params.to(ureg.count).magnitude
-        except pint.DimensionalityError:
-            raise pint.DimensionalityError(
-                params.units,
-                ureg.count,
-                extra_msg=(f" in model_memory() — params must be in param/count units, got {params.units}"),
-            )
-    else:
-        param_count = params
-
-    if isinstance(bytes_per_param, ureg.Quantity):
-        try:
-            bpp = bytes_per_param.to(ureg.byte).magnitude
-        except pint.DimensionalityError:
-            raise pint.DimensionalityError(
-                bytes_per_param.units,
-                ureg.byte,
-                extra_msg=(f" in model_memory() — bytes_per_param must be byte units, got {bytes_per_param.units}"),
-            )
-    else:
-        bpp = bytes_per_param
-
-    total_bytes = param_count * bpp * ureg.byte
-    return total_bytes.to(unit).magnitude
+    return _parameter_storage(params, bytes_per_param).m_as(unit)
 
 
 # Korthikanti et al. (2023), Table 2: bytes one transformer layer saves for the
@@ -132,6 +124,8 @@ SCORE_DROPOUT_MASK_BYTES = 1
 SCORE_DROPPED_BYTES = 2
 KORTHIKANTI_SCORE_BYTES = SCORE_SOFTMAX_BYTES + SCORE_DROPOUT_MASK_BYTES + SCORE_DROPPED_BYTES
 KORTHIKANTI_LAYER_INPUT_BYTES = 2
+# Running maximum and normalization sum per query row, Dao et al. (2022), Algorithm 2.
+FLASH_ATTENTION_ROW_STATISTICS = 2
 
 
 def calc_activation_memory(
@@ -142,6 +136,7 @@ def calc_activation_memory(
     n_heads=None,
     precision_bytes=2,
     strategy="selective",
+    use_flash_attention=False,
 ):
     """Estimate saved Transformer training activations per device.
 
@@ -162,6 +157,10 @@ def calc_activation_memory(
         Positive bytes per activation element; default 2 scales the FP16 accounting.
     strategy : str, optional
         Saved-state policy: none, selective (default), or full recomputation.
+    use_flash_attention : bool, optional
+        With checkpointing disabled, replace the dense attention intermediates
+        with two FP32 softmax statistics per query row. Selective and full
+        checkpointing discard these intermediates in either implementation.
 
     Returns
     -------
@@ -175,7 +174,9 @@ def calc_activation_memory(
 
     Assumptions: Equal layer shapes and the FP16 saved-tensor convention of Korthikanti
     et al. Selective recomputation discards attention matrices; full recomputation
-    retains layer inputs. Other precisions scale all coefficients uniformly.
+    retains layer inputs. Other precisions scale the Korthikanti terms uniformly.
+    In uncheckpointed tiled attention, the linear term scales with precision
+    and each query row adds a running maximum and sum stored in FP32.
 
     Excludes: Weights, gradients, optimizer state, kernel scratch space, allocator
     reserve, sequence/tensor-parallel sharding, and schedule-dependent simultaneous
@@ -184,7 +185,8 @@ def calc_activation_memory(
     The attention coefficient counts softmax probabilities, a dropout mask, and dropped
     probabilities. The FP16 byte widths are already included in the coefficients;
     multiplying them by precision_bytes without dividing by two would count precision
-    twice.
+    twice. Tiled attention uses the running-max and sum convention in Dao et al.
+    (2022), FlashAttention, Algorithm 2 (https://arxiv.org/abs/2205.14135).
 
     References
     ----------
@@ -216,13 +218,14 @@ def calc_activation_memory(
     elif strategy == "none":
         if n_heads is None:
             raise ValueError(
-                "strategy='none' requires n_heads: the dominant 5*a*s^2*b "
-                "attention term scales with the head count (Korthikanti et al. "
-                "2023, Sec. 4.1)."
+                "strategy='none' requires n_heads to count the saved attention state per head."
             )
-        bytes_per_layer = (
-            KORTHIKANTI_PER_TOKEN_BYTES * s * b * h + KORTHIKANTI_SCORE_BYTES * n_heads * s * s * b
-        ) * precision_scale
+        bytes_per_layer = KORTHIKANTI_PER_TOKEN_BYTES * s * b * h * precision_scale
+        query_rows = n_heads * s * b
+        if use_flash_attention:
+            bytes_per_layer += query_rows * FLASH_ATTENTION_ROW_STATISTICS * BYTES_FP32.m_as("byte")
+        else:
+            bytes_per_layer += query_rows * s * KORTHIKANTI_SCORE_BYTES * precision_scale
     else:
         raise ValueError(f"Unknown activation strategy {strategy!r}; expected 'none', 'selective', or 'full'.")
     return (n_layers * bytes_per_layer) * ureg.byte
@@ -305,8 +308,7 @@ def calc_checkpoint_size(n_params, bytes_per_param=14):
     >>> calc_checkpoint_size(1000).m_as("byte") == 1000 * 14
     True
     """
-    bpp = _ensure_unit(bytes_per_param, ureg.byte, "bytes_per_param")
-    return (n_params * bpp).to(ureg.byte)
+    return _parameter_storage(n_params, bytes_per_param)
 
 
 def calc_kv_cache_size(
@@ -317,6 +319,8 @@ def calc_kv_cache_size(
     batch_size,
     bytes_per_elem=2,
     kv_precision_bytes=None,
+    *,
+    key_head_dim=None,
 ):
     """Calculate resident key/value cache storage.
 
@@ -327,16 +331,18 @@ def calc_kv_cache_size(
     n_heads : int
         Positive key/value-head count, not query-head count; use the GQA/MQA count.
     head_dim : int
-        Positive elements per key/value head.
+        Positive elements per value head.
     seq_len : int
         Nonnegative resident token count per request, including prompt and generated
         tokens.
     batch_size : int
         Positive number of requests with this same resident length.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cache element; default 2 for FP16/BF16.
+        Positive bytes per cache element; default 2 for FP16/BF16.
     kv_precision_bytes : Quantity or float, optional
-        Cache-specific byte width overriding bytes_per_elem when supplied.
+        Positive cache-specific byte width overriding bytes_per_elem when supplied.
+    key_head_dim : int, optional
+        Elements per key head. Defaults to the value head width.
 
     Returns
     -------
@@ -345,7 +351,7 @@ def calc_kv_cache_size(
 
     Notes
     -----
-    Equation: M_KV = 2 * L * H_KV * d_head * S * B * b.
+    Equation: M_KV = L * H_KV * (d_key + d_value) * S * B * b.
 
     Assumptions: Each layer stores separate K and V vectors for every resident token and
     KV head. Both vectors use the effective byte width.
@@ -355,8 +361,8 @@ def calc_kv_cache_size(
 
     References
     ----------
-    Derivation: multiply the tensor dimensions for K and V and add their equal
-    footprints. The leading two counts tensors, not bytes of precision.
+    Derivation: multiply the tensor dimensions for K and V and add their
+    footprints. Equal head widths give the familiar factor of two.
 
     Examples
     --------
@@ -367,16 +373,15 @@ def calc_kv_cache_size(
     validate_at_least(n_layers, 1, "n_layers")
     validate_at_least(n_heads, 1, "n_heads")
     validate_at_least(head_dim, 1, "head_dim")
+    key_head_dim = head_dim if key_head_dim is None else key_head_dim
+    validate_at_least(key_head_dim, 1, "key_head_dim")
     validate_nonnegative(seq_len, "seq_len")
     validate_at_least(batch_size, 1, "batch_size")
     effective_bpe = kv_precision_bytes if kv_precision_bytes is not None else bytes_per_elem
-    bpe = _ensure_unit(
-        effective_bpe,
-        ureg.byte,
-        "kv_precision_bytes" if kv_precision_bytes is not None else "bytes_per_elem",
-    )
-    # Leading 2 = the separate K and V tensors cached per layer per head.
-    return (2 * n_layers * n_heads * head_dim * seq_len * batch_size * bpe).to(ureg.byte)
+    width_name = "kv_precision_bytes" if kv_precision_bytes is not None else "bytes_per_elem"
+    bpe = _ensure_unit(effective_bpe, ureg.byte, width_name)
+    validate_positive(bpe, width_name)
+    return (n_layers * n_heads * (key_head_dim + head_dim) * seq_len * batch_size * bpe).to(ureg.byte)
 
 
 def calc_mla_cache_size(
@@ -402,7 +407,7 @@ def calc_mla_cache_size(
     batch_size : int
         Positive request count with the same resident length.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cached element, default 2.
+        Positive bytes per cached element, default 2.
 
     Returns
     -------
@@ -437,6 +442,7 @@ def calc_mla_cache_size(
     validate_nonnegative(seq_len, "seq_len")
     validate_at_least(batch_size, 1, "batch_size")
     bpe = _ensure_unit(bytes_per_elem, ureg.byte, "bytes_per_elem")
+    validate_positive(bpe, "bytes_per_elem")
     latent_dim = kv_lora_rank + qk_rope_head_dim
     return (n_layers * latent_dim * seq_len * batch_size * bpe).to(ureg.byte)
 
@@ -467,7 +473,7 @@ def calc_paged_kv_cache_size(
     page_size_tokens : int, optional
         Positive tokens per physical page, default 16.
     bytes_per_elem : Quantity or float, optional
-        Bytes per cache element, default 2.
+        Positive bytes per cache element, default 2.
 
     Returns
     -------
@@ -736,6 +742,19 @@ def calc_kv_attention_design(heads, kv_heads=None, kv_lora_rank=None) -> str:
     return "MHA"
 
 
+def _storage_bytes(size):
+    """Return bytes, snapping to an integer only within one float spacing.
+
+    Converting decimal GB to bytes can leave an exact capacity one floating-point
+    step below a whole byte. Normalize operands before subtraction or floor
+    division so a full request still fits exactly. Fractional modeled bytes
+    outside that tolerance, such as half a byte for an INT4 weight, are retained.
+    """
+    value = size.m_as("byte")
+    nearest = round(value)
+    return nearest if abs(value - nearest) <= math.ulp(value) else value
+
+
 def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
     """Count complete equal-sized sequences that fit a memory pool.
 
@@ -744,7 +763,8 @@ def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
     pool : Quantity
         Nonnegative available memory in byte-compatible units.
     bytes_per_sequence : Quantity
-        Positive total cache bytes per sequence, including any caller-selected reserve.
+        Positive cache footprint for one sequence. Subtract any replica-wide
+        reserve from the pool before calling.
 
     Returns
     -------
@@ -768,10 +788,15 @@ def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
 
     Examples
     --------
-    >>> calc_kv_resident_fit(10 * ureg.byte, 3 * ureg.byte) == 10 // 3
-    True
+    >>> per_request = 3 * ureg.byte
+    >>> calc_kv_resident_fit(9 * ureg.byte, per_request)
+    3
+    >>> calc_kv_resident_fit((9 * ureg.byte).to("GB"), per_request)
+    3
+    >>> calc_kv_resident_fit(8.5 * ureg.byte, per_request)
+    2
     """
-    return int((pool / bytes_per_sequence).to("").magnitude)
+    return int(_storage_bytes(pool) // _storage_bytes(bytes_per_sequence))
 
 
 def calc_kv_block_count(tokens: int, block_tokens: int) -> int:

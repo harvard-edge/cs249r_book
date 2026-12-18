@@ -55,7 +55,10 @@ export function createPassageSessions({ thread, body, input, status, errorText, 
         const source = session.source;
         const heading = String(source.section || source.title || 'Textbook passage').replace(/\s+/g, ' ').trim().slice(0, 45);
         const quote = String(source.quote || '').replace(/\s+/g, ' ').trim();
-        option.textContent = `${heading} — ${quote.slice(0, 85)}${quote.length > 85 ? '…' : ''}`;
+        // Lead with the passage's own words: a narrow select truncates the end,
+        // and passages from one section share the same heading.
+        option.textContent = `“${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}” · ${heading}`;
+        option.title = `${heading}: ${quote.slice(0, 300)}`;
         option.selected = key === passageKey(activeSource);
         select.appendChild(option);
       }

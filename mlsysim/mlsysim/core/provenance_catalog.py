@@ -210,8 +210,13 @@ TINYML_ANOMALY_CASE = _lit(
     "prov:tinyml-anomaly-case",
     "Banbury et al. (2021), 'MLPerf Tiny Benchmark' (arXiv:2106.07597), Anomaly Detection reference benchmark",
     url="https://arxiv.org/abs/2106.07597",
-    verified="2026-11-12",
-    notes="MLPerf Tiny v0.5 ToyADMOS Deep AutoEncoder reference case (0.86 AUC target quality, 10.4 ms latency, and 516 uJ per inference on Cortex-M4 reference hardware).",
+    verified="2026-12-11",
+    notes=(
+        "ToyADMOS autoencoder. Banbury et al. report 0.86 AUC after quantization against "
+        "a 0.85 target. The ARM mbed OS example (10.4 ms and 516 uJ per inference) is "
+        "from V. J. Reddi, Tiny Machine Learning (2022), slide 61, "
+        "https://chips-compilers-mlsys-22.github.io/assets/slides/TinyML%20%40%20Chips%20%26%20Compilers.pdf#page=61"
+    ),
 )
 CLINICAL_IMAGING_WORKFLOW_ANCHORS = Provenance(
     id="prov:clinical-imaging-workflow-anchors",
@@ -2205,12 +2210,13 @@ SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
         "GPT-3 175B on DGX H100 + NDR InfiniBand (moved from HDR 2026-11-20 so the tiers match the 8,192-GPU "
         "Frontier_8K step the chapters model); TP8 x PP8 (64-GPU replica); fixed global batch "
         "1,536 sequences (Brown et al. 2020 Table 2.1), one sequence per micro-batch, overlap_comm=True, "
-        "efficiency=LocalComputeEfficiency 0.45, fp16. Raw 0.8738 (256), 0.8318 (1,024), 0.5733 (8,192), "
+        "efficiency=LocalComputeEfficiency 0.45, fp16. Including per-microbatch TP startup and TP fill/drain, "
+        "the raw tiers are 0.8670 (256), 0.8113 (1,024), 0.5069 (8,192), "
         "rounded to 2 dp. Same sweep as vol2 fig-fleet-orchestration-scaling-efficiency-curve. Published "
         "strong-scaling retention is higher with larger batch and interleaved pipelines: MegaScale Table 2 "
         "is 0.90 from 256 to 1,024 and 0.93 from 3,072 to 12,288 GPUs."
     ),
-    verified="2026-11-20",
+    verified="2026-12-10",
 )
 
 # --- Accelerator life cycle (2026-10-13) ---

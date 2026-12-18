@@ -1,15 +1,18 @@
 """
 Module definitions for TinyTorch CLI.
 
-Auto-discovers modules from the src/ directory structure.
-This ensures the CLI is always in sync with actual module folders.
+The curriculum's 20 modules are fixed (curriculum_mapping); get_module_mapping()
+is the part of it whose folder is in src/ now. A missing folder is reported by
+name (missing_module_sources), never silently skipped.
 """
 
-import re
+import itertools
+import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -38,29 +41,103 @@ def _find_project_root() -> Path:
 
 @lru_cache(maxsize=1)
 def _discover_modules() -> Dict[str, str]:
+    """The curriculum modules whose folder is in src/ now: {"01": "01_tensor", ...}.
+
+    Only the curriculum's own folder names count, so a copy such as
+    src/02_activations_backup can never stand in for module 02.
     """
-    Auto-discover modules from src/ directory.
+    src_dir = _find_project_root() / 'src'
+    return {num: name for num, name in curriculum_mapping().items() if (src_dir / name).is_dir()}
 
-    Scans for directories matching pattern: NN_name (e.g., 01_tensor, 15_quantization)
-    Returns: {"01": "01_tensor", "02": "02_activations", ...}
+
+def student_notebook_path(project_root: Path, module_name: str) -> Path:
+    """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
+    short_name = module_name.split("_", 1)[-1]
+    return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
+def announce_backup(project_root: Path, backup: Path, console) -> None:
+    """Tell the student where their previous notebook went."""
+    rel = backup.relative_to(project_root).as_posix()
+    console.print(f"[dim]💾 Your previous notebook is kept as {rel}[/dim]")
+
+
+def back_up_student_notebook(project_root: Path, module_name: str, console,
+                             unchanged: str = "nothing was changed",
+                             announce: bool = True) -> Tuple[bool, Optional[Path]]:
+    """Copy the student's notebook aside before a command rebuilds it.
+
+    Returns (ok, backup): (True, the copy), (True, None) when there is no
+    notebook to keep, or (False, None) when the copy failed, after saying so;
+    ``unchanged`` finishes that message with what the caller left untouched.
+    With announce=False the caller says where the copy is (announce_backup),
+    if it keeps it.
+
+    Every command that recreates a notebook from src/ calls this first, so the
+    student's work is never lost silently. The copy (tensor.ipynb.backup-<time>)
+    sits next to the notebook; it doesn't end in .ipynb, so nothing that looks
+    for the module's notebook picks it up. The name is claimed with an
+    exclusive create, so two backups in the same second (even from two tito
+    processes) get -2, -3, ... instead of one overwriting the other.
     """
-    project_root = _find_project_root()
-    src_dir = project_root / 'src'
+    notebook = student_notebook_path(project_root, module_name)
+    if not notebook.exists():
+        return True, None
+    stem = f"{notebook.name}.backup-{datetime.now():%Y%m%d-%H%M%S}"
+    backup = None
+    try:
+        for n in itertools.count(1):
+            candidate = notebook.with_name(stem if n == 1 else f"{stem}-{n}")
+            try:
+                with open(candidate, "xb"):
+                    pass
+            except FileExistsError:
+                continue
+            backup = candidate
+            break
+        shutil.copyfile(notebook, backup)
+        shutil.copystat(notebook, backup)
+    except OSError as e:
+        console.print(f"[red]❌ Could not back up {notebook.name} ({e}); {unchanged}.[/red]")
+        if backup is not None:
+            try:
+                backup.unlink(missing_ok=True)  # our own empty or partial copy
+            except OSError:
+                rel = backup.relative_to(project_root).as_posix()
+                console.print(f"[yellow]⚠️  An incomplete copy was left at {rel}; you can delete it.[/yellow]")
+        return False, None
+    if announce:
+        announce_backup(project_root, backup, console)
+    return True, backup
 
-    if not src_dir.exists():
-        return {}
 
-    mapping = {}
-    pattern = re.compile(r'^(\d{2})_(\w+)$')
+def curriculum_mapping() -> Dict[str, str]:
+    """The curriculum's 20 modules, {"01": "01_tensor", ..., "20": "20_capstone"}.
 
-    for entry in sorted(src_dir.iterdir()):
-        if entry.is_dir():
-            match = pattern.match(entry.name)
-            if match:
-                num = match.group(1)  # "01", "15", etc.
-                mapping[num] = entry.name
+    Fixed by the exporter's SOURCE_MAPPINGS, not read from src/: a progress
+    record, a prerequisite check or a reset must not change meaning because a
+    src/ folder is missing. get_module_mapping() is what is on disk now.
+    """
+    from ..commands.export_utils import SOURCE_MAPPINGS  # lazy: avoid an import cycle
+    names = sorted({Path(source).parent.name for source in SOURCE_MAPPINGS.values()})
+    return {name.split("_", 1)[0]: name for name in names}
 
-    return mapping
+
+def restore_sources_hint(missing) -> str:
+    """The git command that brings back only these folders (not the student's other edits in src/)."""
+    return "git checkout -- " + " ".join(f"src/{name}" for name in missing)
+
+
+def missing_module_sources(project_root: Path) -> List[str]:
+    """The curriculum modules whose src/ folder is gone from a checkout ("02_activations", ...).
+
+    Empty when there is no src/ at all: that is not a checkout (an installed
+    wheel), and the commands report it as such.
+    """
+    src = Path(project_root) / "src"
+    if not src.is_dir():
+        return []
+    return [name for name in curriculum_mapping().values() if not (src / name).is_dir()]
 
 
 def get_module_mapping() -> Dict[str, str]:

@@ -417,30 +417,31 @@ RUN echo "🚀 === STARTING PYTHON INSTALLATION ===" && \
     echo "✅ === PYTHON INSTALLATION COMPLETE ==="
 
 # === PHASE 9: QUARTO INSTALLATION ===
-RUN echo "🚀 === STARTING QUARTO INSTALLATION ===" && \
-    echo "⏰ Estimated time: 1 minute" && \
-    echo "📦 Downloading Quarto 1.9.27..." && \
-    wget -q https://github.com/quarto-dev/quarto-cli/releases/download/v1.9.27/quarto-1.9.27-linux-amd64.deb && \
-    if [ $$? -ne 0 ]; then \
-        echo "❌ Failed to download Quarto"; \
+# Installs the latest stable Quarto as published in quarto.org's release feed,
+# the same feed quarto-actions/setup reads for `version: release`. The
+# container workflow resolves the version first and passes it in, so the
+# cached layer is reused until Quarto ships a new stable release. A local
+# `docker build` without the argument still gets the latest stable release.
+ARG QUARTO_VERSION=
+RUN set -eu && \
+    echo "🚀 === STARTING QUARTO INSTALLATION ===" && \
+    wget -q -O /tmp/quarto-release.json https://quarto.org/docs/download/_download.json && \
+    release=$(python3 -c 'import json; d = json.load(open("/tmp/quarto-release.json")); a = [x for x in d["assets"] if x["name"].endswith("linux-amd64.deb")][0]; print(d["version"], a["download_url"], a["checksum"])') && \
+    set -- $release && latest="$1" && url="$2" && sha256="$3" && \
+    if [ -n "${QUARTO_VERSION:-}" ] && [ "${QUARTO_VERSION:-}" != "${latest}" ]; then \
+        echo "⚠️ Workflow resolved Quarto ${QUARTO_VERSION}, but the feed now lists ${latest}; installing ${latest}"; \
+    fi && \
+    echo "📦 Downloading Quarto ${latest} (latest stable)..." && \
+    wget -q -O /tmp/quarto.deb "${url}" && \
+    echo "${sha256}  /tmp/quarto.deb" | sha256sum -c - && \
+    dpkg -i /tmp/quarto.deb && \
+    rm /tmp/quarto.deb /tmp/quarto-release.json && \
+    installed=$(quarto --version) && \
+    if [ "${installed}" != "${latest}" ]; then \
+        echo "❌ quarto --version reports ${installed}, expected ${latest}"; \
         exit 1; \
     fi && \
-    echo "📥 Download completed" && \
-    echo "📊 Downloaded file size:" && \
-    ls -lh quarto-1.9.27-linux-amd64.deb && \
-    \
-    echo "📦 Installing Quarto..." && \
-    dpkg -i quarto-1.9.27-linux-amd64.deb && \
-    if [ $$? -ne 0 ]; then \
-        echo "❌ Failed to install Quarto"; \
-        exit 1; \
-    fi && \
-    echo "📦 Quarto installed" && \
-    \
-    echo "🧹 Cleaning up installer..." && \
-    rm quarto-1.9.27-linux-amd64.deb && \
-    echo "🧹 Installer cleaned up" && \
-    echo "✅ === QUARTO INSTALLATION COMPLETE ==="
+    echo "✅ === QUARTO ${installed} INSTALLATION COMPLETE ==="
 
 # === PHASE 10: PYTHON PACKAGES ===
 RUN echo "🚀 === STARTING PYTHON PACKAGE INSTALLATION ===" && \

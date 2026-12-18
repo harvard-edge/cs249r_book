@@ -540,17 +540,17 @@ class Conv2d:
         self.out_channels = out_channels
 
         # Handle kernel_size as int or tuple
-        if isinstance(kernel_size, int):
-            self.kernel_size = (kernel_size, kernel_size)
+        if isinstance(kernel_size, (int, np.integer)):
+            self.kernel_size = (int(kernel_size), int(kernel_size))
         else:
             self.kernel_size = kernel_size
 
         # Stride as (height, width), like kernel_size and MaxPool2d's stride
-        if isinstance(stride, int):
-            self.stride = (stride, stride)
+        if isinstance(stride, (int, np.integer)):
+            self.stride = (int(stride), int(stride))
         else:
             self.stride = tuple(stride)
-        self.padding = padding
+        self.padding = int(padding) if isinstance(padding, np.integer) else padding
 
         # He initialization for ReLU networks
         kernel_h, kernel_w = self.kernel_size
@@ -1199,16 +1199,16 @@ class MaxPool2d:
         """
         ### BEGIN SOLUTION role="scaffold"
         # Handle kernel_size as int or tuple
-        if isinstance(kernel_size, int):
-            self.kernel_size = (kernel_size, kernel_size)
+        if isinstance(kernel_size, (int, np.integer)):
+            self.kernel_size = (int(kernel_size), int(kernel_size))
         else:
             self.kernel_size = kernel_size
 
         # Default stride equals kernel_size (non-overlapping)
         if stride is None:
             self.stride = self.kernel_size
-        elif isinstance(stride, int):
-            self.stride = (stride, stride)
+        elif isinstance(stride, (int, np.integer)):
+            self.stride = (int(stride), int(stride))
         else:
             self.stride = tuple(stride)
 
@@ -1218,7 +1218,7 @@ class MaxPool2d:
                 f"MaxPool2d padding must be between 0 and half the kernel size "
                 f"({min(self.kernel_size) // 2}), got {padding}"
             )
-        self.padding = padding
+        self.padding = int(padding) if isinstance(padding, np.integer) else padding
         ### END SOLUTION
 
     def _compute_pool_output_shape(self, in_h: int, in_w: int) -> tuple[int, int]:
@@ -1561,20 +1561,20 @@ class AvgPool2d:
         """
         ### BEGIN SOLUTION role="scaffold"
         # Handle kernel_size as int or tuple
-        if isinstance(kernel_size, int):
-            self.kernel_size = (kernel_size, kernel_size)
+        if isinstance(kernel_size, (int, np.integer)):
+            self.kernel_size = (int(kernel_size), int(kernel_size))
         else:
             self.kernel_size = kernel_size
 
         # Default stride equals kernel_size (non-overlapping)
         if stride is None:
             self.stride = self.kernel_size
-        elif isinstance(stride, int):
-            self.stride = (stride, stride)
+        elif isinstance(stride, (int, np.integer)):
+            self.stride = (int(stride), int(stride))
         else:
             self.stride = tuple(stride)
 
-        self.padding = padding
+        self.padding = int(padding) if isinstance(padding, np.integer) else padding
         ### END SOLUTION
 
     def _compute_pool_output_shape(self, in_h: int, in_w: int) -> tuple[int, int]:

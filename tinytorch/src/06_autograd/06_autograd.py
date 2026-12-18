@@ -1339,7 +1339,7 @@ Every operation Module 01 gave a forward needs a backward, or the first `loss.me
 def _expand_reduced(grad_output, shape, axis, keepdims):
     """Broadcast a reduced gradient back to the shape it was reduced from."""
     if axis is not None and not keepdims:
-        axes = (axis,) if isinstance(axis, int) else tuple(axis)
+        axes = (axis,) if isinstance(axis, (int, np.integer)) else tuple(axis)
         for ax in sorted(ax % len(shape) for ax in axes):
             grad_output = np.expand_dims(grad_output, axis=ax)
     return np.broadcast_to(grad_output, shape)

@@ -33,17 +33,14 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cell_exec import exec_cell_code, make_exec_namespace, setup_headless_matplotlib
+from cell_exec import exec_cell_code, make_exec_namespace, qmd_blocks, setup_headless_matplotlib
 from spurious_zero import SPURIOUS_ZERO, is_spurious_zero_false_positive
 
 CELL_START = re.compile(r"^```\{python\}")
 CELL_END = re.compile(r"^```\s*$")
 setup_headless_matplotlib()
 
-INLINE_PY = re.compile(
-    r"`\{python\}\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*(?:\[-?\d+\])?)*)`"
-)
-REF_PART = re.compile(r"^([A-Za-z_]\w*)(?:\[(-?\d+)\])?$")
+INLINE_PY = re.compile(r"(?<!`)`\{python\}[ \t]+([^`\n]+?)\s*`(?!`)")
 
 
 @dataclass
@@ -61,62 +58,41 @@ class ProsePreview:
     flags: list[str]
 
 
-def _exec_python_cells(lines: list[str]) -> dict:
-    """Exec all Quarto python cells in document order (shared namespace)."""
+def evaluate_qmd(lines: list[str]) -> tuple[dict, dict[tuple[int, int], str]]:
+    """Execute cells and capture inline displays where they occur in the source."""
     ns = make_exec_namespace()
-    in_cell = False
-    buf: list[str] = []
-    for line in lines:
-        if CELL_START.match(line):
-            in_cell = True
-            buf = []
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            code = "\n".join(buf)
-            try:
-                exec_cell_code(code, ns)
-            except Exception as exc:
-                ns["_last_exec_error"] = exc
-                raise RuntimeError(
-                    f"Python cell failed during prose preview: {exc}"
-                ) from exc
-            continue
-        if in_cell:
-            buf.append(line)
-    return ns
+    displays = {}
+    n = 1
+    try:
+        for kind, n, source in qmd_blocks(lines):
+            if kind == "python":
+                exec_cell_code(source, ns)
+            else:
+                for m in INLINE_PY.finditer(source):
+                    displays[n, m.start()] = _resolve_ref(m[1], ns)
+    except Exception as exc:
+        raise RuntimeError(f"Python cell failed during prose preview at line {n}: {exc}") from exc
+    return ns, displays
+
+
+def _exec_python_cells(lines: list[str]) -> dict:
+    """Return the namespace after executing the chapter."""
+    return evaluate_qmd(lines)[0]
 
 
 def _resolve_ref(ref: str, ns: dict) -> str:
-    """Resolve ``Class.attr`` or bare ``name`` from the exec namespace."""
-    parts = ref.split(".")
+    """Evaluate a Quarto inline Python expression in the chapter namespace."""
     try:
-        head = REF_PART.match(parts[0])
-        if not head:
-            return f"<MISSING:{ref}>"
-        val = ns[head.group(1)]
-        if head.group(2) is not None:
-            val = val[int(head.group(2))]
-        for part in parts[1:]:
-            match = REF_PART.match(part)
-            if not match:
-                return f"<MISSING:{ref}>"
-            val = getattr(val, match.group(1))
-            if match.group(2) is not None:
-                val = val[int(match.group(2))]
-    except (KeyError, AttributeError, IndexError, TypeError):
+        return str(eval(ref, ns))  # noqa: S307 - same trusted notebook as the cells
+    except Exception:
         return f"<MISSING:{ref}>"
-
-    # MarkdownStr / fmt outputs: use plain string form
-    return str(val)
 
 
 def _strip_light_markdown(text: str) -> str:
     """Remove lightweight markdown so previews read like prose."""
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = re.sub(r"\*([^*]+)\*", r"\1", text)
-    text = re.sub(r"\[[^\]]*\]\([^)]*\)", "", text)
-    text = re.sub(r"\^[^^]+\^", "", text)
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"\[@[^\]]+\]", "[cite]", text)
     text = re.sub(r"`[^`]+`", "", text)
     text = re.sub(r"\$\$.*?\$\$", "[math]", text, flags=re.DOTALL)
@@ -152,25 +128,17 @@ def audit_prose_previews(
 ) -> list[ProsePreview]:
     """Build substituted previews for every inline-ref prose line in a chapter.
 
-    Executes all python cells first, so a failing cell raises ``RuntimeError``.
+    Executes cells and inline expressions in source order. A failing cell raises ``RuntimeError``.
     With *class_filter*, only lines with a ref whose first dotted component
     equals that name are kept. Unresolvable refs appear as ``<MISSING:ref>``.
     """
     lines = qmd_path.read_text(encoding="utf-8").splitlines()
-    ns = _exec_python_cells(lines)
+    _, displays = evaluate_qmd(lines)
     out: list[ProsePreview] = []
 
-    in_cell = False
-    for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
+    for kind, i, line in qmd_blocks(lines):
+        if kind != "prose":
             continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
-        if in_cell:
-            continue
-
         refs = INLINE_PY.findall(line)
         if not refs:
             continue
@@ -179,13 +147,11 @@ def audit_prose_previews(
         ):
             continue
 
-        preview = line
-        for ref in refs:
-            val = _resolve_ref(ref, ns)
-            preview = preview.replace(f"`{{python}} {ref}`", val)
-
-        preview = _strip_light_markdown(preview)
+        rendered = INLINE_PY.sub(lambda m: displays[i, m.start()], line)
+        preview = _strip_light_markdown(rendered)
         flags = _flag_preview(preview)
+        if "<MISSING:" in rendered and "missing_ref" not in flags:
+            flags.append("missing_ref")
         out.append(ProsePreview(line=i, refs=refs, preview=preview, flags=flags))
 
     return out
@@ -195,8 +161,7 @@ def main() -> int:
     """Print prose previews for one chapter.
 
     Returns 1 when the file is missing, a cell fails to execute, or any printed
-    preview is flagged; ``--json`` prints the previews and returns 0 regardless
-    of flags.
+    preview is flagged, including in JSON mode.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("qmd", type=Path, help="Chapter .qmd file")
@@ -235,7 +200,7 @@ def main() -> int:
 
     if args.json:
         print(json.dumps([asdict(p) for p in previews], indent=2))
-        return 0
+        return int(any(p.flags for p in previews))
 
     print(f"Prose preview: {args.qmd} ({len(previews)} inline-python lines)\n")
     for p in previews:

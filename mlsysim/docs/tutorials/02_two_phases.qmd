@@ -69,7 +69,7 @@ vs. compute-bound regimes and the roofline model.
 ## Learning Objectives
 
 - **Distinguish** the two phases of LLM inference: prefill (TTFT) and decode (ITL)
-- **Explain** why prefill is compute-bound and decode is memory-bound
+- **Explain** when prefill is compute-bound and why batch-one decode often runs at the weight-read floor
 - **Predict** which hardware spec (FLOP/s or bandwidth) matters for each phase
 - **Compare** GPUs based on their serving characteristics, not only peak specs
 :::
@@ -81,8 +81,7 @@ Unlike a CNN that processes a fixed input in one forward pass, an LLM generates 
 **autoregressively**, one token at a time:
 
 1. **Prefill (Time to First Token, TTFT):** The model processes the entire input prompt
-   in a single forward pass. All prompt tokens are processed in parallel, saturating the
-   GPU's compute units. This phase is **compute-bound**, so optimizing TTFT means getting more TFLOP/s.
+   in a single forward pass. A long prompt can make the pass compute-bound. A short prompt, or one with a long cached prefix, still requires a weight read even when few tokens need new computation.
 
 2. **Decode (Inter-Token Latency, ITL):** Each subsequent token requires a full forward
    pass through the model but processes only *one* token of new input. The model weights
@@ -90,7 +89,7 @@ Unlike a CNN that processes a fixed input in one forward pass, an LLM generates 
    amount of arithmetic is performed. This phase is **memory-bound**, so optimizing ITL means getting
    more GB/s of HBM bandwidth.
 
-The same GPU and the same model face two completely different bottlenecks.
+A long prefill and batch-one decode can therefore hit different bottlenecks on the same GPU.
 :::
 
 ---
@@ -184,14 +183,14 @@ Compare the ratios:
 - **A100 → H100**: FLOP/s increases `{python} f"{_h100_flops/_a100_flops:.1f}"`× (`{python} f"{_a100_flops:.0f}"` to `{python} f"{_h100_flops:.0f} TFLOP/s"`), and TTFT improves `{python} f"{(_r_a100.ttft/_r_h100.ttft).to('dimensionless').magnitude:.1f}"`× (`{python} f"{_r_a100.ttft.to('ms').magnitude:.1f} ms"` to `{python} f"{_r_h100.ttft.to('ms').magnitude:.1f} ms"`). Bandwidth increases `{python} f"{_h100_bw/_a100_bw:.1f}"`× (`{python} f"{_a100_bw:.2f}"` to `{python} f"{_h100_bw:.2f} TB/s"`), and ITL improves `{python} f"{(_r_a100.itl/_r_h100.itl).to('dimensionless').magnitude:.1f}"`× (`{python} f"{_r_a100.itl.to('ms').magnitude:.2f} ms"` to `{python} f"{_r_h100.itl.to('ms').magnitude:.2f} ms"`).
 - **H100 → H200**: FLOP/s stays at `{python} f"{_h200_flops:.0f} TFLOP/s"`, and TTFT stays at `{python} f"{_r_h200.ttft.to('ms').magnitude:.1f} ms"`. Bandwidth increases `{python} f"{_h200_bw/_h100_bw:.1f}"`× (`{python} f"{_h100_bw:.2f}"` to `{python} f"{_h200_bw:.2f} TB/s"`), and ITL improves `{python} f"{(_r_h100.itl/_r_h200.itl).to('dimensionless').magnitude:.1f}"`× (`{python} f"{_r_h100.itl.to('ms').magnitude:.2f} ms"` to `{python} f"{_r_h200.itl.to('ms').magnitude:.2f} ms"`).
 
-Each metric tracks its own ceiling. TTFT scales with compute. ITL scales with bandwidth.
+At this prompt length and batch size, compute sets TTFT and memory bandwidth sets ITL.
 
 ---
 
 ## 4. The Asymmetry: Where Quantization Helps
 
 Quantization (reducing numerical precision) shrinks the model weights from `{python} f"{_r_fp16.model_weights_size.to('GB').magnitude:.2f} GB"` (FP16) to `{python} f"{_r_int8.model_weights_size.to('GB').magnitude:.2f} GB"` (INT8) and `{python} f"{_r_int4.model_weights_size.to('GB').magnitude:.2f} GB"` (INT4). Because decode must
-load all weights from HBM at every step, fewer bytes directly reduce ITL (from `{python} f"{_r_fp16.itl.to('ms').magnitude:.2f} ms"` in FP16 to `{python} f"{_r_int8.itl.to('ms').magnitude:.2f} ms"` in INT8 and `{python} f"{_r_int4.itl.to('ms').magnitude:.2f} ms"` in INT4). Weight-only INT4 quantization, which dequantizes weights to FP16 in registers, leaves prefill TTFT unchanged at `{python} f"{_r_int4.ttft.to('ms').magnitude:.1f} ms"`, whereas native INT8 Tensor Cores on the H100 also double prefill compute throughput (`{python} f"{_r_int8.ttft.to('ms').magnitude:.1f} ms"`):
+load all weights from HBM at every step, fewer bytes directly reduce ITL (from `{python} f"{_r_fp16.itl.to('ms').magnitude:.2f} ms"` in FP16 to `{python} f"{_r_int8.itl.to('ms').magnitude:.2f} ms"` in INT8 and `{python} f"{_r_int4.itl.to('ms').magnitude:.2f} ms"` in INT4). For this long prompt, weight-only INT4 quantization, which dequantizes weights to FP16 in registers, leaves prefill TTFT unchanged at `{python} f"{_r_int4.ttft.to('ms').magnitude:.1f} ms"`, whereas native INT8 Tensor Cores on the H100 also double prefill compute throughput (`{python} f"{_r_int8.ttft.to('ms').magnitude:.1f} ms"`):
 
 ```{python}
 #| warning: false
@@ -206,12 +205,10 @@ table(["Precision", "TTFT (ms)", "ITL (ms)", "Weights"], rows)
 ::: {.callout-important}
 ## Key Insight
 
-**LLM serving is not one problem but two problems in sequence.** Prefill (TTFT) is
-compute-bound and scales with FLOP/s. Decode (ITL) is memory-bound and scales with
-bandwidth. Three consequences follow:
+In this batch-one example, the long prompt makes prefill compute-bound and the weight stream makes decode memory-bound. A short prefill can reach the same weight-read floor as decode.
 
-- **Quantization** is a decode optimization (reduces bytes loaded per step)
-- **More TFLOP/s** is a prefill optimization (processes prompt tokens faster)
+- **Quantization** reduces weight traffic in both phases and helps when that traffic limits execution
+- **More FLOP/s** can shorten prefill when prompt arithmetic sets its latency
 - **The right GPU** depends on which phase dominates the latency budget
 
 A chatbot (short prompts, long responses) is ITL-dominated → buy bandwidth.
@@ -257,7 +254,7 @@ for name, hw in gpus_all:
         f"{itl:.2f} ms",
         "✓" if ttft_ok else "✗",
         "✓" if itl_ok else "✗",
-        "PASS" if ttft_ok and itl_ok else "FAIL",
+        "OOM" if not r.feasible else ("PASS" if ttft_ok and itl_ok else "FAIL"),
     ])
 
 table(["GPU", "TTFT", "ITL", "TTFT OK?", "ITL OK?", "Verdict"], rows)
@@ -286,4 +283,4 @@ print(render_tutorial_links("02_two_phases"))
 - **[KV-Cache: The Hidden Tax](03_kv_cache.qmd)**: Discover what limits how many concurrent users a GPU can serve
 - **[The Memory Wall](01_memory_wall.qmd)**: Why GPU generations do not deliver the expected speedup
 - **[Quantization: Not a Free Lunch](05_quantization.qmd)**: When reducing precision helps and when it does not
-- **[The $9M Question](08_nine_million_dollar.qmd)**: How chain-of-thought reasoning multiplies serving costs
+- **[The Cost of Longer Answers](08_nine_million_dollar.qmd)**: How output length changes serving time and cost

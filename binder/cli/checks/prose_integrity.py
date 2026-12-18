@@ -119,7 +119,10 @@ _LOWERCASE_OK = {
 # sentence, not the sentence itself; same for `(...how many are correct?) and`.
 # Exactly one or two spaces: a real sentence break. A long run of spaces is
 # column padding in a prettified table, not prose.
-_SENTENCE_BREAK = re.compile(r"[.!?](?:\*\*|\*|_)* {1,2}([a-z][\w-]*)")
+# Emphasis markers are one class, [*_]*: the old (?:\*\*|\*|_)* read "**" two
+# ways and backtracked exponentially on a long run of asterisks (CodeQL
+# py/redos, 2026-12-18; identical matches on every chapter).
+_SENTENCE_BREAK = re.compile(r"[.!?][*_]* {1,2}([a-z][\w-]*)")
 
 
 def find_bad_sentence_starts(text: str) -> List[Hit]:

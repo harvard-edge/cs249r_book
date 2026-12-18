@@ -5,7 +5,8 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 
 from __future__ import annotations
 import math as _math
-from typing import Any, Dict, List, Optional
+from numbers import Integral
+from typing import Any, Callable, Dict, List, Optional
 from ...core.types import Quantity
 from ...core.units import Q_
 from ...hardware.types import HardwareNode
@@ -49,7 +50,7 @@ class DecodeScenario(BaseScenario):
     batch_size: int = 1
     # Optional (added 2026-10-20): the precision whose peak rate prices the
     # compute side, when it differs from the weight precision (8-bit weights
-    # on an FP8 tensor-core peak). None uses hardware.compute.peak_flops.
+    # on an FP8 tensor-core peak). None selects the device rate for precision.
     peak_precision: Optional[str] = None
     # Optional (added 2026-10-20): tensor-parallel width; each device streams
     # and multiplies only its 1/tp_size shard of the weights.
@@ -356,10 +357,12 @@ class RuntimeGoodputScenario(BaseScenario):
 
     def crossover(self, step: int) -> int:
         """First device count, in positive ``step`` increments, where failure-side waste
-        exceeds input waits.
+        exceeds input waits. Raise ValueError unless the step is a positive integer.
 
         Equation: Follow the crossover calculation below; branch conditions and rounding
         are part of its definition."""
+        if isinstance(step, bool) or not isinstance(step, Integral) or step <= 0:
+            raise ValueError("step must be a positive integer number of devices")
         n = self.failures.n_devices
         while self.at(n).result.failure_side <= self.input_wait:
             n += step
@@ -428,7 +431,7 @@ class FleetMfuScenario(BaseScenario):
     """Program goodput (MFU) of a training step on one node and on a fleet of ``fleet_devices``.
 
     Useful work per step is the model's training arithmetic for the tokens in
-    the step (6 x parameters x tokens); MFU divides it by every device's peak
+    the step (6 x active parameters x tokens); MFU divides it by every device's peak
     over the measured step time. Their ratio is the scaling efficiency measured
     from the node.
 
@@ -473,7 +476,7 @@ class FleetMfuScenario(BaseScenario):
     def _useful(self, tokens: int) -> Quantity:
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(self.workload.parameters, tokens)
+        return calc_transformer_training_flops(self.workload.effective_compute_parameters, tokens)
 
     @property
     def node_useful_work(self) -> Quantity:
@@ -1471,7 +1474,7 @@ class ChunkedPrefillScenario(BaseScenario):
 
         p = self.prefill.result
         return ChunkedPrefillModel().solve(
-            self.prefill.workload.parameters,
+            self.prefill.workload.effective_compute_parameters,
             p.sustained_rate,
             p.weight_read_time,
             self.decodes,
@@ -2265,7 +2268,8 @@ class PausedKvStateScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Host-link bandwidth=``node.accelerators_per_node*accelerator.interconnect.bandwidth``; pause choices delegate to PausedKvStateModel.
+    Equation: Host-link bandwidth equals the number of accelerators times the
+    one-way rate per link. Pause choices delegate to PausedKvStateModel.
 
     Assumptions: Independent host links and the cache geometry inherited from pool/prefill scenarios.
 
@@ -2299,12 +2303,12 @@ class PausedKvStateScenario(BaseScenario):
 
     @property
     def link(self) -> Quantity:
-        """Aggregate host-link bandwidth: accelerators per node times each accelerator's interconnect bandwidth; assumes independent links and excludes contention.
+        """Aggregate one-way bandwidth of independent host links before contention.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: ``node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction``.
         """
         node = self.prefill.node
-        return node.accelerators_per_node * node.accelerator.interconnect.bandwidth
+        return node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction
 
     @property
     def result(self):
@@ -2316,7 +2320,7 @@ class PausedKvStateScenario(BaseScenario):
 
         return PausedKvStateModel().solve(
             self.pool.result.kv_per_token,
-            self.prefill.workload.parameters,
+            self.prefill.workload.effective_compute_parameters,
             self.prefill.result.sustained_rate,
             self.link,
             self.context_tokens,
@@ -2435,7 +2439,7 @@ class KvResidencyArchetypeScenario(BaseScenario):
         return KvResidencyArchetypeModel().solve(
             pool.kv_per_token,
             pool.kv_budget,
-            p.prefill.workload.parameters,
+            p.prefill.workload.effective_compute_parameters,
             p.prefill.result.sustained_rate,
             p.link,
             self.context_tokens,
@@ -2744,11 +2748,11 @@ class TransformerBlockScenario(BaseScenario):
     def training_to_forward(self) -> float:
         """A training step in forward passes: 6P over 2P per token.
 
-        Equation: ``p = workload.parameters; (calc_transformer_training_flops(p, 1) /
+        Equation: ``p = workload.effective_compute_parameters; (calc_transformer_training_flops(p, 1) /
         calc_transformer_decode_flops(p, 1)).to('').magnitude``."""
         from ...physics.transformer import calc_transformer_training_flops, calc_transformer_decode_flops
 
-        p = self.workload.parameters
+        p = self.workload.effective_compute_parameters
         return (calc_transformer_training_flops(p, 1) / calc_transformer_decode_flops(p, 1)).to("").magnitude
 
     @property
@@ -2770,13 +2774,12 @@ class TransformerBlockScenario(BaseScenario):
     def six_p_step_flops(self) -> Quantity:
         """The same step by the 6P-per-token rule, which omits the attention products.
 
-        Equation: ``calc_transformer_training_flops(workload.parameters, batch_size *
+        Equation: ``calc_transformer_training_flops(workload.effective_compute_parameters, batch_size *
         context_tokens).to('TFLOP')``."""
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(self.workload.parameters, self.batch_size * self.context_tokens).to(
-            "TFLOP"
-        )
+        tokens = self.batch_size * self.context_tokens
+        return calc_transformer_training_flops(self.workload.effective_compute_parameters, tokens).to("TFLOP")
 
     @property
     def attention_step_flops(self) -> Quantity:
@@ -3059,7 +3062,7 @@ class EmbeddingTableScenario(BaseScenario):
     -----
     Equation: Row bytes are ``width*value_width``; total storage multiplies by rows and table count.
 
-    Assumptions: Fully allocated equal-shaped tables and labeled memory capacity.
+    Assumptions: Fully allocated equal-shaped tables and the device memory capacity in bytes.
 
     Excludes: Index metadata, replicas, allocator reserve, and cached or compressed tables.
 
@@ -3067,7 +3070,8 @@ class EmbeddingTableScenario(BaseScenario):
     ----------
     Derivation: A dense embedding table contains ``rows*width`` values. Multiplying by
     bytes_per_value and table count gives allocated storage. Comparing that storage with
-    labeled capacity tests only table residency, not the rest of the serving process.
+    the modeled byte budget tests table residency alone. The separate labeled share
+    compares the same storage with the device nameplate for catalog comparisons.
 
     Examples
     --------
@@ -3113,11 +3117,20 @@ class EmbeddingTableScenario(BaseScenario):
         return (self.total_bytes / _labeled_capacity(self.hardware)).to("").magnitude
 
     @property
-    def fits(self) -> bool:
-        """Whether table storage alone fits labeled device capacity; runtime reserve is excluded.
+    def capacity_share(self) -> float:
+        """Fraction of modeled memory required by the tables.
 
-        Equation: ``labeled_share <= 1``."""
-        return self.labeled_share <= 1
+        Equation: Divide the total table bytes by the device capacity in bytes.
+        """
+        return (self.total_bytes / self.hardware.memory.capacity).to("").magnitude
+
+    @property
+    def fits(self) -> bool:
+        """Whether the tables fit before reserving memory for the runtime.
+
+        Equation: The required capacity share is at most one.
+        """
+        return self.total_bytes <= self.hardware.memory.capacity
 
 
 class EmbeddingGatherScenario(BaseScenario):
@@ -3213,8 +3226,8 @@ class EmbeddingGatherScenario(BaseScenario):
     def host_rate(self) -> Quantity:
         """Requests a second if every row crossed the host link (an upper bound).
 
-        Equation: ``(hardware.interconnect.bandwidth / request_bytes).to('1/s')``."""
-        return (self.hardware.interconnect.bandwidth / self.request_bytes).to("1/s")
+        Equation: ``(hardware.interconnect.bandwidth_per_direction / request_bytes).to('1/s')``."""
+        return (self.hardware.interconnect.bandwidth_per_direction / self.request_bytes).to("1/s")
 
     @property
     def bandwidth_ratio(self) -> float:
@@ -3944,6 +3957,20 @@ class BatchEnergyPerImageScenario(BaseScenario):
         return (self.movement_energy(batch_size) / self.energy(batch_size)).to("").magnitude
 
 
+def _batch_floor(estimate: float, budget: Quantity, required: Callable[[int], Quantity]) -> int:
+    """Check the nearest integer against the forward model in the budget's units.
+
+    Inverting the step equation can leave an exact fit just below an integer.
+    A direct comparison distinguishes equality from a slightly smaller budget.
+    """
+    candidate = round(estimate)
+    if candidate < 0:
+        return _math.floor(estimate)
+    if required(candidate).m_as(budget.units) <= budget.magnitude:
+        return candidate
+    return candidate - 1
+
+
 class KvDecodeBatchScenario(BaseScenario):
     """Batched decode on one accelerator when every sequence also reads its own KV cache.
 
@@ -4071,17 +4098,19 @@ class KvDecodeBatchScenario(BaseScenario):
         Equation: ``_math.floor(((tpot * bandwidth - weights) /
         kv_per_sequence).to('').magnitude)``.
         """
-        return _math.floor(((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).to("").magnitude)
+        estimate = ((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).m_as("")
+        return _batch_floor(estimate, tpot, self.step_time)
 
     @property
     def max_batch_in_memory(self) -> int:
         """Integer weight-plus-cache capacity ceiling; negative values indicate weights already
         exceed capacity.
 
-        Equation: ``_math.floor((free / kv_per_sequence).to('').magnitude)``.
+        Equation: ``floor((hardware.memory.capacity - weights) / kv_per_sequence)``.
         """
-        free = self.hardware.memory.capacity - self.weights
-        return _math.floor((free / self.kv_per_sequence).to("").magnitude)
+        capacity = self.hardware.memory.capacity
+        estimate = ((capacity - self.weights) / self.kv_per_sequence).m_as("")
+        return _batch_floor(estimate, capacity, self.step_bytes)
 
     @property
     def peak_rate(self) -> Quantity:
@@ -4126,20 +4155,19 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     as framework overhead. The KV reserve over cache bytes per token sets
     resident requests. Request rate is the smaller of prefill admission and
     residency turnover (Little's law at the batch-one request time). The
-    request-time calculation uses full-context TTFT; the separate ``ttft``
-    property uses prompt-only TTFT. Token billing counts prompt and output tokens.
+    request-time calculation uses prompt-only TTFT and one interval between
+    each pair of generated tokens. Token billing counts prompt and output tokens.
 
     Notes
     -----
-    Equation: ServingModel supplies prompt/full-context timing; request rate is
+    Equation: ServingModel supplies prompt TTFT and fixed-context ITL. Request rate is
     min(prefill_rate/prompt_tokens, resident_requests/request_time).
 
     Assumptions: Full-context cache size remains fixed throughout modeled decode; cache
     reserve and external admission rate are supplied assumptions.
 
     Excludes: Queueing and dynamic batching. The ITL-minus-memory-floor residual may include
-    compute cost, and request_time uses full-context TTFT rather than the prompt-only ttft
-    property.
+    compute cost.
 
     References
     ----------
@@ -4270,36 +4298,37 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def decode_time(self) -> Quantity:
-        """Generated token count times fixed-context TPOT, in seconds.
+        """Time from the first output to the last at fixed-context TPOT.
 
-        Equation: ``(decode_tokens * tpot).to('second')``.
+        Equation: ``(max(0, decode_tokens - 1) * tpot).to('second')``.
         """
-        return (self.decode_tokens * self.tpot).to("second")
+        return (max(0, self.decode_tokens - 1) * self.tpot).to("second")
 
     @property
     def kv_capacity_tokens(self) -> int:
-        """Rounded cache-token slots within the declared KV reserve, not total device memory.
+        """Whole cache-token slots within the declared KV reserve.
 
-        Equation: ``int(round((kv_reserve / kv_per_token).to('').magnitude))``.
+        Equation: ``floor(kv_reserve / kv_per_token)``.
         """
-        return int(round((self.kv_reserve / self.kv_per_token).to("").magnitude))
+        from ...physics.memory import calc_kv_resident_fit
+
+        return calc_kv_resident_fit(self.kv_reserve, self.kv_per_token)
 
     @property
     def resident_requests(self) -> int:
-        """Whole full-context requests fitting the rounded KV-token budget.
+        """Whole full-context requests fitting the KV-token budget.
 
-        Equation: ``int(kv_capacity_tokens / total_tokens)``.
+        Equation: ``kv_capacity_tokens // total_tokens``.
         """
-        return int(self.kv_capacity_tokens / self.total_tokens)
+        return self.kv_capacity_tokens // self.total_tokens
 
     @property
     def request_time(self) -> Quantity:
-        """Seconds using full-context serving TTFT plus generated-token decode time; differs from
-        prompt-only ``ttft``.
+        """Seconds through prompt prefill and delivery of the last generated token.
 
-        Equation: ``(_serve(total_tokens).ttft + decode_time).to('second')``.
+        Equation: ``(ttft + decode_time).to('second')``.
         """
-        return (self._serve(self.total_tokens).ttft + self.decode_time).to("second")
+        return (self.ttft + self.decode_time).to("second")
 
     @property
     def prefill_request_rate(self) -> Quantity:

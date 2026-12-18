@@ -1,7 +1,6 @@
 # MLSys·im Tutorial: Hands-On Exercises
 
-Eight exercises spanning seven core tutorial parts plus an integrated capstone.
-Each exercise is self-contained and takes 5-10 minutes.
+The exercises compare analytical predictions for a workload as its hardware, batch size, or operating assumptions change. Run the setup and task blocks for each exercise together.
 
 ---
 
@@ -39,8 +38,8 @@ for bs in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]:
 ### Question
 
 At what batch size does ResNet-50's compute time overtake its memory time
-on the A100? Compare `latency_compute` vs. `latency_memory` to find the
-exact crossover point.
+on the A100? Compare `latency_compute` with `latency_memory` to find the
+first compute-bound batch in the sweep.
 
 ### Hint
 
@@ -144,7 +143,7 @@ Compare the FP16 baseline with INT4 quantization. Run the compression
 model and then run `Engine.solve()` at both precisions.
 
 ```python
-# Compression analysis (measured against FP16 weights with group_size=128 FP16 scales)
+# Compare modeled storage with FP16 weights, including one FP16 scale per group.
 result = compress.solve(
     model, hw, method="quantization", target_bitwidth=4,
     baseline_precision="fp16", group_size=128, accuracy_delta=-0.015,
@@ -171,14 +170,14 @@ become an equivalent speedup here, and why?
 
 ### Hint
 
-`CompressionModel` measures compression ratio against `baseline_precision` (which defaults to `"fp32"`). With `baseline_precision="fp16"` and `group_size=128` (`16`-bit scale per `128` weights = `4.125` effective bits/weight), INT4 achieves `16 / 4.125 = 3.88x` (`4.00x` if `group_size=None`). Because task degradation depends on model family, calibration set, and benchmark rather than bitwidth alone, `CompressionModel` echoes a caller-supplied `accuracy_delta` (`0.0` when omitted). At `batch_size=1`, LLM decode is memory-bound, so speedup tracks bytes moved rather than native INT4 Tensor Core FLOP/s.
+`CompressionModel` measures compression ratio against `baseline_precision` (which defaults to `"fp32"`). With `baseline_precision="fp16"` and `group_size=128` (`16`-bit scale per `128` weights = `4.125` effective bits/weight), INT4 achieves `16 / 4.125 = 3.88x` (`4.00x` if `group_size=None`). Task degradation depends on the model and evaluation data. This example supplies an assumed accuracy delta. A measured accuracy curve can replace that assumption. The batch-one forward pass in this example is memory-bound, so reducing weight traffic reduces its estimated latency.
 
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
 - **Memory savings:** **74.2%** (`3.88x` compression with `group_size=128` FP16 block scales, reducing weights from `16.06 GB` to `4.14 GB`; `75.0%` / `4.00x` without group-scale metadata).
-- **Accuracy delta:** `CompressionModel` intentionally refuses to invent a synthetic accuracy curve; here we pass an assumed `-1.5%` illustrative quality delta (`accuracy_delta=-0.015`, within the range surveyed by Gholami et al. for 4-bit weight quantization).
-- **Inference speedup:** At `batch_size=1`, Llama-3-8B is **memory-bound**, so latency drops from `4.80 ms` (FP16) to `1.21 ms` (INT4, ~`3.98x` raw weight-read reduction on `Engine.solve`, or `3.88x` with group scales), even though H100 has no native INT4 Tensor Core path and dequantizes weights in registers before FP16 math.
+- **Accuracy delta:** The reported change in task score comes from the supplied `accuracy_delta=-0.015`. The storage calculation supplies no evidence about accuracy.
+- **Inference speedup:** At `batch_size=1`, Llama-3-8B is **memory-bound**, so latency drops from `4.80 ms` (FP16) to `1.21 ms` (INT4, ~`3.98x` raw weight-read reduction on `Engine.solve`, or `3.88x` with group scales), under the modeled bandwidth limit. An implementation must also pay for unpacking and dequantization.
 
 </details>
 
@@ -198,12 +197,11 @@ What is the optimal compression point?
 ### Setup
 
 ```python
-from mlsysim import Models, Systems
+from mlsysim import Models
 from mlsysim.solvers import ParallelismOptimizer
 
 optimizer = ParallelismOptimizer()
 model     = Models.Language.Llama3_70B
-fleet     = Systems.Clusters.Research_256  # 256 H100s
 ```
 
 ### Task
@@ -248,15 +246,19 @@ Why are `TP * PP < 16` splits eliminated outright, and why does `ParallelismOpti
 
 ### Hint
 
-Mixed-precision Adam requires `16 bytes/param` (`2 B` FP16 weights + `2 B` FP16 gradients + `12 B` FP32 master weights and moments), or `~1.03 TiB` (`1,130 GB`) of static training state for a `70.6B` model before activations! Without ZeRO sharding, `TP * PP` must be at least `16` (`>= 32` once activations at `seq_len=2048` are counted) just to fit in `80 GiB` HBM. Meanwhile, `TP` stays within a single DGX node (`TP <= 8` over `900 GB/s` NVLink), while `ParallelismOptimizer` schedules one-sample pipeline microbatches (`M = batch_size // DP`) to shrink the pipeline bubble.
+Mixed-precision Adam requires `16 bytes/param` (`2 B` FP16 weights + `2 B` FP16 gradients + `12 B` FP32 master weights and moments), or `~1.03 TiB` (`1,130 GB`) of static training state for a `70.6B` model before activations! Without ZeRO sharding, `TP * PP` must be at least `16` just to fit in `80 GiB` HBM. Meanwhile, `TP` stays within a single DGX node (`TP <= 8` over `900 GB/s` NVLink), while `ParallelismOptimizer` schedules one-sample pipeline microbatches (`M = batch_size // DP`) to shrink the pipeline bubble.
 
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-Out of all factorizations of 64 GPUs, **only 8 configurations fit static Adam state + activations in 80 GiB HBM** (`TP=8, PP=2, DP=4` OOMs once activations are added without activation recomputation). Among the 8 survivors, `ParallelismOptimizer` selects **`TP=2, PP=16, DP=2`** (`MFU = 0.370`, `step_time = 18,966.6 ms`), closely followed by `TP=2, PP=32, DP=1` (`0.368`) and `TP=4, PP=4, DP=4` (`0.367`):
-
-- **Memory feasibility (`TP * PP >= 16`–`32`):** Sharding `~1.03 TiB` (`1,130 GB`) of Adam state + activations across model-parallel ranks eliminates pure DP and shallow sharding immediately.
-- **Intra-node `TP <= 8`:** Tensor parallelism requires 4 AllReduces per layer per step and never crosses slow inter-node InfiniBand links; smaller intra-node `TP` (`2` or `4`) trims NVLink collective latency when `256` one-sample microbatches (`batch_size=512, DP=2`) keep the pipeline bubble small (`(16 - 1) / (256 + 16 - 1) = 5.5%`). At smaller global batch sizes (fewer microbatches, larger bubble) or with `activation_recomputation=True`, shallower pipelines with higher intra-node `TP` move to the front.
+The first row gives the highest modeled useful MFU among the feasible layouts
+tested. Its step time includes communication and the pipeline bubble. Data
+parallelism replicates the optimizer state; only tensor and pipeline
+sharding reduce its per-device share in this example. A layout that passes
+the static state check can still exceed device capacity when the solver adds
+live activations and buffers. Tensor parallelism stays within a node to use
+the faster local links. Compare the first two rows to see how pipeline depth
+changes the balance between communication and idle stages.
 
 </details>
 
@@ -284,13 +286,12 @@ fleet   = Systems.Clusters.Research_256  # 256 H100s
 
 ### Task
 
-Compare a 30-day training run in Virginia (US Average grid) versus
-Quebec (hydroelectric).
+Compare a 30-day training run under the US-average and Quebec grid profiles.
 
 ```python
-# Virginia (US Average)
+# US-average grid
 r_va = sustain.solve(fleet, duration_days=30, datacenter=Infrastructure.Grids.US_Avg, mfu=0.4)
-print(f"=== Virginia (US Average Grid) ===")
+print(f"=== US Average Grid ===")
 print(f"Energy:  {r_va.total_energy_kwh:~P,.0f}")
 print(f"Carbon:  {r_va.carbon_footprint_kg:,.0f} kg CO2")
 print(f"Water:   {r_va.water_usage_liters:,.0f} liters")
@@ -309,7 +310,7 @@ print(f"Water reduction:   {(1 - r_qc.water_usage_liters / r_va.water_usage_lite
 
 ### Question
 
-How much carbon (in kg CO2) does moving from Virginia to Quebec save for
+How much carbon (in kg CO2) does moving from the US-average profile to Quebec save for
 a 30-day training run on 256 H100s? What fraction of the total energy
 is consumed by cooling and power delivery (not compute)?
 
@@ -321,10 +322,10 @@ Quebec's carbon intensity in the registry is `20 gCO2/kWh` (hydro, cold-climate 
 <summary><strong>Expected Answer</strong></summary>
 
 - **Energy:** At `mfu=0.4`, each H100 draws `406 W` (`0.30 + 0.70 * 0.40 = 58%` of `700 W` TDP), giving `74,834 kWh` of IT energy over 30 days. Facility energy is **`83,814 kWh`** on the US Average grid (`PUE = 1.12`, so `10.7%` of total facility energy goes to cooling and power delivery) vs. **`79,324 kWh`** in Quebec (`PUE = 1.06`, `5.7%` infrastructure overhead).
-- **Carbon:** Virginia (`US_Avg`) produces **`35,956 kg CO2`** vs. **`1,586 kg CO2`** in Quebec — saving **`34,370 kg CO2`** (**`95.6%` reduction**).
+- **Carbon:** The US-average profile produces **`35,956 kg CO2`** vs. **`1,586 kg CO2`** in Quebec — saving **`34,370 kg CO2`** (**`95.6%` reduction**).
 - **Water:** US Average evaporative cooling consumes **`134,701 liters`** (`74,834 kWh_IT * 1.8 L/kWh`) vs. **`0 liters`** in Quebec's cold-climate closed-loop cooling (**`100.0%` reduction**).
 
-Nearly all of the carbon savings come from the grid's generation mix (`20` vs. `429 gCO2/kWh`), making datacenter location the highest-leverage sustainability decision.
+Nearly all of the carbon savings come from the grid's generation mix (`20` vs. `429 gCO2/kWh`), under the power and cooling assumptions used here.
 
 </details>
 
@@ -357,7 +358,7 @@ model   = Models.Language.Llama3_8B
 ### Task
 
 Compare three hardware options for serving Llama-3-8B at 4K context,
-each scaled to fit within a $1M annual budget.
+with a $1M annual budget and 128 output tokens per request. Assume full batches run back to back throughout the year.
 
 ```python
 configs = [
@@ -374,16 +375,27 @@ for name, hw, node_template, n_nodes in configs:
     # Economics: 365-day TCO
     tco = econ.solve(fleet, duration_days=365, mfu=0.3)
 
-    # Serving: per-GPU capacity
+    # Approximate the batch duration using the final-context decode latency.
     r = serving.solve(model, hw, seq_len=4096, batch_size=32, precision="fp16")
 
+    outputs = 128
+    final = serving.solve(model, hw, seq_len=4096 + outputs - 1, batch_size=32, precision="fp16")
+    if not final.feasible or tco.tco_usd >= 1_000_000:
+        print(f"{name}: outside the memory or annual budget limit")
+        continue
+    batch_s = r.ttft.m_as("s") + (outputs - 1) * final.itl.m_as("s")
     total_gpus = fleet.total_accelerators
+    requests_per_second = total_gpus * 32 / batch_s
+    requests_per_year = requests_per_second * 365 * 24 * 3600
+    cost_per_million = tco.tco_usd / requests_per_year * 1e6
     print(f"\n=== {name} ({total_gpus} GPUs) ===")
     print(f"  TCO:        ${tco.tco_usd:,.0f}")
     print(f"  TTFT:       {r.ttft:~P.1f}")
-    print(f"  ITL:        {r.itl:~P.2f}")
-    print(f"  Feasible:   {r.feasible}")
-    print(f"  Per-GPU mem: {r.total_memory_required:~P.1f}")
+    print(f"  Final-context ITL: {final.itl:~P.2f}")
+    print(f"  Requests/s: {requests_per_second:,.1f}")
+    print(f"  Cost per million requests: ${cost_per_million:,.2f}")
+    print(f"  Final context fits: {final.feasible}")
+    print(f"  Peak modeled memory per GPU: {final.total_memory_required:~P.1f}")
 ```
 
 ### Question
@@ -401,11 +413,11 @@ GPUs the budget buys.
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-Under the 3-year amortized accelerator CapEx + OpEx model (`mfu=0.3` on `US_Avg`):
-
-- **A100 (`20` DGX nodes = `160` GPUs, TCO `$958,429`/yr):** Highest raw aggregate decode capacity within `$1M` (`~314K` tok/s across 160 GPUs at `bs=32`), but slowest per-request latency (`TTFT = 14.4 s`, `ITL = 16.30 ms`) because each GPU has `2.04 TB/s` bandwidth and `312 TFLOP/s` FP16.
-- **H100 (`8` DGX nodes = `64` GPUs, TCO `$640,233`/yr):** Cuts `TTFT` by `3.2x` (`4.54 s`) and `ITL` to `9.92 ms` (`~206K` tok/s fleet-wide, `~$0.10` per million decode tokens, virtually tied with A100 on cost-per-token while meeting tighter SLAs).
-- **B200 (`4` DGX nodes = `32` GPUs, TCO `$509,881`/yr):** Highest `8.0 TB/s` HBM3e bandwidth drives `ITL` down to `4.15 ms` (`TTFT = 2.00 s`, `~246K` tok/s across just 32 GPUs), yielding the **lowest cost per million tokens (`~$0.066/M`)** and scaling further within the `$1M` budget (up to `7` DGX B200 nodes = `$892K`/yr), especially when native FP8/FP4 execution is enabled.
+Compare the cost per million completed requests among the fleets that pass
+the budget and memory checks. Each request pays the prefill time once and
+then one interval for each remaining token. Averaging the annual bill over
+decode-only throughput would give a different quantity. Idle periods,
+partial batches, and queueing would also change the cost per request.
 
 </details>
 
@@ -425,30 +437,10 @@ a real-time SLA on a microcontroller.
 ### Setup
 
 ```python
-from mlsysim import Engine, Models, ureg
-from mlsysim.hardware.types import HardwareNode, ComputeCore, MemoryHierarchy
+from mlsysim import Engine, Hardware, Models
 
 model = Models.Tiny.DS_CNN
-
-# Construct the nRF52840 (Cortex-M4F @ 64 MHz) -- MLPerf Tiny reference platform
-hw = HardwareNode(
-    name="Nordic nRF52840 (Cortex-M4F)",
-    release_year=2018,
-    compute=ComputeCore(
-        peak_flops=0.000064 * ureg.TFLOPs / ureg.s,
-        precision_flops={"int8": 0.000128 * ureg.TOPS},
-    ),
-    memory=MemoryHierarchy(
-        capacity=1 * ureg.MB,
-        bandwidth=0.064 * ureg.GB / ureg.s,
-        sram_capacity=256 * ureg.KiB,
-        sram_bandwidth=0.256 * ureg.GB / ureg.s,
-        flash_capacity=1 * ureg.MB,
-        flash_bandwidth=0.064 * ureg.GB / ureg.s,
-    ),
-    tdp=0.015 * ureg.W,
-    dispatch_tax=0.5 * ureg.ms,
-)
+hw = Hardware.Tiny.nRF52840
 ```
 
 ### Task
@@ -496,20 +488,18 @@ Is this compute-bound or memory-bound?
 
 - **INT8 at `efficiency=0.3`:** DS-CNN inference takes **`521.33 ms`** on the nRF52840 (`520.83 ms` compute + `0.50 ms` dispatch tax), far exceeding the `30 ms` SLA. The workload is **compute-bound**: `20M FLOPs / (128 MOPS * 0.3) = 520.83 ms` vs. `0.78 ms` memory time (`200 KB` INT8 weights fit inside the nRF52840's `256 KiB` on-chip SRAM at `0.256 GB/s`, avoiding the `0.064 GB/s` Flash ceiling).
 - **FP16 emulated (`efficiency=0.1`):** Slows to **`3,125.50 ms`** (`~3.13 s`) because the Cortex-M4F lacks native FP16 Tensor/SIMD units and falls back to the `64 MFLOP/s` FP32 path.
-- **Energy:** Under the utilization-scaled power model (`15 mW` TDP), one `521 ms` INT8 inference consumes **`3.99 mJ`**, comfortable for battery operation — latency is the binding constraint, not energy.
+- **Energy:** Under the utilization-scaled power model (`15 mW` TDP), the modeled energy for one `521 ms` INT8 inference is **`3.99 mJ`**. Battery life also depends on invocation frequency, idle power, and battery capacity.
 - **The gap:** Even at `efficiency=1.0`, raw INT8 compute takes `20M / 128M + 0.5 ms = 156.75 ms`, over `5x` slower than `30 ms`. Upgrading to `Hardware.Tiny.ESP32_S3` (`0.0024 TOPS` = `2.4 GOPS` vector INT8) brings latency down to **`28.78 ms`** at `efficiency=0.3`, meeting the `30 ms` real-time SLA.
 
 </details>
 
 ### Discussion
 
-This result surprises many students: a "tiny" `200K`-parameter model still
-cannot meet a `30 ms` SLA on a `64 MHz` microcontroller. What does this teach about
-the relationship between parameter count, FLOPs (`20M` FLOPs = `10M` conv MACs), and latency? Try the ESP32-S3
-(`Hardware.Tiny.ESP32_S3`), which achieves `28.78 ms` at `efficiency=0.3` and meets the `30 ms` target.
+How do the estimates distinguish
+parameter count from work per inference and latency? Compare the predicted latency on `Hardware.Tiny.ESP32_S3` at `efficiency=0.3` with the same target.
 What if you needed to run MobileNetV2? Try
 `Engine.solve(Models.Vision.MobileNetV2, hw, ...)` and observe
-the `feasible` field for the `1 MB` memory wall.
+the `feasible` field for the registered memory capacity.
 
 ---
 
@@ -521,6 +511,8 @@ at 1000 QPS, within a $5M annual budget, deployed across two regions.
 ### Setup
 
 ```python
+from math import ceil
+
 from mlsysim import Hardware, Infrastructure, Models
 from mlsysim.solvers import (
     CompressionModel,
@@ -540,12 +532,12 @@ compress = CompressionModel()
 
 ### Task
 
-Design a fleet that meets ALL constraints simultaneously:
+Size a fleet for the following conditions. Use the US-average grid as a proxy for the US site.
 - **Throughput:** 1000 QPS (queries per second) total across two regions
 - **Latency:** ITL < 50ms per token
 - **Budget:** < $5M annual TCO
 - **Carbon:** < 500 tonnes CO2/year
-- **Regions:** US East + Quebec (for redundancy)
+- **Regions:** one US site and one Quebec site
 
 **Step 1:** Determine per-GPU serving capacity (for interactive chat with 256-token prompts and 128-token responses).
 
@@ -554,10 +546,10 @@ Design a fleet that meets ALL constraints simultaneously:
 r_fp16 = serving.solve(model, Hardware.Cloud.H100, seq_len=256, batch_size=1, precision="fp16")
 print(f"Single H100 (FP16): TTFT={r_fp16.ttft:~P.1f}  ITL={r_fp16.itl:~P.1f}  feasible={r_fp16.feasible}")
 
-# Quantize to INT4 (group_size=128, assumed -1.5% quality delta) and check batched serving
+# Assume packed INT4 weights and KV entries. The example omits scale metadata.
 c = compress.solve(
     model, Hardware.Cloud.H100, method="quantization", target_bitwidth=4,
-    baseline_precision="fp16", group_size=128, accuracy_delta=-0.015,
+    baseline_precision="fp16", accuracy_delta=-0.015,
 )
 print(f"INT4 compression: {c.compression_ratio:.2f}x ({c.compressed_size_gb:~P.1f})  accuracy_delta={c.estimated_accuracy_delta:+.1%}")
 
@@ -565,30 +557,40 @@ r = serving.solve(model, Hardware.Cloud.H100, seq_len=256, batch_size=32, precis
 print(f"Single H100 (INT4, bs=32): TTFT={r.ttft:~P.1f}  ITL={r.itl:~P.1f}  feasible={r.feasible}")
 ```
 
-**Step 2:** Calculate fleet size needed for 1000 QPS (accounting for both prefill `TTFT` and 128 decode steps per `bs=32` batch).
+**Step 2:** Estimate whole-request capacity. The prompt pass produces the first
+output token. Each subsequent token reads a longer context. Use the
+final-context ITL for all subsequent intervals as a conservative approximation
+within this fixed-batch model.
 
 ```python
 out_tokens = 128
-batch_time_s = r.ttft.to("s").magnitude + out_tokens * r.itl.to("s").magnitude
-qps_per_gpu = 32.0 / batch_time_s if batch_time_s > 0 else 0.0
-gpus_needed = 1000.0 / max(qps_per_gpu, 1e-6)
-print(f"Batch service time (prefill + {out_tokens} decode steps): {batch_time_s:.2f} s  (~{qps_per_gpu:.2f} QPS/GPU)")
-print(f"Minimum active GPUs for 1000 QPS: ~{gpus_needed:.0f} ({gpus_needed / 8:.1f} DGX H100 nodes)")
+batch_size = 32
+final = serving.solve(model, Hardware.Cloud.H100, seq_len=256 + out_tokens - 1,
+                      batch_size=batch_size, precision="int4")
+if not final.feasible:
+    raise ValueError("The final context exceeds accelerator memory")
+batch_time_s = r.ttft.m_as("s") + (out_tokens - 1) * final.itl.m_as("s")
+qps_per_gpu = batch_size / batch_time_s
+gpus_needed = ceil(1000 / qps_per_gpu)
+gpus_per_node = Nodes.DGX_H100.accelerators_per_node
+nodes_needed = ceil(gpus_needed / gpus_per_node)
+print(f"Full-batch service time: {batch_time_s:.2f} s, capacity: {qps_per_gpu:.2f} requests/s per GPU")
+print(f"Minimum at full batches: {gpus_needed} GPUs, or {nodes_needed} whole nodes")
+print(f"Final-context inter-token latency: {final.itl.to('ms'):~P.2f}")
 ```
 
 **Step 3:** Check budget and carbon for each region split.
 
 ```python
 for us_pct in [0.3, 0.5, 0.7]:
-    qc_pct = 1.0 - us_pct
-    # 16 DGX H100 nodes = 128 GPUs (~116 min active GPUs + queueing/N+1 headroom)
-    n_total = 16
+    # Reserve one spare node across the fleet.
+    n_total = nodes_needed + 1
     n_us = round(n_total * us_pct)
     n_qc = n_total - n_us
 
-    fleet_us = Fleet(name="US East", node=Nodes.DGX_H100, count=max(1, n_us),
+    fleet_us = Fleet(name="US East", node=Nodes.DGX_H100, count=n_us,
                      fabric=Fabrics.InfiniBand_NDR, region=Infrastructure.Grids.US_Avg)
-    fleet_qc = Fleet(name="Quebec", node=Nodes.DGX_H100, count=max(1, n_qc),
+    fleet_qc = Fleet(name="Quebec", node=Nodes.DGX_H100, count=n_qc,
                      fabric=Fabrics.InfiniBand_NDR, region=Infrastructure.Grids.Quebec)
 
     tco_us = econ.solve(fleet_us, duration_days=365, mfu=0.3)
@@ -598,7 +600,7 @@ for us_pct in [0.3, 0.5, 0.7]:
 
     total_tco = tco_us.tco_usd + tco_qc.tco_usd
     total_co2 = (co2_us.carbon_footprint_kg + co2_qc.carbon_footprint_kg) / 1000  # tonnes
-    print(f"Split {us_pct:.0%} US ({n_us}) / {qc_pct:.0%} QC ({n_qc}):  "
+    print(f"{n_us} US nodes / {n_qc} Quebec nodes:  "
           f"TCO=${total_tco:,.0f}  CO2={total_co2:.1f}t")
 ```
 
@@ -609,24 +611,21 @@ what regional split, and does INT4 quantization change your answer?
 
 ### Hint
 
-Llama-3-70B at FP16 requires `141.3 GB` (`> 85.9 GB` on one 80 GiB H100), so it does not fit on a single
-GPU without tensor parallelism (`2+` GPUs per replica) or INT4 quantization (`~36 GB`, fits on one H100).
-Remember to include **both** prompt prefill (`TTFT`) and `128`-token decode (`128 * ITL`) when turning per-batch latency into QPS/GPU.
+Check the resident context at the end of generation, then compare the
+final-context ITL with the latency target. Round the capacity requirement up
+to a whole number of nodes before comparing annual costs and emissions.
 
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-This is an open-ended design exercise. A strong answer includes:
-
-1. **Precision choice:** FP16 requires `141.3 GB` (`feasible=False` on one `80 GiB` / `85.9 GB` H100, forcing `TP >= 2`). Grouped INT4 in `CompressionModel(..., group_size=128)` yields `3.88x` compression (`36.4 GB` weights including FP16 block scales), while `ServingModel(..., precision="int4")` models ideal 4-bit weights plus KV-cache (`35.3 GB + 0.67 GB = 36.0 GB` at `seq_len=256, bs=32`), fitting comfortably on a single H100 with `TTFT = 2,344.7 ms` (`2.34 s`) and `ITL = 10.7 ms` (`< 50 ms` SLA).
-
-2. **Fleet size (prefill + decode):** At `seq_len=256, bs=32`, one batch takes `2.345 s` prefill + `128 * 0.01074 s = 1.374 s` decode = **`3.72 s` total** (`32 / 3.72 s = 8.60 QPS/GPU`; ignoring prefill would optimistically overpredict `23.3 QPS/GPU`). Serving `1,000 QPS` therefore requires at least **`~116` active GPUs** (`14.5` 8-GPU nodes). Provisioning **`16`–`18` DGX H100 nodes (`128`–`144` GPUs)** provides queueing headroom and `N+1` node redundancy.
-
-3. **Regional split:** Placing `70%` of capacity in Quebec (`11` of `16` nodes on `20 gCO2/kWh` hydro) and `30%` in US East (`5` of `16` nodes on `US_Avg`) emits **`65.9 tonnes CO2/year`** (`67.0 tonnes/year` at `18` nodes) — over `7x` below the `500 tonnes/year` ceiling while maintaining dual-region availability.
-
-4. **Budget check:** `16` DGX H100 nodes (`128` GPUs) carry an accelerator + energy + maintenance TCO of **`$1.28M/year`** (`$1.44M/year` at `18` nodes), or **`$2.10M/year`** (`$2.36M/year` at `18` nodes) with `infrastructure_multiplier=1.67` for full-system chassis/networking overhead — well under the `$5M` annual budget.
-
-**Compression is an architectural decision, not only an optimization**, because fitting on a single GPU eliminates cross-GPU tensor-parallel synchronization and cuts fleet size in half.
+The single H100 has room for the packed INT4 workload in this example.
+The printed node count assumes that every batch is full. Reserving an
+additional node provides aggregate capacity for a single-node outage
+if traffic can move between sites. Of the tested placements, the split
+with the most nodes in Quebec has the lowest modeled operational emissions.
+Compare the printed totals with the annual budget and emissions limits.
+Operating throughout a whole-region outage would require enough capacity
+in the surviving region to handle the entire request rate.
 
 </details>
 

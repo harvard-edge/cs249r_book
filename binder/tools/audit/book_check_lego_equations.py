@@ -16,6 +16,7 @@ queued ``lego-ok-block`` exception instead.
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from pathlib import Path
@@ -24,146 +25,54 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "mlsysim"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fmt"))
 
-from cell_exec import exec_cell_code, make_exec_namespace  # noqa: E402
+from audit_prose import evaluate_qmd  # noqa: E402
+from cell_exec import qmd_blocks  # noqa: E402
 
 CONTENTS = REPO_ROOT  / "books"
 
-CELL_START = re.compile(r"^```\{python\}")
-CELL_END = re.compile(r"^```\s*$")
-FENCE_START = re.compile(r"^```")
 PY_REF = re.compile(r"`\{python\}\s+([A-Za-z_][\w.]*)`")
-
 REL_TOL = 0.025
-ABS_TOL = 0.05
+_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 
 
-def _exec_python_cells(lines: list[str]) -> dict:
-    """Execute every ``{python}`` cell in order in one shared namespace and return it.
+def _quantity(display: str):
+    """Read a displayed scalar in the chapter's Pint registry, retaining its unit."""
+    from mlsysim.core.units import ureg
+    from visible_text import to_visible
 
-    Exceptions raised by a cell propagate to the caller.
-    """
-    ns = make_exec_namespace()
-    in_cell = False
-    buf: list[str] = []
-    for line in lines:
-        if CELL_START.match(line):
-            in_cell = True
-            buf = []
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            exec_cell_code("\n".join(buf), ns)
-            continue
-        if in_cell:
-            buf.append(line)
-    return ns
-
-
-def _resolve_ref(ref: str, ns: dict) -> str:
-    """Resolve a dotted inline ref against the namespace and return it as a string.
-
-    Raises KeyError or AttributeError when the ref does not resolve.
-    """
-    parts = ref.split(".")
-    obj = ns[parts[0]]
-    for part in parts[1:]:
-        obj = getattr(obj, part)
-    return str(obj)
+    if display.startswith("$") and not display.endswith("$"):
+        display = "\\" + display
+    text = to_visible(display).replace(",", "").strip()
+    # A count written as a multiplication and a scale abbreviation, as in
+    # the dataset-size example. Reject other expressions instead of taking
+    # the first digit from them.
+    product = re.fullmatch(rf"({_NUMBER})\s*×\s*({_NUMBER})\s*([KMB])", text)
+    if product:
+        factor = {"K": 1e3, "M": 1e6, "B": 1e9}[product[3]]
+        return ureg.Quantity(float(product[1]) * float(product[2]) * factor)
+    m = re.fullmatch(rf"(\$?)({_NUMBER})\s*(.*)", text)
+    if not m:
+        raise ValueError(f"not a scalar quantity: {display!r}")
+    currency, number, unit = m.groups()
+    if currency:
+        unit = "USD" + unit
+    elif unit in ("×", "x"):
+        unit = ""
+    unit = re.sub(r"\bFLOP\b", "flop", unit)
+    unit = re.sub(r"\bimages?\b", "count", unit)
+    return ureg.Quantity(float(number), unit or "dimensionless")
 
 
-def _resolve_number(ref: str, ns: dict) -> float | None:
-    """Prefer ``*_value`` attrs; fall back to parsing formatted ``*_str``."""
-    parts = ref.split(".")
-    try:
-        obj = ns[parts[0]]
-        for part in parts[1:-1]:
-            obj = getattr(obj, part)
-        attr = parts[-1]
-        if attr.endswith("_str"):
-            value_attr = attr[:-4] + "_value"
-            if hasattr(obj, value_attr):
-                return float(getattr(obj, value_attr))
-    except (TypeError, ValueError, AttributeError, KeyError):
-        pass
-    return _parse_numeric(_resolve_ref(ref, ns))
-
-
-def _parse_numeric(text: str) -> float | None:
-    """Parse a number from a formatted display string.
-
-    Strips leading tildes, dollar signs, thousands separators, one trailing
-    unit word (ms, GB, hours, tokens, ...), a trailing ``x``, and ``%``, then
-    falls back to the first numeric run. Returns None for empty or
-    ``<MISSING`` values or when no number is found.
-    """
-    s = text.strip()
-    s = re.sub(r"^~+", "", s)
-    s = re.sub(r"^\$|\\?\$", "", s)
-    s = s.replace(",", "")
-    s = re.sub(
-        r"(?i)\s*(?:ms|mw|gb|mb|kb|gib|tib|tb|kwh|mwh|wh|"
-        r"seconds?|secs?|minutes?|mins?|hours?|hrs?|"
-        r"percent|gpus?|qps|flights?|tokens?|images?|nodes?|usd)\s*$",
-        "",
-        s,
-    )
-    s = re.sub(r"(?i)x$", "", s)
-    s = s.rstrip("%").strip()
-    if not s or s.startswith("<MISSING"):
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        m = re.search(r"-?\d[\d,]*\.?\d*", s)
-        if m:
-            try:
-                return float(m.group(0).replace(",", ""))
-            except ValueError:
-                return None
-        return None
-
-
-def _ratio_scale(a_ref: str, b_ref: str, c_ref: str) -> float:
-    """Unit-aware scale for common LEGO patterns (e.g. mJ/ms → mW)."""
-    al, bl, cl = a_ref.lower(), b_ref.lower(), c_ref.lower()
-    if "mj" in al and "ms" in bl and "mw" in cl:
-        return 1000.0
-    if "kwh" in al and ("kg" in bl or "co" in bl) and ("kg" in cl or "emission" in cl):
-        return 1.0
-    return 1.0
-
-
-def _find_div_equations(line: str) -> list[tuple[str, str, str]]:
-    """Return ``(A, B, C)`` ref triples written as ``A / B = C`` on one line.
-
-    Considers each run of three consecutive inline refs and requires a ``/``
-    between the first two and an ``=`` between the last two. Note that the
-    "no ref in between" filter also counts the middle ref ``B``, so every
-    candidate is currently skipped and the result is always empty.
-    """
+def _find_div_equations(line: str):
+    """Find adjacent refs separated by just '/' and '=' in a simple quotient."""
     refs = list(PY_REF.finditer(line))
-    if len(refs) < 3:
-        return []
-    out: list[tuple[str, str, str]] = []
-    for i in range(len(refs) - 2):
-        ma, mb, mc = refs[i], refs[i + 1], refs[i + 2]
-        between = [r for r in refs if ma.end() < r.start() < mc.start()]
-        if between:
+    for a, b, c in zip(refs, refs[1:], refs[2:]):
+        if line[a.end():b.start()].strip() != "/" or line[b.end():c.start()].strip() != "=":
             continue
-        if "/" not in line[ma.end() : mb.start()]:
+        # In 'x + A / B = C' the quotient alone is not the left-hand side.
+        if re.search(r"[+*/×÷−-]\s*$", line[:a.start()]):
             continue
-        if "=" not in line[mb.end() : mc.start()]:
-            continue
-        out.append((ma.group(1), mb.group(1), mc.group(1)))
-    return out
-
-
-def _approx_equal(a: float, b: float) -> bool:
-    """Return True when values differ by at most ``ABS_TOL`` or ``REL_TOL`` of the larger magnitude (floored at 1)."""
-    if a == b:
-        return True
-    scale = max(abs(a), abs(b), 1.0)
-    return abs(a - b) <= max(ABS_TOL, REL_TOL * scale)
+        yield a, b, c
 
 
 def check_file(path: Path) -> list[tuple[int, str, list[str]]]:
@@ -176,78 +85,43 @@ def check_file(path: Path) -> list[tuple[int, str, list[str]]]:
     non-numeric operands, division by zero, and quotients outside tolerance.
     """
     lines = path.read_text(encoding="utf-8").splitlines()
-    # Most chapters contain no A/B=C prose contract. Avoid executing every
-    # notebook cell (and importing unrelated plotting/data dependencies) when
-    # there is nothing for this narrowly scoped check to validate.
-    if not any(_find_div_equations(line) for line in lines):
+    equations = [
+        (n, line, a, b, c)
+        for kind, n, line in qmd_blocks(lines) if kind == "prose" and "<!-- lego-ok" not in line
+        for a, b, c in _find_div_equations(line)
+    ]
+    if not equations:
         return []
     try:
-        ns = _exec_python_cells(lines)
-    except Exception as exc:
+        _, displays = evaluate_qmd(lines)
+    except RuntimeError as exc:
         return [(0, "", [f"cell exec failed: {exc}"])]
 
-    issues: list[tuple[int, str, list[str]]] = []
-    in_python = False
-    in_fence = False
-    for lineno, raw in enumerate(lines, start=1):
-        line = raw.rstrip()
-        if CELL_START.match(line):
-            in_python = True
-            continue
-        if in_python:
-            if CELL_END.match(line):
-                in_python = False
-            continue
-        if FENCE_START.match(line) and not line.startswith("```{python}"):
-            in_fence = not in_fence
-            continue
-        if in_fence or "<!-- lego-ok" in line:
-            continue
+    from mlsysim.core.units import ureg
+    from pint.errors import PintError
 
-        for a_ref, b_ref, c_ref in _find_div_equations(line):
-            try:
-                a_val = _resolve_number(a_ref, ns)
-                b_val = _resolve_number(b_ref, ns)
-                c_val = _resolve_number(c_ref, ns)
-            except (KeyError, AttributeError) as exc:
-                issues.append(
-                    (
-                        lineno,
-                        line.strip()[:120],
-                        [f"unresolved ref in equation: {exc}"],
-                    )
-                )
-                continue
-            if a_val is None or b_val is None or c_val is None:
-                issues.append(
-                    (
-                        lineno,
-                        line.strip()[:120],
-                        [f"non-numeric equation operands ({a_ref}, {b_ref}, {c_ref})"],
-                    )
-                )
-                continue
-            if b_val == 0:
-                issues.append(
-                    (
-                        lineno,
-                        line.strip()[:120],
-                        [f"division by zero in equation ({b_ref})"],
-                    )
-                )
-                continue
-            expected = (a_val / b_val) * _ratio_scale(a_ref, b_ref, c_ref)
-            if not _approx_equal(expected, c_val):
-                issues.append(
-                    (
-                        lineno,
-                        line.strip()[:120],
-                        [
-                            f"equation mismatch: {a_ref}({a_val})/{b_ref}({b_val})"
-                            f"={expected:.4g} ≠ {c_ref}({c_val})"
-                        ],
-                    )
-                )
+    issues = []
+    for n, line, a, b, c in equations:
+        try:
+            left, right, result = (displays[n, ref.start()] for ref in (a, b, c))
+            quotient = _quantity(left) / _quantity(right)
+            target = _quantity(result)
+            # Open formatters can put the physical unit in surrounding prose.
+            if target.units == ureg.dimensionless:
+                tail = line[c.end():]
+                unit = re.match(r"\s+([A-Za-zµμ][\w/⁻¹²³-]*(?:\s+per\s+[A-Za-zµμ][\w/⁻¹²³-]*)?)", tail)
+                if unit and unit[1] not in {"a", "an", "as", "at", "in", "is", "to"}:
+                    try:
+                        target *= _quantity("1 " + unit[1])
+                    except PintError:
+                        # A dimensionless count may be followed by a noun.
+                        # A physical result still has to convert below.
+                        pass
+            expected = quotient.to(target.units).magnitude
+            if not math.isclose(expected, target.magnitude, rel_tol=REL_TOL, abs_tol=1e-12):
+                raise ValueError(f"equation mismatch: {left} / {right} = {result}, expected {expected:.4g} {target.units}")
+        except (KeyError, AttributeError, ValueError, ZeroDivisionError, PintError) as exc:
+            issues.append((n, line.strip()[:120], [str(exc)]))
     return issues
 
 
@@ -267,11 +141,15 @@ def main() -> int:
             p = path if path.is_absolute() else REPO_ROOT / path
             if p.is_dir():
                 expanded.extend(sorted(p.rglob("*.qmd")))
-            elif p.suffix == ".qmd":
+            elif p.is_file() and p.suffix == ".qmd":
                 expanded.append(p)
+            else:
+                parser.error(f"missing QMD file or directory: {path}")
         paths = expanded
     else:
         paths = sorted(CONTENTS.rglob("*.qmd"))
+    if not paths:
+        parser.error("no QMD files to check")
     failures = 0
     total = 0
     for path in paths:
@@ -283,7 +161,7 @@ def main() -> int:
         if not issues:
             continue
         failures += 1
-        print(f"\n{p.relative_to(REPO_ROOT)}")
+        print(f"\n{p.relative_to(REPO_ROOT) if p.is_relative_to(REPO_ROOT) else p}")
         for lineno, snippet, labels in issues:
             uniq = ", ".join(dict.fromkeys(labels))
             loc = f"L{lineno}" if lineno else "exec"

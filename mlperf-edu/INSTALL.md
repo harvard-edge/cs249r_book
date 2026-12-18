@@ -16,7 +16,7 @@ uv run mlperf validate smoke --output-dir submissions/install-smoke
 
 Use this path for development, classrooms, and artifact evaluation. It creates
 an isolated `.venv` and runs the command from the current source tree. Python
-3.10 or newer is required. A GPU is optional.
+3.11 or newer is required. A GPU is optional.
 
 `doctor` checks the environment and registry. The actual smoke preset executes
 and grades the fast benchmark collection. A successful `doctor` alone does not

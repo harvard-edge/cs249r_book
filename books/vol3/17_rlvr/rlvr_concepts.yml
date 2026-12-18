@@ -12,31 +12,47 @@ concept_map:
     - Faithful rollout records
     - Rollout loop sizing
   secondary_concepts:
+    - Policy staleness
     - Entropy collapse
     - Verifier isolation
+    - Repeated-trial verification
+    - Collection vs. release gating
   claims:
-    Sampled reward contrast: RLVR scores sampled rollouts with a programmatic check, so the update learns only what
-      the sampler reaches and the reward distinguishes, and a task the policy never solves gives zero signal.
-    Reward hacking: Once a check is the objective, any trajectory with proxy reward at least the intended solution's
-      but lower true utility gains weight, and cheap exploits usually have high probability.
+    Sampled reward contrast: For binary group-relative training, unresolved assessments leave rewards missing, and an eligible
+      group of all passes or all failures contributes no reward gradient.
+    Reward hacking: A trajectory can earn a high proxy reward despite a poor task outcome, and group-relative training
+      can reinforce its sampled actions when it outscores other attempts in an eligible group.
     Reward as measurement: The false-accept share of rewarded rollouts moves with the policy's current pass rate
       rather than being a fixed verifier property, so reward shaping must preserve the priority of correct outcomes.
     Credit assignment: A terminal reward gives every turn the same reward-to-go, so separating a useful step from
       a faulty one is bought with a critic, more samples, or step-level signals, each at its own cost.
     GRPO coefficients: GRPO replaces the learned critic with G rollouts per task and broadcasts one standardized
       coefficient to every sampled token of a rollout, and its clipping and KL estimator choices change how that
-      signal is weighted.
-    Zero-contrast groups: A group whose rewards all tie carries no reward gradient, occurring with probability p^G
-      + (1-p)^G, so the rollout cost of one informative group is G/C and difficulty targeting toward p near 0.5
-      lowers it.
+      signal is weighted. Per-rollout length normalization weights each token by A_i/N_i, favoring short passes
+      and long failures.
+    Zero-contrast groups: For G > 1 independent rollouts with fixed pass probability p and binary rewards, ties occur with
+      probability p^G + (1-p)^G and give no reward gradient, so targeting p near 0.5 minimizes the mean
+      number of rollouts per informative group.
     Faithful rollout records: Ratios and gradients are valid only on per-invocation records of the delivered prefix
       token IDs, sampled token IDs, and behavior log probabilities under the actual sampling transforms.
-    Rollout loop sizing: Agent RL throughput is set by the rollout loop, not the gradient step, so the serial slot
-      cycle caps capacity and Amdahl's law bounds any single-stage speedup.
+    Rollout loop sizing: When the trainer and verifiers have spare capacity, the rollout cycle limits training throughput.
+      Group barriers make fast slots wait for slow trajectories, and sizing the verifier pool requires
+      accounting for every trial per trajectory.
+    Policy staleness: A rollout’s version lag counts policy updates since sampling, so its age divided by trainer step
+      time only estimates lag and delays before admission can exclude long rollouts and skew the task mix.
     Entropy collapse: Symmetric ratio clipping is asymmetric in probability space, so early successes sharpen the
-      policy until groups converge and contrast vanishes, which outcome statistics can diagnose.
+      policy until groups converge and contrast vanishes, and both length growth and recovery behavior must be
+      diagnosed from perturbed task outcomes under matched budgets rather than generated self-correction text.
     Verifier isolation: Grader isolation placed on the reward path protects the verdict from both the acting policy
       and the candidate code it submits, so a reward reflects executed tests rather than tampering.
+    Repeated-trial verification: For independent verification trials with equal pass probability p, requiring M
+      unanimous passes scales acceptance as p^M, stop-on-first-rejection bounds expected trials, and lone-pass flaky
+      amplification plus Jensen's inequality govern noisy rewards across heterogeneous candidates.
+    Collection vs. release gating: Promoting a policy checkpoint to the internal rollout fleet is separate from
+      production release, and pass@1 gains must be checked against broad-sampling pass@k and repeated-run pass^k.
+  previews:
+    - concept: Amdahl's law
+      owner: 18_multi_agent
   touches:
     - concept: Grader isolation
       owner: 13_evaluation
@@ -99,6 +115,10 @@ concept_map:
       here: applies grader isolation to the reward path
       with: 13_evaluation
       there: owns grader isolation
+    - concept: Zero-contrast groups
+      here: owns zero-contrast gradient waste and G/C rollout budgeting
+      with: 15_trajectory_curation
+      there: owns binomial contrast yield for preference-pair harvesting under Self-selection narrowing
 
   explorer_graph:
     schema_version: 1
@@ -114,8 +134,8 @@ concept_map:
       evidence:
       - chapter: 17_rlvr
         concept: Sampled reward contrast
-        quote: RLVR scores sampled rollouts with a programmatic check, so the update learns only what the sampler
-          reaches and the reward distinguishes, and a task the policy never solves gives zero signal.
+        quote: For binary group-relative training, unresolved assessments leave rewards missing, and an eligible
+          group of all passes or all failures contributes no reward gradient.
       - chapter: 17_rlvr
         concept: Reward as measurement
         quote: The false-accept share of rewarded rollouts moves with the policy's current pass rate rather than
@@ -131,8 +151,8 @@ concept_map:
       evidence:
       - chapter: 17_rlvr
         concept: Reward hacking
-        quote: Once a check is the objective, any trajectory with proxy reward at least the intended solution's
-          but lower true utility gains weight, and cheap exploits usually have high probability.
+        quote: A trajectory can earn a high proxy reward despite a poor task outcome, and group-relative training
+          can reinforce its sampled actions when it outscores other attempts in an eligible group.
       - chapter: 17_rlvr
         concept: Reward as measurement
         quote: The false-accept share of rewarded rollouts moves with the policy's current pass rate rather than
@@ -157,6 +177,13 @@ concept_map:
           pending, or unknown, with no default to pass.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'What does the verifier actually reward when a patch passes every test but introduces a race condition?'
+      links:
+        - relationship: rel.rlvr.verifier
+          section: sec-vol3-rlvr-score-intended-outcome
+          quote: 'can pass every test in `repair_accept_v1` while introducing a race condition on an untested concurrency path'
+          context: 'If the tests omit a concurrent execution path, training can reinforce a patch that fails on that path.'
     concepts:
     - id: vol3.reward
       label: Verifiable reward
@@ -165,13 +192,13 @@ concept_map:
         may incompletely represent the intended task.
       section: sec-vol3-rlvr-score-intended-outcome
     - id: vol3.credit
-      label: Credit assignment
+      label_from: mlsys.credit-assignment
       teaches: Credit assignment
       summary: The learning objective attributes trajectory outcomes to sampled policy actions; prompts
         and tool feedback condition actions without becoming sampled actions.
       section: sec-vol3-rlvr-credit
     - id: vol3.reward-hacking
-      label: Reward hacking
+      label_from: mlsys.reward-hacking
       teaches: Reward hacking
       summary: A policy increases measured reward through gaps in the task proxy or by manipulating its
         measurement mechanism.
@@ -227,19 +254,11 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-rlvr-assessment-workspaces
-        quote: Grading a patch inside the same container where the agent explored leaves the test runner,
-          module imports, and exit codes exposed to the candidate's modifications. To close that path, the
-          controller separates the exploration workspace from the assessment workspace (@tbl-vol3-dual-sandbox-boundaries).
-          When an episode finishes, the controller captures the candidate artifact, binds it to the rollout
-          identifier and base source revision, and admits it only if its diff modifies files the task permits,
-          such as application source rather than tests, grading scripts, or container configuration. The
-          controller then applies that admitted diff to a fresh copy of the declared fixture in a separate
-          assessment workspace. Because the test suite must import or execute the patched application to
-          evaluate it, the candidate remains untrusted even after it crosses into the assessment container.
-          Application code that runs inside the same language interpreter process as the grader can still
-          monkeypatch assertion objects or reporting hooks in memory, and hidden test files mounted read-only
-          inside the candidate's filesystem namespace can still be opened and read by the application at
-          runtime. The assessment harness must therefore keep the authoritative verdict store and protected
-          test definitions outside the process and filesystem scope reachable by the code under test, treating
-          candidate stdout, stderr, and exit codes strictly as telemetry rather than verdicts.
+        quote: As established in the dual-sandbox grader-isolation architecture of @sec-vol3-evaluation-gyms-grader-isolation
+          (@fig-vol3-eval-gym-architecture), the rollout controller keeps the agent's exploration workspace
+          separate from the assessment workspace where rewards are computed. At episode end, the controller
+          admits only permitted source diffs bound to the rollout identifier and base revision, applies them
+          to a fresh fixture copy, and keeps protected test definitions and the verdict store outside the
+          process and filesystem reach of the untrusted candidate code, treating candidate stdout, stderr,
+          and exit codes strictly as telemetry rather than verdicts.
     maps: []

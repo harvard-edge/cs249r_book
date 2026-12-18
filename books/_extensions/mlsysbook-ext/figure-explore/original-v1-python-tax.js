@@ -69,7 +69,7 @@
       },
       {
         label: 'Execute fused region and write output',
-        description: 'From 5 to 9 μs (4 μs blue GPU kernel bar), 1 fused kernel runs all 5 operations in registers/SRAM (keeping x₁–x₄ on-chip) and writes x₅ once, finishing in 9 μs vs. 55 μs.'
+        description: 'From 5 to 9 μs (4 μs blue GPU kernel bar), 1 fused kernel runs all 5 operations in registers/SRAM (keeping x₁–x₄ on-chip) and writes x₅ once, taking 9 μs on the plotted timeline versus 55 μs for eager. The figure omits eager kernel launches and the compiled region’s Python entry cost.'
       }
     ];
 
@@ -189,13 +189,13 @@
         ? (n < 5 ? `dispatch op ${Math.min(5, Math.ceil((i + 1) / 2))} (10 μs)` : '5 dispatches done (50 μs)')
         : (i < 12 ? 'compiled graph ready' : '1 launch done (5 μs)');
       cards.queue.v.textContent = eager
-        ? (i % 2 ? `op ${Math.ceil(i / 2)} queued` : 'empty (waiting on Python)')
+        ? (i % 2 ? `op ${Math.ceil(i / 2)} queued` : n === 5 ? 'empty (sequence complete)' : 'empty (waiting on Python)')
         : (i === 12 ? '1 fused kernel queued' : 'empty');
       cards.device.v.textContent = eager
         ? (n ? `${n} / 5 kernels run (${n} μs)` : 'idle')
         : (i >= 13 ? '5 fused ops run (4 μs)' : 'idle');
       cards.storage.v.textContent = eager
-        ? (n === 0 ? 'x₀ ready in HBM' : n === 5 ? 'x₅ written (5 HBM round-trips)' : `x${n} spilled to HBM`)
+        ? (n === 0 ? 'x₀ ready in HBM' : n === 5 ? 'x₅ written after four intermediate writes and reads' : `x${n} spilled to HBM`)
         : (i >= 13 ? 'x₁–x₄ in SRAM; x₅ written once' : 'x₀ ready in HBM');
     }
 
@@ -213,16 +213,16 @@
       root.dataset.alternative = eager ? 'eager' : 'fused';
       readout.textContent = eager
         ? `Eager state at ${t} μs: ${n} of 5 GPU kernels completed (${i === 0 ? 'awaiting first Python dispatch' : i % 2 ? 'host dispatch complete, kernel ready' : n === 5 ? 'all 55 μs elapsed: 50 μs Python dispatch + 5 μs GPU compute' : 'GPU idle again until next 10 μs Python dispatch'}).`
-        : `Compiled/Fused state at ${t} μs: ${i === 11 ? 'ready to launch fused 5-op kernel' : i === 12 ? 'single 5 μs runtime launch complete' : 'all 5 operations finished at 9 μs (6.1× faster than 55 μs eager)'}.`;
+        : `Compiled/Fused state at ${t} μs: ${i === 11 ? 'ready to launch fused 5-op kernel' : i === 12 ? 'single 5 μs runtime launch complete' : 'all 5 operations finished at 9 μs. The 55-to-9 μs comparison covers the plotted work, excluding eager launches and compiled Python entry'}.`;
     }
 
     return window.MLSysOriginalPlayer.create({
       root,
       outer,
       layout: 'compact',
-      intro: 'Compare 5 eager operations taking 55 μs (10 μs Python dispatch plus 1 μs kernel each) against 1 compiled fused kernel finishing in 9 μs.',
+      intro: 'Compare the host and device work included in two illustrative timelines for the same five operations.',
       title: 'What keeps the next kernel from starting?',
-      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs kernels (4 μs when fused in SRAM). Eager and compiled/fused rows are alternatives for the same five operations.',
+      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs kernels (4 μs when fused in SRAM). Both rows model the same five operations. The eager row omits each kernel launch. The compiled row omits the Python call that enters the fused region.',
       steps,
       render,
       transition: ({ from, to, onFrame }) => {

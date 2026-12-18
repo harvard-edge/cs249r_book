@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createWorker, GROQ_URL} from '../worker.mjs';
+import {createWorker, GROQ_URL, SCOPE_POLICY} from '../worker.mjs';
 
 const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
 const varsSection = config.split(/^\[vars\]\s*$/m)[1]?.split(/^\[/m)[0];
@@ -71,7 +71,7 @@ for (const origin of origins) {
         assert.equal(options.redirect, 'manual');
         assert.equal(options.headers.Authorization, 'Bearer constructed-origin-test-key');
         const body = JSON.parse(options.body);
-        assert.deepEqual(body.messages, payload.messages);
+        assert.deepEqual(body.messages, [{role: 'system', content: SCOPE_POLICY}, ...payload.messages]);
         assert.equal(body.stream, stream);
         return stream
           ? new Response('data: {"choices":[{"delta":{"content":"constructed answer"}}]}\n\ndata: [DONE]\n\n', {headers: {'Content-Type': 'text/event-stream'}})

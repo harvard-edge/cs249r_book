@@ -127,7 +127,7 @@ automate the checklist; until then, apply this contract in review.
 - `./binder/binder check code --scope lego-prose-literals` — walkthrough prose must not hardcode computed operands
 - `./binder/binder check refs --scope inline-python` — chapter exec validation
 - `binder/tools/audit/book_check_registry_sources.py` — legacy alias / constant import gate
-- `mlsysim/tests/test_constants_allowlist.py` — CI lock on `constants.py` surface
+- `mlsysim/tests/registry/test_constants_allowlist.py` — CI lock on `constants.py` surface
 
 ## Audit runbook (last-minute cleanup)
 

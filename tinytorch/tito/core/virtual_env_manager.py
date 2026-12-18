@@ -63,3 +63,49 @@ def get_venv_path() -> Path:
             pass
 
     return Path(DEFAULT_VENV).resolve()
+
+
+def list_kernelspecs():
+    """Registered Jupyter kernels as {name: spec}, from `jupyter kernelspec list --json`.
+
+    Returns None when Jupyter runs but can't list them. Raises FileNotFoundError
+    when Jupyter isn't installed, and ValueError when the listing isn't the
+    expected JSON object. Shared by `tito setup` and `tito system health`
+    so both judge the kernel the same way: by its name, not by "tinytorch"
+    appearing anywhere in a text listing (which also matched directory paths).
+    """
+    import subprocess
+
+    result = subprocess.run(
+        [sys.executable, "-m", "jupyter", "kernelspec", "list", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
+    )
+    if result.returncode != 0:
+        if "No module named jupyter" in result.stderr:
+            raise FileNotFoundError("jupyter is not installed")
+        return None
+    data = json.loads(result.stdout)
+    kernels = data.get("kernelspecs", {}) if isinstance(data, dict) else None
+    if not isinstance(kernels, dict):
+        raise ValueError("unexpected `jupyter kernelspec list --json` output")
+    return kernels
+
+
+def same_interpreter(path_a: str, path_b: str) -> bool:
+    """Do two Python executables belong to the same environment?
+
+    Compares the folders they live in, not the files: a venv's python is a
+    symlink to the base interpreter, so resolving the executable itself would
+    call a kernel on the base Python a match for tito running in the venv.
+    A bare name such as "python3" (common in kernel.json) is looked up on PATH.
+    A path that doesn't exist is never a match: a kernel pointing at a deleted
+    interpreter can't start.
+    """
+    def folder(path: str):
+        if os.sep not in path and (os.altsep is None or os.altsep not in path):
+            path = shutil.which(path) or path
+        exe = Path(path).absolute()
+        return exe.parent.resolve() if exe.is_file() else None
+
+    folder_a = folder(path_a)
+    return folder_a is not None and folder_a == folder(path_b)

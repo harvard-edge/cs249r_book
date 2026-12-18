@@ -6,6 +6,22 @@ error messages.
 """
 
 import math
+from numbers import Integral
+
+
+def validate_count(val, name: str, *, minimum: int = 1):
+    """Require a discrete count, excluding booleans even though they subclass int."""
+    if isinstance(val, bool) or not isinstance(val, Integral):
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {val}")
+    if val < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {val}")
+
+
+def validate_zero_stage(stage: int) -> None:
+    """ZeRO stages are discrete. In particular, True is never a stage choice."""
+    validate_count(stage, "zero_stage", minimum=0)
+    if stage > 3:
+        raise ValueError("zero_stage must be 0, 1, 2, or 3")
 
 
 def _finite_magnitude(val, name: str):

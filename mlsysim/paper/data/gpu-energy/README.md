@@ -91,6 +91,10 @@ pilot measured the 100 ms counter refresh, training steps went from 50 to 150
 (`revision_note` in the plan). After the A100 runs, two descriptive columns were
 added to the analysis, `power_limits_w` and `measured_every_run_pair`. Neither
 changes an estimate, a measurement, or the plan.
+After the four tests were measured, the analysis was changed to stop when raw
+records are missing and never to write or accept a summary with no rows. Its
+output on the committed runs differs only in the script hash that
+`summary.provenance.json` records.
 
 The committed runs came from three launches on 2026-11-12:
 
@@ -246,7 +250,10 @@ changed decision until that study runs.
 Commit the run directory unchanged, then regenerate the summary and commit it.
 The analysis verifies `trials.jsonl` against its manifest, so an edited trial
 excludes the whole run, and so does any other file in the run directory (hidden
-files such as `.DS_Store` are ignored). Each
+files such as `.DS_Store` are ignored). A manifest that lists trials while the
+run's `trials.jsonl` is absent stops the analysis, which then writes nothing.
+The analysis also never writes a summary with no rows, and `--check` never
+accepts one. Each
 run is two files because the paper's timing receipt hashes every `.json` and
 `.csv` under `paper/data`: one file per trial would add about 150 entries per
 run to it. The receipt hashes `manifest.json`, and the manifest hashes

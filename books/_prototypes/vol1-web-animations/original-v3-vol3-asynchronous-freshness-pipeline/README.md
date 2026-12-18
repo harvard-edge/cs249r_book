@@ -1,8 +1,8 @@
-# Which record is still fresh at admission?
+# Can a fresh record still leave its group waiting?
 
 The primary surface clones the verified canonical SVG, retaining the original panels, arrow paths, labels, and measurement geometry. Live identities, work-fill fronts, and lifecycle badges act directly on that surface. The prior generic lane redraw has been replaced. Static artwork, prose, captions, and enrollment are unchanged.
 
-Original panels retained: synchronous four-member reference, asynchronous behavior versions, and one-record admission path. A and C sampled at v0, B at v1; A is checked at v1, B at v3, and C at v4. Declared maximum lag = 2 updates. This is a per-record check, not complete group eligibility.
+Panel (a) supplies the synchronous reference. In panel (b), A and C have behavior version v0 and B has v1. The lag limit is two updates. Panel (c) groups records that pass the lag check and requires resolved rewards for every planned member. The verdicts are illustrative.
 
 Toy version differences are computed from declared integers. Verification can pass, fail, or be unavailable; a resolved failed reward is not infrastructure failure. Per-record freshness cannot replace planned-cohort closure. Update-count lag does not bound parameter-space drift.
 

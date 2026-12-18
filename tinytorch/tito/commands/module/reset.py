@@ -8,8 +8,6 @@ Simple reset functionality:
 
 import json
 from argparse import ArgumentParser, Namespace
-from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 from rich.panel import Panel
@@ -17,7 +15,11 @@ from rich.table import Table
 
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
-from ...core.modules import get_module_mapping, normalize_module_number
+from ...core.modules import (
+    back_up_student_notebook, curriculum_mapping, get_module_mapping, normalize_module_number,
+    restore_sources_hint,
+)
+from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
 
 class ModuleResetCommand(BaseCommand):
@@ -104,12 +106,12 @@ class ModuleResetCommand(BaseCommand):
     def _reset_single_module(self, module_number: str, exercise: bool = False) -> int:
         """Reset a single module by recreating notebook from src/."""
         console = self.console
-        module_mapping = get_module_mapping()
+        module_mapping = curriculum_mapping()  # a missing src/ folder is reported below, by name
 
         normalized = normalize_module_number(module_number)
         if normalized not in module_mapping:
             console.print(f"[red]Invalid module number: {module_number}[/red]")
-            console.print(f"Available modules: 01-{max(module_mapping.keys())}")
+            console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 
         module_name = module_mapping[normalized]
@@ -123,17 +125,25 @@ class ModuleResetCommand(BaseCommand):
         console.print()
         console.print(f"[cyan]Resetting module {normalized}: {module_name}[/cyan]")
         console.print()
+        backed_up, backup = back_up_student_notebook(self.config.project_root, module_name, console,
+                                                     unchanged="nothing was reset")
+        if not backed_up:
+            return 1
 
-        # Convert src/ to notebook in modules/
+        # Convert src/ to notebook in modules/ (the backup above is the only one)
         tier = "student" if exercise else None
         success = convert_py_to_notebook(
             src_path, self.venv_path, console,
-            release_tier=tier, project_root=self.config.project_root,
+            release_tier=tier, project_root=self.config.project_root, caller_backup=backup,
         )
 
         if success:
             # Update progress tracking (remove from completed)
-            self._update_progress_tracking(normalized, module_name)
+            if not self._update_progress_tracking(normalized, module_name):
+                console.print(f"[red]❌ Module {normalized}'s notebook was recreated, but its progress "
+                              "record could not be updated.[/red]")
+                console.print("💡 Check that you can write to the .tito/ folder, then run this again.")
+                return 1
 
             console.print()
             console.print(
@@ -155,7 +165,7 @@ class ModuleResetCommand(BaseCommand):
     def _reset_all_modules(self, exercise: bool = False) -> int:
         """Reset all modules to pristine state."""
         console = self.console
-        module_mapping = get_module_mapping()
+        modules = list(curriculum_mapping().values())
         tier = "student" if exercise else None
 
         console.print()
@@ -163,7 +173,7 @@ class ModuleResetCommand(BaseCommand):
             Panel(
                 f"[bold red]⚠️  RESET ALL MODULES[/bold red]\n\n"
                 f"This will:\n"
-                f"  • Reset ALL {len(module_mapping)} modules to pristine state\n"
+                f"  • Reset ALL {len(modules)} modules to pristine state\n"
                 f"  • Clear all progress tracking\n"
                 f"  • Recreate all notebooks from source\n\n"
                 f"[dim]This is like a fresh install.[/dim]",
@@ -172,20 +182,34 @@ class ModuleResetCommand(BaseCommand):
             )
         )
 
+        # Every module's source must be there: resetting the rest and clearing
+        # progress would leave a module recorded nowhere but still edited.
+        missing = [name for name in modules if not (self.config.project_root / "src" / name).is_dir()]
+        if missing:
+            console.print(f"[red]❌ Module sources are missing ({', '.join('src/' + m for m in missing)}); "
+                          "nothing was reset.[/red]")
+            console.print(f"💡 Restore them: {restore_sources_hint(missing)}, then run this again.")
+            return 1
+
+        # Back up every notebook before touching any: a failed copy stops the
+        # reset with nothing changed (only harmless extra backups).
+        backups = {}
+        for module_name in modules:
+            backed_up, backups[module_name] = back_up_student_notebook(
+                self.config.project_root, module_name, console, unchanged="nothing was reset")
+            if not backed_up:
+                return 1
+
         reset_count = 0
         failed_modules = []
 
-        for module_num, module_name in sorted(module_mapping.items()):
+        for module_name in modules:
             console.print(f"[cyan]Resetting {module_name}...[/cyan]")
-
             src_path = self.config.project_root / "src" / module_name
-            if not src_path.exists():
-                console.print(f"[yellow]  ⚠ Source not found, skipping[/yellow]")
-                continue
-
             success = convert_py_to_notebook(
                 src_path, self.venv_path, console,
                 release_tier=tier, project_root=self.config.project_root,
+                caller_backup=backups[module_name],
             )
             if success:
                 console.print(f"[green]  ✓ {module_name} reset[/green]")
@@ -194,91 +218,71 @@ class ModuleResetCommand(BaseCommand):
                 console.print(f"[red]  ✗ {module_name} failed[/red]")
                 failed_modules.append(module_name)
 
-        # Reset progress tracking
-        console.print()
-        console.print("[cyan]Clearing progress tracking...[/cyan]")
-        self._clear_all_progress()
-        console.print("[green]  ✓ Progress cleared[/green]")
-
-        # Summary
         console.print()
         if failed_modules:
+            # Progress is kept: it still describes the modules that were not reset.
             console.print(
                 Panel(
-                    f"[yellow]⚠ Partial reset complete[/yellow]\n\n"
+                    f"[yellow]⚠ Partial reset: your progress was not cleared[/yellow]\n\n"
                     f"Reset: {reset_count} modules\n"
                     f"Failed: {len(failed_modules)} modules\n\n"
-                    f"[dim]Failed: {', '.join(failed_modules)}[/dim]",
+                    f"[dim]Failed: {', '.join(failed_modules)}[/dim]\n"
+                    f"Fix the error above, then run tito module reset --all again.",
                     title="Reset Complete (with errors)",
                     border_style="yellow",
                 )
             )
             return 1
-        else:
-            console.print(
-                Panel(
-                    f"[bold green]✅ All {reset_count} modules reset![/bold green]\n\n"
-                    f"You now have a fresh TinyTorch install.\n\n"
-                    f"[bold]Next steps:[/bold]\n"
-                    f"  • [dim]tito module start 01[/dim] - Begin your journey\n"
-                    f"  • [dim]tito module status[/dim] - Check status",
-                    title="Fresh Install State",
-                    border_style="green",
-                )
+
+        console.print("[cyan]Clearing progress tracking...[/cyan]")
+        if not self._clear_all_progress():
+            console.print("[red]  ✗ Could not clear progress; check that you can write to .tito/[/red]")
+            return 1
+        console.print("[green]  ✓ Progress cleared[/green]")
+        console.print()
+        console.print(
+            Panel(
+                f"[bold green]✅ All {reset_count} modules reset![/bold green]\n\n"
+                f"You now have a fresh TinyTorch install.\n\n"
+                f"[bold]Next steps:[/bold]\n"
+                f"  • [dim]tito module start 01[/dim] - Begin your journey\n"
+                f"  • [dim]tito module status[/dim] - Check status",
+                title="Fresh Install State",
+                border_style="green",
             )
-            return 0
+        )
+        return 0
 
-    def _update_progress_tracking(self, module_number: str, module_name: str) -> None:
-        """Remove module from completed progress in .tito/progress.json."""
-        console = self.console
+    def _update_progress_tracking(self, module_number: str, module_name: str) -> bool:
+        """Remove the module from the started and completed lists. False if the record wasn't updated."""
+        root = self.config.project_root
+        record, problem = read_progress(root)
+        if problem:  # don't overwrite a record we could not read
+            self.console.print(f"[yellow]⚠️  {problem}[/yellow]")
+            return False
+        mid = module_id(module_number)
+        for key in ("started_modules", "completed_modules"):
+            record[key] = [m for m in record[key] if m != mid]
+        for key in ("last_worked", "last_completed"):  # else resume/next step point at it
+            if record.get(key) == mid:
+                record[key] = None
+        return save_progress(root, record, self.console)
 
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-        progress_file = tito_dir / "progress.json"
-
-        if progress_file.exists():
-            try:
-                with open(progress_file, "r", encoding='utf-8') as f:
-                    progress = json.load(f)
-
-                # Remove from completed and started modules
-                if "completed_modules" in progress:
-                    if module_number in progress["completed_modules"]:
-                        progress["completed_modules"].remove(module_number)
-
-                if "started_modules" in progress:
-                    if module_number in progress["started_modules"]:
-                        progress["started_modules"].remove(module_number)
-
-                progress["last_updated"] = datetime.now().isoformat()
-
-                with open(progress_file, "w", encoding='utf-8') as f:
-                    json.dump(progress, f, indent=2)
-            except Exception as e:
-                console.print(f"[dim]Could not update progress: {e}[/dim]")
-
-    def _clear_all_progress(self) -> None:
-        """Clear all progress tracking in .tito/ directory."""
-        tito_dir = self.config.project_root / ".tito"
-        tito_dir.mkdir(parents=True, exist_ok=True)
-
-        # Reset .tito/progress.json
-        progress_file = tito_dir / "progress.json"
-        progress_file.write_text(json.dumps({
-            "version": "1.0",
-            "started_modules": [],
-            "completed_modules": [],
-            "last_worked": None,
-            "last_updated": datetime.now().isoformat()
-        }, indent=2), encoding='utf-8')
-
-        # Reset milestones
-        milestones_file = tito_dir / "milestones.json"
-        milestones_file.write_text(json.dumps({
-            "version": "1.0",
-            "completed_milestones": [],
-            "completion_dates": {}
-        }, indent=2), encoding='utf-8')
+    def _clear_all_progress(self) -> bool:
+        """Empty the progress record and the milestone ledger. False if either couldn't be written."""
+        root = self.config.project_root
+        if not save_progress(root, empty_progress(), self.console):
+            return False
+        try:
+            (root / ".tito" / "milestones.json").write_text(json.dumps({
+                "version": "1.0",
+                "completed_milestones": [],
+                "completion_dates": {}
+            }, indent=2), encoding='utf-8')
+        except OSError as e:
+            self.console.print(f"[red]❌ Could not reset .tito/milestones.json: {e}[/red]")
+            return False
+        return True
 
     def run(self, args: Namespace) -> int:
         """Execute the reset command."""
@@ -288,7 +292,8 @@ class ModuleResetCommand(BaseCommand):
         # Handle --all (reset all modules)
         if getattr(args, 'all', False):
             if not args.force:
-                if not self._confirm_reset("This will reset ALL modules and clear all progress."):
+                if not self._confirm_reset("This will reset ALL modules and clear all progress.\n"
+                                       "Each current notebook is kept as a backup next to it."):
                     console.print("[cyan]Reset cancelled.[/cyan]")
                     return 0
             return self._reset_all_modules(exercise=exercise)
@@ -302,19 +307,20 @@ class ModuleResetCommand(BaseCommand):
                 return 0
 
         # Validate module
-        module_mapping = get_module_mapping()
+        module_mapping = curriculum_mapping()
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
             console.print(f"[red]Invalid module number: {module_number}[/red]")
-            console.print(f"Available modules: 01-{max(module_mapping.keys())}")
+            console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 
         module_name = module_mapping[normalized]
 
         # Confirm reset
         if not args.force:
-            if not self._confirm_reset(f"This will reset module {normalized} ({module_name}) to its pristine state."):
+            if not self._confirm_reset(f"This will reset module {normalized} ({module_name}) to its pristine state.\n"
+                                       "Your current notebook is kept as a backup next to it."):
                 console.print("[cyan]Reset cancelled.[/cyan]")
                 return 0
 

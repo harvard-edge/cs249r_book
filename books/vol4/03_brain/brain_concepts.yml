@@ -16,26 +16,26 @@ concept_map:
     - Proposal payload
     - KV cache footprint
     - Softmax illusion
+    - Perceptual chattering
+    - Classical wall
   claims:
     Memory-wall renewal ceiling: At batch size 1 a proposer streams every weight once per fresh evaluation, so its
       renewal rate is bounded by sustained bandwidth over weight bytes (14 GB at 142.8 GB/s is 98 ms per sweep,
       about 10 Hz before vision or decoding).
-    Prefill-decode split: One evaluation's prefill reuses each fetched weight across every input token and binds
-      on arithmetic, while each later decode token rereads all weights and binds on bandwidth, so the two halves
-      answer to different hardware limits.
+    Prefill-decode split: In the intent model, enough observation tokens reuse each weight to make prefill compute-bound,
+      while batch-one decode is bandwidth-bound. Short observations can make prefill bandwidth-bound too.
     Quantized model is a new model: Weight-only quantization shortens the bandwidth-bound decode but not the compute-bound
       prefill, and a quantized checkpoint is a different model whose evaluation evidence must be renewed.
-    Chunking is a supply lever: Predicting H setpoints per evaluation divides weight traffic per supplied setpoint
-      by H, but it leaves reaction latency at one renewal period plus one inference, so chunking supplies setpoints
-      without refreshing them.
+    Chunking is a supply lever: Predicting H setpoints per evaluation reduces weight traffic per executed setpoint by up to a factor
+      of H when the entire chunk executes. With on-time inference and no added admission delay, replacement
+      takes one renewal period plus one inference.
     Two-speed brain: Because a large backbone's prefill alone exceeds the chunk renewal period, the machine renews
       motion with a small fast chunk policy beneath a slow intent model rather than waiting for the large model.
     Evidence horizon: Every setpoint in a chunk descends from one capture, so a chunk is valid only while extrapolated
       target drift stays inside the tolerance margin (about 219 ms for the tracked mug against a 60 ms untracked
       deadline), and supply and validity are separate budgets.
-    Checkable proposer interface: The permission path can refuse only claims it can compare with its own evidence,
-      so an interface that passes a latent vector or a language subtask cannot be grounded or aged, while a geometric
-      payload can.
+    Checkable proposer interface: A geometric target supports an independent position check against depth and keep-out geometry and
+      an age check from capture time. A timestamp on a text goal alone supplies no position to check.
     On-time wrong proposals: A smooth, in-limit chunk that meets its deadline can still target a nonexistent affordance
       or carry near-unity confidence far out of distribution, and the proposer cannot report either failure.
     Temporal ensembling and real-time chunking: Exponentially weighted ensembling smooths chunk seams but can blend
@@ -43,10 +43,15 @@ concept_map:
       and conditions the next chunk on it.
     Proposal payload: A proposal carries its capture times, frame, and geometric content so the permission path
       can date it and check it against its own evidence.
-    KV cache footprint: The key-value cache costs 2*L*d*S*bytes per token of context, so single-observation action
-      models carry none and a long history buys memory traffic, not freshness.
-    Softmax illusion: Softmax scores sum to one by construction and saturate far out of distribution, so a confidence
-      score is not calibrated evidence until it is calibrated against held-out outcomes.
+    KV cache footprint: Standard multi-head attention needs 2*L*d*S*bytes for cached keys and values across S tokens, and
+      the deployed single-frame intent model retains no cache between evaluations.
+    Softmax illusion: Softmax scores can approach certainty far outside the training distribution, so using them as confidence
+      estimates requires checking calibration under deployment conditions.
+    Perceptual chattering: A label that flips near a class boundary must not reset the planner's track or trajectory;
+      debouncing over N frames, recursive filtering, and rate and jerk limits suppress it, and debouncing charges
+      N frames to observation age.
+    Classical wall: Hand-authored kinematics and state machines break down on unmodeled open-world variability, so
+      learned models assume open-world proposal while deterministic loops retain actuation permission.
   previews:
     - concept: Rate tiers from time constants
       owner: 04_nervous
@@ -55,6 +60,8 @@ concept_map:
     - concept: Chunk lease
       owner: 04_nervous
     - concept: Sole-writer actuation authority
+      owner: 04_nervous
+    - concept: Handoff record and event timing
       owner: 04_nervous
     - concept: Endogenous covariate shift
       owner: 05_data
@@ -136,9 +143,9 @@ concept_map:
           10 Hz before vision or decoding).
       - chapter: 03_brain
         concept: Prefill-decode split
-        quote: One evaluation's prefill reuses each fetched weight across every input token and binds on arithmetic,
-          while each later decode token rereads all weights and binds on bandwidth, so the two halves answer
-          to different hardware limits.
+        quote: In the intent model, enough observation tokens reuse each weight to make prefill compute-bound,
+          while batch-one decode is bandwidth-bound. Short observations can make prefill bandwidth-bound
+          too.
     - source: Quantized model is a new model
       predicate: can raise the bandwidth-limited ceiling in
       target:
@@ -170,14 +177,13 @@ concept_map:
       evidence:
       - chapter: 03_brain
         concept: Chunking is a supply lever
-        quote: Predicting H setpoints per evaluation divides weight traffic per supplied setpoint by H, but it
-          leaves reaction latency at one renewal period plus one inference, so chunking supplies setpoints without
-          refreshing them.
+        quote: Predicting H setpoints per evaluation reduces weight traffic per executed setpoint by up to
+          a factor of H when the entire chunk executes. With on-time inference and no added admission delay,
+          replacement takes one renewal period plus one inference.
       - chapter: 11_planning
         concept: Replacement latency and handoff tail
-        quote: Replacement latency runs from capture to MCU admission (about 115 ms against a 50 ms renewal and
-          a 60 ms lease), so renewal is sustainable only by overlapping requests and every record must carry
-          its own handoff tail.
+        quote: Replacement latency runs from capture to admission, while the lease limits the gap
+          between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
     - source: Prefill-decode split
       predicate: contributes inference time to
       target:
@@ -189,16 +195,22 @@ concept_map:
       evidence:
       - chapter: 03_brain
         concept: Prefill-decode split
-        quote: One evaluation's prefill reuses each fetched weight across every input token and binds on arithmetic,
-          while each later decode token rereads all weights and binds on bandwidth, so the two halves answer
-          to different hardware limits.
+        quote: In the intent model, enough observation tokens reuse each weight to make prefill compute-bound,
+          while batch-one decode is bandwidth-bound. Short observations can make prefill bandwidth-bound
+          too.
       - chapter: 11_planning
         concept: Replacement latency and handoff tail
-        quote: Replacement latency runs from capture to MCU admission (about 115 ms against a 50 ms renewal and
-          a 60 ms lease), so renewal is sustainable only by overlapping requests and every record must carry
-          its own handoff tail.
+        quote: Replacement latency runs from capture to admission, while the lease limits the gap
+          between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why add a fast policy instead of asking one slow model to predict a longer sequence of waypoints?'
+      links:
+        - relationship: rel.dual-rate-hierarchical-policy.action-chunking
+          section: sec-brain-embodied
+          quote: 'Because no single large model on the onboard processor renews fast enough to supply the arm directly, a smaller fast policy must emit multi-step chunks.'
+          context: 'The slow model names the target. A fast policy renews short chunks from fresh observations. A longer chunk alone still relies on the original image.'
     concepts:
     - id: vol4.inference.bandwidth
       label: Weight bandwidth

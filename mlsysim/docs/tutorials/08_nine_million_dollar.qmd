@@ -1,344 +1,137 @@
 ---
-title: "The $9M Question"
-subtitle: "Chain-of-thought reasoning multiplies the serving bill, turning an algorithm choice into a capital decision."
-description: "Use InferenceScalingModel and EconomicsModel to quantify how chain-of-thought reasoning multiplies per-query latency, GPU fleet size, and annual infrastructure cost."
+title: "The Cost of Longer Answers"
+subtitle: "From an output-token budget to the number and cost of serving replicas."
+description: "Estimate how output length changes per-request service time, replica count, and annual accelerator costs for models that fit on one H100."
 categories: ["ops", "intermediate"]
 ---
 
-```{python}
-#| echo: false
-#| output: false
-import mlsysim  # installed via `pip install mlsysim` (see workflow)
-from mlsysim import Models, Hardware
-from mlsysim.solvers import ServingModel, InferenceScalingModel, EconomicsModel
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
-from mlsysim.core.units import Q_
+Suppose a service gives each request a larger budget for generated tokens. At the same arrival rate, how many additional GPUs would it need? Start with a model that fits on one accelerator, estimate the time it spends on each request, then buy enough whole nodes to host the replicas. The exercise holds the request mix fixed. Answer quality would require a separate evaluation.
 
-Engine = mlsysim.Engine
+The [two-phase serving tutorial](02_two_phases.qmd) introduces time to first token (TTFT) and inter-token latency (ITL). The [KV-cache tutorial](03_kv_cache.qmd) explains how context length affects memory use.
 
-_model = Models.Language.GPT4
-_cheap_model = Models.Language.Llama3_70B
-_hw = Hardware.Cloud.H100
-_seq_len = 2048
-_target_qps = 100
-_K_values = [1, 4, 8, 16]
+## One model replica on one GPU
 
-_params_b = _model.parameters.to("Bparam").magnitude
-_cheap_params_b = _cheap_model.parameters.to("Bparam").magnitude
-
-_serving = ServingModel()
-_base_serv = _serving.solve(
-    model=_model, hardware=_hw, seq_len=_seq_len, batch_size=1, precision="fp16"
-)
-
-_cot_solver = InferenceScalingModel()
-_econ = EconomicsModel()
-
-_cot_results = {}
-_fleet_results = {}
-_fleet_objects = {}
-for _K in _K_values:
-    _r = _cot_solver.solve(
-        model=_model, hardware=_hw, reasoning_steps=_K, context_length=_seq_len, precision="fp16"
-    )
-    _cot_results[_K] = _r
-    _qt_s = _r.total_reasoning_time.to("s").magnitude
-    _qps_per_gpu = 1.0 / _qt_s if _qt_s > 0 else 0.0
-    _gpus_needed = int(_target_qps / _qps_per_gpu) + 1
-    _fl = Fleet(
-        name=f"K={_K} Serving",
-        node=Node(
-            name="H100 Node",
-            accelerator=_hw,
-            accelerators_per_node=8,
-            intra_node_bw=Q_("900 GB/s"),
-        ),
-        count=max((_gpus_needed + 7) // 8, 1),
-        fabric=NetworkFabric(
-            name="IB NDR",
-            bandwidth=Q_("400 Gbps").to("GB/s"),
-        ),
-    )
-    _fleet_objects[_K] = _fl
-    _fleet_results[_K] = _econ.solve(fleet=_fl, duration_days=365)
-
-_tokens_per_step = _cot_results[1].tokens_generated
-_mult_k4 = (_cot_results[4].total_reasoning_time / _cot_results[1].total_reasoning_time).to("dimensionless").magnitude
-_mult_k8 = (_cot_results[8].total_reasoning_time / _cot_results[1].total_reasoning_time).to("dimensionless").magnitude
-_mult_k16 = (_cot_results[16].total_reasoning_time / _cot_results[1].total_reasoning_time).to("dimensionless").magnitude
-
-_r_cheap = _cot_solver.solve(
-    model=_cheap_model, hardware=_hw, reasoning_steps=1, context_length=_seq_len, precision="fp16"
-)
-_qt_blended = (
-    0.70 * _r_cheap.total_reasoning_time.to("s").magnitude
-    + 0.30 * _cot_results[8].total_reasoning_time.to("s").magnitude
-)
-_qps_blended = 1.0 / _qt_blended if _qt_blended > 0 else 0.0
-_gpus_blended = int(_target_qps / _qps_blended) + 1
-_fleet_routed = Fleet(
-    name="Routed Serving",
-    node=Node(name="H100", accelerator=_hw, accelerators_per_node=8, intra_node_bw=Q_("900 GB/s")),
-    count=max((_gpus_blended + 7) // 8, 1),
-    fabric=NetworkFabric(name="IB", bandwidth=Q_("400 Gbps").to("GB/s")),
-)
-_tco_routed = _econ.solve(fleet=_fleet_routed, duration_days=365)
-_savings = _fleet_results[8].tco_usd - _tco_routed.tco_usd
-_pct_savings = (_savings / _fleet_results[8].tco_usd * 100.0) if _fleet_results[8].tco_usd > 0 else 0.0
-```
-
-## The Question
-
-A team wants to add chain-of-thought (CoT) reasoning to its production serving
-pipeline. The accuracy improvement is clear: $K=8$ reasoning steps (`{python} _cot_results[8].tokens_generated` reasoning tokens vs. `{python} _cot_results[1].tokens_generated` tokens at $K=1$) measurably improve
-answer quality on hard queries. The open matter is what $K=8$ *costs*, measured not in
-tokens but in dollars, GPUs, and annual infrastructure budget. Is this an algorithm
-decision or a capital expenditure decision?
-
-::: {.callout-note}
-## Prerequisites
-Complete [Tutorial 2: Two Phases, One Request](02_two_phases.qmd) and
-[Tutorial 3: The KV Cache Wall](03_kv_cache.qmd). This tutorial assumes familiarity with
-TTFT, ITL, and the two-phase serving model.
-:::
-
-::: {.callout-note}
-## Learning Objectives
-
-- **Calculate** per-query latency and energy cost across reasoning depths $K=1$ to $K=16$
-- **Compose** `InferenceScalingModel` with `EconomicsModel` for annualized fleet cost
-- **Quantify** the cost multiplier of $K=8$ reasoning at `{python} _target_qps` QPS fleet scale
-- **Evaluate** a routing strategy that sends easy queries to a smaller model and hard queries to an expensive reasoning model
-:::
-
-::: {.callout-tip}
-## Background: Inference-Time Compute Scaling
-
-Standard LLM inference generates one answer directly: prefill the prompt (TTFT), then
-decode tokens one at a time (ITL). Chain-of-thought reasoning changes this: the model
-generates $K$ intermediate "thinking" steps, each producing `{python} _tokens_per_step` tokens, before
-the final answer. The cost model becomes:
-
-$$T_{\text{reason}} = \text{TTFT} + K \times T_{\text{step}}$$
-
-where $T_{\text{step}} = \text{tokens\_per\_step} \times \text{ITL}$. Each step is
-memory-bound (decoding), so the cost scales linearly with $K$ at the *decode* rate,
-which belongs to the memory-bandwidth-limited phase. A seemingly algorithmic choice (add more
-reasoning) translates directly into GPU-hours and dollars.
-:::
-
----
-
-## 1. Setup
-
-```python
-import mlsysim
-from mlsysim import Engine
-```
-
----
-
-## 2. Baseline Serving: Single-Query Cost
-
-The baseline is `{python} _model.name` (`{python} f"{_params_b:,.0f}B"` parameters) served on `{python} _hw.name` at context length `{python} _seq_len` with no multi-step reasoning. It gives
-the per-query TTFT and ITL that everything else builds on.
+Use the accelerator inside the registered DGX H100 node throughout. A node hosts multiple independent replicas. Each replica runs one request at a time, with no tensor parallelism or shared batch.
 
 ```{python}
-from mlsysim import Models, Hardware
-from mlsysim.solvers import ServingModel
-from mlsysim.show import table, info
+from math import ceil
 
-model = Models.Language.GPT4
-hardware = Hardware.Cloud.H100
+from mlsysim import Models, Systems
+from mlsysim.show import table
+from mlsysim.solvers import EconomicsModel, InferenceScalingModel, ServingModel
+from mlsysim.systems.types import Fleet
 
+node = Systems.Nodes.DGX_H100
+hardware = node.accelerator
+model = Models.Language.Llama2_13B
+prompt_tokens = 2048
+precision = "fp16"
+compute_efficiency = 0.5
 serving = ServingModel()
-baseline = serving.solve(
-    model=model, hardware=hardware,
-    seq_len=2048, batch_size=1, precision="fp16"
-)
+reasoning = InferenceScalingModel()
 
-info("Baseline Serving",
-     Model=f"{model.name} ({model.parameters.to('Bparam').magnitude:.0f}B params)",
-     Hardware=hardware.name,
-     TTFT=baseline.ttft.to('ms'),
-     ITL=baseline.itl.to('ms'),
-     Memory_Used=f"{baseline.memory_utilization:.0%}",
-     Feasible=f"{baseline.feasible}")
-```
-
-For `{python} _model.name` on `{python} _hw.name`, prefill TTFT is `{python} f"{_base_serv.ttft.to('ms').magnitude:,.1f} ms"` and per-token decode ITL is `{python} f"{_base_serv.itl.to('ms').magnitude:,.1f} ms"` (`Feasible: False` confirms that `{python} f"{_params_b:,.0f}B"` FP16 weights exceed a single `{python} _hw.name` and must be sharded across multi-GPU nodes in Section 4; here `ServingModel` gives the ideal per-GPU HBM bandwidth lower bound before sharding communication). Every
-reasoning step generates `{python} _tokens_per_step` tokens at this decode rate (`{python} f"{_cot_results[1].time_per_step.to('ms').magnitude:,.1f} ms"` per step), so the latency and energy costs accumulate in decode.
-
----
-
-## 3. CoT Sweep: K=1 to K=16
-
-The next cell sweeps reasoning depth $K \in \{1, 4, 8, 16\}$ with the `InferenceScalingModel`. Each step
-generates `{python} _tokens_per_step` tokens of intermediate reasoning, and the cost multiplier grows with $K$.
-
-```{python}
-from mlsysim.solvers import InferenceScalingModel
-
-cot_solver = InferenceScalingModel()
-K_values = [1, 4, 8, 16]
-
-baseline_time = None
-results = {}
-rows = []
-
-for K in K_values:
-    result = cot_solver.solve(
-        model=model, hardware=hardware,
-        reasoning_steps=K, context_length=2048, precision="fp16"
+def request_estimate(workload, steps):
+    estimate = reasoning.solve(
+        model=workload, hardware=hardware, reasoning_steps=steps,
+        context_length=prompt_tokens, precision=precision, efficiency=compute_efficiency,
     )
-    total_ms = result.total_reasoning_time.to("ms").magnitude
-    energy_j = result.energy_per_query.to("J").magnitude
-
-    if baseline_time is None:
-        baseline_time = total_ms
-
-    multiplier = total_ms / baseline_time
-    results[K] = result
-
-    rows.append([K, f"{total_ms:.1f}ms", result.tokens_generated, f"{energy_j:.1f} J", f"{multiplier:.1f}x"])
-
-table(["K", "Total Time", "Tokens", "Energy (J)", "Multiplier"], rows)
-```
-
-Going from $K=1$ (`{python} _cot_results[1].tokens_generated` tokens, `{python} f"{_cot_results[1].total_reasoning_time.to('ms').magnitude:,.1f} ms"`, `{python} f"{_cot_results[1].energy_per_query.to('J').magnitude:,.1f} J"`) to $K=8$ (`{python} _cot_results[8].tokens_generated` tokens, `{python} f"{_cot_results[8].total_reasoning_time.to('ms').magnitude:,.1f} ms"`, `{python} f"{_cot_results[8].energy_per_query.to('J').magnitude:,.1f} J"`) multiplies per-query time and energy by **`{python} f"{_mult_k8:.1f}×"`** (and by **`{python} f"{_mult_k16:.1f}×"`** at $K=16$ with `{python} _cot_results[16].tokens_generated` tokens). The multiplier is slightly below $K$ because
-each query pays one fixed TTFT (`{python} f"{_base_serv.ttft.to('ms').magnitude:,.1f} ms"`) plus $K$ decode steps (`{python} f"{_cot_results[1].time_per_step.to('ms').magnitude:,.1f} ms"` per step).
-
----
-
-## 4. Annualized Fleet Cost
-
-Per-query cost explains the mechanism, while fleet-level cost drives the budget. The
-cell below computes the annual infrastructure cost of serving `{python} _target_qps` queries per second
-across $K=1$, $K=4$, $K=8$, and $K=16$.
-
-```{python}
-from mlsysim.solvers import EconomicsModel
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
-from mlsysim.core.units import Q_
-
-econ = EconomicsModel()
-target_qps = 100
-
-fleet_results = {}
-fleet_objects = {}
-rows = []
-for K in K_values:
-    r = results[K]
-    qt_s = r.total_reasoning_time.to("s").magnitude
-
-    # Each GPU serves one query at a time (batch_size=1)
-    qps_per_gpu = 1.0 / qt_s if qt_s > 0 else 0
-    gpus_needed = int(target_qps / qps_per_gpu) + 1
-
-    # Build fleet: 8 GPUs per node
-    fleet = Fleet(
-        name=f"K={K} Serving",
-        node=Node(
-            name="H100 Node",
-            accelerator=hardware,
-            accelerators_per_node=8,
-            intra_node_bw=Q_("900 GB/s"),
-        ),
-        count=max((gpus_needed + 7) // 8, 1),
-        fabric=NetworkFabric(
-            name="IB NDR",
-            bandwidth=Q_("400 Gbps").to("GB/s"),
-        )
+    # Check memory for the full request, including its generated tokens.
+    final_state = serving.solve(
+        model=workload, hardware=hardware, seq_len=prompt_tokens + estimate.tokens_generated,
+        batch_size=1, precision=precision, efficiency=compute_efficiency,
     )
+    if not estimate.feasible or not final_state.feasible:
+        raise ValueError(f"{workload.name} exceeds modeled memory on {hardware.name}")
+    return estimate
 
-    tco = econ.solve(fleet=fleet, duration_days=365)
-    fleet_results[K] = tco
-    fleet_objects[K] = fleet
-
-    rows.append([K, f"{qt_s * 1000:.1f}ms", f"{qps_per_gpu:.2f}", fleet.total_accelerators, f"${tco.tco_usd:,.0f}"])
-
-table(["K", "Query (ms)", "QPS/GPU", "GPUs", "Annual TCO ($)"], rows)
+steps_to_try = (1, 4, 8, 16)
+estimates = {steps: request_estimate(model, steps) for steps in steps_to_try}
+base = estimates[1]
+print(f"{model.name}, {hardware.name}, {precision}, {prompt_tokens} prompt tokens")
+print(f"First token: {base.ttft.to('ms'):~.2f}; subsequent interval: {base.itl.to('ms'):~.2f}")
 ```
 
-At `{python} _target_qps` QPS, moving from $K=1$ to $K=8$ expands the required fleet from `{python} f"{_fleet_objects[1].total_accelerators:,}"` GPUs (\$`{python} f"{_fleet_results[1].tco_usd / 1e6:.1f}M"` annual TCO) to `{python} f"{_fleet_objects[8].total_accelerators:,}"` GPUs (\$`{python} f"{_fleet_results[8].tco_usd / 1e6:.1f}M"` annual TCO), and to `{python} f"{_fleet_objects[16].total_accelerators:,}"` GPUs (\$`{python} f"{_fleet_results[16].tco_usd / 1e6:.1f}M"` annual TCO) at $K=16$. That jump propagates through
-the entire infrastructure stack: more GPUs, more power, more cooling, more
-network fabric, and more capital expenditure.
+Here `reasoning_steps` specifies a token budget. At one step the solver generates `{python} base.tokens_generated` tokens. The budget includes all generated tokens priced in the exercise. The estimate holds ITL fixed at the input context length. The separate end-of-request memory check allows for the output KV cache, although the runtime may also need workspaces.
 
-::: {.callout-important}
-## Key Insight
+## Cost per request
 
-**A seemingly algorithmic decision ("add more reasoning steps") is actually
-an infrastructure spending decision.** $K=8$ chain-of-thought reasoning multiplies
-per-query latency by `{python} f"{_mult_k8:.1f}×"`, so maintaining `{python} _target_qps` QPS scales the fleet from `{python} f"{_fleet_objects[1].total_accelerators:,}"` to `{python} f"{_fleet_objects[8].total_accelerators:,}"` GPUs and increases annual TCO from \$`{python} f"{_fleet_results[1].tco_usd / 1e6:.1f}M"` to \$`{python} f"{_fleet_results[8].tco_usd / 1e6:.1f}M"`. The decision to add CoT reasoning is not
-only a model architecture choice; it is a capital expenditure decision that belongs in infrastructure budget planning.
-:::
+Prefill supplies the first output token. If the budget is $G$ tokens, another $G-1$ intervals elapse before the last token. Each request pays its prefill cost once:
 
----
-
-## 5. The Routing Argument
-
-The \$`{python} f"{_fleet_results[8].tco_usd / 1e6:.1f}M"` annual TCO at $K=8$ reframes the conversation from model architecture to capital planning.
-It also raises the question of whether every query must pay the full reasoning cost.
-
-In production, not every query does, and the optimization that avoids it is **routing**.
-A router sends easy queries to a smaller, faster model (`{python} _cheap_model.name` at $K=1$, `{python} f"{_r_cheap.total_reasoning_time.to('ms').magnitude:,.1f} ms"` per query) and routes only hard queries to the
-full `{python} _model.name` $K=8$ reasoning pipeline (`{python} f"{_cot_results[8].total_reasoning_time.to('ms').magnitude:,.1f} ms"` per query). The cell below models a 70/30 split.
+$$
+T_{\mathrm{request}} = T_{\mathrm{first}} + (G-1)T_{\mathrm{interval}}, \qquad G\geq 1.
+$$
 
 ```{python}
-# Scenario: 70% of queries go to Llama-3 70B (no reasoning, K=1)
-# 30% go to GPT-4 with K=8 reasoning
-model_cheap = Models.Language.Llama3_70B
-
-# Cheap path: Llama-3 70B, K=1
-r_cheap = cot_solver.solve(
-    model=model_cheap, hardware=hardware,
-    reasoning_steps=1, context_length=2048, precision="fp16"
-)
-
-# Expensive path: GPT-4, K=8 (already computed)
-r_expensive = results[8]
-
-# Weighted average query time
-qt_cheap = r_cheap.total_reasoning_time.to("s").magnitude
-qt_expensive = r_expensive.total_reasoning_time.to("s").magnitude
-qt_blended = 0.70 * qt_cheap + 0.30 * qt_expensive
-
-# Compare: all queries to GPT-4 K=8 vs. routed
-qps_blended = 1.0 / qt_blended if qt_blended > 0 else 0
-gpus_blended = int(target_qps / qps_blended) + 1
-
-fleet_routed = Fleet(
-    name="Routed Serving",
-    node=Node(name="H100", accelerator=hardware,
-              accelerators_per_node=8, intra_node_bw=Q_("900 GB/s")),
-    count=max((gpus_blended + 7) // 8, 1),
-    fabric=NetworkFabric(name="IB", bandwidth=Q_("400 Gbps").to("GB/s")),
-)
-
-tco_routed = econ.solve(fleet=fleet_routed, duration_days=365)
-tco_all_k8 = fleet_results[8]
-
-savings = tco_all_k8.tco_usd - tco_routed.tco_usd
-pct_savings = savings / tco_all_k8.tco_usd * 100 if tco_all_k8.tco_usd > 0 else 0
-
-table(
-    ["Strategy", "GPUs", "Annual TCO ($)"],
-    [
-        ["All queries -> GPT-4 K=8", fleet_objects[8].total_accelerators, f"${tco_all_k8.tco_usd:,.0f}"],
-        ["70/30 routed", fleet_routed.total_accelerators, f"${tco_routed.tco_usd:,.0f}"],
-    ]
-)
-info(Savings=f"${savings:,.0f} ({pct_savings:.0f}%)")
+rows = []
+for steps, estimate in estimates.items():
+    rows.append([
+        steps, estimate.tokens_generated,
+        f"{estimate.total_reasoning_time.to('s').magnitude:.3f}",
+        f"{estimate.energy_per_query.to('J').magnitude:.0f}",
+    ])
+table(["Steps", "Output tokens", "Modeled service time (s)", "TDP × time (J)"], rows)
 ```
 
-Routing 70% of traffic to `{python} _cheap_model.name` ($K=1$) reduces the fleet from `{python} f"{_fleet_objects[8].total_accelerators:,}"` GPUs to `{python} f"{_fleet_routed.total_accelerators:,}"` GPUs and cuts annual TCO from \$`{python} f"{_fleet_results[8].tco_usd / 1e6:.1f}M"` to \$`{python} f"{_tco_routed.tco_usd / 1e6:.1f}M"`, saving \$`{python} f"{_savings / 1e6:.1f}M"` (`{python} f"{_pct_savings:.0f}%"`). The 30%
-of queries that still need full reasoning continue to require dedicated GPU capacity, and the routing
-classifier itself introduces latency and operational complexity. Routing
-contains the cost multiplier, while capital planning remains essential.
+At eight steps, modeled service time grows by a factor of `{python} f"{(estimates[8].total_reasoning_time / base.total_reasoning_time).to('dimensionless').magnitude:.2f}"` over the one-step case. The energy column multiplies board thermal design power by modeled service time. A board power trace would be needed to check it.
 
----
+## Annual cost at a fixed arrival rate
 
-## Where This Clicks in the Textbook
+Assume a steady `100` requests per second and allow each replica to spend at most `70%` of its time on requests. The spare capacity is an explicit scheduling allowance. These assumptions specify a mean-rate calculation. A percentile-latency target would also require a traffic distribution and queueing analysis.
+
+If requests arrive at rate $q$, each occupies a replica for $t$ seconds, and the occupancy target is $u$, reserve $\lceil qt/u\rceil$ replicas. The purchase unit is the `{python} node.accelerators_per_node`-GPU node, so the provisioned GPU count can exceed the replica count.
+
+```{python}
+arrival_rate = 100
+occupancy = 0.70
+economics = EconomicsModel()
+
+def provision(estimate, queries_per_second):
+    seconds = estimate.total_reasoning_time.to("s").magnitude
+    replicas = ceil(queries_per_second * seconds / occupancy)
+    nodes = ceil(replicas / node.accelerators_per_node)
+    fleet = Fleet(name="H100 serving pool", node=node, count=nodes, fabric=Systems.Fabrics.InfiniBand_NDR)
+    cost = economics.solve(
+        fleet=fleet, duration_days=365, amortization_years=3,
+        infrastructure_multiplier=1.0, kwh_price=0.10, mfu=0.5,
+    )
+    return replicas, fleet, cost
+
+pools = {steps: provision(estimate, arrival_rate) for steps, estimate in estimates.items()}
+rows = []
+for steps, (replicas, fleet, cost) in pools.items():
+    rows.append([
+        steps, replicas, fleet.count, fleet.total_accelerators,
+        f"${cost.capex_usd:,.0f}", f"${cost.opex_energy_usd:,.0f}",
+        f"${cost.opex_maintenance_usd:,.0f}", f"${cost.tco_usd:,.0f}",
+    ])
+table(["Steps", "Replicas", "Nodes", "Purchased GPUs", "Annualized capital",
+       "Electricity", "Maintenance", "Annual modeled cost"], rows)
+```
+
+The hardware price input is `{python} f"${hardware.unit_cost.to('USD').magnitude:,.0f}"` per accelerator. The calculation spreads accelerator purchases over three years, applies the model’s maintenance rate, and prices facility electricity at an assumed USD 0.10/kWh. Power usage effectiveness (PUE) is `{python} f"{pools[1][2].pue:.2f}"`. The power calculation uses its own assumed utilization of 0.5 for purchased GPUs. Replica occupancy governs capacity sizing. With the infrastructure multiplier at one, the capital column covers the accelerators. Host purchase, network equipment, and staffing would add separate costs.
+
+## Route two request classes
+
+Suppose 70% of requests use Llama 3 8B with the shorter output budget and the remaining 30% use Llama 2 13B with the longer one. Allocate separate nodes to the two models so each pool keeps its weights resident. Compare their summed cost with sending all traffic to the longer path.
+
+```{python}
+short_share = 0.70
+short = request_estimate(Models.Language.Llama3_8B, 1)
+short_pool = provision(short, arrival_rate * short_share)
+long_pool = provision(estimates[8], arrival_rate * (1 - short_share))
+all_long = pools[8]
+mixed_gpus = short_pool[1].total_accelerators + long_pool[1].total_accelerators
+mixed_cost = short_pool[2].tco_usd + long_pool[2].tco_usd
+
+table(["Policy", "Purchased GPUs", "Annual modeled cost"], [
+    ["All requests, 13B, 8 steps", all_long[1].total_accelerators, f"${all_long[2].tco_usd:,.0f}"],
+    ["Separate 8B and 13B pools", mixed_gpus, f"${mixed_cost:,.0f}"],
+])
+```
+
+The assumed traffic split changes the capacity purchased for each pool. The calculation charges the unused GPUs in the last node of each pool. It omits router latency and the cost of selecting the short path. To assess the policy on an application, measure the request lengths and quality of each path and check the queues during busy periods.
+
+## Companion textbook chapters
 
 ```{python}
 #| echo: false

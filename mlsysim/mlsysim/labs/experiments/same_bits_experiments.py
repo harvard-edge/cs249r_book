@@ -286,7 +286,11 @@ def logits(model: TinyLM, h: np.ndarray, mode: str, policy: str, dtype: str = "f
 
 def decode(model: TinyLM, prompts: list[int], steps: int, batch: int, mode: str, policy: str,
            dtype: str = "float16") -> list[list[int]]:
-    """Greedy (temperature 0) decoding of every prompt, served `batch` at a time."""
+    """Decode each prompt greedily, varying the reduction order only at the output projection."""
+    # The recurrent update uses the same projected embedding each time a token appears.
+    # Precompute those vectors in a fixed order so a batch-dependent BLAS kernel
+    # cannot change the hidden state before the experiment reaches the output layer.
+    projected_embeddings = matmul_ordered(model.emb, model.mix, 1, np.float64)
     outs = []
     for start in range(0, len(prompts), batch):
         group = prompts[start:start + batch]
@@ -294,7 +298,7 @@ def decode(model: TinyLM, prompts: list[int], steps: int, batch: int, mode: str,
         h = np.zeros((len(group), model.width))
         seqs = [[t] for t in group]
         for _ in range(steps):
-            h = np.tanh(h * 0.5 + model.emb[tok] @ model.mix)
+            h = np.tanh(h * 0.5 + projected_embeddings[tok])
             tok = np.argmax(logits(model, h, mode, policy, dtype), axis=1)
             for s, t in zip(seqs, tok):
                 s.append(int(t))
@@ -352,8 +356,11 @@ def _integer_agreement(users, steps, seed) -> dict:
             "identical_sequences": sum(r == s for r, s in zip(ref, q))}
 
 
-def extra_reduction_adds(batch: int, policy: str, outputs: int = 128) -> int:
-    """Additions spent combining split-K partials for one matmul: the price of a fixed split."""
+def extra_reduction_adds(batch: int, policy: str, outputs: int = TinyLM.vocab) -> int:
+    """Count partial-sum additions in one projection, one per extra split per output element.
+
+    The default width is the vocabulary dimension used by the serving experiment.
+    """
     return (splits_for_batch(batch, policy) - 1) * batch * outputs
 
 

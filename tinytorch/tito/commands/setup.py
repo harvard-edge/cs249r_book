@@ -9,6 +9,7 @@ This replaces the old 01_setup module with a proper CLI command that handles:
 """
 
 import subprocess
+from ..core import timeouts
 import sys
 import os
 import platform
@@ -140,6 +141,8 @@ class SetupCommand(BaseCommand):
             ("pyyaml", "pyyaml>=6.0"),
             ("psutil", "psutil>=5.8.0"),
         ]
+        if sys.version_info < (3, 11):
+            packages.append(("tomli", "tomli>=1.1"))  # tomllib is standard from 3.11
 
         # First, check what's already installed
         to_install = []
@@ -321,7 +324,8 @@ class SetupCommand(BaseCommand):
             # or shell metacharacters.
             result = subprocess.run(
                 [*arch_prefix, python_exe, "-m", "venv", str(venv_path)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace"
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeouts.INSTALL
             )
 
             if result.returncode != 0:
@@ -337,7 +341,8 @@ class SetupCommand(BaseCommand):
             if venv_python.exists():
                 arch_check = subprocess.run(
                     [str(venv_python), "-c", "import platform; print(platform.machine())"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace"
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=timeouts.QUICK
                 )
                 if arch_check.returncode == 0:
                     venv_arch = arch_check.stdout.strip()
@@ -493,12 +498,10 @@ class SetupCommand(BaseCommand):
 
     def check_jupyter_kernel(self) -> bool:
         """Check if a TinyTorch Jupyter kernel is registered."""
+        from ..core.virtual_env_manager import list_kernelspecs
+
         try:
-            result = subprocess.run(
-                [sys.executable, "-m", "jupyter", "kernelspec", "list"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
-            )
-            return result.returncode == 0 and "tinytorch" in result.stdout
+            return "tinytorch" in (list_kernelspecs() or {})
         except Exception:
             return False
 

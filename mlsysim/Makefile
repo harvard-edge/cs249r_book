@@ -1,4 +1,4 @@
-.PHONY: help install test build clean format lint check calibration-check modeling-docs-check publication-check audit docs docs-preview
+.PHONY: test-smoke test-empirical help install test build clean format lint check calibration-check modeling-docs-check publication-check audit docs docs-preview
 
 PYTHON ?= python
 # Quarto's pre-render hook invokes `python`; use the same environment as tests.
@@ -17,6 +17,12 @@ install: ## Install the package in editable mode with all dev and cli dependenci
 
 test: ## Run the full test suite
 	$(PYTHON) -m pytest tests/ -v
+
+test-smoke: ## Run the fast smoke subset (tests marked smoke)
+	$(PYTHON) -m pytest tests/ -m smoke -q
+
+test-empirical: ## Run the checks against published benchmark results
+	$(PYTHON) -m pytest tests/ -m empirical -q
 
 audit: ## Run the package provenance audit
 	$(PYTHON) -m mlsysim.tools.audit_provenance --scope all --strict

@@ -79,7 +79,7 @@ for p in (str(PROJECT_ROOT), str(SCRIPT.parent)):
         sys.path.insert(0, p)
 
 from paper_integrity import (  # noqa: E402
-    check_timing_receipt, file_hashes, render_values_tex, source_paths, write_timing_receipt,
+    check_timing_receipt, checkout_state, file_hashes, render_values_tex, source_paths, write_timing_receipt,
 )
 
 import matplotlib  # noqa: E402
@@ -316,6 +316,8 @@ def single_accelerator_fleet(name: str, accelerator, fabric, datacenter=None) ->
 
 def section_registry(V: Values) -> None:
     V.section("Registry facts quoted in prose")
+    V.num("RegEspSramKiB", Hardware.Tiny.ESP32_S3.memory.sram_capacity.m_as("KiB"),
+          "Hardware.Tiny.ESP32_S3.memory.sram_capacity")
     V.num("RegHhPeakTflops", H100.compute.peak_flops.m_as("TFLOPs/s"), "Hardware.Cloud.H100.compute.peak_flops (FP16)")
     V.num("RegHhBandwidthTBs", H100.memory.bandwidth.m_as("TB/s"), "Hardware.Cloud.H100.memory.bandwidth", nd=2)
     V.num("RegHhCapacityGiB", H100.memory.capacity.m_as("GiB"), "Hardware.Cloud.H100.memory.capacity")
@@ -433,8 +435,21 @@ def section_counts(V: Values, check: bool) -> None:
     V.num("CountPhysicsSupportingModules", len(supporting), "mlsysim.physics.constants and quantities")
     V.text("ListPhysicsDomainModules", ", ".join(domain), "domain physics module names")
 
+    required_extras = ("marimo", "scipy", "ortools", "plotly", "numpydoc")
+    missing_extras = []
+    for mod in required_extras:
+        try:
+            __import__(mod)
+        except Exception:
+            missing_extras.append(mod)
     if check:
-        return  # the collected count depends on which optional extras are installed
+        if missing_extras:
+            return  # the collected count depends on which optional extras are installed
+    elif missing_extras:
+        fail(
+            f"CountTests requires optional test dependencies {', '.join(required_extras)} "
+            f"(missing: {', '.join(missing_extras)}); run via `make -C paper values`."
+        )
     env = dict(os.environ, PYTHONPATH=str(PROJECT_ROOT))
     proc = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
                           cwd=PROJECT_ROOT, capture_output=True, text=True, env=env)
@@ -448,7 +463,7 @@ def section_counts(V: Values, check: bool) -> None:
         per_file = [int(x) for x in re.findall(r"^tests/\S+\.py: (\d+)$", proc.stdout, re.M)]
         require(bool(per_file), "could not parse pytest collection output")
         n_tests = sum(per_file)
-    V.num("CountTests", n_tests, "python -m pytest --collect-only -q over tests/ with marimo, scipy, ortools installed", volatile=True)
+    V.num("CountTests", n_tests, "python -m pytest --collect-only -q over tests/ with marimo, scipy, ortools, plotly, numpydoc installed", volatile=True)
 
 
 def section_timing(V: Values) -> None:
@@ -541,11 +556,20 @@ def section_anchors(V: Values) -> None:
         V.pct(f"AnchorTwoItlGap{name}Pct", q["gap_frac"], f"1 - floor / ITL ({where})")
         if q["gpu"] == "H100":
             V.num(f"AnchorTwoItlResidual{name}Ms", q["residual_ms"], f"ITL - floor ({where})", nd=1)
+    tp = ps.tp_decode_fixed_cost()
+    V.text("TpDecodeOldVersion", "0.6.4.post1", "paper/data/gpu-tp-decode/README.md")
+    V.text("TpDecodeNewVersion", "0.35.0", "paper/data/gpu-tp-decode/README.md")
+    for key, name in (("old", "Old"), ("new", "New")):
+        V.num(f"TpDecodeFixed{name}Ms", tp[key]["a_ms"], f"a_ms in {tp['source']}", nd=1)
+        V.num(f"TpDecodeWait{name}Ms", tp[key]["a_h_ms"], f"a_h_ms in {tp['source']}", nd=2)
+    V.pct("TpDecodeAllReducePct", tp["share"]["collective"],
+          "paper/data/gpu-tp-decode/profiles.csv: AllReduce share of the fixed GPU time, vLLM 0.35.0", nd=0)
     from mlsysim.engine.calibration import FRAMEWORK_LAYER_TAX_MS
     V.num("DefaultDispatchUs", H100.dispatch_tax.m_as("us"), "Hardware.Cloud.H100.dispatch_tax")
     V.num("DefaultLayerTaxUs", FRAMEWORK_LAYER_TAX_MS * 1000, "FRAMEWORK_LAYER_TAX_MS converted to microseconds")
 
     a3 = ps.anchor_three()
+    require(a3["feasible"], "B3: the modeled Llama 3 layout must fit in H100 memory")
     d, fleet = a3["result"], a3["fleet"]
     src = a3["source"]
     V.num("AnchorThreeGpus", fleet.total_accelerators, "Fleet.total_accelerators")
@@ -590,7 +614,7 @@ def section_anchors(V: Values) -> None:
     V.pct("AnchorThreeMfuAtHighEtaPct", d_high.scaling_efficiency * d_high.node_profile.mfu, "A3 MFU with eta=0.55")
 
     h100_cap_gb = Hardware.Cloud.H100.memory.capacity.m_as("GB")
-    V.pct("AnchorThreeMemoryOverCapPct", (a3["memory_gb"] - h100_cap_gb) / h100_cap_gb, "(A3 memory - H100 cap) / H100 cap", nd=1)
+    V.num("AnchorThreeHbmMarginGB", h100_cap_gb - a3["memory_gb"], "registry H100 capacity minus A3 modeled footprint (decimal GB)", nd=1)
     V.num("AnchorThreeLayers", Models.Language.Llama3_405B.layers, "Models.Language.Llama3_405B.layers")
     V.num("AnchorThreeEtaLow", 0.45, "low eta sweep", nd=2)
     V.num("AnchorThreeEtaHigh", 0.55, "high eta sweep", nd=2)
@@ -709,6 +733,8 @@ def section_energy(V: Values) -> None:
     pair("EnergyMoeTdpModeled", "moe_b1_rated_modeled", ratio(), f"TDP x ServingModel ITL / measured decode energy, Mixtral-8x7B batch 1 ({src})")
     pair("EnergyIdle", "idle_over_tdp", pct(0), "idle_power_w / registry TDP, every row of the four tests")
     pair("EnergyDecodeLead", "h200_decode_lead", pct(0), "1 - H200 / next-lowest mean measured decode energy, tests with the H200")
+    V.num("EnergyPrefillRanked", e["prefill_ranked"], "prefill comparisons where both modeled-time estimates favor the H200 over the H100")
+    V.num("EnergyPrefillPairs", e["prefill_pairs"], "prefill comparisons with both H100 and H200, counting each seed separately")
     V.num("EnergyOtherClear", e["other_clear"], "prefill and training comparisons won on every pairing of boards, tests with the H200 (seed test per seed)")
     V.num("EnergyOtherTotal", e["other_total"], "prefill and training comparisons, tests with the H200 (seed test per seed)")
     pair("EnergyOtherLead", "other_h200_lead", pct(0),"1 - H200 / next-lowest mean measured energy where the H200 wins on every pairing")
@@ -732,20 +758,19 @@ def section_walls(V: Values) -> None:
     V.section("Walls")
     llama70, llama8 = Models.Language.Llama3_70B, Models.Language.Llama3_8B
 
-    # Wall 4: attention share of prefill FLOPs, recovered from ServingModel's TTFT.
-    peak16 = H100.compute.precision_flops.get("fp16", H100.compute.peak_flops)
+    # Count operations directly. A bandwidth-limited TTFT cannot be inverted
+    # to recover a FLOP count, even when the compute efficiency is known.
     for m_obj, m_id, m_tag, seq, word, nd in (
         (llama70, "Llama3_70B", "SeventyB", 1024, "OneK", 1),
         (llama8, "Llama3_8B", "EightB", 1024, "OneK", 1),
         (llama70, "Llama3_70B", "", 8192, "EightK", 0),
         (llama70, "Llama3_70B", "", 32768, "ThirtyTwoK", 0),
     ):
-        eta = 0.5
-        sv = ServingModel().solve(m_obj, H100, seq_len=seq, batch_size=1, precision="fp16", efficiency=eta)
-        ops = ((sv.ttft - H100.dispatch_tax) * peak16 * eta).m_as("flop")
-        share = 1.0 - 2 * m_obj.parameters.m_as("count") * seq / ops
+        linear = physics_pkg.calc_transformer_decode_flops(m_obj.effective_compute_parameters, seq)
+        attention = physics_pkg.calc_attention_matmul_flops(m_obj.layers, m_obj.heads * m_obj.head_width, seq, seq / 2)
+        share = (attention / (linear + attention)).m_as("")
         V.pct(f"WallFourAttnShare{word}{m_tag}Pct", share,
-              f"1 - 2PS / prefill_ops, prefill_ops = (ServingModel().solve({m_id}, H100, seq_len={seq}).ttft - dispatch_tax) x FP16 peak x 0.5", nd=nd)
+              f"{m_id}: causal attention FLOPs / (linear + attention FLOPs), one prompt of {seq} tokens", nd=nd)
     V.num("WallFourAttnSeqShort", 8192, "scenario input")
     V.num("WallFourAttnSeqLong", 32768, "scenario input")
 
@@ -1207,11 +1232,13 @@ def section_listings(V: Values) -> None:
         V.num(f"ScenarioAMfuBatch{w}", p.mfu, src + ".mfu", nd=3)
 
     fleet = Systems.Clusters.Research_256  # Scenario B
-    d = DistributedModel().solve(llama70, fleet, batch_size=1024, seq_len=2048, tp_size=8, pp_size=1, activation_recomputation=True)
+    d = DistributedModel().solve(llama70, fleet, batch_size=1024, seq_len=2048, tp_size=8, pp_size=2,
+                                 microbatch_count=8, activation_recomputation=True)
+    require(d.node_profile.feasible, "Scenario B: each stage must fit before computing job emissions")
     days = (d.step_latency_total * (1e12 / (1024 * 2048))).m_as("day")
     mfu_est = d.scaling_efficiency * d.node_profile.mfu
     s = SustainabilityModel().solve(fleet, duration_days=days, datacenter=Infrastructure.Datacenters.Iowa_Reference, mfu=mfu_est)
-    V.num("ScenarioBDays", days, "DistributedModel().solve(Llama3_70B, Research_256, batch_size=1024, seq_len=2048, tp_size=8, activation_recomputation=True).step_latency_total x 1e12/(1024 x 2048)")
+    V.num("ScenarioBDays", days, "DistributedModel().solve(Llama3_70B, Research_256, batch_size=1024, seq_len=2048, tp_size=8, pp_size=2, microbatch_count=8, activation_recomputation=True).step_latency_total x 1e12/(1024 x 2048)")
     V.num("ScenarioBCarbonTonnes", s.carbon_footprint_kg / 1e3, "SustainabilityModel().solve(Research_256, ScenarioBDays, Iowa_Reference, mfu=d.scaling_efficiency * d.node_profile.mfu).carbon_footprint_kg / 1e3", nd=1)
 
     demand = Q_(SC_DEMAND_IMG_PER_S, "1/s") * S2_SAMPLE_SIZE  # Scenario C
@@ -1271,11 +1298,12 @@ def section_listings(V: Values) -> None:
     # One-sequence microbatches: 4,096 sequences over DP = 8,192 / (8 x 4) = 256 leaves 16 per replica.
     compose_microbatches = 4096 // (f8k.total_accelerators // (8 * 4))
     perf = DistributedModel().solve(frontier, f8k, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096,
-                                    microbatch_count=compose_microbatches)
+                                    microbatch_count=compose_microbatches, zero_stage=1, use_flash_attention=True)
+    require(perf.node_profile.feasible, "Solver composition: each stage must fit before computing job cost")
     duration = (perf.step_latency_total * (opt.optimal_tokens.m_as("count") / (4096 * 4096))).m_as("day")
     tco = EconomicsModel().solve(f8k, duration_days=duration)
     V.num("ListingComposePstarB", opt.optimal_parameters.m_as("count") / 1e9, "ScalingModel().solve(Q_('4e24 flop')).optimal_parameters / 1e9")
-    V.pct("ListingComposeScalingEffPct", perf.scaling_efficiency, "DistributedModel().solve(Frontier-Model, Frontier_8K, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096, microbatch_count=16).scaling_efficiency")
+    V.pct("ListingComposeScalingEffPct", perf.scaling_efficiency, "DistributedModel().solve(Frontier-Model, Frontier_8K, batch_size=4096, tp_size=8, pp_size=4, seq_len=4096, microbatch_count=16, zero_stage=1).scaling_efficiency")
     V.num("ListingComposeMicrobatches", compose_microbatches, "4096 // (Frontier_8K.total_accelerators // 32)")
     V.num("ListingComposeDays", duration, "step_latency_total x optimal_tokens / (4096 x 4096)", nd=1)
     V.num("ListingComposeTcoUSD", tco.tco_usd, "EconomicsModel().solve(Frontier_8K, duration_days=ListingComposeDays).tco_usd")
@@ -1291,17 +1319,37 @@ SOURCE_LABELS = {"hydro": "Hydro", "coal": "Coal", "mixed": "Mixed", "nuclear": 
 
 
 def _peak_cell(hw) -> tuple[float, str]:
-    q = hw.compute.precision_flops.get("fp16", hw.compute.peak_flops)
-    try:
-        return q.m_as("TFLOPs/s"), fmt_table(q.m_as("TFLOPs/s"))
-    except Exception:
-        return q.m_as("TOPS"), fmt_table(q.m_as("TOPS")) + " (INT8)"
+    # Keep the selected registry key beside its quantity so that a fallback
+    # cannot acquire the precision label of the requested rate.
+    supported = hw.compute.supported_precisions
+    formats = {key.lower() for key in supported} if supported is not None else None
+    rates = {key.lower(): rate for key, rate in hw.compute.precision_flops.items()}
+    peak = hw.compute.peak_flops
+    label = "device"
+    if formats is None or "fp16" in formats:
+        for key, name in (("fp16", "FP16"), ("fp16_dense", "dense FP16"), ("bf16", "BF16")):
+            if key in rates:
+                peak, label = rates[key], name
+                break
+
+    # Pint treats op and flop as dimensionally compatible. Preserve the unit
+    # in the registry to distinguish operation rates from floating-point rates.
+    if "FLOP" in f"{peak.units:~}".upper():
+        value = peak.m_as("TFLOPs/s")
+    else:
+        value = peak.m_as("TOPS")
+        if label == "device":
+            identified_int8 = formats is not None and "int8" in formats and rates.get("int8") == peak
+            label = "INT8 TOPS" if identified_int8 else "TOPS"
+        else:
+            label += " TOPS"
+    return value, f"{fmt_table(value)} {label}"
 
 
 def build_tables() -> dict[str, str]:
     header = ["% Generated by mlsysim/paper/scripts/generate_paper_values.py. Do not edit by hand."]
     hw_lines = header + ["% \\input this file in the preamble, then use \\HwCatalogRows inside the hardware tabular",
-                         "% (columns: tier, accelerator, peak FP16 TFLOP/s, memory GiB, bandwidth TB/s, TDP W, interconnect).",
+                         "% (columns: tier, accelerator, registry peak and rate label, memory GiB, bandwidth TB/s, TDP W, interconnect).",
                          "\\newcommand{\\HwCatalogRows}{%"]
     for i, tier in enumerate(TIERS):
         if i:
@@ -1618,7 +1666,7 @@ def check_drift(V: Values, tables: dict[str, str]) -> list[str]:
     problems.extend(check_timing_receipt(PROJECT_ROOT, committed, GENERATED_DIR))
     problems.extend(check_volatile_display(committed))
     for name, rec in V.records.items():
-        if rec["volatile"]:
+        if rec["volatile"] and name != "CountTests":
             continue
         old = committed.get(name)
         if old is None:
@@ -1654,7 +1702,9 @@ def main() -> int:
     warnings.simplefilter("ignore")
     apply_style()
     V = Values()
-    initial_source_hashes = file_hashes(PROJECT_ROOT, source_paths(PROJECT_ROOT))
+    if not args.check:
+        initial_checkout = checkout_state(PROJECT_ROOT)
+        initial_source_hashes = file_hashes(PROJECT_ROOT, source_paths(PROJECT_ROOT))
     try:
         section_registry(V)
         section_counts(V, args.check)
@@ -1678,13 +1728,14 @@ def main() -> int:
                     print(f"  - {p}", file=sys.stderr)
                 print("Regenerate with `make values` in mlsysim/paper and commit the result.", file=sys.stderr)
                 return 1
-            print(f"generate_paper_values --check: {sum(not r['volatile'] for r in V.records.values())} values match")
+            checked = sum(not r["volatile"] or name == "CountTests" for name, r in V.records.items())
+            print(f"generate_paper_values --check: {checked} values match")
             return 0
         section_timing(V)
         figures = figure_roofline(roof) + figure_carbon(carbon)
         changed = sync_diagrams(V, write=True)
         write_outputs(V, tables)
-        write_timing_receipt(PROJECT_ROOT, V.records, TIMING_SAMPLES, initial_source_hashes)
+        write_timing_receipt(PROJECT_ROOT, V.records, TIMING_SAMPLES, initial_source_hashes, initial_checkout)
     except (GenerationError, ValueError) as exc:
         print(f"generate_paper_values: FAILED: {exc}", file=sys.stderr)
         return 1

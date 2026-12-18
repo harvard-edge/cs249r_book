@@ -10,9 +10,12 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
+
+import yaml
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
+from ..core.config import get_output_file
 from ..core.discovery import AmbiguousChapterError, format_volume_display_name
 from ..core.errors import describe_exception
 from ..core.process import (
@@ -363,20 +366,39 @@ class BuildCommand:
         )
         return True
 
-    def _open_output(self, output_dir: Path, format_type: str) -> None:
-        """Open the build output using the system's default application.
+    @staticmethod
+    def _artifact_path(output_dir: Path, format_type: str, config: dict) -> Optional[Path]:
+        """Use the configured book name even if an older edition shares the directory."""
+        name = (config.get("book") or {}).get("output-file")
+        if format_type in ("pdf", "epub") and name:
+            suffix = f".{format_type}"
+            return output_dir / (name if name.lower().endswith(suffix) else name + suffix)
+        return get_output_file(output_dir, format_type)
 
-        Uses shared rule: PDF = any .pdf, EPUB = any .epub, HTML = index.html.
-        Always prints a clickable "Output created:" line for Cursor/VSCode terminals.
-        """
-        from ..core.config import get_output_file
-        target = get_output_file(output_dir, format_type)
+    @staticmethod
+    def _previous_book(output_dir: Path, format_type: str) -> dict:
+        """Record existing single-file books. An incremental site may reuse its index."""
+        if format_type not in ("pdf", "epub"):
+            return {}
+        return {p: p.stat() for p in output_dir.iterdir()
+                if p.suffix.lower() == f".{format_type}" and p.is_file()}
 
-        if target is None:
-            if self.open_after:
-                console.print(f"[yellow]⚠️  No {format_type.upper()} output found to open in {output_dir}/[/yellow]")
-            return
+    def _build_artifact(self, output_dir: Path, format_type: str, config: dict, previous: dict) -> Optional[Path]:
+        """Require this render to produce the book even when validation is disabled."""
+        target = self._artifact_path(output_dir, format_type, config)
+        if target is None or not target.is_file() or not target.stat().st_size:
+            console.print(f"Build produced no nonempty {format_type} artifact at {target or output_dir}",
+                          style="red", markup=False)
+            return None
+        if target in previous:
+            before, after = previous[target], target.stat()
+            if (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size):
+                console.print(f"Renderer left the previous book unchanged at {target}", style="red", markup=False)
+                return None
+        return target
 
+    def _open_output(self, target: Path) -> None:
+        """Print the selected build artifact and optionally open it."""
         # Print absolute path — Cursor/VSCode terminals auto-linkify file paths
         console.print(f"Output created: {target.resolve()}")
 
@@ -394,55 +416,9 @@ class BuildCommand:
             subprocess.Popen(["start", "", str(target)], shell=True)
 
     def build_full(self, format_type: str = "html", skip_hygiene: bool = False, skip_validate: bool = False) -> bool:
-        """Build the whole book in one format with the default (Volume I) configuration.
-
-        Args:
-            format_type: Format to build ('html', 'pdf', 'epub')
-            skip_hygiene: For EPUB builds, skip the pre-render hygiene
-                check. Opt-in escape hatch for when a build must proceed
-                despite source-level invariants (rare).
-            skip_validate: For EPUB builds, skip post-render validation
-                (epubcheck and smoke checks).
-
-        Returns:
-            True if build and post-build validation succeeded, False otherwise
-        """
-        console.print(f"[green]🔨 Building full {format_type.upper()} book...[/green]")
-        console.print("[dim]📄 Building all files (full book mode)[/dim]")
-
-        # EPUB preflight: catch source-level regressions before the
-        # ~2-minute render rather than after.
-        if format_type == "epub" and not self._preflight_epub_hygiene(skip=skip_hygiene):
-            return False
-
-        output_dir = self.config_manager.get_output_dir(format_type)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        self.config_manager.activate_config(format_type)
-        render_cmd = render_command(format_type)
-        console.print(f"[blue]💻 Command: {' '.join(render_cmd)}[/blue]")
-
-        try:
-            # Ctrl-C unwinds through _run_command, which stops the renderer.
-            with interrupts_as_keyboard_interrupt():
-                success = self._run_command(
-                    render_cmd,
-                    cwd=self.config_manager.book_dir,
-                    description=f"Building full {format_type.upper()} book",
-                )
-        except KeyboardInterrupt:
-            self.interrupted = True
-            console.print("[yellow]Build interrupted.[/yellow]")
-            return False
-
-        if not success:
-            console.print(f"[red]❌ {format_type.upper()} build failed[/red]")
-            return False
-        console.print(f"[green]✅ {format_type.upper()} build completed: {output_dir}/[/green]")
-        self._open_output(output_dir, format_type)
-        # Post-flight validation closes the build→verify loop.
-        if format_type == "epub":
-            return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
-        return True
+        """Use the same index generation and validation as an explicit Volume I build."""
+        return self.build_volume("vol1", format_type, skip_hygiene=skip_hygiene,
+                                 skip_validate=skip_validate)
 
     def build_chapters(self, chapter_names: List[str], format_type: str = "html", skip_hygiene: bool = False, skip_validate: bool = False) -> bool:
         """Build chapters named without a volume flag.
@@ -499,8 +475,7 @@ class BuildCommand:
         Returns:
             True if the build produced its artifact and validation passed.
         """
-        import yaml
-        from ..core.config import ACTIVE_CONFIG_MARKER, get_output_file
+        from ..core.config import ACTIVE_CONFIG_MARKER
         from ..core.volume_index import volume_index_source
         from ..core.discovery import VOLUME_DIRS
 
@@ -557,17 +532,17 @@ class BuildCommand:
                 console.print(f"[green]Building {volume} ({format_type}):[/green]")
                 for path in files:
                     console.print(f"  {path}")
+                previous = self._previous_book(output_dir, format_type)
                 success = self._run_command(
                     render_command(format_type), cwd=books,
                     description=f"Building {volume}: {', '.join(p.stem for p in chapter_files)}")
             if not success:
                 return False
-            artifact = get_output_file(output_dir, format_type)
+            artifact = self._build_artifact(output_dir, format_type, config, previous)
             if artifact is None:
-                console.print(f"[red]Build produced no {format_type} artifact in {output_dir}[/red]")
                 return False
             console.print(f"[green]Build complete: {artifact}[/green]")
-            self._open_output(output_dir, format_type)
+            self._open_output(artifact)
             if format_type == "epub":
                 return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
             if format_type == "pdf" and not skip_validate:
@@ -670,6 +645,7 @@ class BuildCommand:
                         console.print("[dim]✂ Printer camera/trim marks already enabled[/dim]")
                 render_cmd = render_command(format_type)
                 console.print(f"[blue]💻 Command: {' '.join(render_cmd)}[/blue]")
+                previous = self._previous_book(output_dir, format_type)
                 success = self._run_command(
                     render_cmd,
                     cwd=self.config_manager.book_dir,
@@ -687,8 +663,12 @@ class BuildCommand:
         if not success:
             console.print(f"[red]❌ {volume_name} {format_type.upper()} build failed[/red]")
             return False
+        config = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
+        artifact = self._build_artifact(output_dir, format_type, config, previous)
+        if artifact is None:
+            return False
         console.print(f"[green]✅ {volume_name} {format_type.upper()} build completed: {output_dir}/[/green]")
-        self._open_output(output_dir, format_type)
+        self._open_output(artifact)
         if format_type == "epub":
             return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
         if format_type == "pdf":

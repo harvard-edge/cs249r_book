@@ -3,8 +3,8 @@
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells,
 and written as \\setnum{key}{value} to distributed_training_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
-Units: GB is decimal. Accelerator HBM is the registry capacity, 80 GiB = 85.9 GB; every fit is judged
-against that byte value (the chapter's "80 GB" budget is a logged book defect, not copied). Link rates quoted in Gb/s are
+Units: GB is decimal. Accelerator HBM is the registry capacity, 80 GiB = 85.9 GB; every fit and headroom
+calculation is judged against that physical byte value. Link rates quoted in Gb/s are
 bits and are converted to GB/s (bytes) here.
 """
 import math
@@ -71,7 +71,7 @@ def numbers() -> dict:
     t_step = r.step_latency_total.to("s").magnitude
     t_dp_exposed = t_step - t_comp - t_tp - t_bub
     overlap = 1 - t_dp_exposed / t_dp
-    assert abs(t_bub - t_comp * (pp - 1) / m_d) < 1e-6                       # idle = busy x (p-1)/m
+    assert abs(t_bub - (t_comp + t_tp) * (pp - 1) / m_d) < 1e-6                       # idle = busy x (p-1)/m
     assert abs(r.bubble_fraction - (pp - 1) / (m_d + pp - 1)) < 1e-12
     n.update(refparams=f"{P / 1e9:.0f}", refgpus=c(step.fleet.total_accelerators),
              refnodes=c(step.fleet.total_accelerators // step.fleet.node.accelerators_per_node),
@@ -79,24 +79,25 @@ def numbers() -> dict:
              refmodel=c(tp * pp), statetotal=c(state_total), refstate=f"{per_gpu:.2f}",
              refhead=f"{float(f'{hbm_label:.1f}') - per_gpu:.2f}", batch=c(step.global_batch_sequences), refmicro=c(m_d),
              refppminus=c(pp - 1), refbubbleden=c(m_d + pp - 1), refbubble=f"{r.bubble_fraction * 100:.1f}",
-             tcomp=f"{t_comp:.2f}", ttp=f"{t_tp:.2f}", tdp=f"{t_dp:.2f}", tdpexp=f"{t_dp_exposed:.2f}",
-             overlap=f"{overlap * 100:.0f}", exposedfrac=f"{1 - overlap:.2f}", overlapfrac=f"{overlap:.2f}",
+             tcomp=f"{t_comp:.2f}", ttp=f"{t_tp:.2f}", tdp=f"{t_dp:.3f}", tdpexp=f"{t_dp_exposed:.2f}",
+             overlap=f"{overlap * 100:.1f}", exposedfrac=f"{1 - overlap:.3f}", overlapfrac=f"{overlap:.3f}",
              tbub=f"{t_bub:.2f}", tstep=f"{t_step:.2f}",
-             refeta=f"{r.scaling_efficiency * 100:.0f}")
+             refeta=f"{r.scaling_efficiency * 100:.0f}", refetaprec=f"{r.scaling_efficiency * 100:.2f}")
     assert abs(float(f"{t_comp:.2f}") + float(f"{t_tp:.2f}") + float(f"{t_dp_exposed:.2f}") + float(f"{t_bub:.2f}") - float(f"{t_step:.2f}")) < 0.011
-    # printed exposed DP reproduces from printed reduction time and printed overlap
-    assert abs(float(f"{t_dp:.2f}") * (1 - float(f"{overlap:.2f}")) - float(f"{t_dp_exposed:.2f}")) < 0.006
+    # printed exposed DP reproduces directly from printed reduction time and printed exposed fraction
+    assert abs(t_dp * (1 - overlap) - t_dp_exposed) < 1e-9
+    assert round(float(n["tdp"]) * float(n["exposedfrac"]), 2) == float(n["tdpexp"])
     # ---- Mistake (MFU x eta double counting; chapter's MfuScalingPitfall on the same reference job)
     local_mfu = step.local_efficiency
     eta = r.scaling_efficiency
     fleet_mfu = local_mfu * eta
     n.update(mfulocal=f"{local_mfu * 100:.0f}", mfufleet=f"{fleet_mfu * 100:.0f}",
              mfutwice=f"{fleet_mfu * eta * 100:.0f}")
-    assert round(local_mfu * 100) == 45 and round(fleet_mfu * 100) == 37 and round(fleet_mfu * eta * 100) == 31
-    # printed fleet MFU reproduces from the printed local MFU and printed eta
-    assert abs(round(local_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * 100) < 0.5
-    assert abs(round(fleet_mfu * 100) * round(eta * 100) / 100 - fleet_mfu * eta * 100) < 0.5
-    # step bar on the back, to scale: 8.71 s -> 160 pt
+    assert round(local_mfu * 100) == 45 and round(fleet_mfu * 100) == 37 and round(fleet_mfu * eta * 100) == 30
+    # printed fleet MFU reproduces directly from the printed local MFU and printed high-precision eta
+    assert round(float(n["mfulocal"]) * float(n["refetaprec"]) / 100) == int(n["mfufleet"])
+    assert round(float(n["mfufleet"]) * float(n["refetaprec"]) / 100) == int(n["mfutwice"])
+    # step bar on the back, scaled to 160 pt for the modeled step
     sc = 160.0 / t_step
     xa = t_comp * sc
     xb = xa + t_tp * sc
@@ -114,7 +115,7 @@ def numbers() -> dict:
     c_bub = (pp_c - 1) / (m_c + pp_c - 1)
     n.update(cpp=c(pp_c), cdp=c(dp_c), cmicro=c(m_c), cstate=f"{c_per:.1f}", cmodel=c(tp * pp_c),
              cwg=f"{wg:.2f}", copt=f"{opt:.2f}", czero=f"{wg + opt:.2f}", cbubble=f"{c_bub * 100:.1f}",
-             cppminus=c(pp_c - 1), cbubbleden=c(m_c + pp_c - 1), cbub=f"{t_comp * (pp_c - 1) / m_c:.2f}",
+             cppminus=c(pp_c - 1), cbubbleden=c(m_c + pp_c - 1), cbub=f"{(t_comp + t_tp) * (pp_c - 1) / m_c:.2f}",
              cgroup=c(tp * pp_c * dp_c))
     assert c_per > hbm_label and wg + opt < hbm_label and per_gpu < hbm_label and st['DDP'] > hbm_label
 
@@ -136,7 +137,7 @@ def numbers() -> dict:
     gt = z3.result.gather_time.to("s").magnitude
     n.update(fsgpus=c(z3.n_devices), fsstate=f"{z3.result.stage_state['ZeRO-3'].to(GB).magnitude:.2f}",
              fsweights=c(z3.result.weights.to(GB).magnitude), fstraffic=c(z3.result.gather_traffic.to(GB).magnitude),
-             fstime=f"{gt:.0f}", fsratio=f"{gt / t_comp:.1f}")
+             fstime=f"{gt:.1f}", fsratio=f"{gt / t_comp:.1f}")
 
     # ---- Mistake 3: SSP vs BSP at 64 workers (chapter's illustrative ScalingWorkers scenario)
     bsp, ssp = Scenarios.TransformerBsp64Workers, Scenarios.TransformerSsp64Workers

@@ -19,7 +19,6 @@ from rich.columns import Columns
 from rich.cells import cell_len
 import sys
 import os
-import json
 import time
 import signal
 import subprocess
@@ -330,24 +329,11 @@ def _module_progress_to_int(module_value):
         return None
 
 
-def _load_completed_module_numbers() -> set:
-    """Read completed module numbers from the canonical .tito progress file."""
-    progress_file = Path(".tito") / "progress.json"
-    completed = set()
-    if not progress_file.exists():
-        return completed
+def _load_completed_module_numbers(project_root: Path = Path(".")) -> set:
+    """Completed module numbers (ints) from the shared progress reader."""
+    from ..core.progress import read_progress
 
-    try:
-        with open(progress_file, 'r', encoding='utf-8') as f:
-            progress_data = json.load(f)
-    except (json.JSONDecodeError, IOError):
-        return completed
-
-    for module_value in progress_data.get("completed_modules", []):
-        module_num = _module_progress_to_int(module_value)
-        if module_num is not None:
-            completed.add(module_num)
-    return completed
+    return {int(mid) for mid in read_progress(project_root)[0]["completed_modules"]}
 
 
 def _required_modules_for(milestone: dict) -> list[int]:
@@ -565,43 +551,6 @@ class MilestoneSystem:
 
         return status
 
-    def check_milestone_unlock(self, completed_module: str) -> dict:
-        """Check if completing a module unlocks a milestone."""
-        result = {
-            "milestone_unlocked": False,
-            "milestone_id": None,
-            "milestone_data": None,
-            "celebration_needed": False
-        }
-
-        completed_num = _module_progress_to_int(completed_module)
-
-        # Find milestones made runnable by this completed module.
-        for milestone_id, milestone in self.MILESTONES.items():
-            trigger_module = milestone.get("trigger_module")
-            if trigger_module:
-                should_check = trigger_module == completed_module
-            else:
-                required_modules = _required_modules_for(milestone)
-                should_check = bool(required_modules) and completed_num == max(required_modules)
-
-            if should_check:
-                status = self.get_milestone_status()
-                milestone_status = status["milestones"][milestone_id]
-
-                if milestone_status["can_unlock"]:
-                    # Unlock the milestone!
-                    self._unlock_milestone(milestone_id)
-                    result.update({
-                        "milestone_unlocked": True,
-                        "milestone_id": milestone_id,
-                        "milestone_data": milestone,
-                        "celebration_needed": True
-                    })
-                break
-
-        return result
-
     def run_milestone_test(self, milestone_id: str) -> dict:
         """Run tests to validate milestone achievement."""
         if milestone_id not in self.MILESTONES:
@@ -643,41 +592,15 @@ class MilestoneSystem:
             "victory_condition": milestone.get("victory_condition", "")
         }
 
-    def _unlock_milestone(self, milestone_id: str) -> None:
-        """Record milestone unlock in progress tracking."""
-        milestone_data = self._get_milestone_progress_data()
-
-        if milestone_id not in milestone_data["unlocked_milestones"]:
-            milestone_data["unlocked_milestones"].append(milestone_id)
-            milestone_data["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_data["total_unlocked"] = len(milestone_data["unlocked_milestones"])
-
-        self._save_milestone_progress_data(milestone_data)
-
     def _is_module_completed(self, module_name: str) -> bool:
-        """Check if a module has been completed."""
-        # Check module progress file
-        progress_file = Path(".tito") / "progress.json"
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r', encoding='utf-8') as f:
-                    progress_data = json.load(f)
-                    module_num = _module_progress_to_int(module_name)
-                    completed_nums = {
-                        _module_progress_to_int(mod)
-                        for mod in progress_data.get("completed_modules", [])
-                    }
-                    return module_num in completed_nums
-            except (json.JSONDecodeError, IOError):
-                pass
-        return False
+        """Check if a module ("01", 1 or "01_tensor") has been completed."""
+        from ..core.progress import module_id, read_progress
+
+        return module_id(module_name) in read_progress(Path("."))[0]["completed_modules"]
 
     def _get_milestone_progress_data(self) -> dict:
         """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""
         return milestone_tracker.load(_tito_dir())
-
-    def _save_milestone_progress_data(self, milestone_data: dict) -> None:
-        milestone_tracker.save(_tito_dir(), milestone_data)
 
 
 class MilestoneCommand(BaseCommand):
@@ -1441,12 +1364,6 @@ class MilestoneCommand(BaseCommand):
         else:
             console.print(f"\n[bold cyan]🔍 Checking prerequisites for Milestone {milestone_id}...[/bold cyan]\n")
 
-            # Check module completion status using module workflow
-            from .module.workflow import ModuleWorkflowCommand
-
-            module_workflow = ModuleWorkflowCommand(self.config)
-            progress_data = module_workflow.get_progress_data()
-
             # Determine required modules based on what we're running
             # If running specific part(s), use per-part requirements if available
             # Otherwise use milestone-level requirements
@@ -1456,14 +1373,7 @@ class MilestoneCommand(BaseCommand):
                 required_modules.update(part_reqs)
             required_modules = sorted(required_modules)
 
-            completed_modules = progress_data.get('completed_modules', [])
-
-            # Convert completed to set of integers. Handles "01" and "01_tensor".
-            completed_set = {
-                module_num
-                for module_num in (_module_progress_to_int(m) for m in completed_modules)
-                if module_num is not None
-            }
+            completed_set = _load_completed_module_numbers(self.config.project_root)
             missing_modules = [m for m in required_modules if m not in completed_set]
 
             if missing_modules:
@@ -1506,7 +1416,7 @@ class MilestoneCommand(BaseCommand):
             for module_num in required_modules:
                 console.print(f"  [green]✓[/green] Module {module_num:02d} exports available")
 
-            _warn_on_stale_exports(console, module_workflow.config.project_root, required_modules)
+            _warn_on_stale_exports(console, self.config.project_root, required_modules)
 
             console.print(f"\n[green]✅ YOUR Tiny🔥Torch is ready![/green]\n")
 
@@ -1555,6 +1465,7 @@ class MilestoneCommand(BaseCommand):
         # Run the selected parts, recording each part's outcome as it finishes.
         tito_dir = _tito_dir()
         part_outcomes = []  # (part_no, name, passed)
+        unsaved = []  # (part_no, name, passed) that ran but could not be written to disk
         interrupted = False
         for idx, (part_no, (script_name, script_file, script_desc)) in enumerate(zip(selected_parts, scripts_to_run)):
             if len(scripts_to_run) > 1 or n_parts > 1:
@@ -1580,7 +1491,8 @@ class MilestoneCommand(BaseCommand):
             passed = returncode == 0
             part_outcomes.append((part_no, script_name, passed))
             if not args.skip_checks:
-                milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)
+                if not milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)["saved"]:
+                    unsaved.append((part_no, script_name, passed))
 
             if not passed:
                 console.print(f"[yellow]⚠️ Part {part_no} ({script_name}) failed (exit code {returncode})[/yellow]")
@@ -1613,6 +1525,29 @@ class MilestoneCommand(BaseCommand):
 
         if interrupted:
             return 130
+
+        if unsaved:
+            # The script's result is real, but the ledger never heard of it:
+            # say so instead of celebrating or calling the part "recorded".
+            lines = [
+                f"  Part {p}: {name}: " + ("[green]passed[/green]" if ok else "[red]failed[/red]")
+                + ", [bold red]NOT recorded[/bold red]"
+                for p, name, ok in unsaved
+            ]
+            # In a multi-part run some parts may have saved; only say nothing
+            # changed when none did.
+            effect = ("Your progress did not change." if len(unsaved) == len(part_outcomes)
+                      else "The parts listed above were not recorded.")
+            console.print(Panel(
+                "\n".join(lines) + "\n\n"
+                "[red]tito could not save the result to .tito/milestones.json (see the message above).[/red]\n"
+                f"[yellow]{effect}[/yellow]\n\n"
+                "[dim]Check that .tito/ is writable and the disk has space, then run: "
+                f"tito milestone run {milestone_id}[/dim]",
+                title="Result Not Saved",
+                border_style="red"
+            ))
+            return 1
 
         ledger = milestone_tracker.load(tito_dir)
         missing = milestone_tracker.missing_required_parts(ledger, milestone_id)

@@ -9,12 +9,12 @@
     {label:'Resume on separate live state',description:'At time t1 on the Training lane, accelerators resume computing step i+1 on separate live-state buffers (Live: i+1). The 2 staged g1 shards on Local NVMe stay frozen at step i, entering the Staged, not restorable bracket (t1 to t3) where crashes still roll back to g0.'},
     {label:'Copy the immutable snapshot',description:'After t1, background daemons stream the 2 immutable g1 shards from the Local NVMe lane into the dashed Async copy to PFS block on the Parallel FS lane while Training continues on step i+1. An in-flight background copy is not yet durable on shared storage.'},
     {label:'Finish rank A’s durable write',description:'On the Parallel FS lane, Rank A finishes streaming its shard (A: durable) while Rank B is still copying (B: pending). Because a distributed checkpoint requires all 2 shards to form a consistent cut, 1 durable shard alone cannot make g1 restorable; g0 remains the restore point.'},
-    {label:'Finish rank B’s durable write',description:'At time t2 (all shards on PFS), Rank B completes its parallel file system write (B: durable), so all 2 required g1 shards now reside in the green Durable shard copies block. Even with both shards persisted, g1 lacks a verified manifest and restore still points to g0.'},
+    {label:'Finish rank B’s durable write',description:'At t2, Rank B joins Rank A in the green PFS copies block. Both step-i shards are now durable. A restart still uses g0 because the coordinator has yet to verify the shards and publish the g1 manifest.'},
     {label:'Verify every required shard',description:'Between t2 and t3 on the Coordinator lane, the violet verify block checks shard completeness and checksums for both Rank A and Rank B (A ✓ · B ✓). Verification authorizes commit, but until the manifest is published atomically at t3, any restart still restores g0.'},
-    {label:'Publish the manifest last',description:'At time t3 on the Coordinator lane, the solid violet publish block atomically commits the g1 manifest (A@i · B@i). Crossing t3 into the green Restorable bracket switches the active restore point from g0 to g1 (step i).'},
-    {label:'Release local staging',description:'After t3 on the Local NVMe lane, nodes reclaim their local staging capacity (can be cleared) for future checkpoints. The committed g1 generation remains durable and restorable on the Parallel FS lane across all 4 timeline lanes.'},
+    {label:'Publish the manifest last',description:'At time t3 on the Coordinator lane, the coordinator atomically publishes the g1 manifest for both verified shards (A@i · B@i). Crossing t3 into the green Restorable bracket switches the active restore point from g0 to g1 (step i).'},
+    {label:'Release local staging',description:'After t3 on the Local NVMe lane, nodes reclaim their local staging capacity (can be cleared) for future checkpoints. The manifest still identifies the durable step-i shards on the parallel file system, so a restart can restore g1.'},
   ];
-  const phaseX=[230,350,350,326,527,527,525,615,615];
+  const phaseX=[230,350,350,334,334,527,525,615,615];
   const state=index=>({local:index>=1&&index<8,live:index>=2?'i+1':'i',running:index>=2,copiedA:index>=4,copiedB:index>=5,verified:index>=6,committed:index>=7});
   window.MLSysFigureLessons=window.MLSysFigureLessons||{};
   window.MLSysFigureLessons['original-checkpoint-staging']=async(root,context)=>{
@@ -87,7 +87,7 @@
     function keepLabels(){if(!stageNode)return;const scale=art.getBoundingClientRect().width/680;const offset=scale?stageNode.scrollLeft/scale:0;labelLayer.setAttribute('transform',`translate(${offset},0)`);liveBadge.setAttribute('transform',`translate(${Math.max(282,Math.min(550,offset+138))-282},0)`);}
     function center(index){if(!stageNode)return;const scale=art.getBoundingClientRect().width/680;stageNode.scrollLeft=Math.max(0,phaseX[index]*scale-(stageNode.clientWidth+125*scale)/2);keepLabels();}
     function opacity(index,key){
-      const visible={previous:true,pause:index<2,live:index>=2,write:index>=1,local:index>=1,clear:index>=8,copy:index>=3,durable:index>=4,wait:index>=3,verify:index>=6,publish:index>=7};
+      const visible={previous:true,pause:index<2,live:index>=2,write:index>=1,local:index>=1,clear:index>=8,copy:index>=3,durable:index>=5,wait:index>=3,verify:index>=6,publish:index>=7};
       if(!visible[key])return .1;
       if(key==='pause'||key==='write')return index>=2?.4:1;
       if(key==='copy'||key==='wait')return index>=5?.4:1;
@@ -100,7 +100,11 @@
       for(const [key,{group}]of Object.entries(groups))group.style.opacity=String(opacity(index,key));
       rankStatus.forEach((item,i)=>{const durable=i===0?s.copiedA:s.copiedB;item.card.dataset.snapshot='i';item.local.textContent=`Local: ${s.local?'snapshot i retained':index>=8?'released':'not yet written'}`;item.receipt.dataset.durable=String(durable);item.receipt.dataset.inflight='false';item.label.textContent=`PFS: ${durable?'durable':index>=3?'pending':'not started'}`;item.fill.style.width='0%';item.checks.textContent=s.verified?'Checks: verified':'Checks: not verified';item.checks.dataset.verified=String(s.verified);item.checks.style.opacity='1';});
       groups.verify.labels[0].textContent=s.verified?'verified':'verify';groups.verify.labels[1].textContent=s.verified?'A ✓ · B ✓':'checksums';
-      groups.publish.labels[0].textContent=s.committed?'g1 manifest':'publish';groups.publish.labels[0].setAttribute('font-size',s.committed?'11':'12.5');groups.publish.labels[1].textContent=s.committed?'A@i · B@i':'manifest last';groups.publish.labels[1].setAttribute('font-size',s.committed?'10':'11.5');groups.publish.group.dataset.manifestShards=s.committed?'A,B':'';
+      groups.publish.labels[0].textContent=s.committed?'g1 published':'g1 manifest';
+      groups.publish.labels[0].setAttribute('font-size','11');
+      groups.publish.labels[1].textContent=s.committed?'A@i · B@i':'pending';
+      groups.publish.labels[1].setAttribute('font-size',s.committed?'10':'11.5');
+      groups.publish.group.dataset.manifestShards=s.committed?'A,B':'';
       // The source still shows its full reference timeline; actual resident
       // shards have their own explicit state and never become durable in flight.
       groups.live.labels[0].textContent=s.running?'Live state · step i+1':'Training continues on live state';
@@ -113,7 +117,7 @@
       copyTitle.style.visibility='visible';copyTitle.setAttribute('y',progress?'155':'163');copyTitle.setAttribute('font-size',progress?'10':'12.5');copyTitle.textContent=progress?'PFS write receipts':'Async copy to PFS';
       copySub.style.visibility=progress?'hidden':'visible';
       receipts.forEach((item,i)=>{const durable=i===0?s.copiedA:s.copiedB;item.group.style.visibility=progress?'visible':'hidden';item.group.dataset.durable=String(durable);item.progress.setAttribute('width','0');item.text.textContent=`${i===0?'A':'B'}: ${durable?'durable':'pending'}`;item.rect.setAttribute('fill',durable?'#dcfce7':'#fff');item.rect.setAttribute('stroke-dasharray',durable?'none':'3,2');});
-      durableShards.forEach((item,i)=>{const durable=i===0?s.copiedA:s.copiedB;item.group.style.visibility=durable?'visible':'hidden';item.group.dataset.resident=String(durable);item.group.dataset.durable=String(durable);item.group.style.opacity='1';});
+      durableShards.forEach((item,i)=>{const durable=i===0?s.copiedA:s.copiedB;item.group.style.visibility=s.copiedB?'visible':'hidden';item.group.dataset.resident=String(s.copiedB);item.group.dataset.durable=String(durable);item.group.style.opacity='1';});
       groups.verify.group.dataset.verified=String(s.verified);groups.publish.group.dataset.committed=String(s.committed);
       restore.textContent=s.committed?'Restore point: g1 · snapshot at step i':'Restore point: g0 · previous committed generation';
       restore.dataset.restoreGeneration=s.committed?'g1':'g0';

@@ -195,7 +195,7 @@ def check_lego_equations(root: Path, paths: list[Path] | None = None) -> list[Re
             issues.append(RegistryIssue(
                 code="lego_equation",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root)),
+                file=str(p.relative_to(root) if p.is_relative_to(root) else p),
                 line=lineno,
             ))
     return issues
@@ -205,9 +205,9 @@ def registry_test_files(root: Path) -> list[Path]:
     """Return the pytest files that make up the registry gate."""
     mlsysim_root = (root / "mlsysim").resolve()
     return [
-        mlsysim_root / "tests" / "test_constants_allowlist.py",
-        mlsysim_root / "tests" / "test_registry_no_duplicate_specs.py",
-        mlsysim_root / "tests" / "test_provenance_audit.py",
+        mlsysim_root / "tests" / "registry" / "test_constants_allowlist.py",
+        mlsysim_root / "tests" / "registry" / "test_registry_no_duplicate_specs.py",
+        mlsysim_root / "tests" / "registry" / "test_provenance_audit.py",
         root / "binder" / "tests" / "test_appendix_constants.py",
         root / "binder" / "tests" / "test_appendix_lineage.py",
         root / "binder" / "tests" / "test_no_legacy_constant_refs.py",

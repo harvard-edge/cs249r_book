@@ -275,7 +275,19 @@ def stl():
         sp.save(fig, out(f'stl_step{step}'))
 
 def is_ladder():
-    rows = [('Plain Monte Carlo', 56650700190.0, SLATE, '5.7' + '$\\times10^{' + '10' + '}$'), ('Zero-failure campaign', 1697103349, AMBER, '1.7' + '$\\times10^{' + '9' + '}$'), ('Importance sampling', 2708.899375, GREEN, '2,709')]
+    from mlsysim import Scenarios
+
+    result = Scenarios.WarehouseQueueDelaySpareExhaustion.result
+
+    def scientific(runs):
+        mantissa, exponent = f"{runs:.1e}".split("e")
+        return rf"{mantissa}$\times10^{{{int(exponent)}}}$"
+
+    rows = [
+        ("Plain MC (10% RSE)", result.monte_carlo_runs, SLATE, scientific(result.monte_carlo_runs)),
+        ("Zero failures (95% bound)", result.zero_failure_runs, AMBER, scientific(result.zero_failure_runs)),
+        ("Importance sampling (10% RSE)", result.importance_runs, GREEN, f"{result.importance_runs:,.0f}"),
+    ]
     for step in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(4.8, 1.8))
         for i, (lab, v, col, txt) in enumerate(rows):
@@ -289,7 +301,7 @@ def is_ladder():
         ax.set_ylim(-0.5, 2.5)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xlabel('Runs for 10 percent relative error (log)')
+        ax.set_xlabel('Number of runs (log scale)')
         sp.save(fig, out(f'is_ladder_step{step}'))
 
 def okelly():

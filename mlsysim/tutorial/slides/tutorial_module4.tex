@@ -28,8 +28,8 @@
   language=Python,
   basicstyle=\ttfamily\scriptsize,
   keywordstyle=\color{crimson}\bfseries,
-  stringstyle=\color{datastroke},
-  commentstyle=\color{midgray}\itshape,
+  stringstyle=\color{green!35!black},
+  commentstyle=\color{black!75}\itshape,
   backgroundcolor=\color{computeblue!20},
   frame=single,
   rulecolor=\color{computestroke},
@@ -76,154 +76,93 @@ Module 3 & Scale, Dollars, and Carbon & \checkmark Done \\
 
 \section{Rapid Parametric Sweeps}
 
-\begin{frame}{The Combinatorial Explosion}
-Finding the optimal serving configuration requires testing:
+\begin{frame}{Choosing configurations for a sweep}
+A sweep fixes a workload and evaluates combinations of device, batch size, precision, and parallel layout.
 \[
-|\text{hardware}| \times |\text{batch sizes}| \times |\text{precisions}| \times |\text{parallelism configs}|
+N_{\rm candidates}
+= N_{\rm devices}\,N_{\rm batch\ sizes}\,N_{\rm precisions}\,N_{\rm layouts}
 \]
-This space easily exceeds $10^4$ configurations. Because \mlsysim{} uses analytical math (not cycle-accurate simulation), each evaluation takes $<1$\,ms. 
+Some combinations exceed device memory. Filter those out before comparing predicted throughput or latency.
 \end{frame}
 
-\begin{frame}[fragile,shrink=8]{Live Demo: Programmatic Sweeps}
+\begin{frame}[fragile]{A batch-size sweep}
 \begin{lstlisting}[language=Python]
-from mlsysim.engine.engine import Engine
-from mlsysim.hardware.registry import Hardware
-from mlsysim.models.registry import Models
-import pandas as pd
+from mlsysim import Engine, Hardware, Models
 
-model = Models.Language.Llama3_8B
-hardware = Hardware.Cloud.H100
-
-results = []
-for batch_size in [1, 8, 32, 128, 256]:
-    perf = Engine.solve(model, hardware, batch_size=batch_size, precision="fp16")
-    results.append({
-        "Batch Size": batch_size,
-        "Throughput (tok/s)": perf.throughput.magnitude,
-        "Bottleneck": perf.bottleneck
-    })
-
-print(pd.DataFrame(results))
+for batch in (1, 8, 32, 128, 256):
+    profile = Engine.solve(Models.Language.Llama3_8B, Hardware.Cloud.H100,
+                           batch_size=batch, precision="fp16")
+    if profile.feasible:
+        print(batch, profile.throughput.to("1/s"), profile.bottleneck)
 \end{lstlisting}
+This single-device model counts one token per sample. More samples can reuse the same weights. A serving model also accounts for the attention cache.
 \end{frame}
 
 \section{TinyML to Frontier}
 
-\begin{frame}{Same Roofline, 9 Orders of Magnitude}
-\begin{columns}[T]
-\column{0.52\textwidth}
-\centering
-\includegraphics[width=0.85\textwidth]{images/pdf/hardware-spectrum.pdf}
+\begin{frame}[fragile]{Checking capacity before throughput}
+\begin{lstlisting}[language=Python]
+from mlsysim import Hardware, Q_
 
-\column{0.45\textwidth}
-\scriptsize
-\begin{tabular}{lrr}
-\toprule
-\textbf{Device} & \textbf{FLOPS} & \textbf{TDP} \\
-\midrule
-nRF52840  & 64\,M  & 15\,mW \\
-ESP32-S3  & 500\,M & 400\,mW \\
-\rowcolor{gray!15}
-H100 SXM  & 989\,T & 700\,W \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.5em}
-\begin{tabular}{lr}
-\textbf{Compute Range} & $\sim 10^{7}\times$ \\
-\textbf{Power Range}   & $\sim 10^{4.7}\times$ \\
-\end{tabular}
-\end{columns}
-\vfill
-\begin{center}
-\alert{The Roofline Model is universal. The physics apply identically to a \$2 Microcontroller and a \$3M GPU Rack.}
-\end{center}
+weights = Q_("2 MiB")  # hypothetical model
+for device in (Hardware.Tiny.nRF52840, Hardware.Cloud.H100):
+    print(device.name, "weights fit:", weights <= device.memory.capacity)
+\end{lstlisting}
+A model that fits still needs room for activations and working buffers. A model that fails this weight check requires smaller weights, off-device storage, or more device memory.
 \end{frame}
 
 \section{Sensitivity Analysis}
 
-\begin{frame}[fragile,shrink=8]{Sensitivity Analysis}
-\note{[3 min] ``Which knob should I turn next?'' The parameter with the largest partial derivative.}
-\begin{lstlisting}
+\begin{frame}[fragile]{Sensitivity to a hardware change}
+\begin{lstlisting}[language=Python]
+from mlsysim import Hardware, Models
 from mlsysim.solvers import SensitivitySolver
-solver = SensitivitySolver()
 
-result = solver.solve(
-    model=Models.Language.Llama3_8B, hardware=Hardware.Cloud.H100, 
-    precision="fp16", efficiency=0.5)
-
-print(f"Binding Constraint: {result.binding_constraint}")
-for param, sensitivity in result.sensitivities.items():
-    tag = "<<<" if param == result.binding_constraint else ""
-    print(f"  {param:>20}: {sensitivity:+.4f}  {tag}")
+result = SensitivitySolver().solve(
+    Models.Language.Llama3_8B, Hardware.Cloud.H100,
+    precision="fp16", efficiency=0.5, perturbation_pct=10)
+assert result.feasible
+for parameter, latency_change in result.sensitivities.items():
+    print(parameter, f"{latency_change:+.1%}")
 \end{lstlisting}
-
-\vspace{0.3em}
-\small
-\textbf{The Golden Rule:} Invest in the parameter with the \emph{largest} partial derivative. Improving a non-binding parameter yields \textbf{zero} measurable gain.
+Each line shows the fractional change in modeled latency after increasing one hardware parameter by ten percent. A different batch size can change this ranking.
 \end{frame}
 
 \section{SLA-Driven Synthesis}
 
-\begin{frame}[fragile,shrink=10]{Live Demo: Inverting the Roofline}
-Instead of asking "How fast is this GPU?", what if we ask "What hardware do I need to buy to meet my 30ms latency SLA?"
+\begin{frame}[fragile]{A hardware requirement from a latency target}
 \begin{lstlisting}[language=Python]
+from mlsysim import Models, Q_
 from mlsysim.solvers import SynthesisSolver
-from mlsysim.models.registry import Models
-from mlsysim.core.units import Q_
 
-solver = SynthesisSolver()
-requirements = solver.solve(
-    model=Models.Language.Llama3_8B,
-    target_latency=Q_("30 ms"),
-    batch_size=1,
-    precision="fp16"
-)
-
-print(f"Required HBM Bandwidth: {requirements.required_bw.to('GB/s'):.1f}")
-print(f"Required Compute:       {requirements.required_flops.to('TFLOPs/s'):.1f}")
+requirements = SynthesisSolver().solve(
+    Models.Language.Llama3_8B, target_latency=Q_("30 ms"),
+    precision="fp16", efficiency=0.5)
+print("Required bandwidth:", requirements.required_bw.to("GB/s"))
+print("Required compute rate:", requirements.required_flops.to("TFLOP/s"))
 \end{lstlisting}
+The inverse roofline assumes one pass over the weights. Meeting both rates is necessary under these assumptions. A serving deployment must also account for cache traffic, queueing, and software overhead.
 \end{frame}
 
 \section{Capstone \& Wrap-Up}
 
-\begin{frame}[fragile]{Design Challenge: The Capstone}
-\begin{alertblock}{The Problem}
-\textbf{\$5M budget.} Serve Llama-3 70B at \textbf{1{,}000 QPS} with
-\textbf{$<$100\,ms TTFT} in \textbf{two regions} (US-East + EU-West).
-Design the fleet.
-\end{alertblock}
+\begin{frame}{Design exercise: serving in two regions}
+A service has a \$5M equipment budget. At peak load each region receives 500 Llama-3 70B requests per second. Assume 2,048 input tokens and 128 output tokens per request, with no prefix sharing.
+\vspace{0.7em}
 
-\vspace{0.3em}
-\textbf{You must specify using \mlsysim{}:}
-\begin{enumerate}\footnotesize
-  \item \textbf{Hardware choice:} Which GPU? How many?
-  \item \textbf{Parallelism strategy:} TP $\times$ PP?
-  \item \textbf{Precision:} FP16? FP8? INT4?
-  \item \textbf{Geographic placement:} Carbon impact?
-\end{enumerate}
+Select a precision and a per-replica layout. Check that weights and cache fit, then estimate the replica count and cost for the two regions.
+\vspace{0.7em}
+
+The first token must arrive within 100\,ms at the 99th percentile. Account for queuing separately from prefill. State which assumption most needs a load test.
 \end{frame}
 
-\begin{frame}{Resources \& Next Steps}
-\begin{columns}[T]
-\column{0.55\textwidth}
-\textbf{Get Started}
+\begin{frame}{Code and reference material}
 \begin{itemize}
-  \item \texttt{pip install mlsysim}
-  \item GitHub: \texttt{harvard-edge/mlsysim}
-  \item Full docs: \texttt{mlsysim.readthedocs.io}
-  \item Code cookbook: five interactive scenarios
+  \item Install the Python package with \texttt{pip install mlsysim}.
+  \item The \href{https://mlsysbook.ai/mlsysim/}{MLSys$\cdot$im documentation} contains worked examples, the API reference, the calibration guide, and the paper.
+  \item The \href{https://github.com/harvard-edge/cs249r_book/tree/dev/mlsysim}{source repository} includes the models, registry, and tests.
+  \item The \href{https://mlsysbook.ai}{Machine Learning Systems textbook} develops the system constraints behind the examples.
 \end{itemize}
-
-\column{0.40\textwidth}
-\textbf{The Textbook}
-\begin{itemize}
-  \item \emph{Machine Learning Systems}
-  \item Volume I: Foundations (single node)
-  \item Volume II: Scaling (fleet)
-  \item \texttt{mlsysbook.ai}
-\end{itemize}
-\end{columns}
 \end{frame}
 
 \begin{frame}{Key Papers}
@@ -248,7 +187,7 @@ Design the fleet.
 \end{columns}
 \vfill
 \begin{center}
-\large Use these papers to validate the assumptions behind each solver family.
+Compare the workload, system, and metric before using a published result as a reference.
 \end{center}
 \end{frame}
 

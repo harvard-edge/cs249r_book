@@ -36,6 +36,13 @@ Everything is at the board boundary (``it_ratio = 1``, ``pue = 1``). Warm-up
 and failed trials are counted and never averaged. Runs that do not verify are
 listed with the reason and excluded.
 
+One case stops the script: a manifest that lists trials while the run's
+``trials.jsonl`` is absent. Some tests keep their raw records outside the
+repository (see paper/data/README.md), and a summary rebuilt without them
+would be empty or partial. The script then writes nothing, and ``--check``
+fails. A summary with no rows is never written, and ``--check`` never accepts
+one.
+
     PYTHONPATH=. python paper/scripts/analyze_gpu_energy.py          # write
     PYTHONPATH=. python paper/scripts/analyze_gpu_energy.py --check  # compare
 """
@@ -73,6 +80,20 @@ COLUMNS = [
 ]
 UNITS = {"prefill": "prefill", "decode": "decode step", "train": "training step"}
 ESTIMATES = ("rated_measured_time", "rated_modeled_time", "proportional_measured_time", "proportional_modeled_time")
+# What gpu_energy_protocol.manifest_problems reports when a manifest lists trials and the file is absent.
+MISSING_RAW = f"{protocol.TRIALS_FILE} is listed but missing"
+NO_ROWS = "no verified run has measured trials"
+
+
+class RawRecordsMissing(FileNotFoundError):
+    """Runs whose manifests list trials while their raw records are not in the checkout."""
+
+    def __init__(self, root: Path, runs: list[str]):
+        self.root, self.runs = root, runs
+        super().__init__(
+            f"{root}: {len(runs)} run(s) list trials but have no {protocol.TRIALS_FILE} (first: {runs[0]}). "
+            "Nothing was written or checked. Some tests keep their raw records outside the repository: "
+            "see paper/data/README.md.")
 
 
 def resolve(path: str):
@@ -177,16 +198,21 @@ def _watts(milliwatts):
 
 
 def load_runs(root: Path, plan: dict, plan_sha: str):
-    """Verified trial records by config id, the run each came from, and excluded runs."""
+    """Verified trial records by config id, the run each came from, and excluded runs.
+
+    Raises ``RawRecordsMissing`` when a manifest lists trials and the run's raw records are absent.
+    """
     records: dict[str, list[dict]] = {}
     sources: dict[str, set[str]] = {}
     failed: dict[str, int] = {}
-    excluded, used = [], []
+    excluded, used, missing = [], [], []
     harness = {name: protocol.sha256_file(Path(__file__).resolve().parent / name)
                for name in ("measure_gpu_energy.py", "gpu_energy_protocol.py")}
     for run_dir in sorted(p for p in (root / "runs").glob("*") if p.is_dir()):
         problems = protocol.manifest_problems(run_dir, plan_sha, plan)
         manifest_path = run_dir / "manifest.json"
+        if MISSING_RAW in problems:
+            missing.append(run_dir.name)
         if problems:
             excluded.append({"run": run_dir.name, "problems": problems})
             continue
@@ -213,6 +239,8 @@ def load_runs(root: Path, plan: dict, plan_sha: str):
             record["_run"] = run_dir.name  # in memory only, to compare runs
             records.setdefault(record["config_id"], []).append(record)
             sources.setdefault(record["config_id"], set()).add(run_dir.name)
+    if missing:
+        raise RawRecordsMissing(root, missing)
     return records, sources, failed, excluded, used
 
 
@@ -396,7 +424,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="fail if the committed summary is stale")
     parser.add_argument("--root", type=Path, default=DATA)
     args = parser.parse_args(argv)
-    text, provenance, choice_text = summarize(args.root)
+    try:
+        text, provenance, choice_text = summarize(args.root)
+    except RawRecordsMissing as error:
+        print(error, file=sys.stderr)
+        return 1
     csv_path, prov_path = args.root / "summary.csv", args.root / "summary.provenance.json"
     choice_path = args.root / "device_choice.csv"
     prov_text = json.dumps(provenance, indent=2, sort_keys=True) + "\n"
@@ -406,6 +438,10 @@ def main(argv: list[str] | None = None) -> int:
         if not provenance["runs_used"] and not csv_path.exists():
             print("no runs and no committed summary: nothing to check")
             return 0
+        if not provenance["rows"]:
+            # An empty summary would match an empty rebuild, so it can never count as checked.
+            print(f"{NO_ROWS}: the committed summary cannot be checked", file=sys.stderr)
+            return 1
         stale = [p.name for p, new in ((csv_path, text), (prov_path, prov_text), (choice_path, choice_text))
                  if not p.exists() or p.read_text() != new]
         if stale:
@@ -413,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"summary matches {len(provenance['runs_used'])} verified runs ({provenance['rows']} rows)")
         return 0
+    if not provenance["rows"]:
+        print(f"{NO_ROWS}: nothing written", file=sys.stderr)
+        return 1
     csv_path.write_text(text)
     prov_path.write_text(prov_text)
     choice_path.write_text(choice_text)

@@ -93,6 +93,7 @@ const spec = {
       "width": 260,
       "font": 12
     },
+    "providerHeading": {"x": 500, "y": 268, "width": 205, "font": 13},
     "remote1": {
       "x": 500,
       "y": 298,
@@ -344,9 +345,9 @@ const spec = {
         },
         {
           "label": "Send cancellation upstream",
-          "description": "The runtime sends a cancel request along the upstream control path to stop the remaining 4,096 - 96 = 4,000 decode steps; sending alone does not prove remote stop.",
+          "description": "The runtime sends a cancellation request. The unused allowance is 4,000 tokens, an upper bound on the work the service could skip if it stops here.",
           "text": {
-            "service": "Decode active",
+            "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
             "skipped": "Conditional saving: not established",
             "parser0": "q0 → q1",
@@ -360,7 +361,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode still active",
+            "remote1": "decode may continue",
             "remote2": "batch departure not established",
             "remote3": "KV held until consumers stop"
           },
@@ -369,16 +370,16 @@ const spec = {
             "Sent",
             "Unconfirmed",
             "May remain active",
-            "Held"
+            "Release unconfirmed"
           ],
           "facts": {
             "rejected": true,
             "dispatched": false,
             "cancel_sent": true,
-            "honored": false,
-            "remote_stopped": false,
-            "kv_released": false,
-            "kv_held": true
+            "honored": null,
+            "remote_stopped": null,
+            "kv_released": null,
+            "kv_held": null
           },
           "camera": [
             565,
@@ -414,9 +415,9 @@ const spec = {
         },
         {
           "label": "Wait for provider confirmation",
-          "description": "The runtime awaits provider confirmation while the local proposal stays rejected; until the service confirms stop, remote decoding and KV ownership remain active.",
+          "description": "The proposal stays rejected while the runtime waits for confirmation. It cannot yet tell whether the service has stopped decoding or released any resources.",
           "text": {
-            "service": "Decode active",
+            "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
             "skipped": "Conditional saving: not established",
             "parser0": "q0 → q1",
@@ -430,7 +431,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode still active",
+            "remote1": "decode may continue",
             "remote2": "batch departure not established",
             "remote3": "KV held until consumers stop"
           },
@@ -439,16 +440,16 @@ const spec = {
             "Sent",
             "Unconfirmed",
             "May remain active",
-            "Held"
+            "Release unconfirmed"
           ],
           "facts": {
             "rejected": true,
             "dispatched": false,
             "cancel_sent": true,
-            "honored": false,
-            "remote_stopped": false,
-            "kv_released": false,
-            "kv_held": true
+            "honored": null,
+            "remote_stopped": null,
+            "kv_released": null,
+            "kv_held": null
           },
           "camera": [
             565,
@@ -830,7 +831,7 @@ const spec = {
           "label": "Send cancellation upstream",
           "description": "The runtime sends a cancel signal along the dashed upstream control path to the model service. Sending the request marks cancel as sent (unconfirmed) without yet proving that remote decoding stopped.",
           "text": {
-            "service": "Decode active",
+            "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
             "skipped": "Conditional saving: not established",
             "parser0": "q0 → q1",
@@ -844,7 +845,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode still active",
+            "remote1": "decode may continue",
             "remote2": "batch departure not established",
             "remote3": "KV held until consumers stop"
           },
@@ -853,16 +854,16 @@ const spec = {
             "Sent",
             "Unconfirmed",
             "May remain active",
-            "Held"
+            "Release unconfirmed"
           ],
           "facts": {
             "rejected": true,
             "dispatched": false,
             "cancel_sent": true,
-            "honored": false,
-            "remote_stopped": false,
-            "kv_released": false,
-            "kv_held": true
+            "honored": null,
+            "remote_stopped": null,
+            "kv_released": null,
+            "kv_held": null
           },
           "camera": [
             565,
@@ -898,9 +899,9 @@ const spec = {
         },
         {
           "label": "Wait for provider confirmation",
-          "description": "Before provider confirmation arrives, the local proposal stays rejected and never dispatched, while remote decode status remains active and KV ownership remains held.",
+          "description": "The proposal stays rejected while the runtime waits for confirmation. It cannot yet tell whether the service has stopped decoding or released any resources.",
           "text": {
-            "service": "Decode active",
+            "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
             "skipped": "Conditional saving: not established",
             "parser0": "q0 → q1",
@@ -914,7 +915,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode still active",
+            "remote1": "decode may continue",
             "remote2": "batch departure not established",
             "remote3": "KV held until consumers stop"
           },
@@ -923,16 +924,16 @@ const spec = {
             "Sent",
             "Unconfirmed",
             "May remain active",
-            "Held"
+            "Release unconfirmed"
           ],
           "facts": {
             "rejected": true,
             "dispatched": false,
             "cancel_sent": true,
-            "honored": false,
-            "remote_stopped": false,
-            "kv_released": false,
-            "kv_held": true
+            "honored": null,
+            "remote_stopped": null,
+            "kv_released": null,
+            "kv_held": null
           },
           "camera": [
             565,
@@ -1103,6 +1104,8 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
  const node=(tag,a={},text)=>{const n=document.createElementNS(NS,tag);Object.entries(a).forEach(([k,v])=>n.setAttribute(k,String(v)));if(text!==undefined)n.textContent=text;return n;};
  const textNodes=[...svg.querySelectorAll('text')],bindings={};
  for(const [key,b]of Object.entries(spec.slots)){const matches=textNodes.filter(n=>Number(n.getAttribute('x'))===b.x&&Number(n.getAttribute('y'))===b.y);if(matches.length!==1)throw Error('Original slot changed: '+key);bindings[key]={node:matches[0],original:matches[0].innerHTML,font:matches[0].getAttribute('font-size'),fill:matches[0].getAttribute('fill'),weight:matches[0].getAttribute('font-weight')};}
+ const cancelRoute = svg.querySelector('path[d="M470,222 H590 V82"]');
+ if (!cancelRoute) throw Error('Original cancel route changed');
  const circles=[...svg.querySelectorAll('circle')].map(n=>({n,fill:n.getAttribute('fill'),stroke:n.getAttribute('stroke'),'stroke-width':n.getAttribute('stroke-width')}));
  const baseRects=[...svg.querySelectorAll('rect')].filter(r=>+r.getAttribute('width')<500&&+r.getAttribute('height')<260);
  const overlay=node('g',{class:'v3-original-overlay'});svg.append(overlay);(function(s){const vb=s.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number),bg=[...s.children].find(n=>n.localName==='rect'&&n.getAttribute('fill')==='#ffffff'&&(+n.getAttribute('x')||0)===0&&(+n.getAttribute('y')||0)===0);if(bg){bg.setAttribute('y',String(vb[1]));bg.setAttribute('width',String(vb[2]));bg.setAttribute('height',String(vb[3]));}if(!s.querySelector('[data-mlsys-focus]')){const fg=document.createElementNS('http://www.w3.org/2000/svg','path');fg.setAttribute('d',`M${vb[0]+vb[2]*0.08},${vb[1]+vb[3]*0.08}h${vb[2]*0.84}v${vb[3]*0.84}h${-vb[2]*0.84}z`);fg.setAttribute('fill','none');fg.setAttribute('stroke','none');fg.setAttribute('data-mlsys-focus','');s.insertBefore(fg,s.lastElementChild||null);}})(svg);
@@ -1121,7 +1124,8 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
  function render(i,{stage,details}){
   if(!canvas.isConnected){stage.append(canvas);details.append(cue,readout);}
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
-  const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
+  cancelRoute.setAttribute('opacity', frame.facts.cancel_sent ? '1' : '0.12');
+  const prevText=i>0?Object.assign({providerHeading:"Service outcome"},spec.defaults,frames()[i-1].text):null,currText=Object.assign({providerHeading:"Service outcome"},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
   for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
