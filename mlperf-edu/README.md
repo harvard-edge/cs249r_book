@@ -12,7 +12,7 @@ MLPerf EDU preserves both accessibility and rigor. Fourteen workloads run locall
 
 ## Quickstart
 
-Requires Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). An accelerator (Apple Silicon GPU or NVIDIA CUDA) is supported automatically when present; otherwise, CPU execution is used.
+Requires Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). An accelerator (Apple Silicon GPU or NVIDIA CUDA) is supported automatically when present; otherwise, CPU execution is used.
 
 ```bash
 # 1. Enter the directory and sync dependencies
