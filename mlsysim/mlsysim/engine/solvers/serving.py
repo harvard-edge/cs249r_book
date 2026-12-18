@@ -1069,7 +1069,17 @@ class WeightStreamingModel(ForwardModel):
         True
         """
         precision, bpp = resolve_precision(precision)
-        peak_flops = hardware.peak_for_precision(compute_precision or precision)
+        if compute_precision is not None:
+            # An explicit ceiling must name a rate the device registers: no proxy,
+            # so a misspelled key fails instead of silently using another rate
+            # (final audit 2026-12-18).
+            peak_flops = hardware.peak_for_precision(compute_precision, strict=True)
+            if peak_flops is None:
+                raise ValueError(
+                    f"compute_precision={compute_precision!r} names no rate registered for {hardware.name}"
+                )
+        else:
+            peak_flops = hardware.peak_for_precision(precision)
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")
@@ -1087,7 +1097,12 @@ class WeightStreamingModel(ForwardModel):
         # to KV at these batch sizes, but not free.
         total_memory_required = (total_kv_bytes * 1.1).to("GB")
 
-        feasible = total_memory_required <= hardware.memory.capacity
+        # Compare whole byte counts (11 x KV <= 10 x capacity): rounding the
+        # requirement through decimal GB rejected a batch that exactly fills a
+        # binary capacity (CS-3 R1 batch 128 of 44 GiB; fixed 2026-12-18).
+        kv_bytes = total_kv_bytes.to("byte").magnitude
+        capacity_bytes = hardware.memory.capacity.to("byte").magnitude
+        feasible = 11 * round(kv_bytes) <= 10 * round(capacity_bytes)
         # Convert to dimensionless before reading the magnitude: GB / GiB left
         # unreduced overstated utilization by 2^30 / 10^9 = 7.4% (fixed 2026-09-15).
         utilization = (
@@ -1129,6 +1144,10 @@ class WeightStreamingModel(ForwardModel):
         # Each weight injection serves the entire prompt or one new token per request.
         tokens_per_request = seq_len if phase == "prefill" else 1
         linear_work_per_request = calc_transformer_decode_flops(layer_active_params, tokens_per_request)
+        if linear_work_per_request.magnitude <= 0:
+            raise ValueError(
+                f"{model.name} has no linear work per layer; the weight-streaming crossover needs positive parameters"
+            )
         layer_flops = linear_work_per_request * batch_size
         if phase == "prefill":
             # Causal attention counts half the full square; query heads govern

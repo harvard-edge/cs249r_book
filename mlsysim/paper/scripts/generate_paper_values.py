@@ -985,8 +985,9 @@ def section_researchers(V: Values) -> None:
     ws = WeightStreamingModel()
 
     # precision="fp16" sets storage width; compute_precision names the ceiling
-    # explicitly: the CS-3's only published rate, 125 PFLOP/s sparse FP16, so B* is an
-    # upper estimate and paper.tex (Case R1) says so (WP1 audit 2026-12-17).
+    # explicitly: the CS-3's only published rate, 125 PFLOP/s sparse FP16. B* rises with
+    # that ceiling and falls with the injection bandwidth; both are upper bounds, so
+    # paper.tex (Case R1) gives B* no direction of bias (final audit 2026-12-18).
     require(cs3.compute.peak_precision == "fp16_sparse", "R1 text assumes the sparse FP16 ceiling")
 
     def run(b):

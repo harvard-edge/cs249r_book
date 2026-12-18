@@ -12,7 +12,7 @@ import pytest
 # All tests in this file are solver-level correctness tests
 pytestmark = pytest.mark.solver
 
-from mlsysim.core.units import BYTES_FP16
+from mlsysim.core.units import BYTES_FP16, Q_
 from mlsysim.hardware.registry import Hardware
 from mlsysim.models.registry import Models
 from mlsysim.systems.registry import Systems
@@ -1879,6 +1879,45 @@ class TestWeightStreamingModel:
         )
         assert result.feasible is True
         assert result.throughput_tokens_per_sec > 0
+
+    def test_batch_that_exactly_fills_wafer_is_feasible(self):
+        """A KV cache plus 10% headroom equal to capacity fits; one more sequence does not.
+
+        Regression (2026-12-18): rounding the requirement through decimal GB
+        before comparing with the binary 44 GiB rejected batch 128 below.
+        """
+        from mlsysim.models.types import TransformerWorkload  # noqa: PLC0415
+        model = TransformerWorkload(
+            name="180B", architecture="Transformer", parameters=Q_("180e9 param"),
+            layers=80, hidden_dim=14848, heads=232, kv_heads=8,
+        )
+        cs3 = Hardware.Cloud.Cerebras_CS3
+        kv = model.get_kv_cache_size(2048, 128, 2).to("byte").magnitude
+        assert 11 * kv == 10 * cs3.memory.capacity.to("byte").magnitude
+        solve = lambda b: WeightStreamingModel().solve(
+            model, cs3, seq_len=2048, batch_size=b, precision="fp16",
+            efficiency=0.4, compute_precision=cs3.compute.peak_precision,
+        )
+        assert solve(128).feasible is True
+        assert solve(129).feasible is False
+
+    def test_explicit_compute_precision_must_be_registered(self):
+        """A misspelled compute_precision raises instead of falling back to another rate."""
+        with pytest.raises(ValueError, match="names no rate"):
+            WeightStreamingModel().solve(
+                Models.Language.Llama3_8B, Hardware.Cloud.Cerebras_CS3,
+                seq_len=128, compute_precision="fp16_sparze",
+            )
+
+    def test_zero_parameter_model_is_rejected(self):
+        """The crossover divides by linear work, so a weightless model raises."""
+        from mlsysim.models.types import TransformerWorkload  # noqa: PLC0415
+        empty = TransformerWorkload(
+            name="empty", architecture="Transformer", parameters=Q_("0 param"),
+            layers=2, hidden_dim=64, heads=4,
+        )
+        with pytest.raises(ValueError, match="no linear work"):
+            WeightStreamingModel().solve(empty, Hardware.Cloud.Cerebras_CS3, seq_len=16)
 
     def test_bottleneck_is_valid_string(self):
         """Bottleneck must be one of the two known regimes."""
