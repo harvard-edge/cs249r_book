@@ -100,13 +100,25 @@ def _export_record_path(project_root: Path) -> Path:
 
 
 def load_export_records(project_root: Path) -> dict:
-    import json
-    try:
-        data = json.loads(_export_record_path(project_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    from ...core.safe_io import read_json, warn_once
+    path = _export_record_path(project_root)
+    data, problem = read_json(path)
+    if problem:
+        warn_once(
+            f"exports:{path}",
+            f"{problem}, so every module will look un-exported until you run "
+            "`tito module complete` again. A copy of the damaged file is kept on the next save.")
         return {}
     modules = data.get("modules") if isinstance(data, dict) else None
     return modules if isinstance(modules, dict) else {}
+
+
+def _installed_version() -> Optional[str]:
+    try:
+        from tinytorch import __version__
+        return __version__
+    except Exception:
+        return None
 
 
 def record_module_export(project_root: Path, module_name: str) -> None:
@@ -126,10 +138,16 @@ def record_module_export(project_root: Path, module_name: str) -> None:
         "notebook": notebook.relative_to(project_root).as_posix(),
         "sha256": fingerprint,
         "exported_at": datetime.now().isoformat(),
+        # Which tinytorch built this export, so a later update can tell old exports from new.
+        "tinytorch_version": _installed_version(),
     }
+    from ...core.safe_io import atomic_write_json, set_aside_unreadable
     path = _export_record_path(project_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"modules": records}, indent=2), encoding="utf-8")
+    try:
+        set_aside_unreadable(path)  # keep a damaged record instead of erasing it
+        atomic_write_json(path, {"modules": records})
+    except OSError as e:
+        print(f"tito: could not save the export record: {e}", file=sys.stderr)
 
 
 def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[str]]:
