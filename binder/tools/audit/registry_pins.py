@@ -146,6 +146,11 @@ def check(pins: list[dict]) -> list[str]:
             continue
         shown, half_unit = _displayed(pin["value"])
         tol = float(pin["tol"]) if "tol" in pin else half_unit
+        # A NaN, infinite or negative tolerance would accept (or reject)
+        # every value; reject the pin instead (2026-12-18, Codex final audit 16).
+        if not (math.isfinite(tol) and tol >= 0):
+            failures.append(f"{rel}: [{pid}] tol {pin.get('tol')!r} must be a finite number >= 0")
+            continue
         if abs(got - shown) > tol * (1 + 1e-9):
             failures.append(
                 f"{rel}: [{pid}] shows {pin['value']} but {pin['expr']} = {got:.6g} "
