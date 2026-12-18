@@ -1,12 +1,53 @@
-import re
+import math
 import warnings
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
 
-_PRECISION_KEY_RE = re.compile(r"(fp32|tf32|bf16|fp16|fp8|fp4|int16|int8|int4|mxint8|mxint4)(_sparse|_dense)?")
+# Compute-rate formats a device can quote. One key set, shared by the
+# ComputeCore validator, HardwareNode.peak_for_precision and the registry tests
+# (2026-12-18, Codex final audit finding 9: the validator accepted spellings
+# the strict resolver could not find).
+COMPUTE_FORMATS = frozenset(
+    {"fp32", "tf32", "bf16", "fp16", "fp8", "fp4", "int16", "int8", "int4", "mxint8", "mxint4"}
+)
+_COMPUTE_FORMAT_ALIASES = {"float16": "fp16", "bfloat16": "bf16"}
+
+
+def normalize_compute_key(name: str) -> str:
+    """Spell a compute-rate key one way: lowercase, short format name, no ``_dense``.
+
+    Vendors quote dense rates unless they say sparse, so ``fp16_dense`` and
+    ``fp16`` name the same rate; ``_sparse`` stays part of the key. Unknown
+    names pass through unchanged (the resolver's fallback handles them).
+
+    Examples
+    --------
+    >>> normalize_compute_key("FP16_dense"), normalize_compute_key("bfloat16")
+    ('fp16', 'bf16')
+    """
+    key = name.lower()
+    key = _COMPUTE_FORMAT_ALIASES.get(key, key)
+    return key.removesuffix("_dense")
+
+
+def canonical_compute_key(name: str) -> str:
+    """Return ``normalize_compute_key(name)``, rejecting a name outside COMPUTE_FORMATS.
+
+    Examples
+    --------
+    >>> canonical_compute_key("fp16_sparse")
+    'fp16_sparse'
+    """
+    key = normalize_compute_key(name)
+    if key.removesuffix("_sparse") not in COMPUTE_FORMATS:
+        raise ValueError(
+            f"{name!r} is not a known compute format: use one of {', '.join(sorted(COMPUTE_FORMATS))}, "
+            "optionally with '_sparse' (or '_dense', which is the same rate as the bare name)"
+        )
+    return key
 
 
 class ComputeCore(BaseModel):
@@ -174,10 +215,15 @@ class ComputeCore(BaseModel):
     @classmethod
     def _validate_peak_precision(cls, v):
         # A typo here would silently mislabel every table and lookup that names
-        # the headline format (2026-12-17, Codex WP3 audit partial 12).
-        if v is not None and not _PRECISION_KEY_RE.fullmatch(v.lower()):
-            raise ValueError(f"peak_precision {v!r} is not a known format such as 'fp16', 'int8' or 'fp16_sparse'")
-        return v
+        # the headline format (2026-12-17, Codex WP3 audit partial 12). Stored
+        # in its canonical spelling, so "fp16_dense" is the "fp16" that the
+        # strict resolver looks up (2026-12-18, Codex final audit finding 9).
+        if v is None:
+            return None
+        try:
+            return canonical_compute_key(v)
+        except ValueError as err:
+            raise ValueError(f"peak_precision: {err}") from None
 
     @field_validator("precision_flops", mode="after")
     @classmethod
@@ -186,6 +232,45 @@ class ComputeCore(BaseModel):
             key: require_unit_family(val, ureg.flop / ureg.second, f"precision_flops[{key!r}]", "operation")
             for key, val in v.items()
         }
+
+    @model_validator(mode="after")
+    def _validate_rates_agree(self):
+        # Cross-field checks (2026-12-18, Codex final audit finding 9): each
+        # precision_flops key is a known format named once, the headline rate
+        # agrees with any entry for its own format, and declared formats lie
+        # inside supported_precisions when the device lists them.
+        seen = {}
+        for name in self.precision_flops:
+            try:
+                key = canonical_compute_key(name)
+            except ValueError as err:
+                raise ValueError(f"precision_flops[{name!r}]: {err}") from None
+            if key in seen:
+                raise ValueError(
+                    f"precision_flops names the {key} rate twice ({seen[key]!r} and {name!r}); keep one key"
+                )
+            seen[key] = name
+        headline_key = seen.get(self.peak_precision) if self.peak_precision else None
+        if headline_key is not None:
+            listed = self.precision_flops[headline_key].to(self.peak_flops.units).magnitude
+            if not math.isclose(listed, self.peak_flops.magnitude, rel_tol=1e-6):
+                raise ValueError(
+                    f"peak_flops {self.peak_flops:~P} is declared as the {self.peak_precision} rate, but "
+                    f"precision_flops[{headline_key!r}] is {self.precision_flops[headline_key]:~P}"
+                )
+        if self.supported_precisions is not None:
+            try:
+                supported = {canonical_compute_key(name) for name in self.supported_precisions}
+            except ValueError as err:
+                raise ValueError(f"supported_precisions: {err}") from None
+            declared = set(seen) | ({self.peak_precision} if self.peak_precision else set())
+            outside = sorted(k for k in declared if k.removesuffix("_sparse") not in supported)
+            if outside:
+                raise ValueError(
+                    f"rates are declared for {', '.join(outside)}, outside supported_precisions "
+                    f"{list(self.supported_precisions)}"
+                )
+        return self
 
     @field_validator("clock_rate", mode="after")
     @classmethod
@@ -606,28 +691,26 @@ class HardwareNode(BaseModel):
         """
         if precision is None:
             return self.compute.peak_flops
-        key = precision.lower()
-        key = {"float16": "fp16", "bfloat16": "bf16"}.get(key, key)
         # "<fmt>_dense" names the same rate as "<fmt>" (vendors quote dense
         # unless they say sparse), so it must not warn when only "<fmt>" is
-        # registered (2026-12-17, WP1 audit finding 11).
-        dense_alias = key.removesuffix("_dense") if key.endswith("_dense") else None
-        base = dense_alias or key
+        # registered (2026-12-17, WP1 audit finding 11). Requests, registered
+        # keys and the headline all pass through the one normalization the
+        # ComputeCore validator uses (2026-12-18, Codex final audit finding 9).
+        base = normalize_compute_key(precision)
         supported = self.compute.supported_precisions
-        if supported is not None and base not in {s.lower() for s in supported}:
+        if supported is not None and base not in {normalize_compute_key(s) for s in supported}:
             if strict:
                 return None
             raise ValueError(
                 f"{self.name} does not execute {precision}; it supports {', '.join(supported)}."
             )
-        rates = {name.lower(): rate for name, rate in self.compute.precision_flops.items()}
-        headline = (self.compute.peak_precision or "").lower()
+        rates = {normalize_compute_key(name): rate for name, rate in self.compute.precision_flops.items()}
+        headline = normalize_compute_key(self.compute.peak_precision or "")
         # 1. The requested format itself, under its own key or its dense alias.
         #    This runs before any proxy, so bf16_dense finds a registered bf16
         #    rate rather than the fp16 one (2026-12-17, Codex WP3 audit B01).
-        for name in dict.fromkeys((key, base, f"{base}_dense")):
-            if name in rates:
-                return rates[name]
+        if base in rates:
+            return rates[base]
         if headline == base:
             return self.compute.peak_flops
         # 2. strict=True answers only with a rate registered for the requested
@@ -639,7 +722,7 @@ class HardwareNode(BaseModel):
         #    for a missing FP16 or BF16 rate (equal on most tensor units).
         if base in ("fp16", "bf16"):
             other = "bf16" if base == "fp16" else "fp16"
-            proxy = next((rates[n] for n in (f"{other}_dense", other) if n in rates), None)
+            proxy = rates.get(other)
             if proxy is None and headline == other:
                 proxy = self.compute.peak_flops
             if proxy is not None:

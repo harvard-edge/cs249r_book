@@ -6,10 +6,11 @@ as dense rates, and phone NPU INT8 TOPS answered FP16 requests silently.
 """
 import pytest
 
-from mlsysim import Hardware
-from mlsysim.hardware.types import HardwareNode
+from pydantic import ValidationError
 
-FORMATS = {"fp32", "tf32", "fp16", "bf16", "fp8", "fp4", "int8", "int4", "mxint8", "mxint4"}
+from mlsysim import Hardware
+from mlsysim.hardware.types import COMPUTE_FORMATS as FORMATS
+from mlsysim.hardware.types import ComputeCore, HardwareNode, normalize_compute_key
 
 
 def _devices():
@@ -143,7 +144,6 @@ def test_unsupported_format_still_raises_without_strict():
 
 
 def test_peak_precision_rejects_unknown_format():
-    from pydantic import ValidationError
     _node({"fp16": "10 TFLOPs/s"})  # a known format builds
     with pytest.raises(ValidationError):
         HardwareNode(name="Typo", release_year=2025,
@@ -155,3 +155,63 @@ def test_apple_formats_are_marked_as_assumptions():
     assert Hardware.Mobile.iPhone15Pro.compute.peak_precision_assumed
     assert Hardware.Mobile.AppleM2.compute.peak_precision_assumed
     assert not Hardware.Cloud.H100.compute.peak_precision_assumed
+
+
+# --- One key set for validator, resolver and tests (2026-12-18, Codex final audit finding 9) ---
+
+@pytest.mark.parametrize("path,node", DEVICES, ids=[p for p, _ in DEVICES])
+def test_strict_resolver_finds_every_rate_the_validator_accepted(path, node, recwarn):
+    # Every registered key, in any accepted spelling, and the headline format
+    # answer a strict request with their own rate.
+    compute = node.compute
+    expected = {normalize_compute_key(k): v for k, v in compute.precision_flops.items()}
+    expected.setdefault(compute.peak_precision, compute.peak_flops)
+    for key, rate in expected.items():
+        spellings = {key, key.upper()} | ({f"{key}_dense"} if not key.endswith("_sparse") else set())
+        for spelling in spellings:
+            assert node.peak_for_precision(spelling, strict=True) == rate, (path, spelling)
+    assert not [w for w in recwarn.list if "not found" in str(w.message)]
+
+
+def _core(**kw):
+    return ComputeCore(**{"peak_flops": "10 TFLOPs/s", "peak_precision": "fp16", **kw})
+
+
+def test_dense_headline_is_stored_canonically_and_found_by_strict_lookup():
+    node = HardwareNode(name="DenseHeadline", release_year=2025,
+                        compute=_core(peak_precision="fp16_dense"),
+                        memory={"capacity": "16 GiB", "bandwidth": "1 TB/s"})
+    assert node.compute.peak_precision == "fp16"
+    assert node.peak_for_precision("fp16", strict=True).m_as("TFLOPs/s") == 10
+    assert node.peak_for_precision("fp16_dense", strict=True).m_as("TFLOPs/s") == 10
+
+
+@pytest.mark.parametrize("rates", [{"fp16": "5 TFLOPs/s"}, {"fp16_dense": "5 TFLOPs/s"}, {"FP16": "5 TFLOPs/s"}])
+def test_headline_conflicting_with_its_own_format_entry_is_rejected(rates):
+    with pytest.raises(ValidationError, match="declared as the fp16 rate"):
+        _core(precision_flops=rates)
+    _core(precision_flops={k: "10 TFLOPs/s" for k in rates})  # agreeing rates build
+
+
+@pytest.mark.parametrize("rates", [
+    {"fp16": "10 TFLOPs/s", "fp16_dense": "10 TFLOPs/s"},
+    {"bf16": "10 TFLOPs/s", "BF16": "5 TFLOPs/s"},
+])
+def test_one_format_named_twice_is_rejected(rates):
+    with pytest.raises(ValidationError, match="twice"):
+        _core(precision_flops=rates)
+
+
+def test_unknown_rate_key_is_rejected():
+    with pytest.raises(ValidationError, match="not a known compute format"):
+        _core(precision_flops={"fp16_sparze": "20 TFLOPs/s"})
+
+
+def test_declared_rates_must_be_supported_formats():
+    _core(precision_flops={"fp16_sparse": "20 TFLOPs/s"}, supported_precisions=["fp16"])
+    with pytest.raises(ValidationError, match="outside supported_precisions"):
+        _core(supported_precisions=["int8"])
+    with pytest.raises(ValidationError, match="outside supported_precisions"):
+        _core(precision_flops={"int8": "20 TOPS"}, supported_precisions=["fp16"])
+    with pytest.raises(ValidationError, match="supported_precisions"):
+        _core(supported_precisions=["fp16", "fp61"])

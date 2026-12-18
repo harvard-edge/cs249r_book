@@ -70,7 +70,7 @@ class PerformanceProfile(BaseModel):
     hfu: float # Hardware FLOPs Utilization
     """Fraction of peak FLOP/s used by all modeled batch work, including recomputation."""
     feasible: bool
-    """True when the modeled footprint fits device memory. When false, returned timings assume host offload. Inference omits KV and runtime workspaces."""
+    """True when the modeled footprint fits device memory. When false, returned timings assume host offload, except on an execute-in-place MCU, which has no host tier and keeps its on-chip timing. Inference omits KV and runtime workspaces."""
     constraint_trace: Optional[List[str]] = Field(
         default=None,
         description="A trace of physical constraints evaluated during the solve. If feasible=False, this explains why."
@@ -78,7 +78,7 @@ class PerformanceProfile(BaseModel):
     """Descriptions of the constraints and assumptions evaluated for this batch."""
     # Offload fields — populated when model spills beyond HBM to host memory
     offload_spill_bytes: Optional[Quantity] = None
-    """Bytes of modeled footprint above device capacity, or None when the footprint fits."""
+    """Bytes of modeled footprint above device capacity, or None when the footprint fits or the device (an execute-in-place MCU) has no host tier to spill into."""
     offload_effective_bw: Optional[Quantity] = None
     """Effective bytes/s for batch traffic split across resident and spilled storage, or None when the footprint fits."""
     # True when dispatch + framework layer tax exceeds both the compute and
@@ -240,7 +240,8 @@ class Engine:
             input is an assumption, not a fitted bandwidth efficiency.
         raise_errors : bool, default: False
             Raise OOMError for a footprint above device capacity. Otherwise
-            retain feasible=False and estimate offload-limited latency.
+            retain feasible=False and estimate offload-limited latency (an
+            execute-in-place MCU has no host tier, so it reports no spill).
         is_training : bool, default: False
             Include backward work and training state. Inference capacity
             checks weights only; use ServingModel for KV-aware capacity.
@@ -256,6 +257,9 @@ class Engine:
         is_lora : bool, default: False
             Use the training-memory adapter approximation. The generic
             non-Transformer fallback uses a separate 1.1-times-weights heuristic.
+            On an execute-in-place MCU the frozen base weights (this rank's
+            shard under ZeRO-3) are checked against flash and the mutable
+            state the step writes against SRAM, each reported separately.
         activation_recomputation : bool, default: False
             Recompute a forward pass during training: four rather than three
             forward-equivalent work units, paired with full activation recompute.
@@ -374,11 +378,15 @@ class Engine:
             
             # Calculate training memory footprint
             if hasattr(model, 'training_memory'):
-                memory_footprint = model.training_memory(
-                    batch_size=batch_size, seq_len=seq_len, precision=precision, 
+                memory_kwargs = dict(
+                    batch_size=batch_size, seq_len=seq_len, precision=precision,
                     strategy=strategy, zero_stage=zero_stage, dp_size=dp_size, is_lora=is_lora,
                     **({"use_flash_attention": True} if use_flash_attention else {}),
                 )
+                memory_footprint = model.training_memory(**memory_kwargs)
+                if is_lora:
+                    # Local to this rank: ZeRO-3 shards the frozen base too.
+                    frozen_bytes, mutable_bytes = model.training_memory_pools(**memory_kwargs)
             else:
                 # Fallback for non-Transformer workloads (no training_memory
                 # method): weights + gradients (same width) + Adam
@@ -388,6 +396,10 @@ class Engine:
                 # at fp16. (Activations still excluded, as documented.)
                 if is_lora:
                     memory_footprint = graph.weight_bytes * 1.1
+                    # The heuristic keeps the base weights frozen and charges
+                    # the extra 10% to adapter state the step writes.
+                    frozen_bytes = graph.weight_bytes
+                    mutable_bytes = memory_footprint - frozen_bytes
                 else:
                     n_params = (graph.weight_bytes / bpp).to_base_units()
                     opt_state = n_params * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
@@ -409,35 +421,60 @@ class Engine:
         )
         available_capacity = mem.sram_capacity if (is_training and holds_model_in_flash) else mem.capacity
         capacity_bytes = _storage_bytes(available_capacity)
-        if is_training and holds_model_in_flash and is_lora:
-            # LoRA freezes the base weights, so they stay in flash; only the
-            # adapter weights, gradients and optimizer state (the footprint
-            # beyond the base weights) are written each step and need SRAM.
-            # Full training rewrites every weight, so it keeps the whole
-            # footprint in SRAM (2026-12-17, Codex WP3 audit B03).
-            checked_footprint = memory_footprint - graph.weight_bytes
-            feasible = (_storage_bytes(checked_footprint) <= capacity_bytes
-                        and _storage_bytes(graph.weight_bytes) <= _storage_bytes(mem.flash_capacity))
-        else:
-            checked_footprint = memory_footprint
-            feasible = footprint_bytes <= capacity_bytes
         offload_spill = None
         offload_bw = None
         constraint_trace = []
-
-        if feasible:
-            constraint_trace.append(f"Memory Wall: Passed. Required {checked_footprint.to('GB'):~P} <= Available {available_capacity.to('GB'):~P} on {hardware.name}.")
-        else:
-            constraint_trace.append(f"Memory Wall: FAILED. Required {checked_footprint.to('GB'):~P} > Available {available_capacity.to('GB'):~P} on {hardware.name}.")
-
-        if not feasible and raise_errors:
-            raise OOMError(
-                f"Model '{model.name}' requires {checked_footprint.to('GB'):~P} "
-                f"but hardware '{hardware.name}' has only "
-                f"{available_capacity.to('GB'):~P}.",
-                required_bytes=checked_footprint,
-                available_bytes=available_capacity,
+        if is_training and holds_model_in_flash and is_lora:
+            # LoRA freezes the base weights, so they stay in flash; only the
+            # mutable state (adapter weights, gradients, optimizer state and
+            # activations) is written each step and needs SRAM. Each pool is
+            # local to this rank and is compared with its own capacity
+            # (2026-12-18, Codex final audit finding 7). Full training
+            # rewrites every weight, so it keeps the whole footprint in SRAM
+            # (2026-12-17, Codex WP3 audit B03).
+            pools = (
+                ("frozen base weights", frozen_bytes, "flash", mem.flash_capacity),
+                ("mutable LoRA state", mutable_bytes, "SRAM", mem.sram_capacity),
             )
+            pool_reports = []
+            oom_pool = None
+            for label, required, tier, capacity in pools:
+                fits = _storage_bytes(required) <= _storage_bytes(capacity)
+                pool_reports.append(
+                    f"{label} {required.m_as('byte'):,.0f} B {'<=' if fits else '>'} "
+                    f"{tier} {capacity.m_as('byte'):,.0f} B"
+                )
+                if not fits and oom_pool is None:
+                    oom_pool = (label, tier, required, capacity)
+            feasible = oom_pool is None
+            constraint_trace.append(
+                f"Memory Wall: {'Passed' if feasible else 'FAILED'}. "
+                f"{'; '.join(pool_reports)} on {hardware.name}."
+            )
+            if not feasible and raise_errors:
+                label, tier, required, capacity = oom_pool
+                raise OOMError(
+                    f"Model '{model.name}' needs {required.m_as('byte'):,.0f} B of {tier} "
+                    f"for its {label} but hardware '{hardware.name}' has only "
+                    f"{capacity.m_as('byte'):,.0f} B.",
+                    required_bytes=required,
+                    available_bytes=capacity,
+                )
+        else:
+            feasible = footprint_bytes <= capacity_bytes
+            verdict, relation = ("Passed", "<=") if feasible else ("FAILED", ">")
+            constraint_trace.append(
+                f"Memory Wall: {verdict}. Required {memory_footprint.to('GB'):~P} {relation} "
+                f"Available {available_capacity.to('GB'):~P} on {hardware.name}."
+            )
+            if not feasible and raise_errors:
+                raise OOMError(
+                    f"Model '{model.name}' requires {memory_footprint.to('GB'):~P} "
+                    f"but hardware '{hardware.name}' has only "
+                    f"{available_capacity.to('GB'):~P}.",
+                    required_bytes=memory_footprint,
+                    available_bytes=available_capacity,
+                )
 
         # 6. Roofline bottleneck analysis
         effective_flops = peak_flops * efficiency
@@ -467,7 +504,10 @@ class Engine:
         activation_bytes = per_sample_activation_bytes * batch_size
         actual_memory_traffic = graph.weight_bytes + activation_bytes
 
-        if not feasible:
+        # An execute-in-place MCU has no host tier behind its flash and SRAM,
+        # so an infeasible step there gets no PCIe spill estimate; its timing
+        # uses the on-chip tiers and feasible=False carries the verdict.
+        if not feasible and not holds_model_in_flash:
             # Spilled-bytes offload path: resident capacity fraction streams at HBM
             # bandwidth while the spilled fraction streams across PCIe/host link.
             offload_spill = Q_(footprint_bytes - capacity_bytes, "byte")
@@ -580,7 +620,7 @@ class Engine:
             feasible=feasible,
             constraint_trace=constraint_trace,
             offload_spill_bytes=offload_spill,
-            offload_effective_bw=effective_bw if not feasible else None,
+            offload_effective_bw=effective_bw if offload_spill is not None else None,
             overhead_dominated=(
                 (dispatch_tax + layer_tax).to("ms").magnitude
                 > max(compute_time.to("ms").magnitude, memory_time.to("ms").magnitude)
