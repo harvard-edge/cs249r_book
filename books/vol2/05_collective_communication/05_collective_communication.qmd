@@ -3949,7 +3949,7 @@ The overlap strategy interacts with algorithm choice from @sec-communication-col
 
 ### Bucket fusion {#sec-communication-bucket-fusion}
 
-The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
+The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with PyTorch's default cap near 26 MB) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
 
 The optimal bucket size\index{Bucket fusion!size tuning} depends on gradient-ready times, tensor sizes, and network characteristics. Smaller buckets can start communication sooner when waiting for more gradients would consume the overlap window. Larger buckets can amortize startup when repeated small transfers dominate. Neither choice follows from the model family alone; the useful measure is the resulting training-step time, including the exposed final transfer. PyTorch's `bucket_cap_mb` parameter in DDP allows tuning this trade-off.
 
@@ -3984,7 +3984,7 @@ Within those limits, per-layer transfer time determines how much of a collective
 # │          T_backward_per_layer) (Scenarios.OverlapBudget7B64Gpu).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.core.units import BILLION, MB, ms
+from mlsysim.core.units import BILLION, MB, byte, ms
 
 class OverlapBudgetCalc:
     """Step-time savings from layer-by-layer AllReduce overlap for a 32-layer 7B transformer."""
@@ -3995,6 +3995,7 @@ class OverlapBudgetCalc:
     n_layers_overlap = _model.layers  # transformer layers
     backward_per_layer = scenario.backward_per_layer  # per-layer backward pass
     bucket_size = scenario.bucket_size  # per AllReduce bucket
+    pytorch_bucket_cap = 25 * 1024**2 * byte  # PyTorch DDP default bucket_cap_mb=25, in binary megabytes (torch/nn/parallel/distributed.py)
     allreduce_per_bucket = scenario.time_per_bucket  # assumed fixed charge for each bucket, including the final partial bucket
     n_gpus_overlap = scenario.n_devices
     params_overlap = _model.parameters
@@ -4013,12 +4014,14 @@ class OverlapBudgetCalc:
     exposed_per_layer = _o.exposed_per_layer
     with_overlap = _o.overlapped_time
     overlap_savings_pct = _o.savings_fraction * 100
+    bucket_vs_pytorch_default = (bucket_size / pytorch_bucket_cap).to("dimensionless").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
     check(no_overlap > with_overlap, "No overlap should take longer than with overlap")
     check(abs(gradient_per_layer.to(MB).magnitude - 875) < 1e-6, "Header comment and prose assume 875 MB per layer")
+    check(3.5 < bucket_vs_pytorch_default < 4.5, "Exercise says the buckets are about four times the PyTorch default cap")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_backward_ms_str = fmt_time(total_backward, ms, precision=0, commas=False)
@@ -4032,6 +4035,7 @@ class OverlapBudgetCalc:
     n_gpus_overlap_str = fmt_count(n_gpus_overlap, commas=False, label="GPU")
     gradient_per_layer_mb_str = fmt_memory(gradient_per_layer, unit=MB, precision=0, commas=False)
     bucket_size_mb_str = fmt_memory(bucket_size, unit=MB, precision=0, commas=False)
+    pytorch_bucket_cap_mb_str = fmt_memory(round(pytorch_bucket_cap.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
     params_b_overlap_str = fmt_params(params_overlap, scale="B", precision=0, commas=False)
 ```
 
@@ -4078,7 +4082,7 @@ class OverlapIdealBucket:
 
 ::: {#nbk-collective-communication-overlap-budget-7b-transformer .callout-notebook title="Overlap budget for a 7B transformer"}
 
-**Problem**: A `{python} OverlapBudgetCalc.n_layers_str`-layer transformer model (`{python} OverlapBudgetCalc.params_b_overlap_str` parameters) is trained on `{python} OverlapBudgetCalc.n_gpus_overlap_str`. Assume the data-parallel reducer communicates FP32 gradients, about `{python} OverlapBudgetCalc.gradient_per_layer_mb_str` per layer, in `{python} OverlapBudgetCalc.bucket_size_mb_str` buckets, four times the common 25 MB default. Each layer's backward pass takes `{python} OverlapBudgetCalc.backward_per_layer_ms_str`. Assume the cluster achieves `{python} OverlapIdealBucket.assumed_bucket_ms_str` per bucket under its contention and protocol overheads, so each layer's gradients take `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`, and assume equal layers and the same charge for the final partial bucket. What is the backward-plus-communication time with and without overlap?
+**Problem**: A `{python} OverlapBudgetCalc.n_layers_str`-layer transformer model (`{python} OverlapBudgetCalc.params_b_overlap_str` parameters) is trained on `{python} OverlapBudgetCalc.n_gpus_overlap_str`. Assume the data-parallel reducer communicates FP32 gradients, about `{python} OverlapBudgetCalc.gradient_per_layer_mb_str` per layer, in `{python} OverlapBudgetCalc.bucket_size_mb_str` buckets, about four times PyTorch's default `{python} OverlapBudgetCalc.pytorch_bucket_cap_mb_str` bucket cap. Each layer's backward pass takes `{python} OverlapBudgetCalc.backward_per_layer_ms_str`. Assume the cluster achieves `{python} OverlapIdealBucket.assumed_bucket_ms_str` per bucket under its contention and protocol overheads, so each layer's gradients take `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`, and assume equal layers and the same charge for the final partial bucket. What is the backward-plus-communication time with and without overlap?
 
 **Without overlap (sequential)**:
 

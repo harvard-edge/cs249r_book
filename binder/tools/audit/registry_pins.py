@@ -62,6 +62,7 @@ remain for any JSON array of records.)
 from __future__ import annotations
 
 import argparse
+import html
 import math
 import os
 import re
@@ -142,6 +143,7 @@ def _cardinal_words() -> dict[str, float]:
         words[t] = float(tv)
         for i in range(1, 10):
             words[f"{t}-{_UNITS[i]}"] = float(tv + i)
+            words[f"{t} {_UNITS[i]}"] = float(tv + i)
     return words
 
 
@@ -164,11 +166,13 @@ def _fraction_words() -> dict[str, float]:
     return words
 _NUMBER_WORDS = {
     **_CARDINALS,
-    **{f"{w}fold": v for w, v in _CARDINALS.items() if v >= 2 and "-" not in w},
+    **{f"{w}fold": v for w, v in _CARDINALS.items() if v >= 2 and " " not in w},
     "hundredfold": 100, "a hundred": 100, "one hundred": 100, "a thousand": 1000,
     "two and a half": 2.5, "twice": 2, "doubles": 2, "triples": 3, "quadruples": 4,
     "half": 0.5, "one half": 0.5, "a third": 1 / 3, "one third": 1 / 3, "two thirds": 2 / 3,
     "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75, "quarter": 0.25,
+    "one-half": 0.5, "one-third": 1 / 3, "two-thirds": 2 / 3, "one-quarter": 0.25,
+    "three-quarters": 0.75,
     "a dozen": 12, "doubling": 2, "doubled": 2, "tripling": 3, "tripled": 3,
     "quadruple": 4, "quadrupling": 4, "quadrupled": 4,
     # 2026-12-18 (typed-match pass): halving, bare scale words, and hyphenated or
@@ -183,7 +187,8 @@ _NUMBER_WORDS = {
 
 def _spelled_number(words: str) -> float | None:
     """The number a spelled phrase names ("nearly three times" -> 3), or None."""
-    lowered = words.lower()
+    lowered = re.sub(r"[\u2010\u2011\u2012\u2013]", "-", words.lower())
+    lowered = re.sub(r"[\s\u00a0\u202f]+", " ", lowered)
     for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(phrase)}\b", lowered):
             return _NUMBER_WORDS[phrase]
@@ -203,6 +208,7 @@ _NUMBER_WORD = (
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
     r"eighty|ninety|hundred|thousand|million|billion)"
 )
+_FRACTION_PLURAL = r"(?:halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|twelfths|sixteenths|twentieths|hundredths)"
 _JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
@@ -241,7 +247,38 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
         rf"\b{_NUMBER_WORD}(?:\s|{_HYPHEN})+$", before, re.I
     ):
         return True
+    # A quote ending in a number word must not stop short of a longer number:
+    # "over two" inside "over two hundred" or "over two and a half" (2026-12-18,
+    # Codex gate 18 S2-3).
+    if re.search(rf"\b{_NUMBER_WORD}$", quote, re.I) and re.match(
+        rf"(?:(?:\s|{_HYPHEN})+(?:{_NUMBER_WORD}|and an? (?:half|third|quarter)|{_FRACTION_PLURAL})\b"
+        rf"|{_HYPHEN}?fold\b)", after, re.I
+    ):
+        return True
     return False
+
+
+def _svg_glyph_problem(svg: str) -> str | None:
+    """Why the outlined glyphs of a matplotlib SVG may not show its text comments, or None.
+
+    matplotlib writes each label as ``<!-- text -->`` followed by one ``<use>``
+    glyph reference per character, so a pin on the comment guards the drawing
+    only while every character maps to one glyph and each glyph to one
+    character across the file. A hand edit of a glyph reference breaks that
+    mapping (2026-12-18, Codex gate 18 S2-5: changing "3–30 m" to "3–33 m"
+    at the glyph level used to leave the comment pin passing).
+    """
+    char_to_glyph: dict[str, str] = {}
+    glyph_to_char: dict[str, str] = {}
+    for match in re.finditer(r'<g id="text_\d+">\s*<!-- (.*?) -->(.*?)(?=<g id="text_\d+">|</svg>)', svg, re.S):
+        text = html.unescape(match.group(1))
+        glyphs = re.findall(r'<use xlink:href="#([^"]+)"', match.group(2).split("</g>")[0])
+        if len(glyphs) != len(text):
+            return f"label {text!r} has {len(glyphs)} glyphs for {len(text)} characters; regenerate the SVG"
+        for char, glyph in zip(text, glyphs):
+            if char_to_glyph.setdefault(char, glyph) != glyph or glyph_to_char.setdefault(glyph, char) != char:
+                return f"label {text!r} draws {char!r} with glyph {glyph}, which the file uses for another character"
+    return None
 
 
 def _quiz_items(node):
@@ -357,6 +394,10 @@ def _value_in_quote(pin: dict) -> bool:
     if pin.get("spelled"):
         named = _spelled_number(pin["spelled"])
         shown, half_unit = _displayed(pin["value"])
+        # A fraction ("a fifth") never matches an integer display such as "0"
+        # (Codex gate 18 S2-4).
+        if named is not None and not float(named).is_integer() and half_unit >= 0.5:
+            return False
         return (pin["spelled"] in pin["quote"] and named is not None
                 and (math.isclose(named, shown) or abs(named - shown) <= half_unit))
     text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
@@ -418,6 +459,11 @@ def check(pins: list[dict]) -> list[str]:
         if problem:
             failures.append(f"{rel}: [{pid}] {problem}")
             continue
+        if rel.endswith(".svg") and "<!--" in pin["quote"]:
+            problem = _svg_glyph_problem(texts[rel])
+            if problem:
+                failures.append(f"{rel}: [{pid}] {problem}")
+                continue
         if not _value_in_quote(pin):
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")

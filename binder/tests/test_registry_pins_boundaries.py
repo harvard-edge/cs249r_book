@@ -158,3 +158,48 @@ def test_case_variant_path_is_rejected(alias):
     # exact spelling passes.
     assert rp._path_problem("binder/tools/audit/registry_pins.py") is None
     assert rp._path_problem("BINDER/tools/audit/registry_pins.py") is not None
+
+
+# 2026-12-18, Codex gate 18 S2-3/S2-4: a word quote may not stop short of a longer
+# number, separators are normalized, and a fraction never matches an integer display.
+@pytest.mark.parametrize("words, value", [
+    ("three-quarters", 0.75), ("twenty-onefold", 21), ("twenty\u2011one", 21), ("twenty one", 21),
+    ("twenty-one-fold", 21), ("two-thirds", 2 / 3), ("one-half", 0.5),
+])
+def test_separator_and_hyphen_forms_name_their_value(words, value):
+    assert rp._spelled_number(words) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("after", [" hundred micro-batches", " and a half times", " thirds of it", "fold"])
+def test_word_quote_cannot_stop_short_of_a_longer_number(after):
+    assert rp._extends_a_number("over two", "and ", after)
+
+
+def test_word_quote_followed_by_ordinary_prose_is_complete():
+    assert not rp._extends_a_number("over two", "and ", " micro-batches per step")
+
+
+def test_fraction_never_matches_an_integer_display():
+    assert not rp._value_in_quote({"quote": "about a fifth of it", "spelled": "a fifth", "value": "0"})
+    assert rp._value_in_quote({"quote": "about a fifth of it", "spelled": "a fifth", "value": "0.2"})
+
+
+# 2026-12-18, Codex gate 18 S2-5: a pin on a matplotlib SVG comment also checks
+# that the outlined glyphs still draw that text.
+_SVG = (
+    '<svg><g id="text_1">\n <!-- 3–30 m -->\n <g><use xlink:href="#a"/><use xlink:href="#b"/>'
+    '<use xlink:href="#a"/><use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n'
+    '<g id="text_2">\n <!-- &gt;30 m -->\n <g><use xlink:href="#g"/><use xlink:href="#a"/>'
+    '<use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n</svg>'
+)
+
+
+def test_svg_glyphs_consistent_with_comments():
+    assert rp._svg_glyph_problem(_SVG) is None
+
+
+def test_svg_glyph_edit_is_caught():
+    edited = _SVG.replace('<use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n<g id="text_2">',
+                          '<use xlink:href="#a"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n<g id="text_2">', 1)
+    assert edited != _SVG
+    assert rp._svg_glyph_problem(edited) is not None
