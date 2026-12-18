@@ -25,7 +25,7 @@
 <!-- Meta -->
 <p align="center">
   <a href="https://github.com/harvard-edge/cs249r_book/blob/dev/LICENSE.md"><img src="https://img.shields.io/badge/License-CC--BY--NC--ND%204.0-blue.svg" alt="License"></a>
-  <a href="#-citation--license"><img src="https://img.shields.io/badge/Cite-IEEE%202024-blue?logo=ieee" alt="Cite"></a>
+  <a href="#-citation--license"><img src="https://img.shields.io/badge/Cite-MIT%20Press%202027-blue" alt="Cite: MIT Press 2027"></a>
   <a href="https://opencollective.com/mlsysbook"><img src="https://img.shields.io/badge/Fund%20Us-Open%20Collective-blue.svg?logo=open-collective" alt="Fund Us"></a>
 </p>
 
@@ -272,14 +272,26 @@ All contributions go to [Open Collective](https://opencollective.com/mlsysbook),
 
 ### 引用
 ```bibtex
-@inproceedings{reddi2024mlsysbook,
-  title        = {MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering},
-  author       = {Janapa Reddi, Vijay},
-  booktitle    = {2024 International Conference on Hardware/Software Codesign and System Synthesis (CODES+ ISSS)},
-  pages        = {41--42},
-  year         = {2024},
-  organization = {IEEE},
-  url          = {https://mlsysbook.org}
+@book{reddi2027intromlsys,
+  author    = {Janapa Reddi, Vijay},
+  title     = {Introduction to Machine Learning Systems},
+  publisher = {MIT Press},
+  year      = {2027},
+  isbn      = {978-0-262-05888-9},
+  pagetotal = {1004},
+  url       = {https://mlsysbook.ai/vol1/}
+}
+```
+
+```bibtex
+@inproceedings{reddi2024,
+  author    = {Janapa Reddi, Vijay},
+  title     = {MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering},
+  booktitle = {2024 International Conference on Hardware/Software Codesign and System Synthesis (CODES+ISSS)},
+  publisher = {IEEE},
+  pages     = {41--42},
+  year      = {2024},
+  doi       = {10.1109/CODES-ISSS60120.2024.00015}
 }
 ```
 
