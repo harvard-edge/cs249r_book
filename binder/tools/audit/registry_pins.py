@@ -171,6 +171,12 @@ _NUMBER_WORDS = {
     "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75, "quarter": 0.25,
     "a dozen": 12, "doubling": 2, "doubled": 2, "tripling": 3, "tripled": 3,
     "quadruple": 4, "quadrupling": 4, "quadrupled": 4,
+    # 2026-12-18 (typed-match pass): halving, bare scale words, and hyphenated or
+    # spaced hundreds and thousands ("two-hundred-token", "eight thousand").
+    "halve": 0.5, "halves": 0.5, "halved": 0.5, "halving": 0.5, "single": 1,
+    "thousand": 1000, "million": 1e6, "a million": 1e6,
+    **{f"{_UNITS[n]}{sep}{scale}": n * sv for n in range(1, 10) for sep in (" ", "-")
+       for scale, sv in (("hundred", 100), ("thousand", 1000), ("million", 1e6))},
     **_fraction_words(),
 }
 

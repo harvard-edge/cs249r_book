@@ -78,6 +78,10 @@ def test_json_escape_decodes_like_the_literal_character():
     ("holds one-eighth of the state", 0.125), ("a twentieth of the requests", 0.05),
     ("by roughly four-fifths", 0.8), ("under a tenth as much", 0.1), ("a dozen full requests", 12),
     ("more than quadrupled", 4), ("roughly doubling every year", 2), ("the remaining quarter", 0.25),
+    # 2026-12-18 typed-match pass: halving, scale words, compound hundreds and thousands.
+    ("halving the token price", 0.5), ("if you halve that", 0.5), ("a two-hundred-token reply", 200),
+    ("an eight-thousand-token prompt", 8000), ("the million latch trials", 1e6),
+    ("the thousand in the final softmax", 1000), ("a single-channel image", 1),
 ])
 def test_spelled_words_name_their_value(words, value):
     assert rp._spelled_number(words) == value
