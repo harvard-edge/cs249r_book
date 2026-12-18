@@ -169,7 +169,10 @@ _NUMBER_WORDS = {
     **_CARDINALS,
     **{f"{w}fold": v for w, v in _CARDINALS.items() if v >= 2 and " " not in w},
     "hundredfold": 100, "a hundred": 100, "one hundred": 100, "a thousand": 1000,
-    "two and a half": 2.5, "twice": 2, "doubles": 2, "triples": 3, "quadruples": 4,
+    # Mixed numbers "one and a half" .. "twenty and a half" (gate 22 follow-up:
+    # "four and a half orders of magnitude" is one number, not "half").
+    **{f"{w} and a half": v + 0.5 for w, v in _CARDINALS.items() if 1 <= v <= 20 and " " not in w},
+    "twice": 2, "doubles": 2, "triples": 3, "quadruples": 4,
     "half": 0.5, "one half": 0.5, "a third": 1 / 3, "one third": 1 / 3, "two thirds": 2 / 3,
     "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75, "quarter": 0.25,
     "one-half": 0.5, "one-third": 1 / 3, "two-thirds": 2 / 3, "one-quarter": 0.25,
@@ -194,6 +197,8 @@ def _spelled_number(words: str) -> float | None:
     lowered = re.sub(r"[\u2010\u2011\u2012\u2013]", "-", words.lower())
     lowered = re.sub(r"[\s\u00a0\u202f~]+", " ", lowered)
     lowered = re.sub(r"-and-(an?|one)-", r" and \1 ", lowered)  # "two-and-a-half"
+    if re.search(r"\bpoint\b", lowered):
+        return None  # spoken decimals ("two point five million") are not supported (Codex gate 22 S3)
     for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
         match = re.search(rf"\b{re.escape(phrase)}\b", lowered)
         if match:
@@ -215,7 +220,7 @@ def _spelled_number(words: str) -> float | None:
 # "one-second") are left out on purpose (Codex gate 21 S3).
 _SCALE = r"(?:hundred|thousand|million|billion|trillion|dozen)"
 _TENS_WORD = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
-_UNIT_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_UNIT_WORD = r"(?:zero|one|two|three|four|five|six|seven|eight|nine)"
 _TEEN_WORD = r"(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
 _FRACTION_WORD = (
     r"(?:halves|half|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|"
@@ -223,13 +228,15 @@ _FRACTION_WORD = (
 )
 # Ordinals that continue a cardinal: "twenty-first", "one millionth".
 _ORDINAL_WORD = r"(?:first|thousandths?|millionths?|billionths?)"
+# Digits, with decimals, thousands separators, or a vulgar fraction ("1½").
+_DIGITS = r"(?:\d[\d,]*(?:\.\d+)?[\u00bc-\u00be\u2150-\u215e]?|[\u00bc-\u00be\u2150-\u215e])"
 # Spaces, TeX ties and nonbreaking spaces, and hyphens of every width.
 _SEP = r"(?:[\s\u00a0\u202f~]|[-\u2010\u2011\u2012\u2013])+"
 # One number token: digits, a cardinal or scale word (with an optional "fold"),
 # a fraction word, or an ordinal. Alternatives are tried with a trailing word
 # boundary, so "fourteen" is not read as "four".
 _TOKEN = (
-    rf"(?:\d[\d,]*(?:\.\d+)?|(?:{_TENS_WORD}|{_TEEN_WORD}|{_UNIT_WORD}|{_SCALE})(?:fold)?"
+    rf"(?:{_DIGITS}|(?:{_TENS_WORD}|{_TEEN_WORD}|{_UNIT_WORD}|{_SCALE})(?:fold)?"
     rf"|{_FRACTION_WORD}|{_ORDINAL_WORD})"
 )
 
@@ -237,7 +244,7 @@ _TOKEN = (
 def _token_kind(token: str) -> str | None:
     """Classify one number token: digits, unit, teen, tens, scale, fraction or ordinal."""
     t = token.lower()
-    if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", t):
+    if re.fullmatch(_DIGITS, t):
         return "digits"
     if re.fullmatch(_FRACTION_WORD, t):
         return "fraction"
@@ -291,6 +298,9 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
     with "and" ("one hundred and five"), and a mixed fraction ("two and a
     half", "four-and-a-half", "three and one half").
     """
+    # Inline markup and TeX spacing do not separate numbers: "**2** million",
+    # "$2$ million", "two\\ dozen" (2026-12-18, Codex gate 22 S2-2).
+    before, after = (re.sub(r"\\[ ,;:!]", " ", re.sub(r"[*_$`]|\\[()]", "", t)) for t in (before, after))
     sep = _SEP
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
@@ -299,7 +309,9 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
         left = re.search(rf"\b({_TOKEN}){sep}(?:(?:of{sep})?an?{sep})?$", before, re.I)
         if left and first and _joins(left.group(1), first.group(1)):
             return True
-        left_and = re.search(rf"\b({_TOKEN}){sep}and{sep}$", before, re.I)
+        # "one and a half": the article may stand between "and" and the
+        # fraction (2026-12-18, gate 22 follow-up: "half" alone used to pass).
+        left_and = re.search(rf"\b({_TOKEN}){sep}and{sep}(?:an?{sep})?$", before, re.I)
         if left_and and (_token_kind(left_and.group(1)) == "scale" or re.match(fraction_phrase, phrase, re.I)
                          or (first and _token_kind(first.group(1)) == "fraction")):
             return True
@@ -386,8 +398,8 @@ _SVG_FORBIDDEN = {"text", "tspan", "textPath", "foreignObject", "script", "image
                   "animate", "set", "animateTransform", "animateMotion", "mask", "filter", "symbol"}
 
 
-def svg_text_labels(svg: str) -> tuple[list[tuple[str, list[tuple[str, float]]]], str | None]:
-    """The labels of a matplotlib SVG as (text, [(glyph id, x offset)]), or a reason it is not one.
+def svg_text_labels(svg: str) -> tuple[list[tuple[str, list[tuple[str, float]], tuple[float, float]]], str | None]:
+    """The labels of a matplotlib SVG as (text, [(glyph id, x offset)], (x, y)), or a reason it is not one.
 
     Parses the XML and accepts only the structure matplotlib writes for
     outlined text (2026-12-18, Codex gate 21 S2-4): each ``<!-- text -->``
@@ -437,6 +449,7 @@ def svg_text_labels(svg: str) -> tuple[list[tuple[str, list[tuple[str, float]]]]
                 or not re.fullmatch(rf"translate\({_NUM} {_NUM}\)(?: rotate\({_NUM}\))? scale\(({_NUM}) -\1\)",
                                     inner.get("transform"))):
             return [], f"label {text!r} has a glyph group matplotlib does not write"
+        origin = re.match(rf"translate\(({_NUM}) ({_NUM})\)", inner.get("transform"))
         glyphs = []
         for child in inner:
             if child.tag == _SVG_NS + "defs":
@@ -450,7 +463,7 @@ def svg_text_labels(svg: str) -> tuple[list[tuple[str, list[tuple[str, float]]]]
                     or not child.get(_XLINK_HREF, "").startswith("#"):
                 return [], f"label {text!r} places a glyph in a way matplotlib does not write"
             glyphs.append((child.get(_XLINK_HREF)[1:], float(offset.group(1))))
-        labels.append((text, glyphs))
+        labels.append((text, glyphs, (float(origin.group(1)), float(origin.group(2)))))
     return labels, None
 
 
@@ -477,7 +490,7 @@ def _svg_glyph_problem(svg: str) -> str | None:
     outlines = {g: d or "" for g, d in re.findall(r'<path id="([^"]+)"(?: d="([^"]*)")?', svg)}
     char_to_glyph: dict[str, str] = {}
     glyph_to_char: dict[str, str] = {}
-    for text, glyphs in labels:
+    for text, glyphs, _ in labels:
         if len(glyphs) != len(text):
             return f"label {text!r} has {len(glyphs)} glyphs for {len(text)} characters; regenerate the SVG"
         for char, (glyph, _) in zip(text, glyphs):
@@ -493,6 +506,28 @@ def _svg_glyph_problem(svg: str) -> str | None:
         if [g for g, _ in glyphs] != [g for g, _ in expected] or any(
                 abs(x - ex) > 1e-3 for (_, x), (_, ex) in zip(glyphs, expected)):
             return f"label {text!r} places its glyphs differently from the font; regenerate the SVG"
+    return None
+
+
+def _svg_owner_problem(svg: str, pin: dict) -> str | None:
+    """Check that a pinned SVG label sits directly below the label it belongs to, or say why not.
+
+    A range label such as "3–30 m" means something only beside its row's
+    name ("AOC"). With ``svg_owner: AOC`` the pinned label must be the
+    nearest label below the owner at the same x, so swapping two rows'
+    positions fails (2026-12-18, Codex gate 22 S2-3).
+    """
+    labels, problem = svg_text_labels(svg)
+    if problem:
+        return problem
+    label = html.unescape(re.fullmatch(r"<!-- (.*) -->", pin["quote"].strip()).group(1))
+    owners = [pos for text, _, pos in labels if text == pin["svg_owner"]]
+    if len(owners) != 1:
+        return f"owner label {pin['svg_owner']!r} appears {len(owners)} times"
+    ox, oy = owners[0]
+    below = sorted((y - oy, text) for text, _, (x, y) in labels if abs(x - ox) < 0.5 and y > oy)
+    if not below or below[0][1] != label:
+        return f"label {label!r} is not the nearest label below {pin['svg_owner']!r}"
     return None
 
 
@@ -617,6 +652,12 @@ def _value_in_quote(pin: dict) -> bool:
         # the tail or head of a longer one ("million" in "ten million",
         # "single" in "singleton-channel"; Codex gate 19 S2-2).
         spelled, quote = pin["spelled"], pin["quote"]
+        # The phrase must appear once: "four-node rack total by four" let either
+        # "four" certify the other (2026-12-18, Codex gate 22 S2-1).
+        # A pin whose quote shows the same quantity several times declares it
+        # with ``repeats`` (Codex gate 22 S2-1: "$4{\\times}4{\\times}$").
+        if len(re.findall(rf"(?<![A-Za-z]){re.escape(spelled)}(?![A-Za-z])", quote, re.I)) != int(pin.get("repeats", 1)):
+            return False
         whole = any(
             not re.search(r"[A-Za-z]$", quote[:m.start()]) and not re.match(r"[A-Za-z]", quote[m.end():])
             and not _number_continues(quote[:m.start()], spelled, quote[m.end():])
@@ -624,8 +665,18 @@ def _value_in_quote(pin: dict) -> bool:
         )
         return (whole and named is not None
                 and (math.isclose(named, shown) or abs(named - shown) <= half_unit))
+    # The displayed value must appear exactly once as a whole number: not the
+    # head of "50,000" (a comma list such as "{0,80,200}" is not grouping),
+    # and not twice, where either copy would certify the other (2026-12-18,
+    # Codex gate 22 S2-1). A copy after a letter is a name ("INT4", "FP32")
+    # and counts only when the quote shows the value no other way ("p99.99",
+    # "1024x10").
     text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
-    return re.search(rf"(?<![\d.]){re.escape(str(pin['value']))}(?![\d]|\.\d)", text) is not None
+    value = re.escape(str(pin["value"]))
+    found = [m.start() for m in re.finditer(
+        rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d|,\d{{3}}(?!\d)))", text)]
+    numbers = [i for i in found if not (i and text[i - 1].isalpha())]
+    return len(numbers or found) == int(pin.get("repeats", 1))
 
 
 def _magnitude(result) -> float:
@@ -643,8 +694,15 @@ def check(pins: list[dict]) -> list[str]:
     base = _base_namespace()
     failures: list[str] = []
     texts: dict[str, str] = {}
+    # Ids name pins in reports, notes and the closure ledger, so one id must
+    # name one pin (2026-12-18, gate 22 follow-up: two hand pins shared an id
+    # and a by-id edit removed the wrong one).
+    seen: set[str] = set()
     for pin in pins:
         pid = pin.get("id", "?")
+        if pid in seen:
+            failures.append(f"{pin.get('file', '?')}: [{pid}] id is used by more than one pin")
+        seen.add(pid)
         rel = pin["file"]
         # A non-canonical spelling ("./staffml/...") would dodge the track-file
         # owner rule, so only canonical repo-relative paths are accepted
@@ -685,6 +743,8 @@ def check(pins: list[dict]) -> list[str]:
             continue
         if rel.endswith(".svg") and "<!--" in pin["quote"]:
             problem = _svg_glyph_problem(texts[rel])
+            if not problem and pin.get("svg_owner"):
+                problem = _svg_owner_problem(texts[rel], pin)
             if problem:
                 failures.append(f"{rel}: [{pid}] {problem}")
                 continue

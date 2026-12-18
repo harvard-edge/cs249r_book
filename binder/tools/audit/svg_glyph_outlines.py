@@ -80,7 +80,7 @@ def render(texts: list[str], font_files: list[str]) -> tuple[dict[str, str], dic
         labels, problem = svg_text_labels(buffer.getvalue())
         if problem:
             raise SystemExit(f"matplotlib wrote an SVG the checker rejects: {problem}")
-        for text, glyphs in labels:
+        for text, glyphs, _ in labels:
             layouts.setdefault(text, [[g, round(x, 6)] for g, x in glyphs])
     return outlines, layouts
 
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         if problem:
             print(f"{svg_path.relative_to(REPO_ROOT)}: {problem}")
             return 1
-        for label, glyphs in labels:
+        for label, glyphs, _ in labels:
             texts.append(label)
             used |= {g for g, _ in glyphs}
     rendered, layouts = render(sorted(set(texts)), args.font)

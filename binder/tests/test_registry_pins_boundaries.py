@@ -349,3 +349,67 @@ def test_gate21_whole_readings(words, value):
 ])
 def test_gate21_separate_constructions(quote, before, after):
     assert not rp._extends_a_number(quote, before, after)
+
+
+# 2026-12-18, Codex gate 22 S2-1: a number shown twice in one quote lets either
+# copy certify the other, unless the pin declares the repeat.
+@pytest.mark.parametrize("pin", [
+    {"quote": "four-node rack total by four assigns", "spelled": "four", "value": "4"},
+    {"quote": "Why do INT4 weights give 4 times and 4 bytes", "value": "4"},
+    {"quote": "50,000 h / 1,000 = 50 h, then 50 more", "value": "50"},
+])
+def test_repeated_value_fails(pin):
+    assert not rp._value_in_quote(pin)
+
+
+@pytest.mark.parametrize("pin", [
+    {"quote": "$4{\\times}4{\\times}4$ mesh", "value": "4", "repeats": 3},
+    {"quote": "50,000 h / 1,000 = 50 h.", "value": "50"},
+    {"quote": "Why do INT4 weights give about 3.1x rather than 4x?", "value": "4"},
+    {"quote": "the leaf target moves from p99 to roughly p99.99.", "value": "99.99"},
+    {"quote": "\\foreach \\b in {0,80,200,400}{", "value": "80"},
+])
+def test_single_or_declared_value_passes(pin):
+    assert rp._value_in_quote(pin)
+
+
+# Codex gate 22 S2-2: markup, vulgar fractions, TeX spaces and zero before a scale.
+@pytest.mark.parametrize("before, quote, after", [
+    ("Those same **2** ", "million contact", " events"),
+    ("Those same **two** ", "million contact", " events"),
+    ("Those same $2$ ", "million contact", " events"),
+    ("Those same 1\u00bd ", "million contact", " events"),
+    ("Those same zero ", "million contact", " events"),
+    ("x ", "feedback (up to two", "\\ dozen"),
+    ("x ", "feedback (up to two", "\\,dozen"),
+])
+def test_formatted_multipliers_continue(before, quote, after):
+    assert rp._extends_a_number(quote, before, after)
+
+
+def test_spoken_decimal_names_no_number():
+    assert rp._spelled_number("two point five million") is None
+
+
+# Codex gate 22 S2-3: a range label must stay on its own row.
+def test_svg_owner_holds_on_the_committed_ladder():
+    svg = _LADDER.read_text(encoding="utf-8")
+    for label, owner in (("<!-- 1\u20133 m -->", "DAC"), ("<!-- 3\u201330 m -->", "AOC"), ("<!-- &gt;30 m -->", "Optics")):
+        assert rp._svg_owner_problem(svg, {"quote": label, "svg_owner": owner}) is None
+
+
+def test_svg_swapped_rows_are_caught():
+    svg = _LADDER.read_text(encoding="utf-8")
+    a, b = "translate(25.8246 39.437655)", "translate(25.8246 57.280414)"
+    assert a in svg and b in svg
+    swapped = svg.replace(a, "@A@").replace(b, a).replace("@A@", b)
+    assert rp._svg_glyph_problem(swapped) is None  # glyphs and advances are untouched
+    assert rp._svg_owner_problem(swapped, {"quote": "<!-- 1\u20133 m -->", "svg_owner": "DAC"}) is not None
+
+
+# 2026-12-18, gate 22 follow-up: one id names one pin.
+def test_duplicate_ids_fail():
+    pin = {"id": "X-1", "file": "binder/tools/audits/registry_pins.yaml", "quote": "pins:", "expr": "1", "value": "1"}
+    failures = rp.check([pin, dict(pin)])
+    assert any("id is used by more than one pin" in f for f in failures)
+
