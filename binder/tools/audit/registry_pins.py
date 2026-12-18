@@ -171,7 +171,10 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
             return True
         if re.search(r"(?<![\w.])\d{1,3}$", quote) and re.match(rf"{_GROUP_SEP}\d{{3}}(?!\d)", after):
             return True
-    if quote[0].isalpha() and re.search(rf"[A-Za-z]{_HYPHEN}?$", before):
+    # A letter directly before a word quote continues the word; a hyphen joins
+    # a longer number only between number words ("Twenty-Two"), so
+    # "on-accelerator" is ordinary prose (fifth gate H1).
+    if quote[0].isalpha() and re.search(r"[A-Za-z]$", before):
         return True
     if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(
         rf"\b{_NUMBER_WORD}(?:\s|{_HYPHEN})+$", before, re.I

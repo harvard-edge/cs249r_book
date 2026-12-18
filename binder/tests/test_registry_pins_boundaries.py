@@ -3,7 +3,7 @@
 Each case is a reader-visible edit that changes a pinned number without
 touching the quote (it must be caught), or ordinary prose next to a quote
 that must not be mistaken for a longer number. The cases come from the
-Codex re-audits of 2026-12-18 (second F2; third N1; fourth G1, G2, G4).
+Codex re-audits of 2026-12-18 (second F2; third N1; fourth G1, G2, G4; fifth H1).
 """
 
 from __future__ import annotations
@@ -48,6 +48,8 @@ SEPARATE = [
     ("800 MB", "step 2: ", " / 51"),
     ("x 0.003", "288,000 ", " = 864"),
     ("Two GPUs hold", "Here ", ""),
+    ("accelerator time gives", "by on-", ""),
+    ("accelerator time gives", "by on\u2011", ""),
 ]
 
 
