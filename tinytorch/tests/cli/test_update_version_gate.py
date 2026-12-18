@@ -473,3 +473,53 @@ def test_install_without_tito_folder_is_refused(install, monkeypatch):
     rc, out = _update(install, monkeypatch)
     assert rc == 1 and "no tito/ folder" in out
     assert _snapshot(install) == before
+
+
+# --- pyproject.toml is parsed as TOML, not scanned line by line ---
+
+def _stale_tinytorch_records(root):
+    """What an old TinyTorch install left behind in a folder now holding another project."""
+    for d in ("tito", "tinytorch", ".tito"):
+        (root / d).mkdir(exist_ok=True)
+    for record in ("install.json", UpdateCommand.IN_PROGRESS_MARKER):
+        (root / ".tito" / record).write_text(json.dumps({"project": "tinytorch", "version": OLD}))
+
+
+@pytest.mark.parametrize("pyproject", [
+    '[project] # metadata\nname = "other-app"\nversion = "1.0.0"\n',
+    '[project]\nname = "other-app"\nversion = "1.0.0"\n'
+    'description = """\nA tool that is not TinyTorch.\nname = "tinytorch"\n"""\n',
+], ids=["comment after the header", "name line inside a multiline string"])
+def test_toml_details_cannot_disguise_another_project(tmp_path, monkeypatch, pyproject):
+    other = _unrelated_project(tmp_path)
+    (other / "pyproject.toml").write_text(pyproject)
+    _stale_tinytorch_records(other)
+    before = _snapshot(other)
+    rc, out = _update(other, monkeypatch)
+    assert _snapshot(other) == before, "update modified an unrelated project"
+    assert rc == 1 and "belongs to the project 'other-app'" in out
+
+
+def test_truncated_pyproject_defers_to_the_marker(install, monkeypatch):
+    """Cut off mid-name, the file is damaged, not a project called "tiny"."""
+    full = _pyproject(OLD)
+    (install / "pyproject.toml").write_text(full[: full.index("tinytorch") + 4])
+    safe_io.atomic_write_json(_marker(install), {"project": "tinytorch", "target_version": NEW})
+    rc, out = _update(install, monkeypatch)
+    assert rc == 0, out
+    assert _version_of(install) == NEW and not _marker(install).exists()
+
+
+def test_comment_after_the_project_header_still_reads_tinytorchs_version(tmp_path):
+    from tito.core.version import version_from_pyproject
+    path = tmp_path / "pyproject.toml"
+    path.write_text('[project] # metadata\nname = "tinytorch"\nversion = "1.2.3"\n')
+    assert version_from_pyproject(path) == "1.2.3"
+
+
+def test_tito_version_of_this_checkout_is_its_pyproject_version():
+    import tomllib
+    from tito.main import _get_version
+    pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
+    with open(pyproject, "rb") as f:
+        assert _get_version() == tomllib.load(f)["project"]["version"]

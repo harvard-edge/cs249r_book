@@ -141,6 +141,8 @@ class SetupCommand(BaseCommand):
             ("pyyaml", "pyyaml>=6.0"),
             ("psutil", "psutil>=5.8.0"),
         ]
+        if sys.version_info < (3, 11):
+            packages.append(("tomli", "tomli>=1.1"))  # tomllib is standard from 3.11
 
         # First, check what's already installed
         to_install = []

@@ -146,3 +146,16 @@ def test_locked_excludes_another_process(tmp_path):
     finally:
         if holder.poll() is None:
             holder.kill()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps only a read-only bit")
+def test_atomic_copy_keeps_the_source_permissions(tmp_path):
+    """The temp file starts private (0600); the copy must end up with the source's bits, as copy2 did."""
+    src, dst = tmp_path / "src.sh", tmp_path / "dst.sh"
+    src.write_text("echo hi\n")
+    src.chmod(0o755)
+    dst.write_text("old\n")
+    dst.chmod(0o644)
+    safe_io.atomic_copy(src, dst)
+    assert dst.read_text() == "echo hi\n"
+    assert dst.stat().st_mode & 0o777 == 0o755

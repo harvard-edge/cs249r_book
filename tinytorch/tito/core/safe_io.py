@@ -34,11 +34,13 @@ def warn_once(key: str, message: str) -> None:
     print(f"tito: {message}", file=sys.stderr)
 
 
-def atomic_write_bytes(path: Path, content: bytes) -> None:
+def atomic_write_bytes(path: Path, content: bytes, mode_from: Optional[Path] = None) -> None:
     """Write ``content`` to ``path`` so an interruption never leaves a partial file.
 
     The bytes go to a temp file in the same directory, which then replaces
-    ``path`` in one step (os.replace is atomic on POSIX and Windows).
+    ``path`` in one step (os.replace is atomic on POSIX and Windows). The temp
+    file is created private (0600); ``mode_from`` gives it that file's
+    permission bits instead.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +50,8 @@ def atomic_write_bytes(path: Path, content: bytes) -> None:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+        if mode_from is not None:
+            shutil.copymode(mode_from, tmp_name)
         os.replace(tmp_name, path)
     finally:
         if os.path.exists(tmp_name):
@@ -60,7 +64,7 @@ def atomic_write_text(path: Path, text: str) -> None:
 
 def atomic_copy(src: Path, dst: Path) -> None:
     """Copy ``src`` over ``dst`` so ``dst`` is always either the old file or the new one."""
-    atomic_write_bytes(dst, Path(src).read_bytes())
+    atomic_write_bytes(dst, Path(src).read_bytes(), mode_from=src)
 
 
 def atomic_write_json(path: Path, data: Any) -> None:

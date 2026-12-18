@@ -35,19 +35,20 @@ def not_a_tinytorch_install(root: Path) -> Optional[str]:
     The project root is simply the nearest folder with a pyproject.toml, so
     run from inside some other project it would be that project, and the
     update would replace its src/ and tests/. Identity comes from
-    pyproject.toml's project name. A name other than tinytorch is final.
-    Only when the file is missing or names no project (e.g. an interrupted
-    update damaged it) may tito's own records vouch instead: the
-    update-in-progress marker or the install.json stamp, saying tinytorch.
-    The tito/ and tinytorch/ folders must exist either way.
+    pyproject.toml's project name: when the file parses, a name other than
+    tinytorch (or none) is final. Only when it is missing or does not parse
+    (e.g. an interrupted update damaged it) may tito's own records vouch
+    instead: the update-in-progress marker or the install.json stamp, saying
+    tinytorch. The tito/ and tinytorch/ folders must exist either way.
     """
     from ...core.safe_io import read_json
-    from ...core.version import project_name
+    from ...core.version import pyproject_identity
     root = Path(root)
-    name = project_name(root / "pyproject.toml")
-    if name is not None and name != "tinytorch":
-        return f"its pyproject.toml belongs to the project {name!r}"
-    if name is None:
+    parsed, name = pyproject_identity(root / "pyproject.toml")
+    if parsed and name != "tinytorch":
+        return (f"its pyproject.toml belongs to the project {name!r}" if name
+                else "its pyproject.toml names no project")
+    if not parsed:
         marker, _ = read_json(root / ".tito" / UpdateCommand.IN_PROGRESS_MARKER)
         stamp, _ = read_json(root / ".tito" / "install.json")
         vouched = any(isinstance(record, dict) and record.get("project") == "tinytorch"

@@ -5,7 +5,7 @@ Importing ``tinytorch`` runs the student's exported code (its ``__init__``
 imports every completed module), so a SyntaxError or an infinite loop there
 would break any command that only wanted a version number, including the
 `tito system update` that is supposed to repair the install. These helpers
-read the version from text instead.
+parse pyproject.toml instead.
 
 (``tinytorch/__init__.py`` keeps its own copy of the pyproject parser on
 purpose: the package must not depend on the CLI.)
@@ -14,41 +14,56 @@ purpose: the package must not depend on the CLI.)
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 
 def project_name(pyproject_path: Path) -> Optional[str]:
     """The ``[project].name`` in this pyproject.toml, or None if it is missing, unreadable, or has none."""
-    return _project_fields(pyproject_path)[0]
+    return pyproject_identity(pyproject_path)[1]
 
 
 def version_from_pyproject(pyproject_path: Path) -> Optional[str]:
     """Return [project].version if this pyproject belongs to tinytorch, else None."""
-    name, version = _project_fields(pyproject_path)
-    return version if name == "tinytorch" and version else None
+    project = _project_table(pyproject_path)
+    if project is None or project.get("name") != "tinytorch":
+        return None
+    version = project.get("version")
+    return version if isinstance(version, str) and version else None
 
 
-def _project_fields(pyproject_path: Path):
-    """(name, version) from the [project] table; each None when absent or empty."""
+def pyproject_identity(pyproject_path: Path) -> Tuple[bool, Optional[str]]:
+    """``(parsed, name)``: did the file parse as TOML, and its ``[project].name`` if any.
+
+    ``parsed`` is False when the file is missing, unreadable, or not valid TOML
+    (an interrupted write, say), so its contents say nothing about whose it is.
+    """
+    project = _project_table(pyproject_path)
+    if project is None:
+        return False, None
+    name = project.get("name")
+    return True, name if isinstance(name, str) and name else None
+
+
+def _project_table(pyproject_path: Path) -> Optional[dict]:
+    """The parsed ``[project]`` table ({} if the TOML has none), or None if the file can't be parsed.
+
+    A real TOML parser, not a line scan: comments after a table header,
+    and a ``name = ...`` line inside a multiline string, must not change
+    whose project this is.
+    """
     try:
-        content = Path(pyproject_path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None, None
-    section, name, version = None, None, None
-    for raw in content.splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            section = line.strip("[]").strip()
-            continue
-        if section != "project" or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key, value = key.strip(), value.strip().strip('"').strip("'")
-        if key == "name":
-            name = value
-        elif key == "version":
-            version = value
-    return name or None, version or None
+        import tomllib                     # Python 3.11+
+    except ModuleNotFoundError:
+        try:
+            import tomli as tomllib        # Python 3.10 (a declared dependency there)
+        except ModuleNotFoundError:
+            return None                    # can't read it: treated as unparsed, never as TinyTorch's
+    try:
+        document = tomllib.loads(Path(pyproject_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    project = document.get("project", {})
+    return project if isinstance(project, dict) else {}
 
 
 def tinytorch_version(project_root: Path) -> Optional[str]:
