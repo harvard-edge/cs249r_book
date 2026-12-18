@@ -125,3 +125,11 @@ def test_non_canonical_track_path_is_rejected(monkeypatch):
         failures = rp.check([{**PIN, "file": alias, "record": None, "field": None, "id": "x",
                               "expr": "0.208", "value": "0.208"}])
         assert failures and "canonical" in failures[0]
+
+
+@pytest.mark.parametrize("alias", ["STAFFML/app/src/data/tracks/edge.json",
+                                   "staffml/app/src/data/tracks/edge.JSON"])
+def test_case_variant_path_is_rejected(alias):
+    """A case-insensitive filesystem would read these; the pin must not (Codex gate 16)."""
+    assert rp._path_problem(alias) is not None
+    assert rp._path_problem(TRACK) is None

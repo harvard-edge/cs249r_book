@@ -242,6 +242,30 @@ def _answer_owner_problem(text: str, pin: dict) -> str | None:
 RECORD_FILES_RE = re.compile(r"^staffml/app/src/data/tracks/[^/]+\.json$")
 
 
+def _path_problem(rel: str) -> str | None:
+    """Reject any spelling of a pin's file other than its exact repo-relative path.
+
+    Each component must match a directory entry exactly (case included) and
+    none may be a symlink, so 'STAFFML/...' or 'edge.JSON' on a
+    case-insensitive checkout cannot dodge the rules keyed on the path
+    (2026-12-18, Codex gates 15 and 16).
+    """
+    if rel != os.path.normpath(rel) or os.path.isabs(rel) or rel.startswith(".."):
+        return f"file must be a canonical repo-relative path ({os.path.normpath(rel)!r})"
+    here = REPO_ROOT
+    for part in rel.split("/"):
+        try:
+            names = os.listdir(here)
+        except OSError:
+            return "file not found"
+        if part not in names:
+            return f"path component {part!r} does not match the directory entry exactly"
+        here = here / part
+        if here.is_symlink():
+            return f"path goes through a symlink at {part!r}"
+    return None
+
+
 def _record_owner_problem(text: str, pin: dict) -> str | None:
     """Check that the quote sits in the named field of the named record (JSON record arrays)."""
     import json
@@ -309,8 +333,9 @@ def check(pins: list[dict]) -> list[str]:
         # A non-canonical spelling ("./staffml/...") would dodge the track-file
         # owner rule, so only canonical repo-relative paths are accepted
         # (2026-12-18, Codex gate 15).
-        if rel != os.path.normpath(rel) or os.path.isabs(rel) or rel.startswith(".."):
-            failures.append(f"{rel}: [{pid}] file must be a canonical repo-relative path ({os.path.normpath(rel)!r})")
+        problem = _path_problem(rel)
+        if problem:
+            failures.append(f"{rel}: [{pid}] {problem}")
             continue
         if rel not in texts:
             path = REPO_ROOT / rel
