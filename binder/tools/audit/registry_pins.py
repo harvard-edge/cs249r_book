@@ -73,6 +73,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PINS_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "registry_pins.yaml"
+GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "svg_glyph_outlines.json"
 CELL_RE = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 
 
@@ -192,46 +193,105 @@ def _spelled_number(words: str) -> float | None:
     for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
         match = re.search(rf"\b{re.escape(phrase)}\b", lowered)
         if match:
-            # A compound the table does not hold ("ten thousand", "three halves",
-            # "one hundred thousand") names no number rather than a part of one
-            # (2026-12-18, Codex gate 19 S2-2).
-            if _touches_number_word(lowered[:match.start()], lowered[match.end():], phrase):
+            # A compound the table does not hold ("three halves", "one hundred
+            # thousand", "two trillion") names no number rather than a part of
+            # one (2026-12-18, Codex gates 19-20).
+            if _number_continues(lowered[:match.start()], phrase, lowered[match.end():]):
+                return None
+            # "halves" after a cardinal counts parts ("three halves"), never the verb.
+            if _token_kind(phrase) == "fraction" and re.search(
+                rf"\b(?:{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD})(?:\s|{_HYPHEN})+$", lowered[:match.start()]
+            ):
                 return None
             return _NUMBER_WORDS[phrase]
     return None
 
 
-_SCALE = r"(?:hundred|thousand|million|billion)"
+_SCALE = r"(?:hundred|thousand|million|billion|trillion|dozen)"
 _TENS_WORD = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
 _UNIT_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_TEEN_WORD = r"(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
+_FRACTION_WORD = (
+    r"(?:halves|half|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|"
+    r"twelfths?|sixteenths?|twentieths?|hundredths?)"
+)
+# One number token: digits, a cardinal or scale word (with an optional "fold"),
+# or a fraction word. Alternatives are tried with a trailing word boundary, so
+# "fourteen" is not read as "four".
+_TOKEN = (
+    rf"(?:\d[\d,]*(?:\.\d+)?|(?:{_TENS_WORD}|{_TEEN_WORD}|{_UNIT_WORD}|{_SCALE})(?:fold)?|{_FRACTION_WORD})"
+)
 
 
-def _touches_number_word(before: str, after: str, phrase: str = "") -> bool:
-    """True when the words beside a number phrase make a longer number with it.
+def _token_kind(token: str) -> str | None:
+    """Classify one number token: digits, unit, teen, tens, scale or fraction."""
+    t = token.lower()
+    if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", t):
+        return "digits"
+    if re.fullmatch(_FRACTION_WORD, t):
+        return "fraction"
+    t = re.sub(r"fold$", "", t)
+    for kind, pattern in (("scale", _SCALE), ("tens", _TENS_WORD), ("teen", _TEEN_WORD), ("unit", _UNIT_WORD)):
+        if re.fullmatch(pattern, t):
+            return kind
+    return None
 
-    English compounds only: a scale word after ("ten" + " thousand"), a scale
-    phrase after a number ("seven" + "-billion"), a unit after a tens word
-    ("twenty" + " one"), or a fraction ("two" + " thirds", "two" + " and a
-    half"). "one eight-GPU node" is not a compound.
+
+def _joins(left: str, right: str, digits_scale: bool = True) -> bool:
+    """True when two adjacent number tokens make one number in English.
+
+    "ten thousand", "2 million", "two dozen", "twenty one", "twenty onefold",
+    "hundred five", and a proper fraction ("two thirds", "one half") join;
+    "one eight-GPU node" and "six quarters later" do not. A scale word after
+    digits joins only when ``digits_scale`` is set: a quote ending in "175"
+    before "billion" shows 175 in billions, a legitimate display unit.
+    """
+    kl, kr = _token_kind(left), _token_kind(right)
+    if kl is None or kr is None:
+        return False
+    if kr == "scale":
+        return kl != "fraction" and (kl != "digits" or digits_scale)
+    if kl == "tens" and kr == "unit":
+        return True
+    if kl == "scale" and kr in ("unit", "teen", "tens", "digits"):
+        return True
+    if kr == "fraction" and kl in ("unit", "teen", "tens"):
+        name = right.lower()
+        if not name.endswith("s"):
+            return left.lower() == "one"  # "one half", "one third"
+        numerator, denominator = _CARDINALS.get(left.lower()), _DENOMINATORS.get(name)
+        return numerator is not None and denominator is not None and numerator < denominator
+    return False
+
+
+def _number_continues(before: str, phrase: str, after: str, digits_scale: bool = True) -> bool:
+    """True when the text on either side makes a longer number with ``phrase``.
+
+    The one compound recognizer for quote edges and spelled phrases (2026-12-18,
+    Codex gate 20 S2-1/S2-2): adjacent tokens that join (see ``_joins``), a
+    scale word with "and" ("one hundred and five"), and a mixed fraction
+    ("two and a half", "four and three quarters", "three and one half").
     """
     sep = rf"(?:\s|{_HYPHEN})+"
-    if re.match(rf"{sep}(?:{_SCALE}|and an? (?:half|third|quarter))\b", after, re.I):
-        return True
-    # A plural fraction after a smaller cardinal ("two thirds") is a fraction;
-    # after a larger one it counts the parts ("six quarters later").
-    plural = re.match(rf"{sep}({_FRACTION_PLURAL})\b", after, re.I)
-    if plural:
-        numerator = _CARDINALS.get(re.sub(rf"{_HYPHEN}", "-", phrase.lower()))
-        if numerator is None or numerator < _DENOMINATORS[plural.group(1).lower()]:
+    fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
+    first = re.match(rf"({_TOKEN})\b", phrase, re.I)
+    last = re.search(rf"\b({_TOKEN})$", phrase, re.I)
+    if first or re.match(fraction_phrase, phrase, re.I):
+        left = re.search(rf"\b({_TOKEN}){sep}$", before, re.I)
+        if left and first and _joins(left.group(1), first.group(1)):
             return True
-    if re.fullmatch(_FRACTION_PLURAL, phrase, re.I) and re.search(rf"\b{_NUMBER_WORD}{sep}$", before, re.I):
-        return True
-    if re.search(rf"\b{_TENS_WORD}$", phrase, re.I) and re.match(rf"{sep}{_UNIT_WORD}\b", after, re.I):
-        return True
-    if re.match(rf"{_SCALE}\b", phrase, re.I) and re.search(rf"\b(?:{_NUMBER_WORD}|a|an){sep}$", before, re.I):
-        return True
-    if re.match(rf"{_UNIT_WORD}\b", phrase, re.I) and re.search(rf"\b{_TENS_WORD}{sep}$", before, re.I):
-        return True
+        left_and = re.search(rf"\b({_TOKEN})\s+and\s+$", before, re.I)
+        if left_and and (_token_kind(left_and.group(1)) == "scale" or re.match(fraction_phrase, phrase, re.I)
+                         or (first and _token_kind(first.group(1)) == "fraction")):
+            return True
+    if last:
+        right = re.match(rf"{sep}({_TOKEN})\b", after, re.I)
+        if right and _joins(last.group(1), right.group(1), digits_scale):
+            return True
+        if re.match(rf"\s+and\s+{fraction_phrase}", after, re.I):
+            return True
+        if _token_kind(last.group(1)) == "scale" and re.match(rf"\s+and\s+{_TOKEN}\b", after, re.I):
+            return True
     return False
 
 
@@ -248,7 +308,6 @@ _NUMBER_WORD = (
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
     r"eighty|ninety|hundred|thousand|million|billion)"
 )
-_FRACTION_PLURAL = r"(?:halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|twelfths|sixteenths|twentieths|hundredths)"
 _DENOMINATORS = {"halves": 2, "thirds": 3, "quarters": 4, "fourths": 4, "fifths": 5, "sixths": 6, "sevenths": 7,
                  "eighths": 8, "ninths": 9, "tenths": 10, "twelfths": 12, "sixteenths": 16, "twentieths": 20,
                  "hundredths": 100}
@@ -290,17 +349,11 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     # inside "by fourteen" (2026-12-18, Codex gate 19 S2-1).
     if quote[-1].isalpha() and re.match(r"[A-Za-z]", after):
         return True
-    if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(
-        rf"\b{_NUMBER_WORD}(?:\s|{_HYPHEN})+$", before, re.I
-    ):
-        return True
-    # A quote ending in a number word must not stop short of a longer number:
-    # "over two" inside "over two hundred" or "over two and a half" (2026-12-18,
-    # Codex gate 18 S2-3).
-    if re.search(rf"\b{_NUMBER_WORD}$", quote, re.I) and re.match(
-        rf"(?:(?:\s|{_HYPHEN})+(?:{_NUMBER_WORD}|and an? (?:half|third|quarter)|{_FRACTION_PLURAL})\b"
-        rf"|{_HYPHEN}?fold\b)", after, re.I
-    ):
+    # A number word or scale word beside the quote continues its number:
+    # "two" + " hundred", "over two" + " dozen", "2 " + "million", "by four" +
+    # " and a half" (Codex gates 18-20). Digits before a scale word keep their
+    # display unit ("175" + " billion").
+    if _number_continues(before, quote, after, digits_scale=False):
         return True
     return False
 
@@ -315,6 +368,11 @@ def _svg_glyph_problem(svg: str) -> str | None:
     mapping (2026-12-18, Codex gate 18 S2-5: changing "3–30 m" to "3–33 m"
     at the glyph level used to leave the comment pin passing).
     """
+    import hashlib
+    import json
+
+    trusted = json.loads(GLYPH_OUTLINES_PATH.read_text(encoding="utf-8"))["glyphs"]
+    outlines = {g: d or "" for g, d in re.findall(r'<path id="([^"]+)"(?: d="([^"]*)")?', svg)}
     char_to_glyph: dict[str, str] = {}
     glyph_to_char: dict[str, str] = {}
     for match in re.finditer(r'<g id="text_\d+">\s*<!-- (.*?) -->(.*?)(?=<g id="text_\d+">|</svg>)', svg, re.S):
@@ -325,6 +383,12 @@ def _svg_glyph_problem(svg: str) -> str | None:
         for char, glyph in zip(text, glyphs):
             if char_to_glyph.setdefault(char, glyph) != glyph or glyph_to_char.setdefault(glyph, char) != char:
                 return f"label {text!r} draws {char!r} with glyph {glyph}, which the file uses for another character"
+            # The outline itself must be the font's (Codex gate 20 S2-4); the
+            # table comes from svg_glyph_outlines.py, which renders the font.
+            digest = hashlib.sha1(" ".join(outlines.get(glyph, "").split()).encode("utf-8")).hexdigest()
+            if glyph not in outlines or trusted.get(glyph) != digest:
+                return (f"label {text!r} draws {char!r} with an outline for {glyph} that is not the font's; "
+                        "regenerate the SVG, or the table with svg_glyph_outlines.py")
     return None
 
 
@@ -451,7 +515,7 @@ def _value_in_quote(pin: dict) -> bool:
         spelled, quote = pin["spelled"], pin["quote"]
         whole = any(
             not re.search(r"[A-Za-z]$", quote[:m.start()]) and not re.match(r"[A-Za-z]", quote[m.end():])
-            and not _touches_number_word(quote[:m.start()], quote[m.end():], spelled)
+            and not _number_continues(quote[:m.start()], spelled, quote[m.end():])
             for m in re.finditer(re.escape(spelled), quote)
         )
         return (whole and named is not None

@@ -8,6 +8,7 @@ Codex re-audits of 2026-12-18 (second F2; third N1; fourth G1, G2, G4; fifth H1)
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -184,24 +185,32 @@ def test_fraction_never_matches_an_integer_display():
     assert rp._value_in_quote({"quote": "about a fifth of it", "spelled": "a fifth", "value": "0.2"})
 
 
-# 2026-12-18, Codex gate 18 S2-5: a pin on a matplotlib SVG comment also checks
-# that the outlined glyphs still draw that text.
-_SVG = (
-    '<svg><g id="text_1">\n <!-- 3–30 m -->\n <g><use xlink:href="#a"/><use xlink:href="#b"/>'
-    '<use xlink:href="#a"/><use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n'
-    '<g id="text_2">\n <!-- &gt;30 m -->\n <g><use xlink:href="#g"/><use xlink:href="#a"/>'
-    '<use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n</svg>'
-)
+# 2026-12-18, Codex gates 18 S2-5 and 20 S2-4: a pin on a matplotlib SVG comment
+# also checks that the glyphs drawn after it are the font's outlines for that text.
+_LADDER = (rp.REPO_ROOT / "books/vol2/03_network_fabrics/images/svg/network_fabrics_physical_reach_ladder.svg")
 
 
-def test_svg_glyphs_consistent_with_comments():
-    assert rp._svg_glyph_problem(_SVG) is None
+def _outline(svg, glyph):
+    return re.search(rf'<path id="{glyph}" d="([^"]+)"', svg).group(1)
 
 
-def test_svg_glyph_edit_is_caught():
-    edited = _SVG.replace('<use xlink:href="#z"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n<g id="text_2">',
-                          '<use xlink:href="#a"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n<g id="text_2">', 1)
-    assert edited != _SVG
+def test_svg_glyphs_match_comments_and_font():
+    assert rp._svg_glyph_problem(_LADDER.read_text(encoding="utf-8")) is None
+
+
+def test_svg_glyph_reference_swap_is_caught():
+    svg = _LADDER.read_text(encoding="utf-8")
+    old = '<use xlink:href="#TeXGyreHeros-Regular-7a" transform="translate(166.78125 0)"/>'
+    assert svg.count(old) >= 1
+    edited = svg.replace(old, old.replace("Regular-7a", "Regular-6b"), 1)
+    assert rp._svg_glyph_problem(edited) is not None
+
+
+def test_svg_glyph_outline_swap_is_caught():
+    svg = _LADDER.read_text(encoding="utf-8")
+    zero, three = _outline(svg, "TeXGyreHeros-Regular-7a"), _outline(svg, "TeXGyreHeros-Regular-6b")
+    edited = svg.replace(f'id="TeXGyreHeros-Regular-7a" d="{zero}"', f'id="TeXGyreHeros-Regular-7a" d="{three}"', 1)
+    assert edited != svg
     assert rp._svg_glyph_problem(edited) is not None
 
 
@@ -243,3 +252,38 @@ def test_spelled_whole_number_passes(quote, spelled, value):
 
 def test_quote_ending_mid_word_is_part_of_a_longer_number():
     assert rp._extends_a_number("rack total by four", "the ", "teen nodes")
+
+
+# 2026-12-18, Codex gate 20 S2-1/S2-2: one compound recognizer at quote edges
+# and inside spelled phrases (dozen, mixed fractions, digit multipliers, "and").
+@pytest.mark.parametrize("quote, before, after", [
+    ("split across two", "forcing a ", ' dozen"'),
+    ("by four", "total ", " dozen assigns"),
+    ("over two", "x ", " and one half"),
+    ("by four", "x ", " and three quarters"),
+    ("million contact events", "Those same 2 ", " in"),
+])
+def test_compound_continuation_at_quote_edges(quote, before, after):
+    assert rp._extends_a_number(quote, before, after)
+
+
+@pytest.mark.parametrize("quote, before, after", [
+    ("one", "", " eight-GPU node"),
+    ("175", "GPT-3 has ", " billion parameters"),
+    ("six", "threshold ", " quarters later"),
+])
+def test_adjacent_but_separate_numbers(quote, before, after):
+    assert not rp._extends_a_number(quote, before, after)
+
+
+@pytest.mark.parametrize("words", [
+    "one hundred and five", "one hundred ten", "one hundred twenty-three", "twenty onefold",
+    "two trillion", "three and one half", "three halves",
+])
+def test_partial_readings_name_no_number(words):
+    assert rp._spelled_number(words) is None
+
+
+def test_digit_multiplier_before_spelled_scale_fails():
+    assert not rp._value_in_quote({"quote": "Those same 2 million contact events", "spelled": "million",
+                                   "value": "1000000"})

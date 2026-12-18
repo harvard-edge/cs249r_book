@@ -1621,7 +1621,53 @@ The decision matrix is reliable only when the evaluation methodology is preregis
 
 The keyword spotter needs the same two operational guarantees, controlled rollout and fast rollback, on devices with limited power, memory, and connectivity. Consider it after its detection drop. When its model degrades, an engineer cannot SSH into the device, roll back to a previous version, and restart. The device sits in someone's home on intermittent Wi-Fi, and its `{python} OpsRunningCases.kws_kb_str` model shares `{python} OpsRunningCases.flash_mb_str` of flash with the firmware that runs it. Every operational assumption from cloud MLOps (instant rollback, centralized logging, real-time monitoring) must be reimagined.
 
-Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b). A model reaches an edge device already quantized, pruned, or distilled to fit those envelopes [@warden2020tinyml; @david2021tensorflow], and on microcontrollers (TinyML\index{TinyML!operational constraints}) it runs on specialized engines such as TensorFlow Lite Micro and CMSIS-NN [@lai2018cmsis]. Power budgets across edge devices span about four orders of magnitude, from milliwatts for sensors through watts for gateways to tens of watts in automotive systems. A deployment splits work across three tiers of its own, from the device up to the cloud: sensor-level microcontrollers at 1–100&nbsp;mW filter and detect, gateways at 1–10&nbsp;W run heavier inference, and the cloud distributes models and retrains. Latency-critical decisions stay local while expensive work moves upward.
+```{python}
+#| echo: false
+#| label: edge-tier-budgets-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ POWER BUDGETS OF THE THREE EDGE DEPLOYMENT TIERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the Edge AI deployment paragraph in
+# │          @sec-ml-operations-edge-ai-deployment-patterns-dc1d and its margin
+# │          ladder (images/svg/vol1_ml_ops_margin_003.svg).
+# │
+# │ Goal:    State each tier's power budget once, so the prose bands, the
+# │          ladder labels, and the alt text read the same values.
+# │ Show:    Sensor-level microcontrollers at 1–100 mW and gateways at
+# │          1–10 W; ladder rungs at 1 mW, 1 W, and tens of watts.
+# │ How:     The sensor rung is the TinyML envelope's milliwatt power level
+# │          (Platforms.Tiny); the bands and the other rungs are labeled
+# │          order-of-magnitude assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Platforms
+from mlsysim.core.units import milliwatt, watt
+from mlsysim.fmt import check, fmt_qty_range
+
+class EdgeTierBudgets:
+    """Order-of-magnitude power budgets for the sensor, gateway, and automotive tiers."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sensor_rung = Platforms.Tiny.power_threshold  # TinyML envelope's milliwatt power level
+    sensor_band_span = 100  # assumption: sensor-level microcontroller draw spans two orders above that level
+    gateway_rung = 1 * watt  # assumption: gateway-class budget, order of magnitude
+    gateway_band_span = 10  # assumption: gateways span one order of magnitude
+    automotive_rung = 10 * watt  # assumption: automotive compute starts at tens of watts
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    sensor_band_hi = sensor_rung * sensor_band_span
+    gateway_band_hi = gateway_rung * gateway_band_span
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(sensor_band_hi < gateway_rung, "The sensor band must stay below the gateway band.")
+    check(gateway_band_hi <= automotive_rung, "The gateway band must not pass the automotive rung.")
+    check(sensor_rung == 1 * milliwatt, "The ladder and alt text place the sensor rung at 1 mW.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sensor_band_str = fmt_qty_range(sensor_rung, sensor_band_hi, milliwatt, precision=0, commas=False)
+    gateway_band_str = fmt_qty_range(gateway_rung, gateway_band_hi, watt, precision=0, commas=False)
+```
+
+Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b). A model reaches an edge device already quantized, pruned, or distilled to fit those envelopes [@warden2020tinyml; @david2021tensorflow], and on microcontrollers (TinyML\index{TinyML!operational constraints}) it runs on specialized engines such as TensorFlow Lite Micro and CMSIS-NN [@lai2018cmsis]. Power budgets across edge devices span about four orders of magnitude, from milliwatts for sensors through watts for gateways to tens of watts in automotive systems. A deployment splits work across three tiers of its own, from the device up to the cloud: sensor-level microcontrollers at `{python} EdgeTierBudgets.sensor_band_str` filter and detect, gateways at `{python} EdgeTierBudgets.gateway_band_str` run heavier inference, and the cloud distributes models and retrains. Latency-critical decisions stay local while expensive work moves upward.
 
 Every operational control must fit inside the tier that runs it. An update shares flash with the running model, telemetry competes with the radio's energy budget, and a failed release must recover without a technician. Safety-critical real-time targets also add worst-case execution time\index{Worst-Case Execution Time!edge AI} (WCET) analysis, which bounds the longest a single inference can take, to the release criteria, because thermal throttling and memory contention can push inference past a deadline that average latency never reveals.
 
