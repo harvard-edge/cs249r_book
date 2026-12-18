@@ -15,7 +15,7 @@ title: Dynamic Quantization vs Static Quantization for Transformer on Tensor G3
 scenario: A Google assistant model runs on Pixel 8 with Tensor G3 (assume the Tensor G3 NPU peak is about 15 INT8 TOPS, an estimate since Google publishes no figure). The team must choose between dynamic quantization (weights INT8, activations computed at runtime) and static quantization (both INT8 with calibrated scales). The model has diverse activation distributions across different input types (short vs long queries).
 question: How would you choose between dynamic and static quantization for a Tensor G3 assistant model with variable activation ranges?
 details:
-  realistic_solution: 'Dynamic quantization computes activation scales per tensor at runtime, adding ~5-10% overhead vs pure INT8 while handling distribution shifts. Static quantization uses fixed scales from a calibration dataset with 0% runtime scaling overhead, but may clip outliers for out-of-distribution inputs. On Tensor G3''s NPU, static INT8 avoids runtime quantization overhead and runs faster than FP16 (an estimated 15 INT8 TOPS peak alone does not guarantee a specific INT8-to-FP16 speedup ratio). Recommendation: use static quantization for weights always; for activations use dynamic per-token scaling for LLM decode (minimal overhead, accurate scales) and static for CNN/classification (stable distributions). Expected under the assumed 15 INT8 TOPS peak and 10% dynamic penalty: static = 15 TOPS; dynamic = 13.5 TOPS (13.5-14.25 TOPS across a 5-10% overhead range) due to runtime scale computation.'
+  realistic_solution: 'Dynamic quantization computes activation scales per tensor at runtime, adding ~5-10% overhead vs pure INT8 while handling distribution shifts. Static quantization uses fixed scales from a calibration dataset with 0% runtime scaling overhead, but may clip outliers for out-of-distribution inputs. On Tensor G3''s NPU, static INT8 avoids runtime quantization overhead and runs faster than FP16 (an estimated 15 INT8 TOPS peak alone does not guarantee a specific INT8-to-FP16 speedup ratio). Recommendation: use static quantization for weights always; for activations use dynamic per-token scaling for LLM decode (minimal overhead, accurate scales) and static for CNN/classification (stable distributions). Peak-scaled ceilings under the assumed 15 INT8 TOPS peak: static = 15 TOPS; dynamic = 13.5-14.25 TOPS for a 5-10% throughput penalty from runtime scale computation. These are compute ceilings, not expected throughput, and they matter only for compute-bound work such as prefill or CNN layers.'
   common_mistake: |
     **The Pitfall:** Forcing static quantization across all layers simply to maximize TOPS.
     **The Rationale:** Engineers chase 100% NPU utilization without considering that variable-length sequences cause dynamic activation ranges that defy static calibration.
@@ -26,10 +26,10 @@ details:
     - Dynamic INT8 Overhead: 5-10% compute penalty for runtime scale computation.
 
     **Calculations:**
-    - Effective Dynamic Throughput (at 10% penalty): 15 TOPS * 0.9 = 13.5 TOPS (14.25 TOPS at 5% penalty).
+    - Dynamic compute ceiling (at 10% penalty): 15 TOPS * 0.9 = 13.5 TOPS (14.25 TOPS at 5% penalty).
 
     **Conclusion & Interpretation:**
-    - **Result: 13.5 TOPS (Compute-Bound)**. Dynamic scaling preserves model fidelity across varying inputs, making the 1.5 TOPS sacrifice (10% of the assumed 15 TOPS peak) worthwhile for generative sequence tasks.
+    - **Result: 13.5 TOPS dynamic ceiling vs 15 TOPS static**. For compute-bound prefill, dynamic scaling costs up to 1.5 TOPS (10% of the assumed peak) in exchange for fidelity under shifting inputs. Single-stream decode is memory-bandwidth-bound, so there the cost shows up as extra activation reads and latency, not as lost TOPS.
 status: published
 provenance: imported
 requires_explanation: false

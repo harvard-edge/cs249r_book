@@ -16,7 +16,7 @@ title: Evaluating RDMA Kernel Bypass for Distributed Clusters
 scenario: You are designing the cross-node transport for a distributed training cluster of GPUs, each equipped with a single InfiniBand NDR NIC. During each training iteration, a 16 GB tensor must be transmitted to an adjacent node under a strict 600 ms budget. Design A uses standard TCP sockets over the InfiniBand network (IPoIB), staging data through host memory with a known 50% throughput penalty due to CPU TCP/kernel context switching overhead. Design B uses InfiniBand verbs with GPUDirect RDMA, bypassing the OS kernel entirely.
 question: Which transport design meets the 600 ms budget for sending a 16 GB tensor, TCP/IPoIB staging or GPUDirect RDMA?
 details:
-  realistic_solution: Design B (GPUDirect RDMA) is the only architecture that meets the latency budget. Because a PCIe Gen5 x16 link provides 64 GB/s per direction, it outpaces the single 50 GB/s per-direction InfiniBand NDR link (400 Gb/s), making the NDR link rather than PCIe Gen5 the hardware bottleneck. Design B uses zero-copy networking to stream directly from GPU HBM3 to the NIC over the PCIe switch at the 50 GB/s NDR limit, transferring the 16 GB tensor in 320 ms and staying well under the 600 ms requirement. In Design A, the lack of kernel bypass forces data through host RAM and the OS TCP stack, applying the 50% throughput penalty that drops effective throughput to 25 GB/s (640 ms) and misses the 600 ms budget by 40 ms.
+  realistic_solution: Design B (GPUDirect RDMA) is the only architecture that meets the latency budget. Because a PCIe Gen5 x16 link provides 64 GB/s per direction, it outpaces the single 50 GB/s per-direction InfiniBand NDR link (400 Gb/s), making the NDR link rather than PCIe Gen5 the hardware bottleneck. Design B uses zero-copy networking to stream directly from GPU HBM3 to the NIC over the PCIe switch at up to the 50 GB/s NDR line rate, transferring the 16 GB tensor in no less than 320 ms and, with protocol overhead, still well under the 600 ms requirement. In Design A, the lack of kernel bypass forces data through host RAM and the OS TCP stack, applying the 50% throughput penalty that drops effective throughput to 25 GB/s (640 ms) and misses the 600 ms budget by 40 ms.
   common_mistake: |
     **The Pitfall:** Assuming standard TCP sockets (IPoIB) can saturate the 50 GB/s InfiniBand NDR link, or misidentifying PCIe Gen5 x16 as a 32 GB/s bottleneck.
     **The Rationale:** Candidates either overlook the 50% throughput penalty from host-memory staging and kernel TCP processing (cutting effective throughput from 50 GB/s to 25 GB/s), or confuse PCIe Gen5 x16 (64 GB/s per direction) with PCIe Gen4 x16 (32 GB/s per direction).
@@ -33,9 +33,9 @@ details:
        - Design A (IPoIB/TCP): 50 GB/s * 50% = 25 GB/s.
        - Design A Time = 16 GB / 25 GB/s = 640 ms.
        - Design B (GPUDirect RDMA): Saturates the NDR link = 50 GB/s.
-       - Design B Time = 16 GB / 50 GB/s = 320 ms.
+       - Design B Time = 16 GB / 50 GB/s = 320 ms (line-rate lower bound).
     3. **Conclusion & Interpretation:**
-       - **Result: 320 ms for Design B (Network-Bandwidth-Bound, NDR-limited).** Design B meets the 600 ms budget with 280 ms to spare by bypassing the kernel, whereas Design A takes 640 ms and misses the budget by 40 ms.
+       - **Result: 320 ms for Design B (Network-Bandwidth-Bound, NDR-limited).** Design B meets the 600 ms budget with up to 280 ms to spare (less after protocol overhead) by bypassing the kernel, whereas Design A takes 640 ms and misses the budget by 40 ms.
 status: published
 provenance: imported
 requires_explanation: false
