@@ -3164,13 +3164,15 @@ class InfraFrontierNodeMemRecap:
     min_gpus = math.ceil((weights_fp16 / gpu_hbm).to_base_units().magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(min_gpus == 5, "Prose says the FP16 weights span at least five accelerators")
+    check(min_gpus == 5, f"The node-memory recap expects the FP16 weights to need five H100s, got {min_gpus}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
+    # 2026-12-18 (Codex gate 14 S3 sweep): the count was typed as "five" in prose.
+    min_gpus_word_str = MarkdownStr({4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}[min_gpus])
 ```
 
-A node\index{Node!accelerator aggregation} packages several accelerators inside one server chassis to pool memory and compute beyond a single chip, yet each accelerator retains its own private HBM. For the `{python} InfraFrontierNodeMemRecap.frontier_params_b_str` model, FP16 weights alone span at least five accelerators and the full training state exceeds an entire 8-H100 chassis, forcing model state to live across separate memories. Aggregating accelerators solves that capacity gap only if the interconnect between them is fast enough that the group behaves as one machine rather than as several machines passing messages.
+A node\index{Node!accelerator aggregation} packages several accelerators inside one server chassis to pool memory and compute beyond a single chip, yet each accelerator retains its own private HBM. For the `{python} InfraFrontierNodeMemRecap.frontier_params_b_str` model, FP16 weights alone span at least `{python} InfraFrontierNodeMemRecap.min_gpus_word_str` accelerators and the full training state exceeds an entire 8-H100 chassis, forcing model state to live across separate memories. Aggregating accelerators solves that capacity gap only if the interconnect between them is fast enough that the group behaves as one machine rather than as several machines passing messages.
 
 How the training system divides that state determines what crosses the local fabric. Tensor parallelism divides individual operations across accelerators and exchanges partial results inside every layer; pipeline parallelism assigns successive model stages to different groups and passes activations and gradients across stage boundaries; data parallelism assigns different training examples to model replicas whose gradient updates must be combined; and optimizer sharding or memory offload moves parameter and optimizer shards to meet the capacity budget. Whether those exchanges are cheap or ruinous depends on the node's internal fabric, making the node the first scale level where individual accelerator specifications matter less than the wires between accelerators.
 
