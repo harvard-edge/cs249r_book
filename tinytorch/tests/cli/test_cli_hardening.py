@@ -585,15 +585,14 @@ def test_notebook_runner_keeps_the_project_on_the_path_under_safe_path(tmp_path)
 
 def test_module_reset_backups_never_overwrite_each_other(tmp_path):
     import io
-    from tito.commands.module.reset import ModuleResetCommand
+    from tito.core.modules import back_up_student_notebook
 
     notebook = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
     notebook.parent.mkdir(parents=True)
-    cmd = ModuleResetCommand(CLIConfig.from_project_root(tmp_path))
-    cmd.console = Console(file=io.StringIO())
+    console = Console(file=io.StringIO())
     for version in ("first", "second", "third"):  # all within one second
         notebook.write_text(version)
-        assert cmd._back_up_notebook("01_tensor") is True
+        assert back_up_student_notebook(tmp_path, "01_tensor", console) is True
     backups = sorted(p.read_text() for p in notebook.parent.glob("tensor.ipynb.backup-*"))
     assert backups == ["first", "second", "third"]
 

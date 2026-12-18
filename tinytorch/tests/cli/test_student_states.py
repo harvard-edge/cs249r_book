@@ -850,6 +850,19 @@ def test_m18_package_reset_that_cannot_delete_says_so(completed):
     assert_clean(result)
 
 
+def test_m18_start_exercise_keeps_a_backup_of_the_students_notebook(started):
+    """--exercise rebuilds the notebook from src/; the student's version must survive it."""
+    started.add_code_cell("# my own notes, written by the student")
+    before = started.notebook().read_bytes()
+    result = started.tito("module", "start", "01", "--exercise", "--no-jupyter")
+    assert result.code == 0, result
+    backups = list(started.notebook().parent.glob("tensor.ipynb.backup-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == before, backups
+    assert backups[0].name in result.out, "the student was not told where their notebook went"
+    assert "my own notes" not in started.notebook().read_text(encoding="utf-8")
+    assert_clean(result)
+
+
 # ── M19: running the same thing twice ───────────────────────────────────────
 
 def test_m19_resume_after_completing_points_forward(completed):
@@ -875,6 +888,46 @@ def test_m19_complete_twice_stays_complete(completed):
     assert result.code == 0, result
     assert "01" in _recorded(completed)
     assert completed.export().exists()
+
+
+# ── M21: the student saves the notebook while `module complete` runs ────────
+
+# A notebook cell that rewrites the notebook file while tito is running it, as
+# Jupyter does when the student saves mid-run. `change` edits the parsed JSON.
+SAVE_DURING_COMPLETE = """\
+import json, pathlib
+_nb = pathlib.Path("modules/01_tensor/tensor.ipynb")  # the runner works in the project root
+_data = json.loads(_nb.read_text(encoding="utf-8"))
+{change}
+_nb.write_text(json.dumps(_data, indent=1), encoding="utf-8")
+"""
+
+
+def test_m21_code_saved_during_complete_is_not_certified(started):
+    """The record must certify the code that was tested, not a newer save."""
+    started.add_code_cell(SAVE_DURING_COMPLETE.format(change=(
+        '_data["cells"].append({"cell_type": "code", "execution_count": None, "metadata": {}, '
+        '"outputs": [], "source": "edited_after_the_tests_read_the_notebook = True"})'
+    )))
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert _recorded(started) == [], "a newer, untested notebook was recorded complete"
+    assert "changed while" in result.out and "tito module complete 01" in result.out, result
+    assert_clean(result)
+
+
+def test_m21_saving_only_cell_outputs_during_complete_still_certifies(started):
+    """Running cells changes outputs, not code: that save must not block completion."""
+    started.add_code_cell(SAVE_DURING_COMPLETE.format(change=(
+        'for _cell in _data["cells"]:\n'
+        '    if _cell["cell_type"] == "code":\n'
+        '        _cell["execution_count"] = 1\n'
+        '        _cell["outputs"] = [{"output_type": "stream", "name": "stdout", "text": "ran\\n"}]'
+    )))
+    result = started.tito("module", "complete", "01")
+    assert result.code == 0, result
+    assert "01" in _recorded(started)
+    assert_clean(result)
 
 
 # ── M20: prompts with no terminal attached (CI, pipes) ──────────────────────

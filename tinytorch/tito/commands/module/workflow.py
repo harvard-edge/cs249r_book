@@ -31,6 +31,7 @@ from ...core.progress import (
     first_open_module, missing_prerequisites, next_step, read_progress, save_progress,
 )
 from ...core.modules import (
+    back_up_student_notebook,
     curriculum_mapping,
     get_all_module_metadata,
     get_module_display_name,
@@ -72,8 +73,8 @@ def _is_export_cell(source: str) -> bool:
     return False
 
 
-def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
-    """SHA-256 over the source of the notebook's exported code cells.
+def _code_cells_fingerprint(notebook_path: Path, include) -> Optional[str]:
+    """SHA-256 over the source of the notebook's code cells for which include(source) is true.
 
     Returns None if the notebook is missing or unreadable.
     """
@@ -88,11 +89,27 @@ def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
         if cell.get("cell_type") != "code":
             continue
         source = cell_source(cell)
-        if _is_export_cell(source):
+        if include(source):
             # Normalize line endings so a Windows re-save is not an edit.
             digest.update(source.replace("\r\n", "\n").encode("utf-8"))
             digest.update(b"\n\x00cell\x00\n")
     return digest.hexdigest()
+
+
+def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
+    """SHA-256 over the source of the notebook's exported code cells (None if unreadable)."""
+    return _code_cells_fingerprint(notebook_path, _is_export_cell)
+
+
+def notebook_code_fingerprint(notebook_path: Path) -> Optional[str]:
+    """SHA-256 over the source of every code cell (None if unreadable).
+
+    Every code cell is what `module complete` runs and what export reads, so
+    an unchanged fingerprint means the code tested is the code on disk.
+    Outputs, execution counts and markdown are left out: running cells in
+    Jupyter while tito works changes them, not the code.
+    """
+    return _code_cells_fingerprint(notebook_path, lambda source: True)
 
 
 def _export_record_path(project_root: Path) -> Path:
@@ -436,6 +453,11 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[red]❌ Source not found: src/{module_name}[/red]")
                 return 1
 
+            # --exercise rebuilds a notebook that may hold the student's work:
+            # keep a copy first, the same way `tito module reset` does.
+            if not back_up_student_notebook(self.config.project_root, module_name, self.console,
+                                            unchanged="the notebook was not recreated"):
+                return 1
             self.console.print(f"[cyan]📝 Creating module from source...[/cyan]")
             tier = "student" if exercise else None
             if not self._create_module_from_src(module_name, release_tier=tier):
@@ -1149,7 +1171,8 @@ class ModuleWorkflowCommand(BaseCommand):
 
         The one sequence for `module complete NN` (verbose) and `--all` (quiet):
         a usable earlier export when --skip-export is given → unit tests in the
-        student's notebook → syntax check → export → integration tests. Returns 0
+        student's notebook → syntax check → export → integration tests → the
+        notebook's code unchanged since the first gate read it. Returns 0
         when every gate passed, 1 at the first failure (after saying why).
         """
         rule = "[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]"
@@ -1177,6 +1200,13 @@ class ModuleWorkflowCommand(BaseCommand):
             if problem:
                 return fail(f"Not recording Module {normalized}: {problem}",
                             f"Run: tito module complete {normalized}")
+
+        # Every gate below rereads the notebook from disk, and Jupyter may save it
+        # while they run. Fingerprint the code now and again after the last gate:
+        # if it differs, the code tested or exported is not the code on disk, so
+        # nothing may be certified.
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        code_before_gates = notebook_code_fingerprint(notebook_path)
 
         # Step 1: the inline unit tests in the student's own notebook
         if not skip_tests:
@@ -1214,6 +1244,11 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
             elif verbose:
                 self.console.print("   [dim]No integration tests for this module[/dim]")
+
+        if notebook_code_fingerprint(notebook_path) != code_before_gates:
+            return fail(f"Your notebook changed while it was being checked, so Module {normalized} "
+                        "was not recorded complete",
+                        f"Save your notebook, then run: tito module complete {normalized}")
         return 0
 
     def _complete_module_quiet(self, module_num: str, module_name: str,

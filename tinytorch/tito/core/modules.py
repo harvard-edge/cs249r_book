@@ -6,7 +6,9 @@ is the part of it whose folder is in src/ now. A missing folder is reported by
 name (missing_module_sources), never silently skipped.
 """
 
+import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -51,6 +53,36 @@ def student_notebook_path(project_root: Path, module_name: str) -> Path:
     """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
     short_name = module_name.split("_", 1)[-1]
     return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
+def back_up_student_notebook(project_root: Path, module_name: str, console,
+                             unchanged: str = "nothing was changed") -> bool:
+    """Copy the student's notebook aside before a command rebuilds it. False if that failed.
+
+    Every command that recreates a notebook from src/ (module reset, module
+    start --exercise) calls this first, so the student's work is never lost
+    silently. The copy (tensor.ipynb.backup-<time>) sits next to the notebook;
+    it doesn't end in .ipynb, so nothing that looks for the module's notebook
+    picks it up. A second backup in the same second gets -2, -3, ... rather
+    than overwriting the first. ``unchanged`` finishes the failure message
+    with what the caller left untouched.
+    """
+    notebook = student_notebook_path(project_root, module_name)
+    if not notebook.exists():
+        return True
+    stem = f"{notebook.name}.backup-{datetime.now():%Y%m%d-%H%M%S}"
+    backup, n = notebook.with_name(stem), 1
+    while backup.exists():
+        n += 1
+        backup = notebook.with_name(f"{stem}-{n}")
+    try:
+        shutil.copy2(notebook, backup)
+    except OSError as e:
+        console.print(f"[red]❌ Could not back up {notebook.name} ({e}); {unchanged}.[/red]")
+        return False
+    rel = backup.relative_to(project_root).as_posix()
+    console.print(f"[dim]💾 Your previous notebook is kept as {rel}[/dim]")
+    return True
 
 
 def curriculum_mapping() -> Dict[str, str]:

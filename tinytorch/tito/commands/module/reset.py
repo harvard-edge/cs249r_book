@@ -7,9 +7,7 @@ Simple reset functionality:
 """
 
 import json
-import shutil
 from argparse import ArgumentParser, Namespace
-from datetime import datetime
 from typing import Optional
 
 from rich.panel import Panel
@@ -18,8 +16,8 @@ from rich.table import Table
 from ..base import BaseCommand
 from ..export_utils import convert_py_to_notebook
 from ...core.modules import (
-    curriculum_mapping, get_module_mapping, normalize_module_number, restore_sources_hint,
-    student_notebook_path,
+    back_up_student_notebook, curriculum_mapping, get_module_mapping, normalize_module_number,
+    restore_sources_hint,
 )
 from ...core.progress import empty_progress, module_id, read_progress, save_progress
 
@@ -105,30 +103,6 @@ class ModuleResetCommand(BaseCommand):
             console.print()
             return False
 
-    def _back_up_notebook(self, module_name: str) -> bool:
-        """Copy the student's notebook aside before a reset overwrites it. False if that failed.
-
-        The copy (tensor.ipynb.backup-<time>) sits next to the notebook; it doesn't end
-        in .ipynb, so nothing that looks for the module's notebook picks it up. A
-        second reset in the same second gets -2, -3, ... rather than overwriting it.
-        """
-        notebook = student_notebook_path(self.config.project_root, module_name)
-        if not notebook.exists():
-            return True
-        stem = f"{notebook.name}.backup-{datetime.now():%Y%m%d-%H%M%S}"
-        backup, n = notebook.with_name(stem), 1
-        while backup.exists():
-            n += 1
-            backup = notebook.with_name(f"{stem}-{n}")
-        try:
-            shutil.copy2(notebook, backup)
-        except OSError as e:
-            self.console.print(f"[red]❌ Could not back up {notebook.name} ({e}); nothing was reset.[/red]")
-            return False
-        rel = backup.relative_to(self.config.project_root).as_posix()
-        self.console.print(f"[dim]💾 Your previous notebook is kept as {rel}[/dim]")
-        return True
-
     def _reset_single_module(self, module_number: str, exercise: bool = False) -> int:
         """Reset a single module by recreating notebook from src/."""
         console = self.console
@@ -151,7 +125,8 @@ class ModuleResetCommand(BaseCommand):
         console.print()
         console.print(f"[cyan]Resetting module {normalized}: {module_name}[/cyan]")
         console.print()
-        if not self._back_up_notebook(module_name):
+        if not back_up_student_notebook(self.config.project_root, module_name, console,
+                                        unchanged="nothing was reset"):
             return 1
 
         # Convert src/ to notebook in modules/
@@ -218,7 +193,8 @@ class ModuleResetCommand(BaseCommand):
         # Back up every notebook before touching any: a failed copy stops the
         # reset with nothing changed (only harmless extra backups).
         for module_name in modules:
-            if not self._back_up_notebook(module_name):
+            if not back_up_student_notebook(self.config.project_root, module_name, console,
+                                            unchanged="nothing was reset"):
                 return 1
 
         reset_count = 0
