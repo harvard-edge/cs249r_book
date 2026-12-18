@@ -979,13 +979,13 @@ class TextImageBandwidth:
     pfs_share_word_str = MarkdownStr({3: "a third"}[round(1 / pfs_share)])
     text_bw_display_math = fmt_display_math(
         f"{_n_gpus_tex} \\text{{ GPUs}} \\times {_tokens_tex} \\text{{ tokens/GPU}} "
-        f"\\times {_token_bytes_tex} \\text{{ bytes/token}} \\div {_step_s_tex}\\text{{s}} "
-        f"\\approx {{{text_bw_mb_per_s_str}}}"
+        f"\\times {_token_bytes_tex} \\text{{ bytes/token}} \\div {_step_s_tex}\\text{{ s}} "
+        f"\\approx {fmt(text_bw.to(MB / second).magnitude, precision=1, commas=False)}\\text{{ MB/s}}"
     )
     image_bw_display_math = fmt_display_math(
         f"{_n_gpus_tex} \\text{{ GPUs}} \\times {image_batch_per_gpu} \\text{{ images/GPU}} "
-        f"\\times {_image_kb_tex} \\text{{ KB/image}} \\div {_step_s_tex}\\text{{s}} "
-        f"\\approx {{{image_bw_gb_per_s_str}}}"
+        f"\\times {_image_kb_tex} \\text{{ KB/image}} \\div {_step_s_tex}\\text{{ s}} "
+        f"\\approx {fmt(image_bw.to(GB / second).magnitude, precision=1, commas=False)}\\text{{ GB/s}}"
     )
 ```
 
@@ -1326,7 +1326,6 @@ class NvmeTierContext:
     decode_core_ratio = dense_decode_cores / light_decode_cores
     sata_gen4_mult = (nvme_per_drive_bw / sata_ssd_bw).to("").magnitude
     sata_gen5_mult = (nvme_gen5_drive_bw / sata_ssd_bw).to("").magnitude
-    sata_gen4_floor = 10 ** math.floor(math.log10(sata_gen4_mult))  # prose rounds the Gen4 end down to its order of magnitude
     open_cpu_low = (opens_per_s * open_time_low).to(ms)  # CPU time per second of loading
     open_cpu_high = (opens_per_s * open_time_high).to(ms)
     extra_output_ratio = (zstd9_eff_bw / zstd1_eff_bw).to("").magnitude - 1
@@ -1345,8 +1344,8 @@ class NvmeTierContext:
     check(codecs.read_bandwidth == raid0_bw, "The codec comparison reads the same four-drive stripe")
     check(abs(decode_core_ratio - 4) < 1e-9, "Compare cores at each codec's full storage-output rate")
     check(
-        sata_gen4_floor == 10 and round(sata_gen5_mult) == 25,
-        f"Prose: NVMe delivers 10x to 25x SATA per drive, got {sata_gen4_mult:.1f}-{sata_gen5_mult:.1f}x",
+        round(sata_gen4_mult) == 13 and round(sata_gen5_mult) == 25,
+        f"Prose: NVMe delivers about 13x to 25x SATA per drive, got {sata_gen4_mult:.1f}-{sata_gen5_mult:.1f}x",
     )
     check(
         abs(extra_output_ratio - 1 / 3) < 1e-9 and abs(decode_speed_ratio - 1 / 3) < 1e-9,
@@ -1381,7 +1380,7 @@ class NvmeTierContext:
     tokenized_shard_count_str = fmt(tokenized_shard_count_val, precision=0)
     tokenized_shard_gb_str = fmt_memory(tokenized_shard, unit=GB, precision=0, commas=False)
     metadata_reduction_mult_str = fmt_multiple(metadata_reduction_val, precision=0, commas=True)
-    sata_gen4_floor_mult_str = fmt_multiple(sata_gen4_floor, precision=0, commas=False)
+    sata_gen4_mult_str = fmt_multiple(round(sata_gen4_mult), precision=0, commas=False)
     sata_gen5_mult_str = fmt_multiple(round(sata_gen5_mult), precision=0, commas=False)
     open_cpu_low_ms_str = fmt_int(open_cpu_low.to(ms).magnitude)  # unitless: the prose shares the high end's "ms"
     open_cpu_high_ms_str = fmt_time(open_cpu_high, ms, precision=0, commas=False)
@@ -1392,7 +1391,7 @@ class NvmeTierContext:
 
 ### Tier 2 local NVMe {#sec-storage-tier2-nvme}
 
-When the working set exceeds host DRAM, the system falls to Tier 2: the local NVMe\index{NVMe!ML storage tier} drives attached directly to the compute node. NVMe[^fn-nvme-storage-protocol] provides a high-performance protocol designed specifically for solid-state drives, achieving `{python} NvmeTierContext.nvme_bw_gb_per_s_str` of sequential throughput per drive. NVMe's deep queues and PCIe lanes, rather than faster flash, explain why it delivers `{python} NvmeTierContext.sata_gen4_floor_mult_str` to `{python} NvmeTierContext.sata_gen5_mult_str` the per-drive throughput of SATA SSDs (capped near `{python} NvmeTierContext.sata_ssd_bw_mb_per_s_str` by the link) with identical NAND flash, provided the loader keeps many asynchronous reads outstanding. With four drives in a RAID-0 configuration, a single node can sustain roughly `{python} NvmeTierContext.raid0_bw_gb_per_s_str` of sequential reads before overhead, sufficient to stream the `{python} NvmeTierContext.tokenized_text_tb_str` serialized dataset from local disk in about `{python} NvmeTierContext.tokenized_local_stream_min_str` under ideal sequential conditions.
+When the working set exceeds host DRAM, the system falls to Tier 2: the local NVMe\index{NVMe!ML storage tier} drives attached directly to the compute node. NVMe[^fn-nvme-storage-protocol] provides a high-performance protocol designed specifically for solid-state drives, achieving `{python} NvmeTierContext.nvme_bw_gb_per_s_str` of sequential throughput per drive. NVMe's deep queues and PCIe lanes, rather than faster flash, explain why it delivers about `{python} NvmeTierContext.sata_gen4_mult_str` to `{python} NvmeTierContext.sata_gen5_mult_str` the per-drive throughput of SATA SSDs (capped near `{python} NvmeTierContext.sata_ssd_bw_mb_per_s_str` by the link) with identical NAND flash, provided the loader keeps many asynchronous reads outstanding. With four drives in a RAID-0 configuration, a single node can sustain roughly `{python} NvmeTierContext.raid0_bw_gb_per_s_str` of sequential reads before overhead, sufficient to stream the `{python} NvmeTierContext.tokenized_text_tb_str` serialized dataset from local disk in about `{python} NvmeTierContext.tokenized_local_stream_min_str` under ideal sequential conditions.
 
 [^fn-nvme-storage-protocol]: **NVMe (Non-Volatile Memory Express)**\index{NVMe!queue parallelism}: A storage protocol designed for SSDs, connecting directly to the CPU via PCIe lanes. Its many deep command queues, replacing the single 32-command queue of the older SATA interface, are what allow a multi-worker ML data loader to keep enough requests outstanding to saturate the drive's bandwidth.
 
