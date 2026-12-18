@@ -65,3 +65,15 @@ def test_separate_number_or_word_is_not_flagged(quote, before, after):
 
 def test_json_escape_decodes_like_the_literal_character():
     assert rp._decode_json_escapes("1\\u202f") == "1\u202f"
+
+
+@pytest.mark.parametrize("words, value", [
+    ("twice the TF32 peak", 2), ("Each fourfold increase", 4), ("at five workers", 5),
+    ("by seven workers", 7), ("three Linux boards", 3), ("triples review spend", 3),
+])
+def test_spelled_words_name_their_value(words, value):
+    assert rp._spelled_number(words) == value
+
+
+def test_fourfold_is_not_read_as_unrelated_text():
+    assert rp._spelled_number("a foursome") is None

@@ -114,9 +114,12 @@ def _displayed(value) -> tuple[float, float]:
 # Number words a spelled pin may use, longest first so "two and a half" wins
 # over "two". A spelled pin's words must name the pin's value (2026-12-18,
 # Codex re-audit N4: "Two GPUs" with value 999 used to pass).
+# "twice", "triples", and "fourfold" added 2026-12-18 (final S3 triage: the book
+# writes guarded ratios as words, and "fourfold" has no word boundary after "four").
 _NUMBER_WORDS = {
     "two and a half": 2.5, "a thousand": 1000, "one": 1, "two": 2, "three": 3, "four": 4,
     "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "twice": 2, "triples": 3, "fourfold": 4,
 }
 
 
