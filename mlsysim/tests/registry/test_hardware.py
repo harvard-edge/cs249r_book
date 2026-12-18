@@ -288,6 +288,9 @@ def test_tpu_v2_matches_jouppi_2020_table3():
     assert v2.tdp.m_as("W") == pytest.approx(280)
     assert v2.memory.bandwidth.m_as("GB/s") == pytest.approx(700)
     assert v2.memory.capacity.m_as("GiB") == pytest.approx(16)
+    # Table 3 ICI "4 x 496" Gbits/s per chip, per direction (added 2026-12-18).
+    assert v2.nvlink.direction == "per_direction"
+    assert v2.nvlink.bandwidth_per_direction.m_as("Gbit/s") == pytest.approx(4 * 496)
     assert v2.ridge_point().m_as("flop/byte") == pytest.approx(65.71, rel=1e-3)
     assert v2.metadata.provenance.url == "https://doi.org/10.1145/3360307"
     assert v2.release_year == 2017
