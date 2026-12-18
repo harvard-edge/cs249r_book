@@ -305,6 +305,8 @@ def _plain_markup(text: str) -> str:
     """
     # Gate 24 S2-5 (2026-12-18): compact "\\frac12", "\\left(2\\right)",
     # "\\num{2}" and "\\SI{2}{...}" also show a multiplier.
+    # HTML spacing entities are spaces ("2&nbsp;million"; Codex gate 26 S2-5).
+    text = re.sub(r"&(?:nbsp|thinsp|ensp|emsp|#160|#8239|#8201|#x202[fF]|#xa0|#xA0);", " ", text)
     text = re.sub(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])", "", text)
     text = re.sub(r"\\SI\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1 \2", text)
     for _ in range(3):
@@ -340,7 +342,9 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
             # Any inline math directly before a bare scale word may hold a
             # multiplier ("$\\left(1+1\\right)$ million"; Codex gate 25 S2-4).
             or re.search(r"(?:\$|\\\))[\s\u00a0~]*$", raw_before)
-            or re.search(r"[)\]}\d/+*^=][\s\u00a0~]*$", before)):
+            or re.search(r"[)\]}\d/+*^=][\s\u00a0~]*$", before)
+            # A multiplying word: "twice a million", "double the million".
+            or re.search(rf"\b(?:twice|thrice|double|triple|quadruple|half)(?:{sep}(?:a|an|the|of))*{sep}$", before, re.I)):
         return True
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
@@ -723,6 +727,12 @@ _SIGN_WORD = re.compile(r"(?<![A-Za-z])(?:minus|negative)[\s\u00a0\u2010-\u2015-
 
 
 def _sign_start(head: str) -> int | None:
+    # A minus in its own math span ("$-$ 62 ms") is the same sign.
+    head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
+    return _sign_start_plain(head)
+
+
+def _sign_start_plain(head: str) -> int | None:
     """Where a minus sign that applies to the number after ``head`` starts, or None.
 
     A sign is "-", U+2212 or a non-breaking hyphen, possibly followed by a
@@ -755,12 +765,16 @@ def _sign_start(head: str) -> int | None:
         # subtracts ("T − 5.6 s", "TB/s − 0.05", "x.magnitude - 5.6",
         # "\\TimeInstant - 10").
         last = re.search(r"\S+$", prefix)
+        word = bool(last and re.fullmatch(r"[a-z]{2,}|a", last.group(0)))  # a prose word, not x, T or TB/s
         spaced_before = m.start() > len(prefix)
         attached_after = m.end() - m.start() == 1
-        if spaced_before and attached_after:
-            return m.start()  # "a −6 shift", "of -6"
-        if (last and re.fullmatch(r"[a-z]{3,}", last.group(0))
-                and (head[m.start()] == "\u2212" or not attached_after)):
+        # A label before a spaced, attached sign: "(ROI −9.1%)", "a −6 shift".
+        label = bool(last and re.fullmatch(r"\(?(?:[a-z]{2,}|a|[A-Z][A-Za-z]+)", last.group(0)))
+        if label and spaced_before and attached_after:
+            return m.start()
+        # After a prose word ("of", "is", "populated") a true minus or a
+        # spaced dash signs the number (2026-12-18, Codex gate 26 S2-2).
+        if word and (head[m.start()] == "\u2212" or not attached_after):
             return m.start()
         return None
     return None
@@ -802,7 +816,8 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         # Both coordinates count (gate 25 S3).
         pair = ((re.search(r"\w[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():]))
                 or (re.search(r"\w[({\[]$", head) and re.match(r",\d{1,3}[)}\]]", text[m.end():])))
-        if pair and m.end() < len(text) and text[m.end()] == ",":
+        if pair and m.end() < len(text) and text[m.end()] == "," and not negative and not plus \
+                and _sign_start(context + head) is None:
             found.append(m.span())
             continue
         # The head of a grouped number ("6" in "6,768") is not the value.
@@ -874,6 +889,40 @@ def _magnitude(result) -> float:
             return float(result.to("").magnitude)
         raise TypeError(f"expression returned a dimensioned quantity ({result}); convert with .m_as(unit)")
     return float(result)
+
+
+def shape_coverage(pins: list[dict]) -> list[str]:
+    """Every operand of a dimension shape that a pin touches has a pin of its own.
+
+    A pin on 112 in "112{\\times}112{\\times}72" checks one axis; the other
+    axes need their own tokens, or a change to them passes (2026-12-18, Codex
+    gate 26 S2-4). Runs on the whole manifest only, since a slice need not
+    hold every owner.
+    """
+    texts: dict[str, str] = {}
+    owned: dict[str, set[tuple[int, int]]] = {}
+    shapes: dict[str, dict[tuple[int, int], str]] = {}
+    for pin in pins:
+        rel = pin["file"]
+        text = texts.setdefault(rel, _source_text(rel))
+        at = text.find(pin["quote"])
+        if at < 0:
+            continue
+        ctx = dict(pin, _before=text[max(0, at - 40):at])
+        for a, b in _value_spans(ctx):
+            owned.setdefault(rel, set()).add((at + a, at + b))
+            s, e = _shape_extent(text, at + a, at + b)
+            if (s, e) != (at + a, at + b):
+                shapes.setdefault(rel, {}).setdefault((s, e), pin.get("id", "?"))
+    failures = []
+    for rel, found in shapes.items():
+        text = texts[rel]
+        for (s, e), pid in sorted(found.items()):
+            for m in re.finditer(_SHAPE_NUM, text[s:e]):
+                lo, hi = s + m.start(), s + m.end()
+                if not any(a < hi and lo < b for a, b in owned.get(rel, ())):
+                    failures.append(f"{rel}: [{pid}] shape {text[s:e]!r} has no pin on its operand {m.group(0)!r}")
+    return failures
 
 
 def _source_text(rel: str) -> str:
@@ -1024,6 +1073,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     pins = load_pins(args.file)
     failures = check(pins)
+    if args.file.resolve() == PINS_PATH.resolve():
+        failures += shape_coverage(pins)
     for line in failures:
         print(f"✗ {line}")
     print(f"registry pins: {len(pins)} checked, {len(failures)} failing")

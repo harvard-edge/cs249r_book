@@ -573,3 +573,31 @@ def test_bracketed_math_multipliers_continue(before):
 def test_both_pair_coordinates_count():
     assert rp._value_spans({"quote": "\\node[]at(TT2){matrix(6,768)};", "value": "6"}) != []
     assert rp._value_spans({"quote": "\\node[]at(TT2){matrix(6,768)};", "value": "768"}) != []
+
+
+# Codex gate 26 S2-2 and S3: short prose words, math minus, numeric subtraction, pair signs.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("a delay of \u2212 62 ms", "62", False),
+    ("is \u2212 6 here", "6", False), ("at \u2212 6 here", "6", False),
+    ("a logit of \u2212 2.", "2", False),
+    ("9 \u22126 left", "6", True),
+    ("$-$ 62 ms is that first wait", "62", False),
+    ("T \u2212 5.6 s", "5.6", True),
+    ("\\node[]at(TT2){matrix(-6,768)};", "6", False),
+    ("save (ROI \u22129.1%) and", "9.1", False), ("save (ROI \u22129.1%) and", "-9.1", True),
+    ("TB/s \u22120.05", "0.05", True), ("x \u22125", "5", True),
+])
+def test_sign_grammar_short_words(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+# Codex gate 26 S2-5: spacing entities and multiplying words before a bare scale word.
+@pytest.mark.parametrize("before", ["Those same 2&nbsp;", "Those same 2&#8239;", "Roughly twice a ", "double the "])
+def test_entity_and_word_multipliers_continue(before):
+    assert rp._extends_a_number("million contact", before, " events")
+
+
+def test_shape_coverage_flags_an_unpinned_operand():
+    pin = {"id": "SC-1", "file": "binder/tests/test_registry_pins_boundaries.py",
+           "quote": "SHAPE-PROBE: resize to 224" + "{" + "\\" + "times}224 then", "value": "224"}
+    assert rp.shape_coverage([pin]) == []  # both operands are copies of the pinned value
