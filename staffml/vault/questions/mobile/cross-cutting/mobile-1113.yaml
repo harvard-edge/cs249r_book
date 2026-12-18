@@ -15,7 +15,7 @@ title: Guardrail Latency on Tensor G3 TPU
 scenario: You are deploying Gemini Nano on the Google Tensor G3 alongside a toxicity guardrail model to ensure Responsible AI compliance. The guardrail is scheduled concurrently while Gemini Nano generates a long 500-token response, and it consistently misses its 100ms latency SLA, causing unverified text to briefly render. The Tensor G3 on-device TPU shares 12 GB of LPDDR5X memory (assume the Tensor G3 on-device TPU/NPU peak is about 15 INT8 TOPS, an estimate since Google publishes no figure). Assume Gemini Nano's generation holds a constant 11.5 TOPS reservation on the TPU (an exercise assumption; single-stream decode is usually memory-bound and uses far less compute), and the guardrail model requires 0.4 Tera-operations to analyze the 500-token response chunk.
 question: Why does a Tensor G3 guardrail miss a 100ms SLA while Gemini Nano generates a 500-token response?
 details:
-  realistic_solution: The failure happens because the TPU's compute capacity is oversubscribed when both models run concurrently. The guardrail has 0.4 Tera-operations of work to finish inside 100ms, which requires 4.0 TOPS of average throughput. Gemini Nano is already consuming 11.5 TOPS, so the combined demand is 15.5 TOPS on a TPU assumed to peak at about 15 TOPS. With generation active, at most 3.5 TOPS of peak remain for the guardrail, so its 0.4 Tera-operations take at least 114ms and miss the SLA (real utilization makes it slower still). A real mitigation is to pause or rate-limit generation during the safety pass, run the guardrail incrementally on chunks, or reserve a separate TPU budget for safety checks.
+  realistic_solution: Under the stated reservation, the failure happens because the TPU's compute capacity is oversubscribed when both models run concurrently. The guardrail has 0.4 Tera-operations of work to finish inside 100ms, which requires 4.0 TOPS of average throughput. Gemini Nano's generation holds an 11.5 TOPS reservation the guardrail cannot reclaim, so the combined demand is 15.5 TOPS on a TPU assumed to peak at about 15 TOPS. With generation active, at most 3.5 TOPS of peak remain for the guardrail, so its 0.4 Tera-operations take at least 114ms and miss the SLA (real utilization makes it slower still). A real mitigation is to pause or rate-limit generation during the safety pass, run the guardrail incrementally on chunks, or reserve a separate TPU budget for safety checks.
   common_mistake: |
     **The Pitfall:** Assuming memory bandwidth is the bottleneck or vaguely blaming 'device overload'.
     **The Rationale:** Candidates fail to calculate the exact compute oversubscription on the TPU based on concurrent required TOPS.
@@ -23,7 +23,7 @@ details:
   napkin_math: |
     **Assumptions & Constraints:**
     - Guardrail requirements: 0.4 Tera-ops, 100ms SLA (4.0 TOPS required).
-    - Gemini Nano compute: 11.5 TOPS.
+    - Gemini Nano: an 11.5 TOPS reservation (an exercise assumption, not a measured consumption).
     - TPU capacity: assume about 15 INT8 TOPS (an estimate; Google publishes no figure).
 
     **Calculations:**
@@ -33,7 +33,7 @@ details:
     - Guardrail latency floor = 0.4 Tera-ops / 3.5 TOPS = 114ms (actual latency is higher).
 
     **Conclusion & Interpretation:**
-    - **Result: at least 114ms (Compute-Bound under the 11.5 TOPS reservation assumption).** Hardware oversubscription causes the guardrail to miss its 100ms SLA.
+    - **Result: at least 114ms under the 11.5 TOPS reservation assumption.** If the reservation is real and not reclaimable, oversubscription makes the guardrail miss its 100ms SLA; profile whether generation actually holds that reservation.
 status: published
 provenance: imported
 requires_explanation: false
