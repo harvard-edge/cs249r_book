@@ -23,13 +23,20 @@ const WORKLOADS = [
   { name: 'MobileNetV2 (INT8)', params_b: 0.004, ops_per_byte: 200, int8: true, color: '#8b5cf6' },
 ];
 
-// An INT8 workload runs against the device's INT8 roof, not its FP16/BF16
-// headline: A100 MobileNetV2 at 200 ops/byte is bandwidth-bound under its
-// 624 TOPS INT8 roof (ridge 306), though it would clip at 312 TFLOP/s on the
-// FP16 roof (final audit 2026-12-18). Devices without a registered INT8 rate
-// hide their INT8 points rather than borrow a roof.
-function roofFor(hw: HardwareSpec, int8: boolean): number | null {
-  return int8 ? hw.int8_tops : hw.compute_tflops;
+// A workload runs against the roof for its own precision. INT8 work uses the
+// device's INT8 rate, not its FP16/BF16 headline: A100 MobileNetV2 at 200
+// ops/byte is bandwidth-bound under its 624 TOPS INT8 roof (ridge 306), though
+// it would clip at 312 TFLOP/s on the FP16 roof (final audit 2026-12-18).
+// FP16 work uses the FP16 headline; a TPU has no FP16 rate and runs those
+// models in BF16 (same 2-byte width), so its BF16 roof is used and labeled.
+// A device whose only registered rate is INT8 has no FP16 roof, and a device
+// without an INT8 rate has no INT8 roof: those points are hidden rather than
+// borrowing another precision's roof (whole-branch audit 2026-12-18).
+function roofFor(hw: HardwareSpec, int8: boolean): { roof: number; asBf16: boolean } | null {
+  if (int8) return hw.int8_tops === null ? null : { roof: hw.int8_tops, asBf16: false };
+  if (hw.compute_unit === 'FP16') return { roof: hw.compute_tflops, asBf16: false };
+  if (hw.compute_unit === 'BF16') return { roof: hw.compute_tflops, asBf16: true };
+  return null;
 }
 
 // SVG dimensions
@@ -202,9 +209,9 @@ export default function RooflinePage() {
             {/* Workload dots. Names go in the legend below: the points
                 cluster near the ridge, where inline labels collide. */}
             {WORKLOADS.map(wl => {
-              const roof = roofFor(selectedHw, wl.int8);
-              if (roof === null) return null;
-              const perf = Math.min(wl.ops_per_byte * selectedHw.bandwidth_tbs, roof);
+              const r = roofFor(selectedHw, wl.int8);
+              if (r === null) return null;
+              const perf = Math.min(wl.ops_per_byte * selectedHw.bandwidth_tbs, r.roof);
               const { sx, sy } = toSvg(wl.ops_per_byte, perf);
               return (
                 <circle key={wl.name} cx={sx} cy={sy} r="5" fill={wl.color} opacity="0.9" stroke="var(--surface)" strokeWidth="1">
@@ -273,11 +280,12 @@ export default function RooflinePage() {
         {/* Workload legend: where each model lands on its own roof */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-1.5 mb-6 text-xs font-mono">
           {WORKLOADS.map(wl => {
-            const roof = roofFor(selectedHw, wl.int8);
+            const r = roofFor(selectedHw, wl.int8);
             const unit = wl.int8 ? 'TOPS' : 'TFLOP/s';
-            if (roof === null) {
-              return <div key={wl.name} className="text-textTertiary">{wl.name}: no registered INT8 rate, not plotted</div>;
+            if (r === null) {
+              return <div key={wl.name} className="text-textTertiary">{wl.name}: no registered {wl.int8 ? 'INT8' : 'FP16'} rate, not plotted</div>;
             }
+            const roof = r.roof;
             const bwBound = wl.ops_per_byte * selectedHw.bandwidth_tbs;
             const perf = Math.min(bwBound, roof);
             return (
@@ -285,7 +293,7 @@ export default function RooflinePage() {
                 <span className="inline-block w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: wl.color }} />
                 <span className="text-textPrimary">{wl.name}</span>
                 <span className="text-textTertiary">
-                  {perf.toFixed(0)} {unit}, {bwBound < roof ? 'memory-bound' : 'compute-bound'}
+                  {perf.toFixed(0)} {unit}, {bwBound < roof ? 'memory-bound' : 'compute-bound'}{r.asBf16 ? ', run as BF16' : ''}
                 </span>
               </div>
             );

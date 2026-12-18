@@ -6,7 +6,7 @@ import clsx from "clsx";
 import {
   HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor
 } from "@/lib/hardware";
-import { simulate, bubbleRemedy, SimConfig, PP_OPTIONS, BATCH_OPTIONS } from "@/lib/simulator";
+import { simulate, bubbleRemedy, formatDuration, formatInterval, SimConfig, PP_OPTIONS, BATCH_OPTIONS } from "@/lib/simulator";
 
 // A segment label is drawn only when the segment is wide enough to hold it at
 // phone width; the tooltip and the line under the bar still give every value
@@ -179,6 +179,12 @@ export default function SimulatorPage() {
                 OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {result.usableMemoryGb.toFixed(1)} GB usable, so there is no timing estimate
               </div>
             )}
+            {result.topologyValid && result.tpCrossesNodes && (
+              <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                No estimate: TP={config.tpDegree} is wider than a node ({config.gpusPerNode} GPU{config.gpusPerNode === 1 ? '' : 's'} per node), and this simulator does not model cross-node tensor-parallel traffic. Keep TP at or below GPUs/node.
+              </div>
+            )}
             {!(result.topologyValid && result.batchSplitsEvenly) && (
               <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -275,7 +281,7 @@ export default function SimulatorPage() {
                   {result.clusterMtbfHours.toFixed(1)} hrs
                 </div>
                 <div className="text-[10px] text-textTertiary mt-1">
-                  Checkpoint every {result.checkpointIntervalMin.toFixed(0)} min ({result.checkpointSizeGb.toFixed(0)} GB)
+                  Checkpoint every {formatInterval(result.checkpointIntervalMin)} ({result.checkpointSizeGb.toFixed(0)} GB)
                 </div>
               </div>
               <div className="p-4 rounded-xl border border-border bg-surface/50">
@@ -290,9 +296,7 @@ export default function SimulatorPage() {
               <div className="p-4 rounded-xl border border-border bg-surface/50">
                 <div className="text-[10px] font-mono text-textTertiary uppercase mb-2">Training Time (1T tokens)</div>
                 <div className="text-lg font-bold font-mono text-textPrimary">
-                  {result.trainingTimeDays > 365
-                    ? `${(result.trainingTimeDays / 365).toFixed(1)} yrs`
-                    : `${result.trainingTimeDays.toFixed(0)} days`}
+                  {formatDuration(result.trainingTimeDays)}
                 </div>
                 <div className="text-[10px] text-textTertiary mt-1">
                   {result.tokensPerSec.toFixed(0)} tok/s sustained
@@ -358,7 +362,7 @@ export default function SimulatorPage() {
                 {result.clusterMtbfHours < 4 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentAmber font-bold shrink-0">!</span>
-                    MTBF is only {result.clusterMtbfHours.toFixed(1)} hours. Expect ~{Math.ceil(24 / result.clusterMtbfHours)} failures/day. Checkpoint aggressively (every {result.checkpointIntervalMin.toFixed(0)} min).
+                    MTBF is only {result.clusterMtbfHours.toFixed(1)} hours. Expect ~{Math.ceil(24 / result.clusterMtbfHours)} failures/day. Checkpoint aggressively (every {formatInterval(result.checkpointIntervalMin)}).
                   </p>
                 )}
               </div>

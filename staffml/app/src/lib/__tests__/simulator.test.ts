@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor } from "../hardware";
-import { simulate, bubbleRemedy, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
+import { simulate, bubbleRemedy, formatDuration, formatInterval, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
 
 // Regression cases from the 2026-12-18 final audit. Expected values are
 // rebuilt here from the configuration by plain arithmetic, not read back
@@ -127,5 +127,34 @@ describe("bubbleRemedy: advice only to valid configurations (fourth re-audit G3)
     const next = simulate(r!.change === "pp" ? { ...c, ppDegree: r!.value } : { ...c, batchSize: r!.value });
     expect(next.estimateValid).toBe(true);
     expect(next.pipelineBubblePct).toBeLessThan(cur.pipelineBubblePct);
+  });
+});
+
+describe("whole-branch audit 2026-12-18: TP across nodes, sub-day durations", () => {
+  test("a TP group wider than a node has no estimate, even at DP = 1", () => {
+    // TP 4 x PP 2 on 8 GPUs is DP 1; with 1 GPU per node the TP group spans 4 nodes.
+    const spanning = simulate(config({ numGpus: 8, gpusPerNode: 1, tpDegree: 4, ppDegree: 2, batchSize: 8, seqLen: 512 }));
+    expect(spanning.dpDegree).toBe(1);
+    expect(spanning.tpCrossesNodes).toBe(true);
+    expect(spanning.estimateValid).toBe(false);
+    const inside = simulate(config({ numGpus: 8, gpusPerNode: 8, tpDegree: 4, ppDegree: 2, batchSize: 8, seqLen: 512 }));
+    expect(inside.tpCrossesNodes).toBe(false);
+    expect(inside.estimateValid).toBe(true);
+  });
+
+  test("durations below a day read in hours or minutes", () => {
+    expect(formatDuration(0.026)).toBe("37 min"); // 0.026 * 1440 = 37.44
+    expect(formatDuration(0.5)).toBe("12.0 hours");
+    expect(formatDuration(2.5)).toBe("2.5 days");
+    expect(formatDuration(42)).toBe("42 days");
+    expect(formatDuration(730)).toBe("2.0 yrs");
+    expect(formatDuration(0.0001)).toBe("<1 min");
+  });
+
+  test("checkpoint intervals below a minute read in seconds", () => {
+    expect(formatInterval(0.35)).toBe("21 s"); // 0.35 * 60 = 21
+    expect(formatInterval(4.25)).toBe("4.3 min");
+    expect(formatInterval(45)).toBe("45 min");
+    expect(formatInterval(150)).toBe("2.5 hours");
   });
 });

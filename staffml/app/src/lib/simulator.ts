@@ -42,7 +42,7 @@ export interface SimResult {
   exposedCommMs: number; // AllReduce time not hidden behind backward compute
   batchSplitsEvenly: boolean; // every DP rank gets a whole, nonzero number of samples
   topologyValid: boolean; // numGpus is a whole multiple of TP x PP
-  estimateValid: boolean; // batch split, topology and memory all hold, so timing describes a real run
+  estimateValid: boolean; // batch split, topology, memory and TP-within-a-node all hold, so timing describes a real run
   numMicrobatches: number; // microbatches per step in this model's 1F1B schedule
   // Throughput
   iterTimeMs: number;
@@ -106,10 +106,13 @@ export function simulate(config: SimConfig): SimResult {
   const effectiveBandwidth = numNodes > 1
     ? interConnect.bandwidth_gbs * dpReductionFactor
     : intraConnect.bandwidth_gbs;
-  // If TP crosses nodes, add TP communication overhead via inter-node link
-  const tpCommPenalty = tpCrossesNodes ? 1.5 : 1.0;
+  // Tensor-parallel traffic itself (activation AllReduces inside every layer)
+  // is not modeled, so a TP group that spans nodes has no estimate (see
+  // estimateValid). Before the 2026-12-18 whole-branch audit a 1.5x factor on
+  // the DP AllReduce stood in for it, which vanished at DP = 1: TP 4 x PP 2 on
+  // 8 GPUs gave the same time at 1 and at 8 GPUs per node.
   const allreduceTimeMs = dpDegree > 1
-    ? FORMULAS.allreduce_time_ms(gradientSizeGb, effectiveBandwidth, dpDegree) * tpCommPenalty
+    ? FORMULAS.allreduce_time_ms(gradientSizeGb, effectiveBandwidth, dpDegree)
     : 0;
 
   // Pipeline bubble — microbatches = global_batch / (DP * micro_batch_size)
@@ -147,7 +150,7 @@ export function simulate(config: SimConfig): SimResult {
   const topologyValid = numGpus % (tpDegree * ppDegree) === 0;
   // A model that does not fit has no sustained rate to report either (2026-12-18
   // third re-audit N3: the 70B default showed 60K tok/s at 354.7 GB/GPU).
-  const estimateValid = batchSplitsEvenly && topologyValid && fitsInMemory;
+  const estimateValid = batchSplitsEvenly && topologyValid && fitsInMemory && !tpCrossesNodes;
 
   // Throughput
   const tokensPerSec = tokensPerIter / (iterTimeMs / 1000);
@@ -186,6 +189,31 @@ export function simulate(config: SimConfig): SimResult {
     clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,
   };
+}
+
+// Training time for display. Below a day it reads in hours or minutes:
+// "0 days" for a 37-minute BERT-Large run hid the answer (2026-12-18
+// whole-branch audit).
+export function formatDuration(days: number): string {
+  if (!Number.isFinite(days) || days < 0) return '—';
+  if (days >= 365) return `${(days / 365).toFixed(1)} yrs`;
+  if (days >= 10) return `${days.toFixed(0)} days`;
+  if (days >= 1) return `${days.toFixed(1)} days`;
+  const hours = days * 24;
+  if (hours >= 1) return `${hours.toFixed(1)} hours`;
+  const minutes = hours * 60;
+  return minutes >= 1 ? `${minutes.toFixed(0)} min` : '<1 min';
+}
+
+// A checkpoint interval for display: "every 0 min" hid a 20-second
+// Young-Daly interval on small models (2026-12-18 whole-branch audit).
+export function formatInterval(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes < 0) return '—';
+  if (minutes >= 60) return `${(minutes / 60).toFixed(1)} hours`;
+  if (minutes >= 10) return `${minutes.toFixed(0)} min`;
+  if (minutes >= 1) return `${minutes.toFixed(1)} min`;
+  const seconds = minutes * 60;
+  return seconds >= 1 ? `${seconds.toFixed(0)} s` : '<1 s';
 }
 
 // Choices the simulator page offers; the bubble advice searches the same lists.
