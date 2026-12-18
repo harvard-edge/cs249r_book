@@ -512,3 +512,64 @@ def test_math_multipliers_continue(before):
 
 def test_article_scale_after_markup_is_not_a_multiplier():
     assert not rp._extends_a_number("A thousand clean runs", "\\item ", " prove")
+
+
+# Codex gate 25 S2-3 and S3: one sign grammar for both polarities.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("9 minus 6", "6", True), ("9 minus 6", "-6", False),
+    ("plus or minus 6", "-6", False), ("plus or minus 6", "6", True),
+    ("| \u2212 6% |", "6", False), ("| \u2212 6% |", "-6", True),
+    ("1e-9 per hour", "9", False),
+    ("populated minus\u20113-millimeter", "3", False),
+    ("populated \u2212 3-millimeter", "3", False),
+    ("T \u2212 5.6 s", "5.6", True),
+    ("\\TimeInstant - 10$ when", "10", True),
+    ("x.magnitude - 5.6) < 1e-9", "5.6", True),
+    ("- 1 percent for 2 hours", "1", True),
+    ("\\begin{bmatrix} -0.414 \\\\ 0.0", "-0.414", True),
+    ("so = -6 here", "-6", True),
+    ("\\approx -6 here", "6", False),
+])
+def test_sign_grammar(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+def test_sign_before_the_quote_counts():
+    pin = {"quote": "62 ms is that first wait", "value": "62"}
+    assert rp._value_spans(dict(pin, _before="the first arrival waits \u2212 ")) == []
+    assert rp._value_spans(dict(pin, _before="the first arrival waits minus ")) == []
+    assert rp._value_spans(dict(pin, _before="the first arrival waits ")) != []
+
+
+# Codex gate 25 S2-1: a dimension is pinned through its whole shape.
+def test_shape_extent_and_x_separator():
+    t = "Resize to $3{\\times}224{\\times}224$ |"
+    a = t.index("224")
+    s, e = rp._shape_extent(t, a, a + 3)
+    assert t[s:e] == "3{\\times}224{\\times}224"
+    u = "a 224x224 input"
+    assert u[slice(*rp._shape_extent(u, 2, 5))] == "224x224"
+    assert rp._shape_extent("$3 \\times 3/2$", 1, 2) == (1, 2)  # spaced \times is arithmetic
+    assert len(rp._value_spans({"quote": "from 224x224 input", "value": "224"})) == 2
+
+
+# SHAPE-PROBE: resize to 224{\times}224 then crop
+def test_pin_on_one_operand_must_quote_the_shape():
+    head, tex = "SHAPE-PROBE: resize to ", "{" + "\\" + "times}"  # built so only the comment matches
+    pin = {"id": "SH-1", "file": "binder/tests/test_registry_pins_boundaries.py",
+           "quote": head + "224" + tex[:2], "expr": "224", "value": "224", "form": head + "{v}" + tex[:2]}
+    assert any("quote the whole shape" in f for f in rp.check([pin]))
+    pin.update(quote=head + "224" + tex + "224 then", repeats=2, form=head + "{v}" + tex + "{v} then")
+    assert rp.check([pin]) == []
+
+
+# Codex gate 25 S2-4: bracketed math before a bare scale word.
+@pytest.mark.parametrize("before", ["Those same $\\left(1+1\\right)$ ", "Those same $\\left[2\\right]$ "])
+def test_bracketed_math_multipliers_continue(before):
+    assert rp._extends_a_number("million contact", before, " events")
+
+
+# Codex gate 25 S3: both coordinates of a named pair count.
+def test_both_pair_coordinates_count():
+    assert rp._value_spans({"quote": "\\node[]at(TT2){matrix(6,768)};", "value": "6"}) != []
+    assert rp._value_spans({"quote": "\\node[]at(TT2){matrix(6,768)};", "value": "768"}) != []

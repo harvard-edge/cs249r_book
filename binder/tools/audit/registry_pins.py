@@ -328,13 +328,19 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
     """
     # Inline markup and TeX spacing do not separate numbers: "**2** million",
     # "$2$ million", "two\\ dozen" (2026-12-18, Codex gate 22 S2-2).
+    raw_before = before
     before, after = (_plain_markup(t) for t in (before, after))
     sep = _SEP
     # Math that is still unresolved directly before a scale word may hold a
     # multiplier the reader sees ("$\\tfrac{3}{x}$ million"): treat it as one
     # (2026-12-18, Codex gate 24 S2-5).
     head = re.match(rf"({_TOKEN})\b", phrase, re.I)  # a bare scale word; "a thousand" has its article
-    if head and _token_kind(head.group(1)) == "scale" and re.search(r"\\[A-Za-z]+[^A-Za-z]*$", before):
+    if head and _token_kind(head.group(1)) == "scale" and (
+            re.search(r"\\[A-Za-z]+[^A-Za-z]*$", before)
+            # Any inline math directly before a bare scale word may hold a
+            # multiplier ("$\\left(1+1\\right)$ million"; Codex gate 25 S2-4).
+            or re.search(r"(?:\$|\\\))[\s\u00a0~]*$", raw_before)
+            or re.search(r"[)\]}\d/+*^=][\s\u00a0~]*$", before)):
         return True
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
@@ -708,6 +714,58 @@ def _value_in_quote(pin: dict) -> bool:
     return len(_value_spans(pin)) == int(pin.get("repeats", 1))
 
 
+_SIGN_SYMBOL = re.compile(r"[-\u2212\u2011][ \u00a0\u2009\u202f]*$")
+# TeX relations and operators after which a minus is a sign ("\\approx -6");
+# after any other command (a variable macro such as \\TimeInstant) it subtracts.
+_SIGN_OPERATOR = (r"\\(?:approx|sim|simeq|le|leq|ge|geq|lt|gt|ll|gg|times|cdot|div|to|rightarrow|"
+                  r"leftarrow|Rightarrow|in|pm|mp|equiv|neq|ne|propto|quad|qquad|left|[bB]igg?[lr]?|colon|mid)$")
+_SIGN_WORD = re.compile(r"(?<![A-Za-z])(?:minus|negative)[\s\u00a0\u2010-\u2015-]+$", re.I)
+
+
+def _sign_start(head: str) -> int | None:
+    """Where a minus sign that applies to the number after ``head`` starts, or None.
+
+    A sign is "-", U+2212 or a non-breaking hyphen, possibly followed by a
+    space, or the word "minus"/"negative", when what stands before it is not
+    a number, word, closing bracket or dash: "-6%", "| − 6% |", "{-9}",
+    "= -6", "\\approx -6", "minus‑3-millimeter", "1e-9" (an exponent). It is
+    subtraction or a range after a number ("4-6", "7--15", "9 minus 6"), a
+    joiner after a word ("plus-3"), and a margin in "plus or minus 6".
+    """
+    m = _SIGN_WORD.search(head)
+    if m:
+        prefix = head[:m.start()].rstrip()
+        if re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I):
+            return None
+        return m.start()
+    m = _SIGN_SYMBOL.search(head)
+    if m:
+        prefix = head[:m.start()].rstrip(" \u00a0\u2009\u202f\t")
+        # "- 1 percent" opening a line is a list marker, not a sign.
+        if head[m.start()] == "-" and m.end() - m.start() > 1 and (not prefix or prefix.endswith("\n")):
+            return None
+        if (re.search(r"\d[eE]$", prefix) or re.search(_SIGN_OPERATOR, prefix)
+                or re.search(r"(?:\\begin\{[^{}]*\}|&|\\\\)$", prefix)):
+            return m.start()
+        if not prefix or not re.search(r"[\w)\]}.\-\u2010-\u2015]$", prefix):
+            return m.start()
+        # After a word, an attached hyphen joins ("plus-3"). A true minus
+        # sign or a spaced dash after a plain prose word signs the number
+        # ("populated − 3-millimeter"); after an identifier, unit or macro it
+        # subtracts ("T − 5.6 s", "TB/s − 0.05", "x.magnitude - 5.6",
+        # "\\TimeInstant - 10").
+        last = re.search(r"\S+$", prefix)
+        spaced_before = m.start() > len(prefix)
+        attached_after = m.end() - m.start() == 1
+        if spaced_before and attached_after:
+            return m.start()  # "a −6 shift", "of -6"
+        if (last and re.fullmatch(r"[a-z]{3,}", last.group(0))
+                and (head[m.start()] == "\u2212" or not attached_after)):
+            return m.start()
+        return None
+    return None
+
+
 def _value_spans(pin: dict) -> list[tuple[int, int]]:
     """Where in the quote the pin's value stands, one span per counted copy.
 
@@ -732,31 +790,72 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
             text += quote[i]; where.append(i); i += 1
     where.append(len(quote))
     raw = str(pin["value"])
-    signed = raw[:1] in "+-\u2212"
-    value = re.escape(raw)
-    if raw[:1] in "-\u2212":
-        value = "(?:[-\u2212]|(?<![A-Za-z])(?:minus|negative)[\\s\u00a0-]+)" + re.escape(raw[1:])
+    negative, plus = raw[:1] in "-\u2212", raw[:1] == "+"
+    magnitude = raw[1:] if (negative or plus) else raw
+    value = re.escape(magnitude)
+    context = pin.get("_before", "")
     found = []
-    for m in re.finditer(rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d|,\d{{3}}(?!\d)))", text):
+    for m in re.finditer(rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d))", text):
         head = text[:m.start()]
         # A bracketed pair after a name, such as TikZ "matrix(6,768)", is a
         # list, not 6,768; "(4,500)" in prose is still one number (gate 24 S3).
-        pair = re.search(r"\w[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():])
+        # Both coordinates count (gate 25 S3).
+        pair = ((re.search(r"\w[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():]))
+                or (re.search(r"\w[({\[]$", head) and re.match(r",\d{1,3}[)}\]]", text[m.end():])))
+        if pair and m.end() < len(text) and text[m.end()] == ",":
+            found.append(m.span())
+            continue
+        # The head of a grouped number ("6" in "6,768") is not the value.
+        if not head.endswith(",") and re.match(r",\d{3}(?!\d)", text[m.end():]):
+            continue
         # A value whose integer part is one 3-digit group is not counted
         # inside a longer grouped number: 500 in 4,500, 4,500.25 or 4,500,000.
         if (head.endswith(",") and not pair and re.fullmatch(r"\d{3}(?:,\d{3})*(?:\.\d+)?", raw)
                 and re.search(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})*,$", head)):
             continue
-        # An unsigned value is not shown by a negated number: "-6%", "−6",
-        # "{-3}", "minus-3-millimeter" (2026-12-18, Codex gate 24 S2-4). A
-        # hyphen after a digit, letter or bracket is a range or a joiner
-        # ("4-6", "plus-3"), not a sign.
-        if not signed and (re.search(r"(?:^|[^\w)\]}.\-\u2013])[-\u2212]$", head)
-                           or re.search(r"(?<![A-Za-z])(?<!plus or )(?<!plus-or-)(?:minus|negative)[\s\u00a0-]+$", head, re.I)):
+        # The sign belongs to the number, for both polarities and with the
+        # file text before the quote in view (2026-12-18, Codex gates 24 S2-4
+        # and 25 S2-3): see _sign_start.
+        sign = _sign_start(context + head)
+        if negative != (sign is not None):
             continue
-        found.append(m.span())
-    numbers = [sp for sp in found if not (sp[0] and text[sp[0] - 1].isalpha())]
+        if plus and not head.endswith("+"):
+            continue
+        start = m.start()
+        if negative:
+            start = max(0, sign - len(context))
+        elif plus:
+            start -= 1
+        found.append((start, m.end()))
+    # A copy after a letter is a name ("INT4"), except x between digits,
+    # which separates dimensions ("224x224"; Codex gate 25 S2-1).
+    numbers = [sp for sp in found if not (sp[0] and text[sp[0] - 1].isalpha()
+                                          and not (text[sp[0] - 1] in "xX" and sp[0] > 1 and text[sp[0] - 2].isdigit()))]
     return [(where[a], where[b]) for a, b in (numbers or found)]
+
+
+_SHAPE_OP = r"(?:\{\\times\}|\u00d7|(?<=\d)[xX](?=\d))"
+_SHAPE_NUM = r"\d+(?:[.,]\d+)*"
+
+
+def _shape_extent(text: str, a: int, b: int) -> tuple[int, int]:
+    """The dimension shape around text[a:b] ("3{\\times}224{\\times}224", "224x224").
+
+    Braced ``{\\times}``, U+00D7 and an x between digits join dimensions;
+    a spaced ``\\times`` is arithmetic and joins nothing.
+    """
+    while True:
+        m = re.search(rf"{_SHAPE_NUM}\s*{_SHAPE_OP}\s*$", text[max(0, a - 40):a])
+        if not m:
+            break
+        a = max(0, a - 40) + m.start()
+    right = re.compile(rf"\s*{_SHAPE_OP}\s*{_SHAPE_NUM}")
+    while True:
+        m = right.match(text, b, b + 40)  # match at b keeps the digit before an x in view
+        if not m:
+            break
+        b = m.end()
+    return a, b
 
 
 def slot_form(pin: dict) -> str:
@@ -775,6 +874,22 @@ def _magnitude(result) -> float:
             return float(result.to("").magnitude)
         raise TypeError(f"expression returned a dimensioned quantity ({result}); convert with .m_as(unit)")
     return float(result)
+
+
+def _source_text(rel: str) -> str:
+    """The text a pin checks: the file, or for a generated study-sheet number
+    file (``*_studysheet_numbers.tex``, gitignored) its tracked generator's
+    output, computed in memory, so a fresh checkout and a stale local copy
+    check the same numbers (2026-12-18, Codex gates 24-25 S3).
+    """
+    path = REPO_ROOT / rel
+    generator = path.with_suffix(".py")
+    if rel.endswith("_studysheet_numbers.tex") and generator.exists():
+        import runpy
+        numbers = runpy.run_path(str(generator), run_name="studysheet_numbers")["numbers"]()
+        return ("% generated by " + generator.name + "; do not edit\n"
+                + "".join(f"\\setnum{{{k}}}{{{v}}}\n" for k, v in numbers.items()))
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 def check(pins: list[dict]) -> list[str]:
@@ -801,8 +916,7 @@ def check(pins: list[dict]) -> list[str]:
             failures.append(f"{rel}: [{pid}] {problem}")
             continue
         if rel not in texts:
-            path = REPO_ROOT / rel
-            texts[rel] = path.read_text(encoding="utf-8") if path.exists() else ""
+            texts[rel] = _source_text(rel)
         occurrences = texts[rel].count(pin["quote"])
         if occurrences == 0:
             failures.append(f"{rel}: [{pid}] quote not found (text changed; re-pin or drop): {pin['quote'][:80]!r}")
@@ -837,7 +951,10 @@ def check(pins: list[dict]) -> list[str]:
             if problem:
                 failures.append(f"{rel}: [{pid}] {problem}")
                 continue
-        if not _value_in_quote(pin):
+        # The text just before the quote can sign its first number ("− " in
+        # front of "62 ms"; Codex gate 25 S2-3).
+        ctx = dict(pin, _before=before[-40:])
+        if not _value_in_quote(ctx):
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
             continue
@@ -847,12 +964,22 @@ def check(pins: list[dict]) -> list[str]:
         # each counted copy written {v}, so a value that moves within its quote
         # fails (2026-12-18, Codex gate 23 S2-5 for repeats; gate 24 S2-1 for
         # every pin).
-        slotted = slot_form(pin)
+        slotted = slot_form(ctx)
         if "form" not in pin:
             failures.append(f"{rel}: [{pid}] needs form {slotted!r}")
             continue
         if pin["form"] != slotted:
             failures.append(f"{rel}: [{pid}] value moved within its quote: form {pin['form']!r}, quote reads {slotted!r}")
+            continue
+        # A pin on one operand of a dimension ("224{\\times}224", "224x224")
+        # quotes the whole shape, so "224{\\times}112$ or $112{\\times}224"
+        # cannot lend each pin an operand from a different shape (2026-12-18,
+        # Codex gate 25 S2-1).
+        shape = next((_shape_extent(texts[rel], start + a, start + b) for a, b in _value_spans(ctx)
+                      if not (start <= _shape_extent(texts[rel], start + a, start + b)[0]
+                              and _shape_extent(texts[rel], start + a, start + b)[1] <= start + len(pin["quote"]))), None)
+        if shape:
+            failures.append(f"{rel}: [{pid}] value is one operand of {texts[rel][shape[0]:shape[1]]!r}; quote the whole shape")
             continue
         try:
             ns = _chapter_namespace(pin["chapter"], base) if pin.get("chapter") else base
