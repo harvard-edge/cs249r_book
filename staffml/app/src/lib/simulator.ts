@@ -41,6 +41,8 @@ export interface SimResult {
   bubbleTimeMs: number; // elapsed time the bubble adds to an iteration
   exposedCommMs: number; // AllReduce time not hidden behind backward compute
   batchSplitsEvenly: boolean; // every DP rank gets a whole, nonzero number of samples
+  topologyValid: boolean; // numGpus is a whole multiple of TP x PP
+  estimateValid: boolean; // both hold, so the timing results describe a real schedule
   // Throughput
   iterTimeMs: number;
   tokensPerSec: number;
@@ -110,7 +112,10 @@ export function simulate(config: SimConfig): SimResult {
     : 0;
 
   // Pipeline bubble — microbatches = global_batch / (DP * micro_batch_size)
-  // Approximate micro_batch_size as batch / (DP * PP) to fill pipeline
+  // Approximate micro_batch_size as batch / (DP * PP) to fill pipeline. This
+  // fixes the microbatch count at about PP, so raising the global batch grows
+  // each microbatch instead of adding microbatches: the bubble depends on PP
+  // alone here, and the page advises fewer stages, not a larger batch.
   const microBatchSize = Math.max(1, Math.floor(batchSize / (dpDegree * ppDegree)));
   const numMicrobatches = Math.max(1, Math.floor(batchSize / (dpDegree * microBatchSize)));
   const pipelineBubblePct = ppDegree > 1
@@ -136,6 +141,10 @@ export function simulate(config: SimConfig): SimResult {
   // A rank cannot hold a fraction of a sample; 64 sequences over DP=512 has no
   // schedule (2026-12-18 re-audit N14), so the page withholds the estimate.
   const batchSplitsEvenly = batchSize >= dpDegree && batchSize % dpDegree === 0;
+  // dpDegree above is clamped to at least 1, so 8 GPUs at TP 8 x PP 2 would
+  // otherwise model a 16-GPU schedule on 8 (2026-12-18 second re-audit F4).
+  const topologyValid = numGpus % (tpDegree * ppDegree) === 0;
+  const estimateValid = batchSplitsEvenly && topologyValid;
 
   // Throughput
   const tokensPerSec = tokensPerIter / (iterTimeMs / 1000);
@@ -169,7 +178,7 @@ export function simulate(config: SimConfig): SimResult {
     modelMemoryGb, memoryPerGpu, usableMemoryGb, fitsInMemory, tpCrossesNodes,
     flopsPerIter, computeTimeMs,
     dpDegree, gradientSizeGb, allreduceTimeMs, commOverheadPct,
-    pipelineBubblePct, bubbleTimeMs: bubbleOverhead, exposedCommMs, batchSplitsEvenly,
+    pipelineBubblePct, bubbleTimeMs: bubbleOverhead, exposedCommMs, batchSplitsEvenly, topologyValid, estimateValid,
     iterTimeMs, tokensPerSec, mfuEffective,
     clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,

@@ -74,3 +74,11 @@ describe("simulate: each data-parallel rank needs whole samples", () => {
     expect(simulate(config({ tpDegree: 4 })).batchSplitsEvenly).toBe(true);
   });
 });
+
+describe("simulate: GPUs must divide into TP x PP groups (second re-audit F4)", () => {
+  test("8 GPUs at TP 8 x PP 2 has no estimate", () => {
+    const r = simulate(config({ model: MODEL_CONFIGS[1], numGpus: 8, tpDegree: 8, ppDegree: 2, batchSize: 64, seqLen: 512 }));
+    expect(r.topologyValid).toBe(false);
+    expect(r.estimateValid).toBe(false);
+  });
+});

@@ -65,7 +65,12 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
       const x = Number(v.trim());
       return v.trim() !== '' && Number.isFinite(x) && x > min && x <= max ? x : null;
     };
+    // A count must be written as a whole number ("64", "1e2", "1.5e1"):
+    // checking only Number(v) let "1.00000000000000001" round to 1 first
+    // (2026-12-18 second re-audit F12).
     const whole = (v: string) => {
+      const m = v.trim().match(/^(\d+)(?:\.(\d+))?(?:e\+?(\d+))?$/i);
+      if (!m || (m[2] && m[2].length > Number(m[3] ?? 0))) return null;
       const x = num(v);
       return x !== null && Number.isSafeInteger(x) ? x : null;
     };
@@ -147,7 +152,12 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
     }
   };
 
-  const output = compute();
+  // Finite inputs can still overflow (1e308 B params); show no estimate rather
+  // than "Infinity ms" (2026-12-18 second re-audit F12).
+  const raw = compute();
+  const output = raw && /Infinity|NaN/.test(`${raw.result} ${raw.detail}`)
+    ? { result: 'check inputs', detail: 'These inputs overflow the estimate; use realistic magnitudes' }
+    : raw;
 
   return (
     <div className="border-t border-border">

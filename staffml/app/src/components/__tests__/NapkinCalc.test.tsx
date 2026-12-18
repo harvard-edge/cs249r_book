@@ -51,3 +51,25 @@ describe("NapkinCalc rejects invalid GPU counts", () => {
     expect(screen.getByText(/across 100 GPUs/)).toBeTruthy();
   });
 });
+
+// Codex second re-audit 2026-12-18, F12.
+describe("NapkinCalc rejects lossy counts and overflowing results", () => {
+  test("a count that only rounds to a whole number is rejected", () => {
+    allreduceFor("H100 SXM");
+    fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "1.00000000000000001" } });
+    expect(screen.getByText("check inputs")).toBeTruthy();
+  });
+
+  test("1.5e1 is a whole count of 15", () => {
+    allreduceFor("H100 SXM");
+    fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "1.5e1" } });
+    expect(screen.getByText(/across 15 GPUs/)).toBeTruthy();
+  });
+
+  test("an overflowing estimate shows no number", () => {
+    allreduceFor("H100 SXM");
+    fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "1e308" } });
+    expect(screen.getByText("check inputs")).toBeTruthy();
+    expect(screen.queryByText(/Infinity/)).toBeNull();
+  });
+});
