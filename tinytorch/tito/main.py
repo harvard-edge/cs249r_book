@@ -58,7 +58,7 @@ from .commands.benchmark import BenchmarkCommand
 from .commands.community import CommunityCommand
 from .commands.dev import DevCommand
 from .commands.olympics import OlympicsCommand
-from .commands.system.update import UpdateCommand
+from .commands.system.update import UpdateCommand, not_a_tinytorch_install
 
 # Same resolution as tinytorch.__version__ so `tito --version` and the package agree.
 def _get_version() -> str:
@@ -422,8 +422,13 @@ The learning cycle for each module:
             )
             if parsed_args.command and not self.config.no_color and not skip_banner:
                 print_banner()
-                # Show first-run welcome (only once, ever)
-                self._show_first_run_welcome()
+                # Show first-run welcome (only once, ever). It creates .tito/,
+                # so not when an update is about to refuse a non-TinyTorch folder.
+                is_update = (parsed_args.command == 'update' or
+                             (parsed_args.command == 'system' and
+                              getattr(parsed_args, 'system_command', None) == 'update'))
+                if not (is_update and not_a_tinytorch_install(self.config.project_root)):
+                    self._show_first_run_welcome()
 
             # Validate environment for most commands (skip for health)
             skip_validation = (

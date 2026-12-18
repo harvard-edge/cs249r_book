@@ -34,20 +34,33 @@ def warn_once(key: str, message: str) -> None:
     print(f"tito: {message}", file=sys.stderr)
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Write ``text`` to ``path`` so an interruption never leaves a partial file."""
+def atomic_write_bytes(path: Path, content: bytes) -> None:
+    """Write ``content`` to ``path`` so an interruption never leaves a partial file.
+
+    The bytes go to a temp file in the same directory, which then replaces
+    ``path`` in one step (os.replace is atomic on POSIX and Windows).
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_name, path)
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def atomic_copy(src: Path, dst: Path) -> None:
+    """Copy ``src`` over ``dst`` so ``dst`` is always either the old file or the new one."""
+    atomic_write_bytes(dst, Path(src).read_bytes())
 
 
 def atomic_write_json(path: Path, data: Any) -> None:

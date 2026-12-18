@@ -17,12 +17,23 @@ from pathlib import Path
 from typing import Optional
 
 
+def project_name(pyproject_path: Path) -> Optional[str]:
+    """The ``[project].name`` in this pyproject.toml, or None if it is missing, unreadable, or has none."""
+    return _project_fields(pyproject_path)[0]
+
+
 def version_from_pyproject(pyproject_path: Path) -> Optional[str]:
     """Return [project].version if this pyproject belongs to tinytorch, else None."""
+    name, version = _project_fields(pyproject_path)
+    return version if name == "tinytorch" and version else None
+
+
+def _project_fields(pyproject_path: Path):
+    """(name, version) from the [project] table; each None when absent or empty."""
     try:
         content = Path(pyproject_path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return None
+        return None, None
     section, name, version = None, None, None
     for raw in content.splitlines():
         line = raw.strip()
@@ -37,7 +48,7 @@ def version_from_pyproject(pyproject_path: Path) -> Optional[str]:
             name = value
         elif key == "version":
             version = value
-    return version if name == "tinytorch" and version else None
+    return name or None, version or None
 
 
 def tinytorch_version(project_root: Path) -> Optional[str]:

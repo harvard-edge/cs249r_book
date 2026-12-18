@@ -29,6 +29,37 @@ from typing import Optional, Tuple, List, Dict, Any
 from ..base import BaseCommand
 
 
+def not_a_tinytorch_install(root: Path) -> Optional[str]:
+    """Why ``root`` is not a TinyTorch install `tito system update` may modify, or None.
+
+    The project root is simply the nearest folder with a pyproject.toml, so
+    run from inside some other project it would be that project, and the
+    update would replace its src/ and tests/. Identity comes from
+    pyproject.toml's project name. A name other than tinytorch is final.
+    Only when the file is missing or names no project (e.g. an interrupted
+    update damaged it) may tito's own records vouch instead: the
+    update-in-progress marker or the install.json stamp, saying tinytorch.
+    The tito/ and tinytorch/ folders must exist either way.
+    """
+    from ...core.safe_io import read_json
+    from ...core.version import project_name
+    root = Path(root)
+    name = project_name(root / "pyproject.toml")
+    if name is not None and name != "tinytorch":
+        return f"its pyproject.toml belongs to the project {name!r}"
+    if name is None:
+        marker, _ = read_json(root / ".tito" / UpdateCommand.IN_PROGRESS_MARKER)
+        stamp, _ = read_json(root / ".tito" / "install.json")
+        vouched = any(isinstance(record, dict) and record.get("project") == "tinytorch"
+                      for record in (marker, stamp))
+        if not vouched:
+            return "it has no readable TinyTorch pyproject.toml and no record of a TinyTorch update"
+    missing = [d for d in ("tito", "tinytorch") if not (root / d).is_dir()]
+    if missing:
+        return f"it has no {' or '.join(d + '/' for d in missing)} folder"
+    return None
+
+
 class UpdateCommand(BaseCommand):
     """Check for and install TinyTorch updates."""
 
@@ -481,11 +512,13 @@ class UpdateCommand(BaseCommand):
         Run after every other file step succeeded. A failure part-way leaves
         the in-progress marker in place, so the next update redoes all of it.
         """
-        from ...core.safe_io import atomic_write_json
+        from ...core.safe_io import atomic_copy, atomic_write_json
         try:
             for rel in self.VERSION_FILES:
-                shutil.copy2(src_root / rel, project_root / rel)
+                # Atomic: an interruption leaves the old file, never a truncated one.
+                atomic_copy(src_root / rel, project_root / rel)
             atomic_write_json(project_root / ".tito" / "install.json", {
+                "project": "tinytorch",
                 "version": version,
                 "updated_at": datetime.now().isoformat(),
             })
@@ -557,6 +590,7 @@ class UpdateCommand(BaseCommand):
             # Step 3: From here on the install changes; mark it in progress first.
             try:
                 atomic_write_json(self._marker_path(), {
+                    "project": "tinytorch",  # lets a retry recognize this install (see not_a_tinytorch_install)
                     "target_version": latest_version,
                     "started_at": datetime.now().isoformat(),
                 })
@@ -618,27 +652,7 @@ class UpdateCommand(BaseCommand):
         return self.UPDATED
 
     def _not_a_tinytorch_install(self) -> Optional[str]:
-        """Why project_root is not a TinyTorch install this command may modify, or None.
-
-        The project root is simply the nearest folder with a pyproject.toml, so
-        run from inside some other project it would be that project, and the
-        update would replace its src/ and tests/. Require positive evidence: the
-        tinytorch pyproject.toml, or the install.json stamp a previous update
-        wrote (which still identifies an install whose pyproject.toml an
-        interrupted update left damaged), plus the tito/ and tinytorch/ folders.
-        """
-        from ...core.safe_io import read_json
-        from ...core.version import version_from_pyproject
-        root = self.config.project_root
-        stamp, _ = read_json(root / ".tito" / "install.json")
-        named = version_from_pyproject(root / "pyproject.toml") is not None
-        stamped = isinstance(stamp, dict) and "version" in stamp
-        if not (named or stamped):
-            return "its pyproject.toml is not TinyTorch's and tito has never installed an update there"
-        missing = [d for d in ("tito", "tinytorch") if not (root / d).is_dir()]
-        if missing:
-            return f"it has no {' or '.join(d + '/' for d in missing)} folder"
-        return None
+        return not_a_tinytorch_install(self.config.project_root)
 
     def run(self, args: Namespace) -> int:
         """Execute update command."""

@@ -132,13 +132,32 @@ def _break_src_copy(root, monkeypatch):
     monkeypatch.setattr(update_mod.shutil, "copytree", copytree)
 
 
-def _break_second_version_file(root, monkeypatch):
-    real = shutil.copy2
+def _interrupt_writes_to(target, monkeypatch):
+    """Make replacing ``target`` die part-way, whichever way the update writes it.
+
+    A plain copy (shutil.copy2) is left truncated, as a real interrupted copy
+    can be; an atomic replace fails before the swap (os.replace).
+    """
+    import os
+    real_copy2, real_replace = shutil.copy2, os.replace
+
     def copy2(src, dst, *a, **k):
-        if Path(dst) == root / "tinytorch" / "__init__.py":
-            raise OSError("permission denied")
-        return real(src, dst, *a, **k)
+        if Path(dst) == target:
+            data = Path(src).read_bytes()
+            Path(dst).write_bytes(data[: len(data) // 2])
+            raise OSError("disk full")
+        return real_copy2(src, dst, *a, **k)
+
+    def replace(src, dst, *a, **k):
+        if Path(dst) == target:
+            raise OSError("disk full")
+        return real_replace(src, dst, *a, **k)
     monkeypatch.setattr(update_mod.shutil, "copy2", copy2)
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def _break_second_version_file(root, monkeypatch):
+    _interrupt_writes_to(root / "tinytorch" / "__init__.py", monkeypatch)
 
 
 def _break_stamp(root, monkeypatch):
@@ -390,8 +409,7 @@ def test_update_from_an_unrelated_project_changes_nothing(tmp_path, monkeypatch,
     rc = TinyTorchCLI().run(argv)
     out = capsys.readouterr().out
     assert _snapshot(other) == before, "update modified an unrelated project"
-    # (tito's first-run welcome makes an empty .tito/ wherever it runs; update must add nothing to it)
-    assert not list(other.glob(".tito/*")) and pip_calls == []
+    assert not (other / ".tito").exists() and pip_calls == []
     assert rc != 0
     assert "This folder is not a TinyTorch install" in out
 
@@ -406,14 +424,47 @@ def test_unrelated_project_with_tinytorch_shaped_folders_is_still_refused(tmp_pa
     assert rc == 1 and "not a TinyTorch install" in out
 
 
-def test_interrupted_install_identified_by_its_stamp_is_finished(install, monkeypatch):
-    """A damaged pyproject.toml does not hide an install that tito stamped."""
-    safe_io.atomic_write_json(install / ".tito" / "install.json", {"version": OLD})
-    safe_io.atomic_write_json(_marker(install), {"target_version": NEW})
+def test_another_projects_name_is_final_whatever_tito_recorded(tmp_path, monkeypatch):
+    """A stale TinyTorch stamp and marker don't override a pyproject.toml naming another project."""
+    other = _unrelated_project(tmp_path)
+    for d in ("tito", "tinytorch", ".tito"):
+        (other / d).mkdir()
+    for record in ("install.json", UpdateCommand.IN_PROGRESS_MARKER):
+        (other / ".tito" / record).write_text(json.dumps({"project": "tinytorch", "version": OLD}))
+    before = _snapshot(other)
+    rc, out = _update(other, monkeypatch)
+    assert _snapshot(other) == before, "update modified an unrelated project"
+    assert rc == 1 and "belongs to the project 'other-app'" in out
+
+
+def test_interrupted_first_update_can_be_retried(install, monkeypatch):
+    """No stamp yet (first update), and the update dies while replacing pyproject.toml."""
+    assert not (install / ".tito" / "install.json").exists()
+    _interrupt_writes_to(install / "pyproject.toml", monkeypatch)
+    rc, _ = _update(install, monkeypatch)
+    assert rc == 1 and _marker(install).exists()
+    monkeypatch.undo()                      # the disk is fine again
+    rc, out = _update(install, monkeypatch)
+    assert rc == 0, out
+    assert _version_of(install) == NEW and not _marker(install).exists()
+
+
+@pytest.mark.parametrize("record", ["install.json", UpdateCommand.IN_PROGRESS_MARKER])
+def test_damaged_pyproject_is_vouched_for_by_titos_own_record(install, monkeypatch, record):
+    """With pyproject.toml unreadable, tito's stamp or in-progress marker identifies the install."""
+    safe_io.atomic_write_json(install / ".tito" / record, {"project": "tinytorch", "version": OLD})
     (install / "pyproject.toml").write_text("[project\nname = ")
     rc, out = _update(install, monkeypatch)
     assert rc == 0, out
     assert _version_of(install) == NEW and not _marker(install).exists()
+
+
+def test_damaged_pyproject_without_a_record_is_refused(install, monkeypatch):
+    (install / "pyproject.toml").write_text("[project\nname = ")
+    before = _snapshot(install)
+    rc, out = _update(install, monkeypatch)
+    assert _snapshot(install) == before
+    assert rc == 1 and "not a TinyTorch install" in out
 
 
 def test_install_without_tito_folder_is_refused(install, monkeypatch):
