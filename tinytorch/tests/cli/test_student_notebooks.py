@@ -233,6 +233,68 @@ def test_reference_conversion_keeps_solutions_for_dev_export(tmp_path):
     assert "return x + 1" in text
 
 
+@requires_jupytext_cli
+def test_conversion_leaves_the_notebook_untouched_when_its_backup_fails(tmp_path, monkeypatch):
+    from tito.core import modules
+
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# the student's own work"])
+    before = notebook.read_bytes()
+
+    def disk_full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(modules.shutil, "copyfile", disk_full)
+    ok = convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert not ok
+    assert notebook.read_bytes() == before, "the notebook was replaced without a backup"
+    assert not list(notebook.parent.glob("demo.ipynb.backup-*")), "a partial backup was left behind"
+
+
+@requires_jupytext_cli
+def test_conversion_keeps_the_backup_of_written_answers(tmp_path):
+    """Same code, but the student wrote in a markdown cell: that backup must stay."""
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    assert convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+    answered = json.loads(notebook.read_text(encoding="utf-8"))
+    answered["cells"].append(_cell("**My answer:** the copy costs O(n) memory.", "markdown"))
+    notebook.write_text(json.dumps(answered), encoding="utf-8")
+    before = notebook.read_bytes()
+
+    assert convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    backups = list(notebook.parent.glob("demo.ipynb.backup-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == before, backups
+    assert "My answer" not in notebook.read_text(encoding="utf-8")
+
+
+@requires_jupytext_cli
+def test_conversion_never_overwrites_a_save_made_while_it_runs(tmp_path, monkeypatch):
+    """Jupyter saves the notebook after it was backed up and before the new one is moved in."""
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# what the student had"])
+    _write_notebook(tmp_path / "saved.ipynb", ["# what the student saved meanwhile"])
+    saved = (tmp_path / "saved.ipynb").read_bytes()
+    real_run = subprocess.run
+
+    def save_then_run(args, *rest, **kwargs):
+        if "--to" in args:  # the jupytext conversion itself
+            notebook.write_bytes(saved)
+        return real_run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", save_then_run)
+    ok = convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert not ok
+    assert notebook.read_bytes() == saved, "the save made during conversion was overwritten"
+    assert sorted(p.name for p in notebook.parent.iterdir() if not p.name.startswith("demo.ipynb.backup-")) \
+        == ["demo.ipynb"], "the generated notebook was left behind"
+
+
 # ---------------------------------------------------------------------------
 # `tito module complete` certifies the student's notebook
 # ---------------------------------------------------------------------------

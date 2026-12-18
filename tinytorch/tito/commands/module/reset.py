@@ -125,15 +125,16 @@ class ModuleResetCommand(BaseCommand):
         console.print()
         console.print(f"[cyan]Resetting module {normalized}: {module_name}[/cyan]")
         console.print()
-        if not back_up_student_notebook(self.config.project_root, module_name, console,
-                                        unchanged="nothing was reset"):
+        backed_up, backup = back_up_student_notebook(self.config.project_root, module_name, console,
+                                                     unchanged="nothing was reset")
+        if not backed_up:
             return 1
 
-        # Convert src/ to notebook in modules/
+        # Convert src/ to notebook in modules/ (the backup above is the only one)
         tier = "student" if exercise else None
         success = convert_py_to_notebook(
             src_path, self.venv_path, console,
-            release_tier=tier, project_root=self.config.project_root,
+            release_tier=tier, project_root=self.config.project_root, caller_backup=backup,
         )
 
         if success:
@@ -192,9 +193,11 @@ class ModuleResetCommand(BaseCommand):
 
         # Back up every notebook before touching any: a failed copy stops the
         # reset with nothing changed (only harmless extra backups).
+        backups = {}
         for module_name in modules:
-            if not back_up_student_notebook(self.config.project_root, module_name, console,
-                                            unchanged="nothing was reset"):
+            backed_up, backups[module_name] = back_up_student_notebook(
+                self.config.project_root, module_name, console, unchanged="nothing was reset")
+            if not backed_up:
                 return 1
 
         reset_count = 0
@@ -206,6 +209,7 @@ class ModuleResetCommand(BaseCommand):
             success = convert_py_to_notebook(
                 src_path, self.venv_path, console,
                 release_tier=tier, project_root=self.config.project_root,
+                caller_backup=backups[module_name],
             )
             if success:
                 console.print(f"[green]  ✓ {module_name} reset[/green]")

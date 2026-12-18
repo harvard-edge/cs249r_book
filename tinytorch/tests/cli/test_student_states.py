@@ -863,6 +863,43 @@ def test_m18_start_exercise_keeps_a_backup_of_the_students_notebook(started):
     assert_clean(result)
 
 
+def test_m18_dev_export_keeps_a_backup_of_an_edited_notebook(started):
+    """`tito dev export` (also run by `tito dev test`) rebuilds notebooks from src/."""
+    started.add_code_cell("my_own_helper = 1  # written by the student")
+    before = started.notebook().read_bytes()
+    result = started.tito("dev", "export", "01")
+    assert result.code == 0, result
+    backups = list(started.notebook().parent.glob("tensor.ipynb.backup-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == before, backups
+    assert backups[0].name in result.out, "the student was not told where their notebook went"
+    assert_clean(result)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions, non-root")
+def test_m18_dev_export_all_fails_when_a_notebook_cannot_be_backed_up(started):
+    """A module left unconverted is reported, its notebook untouched, and the command fails."""
+    started.add_code_cell("# my own notes, written by the student")
+    before = started.notebook().read_bytes()
+    folder = started.notebook().parent
+    folder.chmod(0o555)  # the backup can't be written next to the notebook
+    try:
+        result = started.tito("dev", "export", "--all")
+    finally:
+        folder.chmod(0o755)
+    assert result.code != 0, result
+    assert "01_tensor" in result.out and "not rebuilt" in result.out, result
+    assert started.notebook().read_bytes() == before
+    assert not started.export().exists(), "the unconverted notebook was exported anyway"
+    assert_clean(result)
+
+
+def test_m18_dev_export_of_an_unedited_notebook_leaves_no_backup(started):
+    result = started.tito("dev", "export", "01")
+    assert result.code == 0, result
+    assert not list(started.notebook().parent.glob("tensor.ipynb.backup-*"))
+    assert_clean(result)
+
+
 # ── M19: running the same thing twice ───────────────────────────────────────
 
 def test_m19_resume_after_completing_points_forward(completed):
@@ -914,6 +951,112 @@ def test_m21_code_saved_during_complete_is_not_certified(started):
     assert _recorded(started) == [], "a newer, untested notebook was recorded complete"
     assert "changed while" in result.out and "tito module complete 01" in result.out, result
     assert_clean(result)
+
+
+def test_m21_an_edit_undone_before_the_last_check_is_not_certified(started):
+    """Tests ran version A, the save B reached the export, then the file went back to A.
+
+    B's exported cell undoes the edit when the package is imported (by the
+    integration tests), so comparing the file only before and after would see A
+    both times and certify a package built from code that was never tested.
+    """
+    saved = started.base / "notebook-before-the-edit.ipynb"
+    undo = (f"#| export\nimport shutil as _shutil  # EDITED WHILE TITO RAN\n"
+            f"_shutil.copyfile({str(saved)!r}, {str(started.notebook())!r})\n")
+    started.add_code_cell(SAVE_DURING_COMPLETE.format(change=(
+        f"pathlib.Path({str(saved)!r}).write_bytes(_nb.read_bytes())\n"
+        '_data["cells"].append({"cell_type": "code", "execution_count": None, "metadata": {}, '
+        f'"outputs": [], "source": {undo!r}}})'
+    )))
+    result = started.tito("module", "complete", "01")
+    assert result.code != 0, result
+    assert _recorded(started) == [], "certified although the export held untested code"
+    export = started.export()
+    assert not export.exists() or "EDITED WHILE TITO RAN" not in export.read_text(encoding="utf-8")
+    assert "changed while" in result.out, result
+    assert_clean(result)
+
+
+def _started_again(tree) -> None:
+    """Module 01 started but not complete, while its export stays usable for --skip-export."""
+    record = tree.progress()
+    record["completed_modules"], record["started_modules"] = [], ["01"]
+    tree.progress_file.write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_m21_both_skip_flags_with_no_notebook_are_refused(completed):
+    """--skip-tests --skip-export still needs the student's notebook to certify."""
+    _started_again(completed)
+    completed.notebook().unlink()
+    result = completed.tito("module", "complete", "01", "--skip-tests", "--skip-export")
+    assert result.code != 0, result
+    assert _recorded(completed) == [], "recorded with no notebook at all"
+    assert "Notebook not found" in result.out, result
+    assert_clean(result)
+
+
+@pytest.mark.parametrize("content", [
+    "{}", '{"cells": null}', '{"cells": [null]}', '{"cells": [{"cell_type": "code"}]}',
+    '{"cells": [{"cell_type": "code", "source": [1]}]}', "[]",
+], ids=["no-cells", "cells-null", "null-cell", "no-source", "non-text-source", "not-an-object"])
+def test_m21_both_skip_flags_with_a_damaged_notebook_are_refused(completed, content):
+    """Valid JSON that is not a notebook is neither certified nor a crash."""
+    _started_again(completed)
+    completed.notebook().write_text(content, encoding="utf-8")
+    result = completed.tito("module", "complete", "01", "--skip-tests", "--skip-export")
+    assert result.code == 1, result
+    assert _recorded(completed) == [], "a damaged notebook was recorded complete"
+    assert "not a valid notebook" in result.out, result
+    assert_clean(result)
+
+
+def test_m21_every_gate_checks_the_snapshot_not_the_live_notebook(started, monkeypatch):
+    """Between the change checks the file holds the tested code, but while each gate
+    runs it holds a different save. A gate that rereads the file trips over it.
+
+    Runs the gates in-process (not `tito module complete`) so a save can be timed
+    to each gate; nothing is recorded and nothing is synced.
+    """
+    import io
+
+    from rich.console import Console
+
+    from tito.commands.module.workflow import ModuleWorkflowCommand
+    from tito.core.config import CLIConfig
+
+    notebook = started.notebook()
+    tested = notebook.read_bytes()
+
+    def saved_with(source: str) -> bytes:
+        data = json.loads(tested)
+        data["cells"].append({"cell_type": "code", "execution_count": None, "metadata": {},
+                              "outputs": [], "source": source})
+        return json.dumps(data, indent=1).encode("utf-8")
+
+    # What each gate would trip over if it read the live notebook.
+    saves = {
+        "_run_inline_unit_tests": saved_with("raise RuntimeError('THE UNIT TESTS RAN THE LIVE NOTEBOOK')"),
+        "_check_notebook_syntax": saved_with("def the_syntax_check_read_the_live_notebook(:"),
+        "export_module": saved_with("#| export\nTHE_EXPORT_READ_THE_LIVE_NOTEBOOK = 1"),
+    }
+    for gate, save in saves.items():
+        real_gate = getattr(ModuleWorkflowCommand, gate)
+
+        def during_gate(self, *args, _real=real_gate, _save=save, **kwargs):
+            notebook.write_bytes(_save)  # Jupyter saves as the gate starts...
+            try:
+                return _real(self, *args, **kwargs)
+            finally:
+                notebook.write_bytes(tested)  # ...and the save is undone before the next check
+        monkeypatch.setattr(ModuleWorkflowCommand, gate, during_gate)
+
+    command = ModuleWorkflowCommand(CLIConfig.from_project_root(started.root))
+    output = io.StringIO()
+    command.console = Console(file=output, width=200)
+    result = command._run_completion_gates("01_tensor", "01", skip_tests=False, skip_export=False,
+                                           verbose=True)
+    assert result == 0, output.getvalue()
+    assert "THE_EXPORT_READ_THE_LIVE_NOTEBOOK" not in started.export().read_text(encoding="utf-8")
 
 
 def test_m21_saving_only_cell_outputs_during_complete_still_certifies(started):

@@ -592,9 +592,39 @@ def test_module_reset_backups_never_overwrite_each_other(tmp_path):
     console = Console(file=io.StringIO())
     for version in ("first", "second", "third"):  # all within one second
         notebook.write_text(version)
-        assert back_up_student_notebook(tmp_path, "01_tensor", console) is True
+        assert back_up_student_notebook(tmp_path, "01_tensor", console)[0] is True
     backups = sorted(p.read_text() for p in notebook.parent.glob("tensor.ipynb.backup-*"))
     assert backups == ["first", "second", "third"]
+
+
+def test_racing_backups_get_distinct_names(tmp_path, monkeypatch):
+    """Another tito claims the backup name after this one looked: neither copy may be lost."""
+    import datetime as real_datetime
+    import io
+
+    from tito.core import modules
+
+    class FrozenClock(real_datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 12, 0, 0)
+
+    monkeypatch.setattr(modules, "datetime", FrozenClock)
+    notebook = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
+    notebook.parent.mkdir(parents=True)
+    notebook.write_text("mine")
+    rival = notebook.with_name("tensor.ipynb.backup-20260101-120000")
+    rival.write_text("the other process's backup")
+    # The race: a name looked free when checked, and was taken before the copy.
+    real_exists = Path.exists
+    monkeypatch.setattr(Path, "exists",
+                        lambda self, *a, **k: ".backup-" not in self.name and real_exists(self, *a, **k))
+
+    result = modules.back_up_student_notebook(tmp_path, "01_tensor", Console(file=io.StringIO()))
+    assert rival.read_text() == "the other process's backup", "one backup overwrote the other"
+    second = notebook.with_name(f"{rival.name}-2")
+    assert second.read_text() == "mine"
+    assert result == (True, second)
 
 
 def test_kernel_listing_reports_a_missing_jupyter_as_not_installed(monkeypatch):
