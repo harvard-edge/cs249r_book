@@ -289,6 +289,28 @@ def _joins(left: str, right: str, digits_scale: bool = True) -> bool:
     return False
 
 
+_MARKUP_WRAPPER = re.compile(
+    r"\\(?:mathbf|mathrm|mathit|mathsf|text|textbf|textit|textrm|textsf|mbox|boldsymbol|bm|operatorname)\s*\{([^{}]*)\}")
+
+
+def _plain_markup(text: str) -> str:
+    """Text with the markup that cannot separate two numbers removed.
+
+    Emphasis, math delimiters, code ticks, TeX spaces (2026-12-18, Codex gate
+    22 S2-2), and, after gate 23 S2-4, wrapper commands (``\\mathbf{2}``,
+    ``\\text{two}``), ``\\frac{1}{2}`` (read as 1/2), bare braces and a
+    parenthesized number: each of "$\\frac{1}{2}$ million", "$\\mathbf{2}$
+    million", "$ {2} $ million" and "(2) million" shows a multiplier.
+    """
+    for _ in range(3):
+        text = _MARKUP_WRAPPER.sub(r"\1", text)
+    text = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1/\2", text)
+    text = re.sub(r"[*_$`{}]|\\[()]", "", text)
+    text = re.sub(r"\\[ ,;:!]", " ", text)
+    return re.sub(r"\(\s*([^()\s]{1,24})\s*\)",
+                  lambda m: m.group(1) if re.fullmatch(_TOKEN, m.group(1), re.I) else m.group(0), text)
+
+
 def _number_continues(before: str, phrase: str, after: str, digits_scale: bool = True) -> bool:
     """True when the text on either side makes a longer number with ``phrase``.
 
@@ -300,7 +322,7 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
     """
     # Inline markup and TeX spacing do not separate numbers: "**2** million",
     # "$2$ million", "two\\ dozen" (2026-12-18, Codex gate 22 S2-2).
-    before, after = (re.sub(r"\\[ ,;:!]", " ", re.sub(r"[*_$`]|\\[()]", "", t)) for t in (before, after))
+    before, after = (_plain_markup(t) for t in (before, after))
     sep = _SEP
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
@@ -671,12 +693,44 @@ def _value_in_quote(pin: dict) -> bool:
     # Codex gate 22 S2-1). A copy after a letter is a name ("INT4", "FP32")
     # and counts only when the quote shows the value no other way ("p99.99",
     # "1024x10").
-    text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
+    return len(_value_spans(pin)) == int(pin.get("repeats", 1))
+
+
+def _value_spans(pin: dict) -> list[tuple[int, int]]:
+    """Where in the quote the pin's value stands, one span per counted copy.
+
+    Spans index the quote as written. Spelled pins count the letter-bounded
+    phrase; digit pins count whole numbers as ``_value_in_quote`` describes. A
+    3-digit value after "N," is the thousands group of a grouped number ("500"
+    in "4,500"), not a list item (2026-12-18, Codex gate 23 S2-5). The closure
+    ledger uses these spans to tie a finding to the pin on its own token.
+    """
+    quote = pin["quote"]
+    if pin.get("spelled"):
+        return [m.span() for m in re.finditer(rf"(?<![A-Za-z]){re.escape(pin['spelled'])}(?![A-Za-z])", quote, re.I)]
+    # Grouping spellings ("{,}", "\\,") become a comma; ``where`` maps each
+    # normalized index back to the quote so spans index the quote as written.
+    text, where, i = "", [], 0
+    while i < len(quote):
+        for form in ("{,}", "\\,"):
+            if quote.startswith(form, i):
+                text += ","; where.append(i); i += len(form)
+                break
+        else:
+            text += quote[i]; where.append(i); i += 1
+    where.append(len(quote))
     value = re.escape(str(pin["value"]))
-    found = [m.start() for m in re.finditer(
-        rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d|,\d{{3}}(?!\d)))", text)]
-    numbers = [i for i in found if not (i and text[i - 1].isalpha())]
-    return len(numbers or found) == int(pin.get("repeats", 1))
+    found = []
+    for m in re.finditer(rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d|,\d{{3}}(?!\d)))", text):
+        head = text[:m.start()]
+        # A bracketed pair such as TikZ "matrix(6,768)" is a list, not 6,768.
+        pair = re.search(r"[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():])
+        if (head.endswith(",") and not pair and re.fullmatch(r"\d{3}", str(pin["value"]))
+                and re.search(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})*,$", head)):
+            continue
+        found.append(m.span())
+    numbers = [sp for sp in found if not (sp[0] and text[sp[0] - 1].isalpha())]
+    return [(where[a], where[b]) for a, b in (numbers or found)]
 
 
 def _magnitude(result) -> float:
@@ -752,6 +806,19 @@ def check(pins: list[dict]) -> list[str]:
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
             continue
+        # A count does not say where the copies stand: "224{\\times}112$ (224
+        # pixels wide)" still shows 224 twice. A pin with ``repeats`` names the
+        # slots in ``form``, its quote with each counted copy written {v}
+        # (2026-12-18, Codex gate 23 S2-5).
+        if int(pin.get("repeats", 1)) > 1:
+            spans = _value_spans(pin)
+            slotted, last = "", 0
+            for a, b in spans:
+                slotted += pin["quote"][last:a] + "{v}"; last = b
+            slotted += pin["quote"][last:]
+            if pin.get("form") != slotted:
+                failures.append(f"{rel}: [{pid}] repeats needs form {slotted!r}")
+                continue
         try:
             ns = _chapter_namespace(pin["chapter"], base) if pin.get("chapter") else base
             got = _magnitude(eval(pin["expr"], ns))  # expressions are repo-authored data

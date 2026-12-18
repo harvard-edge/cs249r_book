@@ -413,3 +413,46 @@ def test_duplicate_ids_fail():
     failures = rp.check([pin, dict(pin)])
     assert any("id is used by more than one pin" in f for f in failures)
 
+
+
+# 2026-12-18, Codex gate 23 S2-4: wrapped or bracketed multipliers before a scale.
+@pytest.mark.parametrize("before", [
+    "Those same $\\frac{1}{2}$ ", "Those same $\\mathbf{2}$ ", "Those same $\\text{two}$ ",
+    "Those same $ {2} $ ", "Those same (2) ", "Those same $\\tfrac{3}{4}$ ",
+])
+def test_wrapped_multipliers_continue(before):
+    assert rp._extends_a_number("million contact", before, " events")
+
+
+def test_plain_words_before_a_scale_do_not_continue():
+    assert not rp._extends_a_number("million contact", "Those same ", " events")
+
+
+# Codex gate 23 S2-5: a thousands group is not a list item; a bracketed pair is.
+def test_value_inside_grouped_number_is_not_counted():
+    assert rp._value_spans({"quote": "Group A: TP 4,500, FN ", "value": "500"}) == []
+    assert rp._value_spans({"quote": "TP 4,500, FN 500", "value": "500"}) == [(13, 16)]
+
+
+def test_bracketed_pair_and_list_items_count():
+    assert rp._value_spans({"quote": "\\node[]at(TT2){matrix(6,768)};", "value": "768"}) != []
+    assert rp._value_spans({"quote": "\\foreach \\b in {0,80,200,400}{", "value": "200"}) != []
+
+
+def test_value_spans_index_the_quote_as_written():
+    q = "\\times 3{,}000 \\text{ min}"
+    (a, b), = rp._value_spans({"quote": q, "value": "3,000"})
+    assert q[a:b] == "3{,}000"
+
+
+# Codex gate 23 S2-5: repeats must name its slots in form.
+# FORM-PROBE: a 7 by 7 grid
+def test_repeats_needs_matching_form():
+    quote = "FORM-PROBE: a " + "7 by 7 grid"
+    pin = {"id": "R-1", "file": "binder/tests/test_registry_pins_boundaries.py", "quote": quote,
+           "expr": "7", "value": "7", "repeats": 2}
+    assert any("repeats needs form" in f for f in rp.check([pin]))
+    pin["form"] = "FORM-PROBE: a {v} by {v} grid"
+    assert rp.check([pin]) == []
+    pin["form"] = "FORM-PROBE: a {v} by 7 grid"
+    assert any("repeats needs form" in f for f in rp.check([pin]))
