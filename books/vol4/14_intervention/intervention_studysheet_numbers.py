@@ -136,7 +136,7 @@ def numbers() -> dict:
 
     # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's 750 N.m/s torque-rate ceiling
     smax = 15 / 8                                           # peak slope of the quintic smoothstep
-    rate = 750.0                                            # N.m/s, chapter InterventionBlendBudget arm_rate
+    rate = Scenarios.WarehouseTakeoverBrakingBlend.torque_rate_limit.to("N*m/s").magnitude  # chapter InterventionBlendBudget arm_rate
     dq = 24.0
     qblend = smax * dq / rate * 1e3
     n.update(smax=f(smax, 3), qrate=f(rate, 0), qdtorque=f(dq, 0), qblend=f(qblend, 0),

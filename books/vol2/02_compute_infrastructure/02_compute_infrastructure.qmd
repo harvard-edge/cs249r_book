@@ -297,6 +297,7 @@ class WaferScaleSpecs:
     """Cerebras WSE-3 (CS-3) core count, on-wafer SRAM, and memory bandwidth."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    wafer_diameter_mm = 300  # assumption: nominal wafer diameter for the WSE-3 comparison
     wse = Hardware.Cloud.Cerebras_CS3
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1173,6 +1174,9 @@ class TpuV5pRecap:
     v3 = Hardware.Cloud.TPUv3
     v4 = Hardware.Cloud.TPUv4
     v5p = Hardware.Cloud.TPUv5p
+    cores_per_chip = 2  # Google Cloud TPU v5p documentation, TensorCores per chip
+    mxus_per_core = 4  # Google Cloud TPU system architecture, v5p MXUs per TensorCore
+    mxu_side = 128  # Google Cloud TPU system architecture, v5p square MXU dimension
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v2_ici_one_dir = v2.nvlink.bandwidth_per_direction
@@ -1803,7 +1807,8 @@ class V100MemoryWallRecap:
 # │          derive the H100 FP16 ridge point.
 # │ Show:    The H100 HBM bandwidth and FP16 peak, the DDR5 bandwidth, their
 # │          ratio, and the ridge point.
-# │ How:     Divide the registry HBM bandwidth by the host DRAM bandwidth; take
+# │ How:     Compute eight DDR5-4800 channels from the registry speed grade,
+# │          divide the registry HBM bandwidth by it; take
 # │          the ridge point from the H100 registry entry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
@@ -1811,20 +1816,24 @@ from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
 class MemoryBandwidthPitfallRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
-    ddr_bw = Hardware.Tech.Storage.HostDram.bandwidth
+    ddr5 = Hardware.Tech.Memory.DDR5_4800
+    server_channels = 8  # assumption: DDR5 channels on a high-end server CPU socket
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Peak per socket: channels x 64 data pins x per-pin rate.
+    ddr_bw = (server_channels * ddr5.interface_width.to(bit).magnitude * ddr5.pin_data_rate).to(GB / second)
     hbm_ddr_ratio = (h100.memory.bandwidth / ddr_bw).to_base_units().magnitude
     ridge = h100.ridge_point()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(15 < hbm_ddr_ratio < 20, "HBM3 should be roughly 17x a host DDR5 memory system")
+    check(300 < ddr_bw.to(GB / second).magnitude < 320, "Eight DDR5-4800 channels peak near 307 GB/s")
+    check(10 < hbm_ddr_ratio < 12, "HBM3 should be roughly 11x an eight-channel DDR5-4800 socket")
     check(290 < ridge.to(flop / byte).magnitude < 300, "H100 FP16 ridge point should be about 295 FLOP/byte")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
     h100_flops_fp16_tflop_per_s_str = fmt_flop_rate(h100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
-    ddr_bw_gb_per_s_str = fmt_bandwidth(ddr_bw, unit=GB / second, precision=0, commas=False)
+    ddr_bw_gb_per_s_str = fmt_bandwidth(round(ddr_bw.to(GB / second).magnitude) * GB / second, unit=GB / second, precision=0, commas=False)
     hbm_ddr_ratio_mult_str = fmt_multiple(round(hbm_ddr_ratio), precision=0, commas=False)
     ridge_flop_per_byte_str = fmt_arithmetic_intensity(
         round(ridge.to(flop / byte).magnitude) * flop / byte, unit=flop / byte, precision=0, commas=False
@@ -1852,28 +1861,29 @@ class MemoryBandwidthPitfallRecap:
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: DDR pin-bandwidth paragraph in @sec-compute-hbm and the bandwidth
 # │          row of @tbl-hbm-comparison.
-# │ Goal:    Plumb the host DDR5 memory bandwidth from the registry.
-# │ Show:    The host DRAM bandwidth in GB/s.
-# │ How:     Format the Hardware.Tech.Storage.HostDram bandwidth registry
-# │          field.
+# │ Goal:    Reuse the eight-channel DDR5-4800 socket bandwidth.
+# │ Show:    The socket's peak DRAM bandwidth in GB/s.
+# │ How:     Read the value MemoryBandwidthPitfallRecap computes from the
+# │          Hardware.Tech.Memory.DDR5_4800 registry entry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth
 
 class MemoryBandwidthDdrRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No separate constants: OUTPUT formats the registry field directly.
+    # No separate constants: OUTPUT reuses the socket bandwidth computed in
+    # MemoryBandwidthPitfallRecap, which guards it.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats a registry field directly.
+    # No derived values: the output reuses one computed bandwidth.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the output restates a registry field with no prose claim to bound.
+    # No guard here: MemoryBandwidthPitfallRecap checks the bandwidth it computes.
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    ddr_bw_gb_per_s_str = fmt_bandwidth(Hardware.Tech.Storage.HostDram.bandwidth, unit=GB / second, precision=0, commas=False)
+    ddr_bw_gb_per_s_str = MemoryBandwidthPitfallRecap.ddr_bw_gb_per_s_str
 ```
 
-To see why HBM requires on-package stacking rather than a wider motherboard bus, consider how traditional DDR memory connects to the processor through pins on the edge of a printed circuit board. Each DIMM communicates over a 64-bit bus, and even with multiple channels (8 channels is typical for a high-end server CPU), a modern server tops out at roughly `{python} MemoryBandwidthDdrRecap.ddr_bw_gb_per_s_str` of aggregate memory bandwidth.
+To see why HBM requires on-package stacking rather than a wider motherboard bus, consider how traditional DDR memory connects to the processor through pins on the edge of a printed circuit board. Each DIMM communicates over a 64-bit bus, and even with multiple channels (8 channels is typical for a high-end server CPU), eight channels of DDR5-4800 peak at about `{python} MemoryBandwidthDdrRecap.ddr_bw_gb_per_s_str` of aggregate memory bandwidth per socket.
 
 The physical distance from the DIMM slot to the processor die is measured in centimeters, and every centimeter of copper trace introduces capacitance, signal attenuation, and energy loss. At DDR5 data rates (4,800--6,400 MT/s per pin), the signal conditioning circuits must compensate for that degradation, consuming substantial power per bit transferred. Increasing the data rate on these long traces requires progressively more power for signal conditioning, creating a diminishing-returns curve that DDR5 is already approaching.
 
@@ -1987,6 +1997,8 @@ class HbmPackagingAreaRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     interposer_area = 1000 * millimeter**2  # scenario assumption: large-interposer package illustration
     hbm_stack_area = 100 * millimeter**2  # scenario assumption: approximate HBM stack footprint
+    hbm2_to_hbm3e_width_bits = 1024  # JEDEC JESD235 and JESD238, per stack
+    hbm4_width_bits = 2048  # JEDEC JESD270-4, per stack
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the two scenario areas directly.
@@ -2997,6 +3009,9 @@ from mlsysim.fmt import fmt_flop_rate, fmt_ops_rate
 class TensorCorePrecisionRecap:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp64_bytes = 8  # IEEE 754 binary64 storage
+    tf32_compute_bits = 19  # NVIDIA TensorFloat-32 compute format, excluding storage padding
+    fp4_bits = 4  # OCP MX specification, FP4 E2M1
     # No separate constants: OUTPUT formats registry fields directly.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -4553,6 +4568,8 @@ class RackPowerRackRecap:
     rack = Systems.Racks.DGX_H100_4Node
     cluster_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
     traditional_rack = Infrastructure.Racks.Traditional.power_kw * kilowatt
+    rack_height_u = 42  # assumption: standard enclosure in the rack example
+    dgx_height_u = 8  # NVIDIA DGX H100 User Guide, system dimensions in rack units
     liquid_rack = Infrastructure.Racks.AI_High.power_kw * kilowatt
     node_price = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
