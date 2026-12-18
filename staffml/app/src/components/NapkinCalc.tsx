@@ -5,6 +5,7 @@ import { Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import clsx from "clsx";
 import { HARDWARE_SPECS, INTERCONNECTS, FORMULAS, MODEL_CONFIGS, intraNodeLinkFor } from "@/lib/hardware";
 import { GITHUB_REPO_URL } from "@/lib/env";
+import { formatDuration } from "@/lib/simulator";
 
 // AllReduce crosses the interconnect, not the GPU's own HBM. Node size and
 // link choice follow the simulator's convention (8 GPUs/node, the selected
@@ -111,8 +112,10 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
         const flops = FORMULAS.training_flops(p, t * 1000);
         const days = FORMULAS.training_time_days(flops, hw.compute_tflops, g, m);
         return {
-          result: days > 365 ? `${(days / 365).toFixed(1)} years` : `${days.toFixed(1)} days`,
-          detail: `6 × ${p}B × ${t}T = ${(flops / 1e21).toFixed(1)}e21 FLOPS | ${g}× ${hw.name.split(' ')[1]} @ ${(m * 100).toFixed(0)}% MFU`,
+          // Shared with the simulator: one decimal day showed a 49-minute run
+          // as "0.0 days" (2026-12-18 final whole-branch audit).
+          result: formatDuration(days),
+          detail: `6 × ${p}B × ${t}T = ${(flops / 1e21).toFixed(1)}e21 FLOP | ${g}× ${hw.name.split(' ')[1]} @ ${(m * 100).toFixed(0)}% MFU`,
         };
       }
       case 'allreduce': {

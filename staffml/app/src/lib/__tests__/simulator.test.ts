@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor } from "../hardware";
+import { FORMULAS, HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor } from "../hardware";
 import { simulate, bubbleRemedy, formatDuration, formatInterval, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
 
 // Regression cases from the 2026-12-18 final audit. Expected values are
@@ -149,6 +149,14 @@ describe("whole-branch audit 2026-12-18: TP across nodes, sub-day durations", ()
     expect(formatDuration(42)).toBe("42 days");
     expect(formatDuration(730)).toBe("2.0 yrs");
     expect(formatDuration(0.0001)).toBe("<1 min");
+  });
+
+  test("NapkinCalc's short training run reads in minutes, not 0.0 days", () => {
+    // H100, 1B params, 1T tokens, 4,096 GPUs, 50% MFU: 6e21 / (989e12 x 4096 x 0.5) s = 49.4 min.
+    const h100 = HARDWARE_SPECS.find(h => h.name.includes("H100"))!;
+    const days = FORMULAS.training_time_days(FORMULAS.training_flops(1, 1000), h100.compute_tflops, 4096, 0.5);
+    expect(days * 1440).toBeCloseTo(6e21 / (h100.compute_tflops * 1e12 * 4096 * 0.5) / 60, 6);
+    expect(formatDuration(days)).toBe("49 min");
   });
 
   test("checkpoint intervals below a minute read in seconds", () => {
