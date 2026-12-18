@@ -1007,7 +1007,8 @@ def section_researchers(V: Values) -> None:
             hi = mid - 1
     rmax = run(lo)
     src = ("WeightStreamingModel().solve(TransformerWorkload(180B, 80 layers, d=14848, 232 heads, 8 KV heads), "
-           "Hardware.Cloud.Cerebras_CS3, seq_len=2048, efficiency=0.4, batch_size={b})")
+           "Hardware.Cloud.Cerebras_CS3, seq_len=2048, batch_size={b}, precision='fp16', efficiency=0.4, "
+           f"compute_precision='{cs3.compute.peak_precision}')")
     V.num("CaseROneParamsB", 180, "scenario input")
     V.num("CaseROneLayers", 80, "scenario input")
     V.num("CaseROneHiddenDim", 14848, "scenario input")

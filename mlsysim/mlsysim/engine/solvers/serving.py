@@ -1080,6 +1080,11 @@ class WeightStreamingModel(ForwardModel):
                 )
         else:
             peak_flops = hardware.peak_for_precision(precision)
+        # model_copy(update=...) skips the schema check, so a hand-built
+        # device can still carry a zero, negative or nonfinite rate
+        # (2026-12-18, Codex re-audit N11).
+        if not (math.isfinite(peak_flops.magnitude) and peak_flops.magnitude > 0):
+            raise ValueError(f"{hardware.name} has no finite positive compute rate ({peak_flops:~P})")
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")

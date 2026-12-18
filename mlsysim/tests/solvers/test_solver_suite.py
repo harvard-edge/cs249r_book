@@ -1919,6 +1919,20 @@ class TestWeightStreamingModel:
         with pytest.raises(ValueError, match="no linear work"):
             WeightStreamingModel().solve(empty, Hardware.Cloud.Cerebras_CS3, seq_len=16)
 
+    @pytest.mark.parametrize("rate", [0.0, -5.0, float("inf"), float("nan")])
+    def test_hand_built_device_without_a_positive_rate_is_rejected(self, rate):
+        """model_copy skips validation; the solver still refuses a bad rate (Codex re-audit N11)."""
+        from mlsysim.hardware.types import ComputeCore  # noqa: PLC0415
+        bad = ComputeCore.model_construct(
+            peak_flops=Q_(rate, "TFLOPs/s"), precision_flops={}, peak_precision="fp16",
+            supported_precisions=None,
+        )
+        device = Hardware.Cloud.Cerebras_CS3.model_copy(update={"compute": bad})
+        with pytest.raises(ValueError, match="finite positive"):
+            WeightStreamingModel().solve(
+                Models.Language.Llama3_8B, device, seq_len=128, compute_precision="fp16"
+            )
+
     def test_bottleneck_is_valid_string(self):
         """Bottleneck must be one of the two known regimes."""
         solver = WeightStreamingModel()

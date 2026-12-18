@@ -28,9 +28,54 @@ def normalize_compute_key(name: str) -> str:
     >>> normalize_compute_key("FP16_dense"), normalize_compute_key("bfloat16")
     ('fp16', 'bf16')
     """
+    base, suffix = _split_compute_key(name)
+    if base not in COMPUTE_FORMATS:
+        # Unknown or compound ("fp16_sparse_dense"): leave it unmatched rather
+        # than strip a suffix into a valid key (2026-12-18, Codex re-audit N10).
+        return name.lower()
+    return base + suffix
+
+
+def _split_compute_key(name: str) -> tuple[str, str]:
+    """Split a key into its aliased base format and one optional suffix.
+
+    Returns ``(base, "_sparse")`` or ``(base, "")``; ``_dense`` is dropped.
+    Only one suffix is parsed, so a compound name keeps the rest in ``base``.
+
+    Examples
+    --------
+    >>> _split_compute_key("bfloat16_sparse"), _split_compute_key("fp16_sparse_dense")
+    (('bf16', '_sparse'), ('fp16_sparse', ''))
+    """
     key = name.lower()
-    key = _COMPUTE_FORMAT_ALIASES.get(key, key)
-    return key.removesuffix("_dense")
+    suffix = ""
+    for tail in ("_sparse", "_dense"):
+        if key.endswith(tail):
+            key, suffix = key[: -len(tail)], ("_sparse" if tail == "_sparse" else "")
+            break
+    return _COMPUTE_FORMAT_ALIASES.get(key, key), suffix
+
+
+def compute_format_of(key: str) -> str:
+    """The format a normalized key runs in, without its sparsity suffix.
+
+    The ComputeCore validator and the resolver both test supported_precisions
+    with this predicate (2026-12-18, Codex re-audit N9).
+
+    Examples
+    --------
+    >>> compute_format_of("fp16_sparse")
+    'fp16'
+    """
+    return key.removesuffix("_sparse")
+
+
+def _require_positive_rate(q, label: str):
+    """Reject a zero, negative or nonfinite compute rate (Codex re-audit N11)."""
+    magnitude = q.magnitude
+    if not (math.isfinite(magnitude) and magnitude > 0):
+        raise ValueError(f"{label} must be a finite positive rate; got {q:~P}")
+    return q
 
 
 def canonical_compute_key(name: str) -> str:
@@ -42,7 +87,7 @@ def canonical_compute_key(name: str) -> str:
     'fp16_sparse'
     """
     key = normalize_compute_key(name)
-    if key.removesuffix("_sparse") not in COMPUTE_FORMATS:
+    if compute_format_of(key) not in COMPUTE_FORMATS:
         raise ValueError(
             f"{name!r} is not a known compute format: use one of {', '.join(sorted(COMPUTE_FORMATS))}, "
             "optionally with '_sparse' (or '_dense', which is the same rate as the bare name)"
@@ -209,7 +254,8 @@ class ComputeCore(BaseModel):
     @field_validator("peak_flops", mode="after")
     @classmethod
     def _validate_peak_flops(cls, v):
-        return require_unit_family(v, ureg.flop / ureg.second, "peak_flops", "operation")
+        q = require_unit_family(v, ureg.flop / ureg.second, "peak_flops", "operation")
+        return _require_positive_rate(q, "peak_flops")
 
     @field_validator("peak_precision", mode="after")
     @classmethod
@@ -229,7 +275,10 @@ class ComputeCore(BaseModel):
     @classmethod
     def _validate_precision_flops(cls, v):
         return {
-            key: require_unit_family(val, ureg.flop / ureg.second, f"precision_flops[{key!r}]", "operation")
+            key: _require_positive_rate(
+                require_unit_family(val, ureg.flop / ureg.second, f"precision_flops[{key!r}]", "operation"),
+                f"precision_flops[{key!r}]",
+            )
             for key, val in v.items()
         }
 
@@ -264,7 +313,7 @@ class ComputeCore(BaseModel):
             except ValueError as err:
                 raise ValueError(f"supported_precisions: {err}") from None
             declared = set(seen) | ({self.peak_precision} if self.peak_precision else set())
-            outside = sorted(k for k in declared if k.removesuffix("_sparse") not in supported)
+            outside = sorted(k for k in declared if compute_format_of(k) not in supported)
             if outside:
                 raise ValueError(
                     f"rates are declared for {', '.join(outside)}, outside supported_precisions "
@@ -698,7 +747,7 @@ class HardwareNode(BaseModel):
         # ComputeCore validator uses (2026-12-18, Codex final audit finding 9).
         base = normalize_compute_key(precision)
         supported = self.compute.supported_precisions
-        if supported is not None and base not in {normalize_compute_key(s) for s in supported}:
+        if supported is not None and compute_format_of(base) not in {normalize_compute_key(s) for s in supported}:
             if strict:
                 return None
             raise ValueError(

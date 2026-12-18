@@ -215,3 +215,31 @@ def test_declared_rates_must_be_supported_formats():
         _core(precision_flops={"int8": "20 TOPS"}, supported_precisions=["fp16"])
     with pytest.raises(ValidationError, match="supported_precisions"):
         _core(supported_precisions=["fp16", "fp61"])
+
+
+# Codex re-audit 2026-12-18, N9-N11.
+def test_supported_sparse_rate_is_found_by_strict_lookup():
+    core = _core(peak_precision="fp16_sparse", precision_flops={}, supported_precisions=["fp16"])
+    node = Hardware.Cloud.Cerebras_CS3.model_copy(update={"compute": core})
+    assert node.peak_for_precision("fp16_sparse", strict=True) == core.peak_flops
+
+
+@pytest.mark.parametrize("name", ["fp16_sparse_dense", "fp16_dense_sparse", "fp16_sparse_sparse"])
+def test_compound_suffix_is_not_a_format(name):
+    from mlsysim.hardware.types import canonical_compute_key
+    with pytest.raises(ValueError, match="not a known compute format"):
+        canonical_compute_key(name)
+    assert Hardware.Cloud.Cerebras_CS3.peak_for_precision(name, strict=True) is None
+
+
+def test_alias_takes_a_suffix():
+    assert normalize_compute_key("float16_dense") == "fp16"
+    assert normalize_compute_key("bfloat16_sparse") == "bf16_sparse"
+
+
+@pytest.mark.parametrize("rate", ["0 TFLOPs/s", "-5 TFLOPs/s", "inf TFLOPs/s", "nan TFLOPs/s"])
+def test_compute_rates_must_be_finite_and_positive(rate):
+    with pytest.raises(ValidationError, match="finite positive"):
+        _core(peak_flops=rate)
+    with pytest.raises(ValidationError, match="finite positive"):
+        _core(precision_flops={"int8": rate.replace("TFLOPs/s", "TOPS")})
