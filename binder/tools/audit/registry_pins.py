@@ -24,13 +24,20 @@ records where such a number appears and how to recompute it:
 Expressions see ``from mlsysim import *`` and ``from mlsysim.core.units import *``;
 a pin with ``chapter:`` also sees that chapter's executed Python cells.
 
-Added 2026-12-17 by the SSOT audit (Phase 5): 235 verified hand-typed values
-in surfaces that cannot hold ``{python}``.
+Added 2026-12-17 by the SSOT audit (Phase 5) for hand-typed values in surfaces
+that cannot hold ``{python}``; the manifest holds the current set.
+
+Tightened 2026-12-18 (final audit): the quote must occur exactly once, it must
+contain the pin's value as a whole number (or its ``spelled:`` words, for a
+number written out), and a non-finite expression result fails. A pin's value
+therefore cannot drift from the text it guards. Still unseen: a quote moved
+behind a wrong answer in the same file.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import sys
@@ -88,6 +95,14 @@ def _displayed(value) -> tuple[float, float]:
     return float(dec), half_unit
 
 
+def _value_in_quote(pin: dict) -> bool:
+    """True when the quote shows the pin's value as a whole number, or its spelled-out words."""
+    if pin.get("spelled"):
+        return pin["spelled"] in pin["quote"]
+    text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
+    return re.search(rf"(?<![\d.]){re.escape(str(pin['value']))}(?![\d]|\.\d)", text) is not None
+
+
 def _magnitude(result) -> float:
     """Return a plain float from an expression result (bare number or dimensionless quantity)."""
     if hasattr(result, "magnitude") and not isinstance(result, (int, float)):
@@ -109,14 +124,25 @@ def check(pins: list[dict]) -> list[str]:
         if rel not in texts:
             path = REPO_ROOT / rel
             texts[rel] = path.read_text(encoding="utf-8") if path.exists() else ""
-        if pin["quote"] not in texts[rel]:
+        occurrences = texts[rel].count(pin["quote"])
+        if occurrences == 0:
             failures.append(f"{rel}: [{pid}] quote not found (text changed; re-pin or drop): {pin['quote'][:80]!r}")
+            continue
+        if occurrences > 1:
+            failures.append(f"{rel}: [{pid}] quote occurs {occurrences} times; lengthen it until it is unique")
+            continue
+        if not _value_in_quote(pin):
+            shown_as = pin.get("spelled") or pin["value"]
+            failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
             continue
         try:
             ns = _chapter_namespace(pin["chapter"], base) if pin.get("chapter") else base
             got = _magnitude(eval(pin["expr"], ns))  # expressions are repo-authored data
         except Exception as exc:  # report, never crash the whole check
             failures.append(f"{rel}: [{pid}] expression failed: {type(exc).__name__}: {exc}")
+            continue
+        if not math.isfinite(got):
+            failures.append(f"{rel}: [{pid}] {pin['expr']} = {got}; expected a finite number")
             continue
         shown, half_unit = _displayed(pin["value"])
         tol = float(pin["tol"]) if "tol" in pin else half_unit
