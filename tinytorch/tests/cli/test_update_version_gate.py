@@ -449,14 +449,34 @@ def test_interrupted_first_update_can_be_retried(install, monkeypatch):
     assert _version_of(install) == NEW and not _marker(install).exists()
 
 
-@pytest.mark.parametrize("record", ["install.json", UpdateCommand.IN_PROGRESS_MARKER])
-def test_damaged_pyproject_is_vouched_for_by_titos_own_record(install, monkeypatch, record):
-    """With pyproject.toml unreadable, tito's stamp or in-progress marker identifies the install."""
-    safe_io.atomic_write_json(install / ".tito" / record, {"project": "tinytorch", "version": OLD})
-    (install / "pyproject.toml").write_text("[project\nname = ")
+@pytest.mark.parametrize("damaged", ["[project\nname = ", "", "[project]\n"],
+                         ids=["invalid TOML", "empty file", "cut off after the header"])
+def test_damaged_pyproject_is_vouched_for_by_an_update_in_progress(install, monkeypatch, damaged):
+    """With no project name in pyproject.toml, the in-progress marker identifies the install."""
+    safe_io.atomic_write_json(_marker(install), {"project": "tinytorch", "target_version": NEW})
+    (install / "pyproject.toml").write_text(damaged)
     rc, out = _update(install, monkeypatch)
     assert rc == 0, out
     assert _version_of(install) == NEW and not _marker(install).exists()
+
+
+def test_an_old_install_stamp_alone_does_not_vouch(install, monkeypatch):
+    """install.json may predate what the folder holds now; only an update in progress counts."""
+    safe_io.atomic_write_json(install / ".tito" / "install.json", {"project": "tinytorch", "version": OLD})
+    (install / "pyproject.toml").write_text("[project\nname = ")
+    before = _snapshot(install)
+    rc, out = _update(install, monkeypatch)
+    assert rc == 1 and "no TinyTorch update is in progress" in out
+    assert _snapshot(install) == before
+
+
+def test_without_a_toml_parser_update_refuses(install, monkeypatch):
+    import tito.core.version as version
+    monkeypatch.setattr(version, "toml_parser", lambda: None)
+    before = _snapshot(install)
+    rc, out = _update(install, monkeypatch)
+    assert rc == 1 and "pip install tomli" in out
+    assert _snapshot(install) == before
 
 
 def test_damaged_pyproject_without_a_record_is_refused(install, monkeypatch):
@@ -518,8 +538,9 @@ def test_comment_after_the_project_header_still_reads_tinytorchs_version(tmp_pat
 
 
 def test_tito_version_of_this_checkout_is_its_pyproject_version():
-    import tomllib
+    from tito.core.version import toml_parser
     from tito.main import _get_version
+    tomllib = toml_parser()
     pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
     with open(pyproject, "rb") as f:
         assert _get_version() == tomllib.load(f)["project"]["version"]

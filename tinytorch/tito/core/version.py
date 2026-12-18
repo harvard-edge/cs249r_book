@@ -44,6 +44,18 @@ def pyproject_identity(pyproject_path: Path) -> Tuple[bool, Optional[str]]:
     return True, name if isinstance(name, str) and name else None
 
 
+def toml_parser():
+    """tomllib (Python 3.11+) or tomli (Python 3.10, a declared dependency there); None if neither."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        try:
+            import tomli as tomllib
+        except ModuleNotFoundError:
+            return None
+    return tomllib
+
+
 def _project_table(pyproject_path: Path) -> Optional[dict]:
     """The parsed ``[project]`` table ({} if the TOML has none), or None if the file can't be parsed.
 
@@ -51,13 +63,9 @@ def _project_table(pyproject_path: Path) -> Optional[dict]:
     and a ``name = ...`` line inside a multiline string, must not change
     whose project this is.
     """
-    try:
-        import tomllib                     # Python 3.11+
-    except ModuleNotFoundError:
-        try:
-            import tomli as tomllib        # Python 3.10 (a declared dependency there)
-        except ModuleNotFoundError:
-            return None                    # can't read it: treated as unparsed, never as TinyTorch's
+    tomllib = toml_parser()
+    if tomllib is None:
+        return None                        # can't read it: treated as unparsed, never as TinyTorch's
     try:
         document = tomllib.loads(Path(pyproject_path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):

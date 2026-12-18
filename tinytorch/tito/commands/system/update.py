@@ -35,26 +35,27 @@ def not_a_tinytorch_install(root: Path) -> Optional[str]:
     The project root is simply the nearest folder with a pyproject.toml, so
     run from inside some other project it would be that project, and the
     update would replace its src/ and tests/. Identity comes from
-    pyproject.toml's project name: when the file parses, a name other than
-    tinytorch (or none) is final. Only when it is missing or does not parse
-    (e.g. an interrupted update damaged it) may tito's own records vouch
-    instead: the update-in-progress marker or the install.json stamp, saying
-    tinytorch. The tito/ and tinytorch/ folders must exist either way.
+    pyproject.toml's project name, read with a TOML parser (without one, tito
+    refuses rather than guess). A name other than tinytorch is final. When
+    the file gives no name (missing, invalid, empty, or cut off by an
+    interrupted update), only an update in progress may vouch for the
+    folder: its marker, saying tinytorch. An old install.json stamp is not
+    enough, since it may predate whatever the folder holds now. The tito/ and
+    tinytorch/ folders must exist either way.
     """
     from ...core.safe_io import read_json
-    from ...core.version import pyproject_identity
+    from ...core.version import pyproject_identity, toml_parser
     root = Path(root)
-    parsed, name = pyproject_identity(root / "pyproject.toml")
-    if parsed and name != "tinytorch":
-        return (f"its pyproject.toml belongs to the project {name!r}" if name
-                else "its pyproject.toml names no project")
-    if not parsed:
+    if toml_parser() is None:
+        return "tito cannot read pyproject.toml on this Python; run: pip install tomli"
+    _, name = pyproject_identity(root / "pyproject.toml")
+    if name is not None and name != "tinytorch":
+        return f"its pyproject.toml belongs to the project {name!r}"
+    if name is None:
         marker, _ = read_json(root / ".tito" / UpdateCommand.IN_PROGRESS_MARKER)
-        stamp, _ = read_json(root / ".tito" / "install.json")
-        vouched = any(isinstance(record, dict) and record.get("project") == "tinytorch"
-                      for record in (marker, stamp))
-        if not vouched:
-            return "it has no readable TinyTorch pyproject.toml and no record of a TinyTorch update"
+        if not (isinstance(marker, dict) and marker.get("project") == "tinytorch"):
+            return ("its pyproject.toml names no project, and no TinyTorch update is in progress "
+                    "(restore pyproject.toml, or reinstall)")
     missing = [d for d in ("tito", "tinytorch") if not (root / d).is_dir()]
     if missing:
         return f"it has no {' or '.join(d + '/' for d in missing)} folder"
