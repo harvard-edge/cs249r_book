@@ -179,8 +179,8 @@ _NUMBER_WORDS = {
     # spaced hundreds and thousands ("two-hundred-token", "eight thousand").
     "halve": 0.5, "halves": 0.5, "halved": 0.5, "halving": 0.5, "single": 1,
     "thousand": 1000, "million": 1e6, "a million": 1e6,
-    **{f"{_UNITS[n]}{sep}{scale}": n * sv for n in range(1, 10) for sep in (" ", "-")
-       for scale, sv in (("hundred", 100), ("thousand", 1000), ("million", 1e6))},
+    **{f"{w}{sep}{scale}": n * sv for w, n in _CARDINALS.items() if n >= 1 for sep in (" ", "-")
+       for scale, sv in (("hundred", 100), ("thousand", 1000), ("million", 1e6), ("billion", 1e9))},
     **_fraction_words(),
 }
 
@@ -190,9 +190,49 @@ def _spelled_number(words: str) -> float | None:
     lowered = re.sub(r"[\u2010\u2011\u2012\u2013]", "-", words.lower())
     lowered = re.sub(r"[\s\u00a0\u202f]+", " ", lowered)
     for phrase in sorted(_NUMBER_WORDS, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(phrase)}\b", lowered):
+        match = re.search(rf"\b{re.escape(phrase)}\b", lowered)
+        if match:
+            # A compound the table does not hold ("ten thousand", "three halves",
+            # "one hundred thousand") names no number rather than a part of one
+            # (2026-12-18, Codex gate 19 S2-2).
+            if _touches_number_word(lowered[:match.start()], lowered[match.end():], phrase):
+                return None
             return _NUMBER_WORDS[phrase]
     return None
+
+
+_SCALE = r"(?:hundred|thousand|million|billion)"
+_TENS_WORD = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+_UNIT_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+
+
+def _touches_number_word(before: str, after: str, phrase: str = "") -> bool:
+    """True when the words beside a number phrase make a longer number with it.
+
+    English compounds only: a scale word after ("ten" + " thousand"), a scale
+    phrase after a number ("seven" + "-billion"), a unit after a tens word
+    ("twenty" + " one"), or a fraction ("two" + " thirds", "two" + " and a
+    half"). "one eight-GPU node" is not a compound.
+    """
+    sep = rf"(?:\s|{_HYPHEN})+"
+    if re.match(rf"{sep}(?:{_SCALE}|and an? (?:half|third|quarter))\b", after, re.I):
+        return True
+    # A plural fraction after a smaller cardinal ("two thirds") is a fraction;
+    # after a larger one it counts the parts ("six quarters later").
+    plural = re.match(rf"{sep}({_FRACTION_PLURAL})\b", after, re.I)
+    if plural:
+        numerator = _CARDINALS.get(re.sub(rf"{_HYPHEN}", "-", phrase.lower()))
+        if numerator is None or numerator < _DENOMINATORS[plural.group(1).lower()]:
+            return True
+    if re.fullmatch(_FRACTION_PLURAL, phrase, re.I) and re.search(rf"\b{_NUMBER_WORD}{sep}$", before, re.I):
+        return True
+    if re.search(rf"\b{_TENS_WORD}$", phrase, re.I) and re.match(rf"{sep}{_UNIT_WORD}\b", after, re.I):
+        return True
+    if re.match(rf"{_SCALE}\b", phrase, re.I) and re.search(rf"\b(?:{_NUMBER_WORD}|a|an){sep}$", before, re.I):
+        return True
+    if re.match(rf"{_UNIT_WORD}\b", phrase, re.I) and re.search(rf"\b{_TENS_WORD}{sep}$", before, re.I):
+        return True
+    return False
 
 
 # Separators that group digits in a thousands position ("1,800", "1 800",
@@ -209,6 +249,9 @@ _NUMBER_WORD = (
     r"eighty|ninety|hundred|thousand|million|billion)"
 )
 _FRACTION_PLURAL = r"(?:halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|twelfths|sixteenths|twentieths|hundredths)"
+_DENOMINATORS = {"halves": 2, "thirds": 3, "quarters": 4, "fourths": 4, "fifths": 5, "sixths": 6, "sevenths": 7,
+                 "eighths": 8, "ninths": 9, "tenths": 10, "twelfths": 12, "sixteenths": 16, "twentieths": 20,
+                 "hundredths": 100}
 _JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
@@ -242,6 +285,10 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     # a longer number only between number words ("Twenty-Two"), so
     # "on-accelerator" is ordinary prose (fifth gate H1).
     if quote[0].isalpha() and re.search(r"[A-Za-z]$", before):
+        return True
+    # Likewise a letter directly after a quote that ends in a letter: "by four"
+    # inside "by fourteen" (2026-12-18, Codex gate 19 S2-1).
+    if quote[-1].isalpha() and re.match(r"[A-Za-z]", after):
         return True
     if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(
         rf"\b{_NUMBER_WORD}(?:\s|{_HYPHEN})+$", before, re.I
@@ -398,7 +445,16 @@ def _value_in_quote(pin: dict) -> bool:
         # (Codex gate 18 S2-4).
         if named is not None and not float(named).is_integer() and half_unit >= 0.5:
             return False
-        return (pin["spelled"] in pin["quote"] and named is not None
+        # The spelled words must stand in the quote as a whole number, not as
+        # the tail or head of a longer one ("million" in "ten million",
+        # "single" in "singleton-channel"; Codex gate 19 S2-2).
+        spelled, quote = pin["spelled"], pin["quote"]
+        whole = any(
+            not re.search(r"[A-Za-z]$", quote[:m.start()]) and not re.match(r"[A-Za-z]", quote[m.end():])
+            and not _touches_number_word(quote[:m.start()], quote[m.end():], spelled)
+            for m in re.finditer(re.escape(spelled), quote)
+        )
+        return (whole and named is not None
                 and (math.isclose(named, shown) or abs(named - shown) <= half_unit))
     text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
     return re.search(rf"(?<![\d.]){re.escape(str(pin['value']))}(?![\d]|\.\d)", text) is not None

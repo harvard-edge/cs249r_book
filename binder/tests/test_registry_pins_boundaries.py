@@ -203,3 +203,43 @@ def test_svg_glyph_edit_is_caught():
                           '<use xlink:href="#a"/><use xlink:href="#s"/><use xlink:href="#m"/></g>\n</g>\n<g id="text_2">', 1)
     assert edited != _SVG
     assert rp._svg_glyph_problem(edited) is not None
+
+
+# 2026-12-18, Codex gate 19 S2-1/S2-2: a spelled phrase must stand in its quote as
+# a whole number, and compounds the table lacks name no number at all.
+@pytest.mark.parametrize("words, value", [
+    ("ten thousand", 10000), ("seven-billion", 7e9), ("two\u2011hundred", 200), ("one million", 1e6),
+    ("two thirds", 2 / 3), ("twenty one", 21),
+])
+def test_scale_and_fraction_compounds(words, value):
+    assert rp._spelled_number(words) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("words", ["three halves", "one hundred thousand"])
+def test_unsupported_compound_names_no_number(words):
+    assert rp._spelled_number(words) is None
+
+
+@pytest.mark.parametrize("quote, spelled, value", [
+    ("Those same ten million contact events", "million", "1000000"),
+    ("the singleton-channel case", "single", "1"),
+    ("about four-fifths of the way", "four", "4"),
+    ("a ninefold budget gap", "nine", "9"),
+    ("a job on ten thousand GPUs", "ten", "10"),
+])
+def test_spelled_part_of_a_longer_number_fails(quote, spelled, value):
+    assert not rp._value_in_quote({"quote": quote, "spelled": spelled, "value": value})
+
+
+@pytest.mark.parametrize("quote, spelled, value", [
+    ("on one eight-H100 machine", "eight", "8"),
+    ("breach that threshold six quarters later", "six", "6"),
+    ("about four-fifths of the way", "four-fifths", "0.80"),
+    ("a job on ten thousand GPUs", "ten thousand", "10000"),
+])
+def test_spelled_whole_number_passes(quote, spelled, value):
+    assert rp._value_in_quote({"quote": quote, "spelled": spelled, "value": value})
+
+
+def test_quote_ending_mid_word_is_part_of_a_longer_number():
+    assert rp._extends_a_number("rack total by four", "the ", "teen nodes")
