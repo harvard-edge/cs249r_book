@@ -1318,7 +1318,7 @@ class SdcChapterCluster:
     run_events_str = fmt_int(round(run_events))
 ```
 
-Even a small per-GPU SDC rate accumulates across repeated synchronous steps, and the accumulation grows with fleet size. Any single step is unlikely to contain an SDC event. Under the illustrative per-GPU rate in notebook \ref{nbk-fault-tolerance-napkin-math-sdc-certainty}, the per-step probability remains small while the cumulative probability grows over a long training run, reaching $1 - e^{-1} \approx 63$ percent once the expected number of events reaches one. On the chapter's `{python} SdcChapterCluster.n_gpus_str`-GPU cluster, that rate gives one expected event roughly every `{python} SdcChapterCluster.hours_between_str`, or about `{python} SdcChapterCluster.run_events_str` over the three-month run of the chapter opening. Scaling the same estimate to a fleet ten times larger shows where the trend leads, since the expected interval shrinks in inverse proportion to fleet size.
+Even a small per-GPU SDC rate accumulates across repeated synchronous steps, and the accumulation grows with fleet size. Any single step is unlikely to contain an SDC event. Under the illustrative per-GPU rate in napkin math \ref{nbk-fault-tolerance-napkin-math-sdc-certainty}, the per-step probability remains small while the cumulative probability grows over a long training run, reaching $1 - e^{-1} \approx 63$ percent once the expected number of events reaches one. On the chapter's `{python} SdcChapterCluster.n_gpus_str`-GPU cluster, that rate gives one expected event roughly every `{python} SdcChapterCluster.hours_between_str`, or about `{python} SdcChapterCluster.run_events_str` over the three-month run of the chapter opening. Scaling the same estimate to a fleet ten times larger shows where the trend leads, since the expected interval shrinks in inverse proportion to fleet size.
 
 ```{python}
 #| echo: false
@@ -2360,12 +2360,12 @@ plt.close()
 
 Matching each loss signature, along with the silent hang that a loss curve cannot show, to its candidate causes turns those anomalies into first-response rules (@tbl-training-failure-response-map). Each row guides the initial action without treating the curve as a unique diagnosis.
 
-| **Signature**              | **Likely interpretation**                                                         | **Recovery response**                                                                                |
-|:---------------------------|:----------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------|
-| Spike followed by recovery | Transient input or numerical anomaly; the curve alone does not identify the cause | Preserve the suspect batch and step evidence, then replay before deciding whether to continue.       |
-| Spike followed by plateau  | Optimizer instability, corrupted state, or a persistent data-path defect          | Pause, replay from a known-good checkpoint, and compare input, optimizer, and worker evidence.       |
-| Gradual divergence         | Data drift, numerical instability, corrupted state, or worker desynchronization   | Compare per-rank telemetry and evaluation evidence; isolate hardware only when replay implicates it. |
-| Hang without an error      | Collective deadlock or crashed worker blocking synchronization                    | Use timeout detection and restart or reconstruct the worker group.                                   |
+| **Signature**                          | **Likely interpretation**                                                         | **Recovery response**                                                                                                      |
+|:---------------------------------------|:----------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------|
+| Spike followed by recovery             | Transient input or numerical anomaly; the curve alone does not identify the cause | Preserve the suspect batch and step evidence, then replay before deciding whether to continue.                             |
+| Loss plateau (with or without a spike) | Optimizer instability, corrupted state, or a persistent data-path defect          | Pause, replay from a known-good checkpoint, and compare input, optimizer, and worker evidence.                             |
+| Gradual or NaN divergence              | Data drift, numerical instability, corrupted state, or worker desynchronization   | Halt and roll back once nonfinite values appear; compare per-rank telemetry and replay evidence before isolating hardware. |
+| Hang without an error                  | Collective deadlock or crashed worker blocking synchronization                    | Use timeout detection and restart or reconstruct the worker group.                                                         |
 
 : **Training Failure Response Map**: Training-loss curves are operational evidence only when they lead to different recovery actions. The response map ties each signature to the failure class most likely to explain it and to the first action operators should take. {#tbl-training-failure-response-map}
 
@@ -2412,7 +2412,7 @@ Recovery must also prevent the failed ownership epoch from returning. A coordina
 
 Recovery steps such as a checkpoint read or a rendezvous attempt are often retried when they fail, and a careless retry can repeat a side effect or overload a service that is itself recovering. An operation may be retried automatically only when it is idempotent, meaning that repeating it has the same effect as performing it once, or carries a stable operation identifier that lets the receiver deduplicate repeated effects. Each attempt inherits the caller's absolute deadline rather than receiving a fresh timeout, and the system caps attempts with a retry budget shared across the request or recovery tree. Exponential backoff, which multiplies the wait by a fixed factor after each failed attempt, and jitter, which randomizes each wait, spread attempts in time, but they do not prevent overload if every layer retries independently. The budget therefore belongs at one retry-owning layer; exhausted budget returns a failure or invokes degradation instead of amplifying the original incident [@beyer2016sre; @nygard2007releaseit].
 
-Each safeguard in that cold-restart sequence, from container launch and shard reload to rendezvous, fencing, and bounded retries, executes while surviving accelerators sit idle. Summing those stages into $\FailureRecoveryTime$ prices a single failure on the reference job and shows why recovery time eventually overtakes checkpoint overhead as clusters grow (notebook \ref{nbk-fault-tolerance-recovery-time-budget}).
+Each safeguard in that cold-restart sequence, from container launch and shard reload to rendezvous, fencing, and bounded retries, executes while surviving accelerators sit idle. Summing those stages into $\FailureRecoveryTime$ prices a single failure on the reference job and shows why recovery time eventually overtakes checkpoint overhead as clusters grow (napkin math \ref{nbk-fault-tolerance-recovery-time-budget}).
 
 ```{python}
 #| echo: false
@@ -3430,7 +3430,7 @@ if feature_store_latency > threshold:
 
 :::
 
-Degradation should increase progressively as conditions worsen rather than switch at one cliff. The system can raise the fallback percentage gradually as load increases, then require sustained improvement before traffic returns to higher-capability paths. Hysteresis prevents oscillation between primary and fallback modes when the service hovers near a threshold.
+The checks in @lst-degradation-triggers sketch single-threshold entry conditions, but production degradation should increase progressively as conditions worsen rather than switch at one cliff. The system can raise the fallback percentage gradually as load increases, then require sustained improvement before traffic returns to higher-capability paths. Hysteresis prevents oscillation between primary and fallback modes when the service hovers near a threshold.
 
 ### Degradation monitoring and alerting {#sec-fault-tolerance-reliability-reliability-degradation-monitoring-alerting-87c2}
 
@@ -3496,7 +3496,9 @@ Logs provide the event context that a metric intentionally discards. Structured 
 
 For fault tolerance, the important logging property is consistent correlation rather than the particular backend. Log levels should map incidents to escalation consistently across components, but the recovery system depends more on whether operators can query events by the same request, trace, model version, feature version, and deployment identifiers that appear in metrics and spans. Log aggregation is therefore useful because it preserves the join between local failure context and fleet-wide symptoms.
 
-Traces show where latency or failure propagated across distributed components. A trace\index{Distributed tracing!trace} is the end-to-end journey of a request, a span\index{Distributed tracing!span} is one operation within that journey, and context propagation\index{Distributed tracing!context propagation} carries the trace identity across service boundaries. In this inference trace, the user and item lookups overlap within the feature-service span.
+Traces show where latency or failure propagated across distributed components. A trace\index{Distributed tracing!trace} is the end-to-end journey of a request, a span\index{Distributed tracing!span} is one operation within that journey, and context propagation\index{Distributed tracing!context propagation} carries the trace identity across service boundaries. In the inference trace of @lst-distributed-trace, the user and item lookups overlap within the feature-service span.
+
+::: {#lst-distributed-trace lst-cap="**Distributed Inference Trace**: Hierarchical parent-child span timings for a single 66 ms inference request. Top-level service spans run sequentially (5 + 15 + 45 + 1 ms), while the two child feature lookups overlap inside the 15 ms feature-service span."}
 
 ```text
 Trace: user-request-12345
@@ -3513,7 +3515,9 @@ Trace: user-request-12345
 Total: 66 ms
 ```
 
-Standard distributed tracing\index{Distributed tracing!observability} APIs such as OpenTelemetry carry this context across services, and a tracing backend stores and visualizes the traces. The durable requirement is not the particular backend but enough preserved context to answer whether the fault lives in request routing, feature retrieval, model execution, postprocessing, or a dependency outside the model service.
+:::
+
+Reading that hierarchy immediately locates the bottleneck: `inference-service` accounts for 45 ms of the 66 ms request, dominated by 40 ms inside `model-inference`. Standard distributed tracing\index{Distributed tracing!observability} APIs such as OpenTelemetry carry this context across services, and a tracing backend stores and visualizes the traces. The durable requirement is not the particular backend but enough preserved context to answer whether the fault lives in request routing, feature retrieval, model execution, postprocessing, or a dependency outside the model service.
 
 A single training job uses the same three pillars with the job, step, and rank as its shared identifiers. Its metrics are per-rank series such as step time, gradient norm, and loss, so a rank that lags or diverges stands out against its peers. Its logs are each rank's records of errors, restarts, and collective timeouts. Its trace of a training step records when each rank entered and left each collective, which shows the rank the others waited on; Meta used such communication traces to locate stalled collectives and slow workers during Llama 3 pretraining (war story \ref{ws-fault-tolerance-llama3-failure-cadence}). Joined on those identifiers, the three streams let operators match a symptom to its first recovery action in @tbl-training-failure-response-map.
 

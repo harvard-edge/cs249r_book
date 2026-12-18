@@ -308,7 +308,7 @@ Control rates in physical AI rise steeply from the deliberative brain down to th
 | **Body (Current Loop)**         | `{python} PhysicalNumbersToKnow.curr_freq_str`   | `{python} PhysicalNumbersToKnow.curr_period_str`   | `{python} PhysicalNumbersToKnow.curr_blind_str`   | Field-oriented current control (FOC), torque tracking, stator flux                  |
 | **Body (Inverter Switching)**   | `{python} PhysicalNumbersToKnow.sw_freq_str`     | `{python} PhysicalNumbersToKnow.sw_period_str`     | `{python} PhysicalNumbersToKnow.sw_blind_str`     | Power MOSFET gate drive, dead-time insertion ($\InverterDeadTime$), inductive droop |
 
-: **Rate and Latency Hierarchy Across the Five Machine Levels**: Representative rates from inverter switching to foundation-model deliberation. The reciprocal period and travel during that period at nominal speed ($1\text{ m/s}$) are scale comparisons, not independently established deadlines or evidence-age bounds. {#tbl-numbers-rate-hierarchy tbl-colwidths="[18,16,16,18,32]"}
+: **Rate and Latency Hierarchy Across Five Control-Rate Tiers**: Representative rates from inverter switching to foundation-model deliberation. The reciprocal period and travel during that period at nominal speed ($1\text{ m/s}$) are scale comparisons, not independently established deadlines or evidence-age bounds. {#tbl-numbers-rate-hierarchy tbl-colwidths="[18,16,16,18,32]"}
 
 ### Kinetic translation and safe stopping envelopes
 
@@ -579,6 +579,8 @@ void run_periodic_control_loop(void) {
 }
 ```
 
+Three mechanics in this sketch prevent runtime allocation and timing stalls before the cyclic loop starts. Steps 4 and 5 disable `glibc` heap trimming (`M_TRIM_THRESHOLD`) and anonymous `mmap` fallback (`M_MMAP_MAX`) and touch every 4 KB page of a pre-allocated heap arena once at initialization so the later control loop never allocates dynamically or triggers demand-paging faults. Step 6 marks `stack_buffer` `volatile` so the compiler cannot optimize away the zero-writes that force physical stack pages into RAM and populate TLB entries. Inside `run_periodic_control_loop`, incrementing an absolute `next_period` timestamp and retrying `clock_nanosleep(..., TIMER_ABSTIME, ...)` across `EINTR` interruptions prevents wake-time drift from accumulating across ticks.
+
 Beyond address space locking and stack prefaulting, the cyclic 1 kHz control loop operates under a strict **zero dynamic allocation invariant**. In general-purpose systems programming, developers routinely rely on dynamic memory managers (`malloc`, `free`, C++ `new`, `delete`) or standard container expansions (`std::vector::push_back`). In a real-time control loop, however, dynamic allocation introduces three catastrophic failure modes:
 
 1. *Arena Mutex Contention*: Modern allocators (such as `ptmalloc` in `glibc`) partition memory into multiple heap arenas protected by mutual-exclusion mutexes. If another thread in the same process acquires an arena lock, a high-priority 1 kHz real-time control thread calling `malloc` blocks on that mutex, suffering from priority inversion and waiting milliseconds.
@@ -636,7 +638,7 @@ A power MOSFET or GaN FET switch possesses input capacitance $\SwitchInputCapaci
 $$ \TotalGateCharge = \int_0^{\SwitchingTransitionTime} \GateCurrent(\TimeInstant) d\TimeInstant = \GateSourceCharge + \MillerCharge $$
 During turn-off, the gate driver sinks current through gate resistance $\TurnOffGateResistance$. The gate-source voltage $\GateSourceVoltage$ drops to the **Miller plateau voltage** $\MillerPlateauVoltage$, where it dwells while the drain-to-source voltage $\DrainSourceVoltage$ traverses the entire DC rail:
 $$ \MillerPlateauDuration = \frac{\MillerCharge}{\TurnOffGateCurrent} = \frac{\MillerCharge \cdot \TurnOffGateResistance}{\MillerPlateauVoltage - \NegativeGateSupplyVoltage} $$
-Turn-on and turn-off times depend on gate resistance, driver strength, load, and device charge. Neither is universally longer; dead time must use the measured worst-case mismatch.
+Here $\NegativeGateSupplyVoltage$ is the gate driver's off-state (often negative) supply rail: lowering $\NegativeGateSupplyVoltage$ widens $\MillerPlateauVoltage - \NegativeGateSupplyVoltage$, increases turn-off sink current $\TurnOffGateCurrent$, and shortens the Miller plateau. Turn-on and turn-off times depend on gate resistance, driver strength, load, and device charge. Neither is universally longer; dead time must use the measured worst-case mismatch.
 
 If dead time is insufficient, both high-side and low-side switches conduct simultaneously (**shoot-through**), creating a low-impedance short circuit directly bridging the DC rail to ground:
 $$ \ShootThroughCurrent = \frac{\DcBusVoltage}{2 \SwitchOnResistance + \BridgeTraceResistance} $$
@@ -964,7 +966,7 @@ public:
 };
 ```
 
-Separating the indices onto different cache lines avoids false sharing between the two independently written counters on a target with the assumed line size. Each side still reads the other's counter, and payload ownership still moves between cores, so coherence traffic remains. Power-of-two capacity permits masking for wraparound. Neither alignment nor this indexing choice establishes a cycle-time bound without target measurements.
+Separating the indices onto different cache lines avoids false sharing between the two independently written counters on a target with the assumed line size. Each side loads its own exclusively written index with `memory_order_relaxed` but reads the peer's index with `memory_order_acquire` and publishes its own update with `memory_order_release` after copying `storage_`, establishing a happens-before ordering so payload writes become visible before publication and slot reads finish before reuse. Monotonically incrementing unsigned counters, masked with `Capacity - 1` only when indexing `storage_`, allow `current_write - current_read >= Capacity` to distinguish full from empty cleanly across wraparound for any power-of-two capacity. Each side still reads the other's counter, and payload ownership still moves between cores, so coherence traffic remains. Neither alignment nor this indexing choice establishes a cycle-time bound without target measurements.
 
 ### Multi-rate synchronization: Double-buffering versus triple-buffering
 
@@ -1015,8 +1017,12 @@ cudaIpcCloseMemHandle((void *)d_mapped_tensor);
 
 CUDA IPC requires compatible devices, drivers, and operating-system support. An imported allocation must remain alive until every importer finishes and closes its mapping. Publication requires explicit synchronization, not just handle transfer. CUDA IPC relies on strict memory allocation invariants: exported memory must be allocated as device memory via `cudaMalloc()` within the GPU's physical device memory. Managed memory (`cudaMallocManaged`) and host pinned memory are explicitly unsupported by the CUDA IPC subsystem. On supported same-host multi-accelerator topologies, an imported allocation may be accessed through peer-to-peer links. CUDA IPC is not a transport between arbitrary independent SoCs. When producer and consumer share one GPU, the consumer's GPU memory management unit (MMU) maps the same device allocation, and no interconnect link carries the traffic. Mapping the allocation in place eliminates the host staging copy and its double-buffering. On a unified-memory SoC (@sec-appendix-systems-dram), the shared buffer still resides in the one physical DRAM, so the consumer's own reads still load the memory controller; the saving is the staging copy's extra write and read of every tensor byte.
 
-To synchronize GPU execution across processes without round-tripping to host CPU threads, CUDA IPC exports **cross-process CUDA event** synchronization primitives via `cudaIpcGetEventHandle()` and `cudaIpcOpenEventHandle()`. Process A creates an interprocess event with timing disabled, records it after producing the buffer, and publishes the corresponding completion generation. The consumer must wait on that generation before using the data, and the producer must not reuse the buffer before the consumer finishes. Process B imports the event handle and enqueues a hardware barrier on its local stream:
-$$ \text{cudaStreamWaitEvent}(\text{consumer\_stream}, \text{imported\_event}, 0) $$
+To synchronize GPU execution across processes without round-tripping to host CPU threads, CUDA IPC exports **cross-process CUDA event** synchronization primitives via `cudaIpcGetEventHandle()` and `cudaIpcOpenEventHandle()`. Process A creates an interprocess event with timing disabled, records it after producing the buffer, and publishes the corresponding completion generation. The consumer must wait on that generation before using the data, and the producer must not reuse the buffer before the consumer finishes. Process B imports the event handle and enqueues a hardware barrier on its local stream (matching the completion-event wait noted in Process B above, with `0` as the reserved default flags argument):
+
+```c
+cudaStreamWaitEvent(consumer_stream, imported_event, 0);
+```
+
 Once the host has enqueued the dependency, later consumer-stream work waits for the recorded producer event without a host polling loop. Setup and submission still involve the CPU, and latency remains platform dependent. The [CUDA IPC documentation](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/inter-process-communication.html) specifies supported allocation and event types.
 
 [^fn-sys-memory-barriers]: **Hardware Memory Barriers**\index{Memory barrier!instruction ordering}: Barriers order accesses only within their specified shareability and memory-attribute contract. On a noncoherent route, cache clean/invalidate operations or coherent mappings are also required. [Arm's memory-ordering guide](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/memory-access-ordering-part-3---memory-access-ordering-in-the-arm-architecture) distinguishes ordering from coherence.
@@ -1048,9 +1054,9 @@ As rotor speed $\RotorAngularSpeed$ rises, back-EMF $\ElectricalAngularSpeed \Pe
 
 With balanced phase currents and $\DirectAxisCurrent=0$, the total Joule heating in all three windings is
 $$ \WindingLossPower(\TimeInstant) = \frac{3}{2} \TorqueProducingCurrent^2(\TimeInstant) \PhaseResistance(\WindingTemperature) $$
-where $\ReferenceWindingResistance$ denotes the resistance of one phase at the reference temperature. Copper resistance increases approximately linearly with temperature.
+where $\PhaseResistance(\WindingTemperature)$ denotes the temperature-dependent resistance of one phase, which increases approximately linearly with winding temperature:
 $$ \PhaseResistance(\WindingTemperature) = \ReferenceWindingResistance \left[ 1 + \CopperTemperatureCoefficient (\WindingTemperature - \CopperReferenceTemperature) \right] $$
-with temperature coefficient $\CopperTemperatureCoefficient \approx 0.00393\text{ K}^{-1}$ for copper. At an operating temperature of $150^\circ\text{C}$, stator copper resistance is approximately $50\text{ percent}$ higher than at room temperature ($25^\circ\text{C}$). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates $50\text{ percent}$ more thermal dissipation. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
+where $\ReferenceWindingResistance$ is the single-phase resistance at reference temperature $\CopperReferenceTemperature$ and $\CopperTemperatureCoefficient \approx 0.00393\text{ K}^{-1}$ is the temperature coefficient of copper. At an operating temperature of $150^\circ\text{C}$, stator copper resistance is approximately $50\text{ percent}$ higher than at room temperature ($25^\circ\text{C}$). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates $50\text{ percent}$ more thermal dissipation. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
 
 In a physical motor, **multi-node lumped thermal networks** span multiple physical interfaces with disparate thermal masses:\index{Actuator!stator thermal dynamics}\index{Actuator!thermal ladder network}
 
