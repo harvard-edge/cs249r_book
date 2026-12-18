@@ -8,6 +8,7 @@ Tightened 2026-12-18 (Codex re-audit N13): globs are matched with GitHub's
 semantics (``*`` stays inside one path segment, ``**`` crosses them), the
 targets include each pin's ``chapter`` and the registry and checker sources,
 and negative controls prove that losing a path family fails the test.
+Patterns apply in order with '!' exclusions, as GitHub does (second re-audit F6).
 """
 
 from __future__ import annotations
@@ -72,13 +73,22 @@ def _workflow_globs(text: str) -> dict[str, list[str]]:
     return {event: on[event]["paths"] for event in ("push", "pull_request")}
 
 
+def _triggers(path: str, globs: list[str]) -> bool:
+    """GitHub path filtering: patterns apply in order, and a later '!pattern' excludes."""
+    included = False
+    for glob in globs:
+        negated = glob.startswith("!")
+        if _github_glob(glob[1:] if negated else glob).match(path):
+            included = not negated
+    return included
+
+
 def _uncovered_by_workflow(text: str) -> dict[str, list[str]]:
     targets = _targets()
-    missing = {}
-    for event, globs in _workflow_globs(text).items():
-        compiled = [_github_glob(g) for g in globs]
-        missing[event] = sorted(t for t in targets if not any(c.match(t) for c in compiled))
-    return missing
+    return {
+        event: sorted(t for t in targets if not _triggers(t, globs))
+        for event, globs in _workflow_globs(text).items()
+    }
 
 
 def _hook_pattern() -> re.Pattern[str]:
@@ -108,6 +118,8 @@ def test_every_pin_input_triggers_the_local_hook():
         ("'mlsysim/mlsysim/**'", "'not-covered/**'"),
         ("'tinytorch/src/**'", "'tinytorch/src/*.md'"),
         ("'binder/tools/audit/registry_pins.py'", "'binder/tools/audit/other.py'"),
+        # A later exclusion removes paths an earlier glob included (Codex second re-audit F6).
+        ("'books/**'", "'books/**'\n      - '!books/vol2/**'"),
     ],
 )
 def test_losing_a_path_family_is_caught(old, new):
@@ -121,3 +133,6 @@ def test_github_glob_semantics():
     assert _github_glob("books/**").match("books/vol1/a/b.qmd")
     assert not _github_glob("books/*").match("books/vol1/a.qmd")
     assert _github_glob("books/*").match("books/index.qmd")
+    assert _triggers("books/vol1/a.qmd", ["books/**", "!books/vol2/**"])
+    assert not _triggers("books/vol2/a.qmd", ["books/**", "!books/vol2/**"])
+    assert _triggers("books/vol2/a.qmd", ["books/**", "!books/vol2/**", "books/vol2/a.qmd"])

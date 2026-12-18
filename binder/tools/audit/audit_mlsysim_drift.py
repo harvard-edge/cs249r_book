@@ -291,6 +291,13 @@ def _rounding_half_width(value: float, rounding: str) -> float:
     raise ValueError(f"rounding {rounding!r} must be 'dp:N' or 'sf:N' with a nonzero value")
 
 
+def _round_by_rule(value: float, rounding: str) -> float:
+    """Round ``value`` as a ``dp:N`` or ``sf:N`` rule would display it."""
+    kind, _, digits = rounding.partition(":")
+    n = int(digits)
+    return round(value, n) if kind == "dp" else float(f"{value:.{n}g}")
+
+
 def _on_rounding_grid(value: float, rounding: str) -> bool:
     """True when ``value`` is a number ``rounding`` could have produced.
 
@@ -341,14 +348,19 @@ def verify_table() -> int:
                 raise ValueError(f"nonfinite value: table {row.value}, registry {magnitude}")
             if not _on_rounding_grid(row.value, row.rounding):
                 raise ValueError(f"table value {row.value} is not a {row.rounding} rounding")
-            half_width = _rounding_half_width(row.value, row.rounding)
         except ValueError as err:
             unresolved += 1
             print(f"✗ {row.fragment}: unresolved ({row.expr}): {err}")
             continue
-        # Inclusive half-width (with float slack) so either neighbor of an
-        # exact tie, such as 494.5 -> 494, counts as a correct rounding.
-        if abs(magnitude - row.value) > half_width * (1 + 1e-9):
+        # Round the registry value by the row's rule and compare: the grid is
+        # set by the registry magnitude, so 0.996e8 at sf:3 is 9.96e7, not
+        # 1.00e8 (2026-12-18, Codex second re-audit F5). An exact tie, such as
+        # 494.5 -> 494 or 495, accepts either neighbor.
+        expected = _round_by_rule(magnitude, row.rounding)
+        tie = magnitude != 0 and math.isclose(
+            abs(magnitude - row.value), _rounding_half_width(magnitude, row.rounding), rel_tol=1e-9
+        )
+        if not (math.isclose(row.value, expected, rel_tol=1e-12, abs_tol=1e-12) or tie):
             bad += 1
             print(f"✗ {row.fragment}: table {row.value} {row.unit}, registry {row.expr} = "
                   f"{magnitude:.6g} {row.unit} (rounding {row.rounding})")

@@ -14,7 +14,8 @@ records where such a number appears and how to recompute it:
       tol: 0.05                    # optional absolute tolerance; default: half a unit
                                    # in the last displayed digit
       chapter: books/vol1/.../x.qmd  # optional: also evaluate in the chapter's cells
-      anchor: answer               # optional (quiz JSON): the quote must open an answer
+      anchor: answer               # optional (quiz JSON): the quote must open the answer
+      question_contains: "An inference reads 40 MB"  # ...of the one question with this phrase
       spelled: "eight times"       # optional: the number is written in words
 
 ``--check`` fails a pin when
@@ -38,8 +39,15 @@ Tightened again 2026-12-18 (Codex re-audit): a quote that is part of a longer
 number in the file fails ("116 ms" no longer hides "16 ms"); an
 ``anchor: answer`` pin fails unless its quote opens a quiz answer, so a wrong
 answer cannot be put in front of it; spelled words must name the pin's value;
-displayed values and tolerances must be finite. Still unseen: a wrong number
-added elsewhere in a sentence that is not pinned.
+displayed values and tolerances must be finite.
+
+Third pass 2026-12-18 (Codex second re-audit): answer anchoring parses the quiz
+JSON and finds the question by ``question_contains``, so swapping answers
+between questions fails; digit grouping ("1,800", "1{,}800") and number words
+("Twenty-Two") before a quote count as a longer number. A guarded verdict
+(memory-bound vs compute-bound) is put inside the quote, and its expression
+returns NaN when the registry no longer supports the inequality. Still unseen:
+a wrong number added to a sentence that no pin quotes.
 """
 
 from __future__ import annotations
@@ -121,6 +129,67 @@ def _spelled_number(words: str) -> float | None:
     return None
 
 
+def _extends_a_number(quote: str, before: str, after: str) -> bool:
+    """True when the text around a quote continues the number it starts or ends with.
+
+    Covers digits, decimals and digit grouping ("1,800", "1{,}800", "1\\,800")
+    and, for a quote that opens with a word, a number word or hyphenated
+    compound before it ("Twenty-Two"), (Codex second re-audit F2).
+    """
+    if quote[0].isdigit() and re.search(r"(\d|\d[.,]|\d\{,\}|\d\\,)$", before):
+        return True
+    if quote[-1].isdigit() and re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d)", after):
+        return True
+    if quote[0].isalpha() and re.search(r"[A-Za-z]-?$", before):
+        return True
+    return False
+
+
+def _quiz_items(node):
+    """Yield every dict in a quiz JSON tree that has both a question and an answer."""
+    if isinstance(node, dict):
+        if isinstance(node.get("question"), str) and isinstance(node.get("answer"), str):
+            yield node
+        for value in node.values():
+            yield from _quiz_items(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _quiz_items(value)
+
+
+def _answer_owner_problem(text: str, pin: dict) -> str | None:
+    """Check that the pinned answer still opens the answer of its own question.
+
+    The quiz file is parsed, so moving the answer to another question, or
+    putting a different answer in front of it, fails (Codex second re-audit F1).
+    """
+    import json
+
+    owner = pin.get("question_contains")
+    if not owner:
+        return "anchor: answer needs question_contains (a phrase from its question)"
+    try:
+        items = list(_quiz_items(json.loads(text)))
+    except ValueError as err:
+        return f"quiz file does not parse: {err}"
+    questions = [item for item in items if owner in item["question"]]
+    if len(questions) != 1:
+        return f"question_contains matches {len(questions)} questions; it must name exactly one"
+    if not questions[0]["answer"].startswith(_json_unescape(pin["quote"])):
+        return "quote no longer opens the answer of its own question"
+    return None
+
+
+def _json_unescape(quote: str) -> str:
+    """The quote as text, undoing JSON escapes (the quote is matched against raw file bytes)."""
+    import json
+
+    try:
+        return json.loads(f'"{quote}"')
+    except ValueError:
+        return quote
+
+
 def _value_in_quote(pin: dict) -> bool:
     """True when the quote shows the pin's value as a whole number, or its spelled-out words."""
     if pin.get("spelled"):
@@ -165,14 +234,14 @@ def check(pins: list[dict]) -> list[str]:
         # the pinned one (2026-12-18, Codex re-audit N1).
         start = texts[rel].index(pin["quote"])
         before, after = texts[rel][:start], texts[rel][start + len(pin["quote"]):]
-        if (pin["quote"][0].isdigit() and re.search(r"[\d.]$", before)) or (
-            pin["quote"][-1].isdigit() and re.match(r"\d|\.\d", after)
-        ):
+        if _extends_a_number(pin["quote"], before, after):
             failures.append(f"{rel}: [{pid}] quote is part of a longer number in the text")
             continue
-        if pin.get("anchor") == "answer" and not re.search(r'"answer":\s*"$', before):
-            failures.append(f"{rel}: [{pid}] quote no longer opens its quiz answer")
-            continue
+        if pin.get("anchor") == "answer":
+            problem = _answer_owner_problem(texts[rel], pin)
+            if problem:
+                failures.append(f"{rel}: [{pid}] {problem}")
+                continue
         if not _value_in_quote(pin):
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
