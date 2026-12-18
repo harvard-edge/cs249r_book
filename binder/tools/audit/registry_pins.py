@@ -55,7 +55,8 @@ Fourth pass 2026-12-18 (Codex gate 14): a pin on a JSON array of records
 (the StaffML track files) names its ``record`` id and dotted ``field``, and
 fails unless the quote sits in that field of that record, so swapping text
 between records or between fields of one record fails. Pins on track files
-must carry both keys.
+must carry both keys. (The track files were retired later the same day; the keys
+remain for any JSON array of records.)
 """
 
 from __future__ import annotations

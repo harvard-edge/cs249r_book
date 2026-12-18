@@ -132,4 +132,7 @@ def test_non_canonical_track_path_is_rejected(monkeypatch):
 def test_case_variant_path_is_rejected(alias):
     """A case-insensitive filesystem would read these; the pin must not (Codex gate 16)."""
     assert rp._path_problem(alias) is not None
-    assert rp._path_problem(TRACK) is None
+    # The track files were retired (2026-12-18); any tracked file shows the
+    # exact spelling passes.
+    assert rp._path_problem("binder/tools/audit/registry_pins.py") is None
+    assert rp._path_problem("BINDER/tools/audit/registry_pins.py") is not None
