@@ -5685,6 +5685,11 @@ class LlmServingCalc:
     cost_per_m_tokens_value = service.cost_per_million_tokens
     remaining_vram = service.remaining_memory
     request_rate_value = service.request_rate  # min(prefill rate / prompt tokens, KV-residency turnover)
+    # Without CUDA Graph capture: an assumed 8-10 kernels per layer, times the model's layers.
+    kernels_per_layer_lo, kernels_per_layer_hi = 8, 10
+    n_layers = service.workload.layers
+    launches_lo = kernels_per_layer_lo * n_layers
+    launches_hi = kernels_per_layer_hi * n_layers
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -5711,6 +5716,11 @@ class LlmServingCalc:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_weight_gb_str = fmt_memory(model_weight, unit=GB, commas=False)
+    kernels_per_layer_lo_str = fmt_int(kernels_per_layer_lo)
+    kernels_per_layer_hi_str = fmt_int(kernels_per_layer_hi)
+    n_layers_str = fmt_int(n_layers)
+    launches_lo_str = fmt_int(launches_lo)
+    launches_hi_str = fmt_int(launches_hi)
     token_time_theoretical_ms_str = fmt_time(token_time_theoretical, 'millisecond', precision=1, commas=False)
     realized_tpot_ms_str = fmt_time(realized_tpot, ms, precision=2, commas=False)
     decode_intervals_str = fmt_count(decode_intervals, commas=False, label="interval")
@@ -5734,7 +5744,7 @@ class LlmServingCalc:
     request_rate_str = fmt_rate(request_rate_value, 'requests/s', precision=0, commas=False)
 ```
 
-Dividing the `{python} LlmServingCalc.model_weight_gb_str` weight tensor by the `{python} LlmCaseStudyH100BwRecap.h100_bw_tb_per_s_str` bandwidth yields the theoretical floor: $\DecodeTokenTimeFloor\approx$ `{python} LlmServingCalc.token_time_theoretical_ms_str`. The modeled TPOT of `{python} LlmServingCalc.realized_tpot_ms_str` adds streaming of the request's 16-bit KV cache across the same HBM bus and assumes that the serving engine captures the decode step into a single CUDA Graph so per-layer host launch overhead is eliminated. Without graph capture, each token would launch 8–10 discrete GPU kernels (normalization, positional encoding, projections, attention, multilayer perceptron (MLP)) in each of the model's 32 layers. At batch size one, those roughly 250–320 small kernels would add several milliseconds of CPU-GPU submission and driver overhead on top of the modeled TPOT. At the modeled TPOT, the `{python} LlmServingCalc.decode_intervals_str` between the first and last output tokens span `{python} LlmServingCalc.total_decode_s_str`. Full request time adds the prompt's TTFT once.
+Dividing the `{python} LlmServingCalc.model_weight_gb_str` weight tensor by the `{python} LlmCaseStudyH100BwRecap.h100_bw_tb_per_s_str` bandwidth yields the theoretical floor: $\DecodeTokenTimeFloor\approx$ `{python} LlmServingCalc.token_time_theoretical_ms_str`. The modeled TPOT of `{python} LlmServingCalc.realized_tpot_ms_str` adds streaming of the request's 16-bit KV cache across the same HBM bus and assumes that the serving engine captures the decode step into a single CUDA Graph so per-layer host launch overhead is eliminated. Without graph capture, each token would launch `{python} LlmServingCalc.kernels_per_layer_lo_str`–`{python} LlmServingCalc.kernels_per_layer_hi_str` discrete GPU kernels (normalization, positional encoding, projections, attention, multilayer perceptron (MLP)) in each of the model's `{python} LlmServingCalc.n_layers_str` layers. At batch size one, those `{python} LlmServingCalc.launches_lo_str`–`{python} LlmServingCalc.launches_hi_str` small kernels would add several milliseconds of CPU-GPU submission and driver overhead on top of the modeled TPOT. At the modeled TPOT, the `{python} LlmServingCalc.decode_intervals_str` between the first and last output tokens span `{python} LlmServingCalc.total_decode_s_str`. Full request time adds the prompt's TTFT once.
 
 #### Memory and throughput {#sec-model-serving-memory-throughput-63dd}
 

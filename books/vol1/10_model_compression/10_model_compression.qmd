@@ -3943,7 +3943,8 @@ Mapping an unnecessarily wide real-valued interval to the 256 discrete bins of a
 # │ How: Load vol1/10_model_compression/data/wu2020_resnet50_activation_profile.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
-from mlsysim.fmt import check, fmt
+from mlsysim import INT8_BITS
+from mlsysim.fmt import check, fmt, fmt_int
 
 class ResNetActivationProfile:
     """Digitized ResNet-50 layer1.0.conv2 post-ReLU activation histogram."""
@@ -3957,6 +3958,10 @@ class ResNetActivationProfile:
     entropy_thr = rows[0]["entropy_threshold"]
     max_thr = rows[0]["max_threshold"]
     max_bin_count = rows[-1]["count"]
+    # INT8 levels a max-calibrated range spends above each clipping threshold.
+    int8_levels = 2**INT8_BITS  # 256 codes
+    levels_above_entropy = int8_levels * (max_thr - entropy_thr) / max_thr
+    levels_above_p9999 = int8_levels * (max_thr - p9999_thr) / max_thr
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(peak_row["count"] > 1e6, "Peak bin exceeds 10^6 activations.")
@@ -3968,9 +3973,12 @@ class ResNetActivationProfile:
     p9999_thr_str = fmt(p9999_thr, precision=2, commas=False)
     entropy_thr_str = fmt(entropy_thr, precision=2, commas=False)
     max_thr_str = fmt(max_thr, precision=2, commas=False)
+    int8_levels_str = fmt_int(int8_levels, commas=False)
+    levels_above_entropy_str = fmt_int(round(levels_above_entropy), commas=False)
+    levels_above_p9999_str = fmt_int(round(levels_above_p9999), commas=False)
 ```
 
-In one ResNet-50 convolutional layer (`layer1.0.conv2` post-ReLU activations [@wu2020integer]), bin counts peak above $10^6$ near `{python} ResNetActivationProfile.peak_x_str` and drop by nearly three orders of magnitude before reaching 1.0, while a sparse tail extends to a single-activation maximum at `{python} ResNetActivationProfile.max_thr_str` (@fig-resnet-activations-histogram). Setting the range with the **max** threshold (`{python} ResNetActivationProfile.max_thr_str`) devotes roughly one third of the 256 INT8 levels to an almost empty tail, whereas the **percentile** (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`) and KL **entropy** (`{python} ResNetActivationProfile.entropy_thr_str`) thresholds clip those rare outliers so more integer bins resolve the dense bulk. Task validation must still verify that clipping the extreme tail preserves accuracy on rare inputs.
+In one ResNet-50 convolutional layer (`layer1.0.conv2` post-ReLU activations [@wu2020integer]), bin counts peak above $10^6$ near `{python} ResNetActivationProfile.peak_x_str` and drop by nearly three orders of magnitude before reaching 1.0, while a sparse tail extends to a single-activation maximum at `{python} ResNetActivationProfile.max_thr_str` (@fig-resnet-activations-histogram). Setting the range with the **max** threshold (`{python} ResNetActivationProfile.max_thr_str`) spends about `{python} ResNetActivationProfile.levels_above_entropy_str` of the `{python} ResNetActivationProfile.int8_levels_str` INT8 levels on the almost empty range above the KL-entropy threshold and about `{python} ResNetActivationProfile.levels_above_p9999_str` on the range above the percentile threshold, whereas the **percentile** (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`) and KL **entropy** (`{python} ResNetActivationProfile.entropy_thr_str`) thresholds clip those rare outliers so more integer bins resolve the dense bulk. Task validation must still verify that clipping the extreme tail preserves accuracy on rare inputs.
 
 ::: {#fig-resnet-activations-histogram data-explore="original-v1-activation-clipping" data-explore-key="vol1:fig-resnet-activations-histogram" fig-env="figure" fig-pos="htb" fig-cap="**Activation Distribution and Calibration Thresholds**: Logarithmic activation-count histogram for ResNet-50 `layer1.0.conv2` post-ReLU inputs across 100 bins. Counts peak above one million near `{python} ResNetActivationProfile.peak_x_str` and fall across six orders of magnitude to a single outlier near `{python} ResNetActivationProfile.max_thr_str`; vertical dashed lines compare the percentile (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`), KL-entropy (`{python} ResNetActivationProfile.entropy_thr_str`), and max (`{python} ResNetActivationProfile.max_thr_str`) calibration thresholds. Digitized from @wu2020integer." fig-alt="Histogram of ResNet-50 layer1.0.conv2 post-ReLU activation values from 0.0 to 2.1 on a logarithmic count vertical axis spanning 1 to 10 million. Counts peak above one million near 0.12, decay below ten thousand near 1.0, and end at isolated single-element outliers near 2.09. Three vertical dashed lines mark the 99.99 percent clipping threshold at 1.12, the KL-entropy threshold at 1.39, and the maximum threshold at 2.09."}
 

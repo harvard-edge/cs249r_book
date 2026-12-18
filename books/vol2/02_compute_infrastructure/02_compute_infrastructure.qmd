@@ -1675,22 +1675,30 @@ Within the data center tiers, HBM moves memory onto the accelerator package, buy
 # │ Show:    The H100's FP8 peak, HBM capacity, and memory bandwidth.
 # │ How:     Read Hardware.Cloud.H100 and format its registry fields.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory_capacity
 
 class MemoryBandwidthCacheRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
+    mem = Hardware.Tech.Memory  # Horowitz 45 nm SRAM reads are per 32-bit word
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
+    # SRAM-energy footnote: per-bit read energy of the 8 KB and 32 KB arrays,
+    # against the per-bit HBM2 access energy.
+    sram_8kb_pj_per_bit = mem.SRAM_8KB.energy_per_access.to(pJ).magnitude / 32
+    sram_32kb_pj_per_bit = mem.SRAM_32KB.energy_per_access.to(pJ).magnitude / 32
+    hbm2_pj_per_bit = mem.HBM2_AccessEnergy2017.energy_per_byte.to(pJ / byte).magnitude / 8
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(hbm2_pj_per_bit / sram_32kb_pj_per_bit > 10, "Footnote: HBM2 per bit costs an order of magnitude more than SRAM.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp8_tflop_per_s_str = fmt_flop_rate(h100.compute.precision_flops["fp8"], unit=TFLOP / second, precision=0, commas=True)
     h100_mem_gb_str = fmt_memory_capacity(h100.memory.capacity, unit=GiB, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    sram_8kb_pj_per_bit_str = fmt(sram_8kb_pj_per_bit, precision=2, commas=False)
+    sram_32kb_pj_per_bit_str = fmt(sram_32kb_pj_per_bit, precision=2, commas=False)
+    hbm2_pj_per_bit_str = fmt_int(round(hbm2_pj_per_bit))
 ```
 
 HBM\index{HBM!bandwidth wall} increases that data supply within the package,[^fn-hbm-memory-origin] yet even on-package memory faces a steep delivery-to-compute gap when operand reuse is low. An H100 can execute `{python} MemoryBandwidthCacheRecap.h100_fp8_tflop_per_s_str` of low-precision matrix arithmetic, but the batch-1 weight-streaming example for our `{python} InfraSetup.frontier_params_b_str` model supplies too little reuse to approach that peak. In a bandwidth-floor model its arithmetic units would use well under 1 percent of the matrix peak while the weights stream in. The limiting resource is the speed of *delivery* relative to *multiplication*. Once weights fit through sharding or compression, the serving path must still deliver the active shards at the required rate, and additional arithmetic capacity alone does not raise a binding bandwidth ceiling.
@@ -1701,7 +1709,7 @@ HBM is the bottom on-package tier of the accelerator memory hierarchy, beneath t
 ↪ The single-accelerator memory hierarchy, from registers and shared memory through HBM to host memory, is collected for reference in @sec-appdx-dam-taxonomy-memory-hierarchy.
 :::
 
-[^fn-sram-energy-efficiency]: **SRAM energy (pJ/bit)**\index{SRAM!energy efficiency}: Reading a bit from an 8--32 KB on-chip SRAM array costs roughly 0.15--0.3 pJ at the 45 nm node [@horowitz2014], while fetching a bit from HBM2 costs about 4 pJ [@oconnor2017fine]. This order-of-magnitude energy difference is the physical driver behind kernel fusion: every intermediate result kept in SRAM instead of written to HBM saves both time and significant power and thermal headroom.
+[^fn-sram-energy-efficiency]: **SRAM energy (pJ/bit)**\index{SRAM!energy efficiency}: Reading a bit from an 8--32 KB on-chip SRAM array costs roughly `{python} MemoryBandwidthCacheRecap.sram_8kb_pj_per_bit_str`--`{python} MemoryBandwidthCacheRecap.sram_32kb_pj_per_bit_str` pJ at the 45 nm node [@horowitz2014], while fetching a bit from HBM2 costs about `{python} MemoryBandwidthCacheRecap.hbm2_pj_per_bit_str` pJ [@oconnor2017fine]. This order-of-magnitude energy difference is the physical driver behind kernel fusion: every intermediate result kept in SRAM instead of written to HBM saves both time and significant power and thermal headroom.
 
 ```{python}
 #| echo: false
@@ -4553,6 +4561,12 @@ class RackPowerRackRecap:
     racks_for_cluster = cluster_gpus / rack.accelerator_count
     cluster_power = racks_for_cluster * rack.total_power
     rack_hardware_usd = rack.nodes_per_rack * node_price.to(USD).magnitude
+    # Rack cabling paragraph: one InfiniBand cable per NIC and two Ethernet
+    # management cables per node (the DGX H100 management ports, an assumption here).
+    mgmt_cables_per_node = 2
+    rack_ib_cables = rack.nodes_per_rack * rack.node.nics_per_node
+    rack_mgmt_cables = rack.nodes_per_rack * mgmt_cables_per_node
+    rack_data_cables = rack_ib_cables + rack_mgmt_cables
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(7 * kW < node_power < 11 * kW, "DGX H100 node envelope should land between 7 and 11 kW")
@@ -4577,6 +4591,10 @@ class RackPowerRackRecap:
     traditional_rack_kw_str = fmt_power(traditional_rack, unit=kilowatt, precision=0, commas=False)
     liquid_rack_kw_str = fmt_power(liquid_rack, unit=kilowatt, precision=0, commas=False)
     rack_hardware_musd_usd_str = fmt_usd(rack_hardware_usd / 1e6, precision=1, commas=False)
+    mgmt_cables_per_node_word_str = "two" if mgmt_cables_per_node == 2 else fmt(mgmt_cables_per_node, precision=0, commas=False)
+    rack_ib_cables_str = fmt(rack_ib_cables, precision=0, commas=False)
+    rack_mgmt_cables_str = fmt(rack_mgmt_cables, precision=0, commas=False)
+    rack_data_cables_str = fmt(rack_data_cables, precision=0, commas=False)
 ```
 
 ```{python}
@@ -5156,7 +5174,7 @@ DVFS also couples software optimization to the power envelope. A kernel that ach
 
 At fleet scale, DVFS also affects power planning. Average workload draw can fall below the configured limit because communication phases and incomplete occupancy leave circuitry idle, but averages do not replace sustained and transient design cases. Some operators deliberately lower accelerator power caps to fit more devices within a fixed facility budget, accepting workload-dependent throughput loss in exchange for lower per-device draw. Power capping is a form of the compute-efficiency trade-off at the operational level.
 
-The physical challenge of `{python} H100TdpWallRecap.tdp_w_str` lies in its heat flux\index{Thermal design power!heat flux}. An H100 die measures approximately `{python} H100TdpWallRecap.die_area_mm2_str` (roughly $29{\times}28$ mm). Dissipating `{python} H100TdpWallRecap.tdp_w_str` from this area produces a heat flux of approximately `{python} H100TdpWallRecap.h100_heat_flux_w_per_cm2_str`. For comparison, the surface of an electric stovetop burner at high heat produces approximately `{python} H100TdpWallRecap.stove_heat_flux_w_per_cm2_str`. An H100 die generates `{python} H100TdpWallRecap.stove_ratio_mult_str` the heat flux of a stove burner, concentrated on an area the size of a large postage stamp.
+The physical challenge of `{python} H100TdpWallRecap.tdp_w_str` lies in its heat flux\index{Thermal design power!heat flux}. An H100 die measures approximately `{python} H100TdpWallRecap.die_area_mm2_str`. Dissipating `{python} H100TdpWallRecap.tdp_w_str` from this area produces a heat flux of approximately `{python} H100TdpWallRecap.h100_heat_flux_w_per_cm2_str`. For comparison, the surface of an electric stovetop burner at high heat produces approximately `{python} H100TdpWallRecap.stove_heat_flux_w_per_cm2_str`. An H100 die generates `{python} H100TdpWallRecap.stove_ratio_mult_str` the heat flux of a stove burner, concentrated on an area the size of a large postage stamp.
 
 The B200's `{python} H100TdpWallRecap.b200_tdp_w_str` envelope spans a dual-die package. In this comparison, the average heat flux remains comparable while the package heat-removal rate increases by `{python} H100TdpWallRecap.b200_vs_h100_tdp_gain_pct_str`. Cooling must keep junction temperature\index{Cooling!junction temperature} and memory temperature within the applicable product limits under the specified inlet and load conditions. A single temperature threshold cannot stand in for those separate requirements.
 
@@ -5665,7 +5683,7 @@ Packing `{python} RackPowerRackRecap.rack_power_kw_str` of compute and thermal h
 
 The transition from traditional server form factors to ML-optimized designs is driven by the same power density challenge that motivates engineered airflow or liquid cooling. A traditional 1U server dissipates 300--500 W and requires only modest airflow for cooling. Dividing the modeled `{python} RackPowerRackRecap.rack_power_kw_str` four-node rack total by four assigns approximately `{python} RackPowerRackRecap.node_power_kw_str` per DGX H100 node including its share of allocated facility cooling (about `{python} RackPowerRackRecap.node_it_power_kw_str` of node IT and conversion load across its 8 GPUs, NVSwitches, host, networking, and power conversion), requiring either high-volume forced airflow (in air-cooled configurations) or liquid cooling plumbing (in liquid-cooled configurations). The form factor must accommodate both the compute hardware and the thermal management infrastructure, which is why ML nodes are substantially taller (8U vs. 1U) than traditional servers.
 
-Connecting those dense 8U nodes turns cable management into a nontrivial engineering challenge. Each DGX H100 node has eight InfiniBand cables (one per GPU), two Ethernet management cables, power cables, and, for liquid-cooled units, coolant hoses. A fully populated rack contains over 40 high-speed cables whose layout is governed by three strict physical constraints: airflow clearance, minimum bend radius, and electromagnetic interference. In air-cooled designs, cables must not obstruct intake or exhaust airflow, because even a localized blockage creates hot spots that trigger thermal throttling. High-speed cables simultaneously enforce a minimum bend radius (for installed fiber optic cable, typically 10--15$\times$ the outer diameter, per the manufacturer's specification [@foa2020bendradius]), below which optical fibers suffer attenuation and induce bit errors or complete link drops. Densely bundling high-speed copper cables can also induce electromagnetic crosstalk that degrades signal quality.
+Connecting those dense 8U nodes turns cable management into a nontrivial engineering challenge. Each DGX H100 node has eight InfiniBand cables (one per GPU), `{python} RackPowerRackRecap.mgmt_cables_per_node_word_str` Ethernet management cables, power cables, and, for liquid-cooled units, coolant hoses. A fully populated four-node rack therefore carries `{python} RackPowerRackRecap.rack_data_cables_str` network cables (`{python} RackPowerRackRecap.rack_ib_cables_str` InfiniBand and `{python} RackPowerRackRecap.rack_mgmt_cables_str` management) before any power cord or coolant hose, and their layout is governed by three strict physical constraints: airflow clearance, minimum bend radius, and electromagnetic interference. In air-cooled designs, cables must not obstruct intake or exhaust airflow, because even a localized blockage creates hot spots that trigger thermal throttling. High-speed cables simultaneously enforce a minimum bend radius (for installed fiber optic cable, typically 10--15$\times$ the outer diameter, per the manufacturer's specification [@foa2020bendradius]), below which optical fibers suffer attenuation and induce bit errors or complete link drops. Densely bundling high-speed copper cables can also induce electromagnetic crosstalk that degrades signal quality.
 
 Those physical routing tolerances carry directly into deployment schedules. In large installations, the cable plant alone can take weeks to install and test, and cable routing errors are one of the most common causes of post-installation debugging delays. Commissioning and burn-in\index{Commissioning!burn-in and validation}, covering cable validation, firmware qualification, sustained thermal soak, and collective-communication stress runs, are therefore a required phase of the build rather than schedule slack, because compressing acceptance testing turns installation defects into production failures that idle the full fleet.
 
