@@ -33,6 +33,14 @@ from ...core.modules import get_module_name, student_notebook_path
 logger = logging.getLogger(__name__)
 
 
+def _file_state(path: Path):
+    """(mtime, bytes) of a file, or None if it doesn't exist: equal states mean it wasn't written."""
+    try:
+        return path.stat().st_mtime_ns, path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 class DevExportCommand(BaseCommand):
     """Developer export command: rebuild curriculum from src/ files."""
 
@@ -225,8 +233,14 @@ class DevExportCommand(BaseCommand):
             for module_name in converted:
                 nb_file = student_notebook_path(Path.cwd(), module_name)
                 try:
+                    target = export_file_path(self._get_export_target(Path("src") / module_name))
+                    before = _file_state(target)
                     nb_export(nb_file, lib_path=lib_path)
-                    exported_files.append(export_file_path(self._get_export_target(Path("src") / module_name)))
+                    # nbdev returns normally when it exports nothing, which
+                    # would leave the earlier (stale) file passing for this run's.
+                    if _file_state(target) in (None, before):
+                        raise RuntimeError(f"nbdev wrote nothing to {target}")
+                    exported_files.append(target)
                 except Exception as e:
                     console.print(f"[yellow]⚠️ Skipped {nb_file.name}: {e}[/yellow]")
                     failed.append(module_name)

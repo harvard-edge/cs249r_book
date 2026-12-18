@@ -1007,8 +1007,12 @@ _INVALID, _NO_CODE = "not a valid notebook", "has no code in it"
     ('{"cells": []}', _NO_CODE),
     (('{"cells": [{"cell_type": "markdown", "source": "notes"}, '
       '{"cell_type": "code", "source": ["  ", "\\n"]}]}'), _NO_CODE),
+    ('{"cells": [{"cell_type": "code", "source": "# my notes\\n# x = 1"}]}', _NO_CODE),
+    (('{"cells": [{"cell_type": "code", "source": "#| default_exp core.tensor"}, '
+      '{"cell_type": "code", "source": "%matplotlib inline\\n!pip list"}]}'), _NO_CODE),
 ], ids=["no-cells", "cells-null", "null-cell", "no-source", "non-text-source", "not-an-object",
-        "unknown-cell-type", "lone-surrogate", "empty", "blank-code"])
+        "unknown-cell-type", "lone-surrogate", "empty", "blank-code", "comments-only",
+        "directives-and-magics-only"])
 def test_m21_both_skip_flags_with_a_damaged_notebook_are_refused(completed, content, refusal):
     """A file that is not a notebook, or a notebook with no code, is neither certified nor a crash."""
     _started_again(completed)

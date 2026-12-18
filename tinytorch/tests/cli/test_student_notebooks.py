@@ -273,6 +273,15 @@ def _note_in_notebook_metadata(notebook: dict) -> None:
     notebook["metadata"]["my_notes"] = {"strides": "why is .T free?"}
 
 
+def _answer_in_a_text_widget(notebook: dict) -> None:
+    """Same source: the answer is only in the saved state of an ipywidgets Textarea."""
+    notebook["metadata"]["widgets"] = {"application/vnd.jupyter.widget-state+json": {
+        "version_major": 2, "version_minor": 0,
+        "state": {"5f1c": {"model_name": "TextareaModel", "model_module": "@jupyter-widgets/controls",
+                           "model_module_version": "2.0.0",
+                           "state": {"value": "The copy costs O(n) memory."}}}}}
+
+
 def _only_run_it(notebook: dict) -> None:
     """What running and viewing the notebook changes, and nothing a student wrote."""
     notebook["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
@@ -285,8 +294,8 @@ def _only_run_it(notebook: dict) -> None:
 @requires_jupytext_cli
 @pytest.mark.parametrize("edit, kept", [
     (_answer_in_markdown, True), (_tag_a_cell, True), (_note_in_notebook_metadata, True),
-    (_only_run_it, False),
-], ids=["markdown-answer", "cell-tag", "notebook-metadata", "only-run"])
+    (_answer_in_a_text_widget, True), (_only_run_it, False),
+], ids=["markdown-answer", "cell-tag", "notebook-metadata", "widget-answer", "only-run"])
 def test_conversion_keeps_the_backup_of_anything_the_student_wrote(tmp_path, edit, kept):
     """Same code, but the student wrote something: that backup must stay. A notebook
     that was only run (outputs, timing, kernel) leaves no backup behind."""

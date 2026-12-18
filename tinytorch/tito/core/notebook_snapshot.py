@@ -12,6 +12,7 @@ them, not the code that is tested and exported. Line endings are normalized
 so a Windows re-save is not an edit.
 """
 
+import ast
 import hashlib
 import json
 import re
@@ -41,10 +42,11 @@ def _is_export_cell(source: str) -> bool:
 _CELL_TYPES = ("code", "markdown", "raw")  # every cell type nbformat 4 defines
 
 # Metadata Jupyter writes on its own as cells run and the page is viewed: run
-# timing, scroll and collapse state, widget state, and the kernel last used.
-# Everything else in metadata (tags, nbgrader fields, a student's own notes)
-# is authored, so a change to it keeps the backup.
-_TRANSIENT_NOTEBOOK_METADATA = ("kernelspec", "language_info", "widgets")
+# timing, scroll and collapse state, and the kernel last used. Everything else
+# in metadata (tags, nbgrader fields, a student's own notes, saved widget state,
+# which can hold an answer typed into a text box) counts as authored, so a
+# change to it keeps the backup.
+_TRANSIENT_NOTEBOOK_METADATA = ("kernelspec", "language_info")
 _TRANSIENT_CELL_METADATA = ("execution", "ExecuteTime", "collapsed", "scrolled")
 
 
@@ -79,6 +81,18 @@ def _authored_metadata(metadata, transient: tuple) -> object:
     if not isinstance(metadata, dict):
         return metadata
     return {key: value for key, value in metadata.items() if key not in transient}
+
+
+def _runs_code(source: str) -> bool:
+    """True if the cell holds at least one Python statement, not only comments,
+    #| directives or IPython magics (% and ! lines). Code that doesn't parse
+    counts: the syntax check is what reports it."""
+    python = "\n".join(line for line in source.splitlines()
+                       if not line.lstrip().startswith(("#|", "%", "!")))
+    try:
+        return bool(ast.parse(python).body)
+    except (SyntaxError, ValueError):  # ValueError: a null byte in the source
+        return True
 
 
 def _code_cells_fingerprint(notebook: dict, include: Callable[[str], bool]) -> str:
@@ -143,8 +157,8 @@ class NotebookSnapshot:
 
     @property
     def has_code(self) -> bool:
-        """True if some code cell has more than whitespace in it."""
-        return any(cell["cell_type"] == "code" and cell_source(cell).strip()
+        """True if some code cell has a Python statement in it (see _runs_code)."""
+        return any(cell["cell_type"] == "code" and _runs_code(cell_source(cell))
                    for cell in self.notebook["cells"])
 
     @property
