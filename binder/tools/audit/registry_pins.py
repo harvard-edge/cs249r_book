@@ -306,6 +306,12 @@ def check(pins: list[dict]) -> list[str]:
     for pin in pins:
         pid = pin.get("id", "?")
         rel = pin["file"]
+        # A non-canonical spelling ("./staffml/...") would dodge the track-file
+        # owner rule, so only canonical repo-relative paths are accepted
+        # (2026-12-18, Codex gate 15).
+        if rel != os.path.normpath(rel) or os.path.isabs(rel) or rel.startswith(".."):
+            failures.append(f"{rel}: [{pid}] file must be a canonical repo-relative path ({os.path.normpath(rel)!r})")
+            continue
         if rel not in texts:
             path = REPO_ROOT / rel
             texts[rel] = path.read_text(encoding="utf-8") if path.exists() else ""

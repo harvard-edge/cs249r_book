@@ -116,3 +116,12 @@ def test_quote_moved_to_another_record_fails():
 def test_track_pin_without_record_fails_and_other_json_is_exempt():
     assert "need record" in _problem(ROWS, record=None, field=None)
     assert _problem(ROWS, record=None, field=None, file="books/vol1/x/x_quizzes.json") is None
+
+
+def test_non_canonical_track_path_is_rejected(monkeypatch):
+    """'./staffml/...' must not dodge the record/field rule (Codex gate 15)."""
+    monkeypatch.setattr(rp, "_base_namespace", lambda: {})
+    for alias in ("./" + TRACK, "staffml/app/src/data/../data/tracks/edge.json"):
+        failures = rp.check([{**PIN, "file": alias, "record": None, "field": None, "id": "x",
+                              "expr": "0.208", "value": "0.208"}])
+        assert failures and "canonical" in failures[0]
