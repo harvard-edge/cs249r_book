@@ -74,6 +74,10 @@ def test_json_escape_decodes_like_the_literal_character():
     ("twenty-three people", 23), ("sixteen FP32 values", 16), ("fifteen nodes", 15),
     ("the roughly ninefold gap", 9), ("falls threefold", 3), ("half the power draw", 0.5),
     ("nearly a third of", 1 / 3), ("one quarter as much", 0.25), ("two thirds of", 2 / 3),
+    ("about a fifth of the power", 0.2), ("roughly an eighth as many", 0.125),
+    ("holds one-eighth of the state", 0.125), ("a twentieth of the requests", 0.05),
+    ("by roughly four-fifths", 0.8), ("under a tenth as much", 0.1), ("a dozen full requests", 12),
+    ("more than quadrupled", 4), ("roughly doubling every year", 2), ("the remaining quarter", 0.25),
 ])
 def test_spelled_words_name_their_value(words, value):
     assert rp._spelled_number(words) == value

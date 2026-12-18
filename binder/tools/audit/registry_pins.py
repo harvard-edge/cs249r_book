@@ -146,13 +146,32 @@ def _cardinal_words() -> dict[str, float]:
 
 
 _CARDINALS = _cardinal_words()
+_ORDINALS = {3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth",
+             10: "tenth", 12: "twelfth", 16: "sixteenth", 20: "twentieth", 100: "hundredth"}
+
+
+def _fraction_words() -> dict[str, float]:
+    """Unit and simple fractions as the book writes them: "a fifth", "an eighth",
+    "one-eighth", "four-fifths" (2026-12-18, final re-sweep second pass)."""
+    words: dict[str, float] = {}
+    for d, name in _ORDINALS.items():
+        article = "an" if name[0] in "aeiou" else "a"
+        for lead in (f"{article} {name}", f"one {name}", f"one-{name}"):
+            words[lead] = 1 / d
+        for n in range(2, min(d, 10)):
+            for sep in (" ", "-"):
+                words[f"{_UNITS[n]}{sep}{name}s"] = n / d
+    return words
 _NUMBER_WORDS = {
     **_CARDINALS,
     **{f"{w}fold": v for w, v in _CARDINALS.items() if v >= 2 and "-" not in w},
     "hundredfold": 100, "a hundred": 100, "one hundred": 100, "a thousand": 1000,
     "two and a half": 2.5, "twice": 2, "doubles": 2, "triples": 3, "quadruples": 4,
     "half": 0.5, "one half": 0.5, "a third": 1 / 3, "one third": 1 / 3, "two thirds": 2 / 3,
-    "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75,
+    "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75, "quarter": 0.25,
+    "a dozen": 12, "doubling": 2, "doubled": 2, "tripling": 3, "tripled": 3,
+    "quadruple": 4, "quadrupling": 4, "quadrupled": 4,
+    **_fraction_words(),
 }
 
 
