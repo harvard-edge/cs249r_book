@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import clsx from "clsx";
-import { HARDWARE_SPECS, INTERCONNECTS, FORMULAS, MODEL_CONFIGS } from "@/lib/hardware";
+import { HARDWARE_SPECS, INTERCONNECTS, FORMULAS, MODEL_CONFIGS, intraNodeLinkFor } from "@/lib/hardware";
 import { GITHUB_REPO_URL } from "@/lib/env";
 
 // AllReduce crosses the interconnect, not the GPU's own HBM. Node size and
-// link choice follow the simulator's convention (8 GPUs/node, NVLink within
-// a node, InfiniBand between nodes).
+// link choice follow the simulator's convention (8 GPUs/node, the selected
+// device's own NVLink within a node, InfiniBand between nodes). A device
+// whose intra-node link MLSysIM does not record gets no AllReduce estimate
+// rather than a borrowed link (final audit 2026-12-18).
 //
 // Deliberately simpler than lib/simulator.ts, which also applies a
 // hierarchical-AllReduce bandwidth multiplier (an intra-node reduce shrinks
@@ -17,7 +19,6 @@ import { GITHUB_REPO_URL } from "@/lib/env";
 // for the same multi-node config -- an upper bound, not a contradiction.
 const GPUS_PER_NODE = 8;
 // bandwidth_gbs is the one-way rate, which is what each rank's ring transfer sees.
-const INTRA_NODE_LINK = INTERCONNECTS.find(i => i.name === 'NVLink H100')!;
 const INTER_NODE_LINK = INTERCONNECTS.find(i => i.name === 'InfiniBand NDR')!;
 
 // KV-cache defaults come from the 70B reference model in MLSysIM. Its
@@ -82,7 +83,14 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
       }
       case 'allreduce': {
         const gradSize = FORMULAS.model_memory_gb(p, bpp);
-        const link = g > GPUS_PER_NODE ? INTER_NODE_LINK : INTRA_NODE_LINK;
+        const intraLink = intraNodeLinkFor(hw);
+        if (!intraLink) {
+          return {
+            result: 'not modeled',
+            detail: `MLSysIM records no NVLink-class node link for ${hw.name}, so this estimate would borrow another device's interconnect`,
+          };
+        }
+        const link = g > GPUS_PER_NODE ? INTER_NODE_LINK : intraLink;
         const time = FORMULAS.allreduce_time_ms(gradSize, link.bandwidth_gbs, g);
         return {
           result: `${time.toFixed(1)} ms`,

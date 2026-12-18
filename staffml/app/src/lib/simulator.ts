@@ -37,7 +37,8 @@ export interface SimResult {
   allreduceTimeMs: number;
   commOverheadPct: number;
   // Pipeline
-  pipelineBubblePct: number;
+  pipelineBubblePct: number; // idle share of pipeline elapsed time
+  bubbleTimeMs: number; // elapsed time the bubble adds to an iteration
   // Throughput
   iterTimeMs: number;
   tokensPerSec: number;
@@ -63,15 +64,17 @@ export function simulate(config: SimConfig): SimResult {
   const numNodes = Math.ceil(numGpus / gpusPerNode);
   const tpCrossesNodes = tpDegree > gpusPerNode;
 
-  // Memory: model weights (precision bytes/param) + optimizer states
-  // (12 bytes/param for mixed-precision Adam: fp32 master copy + momentum +
-  // variance) + activation memory (approximate selective-recompute formula
-  // 10 * L * B * S * H). The inline comment previously said "14 bytes/param,"
-  // which matched neither the code nor the standard Adam breakdown.
+  // Memory: model weights (precision bytes/param) + gradients (same width,
+  // resident until the optimizer step) + optimizer states (12 bytes/param for
+  // mixed-precision Adam: fp32 master copy + momentum + variance) + activation
+  // memory (approximate selective-recompute formula 10 * L * B * S * H). This
+  // is MLSysIM's 16 bytes/param mixed-precision accounting; gradients were
+  // omitted before the 2026-12-18 audit, which let a 70.9 GB config "fit" 68.7 GB.
   const modelMemoryGb = FORMULAS.model_memory_gb(model.params_b, precision);
+  const gradientMemoryGb = FORMULAS.model_memory_gb(model.params_b, precision);
   const optimizerMemoryGb = FORMULAS.model_memory_gb(model.params_b, 12); // 12 bytes for Adam states (fp32 master + momentum + variance)
   const activationMemoryGb = (10 * model.layers * (batchSize / dpDegree) * seqLen * model.hidden_dim) / (tpDegree * 1e9);
-  const totalMemoryPerGpu = (modelMemoryGb + optimizerMemoryGb) / (tpDegree * ppDegree) + activationMemoryGb;
+  const totalMemoryPerGpu = (modelMemoryGb + gradientMemoryGb + optimizerMemoryGb) / (tpDegree * ppDegree) + activationMemoryGb;
   const memoryPerGpu = totalMemoryPerGpu;
   // Compare in decimal GB: memory_gb carries the vendor's GiB label, so use the
   // exact byte count.
@@ -84,7 +87,9 @@ export function simulate(config: SimConfig): SimResult {
   const computeTimeMs = FORMULAS.compute_time_ms(flopsPerIter, hardware.compute_tflops, numGpus, mfu);
 
   // Communication — AllReduce for data parallelism
-  const gradientSizeGb = FORMULAS.model_memory_gb(model.params_b, precision) / tpDegree;
+  // Each data-parallel rank reduces only its own shard: tensor and pipeline
+  // parallelism split the gradients TP x PP ways.
+  const gradientSizeGb = FORMULAS.model_memory_gb(model.params_b, precision) / (tpDegree * ppDegree);
   // Hierarchical AllReduce: bottleneck is the inter-node link, but an intra-node
   // reduce shrinks the message by gpusPerNode before it crosses the network —
   // modeled here as a bandwidth multiplier. When TP > 1 the intra-node links are
@@ -112,7 +117,10 @@ export function simulate(config: SimConfig): SimResult {
 
   // Total iteration time (with partial compute-comm overlap: ~30% overlap for well-optimized systems)
   const overlapFactor = 0.7; // 30% of AllReduce overlaps with backward compute
-  const bubbleOverhead = computeTimeMs * (pipelineBubblePct / 100);
+  // The bubble is a share b of pipeline elapsed time, so useful compute is the
+  // other (1 - b): the idle time it adds is compute * b / (1 - b).
+  const bubbleFraction = pipelineBubblePct / 100;
+  const bubbleOverhead = computeTimeMs * bubbleFraction / (1 - bubbleFraction);
   const overlappedCommMs = allreduceTimeMs * overlapFactor;
   const iterTimeMs = computeTimeMs + overlappedCommMs + bubbleOverhead;
   // Communication overhead as a fraction of iteration time. Use the NON-overlapped
@@ -153,7 +161,7 @@ export function simulate(config: SimConfig): SimResult {
     modelMemoryGb, memoryPerGpu, usableMemoryGb, fitsInMemory, tpCrossesNodes,
     flopsPerIter, computeTimeMs,
     dpDegree, gradientSizeGb, allreduceTimeMs, commOverheadPct,
-    pipelineBubblePct,
+    pipelineBubblePct, bubbleTimeMs: bubbleOverhead,
     iterTimeMs, tokensPerSec, mfuEffective,
     clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,

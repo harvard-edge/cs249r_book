@@ -189,7 +189,7 @@ export default function SimulatorPage() {
                 {result.pipelineBubblePct > 0 && (
                   <div
                     className="bg-accentRed/40 flex items-center justify-center text-[10px] font-mono text-textPrimary"
-                    style={{ width: `${Math.max(5, result.pipelineBubblePct * result.computeTimeMs / result.iterTimeMs * 100)}%` }}
+                    style={{ width: `${Math.max(5, (result.bubbleTimeMs / result.iterTimeMs) * 100)}%` }}
                     title={`Pipeline bubble: ${result.pipelineBubblePct.toFixed(1)}%`}
                   >
                     Bubble
@@ -197,8 +197,8 @@ export default function SimulatorPage() {
                 )}
               </div>
               <div className="text-xs font-mono text-textTertiary">
-                Total: {result.iterTimeMs.toFixed(1)} ms/iter | Compute: {result.computeTimeMs.toFixed(1)} ms | Comm: {result.allreduceTimeMs.toFixed(1)} ms
-                {result.pipelineBubblePct > 0 && ` | Bubble: ${result.pipelineBubblePct.toFixed(1)}%`}
+                Total: {result.iterTimeMs.toFixed(1)} ms/iter | Compute: {result.computeTimeMs.toFixed(1)} ms | Comm: {result.allreduceTimeMs.toFixed(1)} ms raw, {(result.commOverheadPct * result.iterTimeMs / 100).toFixed(1)} ms exposed
+                {result.pipelineBubblePct > 0 && ` | Bubble: ${result.bubbleTimeMs.toFixed(1)} ms (${result.pipelineBubblePct.toFixed(1)}% of pipeline time)`}
               </div>
             </div>
 

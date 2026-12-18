@@ -1,0 +1,53 @@
+import { describe, expect, test } from "vitest";
+import { HARDWARE_SPECS, INTERCONNECTS, MODEL_CONFIGS, intraNodeLinkFor } from "../hardware";
+import { simulate, SimConfig, USABLE_MEMORY_FRACTION } from "../simulator";
+
+// Regression cases from the 2026-12-18 final audit. Expected values are
+// rebuilt here from the configuration by plain arithmetic, not read back
+// from simulate().
+const h100 = HARDWARE_SPECS.find(h => h.name === "NVIDIA H100 SXM")!;
+const llama7b = MODEL_CONFIGS.find(m => m.name === "Llama-2-7B")!;
+
+function config(over: Partial<SimConfig>): SimConfig {
+  return {
+    model: llama7b,
+    hardware: h100,
+    numGpus: 8,
+    gpusPerNode: 8,
+    intraConnect: intraNodeLinkFor(h100)!,
+    interConnect: INTERCONNECTS.find(i => i.name === "InfiniBand NDR")!,
+    batchSize: 64,
+    seqLen: 4096,
+    precision: 2,
+    mfu: 0.4,
+    tpDegree: 1,
+    ppDegree: 1,
+    ...over,
+  };
+}
+
+describe("simulate: training memory counts resident gradients", () => {
+  test("Llama-2-7B, 8 x H100, TP 4: weights + gradients + Adam no longer fit", () => {
+    const r = simulate(config({ tpDegree: 4 }));
+    const dp = 8 / 4;
+    const statesGb = (7 * (2 + 2 + 12)) / 4; // 16 bytes/param over TP x PP = 4
+    const activationGb = (10 * 32 * (64 / dp) * 4096 * 4096) / (4 * 1e9);
+    expect(r.memoryPerGpu).toBeCloseTo(statesGb + activationGb, 9);
+    expect(r.usableMemoryGb).toBeCloseTo((h100.memory_bytes / 1e9) * USABLE_MEMORY_FRACTION, 9);
+    expect(r.fitsInMemory).toBe(false);
+  });
+});
+
+describe("simulate: pipeline parallelism", () => {
+  const r = simulate(config({ numGpus: 64, tpDegree: 2, ppDegree: 2, seqLen: 512 }));
+
+  test("each data-parallel rank reduces only its TP x PP gradient shard", () => {
+    expect(r.gradientSizeGb).toBeCloseTo((7 * 2) / (2 * 2), 12);
+  });
+
+  test("the bubble is its stated share of pipeline elapsed time", () => {
+    // DP 16, 2 microbatches, 2 stages: bubble = 1 / (2 + 2 - 1) of pipeline time.
+    expect(r.pipelineBubblePct).toBeCloseTo(100 / 3, 9);
+    expect(r.bubbleTimeMs / (r.computeTimeMs + r.bubbleTimeMs)).toBeCloseTo(1 / 3, 12);
+  });
+});

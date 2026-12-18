@@ -132,11 +132,15 @@ def build() -> dict:
         if is_ops != (unit == "INT8"):
             sys.exit(f"{ref}: {precision} is {rate.units}, which does not match the {unit} label")
         tera = rate.to("TOPS" if is_ops else "TFLOPs/s").magnitude
+        # INT8 roof for plotting INT8 workloads: only a rate registered for
+        # INT8 (strict lookup), never a proxy (final audit 2026-12-18).
+        int8 = hw.peak_for_precision("int8", strict=True)
         hardware.append({
             "name": name,
             "tier": tier,
             "compute_tflops": num(tera),
             "compute_unit": unit,
+            "int8_tops": num(int8.to("TOPS").magnitude) if int8 is not None else None,
             "bandwidth_tbs": num(hw.memory.bandwidth.to("TB/s").magnitude),
             # Vendors quote HBM/LPDDR capacity in binary units ("80 GB" is
             # 80 GiB), so this field carries the GiB value under the GB label.
