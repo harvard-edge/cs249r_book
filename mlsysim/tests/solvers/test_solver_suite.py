@@ -1933,6 +1933,18 @@ class TestWeightStreamingModel:
                 Models.Language.Llama3_8B, device, seq_len=128, compute_precision="fp16"
             )
 
+    @pytest.mark.parametrize("rate", ["1e-320 TFLOPs/s", "1e308 TFLOPs/s"])
+    def test_extreme_finite_rate_is_refused(self, rate):
+        """Finite but extreme rates overflow the model; it raises (Codex second re-audit F11)."""
+        from mlsysim.hardware.types import ComputeCore  # noqa: PLC0415
+        device = Hardware.Cloud.Cerebras_CS3.model_copy(
+            update={"compute": ComputeCore(peak_precision="fp16", peak_flops=rate)}
+        )
+        with pytest.raises(ValueError, match="overflows"):
+            WeightStreamingModel().solve(
+                Models.Language.Llama3_8B, device, seq_len=128, compute_precision="fp16"
+            )
+
     def test_bottleneck_is_valid_string(self):
         """Bottleneck must be one of the two known regimes."""
         solver = WeightStreamingModel()

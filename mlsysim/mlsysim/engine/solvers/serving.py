@@ -1175,6 +1175,15 @@ class WeightStreamingModel(ForwardModel):
 
         # 3. Linear-work crossover in requests per batch, before attention and dispatch.
         optimal_batch = (layer_injection_time * peak_flops * efficiency) / linear_work_per_request
+        # A finite but extreme rate (1e-320 or 1e308 TFLOP/s) still overflows
+        # these in float arithmetic; refuse it rather than report inf or crash
+        # (2026-12-18, Codex second re-audit F11).
+        derived = (layer_compute_time.m_as("ms"), optimal_batch.to_base_units().magnitude)
+        if not all(math.isfinite(v) for v in derived):
+            raise ValueError(
+                f"{hardware.name}'s compute rate {peak_flops:~P} overflows the weight-streaming model; "
+                "use a physically plausible rate"
+            )
         optimal_batch_int = max(1, int(optimal_batch.to_base_units().magnitude))
 
         # Short-circuit: if infeasible (SRAM overflow), report zero throughput
