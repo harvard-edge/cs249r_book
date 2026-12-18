@@ -17,6 +17,8 @@ records where such a number appears and how to recompute it:
       anchor: answer               # optional (quiz JSON): the quote must open the answer
       question_sha1: "4f1c..."     # ...of this question (question_fingerprint of its full text)
       spelled: "eight times"       # optional: the number is written in words
+      record: edge-roofline-...    # JSON record files: the "id" of the record that owns
+      field: details.napkin_math   # ...the quote, and the dotted field it sits in
 
 ``--check`` fails a pin when
   * the expression no longer rounds to the displayed value: the source changed,
@@ -48,6 +50,12 @@ between questions, or editing a premise in the question, fails; digit grouping (
 (memory-bound vs compute-bound) is put inside the quote, and its expression
 returns NaN when the registry no longer supports the inequality. Still unseen:
 a wrong number added to a sentence that no pin quotes.
+
+Fourth pass 2026-12-18 (Codex gate 14): a pin on a JSON array of records
+(the StaffML track files) names its ``record`` id and dotted ``field``, and
+fails unless the quote sits in that field of that record, so swapping text
+between records or between fields of one record fails. Pins on track files
+must carry both keys.
 """
 
 from __future__ import annotations
@@ -231,6 +239,35 @@ def _answer_owner_problem(text: str, pin: dict) -> str | None:
     return None
 
 
+RECORD_FILES_RE = re.compile(r"^staffml/app/src/data/tracks/[^/]+\.json$")
+
+
+def _record_owner_problem(text: str, pin: dict) -> str | None:
+    """Check that the quote sits in the named field of the named record (JSON record arrays)."""
+    import json
+
+    record, field = pin.get("record"), pin.get("field")
+    if not (record and field):
+        if RECORD_FILES_RE.match(pin["file"]):
+            return "pins on track files need record: and field: (the owning record id and dotted field)"
+        return None
+    try:
+        rows = json.loads(text)
+    except ValueError as err:
+        return f"record file does not parse: {err}"
+    owners = [r for r in rows if isinstance(r, dict) and r.get("id") == record] if isinstance(rows, list) else []
+    if len(owners) != 1:
+        return f"record {record!r} not found exactly once"
+    value = owners[0]
+    for key in field.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    if not isinstance(value, str):
+        return f"record {record!r} has no text field {field!r}"
+    if _json_unescape(pin["quote"]) not in value:
+        return f"quote is not in {record}.{field}"
+    return None
+
+
 def _json_unescape(quote: str) -> str:
     """The quote as text, undoing JSON escapes (the quote is matched against raw file bytes)."""
     import json
@@ -295,6 +332,10 @@ def check(pins: list[dict]) -> list[str]:
             if problem:
                 failures.append(f"{rel}: [{pid}] {problem}")
                 continue
+        problem = _record_owner_problem(texts[rel], pin) if rel.endswith(".json") else None
+        if problem:
+            failures.append(f"{rel}: [{pid}] {problem}")
+            continue
         if not _value_in_quote(pin):
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")

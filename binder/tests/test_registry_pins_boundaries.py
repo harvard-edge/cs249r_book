@@ -77,3 +77,42 @@ def test_spelled_words_name_their_value(words, value):
 
 def test_fourfold_is_not_read_as_unrelated_text():
     assert rp._spelled_number("a foursome") is None
+
+
+# 2026-12-18 (Codex gate 14): swapping a track record's napkin math and common
+# mistake, or moving a quote to another record, left every global-quote pin green.
+TRACK = "staffml/app/src/data/tracks/edge.json"
+ROWS = [
+    {"id": "a", "scenario": "s", "details": {"napkin_math": "Memory floor: 0.208ms", "common_mistake": "m"}},
+    {"id": "b", "scenario": "t", "details": {"napkin_math": "n", "common_mistake": "c"}},
+]
+PIN = {"file": TRACK, "quote": "Memory floor: 0.208ms", "record": "a", "field": "details.napkin_math"}
+
+
+def _problem(rows, **pin):
+    import json
+    return rp._record_owner_problem(json.dumps(rows), {**PIN, **pin})
+
+
+def test_quote_in_its_record_and_field_passes():
+    assert _problem(ROWS) is None
+
+
+def test_quote_swapped_into_another_field_fails():
+    import copy
+    rows = copy.deepcopy(ROWS)
+    d = rows[0]["details"]
+    d["napkin_math"], d["common_mistake"] = d["common_mistake"], d["napkin_math"]
+    assert "not in a.details.napkin_math" in _problem(rows)
+
+
+def test_quote_moved_to_another_record_fails():
+    import copy
+    rows = copy.deepcopy(ROWS)
+    rows[0]["details"]["napkin_math"], rows[1]["details"]["napkin_math"] = "n", "Memory floor: 0.208ms"
+    assert _problem(rows) is not None
+
+
+def test_track_pin_without_record_fails_and_other_json_is_exempt():
+    assert "need record" in _problem(ROWS, record=None, field=None)
+    assert _problem(ROWS, record=None, field=None, file="books/vol1/x/x_quizzes.json") is None
