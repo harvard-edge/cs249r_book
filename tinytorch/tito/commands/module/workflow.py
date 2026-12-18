@@ -11,6 +11,7 @@ import ast
 import re
 import os
 import subprocess
+from ...core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -100,10 +101,14 @@ def _export_record_path(project_root: Path) -> Path:
 
 
 def load_export_records(project_root: Path) -> dict:
-    import json
-    try:
-        data = json.loads(_export_record_path(project_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    from ...core.safe_io import read_json, warn_once
+    path = _export_record_path(project_root)
+    data, problem = read_json(path)
+    if problem:
+        warn_once(
+            f"exports:{path}",
+            f"{problem}, so every module will look un-exported until you run "
+            "`tito module complete` again. A copy of the damaged file is kept on the next save.")
         return {}
     modules = data.get("modules") if isinstance(data, dict) else None
     return modules if isinstance(modules, dict) else {}
@@ -113,23 +118,30 @@ def record_module_export(project_root: Path, module_name: str) -> None:
     """Remember the fingerprint of the notebook that was just exported."""
     import json
     from datetime import datetime
+    from ...core.safe_io import atomic_write_json, locked, set_aside_unreadable
     number = module_name.split("_", 1)[0]
     notebook = student_notebook_path(project_root, module_name)
     fingerprint = notebook_export_fingerprint(notebook)
     if fingerprint is None:
         return
-    records = load_export_records(project_root)
-    records[number] = {
-        "module": module_name,
-        # POSIX form, so the record reads the same on every OS (Windows CI
-        # caught backslashes, 2026-09-30).
-        "notebook": notebook.relative_to(project_root).as_posix(),
-        "sha256": fingerprint,
-        "exported_at": datetime.now().isoformat(),
-    }
     path = _export_record_path(project_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"modules": records}, indent=2), encoding="utf-8")
+    try:
+        # Lock the read-modify-write so two tito processes exporting at once
+        # cannot each write back a record that lacks the other's module.
+        with locked(path):
+            records = load_export_records(project_root)
+            records[number] = {
+                "module": module_name,
+                # POSIX form, so the record reads the same on every OS (Windows CI
+                # caught backslashes, 2026-09-30).
+                "notebook": notebook.relative_to(project_root).as_posix(),
+                "sha256": fingerprint,
+                "exported_at": datetime.now().isoformat(),
+            }
+            set_aside_unreadable(path)  # keep a damaged record; raises if it can't
+            atomic_write_json(path, {"modules": records})
+    except OSError as e:
+        print(f"tito: could not save the export record: {e}", file=sys.stderr)
 
 
 def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[str]]:
@@ -1299,7 +1311,8 @@ class ModuleWorkflowCommand(BaseCommand):
             verdict_file = Path(verdict_dir) / "verdict.json"
             cmd = [sys.executable, notebook_runner.__file__,
                    str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
-            # Bound notebook execution just as the standalone module-test command did.
+            # Student code can loop forever, so this is bounded by the same
+            # configurable TEST budget as the integration tests below.
             try:
                 result = subprocess.run(
                     cmd,
@@ -1310,10 +1323,11 @@ class ModuleWorkflowCommand(BaseCommand):
                     errors="replace",
                     cwd=project_root,
                     env=env,
-                    timeout=300,
+                    timeout=timeouts.TEST,
                 )
             except subprocess.TimeoutExpired:
-                error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
+                error = (f"Notebook tests did not finish within {timeouts.TEST}s and were stopped. "
+                         "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
                 if verbose:
                     self.console.print(f"[red]❌ {error}[/red]")
                 return {'passed': 0, 'failed': 1,
@@ -1375,25 +1389,33 @@ class ModuleWorkflowCommand(BaseCommand):
         if module_num.isdigit():
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_num))
 
-        # Run pytest with verbose output
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                *[str(f) for f in integration_test_targets],
-                "-v",
-                "--tb=short",
-                "-o",
-                "addopts=",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=project_root,
-            env=env,
-        )
+        # Run pytest with verbose output. A student's own code can loop forever,
+        # so this is bounded instead of freezing `tito module complete`.
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    *[str(f) for f in integration_test_targets],
+                    "-v",
+                    "--tb=short",
+                    "-o",
+                    "addopts=",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=project_root,
+                env=env,
+                timeout=timeouts.TEST,
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(
+                [], 124, "",
+                f"Tests did not finish within {timeouts.TEST}s and were stopped. "
+                "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
 
         # Parse pytest output
         tests_run = self._parse_pytest_output(result.stdout, result.stderr)
@@ -2149,51 +2171,27 @@ class ModuleWorkflowCommand(BaseCommand):
     def _check_milestone_unlocks(self, module_name: str) -> None:
         """Show newly runnable milestones after completing a module."""
         try:
-            import json
-            from datetime import datetime
             from rich import box
+            from ...core import milestone_tracker
             from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
             completed = {int(mid) for mid in self.get_progress_data()["completed_modules"]}
-
-            milestones_file = self.config.project_root / ".tito" / "milestones.json"
-            milestones_file.parent.mkdir(parents=True, exist_ok=True)
-            if milestones_file.exists():
-                try:
-                    with open(milestones_file, 'r', encoding='utf-8') as f:
-                        milestone_progress = json.load(f)
-                except Exception:
-                    milestone_progress = {}
-            else:
-                milestone_progress = {}
-
-            unlocked = set(milestone_progress.get("unlocked_milestones", []))
-            completed_milestones = set(milestone_progress.get("completed_milestones", []))
-            newly_unlocked = []
-
-            for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items()):
-                if milestone_id in unlocked or milestone_id in completed_milestones:
-                    continue
-                required = set(_required_modules_for(milestone))
-                if required.issubset(completed):
-                    unlocked.add(milestone_id)
-                    newly_unlocked.append((milestone_id, milestone))
-
-            if not newly_unlocked:
+            runnable = [
+                milestone_id for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items())
+                if set(_required_modules_for(milestone)).issubset(completed)
+            ]
+            # Locked, atomic, and keeps a damaged ledger aside (milestone_tracker).
+            result = milestone_tracker.record_unlocks(self.config.project_root / ".tito", runnable)
+            if not result["saved"]:
+                self.console.print()
+                self.console.print(
+                    "[yellow]Note: tito could not update .tito/milestones.json (see the message "
+                    "above), so newly unlocked milestones were not recorded. Your module "
+                    "completion is saved.[/yellow]")
                 return
 
-            milestone_progress["unlocked_milestones"] = sorted(unlocked)
-            milestone_progress["completed_milestones"] = sorted(completed_milestones)
-            milestone_progress.setdefault("unlock_dates", {})
-            for milestone_id, _ in newly_unlocked:
-                milestone_progress["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_progress["total_unlocked"] = len(unlocked)
-            milestone_progress.setdefault("achievements", [])
-
-            with open(milestones_file, 'w', encoding='utf-8') as f:
-                json.dump(milestone_progress, f, indent=2)
-
-            for milestone_id, milestone in newly_unlocked:
+            for milestone_id in result["newly_unlocked"]:
+                milestone = MILESTONE_SCRIPTS[milestone_id]
                 self.console.print()
                 self.console.print(Panel.fit(
                     f"[bold green]Milestone ready to run[/bold green]\n\n"

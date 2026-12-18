@@ -148,8 +148,10 @@ class TestUpdateCommand:
         dst_pkg = temp_project / "tinytorch"
 
         assert cmd._update_tinytorch_package(src_pkg, dst_pkg) is True
-        # Version and core __init__ updated
-        assert (dst_pkg / "__init__.py").read_text(encoding="utf-8") == "__version__ = '0.1.13'"
+        # The root __init__ carries the version, so it is copied last by
+        # _commit_version, only after every other update step succeeded.
+        assert (dst_pkg / "__init__.py").read_text(encoding="utf-8") != "__version__ = '0.1.13'"
+        # core __init__ updated
         assert (dst_pkg / "core" / "__init__.py").read_text(encoding="utf-8") == "# new core init"
         # Student tensor preserved!
         assert (dst_pkg / "core" / "tensor.py").read_text(encoding="utf-8") == "# student tensor"

@@ -380,18 +380,19 @@ def test_tinytorch_version_falls_back_to_metadata(monkeypatch):
 def test_tito_version_falls_back_to_metadata(monkeypatch):
     import importlib.metadata
     from tito import main as tito_main
-    monkeypatch.setattr(tito_main, "_version_from_pyproject", lambda p: None)
+    from tito.core import version as tito_version
+    monkeypatch.setattr(tito_version, "version_from_pyproject", lambda p: None)
     monkeypatch.setattr(importlib.metadata, "version", lambda name: "9.8.7")
     assert tito_main._get_version() == "9.8.7"
 
 
 def test_pyproject_parser_ignores_other_projects(tmp_path):
-    from tito import main as tito_main
+    from tito.core.version import version_from_pyproject
     other = tmp_path / "pyproject.toml"
     other.write_text('[tool.x]\nversion = "1"\n[project]\nname = "other"\nversion = "2"\n', encoding="utf-8")
-    assert tito_main._version_from_pyproject(other) is None
+    assert version_from_pyproject(other) is None
     other.write_text('[tool.x]\nversion = "1"\n[project]\nname="tinytorch"\nversion = "0.3.0"\n', encoding="utf-8")
-    assert tito_main._version_from_pyproject(other) == "0.3.0"
+    assert version_from_pyproject(other) == "0.3.0"
 
 
 def test_tito_and_package_versions_agree():
