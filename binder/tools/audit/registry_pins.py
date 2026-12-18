@@ -15,7 +15,7 @@ records where such a number appears and how to recompute it:
                                    # in the last displayed digit
       chapter: books/vol1/.../x.qmd  # optional: also evaluate in the chapter's cells
       anchor: answer               # optional (quiz JSON): the quote must open the answer
-      question_contains: "An inference reads 40 MB"  # ...of the one question with this phrase
+      question_sha1: "4f1c..."     # ...of this question (question_fingerprint of its full text)
       spelled: "eight times"       # optional: the number is written in words
 
 ``--check`` fails a pin when
@@ -42,8 +42,8 @@ answer cannot be put in front of it; spelled words must name the pin's value;
 displayed values and tolerances must be finite.
 
 Third pass 2026-12-18 (Codex second re-audit): answer anchoring parses the quiz
-JSON and finds the question by ``question_contains``, so swapping answers
-between questions fails; digit grouping ("1,800", "1{,}800") and number words
+JSON and finds the question by the SHA-1 of its full text, so swapping answers
+between questions, or editing a premise in the question, fails; digit grouping ("1,800", "1{,}800") and number words
 ("Twenty-Two") before a quote count as a longer number. A guarded verdict
 (memory-bound vs compute-bound) is put inside the quote, and its expression
 returns NaN when the registry no longer supports the inequality. Still unseen:
@@ -129,18 +129,34 @@ def _spelled_number(words: str) -> float | None:
     return None
 
 
+# Spaces that group digits ("1 800", "1 800", "1 800") and a minus sign
+# or decimal point directly before a quote change the number it shows
+# (2026-12-18, Codex third re-audit N1).
+_GROUP_SPACE = "[ \u2009\u202f\u00a0]"
+_NUMBER_WORD = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+    r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
+    r"eighty|ninety|hundred|thousand|million|billion)"
+)
+
+
 def _extends_a_number(quote: str, before: str, after: str) -> bool:
     """True when the text around a quote continues the number it starts or ends with.
 
-    Covers digits, decimals and digit grouping ("1,800", "1{,}800", "1\\,800")
-    and, for a quote that opens with a word, a number word or hyphenated
-    compound before it ("Twenty-Two"), (Codex second re-audit F2).
+    Covers digits, a leading decimal point or minus sign, digit grouping by
+    comma, TeX or a grouping space ("1,800", "1{,}800", "1\\,800", "1 800"),
+    and, for a quote that opens with a word, a letter or a number word before
+    it ("Twenty-Two", "Twenty Two"), (Codex second re-audit F2, third N1).
     """
-    if quote[0].isdigit() and re.search(r"(\d|\d[.,]|\d\{,\}|\d\\,)$", before):
+    if quote[0].isdigit() and re.search(
+        rf"(\d|[.,\-\u2212]|\d\{{,\}}|\d\\,|\d{_GROUP_SPACE})$", before
+    ):
         return True
-    if quote[-1].isdigit() and re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d)", after):
+    if quote[-1].isdigit() and re.match(rf"(\d|[.,]\d|\{{,\}}\d|\\,\d|{_GROUP_SPACE}\d{{3}}\b)", after):
         return True
     if quote[0].isalpha() and re.search(r"[A-Za-z]-?$", before):
+        return True
+    if re.match(rf"{_NUMBER_WORD}\b", quote, re.I) and re.search(rf"\b{_NUMBER_WORD}[\s-]+$", before, re.I):
         return True
     return False
 
@@ -157,25 +173,35 @@ def _quiz_items(node):
             yield from _quiz_items(value)
 
 
-def _answer_owner_problem(text: str, pin: dict) -> str | None:
-    """Check that the pinned answer still opens the answer of its own question.
+def question_fingerprint(question: str) -> str:
+    """SHA-1 of a question with whitespace collapsed: any change to its premises changes it."""
+    import hashlib
 
-    The quiz file is parsed, so moving the answer to another question, or
-    putting a different answer in front of it, fails (Codex second re-audit F1).
+    return hashlib.sha1(" ".join(question.split()).encode("utf-8")).hexdigest()
+
+
+def _answer_owner_problem(text: str, pin: dict) -> str | None:
+    """Check that the pinned answer still opens the answer of its own, unchanged question.
+
+    The quiz file is parsed and the question found by the SHA-1 of its whole
+    text, so moving the answer to another question, putting a different
+    answer in front of it (Codex second re-audit F1), or changing a number in
+    the question while keeping the old answer (third re-audit N2) all fail.
     """
     import json
 
-    owner = pin.get("question_contains")
-    if not owner:
-        return "anchor: answer needs question_contains (a phrase from its question)"
+    fingerprint = pin.get("question_sha1")
+    if not fingerprint:
+        return "anchor: answer needs question_sha1 (question_fingerprint of its question)"
     try:
         items = list(_quiz_items(json.loads(text)))
     except ValueError as err:
         return f"quiz file does not parse: {err}"
-    questions = [item for item in items if owner in item["question"]]
-    if len(questions) != 1:
-        return f"question_contains matches {len(questions)} questions; it must name exactly one"
-    if not questions[0]["answer"].startswith(_json_unescape(pin["quote"])):
+    owners = [item for item in items if question_fingerprint(item["question"]) == fingerprint]
+    if len(owners) != 1:
+        return ("its question changed or is gone; check the answer against the new premises, "
+                "then re-pin question_sha1")
+    if not owners[0]["answer"].startswith(_json_unescape(pin["quote"])):
         return "quote no longer opens the answer of its own question"
     return None
 
