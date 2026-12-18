@@ -13,6 +13,7 @@ citation.
 
 from __future__ import annotations
 
+import statistics
 import sys
 import csv
 import json
@@ -205,6 +206,57 @@ def anchor_two_itl() -> dict:
         "sweep": sweep,
         "source": "Models.Language.Llama3_70B.size_in_bytes(FP16) / (TP x Hardware.Cloud.<GPU>.memory.bandwidth)",
     }
+
+
+def tp_decode_fixed_cost() -> dict:
+    """Measured decode cost of Llama-3.1-70B that does not shrink with TP (H100, batch 1, TP 2, 4, 8).
+
+    ``host_share.csv`` has the fits T = a + b x weight-read floor, with the GPU's wait for the host in
+    ``a_h_ms``. The AllReduce share fits each kind of GPU time in ``profiles.csv`` the same way.
+    """
+    data = Path(__file__).resolve().parents[1] / "data" / "gpu-tp-decode"
+
+    def read(name: str) -> list[dict]:
+        with (data / name).open() as stream:
+            return [r for r in csv.DictReader(stream) if r["pod_type"] == "H100-A"]
+
+    fits = {key: [r for r in read("host_share.csv") if r["workload"] == "llama31_70b" and r["batch"] == "1"
+                  and r["cell"] == f"descriptive-{key}"] for key in ("v064", "v035")}
+    if any(len(rows) != 2 for rows in fits.values()):
+        raise ValueError("TP decode: expected two H100 runs of 70B per vLLM version")
+    mean = {key: {column: statistics.fmean(float(r[column]) for r in rows) for column in ("a_ms", "a_h_ms")}
+            for key, rows in fits.items()}
+
+    steps = {(r["id"], r["run"]): r for r in read("steps.csv")}
+    kernels = ("gemm", "attention", "other", "collective")
+    parts = []
+    for run in ("1", "2"):
+        ids = [f"h100a-v035-llama31-70b-tp{k}-b1-128x512-base" for k in (2, 4, 8)]
+        profiles = {r["id"]: r for r in read("profiles.csv") if r["run"] == run}
+        rows = [profiles[i] for i in ids]
+        floor = [float(steps[i, run]["p0_floor_ms"]) for i in ids]
+        weight = [float(steps[i, run]["t_ms"]) ** -2 for i in ids]
+
+        def fixed(times: list[float]) -> float:
+            """Intercept of the weighted line through (floor, time)."""
+            total = sum(weight)
+            x = sum(w * v for w, v in zip(weight, floor)) / total
+            y = sum(w * v for w, v in zip(weight, times)) / total
+            slope = (sum(w * (f - x) * (t - y) for w, f, t in zip(weight, floor, times))
+                     / sum(w * (f - x) ** 2 for w, f in zip(weight, floor)))
+            return y - slope * x
+
+        part = {k: fixed([float(r[f"forward_{k}_ms"]) for r in rows]) for k in kernels}
+        part["idle"] = fixed([float(r["forward_span_min_ms"]) - float(r["forward_busy_ms"]) for r in rows])
+        part["outside"] = fixed([float(r["outside_ms"]) for r in rows])
+        parts.append({k: v / sum(part.values()) for k, v in part.items()})
+    share = {k: statistics.fmean(p[k] for p in parts) for k in parts[0]}
+    rest = 1 - share["collective"]
+    if not (mean["v035"]["a_h_ms"] < 0.05 * mean["v035"]["a_ms"] < mean["v064"]["a_h_ms"] < 0.5 * mean["v064"]["a_ms"]
+            and mean["v035"]["a_ms"] < mean["v064"]["a_ms"] and share["collective"] < 1 / 3 and sum(share[k] for k in kernels[:3]) > 0.5 * rest):
+        raise ValueError("TP decode: the measurements no longer support the paper's sentence")
+    return {"old": mean["v064"], "new": mean["v035"], "share": share, "share_by_run": parts,
+            "source": "paper/data/gpu-tp-decode/host_share.csv: 70B, H100, batch 1, TP 2, 4, 8, mean of two runs"}
 
 
 def anchor_three() -> dict:

@@ -35,9 +35,23 @@ TOOL_UA = "mlsysbook-binder/1.0 (+https://mlsysbook.ai)"
 ACADEMIC_UA = "MLSysBook-Academic-Gateway/1.0 (mailto:vj@eecs.harvard.edu)"
 
 
+def _loggable_url(url: str) -> str:
+    """A URL fit for logs: scheme, host and path only.
+
+    2026-12-18: an author may cite a signed or authenticated link; its query
+    string, fragment and user:password@ part never reach stderr or CI logs.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    return f"{parsed.scheme}://{parsed.hostname or ''}{parsed.path}" if parsed.scheme else url
+
+
 def _note_lookup_failure(what: str, exc: BaseException) -> None:
-    """Tell the user on stderr why a registry lookup failed, so "could not resolve" has a cause."""
-    print(f"bib gateway: {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    """Tell the user on stderr why a registry lookup failed, so "could not resolve" has a cause.
+
+    URLs inside the exception text are cut down by _loggable_url.
+    """
+    detail = re.sub(r"https?://[^\s'\"<>]+", lambda m: _loggable_url(m.group(0)), str(exc))
+    print(f"bib gateway: {what} failed: {type(exc).__name__}: {detail}", file=sys.stderr)
 
 
 DOI_REGEX = re.compile(r"\b(10\.[0-9]{4,9}/[^\s\"<>{}]+)", re.I)
@@ -394,10 +408,10 @@ def fetch_isbn(isbn_input: str, custom_key: str | None = None) -> dict[str, Any]
                 # Authors lookup if author keys exist
                 author_names = []
                 for auth_ref in data.get("authors", []):
-                    auth_key = auth_ref.get("key")
-                    if auth_key:
+                    author_key = auth_ref.get("key")  # public record id, e.g. /authors/OL23919A
+                    if author_key:
                         try:
-                            a_url = f"https://openlibrary.org{auth_key}.json"
+                            a_url = f"https://openlibrary.org{author_key}.json"
                             a_req = urllib.request.Request(a_url, headers={"User-Agent": UA})
                             with urllib.request.urlopen(a_req, timeout=5, context=SSL_CTX) as a_resp:
                                 if a_resp.status == 200:
@@ -405,7 +419,7 @@ def fetch_isbn(isbn_input: str, custom_key: str | None = None) -> dict[str, Any]
                                     if a_data.get("name"):
                                         author_names.append(a_data["name"])
                         except Exception as e:
-                            _note_lookup_failure(f"OpenLibrary author lookup {auth_key}", e)
+                            _note_lookup_failure(f"OpenLibrary author lookup {author_key}", e)
 
                 author_list = []
                 for name in author_names:
@@ -494,9 +508,9 @@ def fetch_url(
 
     if not status_code or (status_code not in (200, 301, 302, 307, 308) and not is_trusted):
         if status_code:
-            print(f"bib gateway: {clean_url} answered HTTP {status_code}", file=sys.stderr)
+            print(f"bib gateway: {_loggable_url(clean_url)} answered HTTP {status_code}", file=sys.stderr)
         elif last_error is not None:
-            _note_lookup_failure(f"fetching {clean_url}", last_error)
+            _note_lookup_failure(f"fetching {_loggable_url(clean_url)}", last_error)
         return None
 
     final_title = title_override or page_title or domain
