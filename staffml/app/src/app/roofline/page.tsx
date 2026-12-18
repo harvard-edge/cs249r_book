@@ -215,7 +215,7 @@ export default function RooflinePage() {
               const { sx, sy } = toSvg(wl.ops_per_byte, perf);
               return (
                 <circle key={wl.name} cx={sx} cy={sy} r="5" fill={wl.color} opacity="0.9" stroke="var(--surface)" strokeWidth="1">
-                  <title>{wl.name}</title>
+                  <title>{r.asBf16 ? wl.name.replace('(FP16)', '(run as BF16)') : wl.name}</title>
                 </circle>
               );
             })}
@@ -291,9 +291,9 @@ export default function RooflinePage() {
             return (
               <div key={wl.name} className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: wl.color }} />
-                <span className="text-textPrimary">{wl.name}</span>
+                <span className="text-textPrimary">{r.asBf16 ? wl.name.replace('(FP16)', '(run as BF16)') : wl.name}</span>
                 <span className="text-textTertiary">
-                  {perf.toFixed(0)} {unit}, {bwBound < roof ? 'memory-bound' : 'compute-bound'}{r.asBf16 ? ', run as BF16' : ''}
+                  {perf.toFixed(0)} {unit}, {bwBound < roof ? 'memory-bound' : 'compute-bound'}
                 </span>
               </div>
             );
