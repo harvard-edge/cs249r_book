@@ -290,7 +290,8 @@ def _joins(left: str, right: str, digits_scale: bool = True) -> bool:
 
 
 _MARKUP_WRAPPER = re.compile(
-    r"\\(?:mathbf|mathrm|mathit|mathsf|text|textbf|textit|textrm|textsf|mbox|boldsymbol|bm|operatorname)\s*\{([^{}]*)\}")
+    r"\\(?:mathbf|mathrm|mathit|mathsf|text|textbf|textit|textrm|textsf|mbox|boldsymbol|bm|operatorname|num)\s*\{([^{}]*)\}")
+_FRAC_ARG = r"(\{[^{}]*\}|\d)"
 
 
 def _plain_markup(text: str) -> str:
@@ -302,9 +303,14 @@ def _plain_markup(text: str) -> str:
     parenthesized number: each of "$\\frac{1}{2}$ million", "$\\mathbf{2}$
     million", "$ {2} $ million" and "(2) million" shows a multiplier.
     """
+    # Gate 24 S2-5 (2026-12-18): compact "\\frac12", "\\left(2\\right)",
+    # "\\num{2}" and "\\SI{2}{...}" also show a multiplier.
+    text = re.sub(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])", "", text)
+    text = re.sub(r"\\SI\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1 \2", text)
     for _ in range(3):
         text = _MARKUP_WRAPPER.sub(r"\1", text)
-    text = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1/\2", text)
+    text = re.sub(rf"\\[dt]?frac\s*{_FRAC_ARG}\s*{_FRAC_ARG}",
+                  lambda m: m.group(1).strip("{}") + "/" + m.group(2).strip("{}"), text)
     text = re.sub(r"[*_$`{}]|\\[()]", "", text)
     text = re.sub(r"\\[ ,;:!]", " ", text)
     return re.sub(r"\(\s*([^()\s]{1,24})\s*\)",
@@ -324,6 +330,12 @@ def _number_continues(before: str, phrase: str, after: str, digits_scale: bool =
     # "$2$ million", "two\\ dozen" (2026-12-18, Codex gate 22 S2-2).
     before, after = (_plain_markup(t) for t in (before, after))
     sep = _SEP
+    # Math that is still unresolved directly before a scale word may hold a
+    # multiplier the reader sees ("$\\tfrac{3}{x}$ million"): treat it as one
+    # (2026-12-18, Codex gate 24 S2-5).
+    head = re.match(rf"({_TOKEN})\b", phrase, re.I)  # a bare scale word; "a thousand" has its article
+    if head and _token_kind(head.group(1)) == "scale" and re.search(r"\\[A-Za-z]+[^A-Za-z]*$", before):
+        return True
     fraction_phrase = rf"(?:an?|one|{_UNIT_WORD}|{_TEEN_WORD}|{_TENS_WORD}){sep}{_FRACTION_WORD}\b"
     first = re.match(rf"(?:an?{sep})?({_TOKEN})\b", phrase, re.I)
     last = re.search(rf"\b({_TOKEN})$", phrase, re.I)
@@ -719,18 +731,41 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         else:
             text += quote[i]; where.append(i); i += 1
     where.append(len(quote))
-    value = re.escape(str(pin["value"]))
+    raw = str(pin["value"])
+    signed = raw[:1] in "+-\u2212"
+    value = re.escape(raw)
+    if raw[:1] in "-\u2212":
+        value = "(?:[-\u2212]|(?<![A-Za-z])(?:minus|negative)[\\s\u00a0-]+)" + re.escape(raw[1:])
     found = []
     for m in re.finditer(rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d|,\d{{3}}(?!\d)))", text):
         head = text[:m.start()]
-        # A bracketed pair such as TikZ "matrix(6,768)" is a list, not 6,768.
-        pair = re.search(r"[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():])
-        if (head.endswith(",") and not pair and re.fullmatch(r"\d{3}", str(pin["value"]))
+        # A bracketed pair after a name, such as TikZ "matrix(6,768)", is a
+        # list, not 6,768; "(4,500)" in prose is still one number (gate 24 S3).
+        pair = re.search(r"\w[({\[]\d{1,3},$", head) and re.match(r"[)}\]]", text[m.end():])
+        # A value whose integer part is one 3-digit group is not counted
+        # inside a longer grouped number: 500 in 4,500, 4,500.25 or 4,500,000.
+        if (head.endswith(",") and not pair and re.fullmatch(r"\d{3}(?:,\d{3})*(?:\.\d+)?", raw)
                 and re.search(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})*,$", head)):
+            continue
+        # An unsigned value is not shown by a negated number: "-6%", "−6",
+        # "{-3}", "minus-3-millimeter" (2026-12-18, Codex gate 24 S2-4). A
+        # hyphen after a digit, letter or bracket is a range or a joiner
+        # ("4-6", "plus-3"), not a sign.
+        if not signed and (re.search(r"(?:^|[^\w)\]}.\-\u2013])[-\u2212]$", head)
+                           or re.search(r"(?<![A-Za-z])(?<!plus or )(?<!plus-or-)(?:minus|negative)[\s\u00a0-]+$", head, re.I)):
             continue
         found.append(m.span())
     numbers = [sp for sp in found if not (sp[0] and text[sp[0] - 1].isalpha())]
     return [(where[a], where[b]) for a, b in (numbers or found)]
+
+
+def slot_form(pin: dict) -> str:
+    """The pin's quote with each counted copy of its value written {v}."""
+    slotted, last = "", 0
+    for a, b in _value_spans(pin):
+        slotted += pin["quote"][last:a] + "{v}"
+        last = b
+    return slotted + pin["quote"][last:]
 
 
 def _magnitude(result) -> float:
@@ -806,19 +841,19 @@ def check(pins: list[dict]) -> list[str]:
             shown_as = pin.get("spelled") or pin["value"]
             failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
             continue
-        # A count does not say where the copies stand: "224{\\times}112$ (224
-        # pixels wide)" still shows 224 twice. A pin with ``repeats`` names the
-        # slots in ``form``, its quote with each counted copy written {v}
-        # (2026-12-18, Codex gate 23 S2-5).
-        if int(pin.get("repeats", 1)) > 1:
-            spans = _value_spans(pin)
-            slotted, last = "", 0
-            for a, b in spans:
-                slotted += pin["quote"][last:a] + "{v}"; last = b
-            slotted += pin["quote"][last:]
-            if pin.get("form") != slotted:
-                failures.append(f"{rel}: [{pid}] repeats needs form {slotted!r}")
-                continue
+        # A count does not say where the value stands: with "{\\times}224$ |"
+        # refreshed to "{\\times}112$ (224 pixels wide) |" the quote still
+        # shows 224 once. Every pin names its slots in ``form``, its quote with
+        # each counted copy written {v}, so a value that moves within its quote
+        # fails (2026-12-18, Codex gate 23 S2-5 for repeats; gate 24 S2-1 for
+        # every pin).
+        slotted = slot_form(pin)
+        if "form" not in pin:
+            failures.append(f"{rel}: [{pid}] needs form {slotted!r}")
+            continue
+        if pin["form"] != slotted:
+            failures.append(f"{rel}: [{pid}] value moved within its quote: form {pin['form']!r}, quote reads {slotted!r}")
+            continue
         try:
             ns = _chapter_namespace(pin["chapter"], base) if pin.get("chapter") else base
             got = _magnitude(eval(pin["expr"], ns))  # expressions are repo-authored data

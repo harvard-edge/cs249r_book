@@ -451,8 +451,64 @@ def test_repeats_needs_matching_form():
     quote = "FORM-PROBE: a " + "7 by 7 grid"
     pin = {"id": "R-1", "file": "binder/tests/test_registry_pins_boundaries.py", "quote": quote,
            "expr": "7", "value": "7", "repeats": 2}
-    assert any("repeats needs form" in f for f in rp.check([pin]))
+    assert any("needs form" in f for f in rp.check([pin]))
     pin["form"] = "FORM-PROBE: a {v} by {v} grid"
     assert rp.check([pin]) == []
     pin["form"] = "FORM-PROBE: a {v} by 7 grid"
-    assert any("repeats needs form" in f for f in rp.check([pin]))
+    assert any("value moved within its quote" in f for f in rp.check([pin]))
+
+
+# Codex gate 24 S2-1: every pin names its slot, so a value that moves within a
+# refreshed quote fails ("{\times}224$ |" -> "{\times}112$ (224 pixels wide) |").
+# SLOT-PROBE: {\times}112$ (224 pixels wide) |
+def test_single_value_moving_within_its_quote_fails():
+    pin = {"id": "S-1", "file": "binder/tests/test_registry_pins_boundaries.py",
+           "quote": "SLOT-PROBE: {\\times}112$ (224 pixels wide) |", "expr": "224", "value": "224",
+           "form": "SLOT-PROBE: {\\times}{v}$ |"}
+    assert any("value moved within its quote" in f for f in rp.check([pin]))
+    pin["form"] = rp.slot_form(pin)
+    assert pin["form"] == "SLOT-PROBE: {\\times}112$ ({v} pixels wide) |"
+    assert rp.check([pin]) == []
+
+
+# Codex gate 24 S2-4: a sign belongs to its number; a range or a joiner is not a sign.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("populated minus-3-millimeter cell", "3", False),
+    ("populated plus-3-millimeter cell", "3", True),
+    ("populated minus-3-millimeter cell", "-3", True),
+    ("| -6% |", "6", False),
+    ("a \u22126 shift", "6", False),
+    ("$10^{-9}$ per hour", "9", False),
+    ("$10^{-9}$ per hour", "-9", True),
+    ("10 to the minus 9 per hour", "-9", True),
+    ("plus or minus 9.8 points", "9.8", True),
+    ("draws 7--15 W", "15", True),
+    ("draws 7-15 W", "15", True),
+    ("draws 7\u201315 W", "15", True),
+    ("|          20         |    -10 terminating    |", "-10", True),
+    ("|          20         |    -10 terminating    |", "10", False),
+])
+def test_signs(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+# Codex gate 24 S3: a 3-digit-group value inside a longer grouped number does not count.
+@pytest.mark.parametrize("quote,value", [
+    ("TP (4,500) cases", "500"), ("a 4,500.25 total", "500.25"), ("4,500,000 rows", "500,000"),
+])
+def test_grouped_numbers_hide_their_groups(quote, value):
+    assert rp._value_spans({"quote": quote, "value": value}) == []
+
+
+# Codex gate 24 S2-5: compact fractions, scalable delimiters, siunitx and any
+# unresolved math directly before a bare scale word count as a multiplier.
+@pytest.mark.parametrize("before", [
+    "Those same $\\frac12$ ", "Those same $\\left(2\\right)$ ", "Those same $\\num{2}$ ",
+    "Those same \\SI{2}{} ", "Those same $\\sqrt{4}$ ", "Those same $\\mathcal{N}$ ",
+])
+def test_math_multipliers_continue(before):
+    assert rp._extends_a_number("million contact", before, " events")
+
+
+def test_article_scale_after_markup_is_not_a_multiplier():
+    assert not rp._extends_a_number("A thousand clean runs", "\\item ", " prove")
