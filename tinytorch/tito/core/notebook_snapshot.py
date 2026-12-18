@@ -38,13 +38,30 @@ def _is_export_cell(source: str) -> bool:
     return False
 
 
+_CELL_TYPES = ("code", "markdown", "raw")  # every cell type nbformat 4 defines
+
+# Metadata Jupyter writes on its own as cells run and the page is viewed: run
+# timing, scroll and collapse state, widget state, and the kernel last used.
+# Everything else in metadata (tags, nbgrader fields, a student's own notes)
+# is authored, so a change to it keeps the backup.
+_TRANSIENT_NOTEBOOK_METADATA = ("kernelspec", "language_info", "widgets")
+_TRANSIENT_CELL_METADATA = ("execution", "ExecuteTime", "collapsed", "scrolled")
+
+
 def _is_cell(cell) -> bool:
-    """A cell tito can read: a dict with a str cell_type and a source that is text or lines of text."""
-    if not isinstance(cell, dict) or not isinstance(cell.get("cell_type"), str):
+    """A cell tito can read: a dict with a known cell_type and UTF-8 text (or lines of it) as source."""
+    if not isinstance(cell, dict) or cell.get("cell_type") not in _CELL_TYPES:
         return False
     source = cell.get("source")
-    return isinstance(source, str) or (
-        isinstance(source, list) and all(isinstance(line, str) for line in source))
+    if isinstance(source, list) and all(isinstance(line, str) for line in source):
+        source = "".join(source)
+    if not isinstance(source, str):
+        return False
+    try:  # JSON can spell a lone surrogate (\ud800), which no file can hold
+        source.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _is_notebook(notebook) -> bool:
@@ -55,6 +72,13 @@ def _is_notebook(notebook) -> bool:
 
 def _normalized(source: str) -> str:
     return source.replace("\r\n", "\n")
+
+
+def _authored_metadata(metadata, transient: tuple) -> object:
+    """Metadata without the fields Jupyter rewrites on its own (anything else is kept as is)."""
+    if not isinstance(metadata, dict):
+        return metadata
+    return {key: value for key, value in metadata.items() if key not in transient}
 
 
 def _code_cells_fingerprint(notebook: dict, include: Callable[[str], bool]) -> str:
@@ -118,18 +142,30 @@ class NotebookSnapshot:
         return _code_cells_fingerprint(self.notebook, _is_export_cell)
 
     @property
-    def authored_fingerprint(self) -> str:
-        """Everything the student wrote: each cell's type, source and attachments, in order.
+    def has_code(self) -> bool:
+        """True if some code cell has more than whitespace in it."""
+        return any(cell["cell_type"] == "code" and cell_source(cell).strip()
+                   for cell in self.notebook["cells"])
 
-        Markdown and raw cells count (a student's written answers live there).
-        Left out is only what Jupyter rewrites on its own: outputs, execution
-        counts and metadata. Two notebooks with equal authored fingerprints
-        differ in nothing a student would miss.
+    @property
+    def authored_fingerprint(self) -> str:
+        """Everything the student wrote: the notebook's metadata, then each cell's
+        type, source, attachments and metadata, in order.
+
+        Markdown and raw cells count (a student's written answers live there),
+        and so do tags and other metadata. Left out is only what Jupyter
+        rewrites on its own: outputs, execution counts, cell ids and the
+        transient metadata fields above. Two notebooks with equal authored
+        fingerprints differ in nothing a student would miss.
         """
         digest = hashlib.sha256()
-        for cell in self.notebook["cells"]:
-            authored = [cell["cell_type"], _normalized(cell_source(cell)), cell.get("attachments")]
-            digest.update(json.dumps(authored, sort_keys=True).encode("utf-8"))
+        parts = [_authored_metadata(self.notebook.get("metadata"), _TRANSIENT_NOTEBOOK_METADATA)]
+        parts += [[cell["cell_type"], _normalized(cell_source(cell)), cell.get("attachments"),
+                   _authored_metadata(cell.get("metadata"), _TRANSIENT_CELL_METADATA)]
+                  for cell in self.notebook["cells"]]
+        for part in parts:
+            # ensure_ascii (the default) escapes any lone surrogate in metadata, so this never raises
+            digest.update(json.dumps(part, sort_keys=True).encode("utf-8"))
             digest.update(b"\n")
         return digest.hexdigest()
 

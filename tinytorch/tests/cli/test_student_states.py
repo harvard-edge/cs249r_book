@@ -995,18 +995,28 @@ def test_m21_both_skip_flags_with_no_notebook_are_refused(completed):
     assert_clean(result)
 
 
-@pytest.mark.parametrize("content", [
-    "{}", '{"cells": null}', '{"cells": [null]}', '{"cells": [{"cell_type": "code"}]}',
-    '{"cells": [{"cell_type": "code", "source": [1]}]}', "[]",
-], ids=["no-cells", "cells-null", "null-cell", "no-source", "non-text-source", "not-an-object"])
-def test_m21_both_skip_flags_with_a_damaged_notebook_are_refused(completed, content):
-    """Valid JSON that is not a notebook is neither certified nor a crash."""
+_INVALID, _NO_CODE = "not a valid notebook", "has no code in it"
+
+
+@pytest.mark.parametrize("content, refusal", [
+    ("{}", _INVALID), ('{"cells": null}', _INVALID), ('{"cells": [null]}', _INVALID),
+    ('{"cells": [{"cell_type": "code"}]}', _INVALID),
+    ('{"cells": [{"cell_type": "code", "source": [1]}]}', _INVALID), ("[]", _INVALID),
+    ('{"cells": [{"cell_type": "heading", "source": "x = 1"}]}', _INVALID),
+    ('{"cells": [{"cell_type": "code", "source": "x = \\ud800"}]}', _INVALID),
+    ('{"cells": []}', _NO_CODE),
+    (('{"cells": [{"cell_type": "markdown", "source": "notes"}, '
+      '{"cell_type": "code", "source": ["  ", "\\n"]}]}'), _NO_CODE),
+], ids=["no-cells", "cells-null", "null-cell", "no-source", "non-text-source", "not-an-object",
+        "unknown-cell-type", "lone-surrogate", "empty", "blank-code"])
+def test_m21_both_skip_flags_with_a_damaged_notebook_are_refused(completed, content, refusal):
+    """A file that is not a notebook, or a notebook with no code, is neither certified nor a crash."""
     _started_again(completed)
     completed.notebook().write_text(content, encoding="utf-8")
     result = completed.tito("module", "complete", "01", "--skip-tests", "--skip-export")
     assert result.code == 1, result
     assert _recorded(completed) == [], "a damaged notebook was recorded complete"
-    assert "not a valid notebook" in result.out, result
+    assert refusal in result.out, result
     assert_clean(result)
 
 

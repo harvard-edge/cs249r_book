@@ -1177,6 +1177,11 @@ class ModuleWorkflowCommand(BaseCommand):
         if snapshot is None:  # nothing to certify, even with both skip flags
             return fail(f"Not recording Module {normalized}: "
                         f"{self._unreadable_notebook_error(module_name)}")
+        if not snapshot.has_code:  # an emptied notebook proves nothing, skip flags or not
+            relative = notebook_path.relative_to(self.config.project_root).as_posix()
+            return fail(f"Not recording Module {normalized}: {relative} has no code in it "
+                        f"(run: tito module reset {normalized} to rebuild it; your current file "
+                        "is kept as a backup)")
 
         def notebook_changed() -> int:
             """After a gate: 1 (after saying why) if the file's code is no longer the snapshot's."""
