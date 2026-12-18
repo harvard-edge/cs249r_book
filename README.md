@@ -618,11 +618,11 @@ The print edition came out on December 8, 2026, with a 2027 copyright date. Cita
 The same record is in [`CITATION.bib`](CITATION.bib) and [`CITATION.cff`](CITATION.cff), so the **Cite this repository** button in the GitHub sidebar exports it in APA or BibTeX.
 
 <details>
-<summary><b>Where the idea started: the 2024 paper</b></summary>
+<summary><b>The 2024 paper that introduced the project</b></summary>
 
 <br>
 
-The first published description of MLSysBook, an open textbook built together with hands-on tools for learning machine learning systems engineering, is a short paper at CODES+ISSS 2024. Cite it alongside the book when you write about the project or its approach. For the material itself, cite the book.
+The project was first described in a short paper at CODES+ISSS 2024. The paper presents MLSysBook as an open textbook built together with hands-on tools for learning machine learning systems engineering. Cite it when you write about the project or its approach, and cite the book for the material itself.
 
 ```bibtex
 @inproceedings{reddi2024,
