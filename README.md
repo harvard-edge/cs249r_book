@@ -597,7 +597,7 @@ If this curriculum has helped you, there are two simple ways to help it grow.
 
 ## Citation
 
-The textbook is the work to cite. If you use, quote, or teach from its material, please cite the MIT Press edition of Volume I:
+If a framework, figure, or analysis from the book shaped your work, please cite it so your readers can trace it back. The record to cite is the MIT Press edition of Volume I:
 
 > Reddi, Vijay Janapa. *Introduction to Machine Learning Systems*. MIT Press, 2027. ISBN 978-0-262-05888-9. https://mlsysbook.ai/vol1/
 
